@@ -115,7 +115,7 @@ enabled = false
 enabled = false
 
 [plugins."github@openai-curated"]
-enabled = true
+enabled = false
 
 [plugins."google-drive@openai-curated"]
 enabled = false

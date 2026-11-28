@@ -238,10 +238,6 @@ mkFeatureModule {
                   source = mkDotsFile "/_ai/skills";
                   force = true;
                 };
-                ".local/bin/mcp-github" = {
-                  source = "${scriptPkgs.mcp-github}/bin/mcp-github";
-                  force = true;
-                };
                 ".local/bin/mcp-firecrawl" = {
                   source = "${mcpFirecrawlBin}/bin/mcp-firecrawl";
                   force = true;

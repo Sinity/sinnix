@@ -42,24 +42,10 @@ let
     claudia = {
       description = "Claudia gallery: music-video production recipes, visual canon, assets, shot planning and prompt lint";
       transport = "http";
-      tier = "remote-core";
+      # The shared Claudia skill and kit cover routine media work.
+      # Explicit opt-in only; no standard client profile loads this server.
+      tier = "optional-media";
       url = "https://claudia.gallery/mcp";
-      clients = [
-        "claude"
-        "codex"
-        "hermes"
-        "pi"
-      ];
-    };
-
-    github = {
-      description = "GitHub issues, pull requests, and repository operations";
-      transport = "stdio";
-      tier = "remote-core";
-      command = "mcp-github";
-      env = {
-        GITHUB_PERSONAL_ACCESS_TOKEN = "\${GITHUB_TOKEN}";
-      };
       clients = [
         "claude"
         "codex"
@@ -266,7 +252,7 @@ let
 
   # Pi `mcpServers` entry (~/.pi/agent/mcp.json). Every server is `deferred`:
   # its tools are declared to the model only after `tool_search` finds them,
-  # so five servers cost one tool declaration until one is needed. The
+  # so the servers cost one tool declaration until one is needed. The
   # description is what Pi lists in the system prompt and ranks searches by.
   renderPiServer =
     _name: server:

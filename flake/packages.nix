@@ -18,7 +18,6 @@
         "lynchpin-cli"
         "lynchpin-python"
         "mcp-firecrawl"
-        "mcp-github"
         "sinnix"
         "sinnix-agent-cli-locks"
         "sinnix-agent-gateway"

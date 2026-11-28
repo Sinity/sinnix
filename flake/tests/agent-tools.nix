@@ -729,8 +729,8 @@ in
             {
               printf '%s\n' 'model = "kept"' "" \
                 '[mcp_servers.node_repl]' 'command = "node"' "" \
-                '[mcp_servers.github]' 'command = "mcp-github"' "" \
-                '[mcp_servers.github.env]' 'TOKEN = "kept"' ""
+                '[mcp_servers.private_fixture]' 'command = "private-fixture"' "" \
+                '[mcp_servers.private_fixture.env]' 'TOKEN = "kept"' ""
               cat <<'TOML'
             [mcp_servers.sinex]
             command = "/opt/elsewhere/libexec/mcp-sinex"
@@ -745,8 +745,8 @@ in
             chmod 600 "$codex_home/.codex/config.toml"
             printf '%s\n' 'model = "kept"' "" \
               '[mcp_servers.node_repl]' 'command = "node"' "" \
-              '[mcp_servers.github]' 'command = "mcp-github"' "" \
-              '[mcp_servers.github.env]' 'TOKEN = "kept"' "" \
+              '[mcp_servers.private_fixture]' 'command = "private-fixture"' "" \
+              '[mcp_servers.private_fixture.env]' 'TOKEN = "kept"' "" \
               '[projects."/fixture/project"]' 'trust_level = "trusted"' \
               > "$TMPDIR/codex-private-expected.toml"
             (
@@ -785,7 +785,7 @@ in
             assert 'provider: openai-codex' in config
             assert 'provider: gemini' in config
             assert 'mcp_servers:' in config
-            for name in ('context7', 'github', 'lynchpin', 'sinex'):
+            for name in ('context7', 'polylogue', 'lynchpin', 'sinex'):
                 assert f'{name}:' in config, name
             assert 'external_dirs:' in config
             assert 'observability/nemo_relay' in config
@@ -860,7 +860,7 @@ in
             default = set(system_config['mcp_servers'])
             import json
             expected = json.loads('${expectedCodexProfileServersJson}')
-            assert default == set(expected['default'])
+            assert default == set(expected['default']) == {'context7', 'polylogue', 'sinex'}
             PYCODE
 
             jq -e '
@@ -943,10 +943,9 @@ in
             rendered="$(jq -r '.mcpServers | keys | sort | join(",")' ${agentToolsPiSources.mcpConfigFile})"
             test "$rendered" = '${lib.concatStringsSep "," (lib.attrNames (mcpRegistry.selectClientServersForProfile "default" "pi"))}'
             jq -e '
-              (.mcpServers | length) >= 4 and
+              (.mcpServers | keys) == ["context7", "polylogue", "sinex"] and
               ([.mcpServers[] | .exposure] | all(. == "deferred")) and
               ([.mcpServers[] | .description | length > 0] | all) and
-              .mcpServers.github.command == "mcp-github" and
               (.mcpServers.context7.url | startswith("https://"))
             ' ${agentToolsPiSources.mcpConfigFile} >/dev/null
 
