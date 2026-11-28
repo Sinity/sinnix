@@ -67,10 +67,9 @@
 
     # The live application, CLI and MCP server. It keeps its
     # own nixpkgs: its shared crates need a newer rustc than Sinnix's.
-    # flake.lock alone holds the deployed revision; moving it is a deploy,
-    # done with `update polylogue-rewrite`, which first fetches the package
-    # Polylogue's CI published to sinity.cachix.org.
-    polylogue-rewrite.url = "github:Sinity/polylogue/release-format23-current-parsers-20261128";
+    # When changing the release, run `update polylogue-rewrite`. It fetches
+    # the package from sinity.cachix.org before updating the lock.
+    polylogue-rewrite.url = "github:Sinity/polylogue/2dcd97809515b6915acbbb28cfc5d917783aeb6e";
 
     # Private repo — fetch via HTTPS through the local gh/git credential helper.
     yt-polisher = {
