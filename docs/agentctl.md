@@ -8,7 +8,7 @@ External tools own the state it reads and writes:
 | Owner     | Owns                                                       | Read through                       |
 | --------- | ---------------------------------------------------------- | ---------------------------------- |
 | pueue     | the queue, its groups (pools), processes, terminal results | `pueue status --json`, `pueue log` |
-| worktrunk | worktree creation, provisioning hooks, removal             | `git worktree list --porcelain`    |
+| Git       | worktree registry and removal                              | `git worktree list --porcelain`    |
 | GitHub    | PRs, review, required checks, merge                        | `gh`                               |
 | Beads     | tasks and claims                                           | `bd ... --json`                    |
 | systemd   | each job's unit, and the timers that start operations      | `systemctl --user`                 |
@@ -323,8 +323,7 @@ group while its running jobs finish. `pueue start --group <pool>` resumes it.
 ## Worktrees
 
 `agentctl worktree clean` is an explicit request to retire completed,
-registered worktrees. It lists them through Git and removes them through
-worktrunk; it does not create checkouts or copy artifacts.
+registered worktrees through Git.
 
 ```sh
 agentctl worktree clean polylogue --path /realm/worktree/finished-change --json
@@ -350,8 +349,9 @@ A shell or editor outside its queue may lose its working directory when the
 checkout is removed. Ignored files go with the checkout.
 
 Before removal, a Git ref under `refs/agentctl/recovery/checkouts/` saves HEAD.
-Agentctl calls `wt remove` in the foreground without process termination,
-deletes the checkout's Cargo cache directory, then deletes its local branch.
+Agentctl calls `git worktree remove`, deletes the checkout's Cargo cache
+directory, then deletes its local branch if it still names the published HEAD
+and no other checkout uses it.
 The remote branch is deleted only while it still names the published HEAD;
 the push checks that exact commit. Errors and retained branches are reported.
 The recovery ref preserves committed source; output needed after retirement

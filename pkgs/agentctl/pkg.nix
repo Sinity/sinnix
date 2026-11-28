@@ -7,7 +7,6 @@
   git,
   gh,
   beads,
-  worktrunk,
   pueue,
   nix,
   systemd,
@@ -26,7 +25,6 @@ let
     git
     gh
     beads
-    worktrunk
     pueue
     nix
     systemd

@@ -3,7 +3,7 @@
 A descriptor (`.agentctl/project.toml`) declares what a project's operations
 mean — argv, pool, result contract, timeout, checkout policy — and
 how to enter its environment. Everything else (queueing, worktrees, review,
-tasks) belongs to pueue, worktrunk, GitHub and Beads.
+tasks) belongs to pueue, Git, GitHub and Beads.
 """
 
 from __future__ import annotations
@@ -12,11 +12,10 @@ import hashlib
 import os
 import re
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
-
-import tomllib
 
 from .environment import build_environment
 from .launch_input import supported_unit_property

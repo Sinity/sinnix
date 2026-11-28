@@ -236,7 +236,6 @@
               "git"
               "beads"
               "beads-with-dolt"
-              "worktrunk"
               "pueue"
             ]
           ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies;

@@ -16,7 +16,6 @@ from agentctl.config import Config, ConfigError, load_config, resolve_project
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
 from agentctl.projects import ProjectConfigError
 from agentctl.pueue import PueueError
-from agentctl.worktrunk import WorktrunkError
 
 from . import shell_pools
 from .calllog import run_binding
@@ -201,7 +200,6 @@ class LocalJobs:
             raise JobOwnerError("unavailable", str(error)) from error
         except (
             job_queries.JobError,
-            WorktrunkError,
             ConfigError,
             ProjectConfigError,
             KeyError,

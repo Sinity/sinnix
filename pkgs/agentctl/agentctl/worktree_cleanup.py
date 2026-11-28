@@ -10,10 +10,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-from . import gitcmd, github, pueue, worktrunk
+from . import gitcmd, github, pueue, worktrees
 from .config import Config
 from .projects import ProjectAdapter
-from .worktrunk import Worktree, WorktrunkError
+from .worktrees import Worktree, WorktreeError
 
 
 class CleanupError(RuntimeError):
@@ -231,20 +231,23 @@ def _unfinished_jobs(path: Path, tasks: Sequence[pueue.Task]) -> list[str]:
 def _remove(project: ProjectAdapter, tree: Worktree, head: str) -> None:
     path = tree.path
     assert path is not None
-    if _git(path, "rev-parse", "HEAD") != head:
-        raise CleanupError("checkout HEAD changed after the publication check")
-    reason = _checkout_changes(project, path)
-    if reason:
-        raise CleanupError(reason)
-    _recovery_ref(project.root, path, head)
-    if _git(path, "rev-parse", "HEAD") != head:
-        raise CleanupError("checkout HEAD changed after the publication check")
-    jobs = _unfinished_jobs(path, list(pueue.tasks().values()))
-    if jobs:
-        raise CleanupError("unfinished job: " + jobs[0])
-    worktrunk.worktrunk_remove(project.root, str(path), keep_branch=True, reap=False)
-    if path.exists() or path.is_symlink():
-        raise CleanupError(f"checkout path remains after removal: {path}")
+    with worktrees.repository_locked(project.root):
+        if _git(path, "rev-parse", "HEAD") != head:
+            raise CleanupError("checkout HEAD changed after the publication check")
+        reason = _checkout_changes(project, path)
+        if reason:
+            raise CleanupError(reason)
+        _recovery_ref(project.root, path, head)
+        if _git(path, "rev-parse", "HEAD") != head:
+            raise CleanupError("checkout HEAD changed after the publication check")
+        jobs = _unfinished_jobs(path, list(pueue.tasks().values()))
+        if jobs:
+            raise CleanupError("unfinished job: " + jobs[0])
+        # Git enforces checkout ownership, lock and cleanliness. The caller
+        # already proved publication and handles branch deletion separately.
+        _git(project.root, "worktree", "remove", "--", str(path))
+        if path.exists() or path.is_symlink():
+            raise CleanupError(f"checkout path remains after removal: {path}")
 
 
 def clean(
@@ -255,7 +258,7 @@ def clean(
     removed: list[str] = []
     kept: list[dict[str, str]] = []
     with project_locked(config, project.project_id):
-        registry = worktrunk.worktrunk_list(project.root)
+        registry = worktrees.registered(project.root)
         candidates = [
             tree
             for tree in registry
@@ -302,7 +305,7 @@ def clean(
                 if tree.branch:
                     if any(
                         other.branch == tree.branch
-                        for other in worktrunk.worktrunk_list(project.root)
+                        for other in worktrees.registered(project.root)
                     ):
                         raise CleanupError(f"branch remains checked out: {tree.branch}")
                     _git(
@@ -318,7 +321,7 @@ def clean(
                     )
                     if note:
                         kept.append({"branch": f"origin/{tree.branch}", "reason": note})
-            except (CleanupError, WorktrunkError, OSError) as error:
+            except (CleanupError, WorktreeError, OSError) as error:
                 detail = f"checkout removed; {error}" if name in removed else str(error)
                 kept.append({"branch": name, "reason": detail})
     return {"project": project.project_id, "removed": removed, "kept": kept}

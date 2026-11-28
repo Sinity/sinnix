@@ -15,13 +15,13 @@ Ignored files are removed with the checkout. An unfinished queue job whose
 working directory is the checkout or one of its subdirectories also prevents
 removal; the result names its task ID, job label and state. Other processes are
 neither inspected nor stopped and can lose their working directory.
+Git keeps checkouts with initialized submodules.
 
 The command saves HEAD under
-`refs/agentctl/recovery/checkouts/<path-hash>/<HEAD>`, runs `wt remove --no-hooks` in the
-foreground without terminating processes, then removes the checkout's exact
-Cargo cache directory and its local and remote branches. Branch deletion
-requires each branch still to name the published HEAD. A failure leaves its
-reason in the command's result. See [the command contract](agentctl.md).
+`refs/agentctl/recovery/checkouts/<path-hash>/<HEAD>`, runs `git worktree remove`,
+then removes the checkout's exact Cargo cache directory. It deletes the local
+and remote branches only if they still name the published HEAD. A failure
+leaves its reason in the command's result. See [the command contract](agentctl.md).
 
 ## Compiler targets
 

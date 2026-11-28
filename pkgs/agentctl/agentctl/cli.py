@@ -1,10 +1,10 @@
-"""agentctl: an in-process CLI over pueue, worktrunk, gh and bd.
+"""agentctl: an in-process CLI over pueue, Git, gh and bd.
 
 Every verb runs to completion in this process, does what it was told, and
 reports.
 
 Reads print tables or JSON; native mutations print JSON and a summary line.
-Worktree cleanup preserves checkout-only bytes and Git history before release.
+Worktree cleanup saves a recovery ref before removing a checkout.
 
 The project is ``--project``, a leading positional that names a configured
 project or a checkout path, or else the checkout enclosing the working
@@ -15,7 +15,7 @@ Exit status, the one table for the package:
   0  done
   1  refused (validation, policy, a missing object) or the action failed
   2  usage
-  3  a tool agentctl drives failed (pueue, wt, gh, git, bd, systemd)
+  3  a tool agentctl drives failed (pueue, git, gh, bd, systemd)
   4  the waited job (``job wait``, ``job start --wait``) did not succeed
 """
 
@@ -54,7 +54,7 @@ from .projects import (
 )
 from .pueue import PueueError
 from .worktree_cleanup import CleanupError
-from .worktrunk import WorktrunkError
+from .worktrees import WorktreeError
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -78,7 +78,7 @@ _SUBSTRATE_ERRORS = (
     CleanupError,
     GithubError,
     PueueError,
-    WorktrunkError,
+    WorktreeError,
 )
 
 PROJECT_HELP = "project id or checkout path (default: the checkout enclosing the working directory)"
