@@ -67,7 +67,6 @@ let
   sqlitePaths = [
     "${config.users.users.${operator}.home}/.local/share/atuin/history.db"
     "${config.users.users.${operator}.home}/.local/share/activitywatch/aw-server-rust/sqlite.db"
-    "${config.sinnix.paths.realmRoot}/project/steering/repo/steering.sqlite"
   ];
   # `-`: an index that does not exist yet (a database not in WAL mode, or a
   # program not running) is not an activation failure.

@@ -224,6 +224,7 @@
         writeClasses = lib.unique (map (source: source.class) sessionDeclarations);
       };
       exclude = {
+        "operator.steering".reason = "The operator retired the Steering workflow; its historical records are preserved.";
         "session.integrations".reason =
           "External integration capture is outside the selected session sources.";
         "session.media".reason = "Screen and microphone capture are outside the selected session sources.";
@@ -241,7 +242,6 @@
           projects = [ "${realm}/project" ];
           notes = [ "${realm}/personal" ];
           raw-log = [ "${realm}/personal/journal/raw-log.md" ];
-          steering = [ "${realm}/project/steering/repo/steering.sqlite" ];
           library = [ "${realm}/library" ];
           documents = [ "${realm}/document" ];
           # The download folder is not read: Sinex stored whole copies of its

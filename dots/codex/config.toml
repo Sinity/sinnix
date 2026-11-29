@@ -56,9 +56,6 @@ trust_level = "trusted"
 [projects."/realm/project/knowledge-extract/repo"]
 trust_level = "trusted"
 
-[projects."/realm/archive/knowledgebase"]
-trust_level = "trusted"
-
 [projects."/realm/activity/communication/irc"]
 trust_level = "trusted"
 
