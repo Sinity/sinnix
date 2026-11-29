@@ -1,13 +1,15 @@
 """Publication checks, recovery refs and cache removal for completed worktrees."""
 
+import json
 import os
 import shutil
 import subprocess
+import threading
+import time
 
 import pytest
 from agentctl import worktree_cleanup as cleanup
-from agentctl import worktrunk
-from agentctl.worktrunk import Worktree
+from agentctl import worktrees
 
 CACHE_TAG = b"Signature: 8a477f597d28d172789f06886806bc55"
 
@@ -38,17 +40,9 @@ def checkout(config, project_root, tmp_path, monkeypatch, fake_pueue):
     (project_root / ".gitignore").write_text("ignored*\n.agentctl/output*\n")
     git(project_root, "add", ".")
     git(project_root, "commit", "-qm", "fixture")
-    path = tmp_path / "checkout"
+    path = tmp_path / "candidate checkout"
     git(project_root, "worktree", "add", "-qb", "candidate", str(path))
-    tree = Worktree(branch="candidate", path=path)
-    registry = [Worktree(branch="master", path=project_root, main=True), tree]
-    monkeypatch.setattr(worktrunk, "worktrunk_list", lambda root: tuple(registry))
-
-    def remove(root, branch, **kwargs):
-        git(root, "worktree", "remove", str(path))
-        registry.remove(tree)
-
-    monkeypatch.setattr(worktrunk, "worktrunk_remove", remove)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
     return config, load_project_adapter(project_root), path
 
 
@@ -70,7 +64,7 @@ def test_cleanup_refuses_reused_foreign_checkout_path(checkout, tmp_path, monkey
     def no_remove(*args, **kwargs):
         raise AssertionError("foreign checkout must refuse before removal")
 
-    monkeypatch.setattr(worktrunk, "worktrunk_remove", no_remove)
+    monkeypatch.setattr(cleanup, "_remove", no_remove)
     reason = drop(checkout)
     assert reason and "another Git repository" in reason
     assert retained.read_bytes() == b"foreign repository content"
@@ -81,14 +75,11 @@ def test_cleanup_keeps_inaccessible_detached_checkout(checkout, monkeypatch):
         pytest.skip("root bypasses directory mode checks")
     _, _, path = checkout
     git(path, "checkout", "--detach")
-    monkeypatch.setattr(
-        worktrunk, "worktrunk_list", lambda root: (Worktree(branch=None, path=path),)
-    )
 
     def no_remove(*args, **kwargs):
         raise AssertionError("unavailable checkout must not reach removal")
 
-    monkeypatch.setattr(worktrunk, "worktrunk_remove", no_remove)
+    monkeypatch.setattr(cleanup, "_remove", no_remove)
     mode = path.stat().st_mode & 0o7777
     path.chmod(0)
     try:
@@ -103,11 +94,15 @@ def test_post_removal_broken_link_is_retained_as_residue(checkout, monkeypatch):
     _, project, path = checkout
     head = git(project.root, "rev-parse", "candidate")
 
-    def remove(root, branch, **kwargs):
-        git(root, "worktree", "remove", str(path))
-        path.symlink_to(path.parent / "absent")
+    run = cleanup._git
 
-    monkeypatch.setattr(worktrunk, "worktrunk_remove", remove)
+    def leave_broken_link(root, *args):
+        result = run(root, *args)
+        if args[:2] == ("worktree", "remove"):
+            path.symlink_to(path.parent / "absent")
+        return result
+
+    monkeypatch.setattr(cleanup, "_git", leave_broken_link)
     reason = drop(checkout)
     assert reason and "remains after removal" in reason
     assert path.is_symlink()
@@ -126,7 +121,7 @@ def test_unreadable_untracked_agent_state_prevents_release(checkout, monkeypatch
     def refuse_removal(*args, **kwargs):
         pytest.fail("release attempted with inaccessible unpublished state")
 
-    monkeypatch.setattr(worktrunk, "worktrunk_remove", refuse_removal)
+    monkeypatch.setattr(cleanup, "_remove", refuse_removal)
     state.chmod(0)
     try:
         reason = drop(checkout)
@@ -238,23 +233,43 @@ def forge(monkeypatch, *rows):
     return calls
 
 
-def test_squash_merged_pull_request_retires_checkout_and_branches(owned, monkeypatch):
+def test_squash_merged_pull_request_retires_checkout_without_scanning_patches(
+    owned, monkeypatch, tmp_path
+):
     config, project, path = owned
     remote = origin(owned)
-    (path / "feature").write_text("published\n")
-    git(path, "add", "feature")
+    (path / "tracked.txt").write_text("published\n")
+    git(path, "add", "tracked.txt")
     git(path, "commit", "-qm", "feature")
     head = git(path, "rev-parse", "HEAD")
     git(path, "push", "-q", "origin", "candidate")
-    merge = squash_merge_on_forge(remote, "published\n")
+
+    clone = tmp_path / "merger"
+    git(tmp_path, "clone", "-q", str(remote), str(clone))
+    git(clone, "config", "user.name", "Fixture")
+    git(clone, "config", "user.email", "fixture@example.test")
+    (clone / "tracked.txt").write_text("published\n")
+    git(clone, "commit", "-qam", "squashed feature")
+    merge = git(clone, "rev-parse", "HEAD")
+    # Worktrunk falls back to patch IDs when the simulated merge conflicts.
+    (clone / "tracked.txt").write_text("edited after merge\n")
+    git(clone, "commit", "-qam", "later edit")
+    git(clone, "push", "-q", "origin", "master")
+
     calls = forge(
         monkeypatch, {"number": 7, "headRefOid": head, "mergeCommit": {"oid": merge}}
     )
     cache(path)
-    result = clean(owned)
+    sibling = tmp_path / "sibling"
+    git(project.root, "worktree", "add", "-qb", "pending", str(sibling))
+    sibling.rename(tmp_path / "temporarily unavailable")
+    trace = tmp_path / "git-trace.jsonl"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+    result = cleanup.clean(config, project, paths=[path])
     assert result["removed"] == ["candidate"] and not result["kept"], result
     assert calls[0][4:6] == ["--head", "candidate"]
     assert not path.exists()
+    assert any(tree.path == sibling for tree in worktrees.registered(project.root))
     assert git(remote, "branch", "--list", "candidate") == ""
     assert git(project.root, "branch", "--list", "candidate") == ""
     assert (
@@ -265,6 +280,14 @@ def test_squash_merged_pull_request_retires_checkout_and_branches(owned, monkeyp
             "--format=%(objectname)",
             "refs/agentctl/recovery",
         ).splitlines()
+    )
+    events = [json.loads(line) for line in trace.read_text().splitlines()]
+    commands = [event["argv"] for event in events if event["event"] == "start"]
+    assert any(
+        argv[-4:] == ["worktree", "remove", "--", str(path)] for argv in commands
+    )
+    assert not any(
+        "patch-id" in argv or {"diff-tree", "--stdin"} <= set(argv) for argv in commands
     )
 
 
@@ -506,16 +529,30 @@ def test_equal_default_tree_removes_squashed_checkout(owned):
     assert clean(owned)["removed"] == ["candidate"]
 
 
-def test_busy_worktree_removal_error_is_reported(owned, monkeypatch):
-    _, _, path = owned
+@pytest.mark.parametrize("change", ["locked", "dirty"])
+def test_git_rejects_last_minute_checkout_changes(owned, monkeypatch, change):
+    _, project, path = owned
+    head = git(path, "rev-parse", "HEAD")
+    pending_tasks = cleanup.pueue.tasks
 
-    def busy(*args, **kwargs):
-        raise worktrunk.WorktrunkError("checkout is busy")
+    def checkout_changed():
+        if change == "locked":
+            git(project.root, "worktree", "lock", str(path), "--reason", "fixture")
+        else:
+            (path / "tracked.txt").write_text("later edit\n")
+        return pending_tasks()
 
-    monkeypatch.setattr(worktrunk, "worktrunk_remove", busy)
+    monkeypatch.setattr(cleanup.pueue, "tasks", checkout_changed)
     result = clean(owned)
-    assert result["kept"] == [{"branch": "candidate", "reason": "checkout is busy"}]
     assert not result["removed"] and path.is_dir()
+    reason = result["kept"][0]["reason"]
+    expected = (
+        "cannot remove a locked working tree"
+        if change == "locked"
+        else "contains modified"
+    )
+    assert expected in reason
+    assert git(project.root, "rev-parse", "refs/heads/candidate") == head
 
 
 @pytest.mark.parametrize("state", ["Queued", "Running", "Paused"])
@@ -550,3 +587,102 @@ def test_ignored_files_are_removed_with_published_checkout(owned):
     result = clean(owned)
     assert result["removed"] == ["candidate"] and not result["kept"]
     assert not path.exists()
+
+
+def test_git_keeps_a_checkout_with_an_initialized_submodule(owned):
+    _, project, path = owned
+    remote = origin(owned)
+    git(
+        project.root,
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        str(remote),
+        "vendor",
+    )
+    git(project.root, "commit", "-qm", "submodule")
+    git(project.root, "push", "-q", "origin", "master")
+    git(path, "merge", "--ff-only", "master")
+    git(path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+    git(path / "vendor", "branch", "local-branch")
+
+    assert git(path, "status", "--porcelain") == ""
+    result = clean(owned)
+    assert not result["removed"]
+    assert "containing submodules" in result["kept"][0]["reason"]
+    assert git(path / "vendor", "rev-parse", "refs/heads/local-branch")
+
+
+def test_removal_keeps_the_branch_for_agentctl_to_retire(owned):
+    _, project, path = owned
+    (path / "tracked.txt").write_text("candidate\n")
+    git(path, "commit", "-qam", "candidate")
+    head = git(path, "rev-parse", "HEAD")
+    git(project.root, "cherry-pick", "--no-commit", head)
+    git(project.root, "commit", "-qm", "squashed candidate")
+    tree = next(
+        tree for tree in worktrees.registered(project.root) if tree.path == path
+    )
+
+    cleanup._remove(project, tree, head)
+
+    assert not path.exists()
+    assert git(project.root, "rev-parse", "refs/heads/candidate") == head
+
+
+def test_detached_recovery_keeps_each_head_for_a_reused_path(owned):
+    _, project, path = owned
+    git(path, "checkout", "-q", "--detach")
+    first = git(path, "rev-parse", "HEAD")
+    git(path, "commit", "--allow-empty", "-qm", "later detached head")
+    second = git(path, "rev-parse", "HEAD")
+
+    first_ref = cleanup._recovery_ref(project.root, path, first)
+    second_ref = cleanup._recovery_ref(project.root, path, second)
+
+    assert first_ref != second_ref
+    assert git(project.root, "rev-parse", f"{first_ref}^{{commit}}") == first
+    assert git(project.root, "rev-parse", f"{second_ref}^{{commit}}") == second
+
+
+def test_listing_marks_main_detached_and_locked_checkouts(owned):
+    _, project, path = owned
+    git(path, "checkout", "-q", "--detach")
+    git(project.root, "worktree", "lock", str(path))
+
+    assert worktrees.registered(project.root) == (
+        worktrees.Worktree(branch="master", path=project.root, main=True),
+        worktrees.Worktree(branch=None, path=path, locked=True),
+    )
+
+
+def test_missing_repository_fails_to_list_checkouts(tmp_path):
+    with pytest.raises(worktrees.WorktreeError):
+        worktrees.registered(tmp_path / "absent")
+
+
+def test_main_and_linked_checkouts_take_the_same_removal_lock(owned):
+    _, project, path = owned
+    events = []
+    start = threading.Barrier(2)
+
+    def hold_lock(root):
+        start.wait(timeout=5)
+        with worktrees.repository_locked(root):
+            events.append(("enter", root))
+            time.sleep(0.05)
+            events.append(("exit", root))
+
+    threads = [
+        threading.Thread(target=hold_lock, args=(root,))
+        for root in (project.root, path)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert [action for action, _ in events] == ["enter", "exit", "enter", "exit"]
+    assert events[0][1] == events[1][1]
+    assert events[2][1] == events[3][1]

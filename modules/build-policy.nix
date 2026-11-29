@@ -105,9 +105,8 @@ in
       unit = "nix-gc.service";
     };
 
-    # RUSTC_WRAPPER remains unset. Per-checkout targets reuse dependencies
-    # through reflink seeds; adding sccache needs measured cross-checkout hits
-    # and a bounded cache, including its artifact-materialization writes.
+    # RUSTC_WRAPPER stays unset here: a project shell sets it to use the
+    # shared compiler cache server (features/dev/languages.nix).
 
     systemd.tmpfiles.rules = lib.mkAfter [
       "d /var/cache/nix-build 0755 root root -"

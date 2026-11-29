@@ -8,7 +8,7 @@ External tools own the state it reads and writes:
 | Owner     | Owns                                                       | Read through                       |
 | --------- | ---------------------------------------------------------- | ---------------------------------- |
 | pueue     | the queue, its groups (pools), processes, terminal results | `pueue status --json`, `pueue log` |
-| worktrunk | worktree creation, provisioning hooks, removal             | `git worktree list --porcelain`    |
+| Git       | worktree registry and removal                              | `git worktree list --porcelain`    |
 | GitHub    | PRs, review, required checks, merge                        | `gh`                               |
 | Beads     | tasks and claims                                           | `bd ... --json`                    |
 | systemd   | each job's unit, and the timers that start operations      | `systemctl --user`                 |
@@ -31,7 +31,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `job list [--project p] [--active] [--all]`                                                   | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
 | `job snapshot [--limit N]`                                                                    | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                   | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
-| `job admit`                                                                                   | release held jobs the job plane's free memory now covers ([memory admission](#memory-admission)); the `agentctl-admit` timer runs it every minute                                                                                                    |
+| `job admit`                                                                                   | release held jobs the host's free memory now covers ([memory admission](#memory-admission)); the `agentctl-admit` timer runs it every minute                                                                                                    |
 | `job clean <id> \| --all-terminal`                                                            | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; inputs and output stay                                                                                                                                                                                  |
 | `worktree clean [p] [--path P]`                                                               | retire completed checkouts whose work is published, keeping any with unpublished or uncommitted work                                                                                                                                                                                                 |
 | `worktree build-output [--root D] [--expire-idle-days N [--apply]]` | what each checkout's build output occupies and when it was last used; with `--expire-idle-days`, remove that output for idle checkouts (a dry run without `--apply`) |
@@ -41,8 +41,9 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 
 `job start --wait --wait-seconds N` and `job wait --timeout-seconds N` bound
 only the caller's wait; a job's runtime limit is always its operation's
-declared `timeout_seconds`. When the
-waited job ends without success, both print its failure lines (nextest
+declared `timeout_seconds`. Without an explicit limit, callers wait for one
+recorded runtime budget. Jobs with no known finite budget use one hour.
+When the waited job ends without success, both print its failure lines (nextest
 verdicts, compiler errors, panics with their message, refusals and the
 `recorded as run N` history pointer) and the log's last lines to stderr.
 The project is `--project`, a leading positional naming a project or checkout
@@ -132,20 +133,23 @@ shows them on unfinished rows with the command and checkout, and gives each
 queued row a `wait` reason: `group-paused`, `dependencies`, `pool-full` (with
 the jobs holding the pool), `priority-order` or `ready`. A job held by
 [memory admission](#memory-admission) has phase `waiting-memory` and reason
-`memory` (its `memory_mib`, the plane's `free_mib` and `ceiling_mib`, and
-`behind` when an older held job may not be passed), or phase `queued` with
-reason `pool-full`, `group-paused` or `deferred`. `job get` reports the same
-reason, `job list` the same phase, and `job start` and `job wait` print the
-line on stderr, e.g. `waiting for memory: needs 6144 MiB, 3284 of 7680 MiB free`.
+`memory` (its `memory_mib`, the `free_mib` it was compared with, `bound`
+saying whether host memory, host memory near oomd's swap rule (`swap`) or
+the job plane's ceiling set that, and `behind`
+when an older held job may not be passed), or phase `queued` with reason
+`pool-full`, `group-paused` or `deferred`. `job get` reports the same reason,
+`job list` the same phase, and `job start` and `job wait` print the line on
+stderr, e.g. `waiting for memory: needs 6144 MiB, 3284 MiB free`.
 `job start --idempotency-key` binds a caller's request to one launch:
 a replay reuses the accepted launch, and an unprovable submission raises
 instead of resubmitting.
 
 `agentctl-run` runs the argv as a transient unit
 `agentctl-<group>-<stem>-<digest>.service` in `agent-ctl-<group>.slice`
-(`ExitType=cgroup`, `KillMode=control-group`, `RuntimeMaxSec=<timeout>`). The
-job ends when the unit's cgroup is empty, so a surviving descendant still holds
-the pool slot. Systemd owns the queued execution deadline; the wrapper waits
+(`ExitType=main`, `KillMode=control-group`, `RuntimeMaxSec=<timeout>`). The
+job ends when its command exits; the wrapper then reads the unit's status and
+stops the unit, which ends any process the command left behind, so a stray
+child never holds the pool slot or its memory. Systemd owns the queued execution deadline; the wrapper waits
 for an actual terminal or missing-unit observation rather than caching a second
 runtime timer. It follows systemd pending and stop-grace states. Temporary
 property-query failures retain ownership and do not end the
@@ -177,13 +181,13 @@ attempt 1. A retry never overwrites an earlier attempt.
 | (refused)   | 125  | refused before starting (vanished workdir, unresolvable command) |
 | `out-of-memory` | 121 | the kernel or systemd-oomd killed the unit (`Result=oom-kill`) |
 
-An `out-of-memory` job was the victim the host chose when agent work reached
-its memory ceiling ([resource control](resource-control.md)); the log ends
-with `killed: out of memory in the agent budget`. Job units carry
-`OOMPolicy=kill`, so the whole unit ends with the killed process. Admission
-counts what jobs use as well as what they reserve, so a recurring kill means
-some job outgrew its reservation: compare the outcomes' `memory_peak_mib`
-(the unit's peak, page cache included) with the operations' `admission`.
+An `out-of-memory` job records a kernel or systemd-oomd kill; the log ends
+with `killed: out of memory (docs/resource-control.md)`. Use the kernel and
+systemd-oomd journals to distinguish a unit or slice ceiling from host-wide
+pressure ([resource control](resource-control.md)). Job units carry
+`OOMPolicy=kill`, so the whole unit ends with the killed process. Compare the
+outcomes' `memory_peak_mib` (the unit's peak, page cache included) with the
+operation's `admission` and the applicable memory limits when diagnosing it.
 
 Terminal outcomes publish retained records and finish events for the event feed. They do not send phone notifications. Producers that require
 operator action use explicit alarm paths.
@@ -256,35 +260,49 @@ slice sits under `agent-ctl.slice`, inside the host's agent budget
 
 A pool declares one fixed `parallel` width. Pueue enforces it. Applying pool
 settings changes widths without restarting the daemon or its running jobs.
-
-**Concurrent builds.** The widths of the pools that run Cargo builds
-(`normal` 1, `bulk` 1, `compile` 1) bound how many run at once within each
-pool, so a job takes its queue slot only when it can run; no job waits inside
-its slot. Across pools, memory admission decides. The ceiling, not the widths,
-protects the host.
+Memory decides how many jobs run in all; a width says how many jobs of one
+kind share the CPU and the disk usefully. Test builds (`normal`) run two at
+once, each in its own checkout; builds in one checkout serialise on its Cargo
+target directory's lock whatever the width.
 
 ### Memory admission
 
 Each pueue group admits on its own, so groups alone would start a build in
-every pool at once and overfill the plane's `MemoryMax`, where the kernel or
-systemd-oomd kills one of them. A job therefore reserves memory: its
-operation's `admission.memory_mib`, else its pool's `memory_mib`. A job with a
-reservation is added to pueue stashed (the launch input records
-`admission.held`) and released into its group when
+every pool at once and overrun the memory the host has free. A job therefore
+reserves memory: its operation's `admission.memory_mib`, else its pool's
+`memory_mib`. A job with a reservation is added to pueue stashed (the launch
+input records `admission.held`) and released into its group when
 
 - the group is running and has a free slot, so the job starts at once, and
-- the plane's free memory covers the reservation.
+- the memory free at that moment covers the reservation.
 
-The plane's committed memory is what it holds now that reclaim cannot free
-(`memory.current` less clean page cache, read from `agent-ctl.slice`), plus
-the part of each running reservation its job has not used yet, plus the whole
-reservation of each released job that has not started. A job using more than
-it reserved is charged what it uses. When no reserved job is running, the
-first held job starts whatever its size, so neither a reservation larger than
-the plane nor memory held by unreserved work blocks the queue for good.
-Pools whose jobs are agents (`agent`, `codex`, the shell pools) reserve
-nothing: an agent waits on builds of its own, and a reservation it held would
-keep them out. Their usage still counts.
+Free memory is the host's `MemAvailable` (`/proc/meminfo`), less a 3.5 GiB
+margin for the desktop and the live services to grow into while a new job
+climbs to its peak, less the growth still expected from jobs already
+admitted: the part of each running reservation its job does not hold yet
+(non-reclaimable memory, `memory.current` less clean page cache) and the
+whole reservation of each released job that has not started. zram swap is
+held in RAM, and systemd-oomd kills jobs once memory and swap are both more
+than its `SwapUsedLimit` (90%) used. So when swap cannot take that growth
+without passing the limit, free memory must also stay above oomd's memory
+line, the same fraction of `MemTotal` (3.1 GiB); admission reads the limit
+from `/etc/systemd/oomd.conf`, and the wait line then says `above the
+out-of-memory line (swap nearly full)`. A running job
+is charged that difference only for its first five minutes, the time by
+which 95% of jobs reach 90% of their peak; after that it is charged what it
+holds, which `MemAvailable` already shows, and a job that grows later is met
+by the margin, swap and the out-of-memory killer acting on agent work. The job plane's room
+under its `MemoryMax` (the ceiling less what the plane holds, less the same
+growth) bounds free memory too; it binds only when the host has more free
+than the backstop allows ([resource control](resource-control.md#memory)).
+The margin is the 99th percentile of how much memory outside agent work rose
+over five minutes, measured over two days of `below` samples in November
+2026. When no reserved job is running, the first held job starts whatever
+its size, so neither a reservation larger than free memory nor memory held
+by unreserved work blocks the queue for good. Pools whose jobs are agents
+(`agent`, `codex`, the shell pools) reserve nothing: an agent waits on builds
+of its own, and a reservation it held would keep them out. Their usage still
+counts, in `MemAvailable`.
 
 Held jobs are released in pueue's order (priority, then task ID) across all
 pools. A smaller job may pass a held one that does not fit until that one has
@@ -295,10 +313,12 @@ There is no daemon. A pass runs under one lock (`<state_dir>/admission.lock`)
 when a job is added or retried, when a job's wrapper finishes (after its unit
 has ended, counting its own slot as free), when a job is cancelled, and every
 minute from `agentctl-admit.timer`, which covers deferrals running out, pools
-resumed by hand and wrappers killed before their own pass. Each pass reads
-pueue's state, the launch inputs and the plane's cgroup afresh, and records
-each release as an `admission` event. `agentctl job admit` runs one pass and
-prints what it released and why the rest wait.
+resumed by hand, wrappers killed before their own pass and memory freed by
+anything else. Each pass reads pueue's state, the launch inputs,
+`/proc/meminfo` and the plane's cgroup afresh, and records each release as an
+`admission` event with the free memory left after it. `agentctl job admit`
+runs one pass and prints what it released, why the rest wait, and how much
+memory is free.
 
 **Pausing work.** `pueue pause --group <pool> --wait` stops new jobs in a
 group while its running jobs finish. `pueue start --group <pool>` resumes it.
@@ -322,8 +342,7 @@ group while its running jobs finish. `pueue start --group <pool>` resumes it.
 ## Worktrees
 
 `agentctl worktree clean` is an explicit request to retire completed,
-registered worktrees. It lists them through Git and removes them through
-worktrunk; it does not create checkouts or copy artifacts.
+registered worktrees through Git.
 
 ```sh
 agentctl worktree clean polylogue --path /realm/worktree/finished-change --json
@@ -349,8 +368,9 @@ A shell or editor outside its queue may lose its working directory when the
 checkout is removed. Ignored files go with the checkout.
 
 Before removal, a Git ref under `refs/agentctl/recovery/checkouts/` saves HEAD.
-Agentctl calls `wt remove` in the foreground without process termination,
-deletes the checkout's Cargo cache directory, then deletes its local branch.
+Agentctl calls `git worktree remove`, deletes the checkout's Cargo cache
+directory, then deletes its local branch if it still names the published HEAD
+and no other checkout uses it.
 The remote branch is deleted only while it still names the published HEAD;
 the push checks that exact commit. Errors and retained branches are reported.
 The recovery ref preserves committed source; output needed after retirement
@@ -415,7 +435,7 @@ generation; reboot remains a separate action.
 | `arguments`           | `none`, or `required` when the caller must pass a selector after `--`                                                                                                                                                                                                                                                                             |
 | `cache`               | `none` (default), or `tree+environment` to answer a request from an active or successful job with the same clean content tree, environment and arguments, in any checkout of the project and at any commit; after the queue entry is cleaned, its retained outcome still answers (`<state_dir>/results/` maps each request key to its newest job) |
 | `scratch`             | `nvme` (default) or `tmpfs`                                                                                                                                                                                                                                                                                                                       |
-| `admission`           | `{ memory_mib }`: the memory the job reserves in the job plane ([memory admission](#memory-admission)), overriding its pool's default; exported as `AGENTCTL_ADMISSION_MEMORY_MIB`. It is not a unit limit                                                                                                                                        |
+| `admission`           | `{ memory_mib }`: the memory the job reserves ([memory admission](#memory-admission)), overriding its pool's default; exported as `AGENTCTL_ADMISSION_MEMORY_MIB`. It is not a unit limit                                                                                                                                                         |
 | `unit_properties`     | resource limits for the unit, e.g. `["MemoryMax=3G", "IOReadBandwidthMax=/realm 20M"]`                                                                                                                                                                                                                                                            |
 | `announce`            | `true` for an operation that changes the live machine: its caller is told which other announced jobs are queued or running |
 | `retry_after_reboot` | `true` permits automatic retry of a captured attempt killed by reboot. The default is false. |

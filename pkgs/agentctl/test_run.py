@@ -498,7 +498,8 @@ def test_a_declared_pool_runs_the_child_as_a_service(
     fake_systemd: FakeSystemd,
     fake_pueue: FakePueue,
 ) -> None:
-    """The unit is recoverable from pueue; wrapper completion follows its cgroup."""
+    """The unit is recoverable from pueue; the job ends with its command, and
+    the wrapper's stop of the unit ends whatever the command left behind."""
     launch = write_launch(
         tmp_path,
         pool="pytest",
@@ -513,7 +514,7 @@ def test_a_declared_pool_runs_the_child_as_a_service(
     assert "--slice=agent-ctl-pytest.slice" in argv
     assert "--collect" not in argv
     for setting in (
-        "ExitType=cgroup",
+        "ExitType=main",
         "KillMode=control-group",
         "RemainAfterExit=yes",
         "IOAccounting=yes",
@@ -1283,7 +1284,7 @@ def test_build_units_rank_first_for_the_oom_killers(
     assert "ManagedOOMPreference=avoid" not in argv
 
 
-def test_an_out_of_memory_kill_tells_the_owner_where_it_happened(
+def test_an_out_of_memory_kill_reports_the_observed_outcome(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
     fake_systemd.terminal(Result="oom-kill", ExecMainCode="killed", ExecMainStatus="9")
@@ -1294,7 +1295,7 @@ def test_an_out_of_memory_kill_tells_the_owner_where_it_happened(
     record = outcome_of(tmp_path)
     assert record["outcome"] == "out-of-memory"
     assert record["systemd_result"] == "oom-kill"
-    assert "killed: out of memory in the agent budget" in log_of(tmp_path)
+    assert "killed: out of memory (docs/resource-control.md)" in log_of(tmp_path)
 
 
 def test_output_larger_than_eight_mb_is_preserved_completely(tmp_path: Path) -> None:
@@ -1393,24 +1394,29 @@ def test_the_launch_input_survives_for_a_restart(tmp_path: Path) -> None:
     assert main([str(launch)]) == 0
 
 
-def test_the_wrapper_returns_only_once_the_unit_cgroup_is_empty(
+def test_the_job_ends_with_its_command_and_ends_what_it_left_behind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_pueue: FakePueue
 ) -> None:
-    """Proven against the user manager: the leader exits at once, the child
-    holds the cgroup, and the wait ends with the child."""
+    """Proven against the user manager: the command exits at once and leaves
+    a child that would run for five minutes. The job is over when the command
+    exits, and the child does not outlive it to hold the pool slot."""
     user_manager()
     monkeypatch.setenv("PUEUE_GROUP", "fixture")
+    child = tmp_path / "child.pid"
     launch = write_launch(
-        tmp_path, argv=["sh", "-c", "sleep 1 & exit 0"], timeout_seconds=60
+        tmp_path,
+        argv=["sh", "-c", f"sleep 300 & echo $! > {child}; exit 0"],
+        timeout_seconds=600,
     )
 
     started = time.monotonic()
     assert main([str(launch)]) == 0
     elapsed = time.monotonic() - started
 
-    assert elapsed >= 1.0, "the wrapper returned while its unit still ran"
+    assert elapsed < 60, "the wrapper waited for the command's leftover child"
     assert outcome_of(tmp_path)["outcome"] == "success"
     assert outcome_of(tmp_path)["unit"] == unit_for(launch, "fixture")
+    assert not Path(f"/proc/{child.read_text().strip()}").exists()
 
 
 def test_retry_stops_the_unit_left_by_its_killed_wrapper(

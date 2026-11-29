@@ -1,10 +1,10 @@
-"""agentctl: an in-process CLI over pueue, worktrunk, gh and bd.
+"""agentctl: an in-process CLI over pueue, Git, gh and bd.
 
 Every verb runs to completion in this process, does what it was told, and
 reports.
 
 Reads print tables or JSON; native mutations print JSON and a summary line.
-Worktree cleanup preserves checkout-only bytes and Git history before release.
+Worktree cleanup saves a recovery ref before removing a checkout.
 
 The project is ``--project``, a leading positional that names a configured
 project or a checkout path, or else the checkout enclosing the working
@@ -15,7 +15,7 @@ Exit status, the one table for the package:
   0  done
   1  refused (validation, policy, a missing object) or the action failed
   2  usage
-  3  a tool agentctl drives failed (pueue, wt, gh, git, bd, systemd)
+  3  a tool agentctl drives failed (pueue, git, gh, bd, systemd)
   4  the waited job (``job wait``, ``job start --wait``) did not succeed
 """
 
@@ -54,7 +54,7 @@ from .projects import (
 )
 from .pueue import PueueError
 from .worktree_cleanup import CleanupError
-from .worktrunk import WorktrunkError
+from .worktrees import WorktreeError
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -62,7 +62,6 @@ EXIT_USAGE = 2
 EXIT_SUBSTRATE = 3
 EXIT_JOB_NOT_SUCCEEDED = 4
 
-DEFAULT_WAIT_SECONDS = 3_600
 DEFAULT_EVENT_LINES = 40
 FOLLOW_POLL_SECONDS = 1.0
 MAX_EVENT_LINE_BYTES = 1024 * 1024
@@ -79,7 +78,7 @@ _SUBSTRATE_ERRORS = (
     CleanupError,
     GithubError,
     PueueError,
-    WorktrunkError,
+    WorktreeError,
 )
 
 PROJECT_HELP = "project id or checkout path (default: the checkout enclosing the working directory)"
@@ -208,8 +207,7 @@ def parser() -> argparse.ArgumentParser:
     start.add_argument(
         "--wait-seconds",
         type=int,
-        default=DEFAULT_WAIT_SECONDS,
-        help="how long --wait waits; the job's runtime limit is the operation's declared timeout_seconds",
+        help="how long --wait waits (defaults to the operation's runtime budget)",
     )
     start.add_argument(
         "--idempotency-key",
@@ -305,13 +303,17 @@ def parser() -> argparse.ArgumentParser:
     _output_arguments(clean)
     admit = job_verbs.add_parser(
         "admit",
-        help="release held jobs the job plane's free memory now covers",
+        help="release held jobs the host's free memory now covers",
     )
     _output_arguments(admit)
     wait = job_verbs.add_parser("wait")
     wait.add_argument("task_id", type=int)
     _job_id_option(wait)
-    wait.add_argument("--timeout-seconds", type=int, default=DEFAULT_WAIT_SECONDS)
+    wait.add_argument(
+        "--timeout-seconds",
+        type=int,
+        help="how long to wait (defaults to the operation's runtime budget)",
+    )
     _output_arguments(wait)
 
     view = verbs.add_parser("view", help="the operator screen")
@@ -545,9 +547,9 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     if verb == "admit":
         passed = admission.admit(config)
         free = (
-            f"{passed['ceiling_mib'] - passed['committed_mib']} of {passed['ceiling_mib']} MiB free"
-            if passed["ceiling_mib"] is not None
-            else "no plane ceiling"
+            f"{passed['free_mib']} MiB free"
+            if passed["free_mib"] is not None
+            else "free memory unknown"
         )
         out.write(
             passed,

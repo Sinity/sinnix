@@ -1,21 +1,30 @@
-"""Memory admission across pools: a job starts only when the job plane holds it.
+"""Memory admission across pools: a job starts when the host has room for it.
 
 Each pueue group admits its own jobs, so groups alone let several large builds
-start together and overfill the plane's ``MemoryMax``, where the kernel or
-systemd-oomd kills one of them. A job with a memory reservation (its
-operation's ``admission.memory_mib``, else its pool's ``memory_mib``) is
-therefore added to pueue stashed and released into its group only when
+start together and overrun the memory the host has free, where the kernel or
+systemd-oomd kills one of them. A job with a memory reservation is therefore
+added to pueue stashed and released into its group only when
 
 - its group is running and has a free slot, so a released job starts at once
   and never waits inside a slot it occupies, and
-- the plane's free memory covers the reservation.
+- the memory free at this moment covers the reservation.
 
-Committed memory is what the plane uses now, page cache excluded, plus the
-part of each running reservation its job has not used yet, plus the whole
-reservation of every released job that has not started. When no reserved job
-is running, the first held job is released whatever its size: a reservation
-larger than the plane, or memory held by unreserved work (agents in the
-plane waiting on these very jobs) never blocks the queue for good.
+A job reserves its operation's ``admission.memory_mib``, else its pool's
+``memory_mib``; zero (agent pools) reserves nothing.
+
+Free memory is the host's ``MemAvailable`` less ``MARGIN_MIB`` for the
+desktop and the live services to grow into, less the growth still
+expected from jobs already admitted: for a running job, its reservation less
+what it holds now that reclaim cannot free; for a released job that has not
+started, its whole reservation. When swap cannot take that growth without passing
+systemd-oomd's ``SwapUsedLimit``, free memory must also stay above oomd's
+memory line (the same fraction of ``MemTotal``), where it would start
+killing jobs. When the job plane has a ``MemoryMax``, the plane's own room
+under it (ceiling less current use less the same growth) bounds free memory
+too. When no reserved job is running, the first held job is released whatever
+its size: a reservation larger than free memory, or memory held by
+unreserved work (agents waiting on these very jobs) never blocks the queue
+for good.
 
 Held jobs are released in pueue's order (priority, then task id) across all
 pools. A smaller job may pass one that does not fit, until that one has
@@ -24,7 +33,8 @@ waited ``HEAD_OF_LINE_SECONDS``; from then on nothing passes it.
 There is no daemon. A pass runs, under one lock, when a job is added or
 retried, when a job's wrapper finishes, when a job is cancelled, and from the
 ``agentctl-admit`` timer; every pass recomputes from pueue's state, the launch
-inputs and the plane's cgroup, so no pass depends on another having run.
+inputs, ``/proc/meminfo`` and the plane's cgroup, so no pass depends on
+another having run.
 """
 
 from __future__ import annotations
@@ -46,22 +56,76 @@ from .run import POOL_SLICE_PREFIX, append_event, systemd_environment
 
 PLANE_SLICE = f"{POOL_SLICE_PREFIX}.slice"
 CGROUP_ROOT = Path("/sys/fs/cgroup")
+MEMINFO = Path("/proc/meminfo")
+OOMD_CONFIG = Path("/etc/systemd/oomd.conf")
+# systemd-oomd's own default for SwapUsedLimit.
+DEFAULT_SWAP_USED_LIMIT = 0.9
 # How long a held job that does not fit may be passed by smaller ones. Long
 # enough that a type check slips in beside a running build, short enough that
 # a full check is not starved by a stream of small jobs.
 HEAD_OF_LINE_SECONDS = 600
 MIB = 1024 * 1024
+# Free memory left for the desktop and the live services to grow into while
+# a newly started job climbs to its peak (95% of jobs reach 90% of their peak
+# within 314 s). Measured with below on 27-29 November 2026, two days at one
+# sample a second: over any five minutes, memory outside agent work rose by
+# at most 3,559 MiB in 99% of windows (median 839, maximum 7,143).
+MARGIN_MIB = 3584
+# How long a running job is charged its unused reservation: the same five
+# minutes. Of the 68 job units that ran longer (27-29 November), 59 grew by
+# less than 1 GiB afterwards; no operation grew late in most of its runs.
+GROWTH_SECONDS = 300
 _HOLDING_STATES = frozenset({"Running", "Paused"})
 
 
 @dataclass(frozen=True)
 class Plane:
-    """The job plane's ceiling and what it holds that reclaim cannot free."""
+    """The host's free memory and the job plane's ceiling and usage."""
 
     ceiling_mib: int | None
     used_mib: int
     # Non-reclaimable memory of each job unit in the plane, by unit name.
     units_mib: Mapping[str, int] = field(default_factory=dict)
+    # The host's MemAvailable at the moment of the read.
+    available_mib: int | None = None
+    # MemTotal, SwapTotal and swap in use, for systemd-oomd's swap rule.
+    total_mib: int = 0
+    swap_total_mib: int = 0
+    swap_used_mib: int = 0
+    # oomd's SwapUsedLimit as a fraction.
+    swap_limit: float = DEFAULT_SWAP_USED_LIMIT
+
+
+def _meminfo(meminfo: Path = MEMINFO) -> dict[str, int]:
+    """``/proc/meminfo`` in MiB; empty when unreadable."""
+    values: dict[str, int] = {}
+    try:
+        for line in meminfo.read_text().splitlines():
+            name, _, rest = line.partition(":")
+            fields = rest.split()
+            if fields and fields[0].isdigit():
+                values[name] = int(fields[0]) // 1024
+    except OSError:
+        return {}
+    return values
+
+
+def _available_mib(meminfo: Path = MEMINFO) -> int | None:
+    """``MemAvailable``: free memory plus what reclaim can free without swap."""
+    return _meminfo(meminfo).get("MemAvailable")
+
+
+def _swap_used_limit(config: Path = OOMD_CONFIG) -> float:
+    """systemd-oomd's ``SwapUsedLimit``: it kills agent work when both memory
+    and swap are more than this fraction used."""
+    try:
+        for line in config.read_text().splitlines():
+            name, _, value = line.strip().partition("=")
+            if name.strip() == "SwapUsedLimit" and value.strip().endswith("%"):
+                return float(value.strip()[:-1]) / 100
+    except (OSError, ValueError):
+        pass
+    return DEFAULT_SWAP_USED_LIMIT
 
 
 def _unreclaimable_mib(cgroup: Path) -> int | None:
@@ -83,10 +147,20 @@ def _unreclaimable_mib(cgroup: Path) -> int | None:
 
 
 def read_plane() -> Plane | None:
-    """The plane's ``MemoryMax`` and usage, or None when systemd cannot say.
+    """Free host memory and the plane's ``MemoryMax`` and usage, or None when
+    neither the kernel nor systemd can say.
 
-    A plane without a ceiling (``infinity``) admits by pool slots alone.
+    A plane without a ceiling (``infinity``) is bounded by host memory alone.
     """
+    memory = _meminfo()
+    host = {
+        "available_mib": memory.get("MemAvailable"),
+        "total_mib": memory.get("MemTotal", 0),
+        "swap_total_mib": memory.get("SwapTotal", 0),
+        "swap_used_mib": memory.get("SwapTotal", 0) - memory.get("SwapFree", 0),
+        "swap_limit": _swap_used_limit(),
+    }
+    available = host["available_mib"]
     try:
         completed = subprocess.run(
             [
@@ -104,9 +178,9 @@ def read_plane() -> Plane | None:
             env=systemd_environment(),
         )
     except (OSError, subprocess.SubprocessError):
-        return None
-    if completed.returncode != 0:
-        return None
+        completed = None
+    if completed is None or completed.returncode != 0:
+        return Plane(None, 0, {}, **host) if available is not None else None
     properties = dict(
         line.partition("=")[::2]
         for line in completed.stdout.splitlines()
@@ -116,7 +190,7 @@ def read_plane() -> Plane | None:
     ceiling = int(maximum) // MIB if maximum.isdigit() else None
     group = properties.get("ControlGroup", "")
     if not group:
-        return Plane(ceiling, 0)
+        return Plane(ceiling, 0, {}, **host)
     root = CGROUP_ROOT / group.lstrip("/")
     units: dict[str, int] = {}
     for directory, children, _ in os.walk(root):
@@ -125,7 +199,7 @@ def read_plane() -> Plane | None:
                 if (used := _unreclaimable_mib(Path(directory) / child)) is not None:
                     units[child] = used
         children[:] = [child for child in children if child.endswith(".slice")]
-    return Plane(ceiling, _unreclaimable_mib(root) or 0, units)
+    return Plane(ceiling, _unreclaimable_mib(root) or 0, units, **host)
 
 
 def reservation(document: Mapping[str, Any] | None) -> int:
@@ -181,9 +255,37 @@ class Plan:
 
     release: list[Task]
     waits: dict[int, dict[str, Any]]
-    committed_mib: int
-    ceiling_mib: int | None
+    # Memory free after this pass's releases; None without any reading.
+    free_mib: int | None
     documents: dict[int, dict[str, Any]]
+
+
+def _free(
+    plane: Plane | None, margin: int, growth: int, need: int = 0
+) -> tuple[int | None, str]:
+    """Free memory and which bound sets it: the host, the host near
+    systemd-oomd's swap rule, or the plane's ceiling.
+
+    oomd kills agent work once memory and swap are both more than
+    ``swap_limit`` used. While swap can take the new growth without passing
+    that line, the kernel can make room by swapping; once it cannot, the
+    desktop's and services' growth (the margin) has to fit above oomd's
+    memory line too.
+    """
+    bounds: list[tuple[int, str]] = []
+    if plane is not None and plane.available_mib is not None:
+        host = plane.available_mib - margin - growth
+        swap_room = plane.swap_limit * plane.swap_total_mib - plane.swap_used_mib
+        if plane.swap_total_mib and swap_room < growth + need:
+            line = int((1 - plane.swap_limit) * plane.total_mib)
+            bounds.append((host - line, "swap"))
+        else:
+            bounds.append((host, "host"))
+    if plane is not None and plane.ceiling_mib is not None:
+        bounds.append((plane.ceiling_mib - plane.used_mib - growth, "ceiling"))
+    if not bounds:
+        return None, "none"
+    return min(bounds)
 
 
 def plan(
@@ -194,7 +296,7 @@ def plan(
     exclude: int | None = None,
     now: datetime | None = None,
 ) -> Plan:
-    """Decide which held jobs start now, from one queue snapshot and plane read.
+    """Decide which held jobs start now, from one queue snapshot and memory read.
 
     ``exclude`` is a task whose wrapper is finishing: its unit is gone, so it
     holds neither memory nor, a moment from now, its slot.
@@ -211,9 +313,10 @@ def plan(
         if (document := read_launch_input(config, task)) is not None
     }
     units = plane.units_mib if plane is not None else {}
-    # The excluded wrapper has already stopped its unit, so the plane's usage
-    # no longer includes it.
-    committed = plane.used_mib if plane is not None else 0
+    margin = MARGIN_MIB
+    # Growth still expected from admitted jobs. What they hold now is already
+    # missing from MemAvailable and counted in the plane's usage.
+    growth = 0
     reserved_active = False
     occupied: dict[str, int] = {}
     for task_id, task in tasks.items():
@@ -222,8 +325,12 @@ def plan(
             occupied[task.group] = occupied.get(task.group, 0) + 1
             if reserved:
                 reserved_active = True
-                used = units.get(unit_of(task) or "", 0)
-                committed += max(0, reserved - used)
+                # A job that has run GROWTH_SECONDS has shown what it uses:
+                # what it holds is already missing from MemAvailable. Later
+                # growth is met by the margin, swap and the OOM killer.
+                if _seconds_since(task.started_at, moment) < GROWTH_SECONDS:
+                    used = units.get(unit_of(task) or "", 0)
+                    growth += max(0, reserved - used)
         elif task.status == "Queued" and not any(
             dependency in live.tasks for dependency in task.dependencies
         ):
@@ -231,8 +338,7 @@ def plan(
             occupied[task.group] = occupied.get(task.group, 0) + 1
             if reserved:
                 reserved_active = True
-                committed += reserved
-    ceiling = plane.ceiling_mib if plane is not None else None
+                growth += reserved
     held = sorted(
         (
             task
@@ -258,12 +364,12 @@ def plan(
         if width and occupied.get(task.group, 0) >= width:
             waits[task.task_id] = {"reason": "pool-full"}
             continue
-        free = None if ceiling is None else ceiling - committed
+        free, bound = _free(plane, margin, growth, need)
         memory = {
             "reason": "memory",
             "memory_mib": need,
             "free_mib": max(0, free) if free is not None else None,
-            "ceiling_mib": ceiling,
+            "bound": bound,
         }
         if blocking is not None:
             waits[task.task_id] = {
@@ -277,7 +383,7 @@ def plan(
             continue
         if free is None or need <= free or not reserved_active:
             release.append(task)
-            committed += need
+            growth += need
             reserved_active = True
             occupied[task.group] = occupied.get(task.group, 0) + 1
             continue
@@ -288,7 +394,8 @@ def plan(
         )
         if waited >= HEAD_OF_LINE_SECONDS:
             blocking = task
-    return Plan(release, waits, committed, ceiling, documents)
+    free, _ = _free(plane, margin, growth)
+    return Plan(release, waits, free, documents)
 
 
 def _lock_path(config: Config) -> Path:
@@ -335,8 +442,7 @@ def admit(config: Config, *, exclude: int | None = None) -> dict[str, Any]:
                     "kind": "admission",
                     "phase": "released",
                     **row,
-                    "committed_mib": decided.committed_mib,
-                    "ceiling_mib": decided.ceiling_mib,
+                    "free_mib": decided.free_mib,
                 },
             )
     return {
@@ -345,8 +451,7 @@ def admit(config: Config, *, exclude: int | None = None) -> dict[str, Any]:
             {"task_id": task_id, **wait}
             for task_id, wait in sorted(decided.waits.items())
         ],
-        "committed_mib": decided.committed_mib,
-        "ceiling_mib": decided.ceiling_mib,
+        "free_mib": decided.free_mib,
     }
 
 
@@ -371,7 +476,11 @@ def wait_line(wait: Mapping[str, Any]) -> str:
         return f"waiting: {wait.get('reason')}"
     line = f"waiting for memory: needs {wait.get('memory_mib')} MiB"
     if wait.get("free_mib") is not None:
-        line += f", {wait['free_mib']} of {wait.get('ceiling_mib')} MiB free"
+        line += f", {wait['free_mib']} MiB free"
+        if wait.get("bound") == "ceiling":
+            line += " under the job plane's ceiling"
+        elif wait.get("bound") == "swap":
+            line += " above the out-of-memory line (swap nearly full)"
     if isinstance(behind := wait.get("behind"), Mapping):
         line += f", behind {behind.get('label')} (task {behind.get('task_id')})"
     return line

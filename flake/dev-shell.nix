@@ -176,7 +176,6 @@
           "git"
           "beads"
           "beads-with-dolt"
-          "worktrunk"
           "pueue"
         ]
       ) scriptPkgs.agentctl.runtimeDependencies;

@@ -408,17 +408,8 @@ in
         assert lib.assertMsg (
           declaredPools ? compile && poolSlices ? agent-ctl-compile
         ) "type and lint checks have a pool and slice of their own";
-        # The job plane holds one test build beside one check.
-        assert lib.assertMsg (
-          declaredPools.normal.parallel == 1 && declaredPools.compile.parallel == 1
-        ) "normal and compile each admit one Cargo build";
-        # Memory admission: one test build and one type check fit the plane
-        # together, and an agent never holds a reservation that would keep
-        # out the builds it waits on.
-        assert lib.assertMsg (
-          (declaredPools.normal.memory_mib + declaredPools.compile.memory_mib) * 1024 * 1024
-          <= sliceBytes userSlices.agent-ctl.MemoryMax
-        ) "a test build's and a type check's reservations must fit the job plane together";
+        # An agent never holds a reservation that would keep out the builds
+        # it waits on.
         assert lib.assertMsg (lib.all (name: declaredPools.${name}.memory_mib == 0) [
           "agent"
           "codex"
@@ -433,10 +424,9 @@ in
         assert lib.assertMsg
           (
             # Agent work's runaway-prone slices each fit, with the kernel
-            # reserve, the zram store and every protected line of the host
-            # budget, in physical memory; the sessions have no ceiling; and
-            # the desktop's guarantee in that budget is the one its slices
-            # carry.
+            # reserve and every protection outside agent work, in physical
+            # memory; the sessions have no ceiling; and the desktop's
+            # guarantee in that budget is the one its slices carry.
             lib.all (name: userSlices ? ${name}) [
               "agent-cli"
               "agent-tool"
@@ -453,7 +443,7 @@ in
             && !(budget ? ManagedOOMSwap)
             &&
               lib.max (sliceBytes managedWork.MemoryMax) (sliceBytes userSlices.agent-tool.MemoryMax)
-              + (hostBudget.kernel + hostBudget.zram + hostBudget.protected) * 1024 * 1024
+              + (hostBudget.kernel + hostBudget.protected) * 1024 * 1024
               <= hostBudget.ram * 1024 * 1024
             && hostBudget.desktop * 1024 * 1024 == sliceBytes runtimeDefaults.slices.system.user.MemoryMin
             # The desktop's guarantee is hard, and every ancestor carries it.
