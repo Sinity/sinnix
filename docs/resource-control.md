@@ -114,9 +114,20 @@ services, capture producers), so agent work, the other child of the user
 manager, inherits only the part of those currently unused.
 
 Memory no protection covers (the desktop above its guarantee, a service
-between its protection and its ceiling, Nix builds in `nix-build.slice`, 10G
-high, 12G max, and backups) competes with agent work under reclaim, and agent
-work is the largest unprotected consumer.
+between its protection and its ceiling, rebuild evaluations in the user
+`nix-build.slice`, 10G high and 12G max, the Nix daemon's builders, and
+backups) competes with agent work under reclaim, and agent work is the
+largest unprotected consumer.
+
+The Nix daemon's builders run in the system `nix-build.slice`, outside the
+unit of the job or rebuild that asked for them, so admission neither sees
+their memory in advance nor charges it to that job. Their slice stops at
+6 GiB with no swap: there the kernel ends the largest builder, the daemon
+keeps running and that build fails as out of memory. On 30 November two
+four-core C++ builds grew from 0.2 to 9.9 GiB in 32 s, with the host at
+10 GiB available and the slice's ceiling then at 12G; the host ran out and
+earlyoom killed four processes, two of them bystanders. Over the two days
+before, builders held at most 0.9 GiB.
 
 ### What is killed
 

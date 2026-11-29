@@ -8,8 +8,8 @@ let
   # IOLatency shares incompatible blkcg delay state with IOCost, so these
   # policies use relative weights rather than simultaneous latency targets.
 
-  # Two four-core builds fit the 10G ceiling with bounded swap and low weights;
-  # pressure killing would terminate nix-daemon and every connected client.
+  # The user nix-build.slice holds a rebuild's evaluation (2.5-6.4 GiB);
+  # pressure killing would terminate it.
   buildSlicePolicy = {
     IOAccounting = true;
     CPUWeight = 20;
@@ -17,6 +17,25 @@ let
     MemoryHigh = "10G";
     MemoryMax = "12G";
     MemorySwapMax = "4G";
+  };
+  # The Nix daemon and its builders, started on behalf of agent jobs and
+  # rebuilds but outside their units, so admission neither sees nor charges
+  # them. At 00:17 on 30 November two four-core C++ builds grew from 0.2 to
+  # 9.9 GiB in 32 s while the host had 10 GiB available; the old 10G high and
+  # 12G max sat above that, so nothing fired inside the slice and earlyoom
+  # killed four processes host-wide, two of them bystanders. Over the two
+  # days before, builders held at most 0.9 GiB, and the host had at least
+  # 5.4 GiB available 90% of the time. At 6G the kernel ends the largest
+  # builder inside the slice (nix-daemon keeps running, OOMPolicy=continue)
+  # and that build fails as out of memory, before the host runs out. No
+  # MemoryHigh: it throttles without ever killing. No swap: a compiler
+  # pushed into zram thrashes instead of failing.
+  builderSlicePolicy = {
+    IOAccounting = true;
+    CPUWeight = 20;
+    IOWeight = 20;
+    MemoryMax = "6G";
+    MemorySwapMax = "0";
   };
 
   # The desktop's guarantee in MiB (MemoryMin: never reclaimed). Measured
@@ -323,7 +342,7 @@ rec {
         IOAccounting = true;
         IOWeight = 25;
       };
-      nix-build = buildSlicePolicy;
+      nix-build = builderSlicePolicy;
       system-critical = {
         IOAccounting = true;
         CPUWeight = 400;
