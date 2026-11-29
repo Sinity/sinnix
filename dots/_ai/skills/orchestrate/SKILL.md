@@ -76,19 +76,15 @@ next, not on supervising progress.
   review only the delta and affected invariants. Report unmet criteria honestly.
   Implementation, testing, and self-review stay with one owner, never split
   into handoffs or a separate reviewer stage.
-- A worker owns its change until it is merged: when the check it needs is
-  queued, it blocks on that job (`agentctl job wait <task> --job-id <id>`) and
-  merges on the exact tested head, instead of ending its turn with the merge
-  left to someone else. It hands completion directly to the next dependent
-  owner and reports new blockers, decisions or completed delivery. Publication
-  follows the repository's actual gates.
-  The wait and the merge are one chained command, never a hand-written
-  script: `agentctl job wait <task> --job-id <id> && gh pr merge <n>
-  --squash --match-head-commit <sha>`; where the forge runs the check, `gh pr
-  checks <n> --required --watch --interval 60 && gh pr merge <n> --squash
-  --match-head-commit <sha>`. GitHub auto-merge is not used: armed on clean,
-  green heads it sometimes never fires. The watch polls once a minute because
-  every agent on the account shares one hourly GitHub API limit.
+- Assign each check, measured run or release to one owner. If the repository's
+  landing queue already watches the check and merges, let it do both. Where
+  the owner must merge, chain the merge of the exact tested head to the
+  required check's success. Reuse that result for dependent work.
+- A worker waiting only for a predecessor records its next command and the
+  event that makes it runnable on the existing task, hands them to the owner
+  of that event, and ends its turn. That owner resumes the worker once when
+  it can act. Keep one waiter for the job that controls the next decision.
+  Report a completion, a changed decision or a failure that needs help.
 - A review hold is recorded in the PR description with its open findings; the
   owner merges only the head that addresses them.
 - Before merging, follow the repository's branch-update policy and let the
@@ -129,8 +125,7 @@ allocation trials.
 
 Review composition and changed seams, using worker evidence for unchanged
 parts. Check the requested outcome, affected invariants, and honest test scope;
-do not repeat the worker's review of an unchanged prompt. Run the full check on
-the head being merged. Integration that needs repeated build-and-fix rounds
+do not repeat the worker's review of an unchanged prompt. Use the repository's required check for the exact head or combined tree being merged. Integration that needs repeated build-and-fix rounds
 goes to a worker with a fresh context; the coordinator keeps the decisions.
 Preserve stronger
 evidence for actual deployment, reset, data loss, or paid vector preservation.
