@@ -535,6 +535,57 @@ in
           jq -s -e 'any(.[1:][]; .[1] == "o" and (.[2] | contains("output")))' \
             "$(dirname "$session_json")/session.cast" >/dev/null
         '';
+        # The recorder wrapper is killed outright (the out-of-memory killer,
+        # SIGKILL) while a command keeps printing, so its own hang-up code
+        # never runs. asciinema must die with it; its exit closes the
+        # session's terminal and the kernel hangs up the shell and the
+        # command, so none of them outlives the wrapper.
+        terminal-capture-wrapper-killed = mkInteractiveCheck "sinnix-terminal-capture-wrapper-killed-check" ''
+          typed="echo \$\$ > '$TMPDIR/shell.pid'; sh -c 'echo \$\$ > \"$TMPDIR/job.pid\"; while :; do echo output; sleep 0.01; done'"$'\n'
+          (
+            until test -e "$TMPDIR/shell-ready"; do sleep 0.05; done
+            printf '%s' "$typed"
+            exec sleep 300 2>/dev/null
+          ) | launch_session &
+          deadline=$((SECONDS + 60))
+          until test -s "$TMPDIR/job.pid"; do
+            if ((SECONDS >= deadline)); then cat "$TMPDIR/typescript" >&2; exit 1; fi
+            sleep 0.05
+          done
+          sleep 1
+          running() {
+            local pid
+            for pid in "$@"; do
+              if test -r "/proc/$pid/stat" && [[ "$(cut -d' ' -f3 "/proc/$pid/stat")" != Z ]]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+          processes_named() {
+            local stat
+            for stat in /proc/[0-9]*/stat; do
+              [[ "$(cat "$stat" 2>/dev/null)" == *"($1) "[!Z]* ]] && echo "''${stat//[!0-9]/}"
+            done
+            return 0
+          }
+          recorder="$(processes_named asciinema)"
+          test -n "$recorder"
+          # The wrapper is asciinema's parent.
+          wrapper="$(cut -d' ' -f4 "/proc/$recorder/stat")"
+          grep -q sinnix-terminal-capture-writer "/proc/$wrapper/cmdline"
+          kill -KILL "$wrapper"
+          deadline=$((SECONDS + 20))
+          while running "$(cat "$TMPDIR/shell.pid")" "$(cat "$TMPDIR/job.pid")" "$recorder"; do
+            if ((SECONDS >= deadline)); then
+              echo "the session outlived its killed recorder wrapper:" >&2
+              cat /proc/[0-9]*/stat >&2 2>/dev/null || true
+              exit 1
+            fi
+            sleep 0.1
+          done
+          echo "recorder, shell and command ended $((SECONDS - deadline + 20)) s after the wrapper was killed"
+        '';
         terminal-capture-runtime-failure = terminalCaptureRuntimeFailure;
       };
     };

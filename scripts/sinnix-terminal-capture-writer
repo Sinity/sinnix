@@ -7,6 +7,7 @@ and `session` owns `events.jsonl` and `session.json`; both keep reading their
 pipe into memory while the disk or git makes them wait.
 """
 
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -291,6 +292,25 @@ def record_session(capture_root):
     return 0
 
 
+PR_SET_PDEATHSIG = 1
+
+
+def die_with_parent(parent):
+    """Run in the recorder before exec: the kernel kills it when this wrapper
+    dies, however the wrapper dies.
+
+    A wrapper killed outright (the out-of-memory killer) never runs its own
+    hang-up. SIGKILL, not SIGHUP: asciinema answers a hangup by waiting for its
+    shell. Its death closes the session's terminal, and the kernel then hangs
+    up the shell and its foreground job as for any closed terminal.
+    """
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+    # The wrapper may have died before the request took effect.
+    if os.getppid() != parent:
+        os._exit(1)
+
+
 def record(destination, command):
     read_fd, write_fd = os.pipe()
     writer_command = [sys.executable, str(Path(__file__).resolve()), "write", destination]
@@ -300,8 +320,11 @@ def record(destination, command):
     writer = subprocess.Popen(writer_command, stdin=read_fd, start_new_session=True)
     os.close(read_fd)
     try:
+        wrapper = os.getpid()
         recorder = subprocess.Popen(
-            [command[0], command[1], "--overwrite", *command[2:], f"/proc/self/fd/{write_fd}"], pass_fds=(write_fd,)
+            [command[0], command[1], "--overwrite", *command[2:], f"/proc/self/fd/{write_fd}"],
+            pass_fds=(write_fd,),
+            preexec_fn=lambda: die_with_parent(wrapper),
         )
     finally:
         os.close(write_fd)
