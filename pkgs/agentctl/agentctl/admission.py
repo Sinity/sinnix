@@ -21,10 +21,11 @@ systemd-oomd's ``SwapUsedLimit``, free memory must also stay above oomd's
 memory line (the same fraction of ``MemTotal``), where it would start
 killing jobs. When the job plane has a ``MemoryMax``, the plane's own room
 under it (ceiling less current use less the same growth) bounds free memory
-too. When no job at all is running in any pool, the first held job is
-released whatever its size: waiting cannot free memory then, so a
-reservation larger than what is ever free does not block the queue for
-good. While any job runs, reserved or not, a held job waits for room.
+too. A held job larger than free memory starts anyway when waiting cannot
+help: when what every running job holds (any pool, reserved or not, by its
+unit's current memory), the growth still expected from admitted jobs and
+what the Nix builders hold come to less than ``WAIT_HELPS_MIB``. Watcher jobs that hold a few MiB for days do
+not keep it waiting; a running build does.
 
 Held jobs are released in pueue's order (priority, then task id) across all
 pools. A smaller job may pass one that does not fit, until that one has
@@ -56,6 +57,7 @@ from .run import POOL_SLICE_PREFIX, append_event, systemd_environment
 
 PLANE_SLICE = f"{POOL_SLICE_PREFIX}.slice"
 CGROUP_ROOT = Path("/sys/fs/cgroup")
+BUILDERS_CGROUP = CGROUP_ROOT / "nix.slice" / "nix-build.slice"
 MEMINFO = Path("/proc/meminfo")
 OOMD_CONFIG = Path("/etc/systemd/oomd.conf")
 # systemd-oomd's own default for SwapUsedLimit.
@@ -75,6 +77,13 @@ MARGIN_MIB = 3584
 # minutes. Of the 68 job units that ran longer (27-29 November), 59 grew by
 # less than 1 GiB afterwards; no operation grew late in most of its runs.
 GROWTH_SECONDS = 300
+# Below this much memory held by every running job and the Nix builders
+# together, waiting cannot free enough to matter, so a held job larger than
+# free memory starts. Over 30 days of job records, watcher jobs (the landing
+# queue, archive waits) peaked at 14 MiB and the landing queue holds 1 MiB
+# now; the smallest real builds and tests peak at 280 MiB (polylogue:compile,
+# 5th percentile) and 350 MiB (focused tests). Idle builders hold 50 MiB.
+WAIT_HELPS_MIB = 256
 _HOLDING_STATES = frozenset({"Running", "Paused"})
 
 
@@ -92,6 +101,9 @@ class Plane:
     total_mib: int = 0
     swap_total_mib: int = 0
     swap_used_mib: int = 0
+    # What the Nix daemon's builders hold now: builders a job started run
+    # outside its unit.
+    builders_mib: int = 0
     # oomd's SwapUsedLimit as a fraction.
     swap_limit: float = DEFAULT_SWAP_USED_LIMIT
 
@@ -159,6 +171,7 @@ def read_plane() -> Plane | None:
         "swap_total_mib": memory.get("SwapTotal", 0),
         "swap_used_mib": memory.get("SwapTotal", 0) - memory.get("SwapFree", 0),
         "swap_limit": _swap_used_limit(),
+        "builders_mib": _unreclaimable_mib(BUILDERS_CGROUP) or 0,
     }
     available = host["available_mib"]
     try:
@@ -317,15 +330,22 @@ def plan(
     # Growth still expected from admitted jobs. What they hold now is already
     # missing from MemAvailable and counted in the plane's usage.
     growth = 0
-    # Whether any job the runner started is running or about to start, with
-    # or without a reservation. While one is, waiting can still free memory.
-    any_active = False
+    # What running jobs hold now (every pool, reserved or not); with the
+    # growth still expected from admitted jobs and what the builders hold,
+    # it is what waiting could free.
+    holding: list[dict[str, Any]] = []
     occupied: dict[str, int] = {}
     for task_id, task in tasks.items():
         reserved = reservation(documents.get(task_id))
         if task.status in _HOLDING_STATES:
             occupied[task.group] = occupied.get(task.group, 0) + 1
-            any_active = True
+            holding.append(
+                {
+                    "task_id": task.task_id,
+                    "label": task.label,
+                    "holds_mib": units.get(unit_of(task) or "", 0),
+                }
+            )
             if reserved:
                 # A job that has run GROWTH_SECONDS has shown what it uses:
                 # what it holds is already missing from MemAvailable. Later
@@ -338,9 +358,14 @@ def plan(
         ):
             # About to start: it takes a slot and its whole reservation.
             occupied[task.group] = occupied.get(task.group, 0) + 1
-            any_active = True
             if reserved:
                 growth += reserved
+    builders = plane.builders_mib if plane is not None else 0
+    holding.sort(key=lambda row: -row["holds_mib"])
+
+    def held_now() -> int:
+        return sum(row["holds_mib"] for row in holding) + builders + growth
+
     held = sorted(
         (
             task
@@ -372,6 +397,10 @@ def plan(
             "memory_mib": need,
             "free_mib": max(0, free) if free is not None else None,
             "bound": bound,
+            # What waiting is for: the running jobs and builders that may
+            # give memory back.
+            "running": [row for row in holding if row["holds_mib"]],
+            "builders_mib": builders,
         }
         if blocking is not None:
             waits[task.task_id] = {
@@ -383,10 +412,9 @@ def plan(
                 },
             }
             continue
-        if free is None or need <= free or not any_active:
+        if free is None or need <= free or held_now() < WAIT_HELPS_MIB:
             release.append(task)
             growth += need
-            any_active = True
             occupied[task.group] = occupied.get(task.group, 0) + 1
             continue
         waits[task.task_id] = memory
@@ -483,6 +511,14 @@ def wait_line(wait: Mapping[str, Any]) -> str:
             line += " under the job plane's ceiling"
         elif wait.get("bound") == "swap":
             line += " above the out-of-memory line (swap nearly full)"
+    running = [row for row in wait.get("running") or () if isinstance(row, Mapping)]
+    if running or wait.get("builders_mib"):
+        parts = [f"{row.get('label')} {row.get('holds_mib')} MiB" for row in running[:3]]
+        if len(running) > 3:
+            parts.append(f"{len(running) - 3} more")
+        if wait.get("builders_mib"):
+            parts.append(f"Nix builders {wait['builders_mib']} MiB")
+        line += "; held by " + ", ".join(parts)
     if isinstance(behind := wait.get("behind"), Mapping):
         line += f", behind {behind.get('label')} (task {behind.get('task_id')})"
     return line

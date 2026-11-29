@@ -87,7 +87,7 @@ def test_a_job_the_plane_cannot_hold_waits_for_memory_across_pools(
 
     assert fake_pueue.task(second["task_id"]).status == "Stashed"
     assert second["phase"] == "waiting-memory"
-    assert second["wait"] == {
+    assert {key: second["wait"][key] for key in ("reason", "memory_mib", "free_mib", "bound")} == {
         "reason": "memory",
         "memory_mib": 6144,
         # 7680 - 300 used now - 4096 reserved by the running check.
@@ -344,14 +344,14 @@ def test_free_memory_is_what_the_host_has_available_less_the_margin_and_growth(
 
     held = start(config, project_root, "nightly")
 
-    assert held["wait"] == {
+    assert {key: held["wait"][key] for key in ("reason", "memory_mib", "free_mib", "bound")} == {
         "reason": "memory",
         "memory_mib": 6144,
         "free_mib": 9000 - 3096,
         "bound": "host",
     }
     assert admission.wait_line(held["wait"]) == (
-        "waiting for memory: needs 6144 MiB, 5904 MiB free"
+        "waiting for memory: needs 6144 MiB, 5904 MiB free; held by fixture:check 1000 MiB"
     )
 
     plane(None, 1000, {unit: 1000}, available_mib=margin + 10000)
@@ -405,8 +405,9 @@ def test_with_swap_nearly_full_free_memory_stays_above_the_oomd_line(
     # 12000 - 3584 margin - 3192 (oomd's line, 10% of MemTotal) = 5224.
     assert held["wait"]["free_mib"] == 12000 - margin - 3192
     assert held["wait"]["bound"] == "swap"
-    assert admission.wait_line(held["wait"]).endswith(
-        "above the out-of-memory line (swap nearly full)"
+    assert admission.wait_line(held["wait"]) == (
+        "waiting for memory: needs 6144 MiB, 5224 MiB free above the out-of-memory"
+        " line (swap nearly full); held by fixture:check 4096 MiB"
     )
 
     # The same memory with swap half used: the kernel can make room.
@@ -456,30 +457,74 @@ def test_a_job_past_its_first_minutes_is_charged_only_what_it_holds(
     assert [row["task_id"] for row in passed["released"]] == [held["task_id"]]
 
 
-def test_a_held_job_larger_than_free_memory_waits_while_any_job_runs(
+def test_a_held_job_waits_behind_an_unreserved_job_holding_real_memory(
     fake_pueue: FakePueue,
     reserving: Config,
     project_root: Path,
     plane: Callable[..., None],
 ) -> None:
-    """Breaks if an unreserved job running lets a held one start as "first":
-    on 30 November an unreserved exec and then a check both did, each
-    leaving free memory below zero."""
+    """Breaks if a running job without a reservation lets a held one start
+    as "first": at 00:14 on 30 November an unreserved exec holding real
+    memory and then a check both did, each leaving free memory below zero."""
     plane(None, available_mib=admission.MARGIN_MIB + 2000)
-    unreserved = start(reserving, project_root, "verify")["task_id"]
-    fake_pueue.running(unreserved)
+    exec_job = start(reserving, project_root, "verify")["task_id"]
+    fake_pueue.running(exec_job)
+    unit = job_queries.unit_of(fake_pueue.task(exec_job))
+    plane(None, 2000, {unit: 2000}, admission.MARGIN_MIB + 2000)
 
     held = start(reserving, project_root, "nightly")
 
     assert fake_pueue.task(held["task_id"]).status == "Stashed"
-    assert held["wait"] == {
-        "reason": "memory",
-        "memory_mib": 6144,
-        "free_mib": 2000,
-        "bound": "host",
-    }
+    wait = held["wait"]
+    assert (wait["reason"], wait["memory_mib"], wait["free_mib"]) == ("memory", 6144, 2000)
+    assert wait["running"] == [
+        {"task_id": exec_job, "label": "fixture:verify", "holds_mib": 2000}
+    ]
+    assert admission.wait_line(wait) == (
+        "waiting for memory: needs 6144 MiB, 2000 MiB free; held by fixture:verify 2000 MiB"
+    )
 
-    # Nothing the runner started is running any more: waiting cannot help.
-    fake_pueue.succeed(unreserved)
+    # Nothing the runner started holds memory any more: waiting cannot help.
+    fake_pueue.succeed(exec_job)
+    plane(None, available_mib=admission.MARGIN_MIB + 2000)
     passed = admission.admit(reserving)
     assert [row["task_id"] for row in passed["released"]] == [held["task_id"]]
+
+
+def test_a_watcher_job_holding_a_few_mib_does_not_keep_a_held_job_waiting(
+    fake_pueue: FakePueue,
+    reserving: Config,
+    project_root: Path,
+    plane: Callable[..., None],
+) -> None:
+    """Breaks if the exception asks whether any job exists: the landing queue
+    runs for days at 1 MiB, and large jobs sat queued behind it."""
+    plane(None, available_mib=admission.MARGIN_MIB + 2000)
+    watcher = start(reserving, project_root, "verify")["task_id"]
+    fake_pueue.running(watcher)
+    unit = job_queries.unit_of(fake_pueue.task(watcher))
+    plane(None, 1, {unit: 1}, admission.MARGIN_MIB + 2000)
+
+    held = start(reserving, project_root, "nightly")
+
+    assert fake_pueue.task(held["task_id"]).status == "Queued"
+
+
+def test_running_nix_builders_count_as_memory_that_waiting_can_free(
+    fake_pueue: FakePueue,
+    reserving: Config,
+    project_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Builders a job started run outside its unit; while they hold memory,
+    a held job larger than free memory waits for them."""
+    building = admission.Plane(
+        None, 0, {}, admission.MARGIN_MIB + 2000, builders_mib=5000
+    )
+    monkeypatch.setattr(admission, "read_plane", lambda: building)
+
+    held = start(reserving, project_root, "nightly")
+
+    assert fake_pueue.task(held["task_id"]).status == "Stashed"
+    assert held["wait"]["builders_mib"] == 5000
+    assert admission.wait_line(held["wait"]).endswith("held by Nix builders 5000 MiB")

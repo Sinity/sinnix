@@ -135,11 +135,13 @@ the jobs holding the pool), `priority-order` or `ready`. A job held by
 [memory admission](#memory-admission) has phase `waiting-memory` and reason
 `memory` (its `memory_mib`, the `free_mib` it was compared with, `bound`
 saying whether host memory, host memory near oomd's swap rule (`swap`) or
-the job plane's ceiling set that, and `behind`
+the job plane's ceiling set that, `running` with each running job and the
+memory it holds and `builders_mib` for the Nix builders, which are what the
+wait is for, and `behind`
 when an older held job may not be passed), or phase `queued` with reason
 `pool-full`, `group-paused` or `deferred`. `job get` reports the same reason,
 `job list` the same phase, and `job start` and `job wait` print the line on
-stderr, e.g. `waiting for memory: needs 6144 MiB, 3284 MiB free`.
+stderr, e.g. `waiting for memory: needs 6144 MiB, 3284 MiB free; held by polylogue:exec 2240 MiB`.
 `job start --idempotency-key` binds a caller's request to one launch:
 a replay reuses the accepted launch, and an unprovable submission raises
 instead of resubmitting.
@@ -297,11 +299,15 @@ growth) bounds free memory too; it binds only when the host has more free
 than the backstop allows ([resource control](resource-control.md#memory)).
 The margin is the 99th percentile of how much memory outside agent work rose
 over five minutes, measured over two days of `below` samples in November
-2026. When no job at all is running in any pool, the first held job starts
-whatever its size: waiting cannot free memory then, so a reservation larger
-than what is ever free does not block the queue for good. While any job
-runs, reserved or not, a held job waits, and its status says how much it
-needs and how much is free. Pools whose jobs are agents
+2026. A held job larger than free memory starts anyway when waiting cannot
+help: when what every running job holds (any pool, reserved or not, by its
+unit's current memory), the growth still expected from admitted jobs and
+what the Nix daemon's builders hold come to less than 256 MiB. Builders a
+job started run outside its unit, so they are counted on their own. The
+line sits between what watcher jobs hold (the landing queue and archive
+waits peaked at 14 MiB over 30 days of records) and what the smallest real
+builds and tests reach (280 to 350 MiB), so a watcher running for days does
+not keep a large job waiting, and a running build does. Pools whose jobs are agents
 (`agent`, `codex`, the shell pools) reserve nothing: an agent waits on builds
 of its own, and a reservation it held would keep them out. Their usage still
 counts, in `MemAvailable`.

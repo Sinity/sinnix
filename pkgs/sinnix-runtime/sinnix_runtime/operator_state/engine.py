@@ -135,6 +135,14 @@ def wait_text(job: Mapping[str, Any], now: datetime) -> str | None:
                 line += " under the job plane's ceiling"
             elif wait.get("bound") == "swap":
                 line += " above the out-of-memory line (swap nearly full)"
+        running = [row for row in wait.get("running") or () if isinstance(row, dict)]
+        if running or wait.get("builders_mib"):
+            parts = [f"{row.get('label')} {row.get('holds_mib')} MiB" for row in running[:3]]
+            if len(running) > 3:
+                parts.append(f"{len(running) - 3} more")
+            if wait.get("builders_mib"):
+                parts.append(f"Nix builders {wait['builders_mib']} MiB")
+            line += "; held by " + ", ".join(parts)
         if isinstance(wait.get("behind"), dict):
             line += f", behind {named([wait['behind']])}"
         return line
