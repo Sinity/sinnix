@@ -43,6 +43,13 @@ let
       sinnix-hub-server emit-failure --unit "$unit" --result "''${result:-unknown}" --manager "$manager"
     '';
   };
+  # Units reach the helper through a fixed path, the system one under /etc
+  # and the user one under the home directory. A store path in every unit's
+  # ExecStopPost would change with the hub server and every library it
+  # imports, and each change would restart every notified service,
+  # PostgreSQL included.
+  systemFailureNotifyFile = "sinnix/unit-failure-notify";
+  systemFailureNotifyCommand = "/etc/${systemFailureNotifyFile}";
   userFailureNotifyFile = ".local/libexec/sinnix-unit-failure-notify";
   userFailureNotifyCommand = "%h/${userFailureNotifyFile}";
 
@@ -512,7 +519,7 @@ in
                 description = "Record + surface the failure of %i";
                 serviceConfig = {
                   Type = "oneshot";
-                  ExecStart = "${unitFailureNotify}/bin/sinnix-unit-failure-notify %i";
+                  ExecStart = "${systemFailureNotifyCommand} %i";
                 };
               };
             }
@@ -522,7 +529,7 @@ in
                   _name: surface:
                   lib.nameValuePair (lib.removeSuffix ".service" surface.unit) {
                     unitConfig.OnFailure = [ "sinnix-unit-failure-notify@%n.service" ];
-                    serviceConfig.ExecStopPost = [ "-${unitFailureNotify}/bin/sinnix-unit-failure-notify %n" ];
+                    serviceConfig.ExecStopPost = [ "-${systemFailureNotifyCommand} %n" ];
                   }
                 )
                 (
@@ -533,6 +540,9 @@ in
           )
         ]
       );
+      # The system units' fixed path to the helper; activation updates the
+      # link without touching the units.
+      environment.etc.${systemFailureNotifyFile}.source = "${unitFailureNotify}/bin/sinnix-unit-failure-notify";
       home-manager.users.${cfg.user.name} = {
         # A change to the notifier (or its dependencies) must not restart
         # every observed user service. Home Manager compares drop-in contents

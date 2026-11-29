@@ -168,16 +168,20 @@ in
             {
               # A unit Restart= brings back never enters failed, so OnFailure=
               # alone would miss its crashes.
-              assertion = lib.any (lib.hasSuffix "/bin/sinnix-unit-failure-notify %n") (
+              assertion = lib.elem "-/etc/sinnix/unit-failure-notify %n" (
                 config.systemd.services.runtime-policy-system.serviceConfig.ExecStopPost
               );
               message = "observed system services must report every unsuccessful end from ExecStopPost";
             }
             {
-              assertion = lib.hasInfix "sinnix-unit-failure-notify %i" (
+              # A fixed path, so a new notifier build restarts no unit.
+              assertion =
                 toString config.systemd.services."sinnix-unit-failure-notify@".serviceConfig.ExecStart
-              );
-              message = "the system failure-notify template must exec the hook with the unit instance";
+                == "/etc/sinnix/unit-failure-notify %i"
+                && lib.hasSuffix "/bin/sinnix-unit-failure-notify" (
+                  toString config.environment.etc."sinnix/unit-failure-notify".source
+                );
+              message = "the system failure-notify template must exec the managed notifier path with the unit instance";
             }
             {
               assertion =
