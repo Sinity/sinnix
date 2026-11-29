@@ -297,9 +297,11 @@ growth) bounds free memory too; it binds only when the host has more free
 than the backstop allows ([resource control](resource-control.md#memory)).
 The margin is the 99th percentile of how much memory outside agent work rose
 over five minutes, measured over two days of `below` samples in November
-2026. When no reserved job is running, the first held job starts whatever
-its size, so neither a reservation larger than free memory nor memory held
-by unreserved work blocks the queue for good. Pools whose jobs are agents
+2026. When no job at all is running in any pool, the first held job starts
+whatever its size: waiting cannot free memory then, so a reservation larger
+than what is ever free does not block the queue for good. While any job
+runs, reserved or not, a held job waits, and its status says how much it
+needs and how much is free. Pools whose jobs are agents
 (`agent`, `codex`, the shell pools) reserve nothing: an agent waits on builds
 of its own, and a reservation it held would keep them out. Their usage still
 counts, in `MemAvailable`.

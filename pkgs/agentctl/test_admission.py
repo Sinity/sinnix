@@ -454,3 +454,32 @@ def test_a_job_past_its_first_minutes_is_charged_only_what_it_holds(
     fake_pueue._set(running, started_at=started.isoformat(timespec="seconds"))
     passed = admission.admit(reserving)
     assert [row["task_id"] for row in passed["released"]] == [held["task_id"]]
+
+
+def test_a_held_job_larger_than_free_memory_waits_while_any_job_runs(
+    fake_pueue: FakePueue,
+    reserving: Config,
+    project_root: Path,
+    plane: Callable[..., None],
+) -> None:
+    """Breaks if an unreserved job running lets a held one start as "first":
+    on 30 November an unreserved exec and then a check both did, each
+    leaving free memory below zero."""
+    plane(None, available_mib=admission.MARGIN_MIB + 2000)
+    unreserved = start(reserving, project_root, "verify")["task_id"]
+    fake_pueue.running(unreserved)
+
+    held = start(reserving, project_root, "nightly")
+
+    assert fake_pueue.task(held["task_id"]).status == "Stashed"
+    assert held["wait"] == {
+        "reason": "memory",
+        "memory_mib": 6144,
+        "free_mib": 2000,
+        "bound": "host",
+    }
+
+    # Nothing the runner started is running any more: waiting cannot help.
+    fake_pueue.succeed(unreserved)
+    passed = admission.admit(reserving)
+    assert [row["task_id"] for row in passed["released"]] == [held["task_id"]]

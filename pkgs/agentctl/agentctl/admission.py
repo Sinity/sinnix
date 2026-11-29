@@ -21,10 +21,10 @@ systemd-oomd's ``SwapUsedLimit``, free memory must also stay above oomd's
 memory line (the same fraction of ``MemTotal``), where it would start
 killing jobs. When the job plane has a ``MemoryMax``, the plane's own room
 under it (ceiling less current use less the same growth) bounds free memory
-too. When no reserved job is running, the first held job is released whatever
-its size: a reservation larger than free memory, or memory held by
-unreserved work (agents waiting on these very jobs) never blocks the queue
-for good.
+too. When no job at all is running in any pool, the first held job is
+released whatever its size: waiting cannot free memory then, so a
+reservation larger than what is ever free does not block the queue for
+good. While any job runs, reserved or not, a held job waits for room.
 
 Held jobs are released in pueue's order (priority, then task id) across all
 pools. A smaller job may pass one that does not fit, until that one has
@@ -317,14 +317,16 @@ def plan(
     # Growth still expected from admitted jobs. What they hold now is already
     # missing from MemAvailable and counted in the plane's usage.
     growth = 0
-    reserved_active = False
+    # Whether any job the runner started is running or about to start, with
+    # or without a reservation. While one is, waiting can still free memory.
+    any_active = False
     occupied: dict[str, int] = {}
     for task_id, task in tasks.items():
         reserved = reservation(documents.get(task_id))
         if task.status in _HOLDING_STATES:
             occupied[task.group] = occupied.get(task.group, 0) + 1
+            any_active = True
             if reserved:
-                reserved_active = True
                 # A job that has run GROWTH_SECONDS has shown what it uses:
                 # what it holds is already missing from MemAvailable. Later
                 # growth is met by the margin, swap and the OOM killer.
@@ -336,8 +338,8 @@ def plan(
         ):
             # About to start: it takes a slot and its whole reservation.
             occupied[task.group] = occupied.get(task.group, 0) + 1
+            any_active = True
             if reserved:
-                reserved_active = True
                 growth += reserved
     held = sorted(
         (
@@ -381,10 +383,10 @@ def plan(
                 },
             }
             continue
-        if free is None or need <= free or not reserved_active:
+        if free is None or need <= free or not any_active:
             release.append(task)
             growth += need
-            reserved_active = True
+            any_active = True
             occupied[task.group] = occupied.get(task.group, 0) + 1
             continue
         waits[task.task_id] = memory
