@@ -23,6 +23,18 @@ GIT_TIMEOUT_SECONDS = 30
 REPO_FIELDS = ("repo_branch", "repo_commit", "repo_dirty")
 
 
+def report(message):
+    """Tell the terminal, or the journal once the terminal is gone.
+
+    After a hangup stderr is a dead terminal and writing to it raises; that
+    must not end a process that still has children to stop or bytes to save.
+    """
+    try:
+        print(message, file=sys.stderr, flush=True)
+    except OSError:
+        syslog.syslog(syslog.LOG_ERR, message)
+
+
 def buffered_input():
     """Start reading stdin into memory now; return an iterator over its chunks.
 
@@ -39,8 +51,7 @@ def buffered_input():
             while chunk := os.read(0, CHUNK):
                 with capacity:
                     if buffered + len(chunk) > BUFFER:
-                        print(f"terminal capture: {BUFFER >> 20} MiB buffer exhausted; blocking without dropping data",
-                              file=sys.stderr, flush=True)
+                        report(f"terminal capture: {BUFFER >> 20} MiB buffer exhausted; blocking without dropping data")
                     capacity.wait_for(lambda: buffered + len(chunk) <= BUFFER)
                     buffered += len(chunk)
                     pending.append(chunk)
@@ -49,7 +60,7 @@ def buffered_input():
                 pending.append(None)
                 capacity.notify_all()
         except BaseException as error:
-            print(f"terminal capture reader failed: {error}", file=sys.stderr, flush=True)
+            report(f"terminal capture reader failed: {error}")
             os._exit(1)
 
     def chunks():
@@ -88,7 +99,7 @@ def write_capture(destination):
             for chunk in chunks:
                 write_all(output, chunk)
     except BaseException as error:
-        print(f"terminal capture writer failed: {error}", file=sys.stderr, flush=True)
+        report(f"terminal capture writer failed: {error}")
         return 1
     return 0
 
@@ -297,6 +308,34 @@ def record(destination, command):
 
     stopping = False
 
+    def hang_up_session():
+        """Hang up the session asciinema runs, as closing its terminal would.
+
+        asciinema answers a hangup by sending SIGTERM to its child, which an
+        interactive shell ignores, and keeps the session's PTY open while it
+        waits for that child. Without this the shell, everything running in
+        it and the recorder outlive the window, and asciinema holds every
+        byte the session prints from then on in memory for a terminal that
+        no longer exists.
+        """
+        try:
+            children = Path(f"/proc/{recorder.pid}/task/{recorder.pid}/children").read_text().split()
+        except OSError:
+            return
+        for leader in map(int, children):
+            try:
+                # Field 8 of stat, the terminal's foreground process group.
+                foreground = int(Path(f"/proc/{leader}/stat").read_text().rsplit(")", 1)[1].split()[5])
+            except (OSError, ValueError, IndexError):
+                foreground = 0
+            for signum in (signal.SIGHUP, signal.SIGCONT):
+                for send, target in ((os.kill, leader), (os.killpg, foreground)):
+                    if target > 0:
+                        try:
+                            send(target, signum)
+                        except OSError:
+                            pass
+
     def forward(signum, _frame):
         nonlocal stopping
         if stopping:
@@ -305,10 +344,11 @@ def record(destination, command):
         # The cast writer can be blocked even after asciinema exits. Allow a
         # short drain on shutdown, then release both children and their pipes.
         signal.alarm(3)
+        hang_up_session()
         recorder.send_signal(signum)
 
     def end_stalled_stop(_signum, _frame):
-        print("terminal capture: stopping with an unfinished recording", file=sys.stderr, flush=True)
+        report("terminal capture: stopping with an unfinished recording")
         recorder.kill()
         writer.kill()
 
@@ -318,6 +358,7 @@ def record(destination, command):
 
     def watch_writer():
         if writer.wait() != 0 and recorder.poll() is None:
+            hang_up_session()
             recorder.terminate()
 
     watcher = threading.Thread(target=watch_writer)
@@ -327,7 +368,7 @@ def record(destination, command):
     signal.alarm(0)
     writer_status = writer.returncode
     if writer_status:
-        print(f"terminal capture: writer exited with status {writer_status}", file=sys.stderr)
+        report(f"terminal capture: writer exited with status {writer_status}")
     result = writer_status or status
     return 128 - result if result < 0 else result
 

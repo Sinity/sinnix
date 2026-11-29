@@ -66,14 +66,12 @@ in
         add-zsh-hook precmd _test_ready
         EOF
         ${awaitSession}
-        # run_session <typed input>: the launcher's exit status is returned.
-        run_session() {
+        # launch_session: a terminal (script) running the launcher, reading
+        # what is typed from stdin.
+        launch_session() {
           (
-            until test -e "$TMPDIR/shell-ready"; do sleep 0.05; done
-            printf '%s' "$1"
-          ) | (
             cd "$TMPDIR/start"
-            timeout 120 script -qfec "stty rows 24 cols 80; exec env \
+            exec timeout 120 script -qfec "stty rows 24 cols 80; exec env \
               HOME='$HOME' \
               HOSTNAME='terminal-capture-test' \
               KITTY_PID='4242' \
@@ -83,6 +81,13 @@ in
               USER=\"\$CAPTURE_USER\" \
               ${pkgs.bash}/bin/bash ${../../scripts}/sinnix-captured-shell" "$TMPDIR/typescript"
           )
+        }
+        # run_session <typed input>: the launcher's exit status is returned.
+        run_session() {
+          (
+            until test -e "$TMPDIR/shell-ready"; do sleep 0.05; done
+            printf '%s' "$1"
+          ) | launch_session
         }
         export CAPTURE_USER=tester
         export PATH="$TMPDIR/bin:${lib.makeBinPath captureTools}:$PATH"
@@ -476,6 +481,59 @@ in
             "$session_dir/session.json" >/dev/null
           test "$(stat -c %a "$TMPDIR/captures")" = 700
           test -z "$(find "$TMPDIR/captures" -type f ! -perm 0600 -print -quit)"
+        '';
+        # Closing the window hangs up the terminal while a command in it
+        # keeps printing. The recorded shell, that command and the recorder
+        # must all end, as they would with no recorder in between, and the
+        # session must still be finalized.
+        terminal-capture-window-close = mkInteractiveCheck "sinnix-terminal-capture-window-close-check" ''
+          typed="echo \$\$ > '$TMPDIR/shell.pid'; sh -c 'echo \$\$ > \"$TMPDIR/job.pid\"; while :; do echo output; sleep 0.01; done'"$'\n'
+          (
+            until test -e "$TMPDIR/shell-ready"; do sleep 0.05; done
+            printf '%s' "$typed"
+            exec sleep 300 2>/dev/null
+          ) | launch_session &
+          deadline=$((SECONDS + 60))
+          until test -s "$TMPDIR/job.pid"; do
+            if ((SECONDS >= deadline)); then cat "$TMPDIR/typescript" >&2; exit 1; fi
+            sleep 0.05
+          done
+          sleep 1
+          running() {
+            local pid
+            for pid in "$@"; do
+              if test -r "/proc/$pid/stat" && [[ "$(cut -d' ' -f3 "/proc/$pid/stat")" != Z ]]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+          processes_named() {
+            local stat
+            for stat in /proc/[0-9]*/stat; do
+              [[ "$(cat "$stat" 2>/dev/null)" == *"($1) "[!Z]* ]] && echo "''${stat//[!0-9]/}"
+            done
+            return 0
+          }
+          terminal="$(processes_named script)"
+          test -n "$terminal"
+          test -n "$(processes_named asciinema)"
+          kill -KILL $terminal
+          deadline=$((SECONDS + 20))
+          while running "$(cat "$TMPDIR/shell.pid")" "$(cat "$TMPDIR/job.pid")" $(processes_named asciinema); do
+            if ((SECONDS >= deadline)); then
+              echo "the session outlived its closed terminal:" >&2
+              cat /proc/[0-9]*/stat >&2 2>/dev/null || true
+              exit 1
+            fi
+            sleep 0.1
+          done
+          echo "shell, command and recorder ended $((SECONDS - deadline + 20)) s after the terminal closed"
+          await_session
+          session_json="$(find "$TMPDIR/captures" -type f -name session.json)"
+          jq -e '.finished_at_ms != null' "$session_json" >/dev/null
+          jq -s -e 'any(.[1:][]; .[1] == "o" and (.[2] | contains("output")))' \
+            "$(dirname "$session_json")/session.cast" >/dev/null
         '';
         terminal-capture-runtime-failure = terminalCaptureRuntimeFailure;
       };
