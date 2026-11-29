@@ -130,7 +130,9 @@ def wait_text(job: Mapping[str, Any], now: datetime) -> str | None:
     if reason == "memory":
         line = f"waiting for memory: needs {wait.get('memory_mib')} MiB"
         if wait.get("free_mib") is not None:
-            line += f", {wait.get('free_mib')} of {wait.get('ceiling_mib')} MiB free"
+            line += f", {wait.get('free_mib')} MiB free"
+            if wait.get("bound") == "ceiling":
+                line += " under the job plane's ceiling"
         if isinstance(wait.get("behind"), dict):
             line += f", behind {named([wait['behind']])}"
         return line

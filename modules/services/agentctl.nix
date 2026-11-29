@@ -55,20 +55,19 @@ mkServiceModule {
           memory_mib = lib.mkOption {
             type = lib.types.ints.unsigned;
             default = 0;
-            description = "MiB a job of this pool reserves in the job plane when its operation declares no `admission`; agentctl holds the job until the plane's free memory covers it. 0 admits by slots alone.";
+            description = "MiB a job of this pool reserves when its operation declares no `admission`; agentctl holds the job until the host's free memory covers it. 0 admits by slots alone.";
           };
         };
       }
     );
-    # Widths keep builds efficient inside the job plane's memory ceiling
-    # (agent-ctl.slice, runtime-defaults.nix); the ceiling, not the widths,
-    # keeps the host alive. Each pool admits on its own, so across pools a
-    # job also waits until the plane's free memory covers its reservation
-    # (`memory_mib`, or its operation's `admission`): one test build beside
-    # one type check (4096 + 3072 MiB) fits the plane; a full check runs
-    # alone. Pools whose jobs are agents waiting on other jobs reserve
-    # nothing (their live usage still counts), or an agent would hold the
-    # memory its own build waits for.
+    # Memory decides how many jobs run: across pools a job waits until the
+    # host's free memory covers its reservation (docs/agentctl.md, memory
+    # admission). A width says how many jobs of a kind share the CPU and the
+    # disk usefully at once. `memory_mib` is what a job reserves when its
+    # operation declares no `admission`. Pools whose jobs
+    # are agents waiting on other jobs reserve nothing (their live usage
+    # still counts), or an agent would hold the memory its own build waits
+    # for.
     default = {
       # Claude workers running focused tests reach 2-3 GiB each.
       agent.parallel = 2;
@@ -90,10 +89,12 @@ mkServiceModule {
         parallel = 4;
         memory_mib = 1024;
       };
-      # Focused Cargo test builds, 2-7 GiB each: one at a time. /realm also
-      # sustains only 25-50 MB/s of writes, and each test build writes 1-6 GB.
+      # Focused test builds, 2-7 GiB each, from agents in separate
+      # checkouts: two run at once, so one agent's build does not queue
+      # behind another's. Builds in one checkout share its Cargo target
+      # directory and serialise on its lock whatever the width.
       normal = {
-        parallel = 1;
+        parallel = 2;
         memory_mib = 4096;
       };
       # Full checks and arbitrary commands, the longest builds: one at a time.
@@ -131,7 +132,7 @@ mkServiceModule {
         memory_mib = 4096;
       };
       # Rust type and lint checks (3-4 GiB each) have their own pool, so they
-      # never wait behind test builds; one runs beside a test build.
+      # never wait behind test builds.
       compile = {
         parallel = 1;
         memory_mib = 3072;

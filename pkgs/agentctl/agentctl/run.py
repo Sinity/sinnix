@@ -13,9 +13,10 @@ shell does with it.
 That path also names the task's containment: a transient service
 ``agentctl-<pueue group>-<stem>-<digest of the path>.service`` in the pool's
 slice, every part of which a reader recovers from ``pueue status`` alone. The
-ordinary service exits with its cgroup (``ExitType=cgroup``). A verifier with
-required services uses ``ExitType=main`` so systemd stops daemonized children
-when verification ends. Without ``--no-block``,
+job is over when its command exits (``ExitType=main``): a process it left
+behind does not keep the pool slot or the memory, because stopping the unit
+after the wrapper has read its status ends whatever remains in it
+(``KillMode=control-group``). Without ``--no-block``,
 ``systemd-run`` waits for unit startup; ``Type=exec`` makes its successful
 return confirm the command was exec'd before releasing the allocation lock.
 After that, the wrapper observes service completion while a canceller can
@@ -572,7 +573,9 @@ def _service_command(
     properties = [
         f"RuntimeMaxSec={launch['timeout_seconds'] or 'infinity'}",
         "Type=exec",
-        "ExitType=cgroup",
+        # The job ends with its command; the wrapper's stop of the unit ends
+        # any process the command left behind.
+        "ExitType=main",
         "KillMode=control-group",
         "RemainAfterExit=yes",
         "IOAccounting=yes",

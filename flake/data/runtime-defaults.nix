@@ -32,21 +32,19 @@ let
     totalMin = appMin + sessionMin + shellMin;
   };
 
-  # The host's memory budget, in MiB (docs/resource-control.md). Every line
-  # outside agent work is memory the kernel keeps for its owner (MemoryMin,
-  # or MemoryLow sized to the owner's working set); agent work's hard
-  # ceiling is what remains. Agents therefore meet their own ceiling before
-  # the host runs out, and anything that grows past its line is paid for by
-  # reclaiming and then killing agent work, never the desktop or a service.
+  # Memory protections, in MiB (docs/resource-control.md). Each line outside
+  # agent work is memory the kernel keeps for its owner under reclaim
+  # (MemoryMin, or MemoryLow sized to the owner's working set). A protection
+  # costs nothing while its owner does not use it: agentctl admits jobs into
+  # the memory the host has free at the moment, which includes every unused
+  # guarantee, and when an owner grows back into its guarantee the kernel
+  # reclaims, and if need be kills, unprotected agent work instead.
   hostMemory = rec {
     # MemTotal on sinnix-prime.
     ram = 31923;
     # Kernel memory no cgroup is charged for (slab, vmalloc, stacks, about
     # 1.3 GiB) and the free-page watermarks (min_free_kbytes 256 MiB).
     kernel = 2048;
-    # The zram store (workstation.nix): 16 GiB of swapped pages from every
-    # cgroup, compressed at the measured 3.3:1, held in RAM.
-    zram = 4864;
     desktop = desktopMemory.totalMin;
     # The huge-page reservation for shared buffers (bridge.nix: 2,202 pages,
     # 4.3 GiB, charged to the unit) plus 1.2 GiB of backends and cache.
@@ -64,18 +62,19 @@ let
     # The user capture producers and ActivityWatch (0.3 GiB together).
     captureProducers = 512;
     protected = desktop + systemLive + userLive + systemServices + systemCritical + captureProducers;
-    agents = ram - kernel - zram - protected;
+    # The most agent work can hold without pushing the desktop or a service
+    # under its guarantee. It is the job plane's ceiling, a backstop that
+    # ends one runaway job at once; admission, not this, decides how much
+    # memory jobs use. The zram store is no line: its RAM comes from the
+    # pages it holds, and a full store, like any other overrun, is paid for
+    # by reclaiming and killing unprotected agent work.
+    agents = ram - kernel - protected;
   };
-  # Ceilings on agent work that can run away: tool commands and the job
-  # plane (builds, tests, checks). Interactive sessions have no ceiling.
-  agentMemory = rec {
+  agentMemory = {
     # Interactive sessions: protected up to their measured p95 (3.0 GiB).
     cliLow = 3072;
+    # Tool commands and MCP servers that run away stop here.
     toolMax = 5120;
-    # The job plane: room for the largest single job (a Sinnix check peaks
-    # at 6.1-6.4G, a Sinex focused build at 6.9G). 7.5G since the zram line
-    # grew to 4.75G and left about 7.65G for agent work.
-    planeMax = 7680;
   };
   mib = value: "${toString value}M";
 
@@ -197,12 +196,11 @@ rec {
   # Read by the Chrome launcher and the Hyprland unit, which claim their
   # share of the desktop guarantee on their own units.
   inherit desktopMemory;
-  # Read by the live units' resources (bridge.nix, polylogue.nix). Agent
-  # work's ceiling never exceeds what the budget leaves it.
+  # Read by the live units' resources (bridge.nix, polylogue.nix).
   memoryBudget =
     assert lib.assertMsg (
-      agentMemory.planeMax <= hostMemory.agents && agentMemory.toolMax <= hostMemory.agents
-    ) "a job-plane or tool ceiling exceeds what the host memory budget leaves for agent work";
+      agentMemory.toolMax <= hostMemory.agents
+    ) "the tool slice's ceiling exceeds what the protections leave for agent work";
     hostMemory;
 
   # Global earlyoom is only the last-resort floor. Per-scope cgroups own
@@ -337,8 +335,8 @@ rec {
       # Every kind of agent work runs below this slice: interactive CLIs,
       # their tool commands and MCP servers, and the agentctl job plane.
       # Only work that can run away has a ceiling: the tool slice and the
-      # job plane, each sized to fit what the host budget leaves for agent
-      # work (memoryBudget above, docs/resource-control.md). Interactive
+      # job plane, each within what the protections leave for agent work
+      # (memoryBudget above, docs/resource-control.md). Interactive
       # sessions have none. When the host as a whole runs short, the
       # kernel's OOM killer picks by score: job units 900, tool commands
       # 800, the CLIs 300.
@@ -458,21 +456,18 @@ rec {
         MemoryMax = "3G";
       };
       # The agentctl job plane: pueued (agent-ctl-work.slice) and every pool
-      # slice below it, in what the sessions leave of the agent budget.
-      # Peak memory per job, page cache included: Polylogue focused p50 3.6G
-      # p90 5.5G, Sinex focused p90 6.9G, Sinnix check 6.1-6.4G, compile and
-      # Clippy 2.0-3.4G. The plane holds one large job, or one test build
-      # beside one type check. agentctl starts a job only when the plane's
-      # free memory covers its reservation (docs/agentctl.md, memory
-      # admission); a job that outgrows its reservation can still reach the
-      # ceiling, where the kernel ends the largest job and its owner sees
-      # "out of memory".
+      # slice below it. agentctl starts a job only when the host's free
+      # memory covers the job's reservation (docs/agentctl.md, memory
+      # admission). The ceiling is the backstop for one job that outgrows
+      # its reservation: the kernel ends the largest job and its owner sees
+      # "out of memory" before the plane can push the desktop or a service
+      # under its guarantee.
       agent-ctl = {
         IOAccounting = true;
         # Give queued work enough CPU to make progress alongside the desktop.
         CPUWeight = 90;
         IOWeight = 100;
-        MemoryMax = mib agentMemory.planeMax;
+        MemoryMax = mib memoryBudget.agents;
         # A job's own cold pages are cheaper to page than its page cache is to
         # re-read.
         MemorySwapMax = "2G";

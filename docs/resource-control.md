@@ -2,24 +2,27 @@
 
 Agent work on sinnix-prime can slow itself down or lose its own jobs; it
 cannot take the desktop, the live services or the host with it. Memory is
-held to that by a budget that sums to physical memory, the disk by IOCost
-weights. Pool widths only make builds efficient inside the budget, and
-agentctl starts a job only when the job plane's free memory covers its
-reservation ([agentctl pools](agentctl.md#pools)).
+held to that by protections: the kernel keeps for the desktop and each live
+service the memory it needs, and reclaims and kills agent work before them.
+The disk is shared by IOCost weights. agentctl starts a job when the memory
+the host has free at that moment covers the job's reservation
+([memory admission](agentctl.md#memory-admission)); pool widths only say how
+many jobs of a kind share the CPU and the disk usefully.
 
-## Memory budget
+## Memory
 
-Every consumer outside agent work has a line: memory the kernel keeps for it
-(`MemoryMin`, or `MemoryLow` sized to its measured working set). Agent work
-gets what the lines leave. The numbers live in `hostMemory` and `agentMemory`
-in `flake/data/runtime-defaults.nix`; evaluation fails if the job plane's or
-the tool slice's ceiling exceeds that remainder.
+Every consumer outside agent work has a protection: memory the kernel keeps
+for it under reclaim (`MemoryMin`, or `MemoryLow` sized to its measured
+working set). A protection costs nothing while its owner does not use it:
+the memory is free, admission counts it as free, and jobs may use it. When
+the owner grows back into its guarantee, the kernel reclaims unprotected
+memory to make room, and agent work is almost all of that. The numbers live
+in `hostMemory` and `agentMemory` in `flake/data/runtime-defaults.nix`.
 
-| Line                                | GiB  | Mechanism                                                                  |
+| Protection                          | GiB  | Mechanism                                                                  |
 | ----------------------------------- | ---- | -------------------------------------------------------------------------- |
 | Physical memory (`MemTotal`)        | 31.2 |                                                                            |
-| Kernel memory and free-page reserve | 2.0  | uncharged slab, vmalloc and stacks (~1.3), `min_free_kbytes` and watermarks |
-| zram store                          | 4.75 | zram device size (16 GiB) at the measured 3.3:1 compression                |
+| Kernel memory and free-page reserve | 2.0  | uncharged slab, vmalloc and stacks (~1.3), `min_free_kbytes` and watermarks (used, not a protection) |
 | Desktop: apps, session, shell       | 6.5  | `MemoryMin` on app (4), session (1.5) and desktop-shell (1)               |
 | PostgreSQL                          | 5.5  | `MemoryLow`; 4.3 of it are the huge pages of shared buffers              |
 | sinexd                              | 1.0  | `MemoryLow`                                                                |
@@ -29,14 +32,39 @@ the tool slice's ceiling exceeds that remainder.
 | Other system services               | 1.0  | `MemoryLow` on `system.slice`                                             |
 | Recovery services                   | 0.25 | `MemoryLow` on `system-critical.slice`                                    |
 | User capture producers              | 0.5  | `MemoryLow` on the user `background.slice`                                |
-| **Left for agent work**             | 7.65 |                                                                            |
+| **The most agent work may hold**    | 12.5 | the job plane's `MemoryMax`                                                |
 
 Inside agent work: interactive CLIs (`agent-cli.slice`) keep 3 GiB protected
-and have no ceiling; tool commands and MCP servers (`agent-tool.slice`)
-stop at 5; the job plane (`agent-ctl.slice`) stops at 7.5, room for the largest
-single job (a Sinex focused build peaks at 6.9 GiB). A pool slice sets its own limit only where it is tighter than
-the plane's. Jobs whose reservations together exceed the plane wait in the
-queue instead of starting ([memory admission](agentctl.md#memory-admission)).
+and have no ceiling; tool commands and MCP servers (`agent-tool.slice`) stop
+at 5. The job plane (`agent-ctl.slice`) stops at what the protections leave,
+12.5 GiB. That ceiling is a backstop, not the admission limit: it ends one
+job that outgrows its reservation before the plane alone can push the
+desktop or a service under its guarantee. A pool slice sets its own limit
+only where it is tighter than the plane's.
+
+The zram store has no line. Its RAM comes from the pages it holds; a full
+store (about 4.75 GiB at the measured 3.3:1) is paid for like any other
+overrun, by reclaiming and then killing agent work.
+
+### When the desktop grows while jobs run
+
+Jobs are admitted into free memory, which includes the unused part of every
+guarantee. When the desktop or a service then grows:
+
+1. The kernel reclaims unprotected memory first: page cache everywhere, then
+   the anonymous memory of agent work, which it compresses into zram (jobs
+   may swap 2 GiB in all, tools 2 GiB, the CLIs without limit). The jobs
+   slow down; the desktop does not, because what it holds below its
+   `MemoryMin` is never reclaimed and services below their `MemoryLow` are
+   reclaimed only when nothing unprotected is left.
+2. If the jobs stall in reclaim, systemd-oomd ends the job with the most
+   reclaim (job plane above 40% memory pressure for 15 s).
+3. If memory still runs out, the kernel kills by OOM score: job units first
+   (900), then rebuilds, tool commands, the CLIs; the desktop and services
+   rank below all of them (see below).
+
+Admission stops starting new jobs as soon as free memory falls, so this
+happens only to jobs already running.
 
 An agent's tool commands and MCP servers share one unit,
 `agent-tool-<agent unit>.service`, which `agent-tool-command` starts with the
@@ -78,15 +106,14 @@ the unit's `workingset_refault_file` stay low.
 
 The cgroup filesystem is mounted with `memory_recursiveprot`: protection a
 consumer does not use passes to its siblings. The user slice's `MemoryLow`
-therefore equals the sum of the lines below it (desktop, user live services,
-capture producers), so agent work, the other child of the user manager,
-inherits only the part of those lines currently unused.
+therefore equals the sum of the protections below it (desktop, user live
+services, capture producers), so agent work, the other child of the user
+manager, inherits only the part of those currently unused.
 
-Memory a line does not cover is paid for out of agent work's share: the
-desktop above its guarantee, a service between its line and its ceiling, Nix
-builds (`nix-build.slice`, 10G high, 12G max) and backups. The kernel reclaims
-unprotected memory first, and agent work is the only large unprotected
-consumer.
+Memory no protection covers (the desktop above its guarantee, a service
+between its protection and its ceiling, Nix builds in `nix-build.slice`, 10G
+high, 12G max, and backups) competes with agent work under reclaim, and agent
+work is the largest unprotected consumer.
 
 ### What is killed
 
@@ -142,14 +169,13 @@ high.
 
 ### Swap
 
-zram is the only swap. Its store is part of the budget: the 16 GiB device holds
-about 4.75 GiB of RAM at the measured 3.3:1 ratio. Swapping to it is far
+zram is the only swap. The 16 GiB device holds about 4.75 GiB of RAM at the
+measured 3.3:1 ratio. Swapping to it is far
 cheaper than re-reading files, so `vm.swappiness` is 170: the kernel compresses
 cold anonymous memory before it drops page cache. The device size is the only
 bound. A resident limit below it would make swap writes fail while swap still
 reads as free, so the kernel would keep reclaiming and no swap-based kill rule
-would fire. Pages that compress worse than 3.3:1 grow the store past its line,
-and that is paid for like any other overrun. The tool slice and the job plane
+would fire. The tool slice and the job plane
 may each swap 2 GiB, sinexd 2 GiB, the Polylogue daemon 1 GiB; interactive
 sessions are not limited, so idle ones compress into zram.
 

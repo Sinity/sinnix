@@ -303,7 +303,7 @@ def parser() -> argparse.ArgumentParser:
     _output_arguments(clean)
     admit = job_verbs.add_parser(
         "admit",
-        help="release held jobs the job plane's free memory now covers",
+        help="release held jobs the host's free memory now covers",
     )
     _output_arguments(admit)
     wait = job_verbs.add_parser("wait")
@@ -547,9 +547,9 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     if verb == "admit":
         passed = admission.admit(config)
         free = (
-            f"{passed['ceiling_mib'] - passed['committed_mib']} of {passed['ceiling_mib']} MiB free"
-            if passed["ceiling_mib"] is not None
-            else "no plane ceiling"
+            f"{passed['free_mib']} MiB free"
+            if passed["free_mib"] is not None
+            else "free memory unknown"
         )
         out.write(
             passed,

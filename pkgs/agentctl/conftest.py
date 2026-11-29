@@ -417,10 +417,11 @@ def scratch_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
 
 @pytest.fixture(autouse=True)
 def plane(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """The job plane admission reads; never the host's agent-ctl.slice.
+    """The memory admission reads; never the host's meminfo or agent-ctl.slice.
 
-    Without a call the plane has no ceiling, so held jobs start as their
-    pools allow. A test sets a ceiling, current usage and per-unit usage.
+    Without a call there is no reading, so held jobs start as their pools
+    allow. A test sets the plane's ceiling, current usage and per-unit usage,
+    and the host's available memory.
     """
     from agentctl import admission
 
@@ -428,9 +429,14 @@ def plane(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     monkeypatch.setattr(admission, "read_plane", lambda: state["plane"])
 
     def set_plane(
-        ceiling_mib: int | None, used_mib: int = 0, units: dict[str, int] | None = None
+        ceiling_mib: int | None,
+        used_mib: int = 0,
+        units: dict[str, int] | None = None,
+        available_mib: int | None = None,
     ) -> None:
-        state["plane"] = admission.Plane(ceiling_mib, used_mib, dict(units or {}))
+        state["plane"] = admission.Plane(
+            ceiling_mib, used_mib, dict(units or {}), available_mib
+        )
 
     return set_plane
 
