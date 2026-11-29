@@ -172,6 +172,8 @@ mkServiceModule {
               builtins.elem name [
                 "LYNCHPIN_REPO_ROOT"
                 "SINEX_ROOT"
+                "SCCACHE_DIR"
+                "SCCACHE_SERVER_UDS"
                 "POLYLOGUE_ROOT"
                 "SINNIX_ROOT"
                 "RAWLOG_FILE"

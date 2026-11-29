@@ -56,6 +56,57 @@
         ];
         pkgs.runCommand "workstation-oom-policy-check" { } "touch $out";
 
+      # The shared compiler cache server runs as the host's user unit, and a
+      # client given only what the host exports reaches it: the unit's own
+      # command and environment, with its paths moved into the build
+      # directory, serve two identical compilations, the second from cache.
+      checks.compiler-cache-server =
+        let
+          inherit (inputs.nixpkgs) lib;
+          unit = host.systemd.user.services.sccache;
+          exported = host.environment.variables;
+          # The server's own settings; its paths are moved below.
+          environment = lib.filterAttrs (
+            name: _: lib.hasPrefix "SCCACHE_" name && name != "SCCACHE_DIR" && name != "SCCACHE_SERVER_UDS"
+          ) unit.environment;
+        in
+        assert exported.SCCACHE_SERVER_UDS == unit.environment.SCCACHE_SERVER_UDS;
+        assert exported.SCCACHE_DIR == unit.environment.SCCACHE_DIR;
+        assert unit.environment.SCCACHE_IDLE_TIMEOUT == "0";
+        assert lib.elem "default.target" unit.wantedBy;
+        pkgs.runCommandCC "compiler-cache-server-check"
+          {
+            nativeBuildInputs = [
+              pkgs.rustc
+              pkgs.sccache
+            ];
+          }
+          ''
+            export HOME="$PWD/home"
+            mkdir -p "$HOME" cache tmp
+            ${lib.concatStringsSep "\n" (
+              lib.mapAttrsToList (name: value: "export ${name}=${lib.escapeShellArg value}") environment
+            )}
+            export SCCACHE_DIR="$PWD/cache" TMPDIR="$PWD/tmp" SCCACHE_SERVER_UDS="$PWD/sccache.sock"
+            ${unit.serviceConfig.ExecStart} &
+            server=$!
+            for _ in $(seq 100); do test -S "$SCCACHE_SERVER_UDS" && break; sleep 0.1; done
+            test -S "$SCCACHE_SERVER_UDS"
+            # The client must not start a server of its own.
+            unset SCCACHE_START_SERVER SCCACHE_NO_DAEMON
+            echo "pub fn answer() -> u32 { 42 }" > main.rs
+            for round in 1 2; do
+              mkdir -p "out$round"
+              sccache rustc --crate-name main --crate-type lib --emit=dep-info,metadata,link -C opt-level=0 main.rs --out-dir "out$round"
+            done
+            sccache --show-stats --stats-format json > stats.json
+            hits="$(${pkgs.jq}/bin/jq '[.stats.cache_hits.counts[]] | add // 0' stats.json)"
+            test "$hits" -ge 1 || { cat stats.json; exit 1; }
+            kill -0 "$server"
+            kill "$server"
+            touch "$out"
+          '';
+
       checks.cargo-cache =
         let
           unit = host.systemd.services.sinnix-cargo-cache;

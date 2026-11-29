@@ -44,6 +44,11 @@ mkFeatureModule {
     let
       scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
       cargoCacheRoot = "${config.sinnix.paths.realmRoot}/state/cache/cargo";
+      uid = toString config.users.users.${user}.uid;
+      # One compiler cache for every checkout's target, beside them
+      # (sinnix-cargo-target selects <root>/<uid>/<checkout>/target).
+      sccacheDir = "${cargoCacheRoot}/${uid}/sccache";
+      sccacheSocket = "/run/user/${uid}/sccache.sock";
       cargoTarget = pkgs.writeShellScriptBin "sinnix-cargo-target" ''
         export SINNIX_CARGO_CACHE_ROOT=${lib.escapeShellArg cargoCacheRoot}
         exec ${scriptPkgs.sinnix-cargo-target}/bin/sinnix-cargo-target "$@"
@@ -87,6 +92,45 @@ mkFeatureModule {
             chown "$CARGO_CACHE_USER:users" "$CARGO_CACHE_ROOT"
             chmod 0700 "$CARGO_CACHE_ROOT"
           '';
+        };
+        # The compiler cache server shared by every build: jobs, worktrees and
+        # interactive shells. It must not live inside any of them; a server
+        # started by a job's first compilation was ended with that job (and
+        # its temp directory, the job's scratch, removed) while other jobs
+        # still compiled through it. A project shell routes compilations
+        # through it when the variables below name it and the socket exists,
+        # and never starts or stops a server itself.
+        environment.variables = {
+          SCCACHE_DIR = sccacheDir;
+          SCCACHE_SERVER_UDS = sccacheSocket;
+        };
+        systemd.user.services.sccache = {
+          description = "Shared Rust compiler cache server";
+          wantedBy = [ "default.target" ];
+          unitConfig = {
+            ConditionUser = user;
+            RequiresMountsFor = [ cargoCacheRoot ];
+          };
+          environment = {
+            SCCACHE_DIR = sccacheDir;
+            SCCACHE_SERVER_UDS = sccacheSocket;
+            # Run the server in the foreground, under this unit.
+            SCCACHE_START_SERVER = "1";
+            SCCACHE_NO_DAEMON = "1";
+            # Never exit for idleness.
+            SCCACHE_IDLE_TIMEOUT = "0";
+            # The size the project shells gave it; the cache is at it.
+            SCCACHE_CACHE_SIZE = "4G";
+            # Temporary files beside the cache, on the same filesystem.
+            TMPDIR = "${sccacheDir}-tmp";
+          };
+          serviceConfig = {
+            ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${sccacheDir} ${sccacheDir}-tmp";
+            ExecStart = "${pkgs.sccache}/bin/sccache";
+            Slice = "agent.slice";
+            Restart = "on-failure";
+            RestartSec = "2s";
+          };
         };
         home-manager.users.${user}.home = {
           # rust-analyzer is the fallback for editors and agent language
