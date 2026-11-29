@@ -167,7 +167,9 @@ retry_after_reboot = true
 description = "Run maintained Nix and shell linters"
 exec = ["lint"]
 pool = "normal"
-cache = "tree+environment"
+# Not cached by tree: the layout check reads the live disks, which change
+# without a commit.
+cache = "none"
 
 [operations.switch]
 description = "Build and activate the workstation configuration"

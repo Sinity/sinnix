@@ -24,13 +24,15 @@
     },
     "/neo-outer-realm": {
       "content": "Retained reference and media collections, preserving native package names.",
-      "inbox": "Owner-managed acquisition and import queues."
+      "inbox": "Owner-managed acquisition and import queues.",
+      "archive": "Second-device copies and cold history moved off the other disks, each move with its receipt.",
+      "state": "Preserved service state and results set aside from the workstation."
     }
   },
   "optional": {
     "/realm": [".Trash-1000", ".btrfs", ".hidden"],
     "/outer-realm": [".Trash-1000"],
-    "/neo-outer-realm": [".Trash-1000"]
+    "/neo-outer-realm": [".Trash-1000", ".btrfs"]
   },
   "activity_lanes": {
     "audio": "audio/recording",

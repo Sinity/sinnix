@@ -85,7 +85,8 @@ if [ -z "${BORG_HOST_ID:-}" ]; then
     echo "Invalid machine identity; refusing to start Borg" >&2
     exit 1
   fi
-  export BORG_HOST_ID="$(uname -n)@$borg_machine_id"
+  BORG_HOST_ID="$(uname -n)@$borg_machine_id"
+  export BORG_HOST_ID
 fi
 
 # Keep transient stderr together for this invocation. The JSONL trail below

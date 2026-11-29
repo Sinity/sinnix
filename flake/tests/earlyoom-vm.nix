@@ -7,7 +7,6 @@
     { system, ... }:
     let
       pkgs = inputs.nixpkgs.legacyPackages.${system};
-      inherit (pkgs) lib;
       host = inputs.self.nixosConfigurations.sinnix-prime.config;
       shim = pkgs.runCommand "earlyoom-vm-meminfo-shim" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''
         mkdir -p "$out/lib"

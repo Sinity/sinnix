@@ -64,11 +64,9 @@ test -f "$agents_dir/implementer.md"
 worker_granted=$(frontmatter_field "$agents_dir/implementer.md" tools)
 printf '%s' "$worker_granted" | grep -Fq '*'
 
-for name in triage; do
-  test -f "$schemas_dir/$name.schema.json"
-  jq -e '.type == "object" and .additionalProperties == false and (.required | length) > 0' \
-    "$schemas_dir/$name.schema.json" >/dev/null
-done
+test -f "$schemas_dir/triage.schema.json"
+jq -e '.type == "object" and .additionalProperties == false and (.required | length) > 0' \
+  "$schemas_dir/triage.schema.json" >/dev/null
 
 validate_sample() {
   schema=$1
