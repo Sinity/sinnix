@@ -119,8 +119,11 @@ mkFeatureModule {
             SCCACHE_NO_DAEMON = "1";
             # Never exit for idleness.
             SCCACHE_IDLE_TIMEOUT = "0";
-            # The size the project shells gave it; the cache is at it.
-            SCCACHE_CACHE_SIZE = "4G";
+            # One full test build of Polylogue stores 269 MB of entries; at
+            # 4G, with about ten live checkouts and several commits a day,
+            # the cache sat at its limit and evicted what the next build
+            # needed. 16G holds about sixty such builds.
+            SCCACHE_CACHE_SIZE = "16G";
             # Temporary files beside the cache, on the same filesystem.
             TMPDIR = "${sccacheDir}-tmp";
             # Errors and warnings to the journal: a client's "server looks
