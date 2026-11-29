@@ -9,9 +9,10 @@ specification is part of the work; count it when comparing choices.
 
 - A requested model, a role name, a prompt label, or a batch manifest states
   intent. The model that ran is established only by the launch or session
-  metadata, checked for every attempt including resumes. Missing evidence
-  stays unknown; do not infer capability, savings, or attribution from
-  requested configuration.
+  metadata for each executed turn, including resumes. A fork can carry its
+  parent's turn contexts. Match the worker's own turn ID to its recorded
+  model and reasoning effort before counting an assignment. Leave an
+  unmatched assignment unknown.
 - A role or runner may pin its own model and tools. Read its definition
   before assuming a per-dispatch override took effect.
 - AgentCTL queued launches set backend, model, and effort explicitly.
