@@ -7,7 +7,9 @@ add`, and other programs' setup steps write tool servers into the private
 file; one named like a registry server and launching something else silently
 replaces the declared launcher. Such a table is removed, with its subtables.
 A private table that agrees with the generated one, or only adds settings to
-it, is left alone, and so is everything else in the file.
+it, is left alone. A disabled table without a transport is filled from the
+generated config, or removed if the server is absent. Remove the disabled
+standalone GitHub server when the generated config retires it.
 
 The edit is textual so the rest of the file keeps its bytes, and is written
 only when the result parses to exactly the old content minus the dropped
@@ -16,6 +18,7 @@ tables. Anything unexpected leaves the file untouched and says why.
 Usage: codex-private-servers.py PRIVATE_CONFIG GENERATED_CONFIG
 """
 
+import json
 import os
 import re
 import sys
@@ -77,6 +80,21 @@ def main(argv):
         )
         return 0
     names = replaced_servers(private, generated)
+    tables = private.get("mcp_servers", {})
+    declared_tables = generated.get("mcp_servers", {})
+    disabled = {}
+    for name, table in tables.items():
+        if table != {"enabled": False} and not (
+            name == "github" and name not in declared_tables
+            and table == {"enabled": False, "command": "mcp-github"}
+        ):
+            continue
+        declared = declared_tables.get(name, {})
+        names.append(name)
+        for key in ("command", "url"):
+            if key in declared:
+                disabled[name] = {"enabled": False, key: declared[key]}
+                break
     if not names:
         return 0
     expected = dict(private)
@@ -85,7 +103,13 @@ def main(argv):
         for name, table in private["mcp_servers"].items()
         if name not in names
     }
+    expected["mcp_servers"].update(disabled)
     new_text = without_tables(text, names)
+    for name, table in disabled.items():
+        new_text += f"\n[mcp_servers.{json.dumps(name, ensure_ascii=False)}]\nenabled = false\n"
+        for key in ("command", "url"):
+            if key in table:
+                new_text += f"{key} = {json.dumps(table[key], ensure_ascii=False)}\n"
     try:
         result = tomllib.loads(new_text)
         result.setdefault("mcp_servers", {})
@@ -106,7 +130,7 @@ def main(argv):
     os.replace(temp, private_path)
     for name in names:
         print(
-            f"codex: removed the private {name} tool server, which replaced the generated one",
+            f"codex: normalized the private {name} tool server",
             file=sys.stderr,
         )
     return 0
