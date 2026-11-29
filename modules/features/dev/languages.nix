@@ -123,6 +123,10 @@ mkFeatureModule {
             SCCACHE_CACHE_SIZE = "4G";
             # Temporary files beside the cache, on the same filesystem.
             TMPDIR = "${sccacheDir}-tmp";
+            # Errors and warnings to the journal: a client's "server looks
+            # like it shut down unexpectedly" means the server dropped the
+            # connection mid-compile, and only its own log says why.
+            SCCACHE_LOG = "warn";
           };
           serviceConfig = {
             ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${sccacheDir} ${sccacheDir}-tmp";
