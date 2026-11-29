@@ -426,3 +426,31 @@ def test_host_available_memory_is_read_from_meminfo(tmp_path: Path) -> None:
     )
     assert admission._available_mib(meminfo) == 13495
     assert admission._available_mib(tmp_path / "absent") is None
+
+
+def test_a_job_past_its_first_minutes_is_charged_only_what_it_holds(
+    fake_pueue: FakePueue,
+    reserving: Config,
+    project_root: Path,
+    plane: Callable[..., None],
+) -> None:
+    """Breaks if a long job's unused reservation is charged for its whole
+    life: at 15:08 on 29 November a benchmark reserving 6 GiB and holding
+    2.6 GB for fifteen minutes kept jobs waiting with 11.5 GB available."""
+    plane(None, available_mib=20000)
+    running = started_running(fake_pueue, reserving, project_root, "nightly")
+    unit = job_queries.unit_of(fake_pueue.task(running))
+    started = datetime.now(UTC) - timedelta(seconds=admission.GROWTH_SECONDS - 60)
+    fake_pueue._set(running, started_at=started.isoformat(timespec="seconds"))
+    available = admission.MARGIN_MIB + 6000
+    plane(None, 2600, {unit: 2600}, available_mib=available)
+
+    # Still in its first minutes: it may grow by 3544 MiB to its 6144.
+    held = start(reserving, project_root, "check")
+    assert held["wait"]["free_mib"] == 6000 - (6144 - 2600)
+
+    # Fifteen minutes in: what it holds is already missing from MemAvailable.
+    started = datetime.now(UTC) - timedelta(minutes=15)
+    fake_pueue._set(running, started_at=started.isoformat(timespec="seconds"))
+    passed = admission.admit(reserving)
+    assert [row["task_id"] for row in passed["released"]] == [held["task_id"]]

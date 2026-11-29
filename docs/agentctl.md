@@ -288,8 +288,10 @@ without passing the limit, free memory must also stay above oomd's memory
 line, the same fraction of `MemTotal` (3.1 GiB); admission reads the limit
 from `/etc/systemd/oomd.conf`, and the wait line then says `above the
 out-of-memory line (swap nearly full)`. A running job
-is charged that difference until it ends, because jobs reach their peak
-anywhere from their first seconds to their last minute. The job plane's room
+is charged that difference only for its first five minutes, the time by
+which 95% of jobs reach 90% of their peak; after that it is charged what it
+holds, which `MemAvailable` already shows, and a job that grows later is met
+by the margin, swap and the out-of-memory killer acting on agent work. The job plane's room
 under its `MemoryMax` (the ceiling less what the plane holds, less the same
 growth) bounds free memory too; it binds only when the host has more free
 than the backstop allows ([resource control](resource-control.md#memory)).

@@ -71,6 +71,10 @@ MIB = 1024 * 1024
 # sample a second: over any five minutes, memory outside agent work rose by
 # at most 3,559 MiB in 99% of windows (median 839, maximum 7,143).
 MARGIN_MIB = 3584
+# How long a running job is charged its unused reservation: the same five
+# minutes. Of the 68 job units that ran longer (27-29 November), 59 grew by
+# less than 1 GiB afterwards; no operation grew late in most of its runs.
+GROWTH_SECONDS = 300
 _HOLDING_STATES = frozenset({"Running", "Paused"})
 
 
@@ -321,10 +325,12 @@ def plan(
             occupied[task.group] = occupied.get(task.group, 0) + 1
             if reserved:
                 reserved_active = True
-                # Jobs reach their peak anywhere from their first seconds to
-                # their last minute, so a running job may grow until it ends.
-                used = units.get(unit_of(task) or "", 0)
-                growth += max(0, reserved - used)
+                # A job that has run GROWTH_SECONDS has shown what it uses:
+                # what it holds is already missing from MemAvailable. Later
+                # growth is met by the margin, swap and the OOM killer.
+                if _seconds_since(task.started_at, moment) < GROWTH_SECONDS:
+                    used = units.get(unit_of(task) or "", 0)
+                    growth += max(0, reserved - used)
         elif task.status == "Queued" and not any(
             dependency in live.tasks for dependency in task.dependencies
         ):
