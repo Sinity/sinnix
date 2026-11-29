@@ -375,6 +375,49 @@ def test_the_tighter_of_host_memory_and_the_plane_ceiling_applies(
     assert held["wait"]["bound"] == "ceiling"
 
 
+def test_with_swap_nearly_full_free_memory_stays_above_the_oomd_line(
+    fake_pueue: FakePueue,
+    reserving: Config,
+    project_root: Path,
+    plane: Callable[..., None],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Breaks if admission ignores zram filling: at 13:00 on 29 November swap
+    was 91% used while 9.6 GB counted as available. A job started then
+    pushes memory toward oomd's line with no swap left to make room."""
+    conf = tmp_path / "oomd.conf"
+    conf.write_text("[OOM]\nSwapUsedLimit=90%\n")
+    limit = admission._swap_used_limit(conf)
+    assert limit == 0.9
+    margin = admission.MARGIN_MIB
+    running = started_running(fake_pueue, reserving, project_root, "check")
+    unit = job_queries.unit_of(fake_pueue.task(running))
+    # The running check already holds its whole reservation: no growth left.
+    full = admission.Plane(
+        None, 4096, {unit: 4096}, 12000, total_mib=31923, swap_total_mib=15961,
+        swap_used_mib=14587, swap_limit=limit,
+    )
+    monkeypatch.setattr(admission, "read_plane", lambda: full)
+
+    held = start(reserving, project_root, "nightly")
+
+    # 12000 - 3584 margin - 3192 (oomd's line, 10% of MemTotal) = 5224.
+    assert held["wait"]["free_mib"] == 12000 - margin - 3192
+    assert held["wait"]["bound"] == "swap"
+    assert admission.wait_line(held["wait"]).endswith(
+        "above the out-of-memory line (swap nearly full)"
+    )
+
+    # The same memory with swap half used: the kernel can make room.
+    monkeypatch.setattr(
+        admission, "read_plane", lambda: replace(full, swap_used_mib=8000)
+    )
+    assert [row["task_id"] for row in admission.admit(reserving)["released"]] == [
+        held["task_id"]
+    ]
+
+
 def test_host_available_memory_is_read_from_meminfo(tmp_path: Path) -> None:
     meminfo = tmp_path / "meminfo"
     meminfo.write_text(

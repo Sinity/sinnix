@@ -64,7 +64,10 @@ guarantee. When the desktop or a service then grows:
    rank below all of them (see below).
 
 Admission stops starting new jobs as soon as free memory falls, so this
-happens only to jobs already running.
+happens only to jobs already running. Step 1 needs room in swap: when zram
+is nearly full (past oomd's 90% `SwapUsedLimit`), admission also keeps free
+memory above oomd's memory line, so that the desktop's growth does not
+carry the host straight into step 2 or 3.
 
 An agent's tool commands and MCP servers share one unit,
 `agent-tool-<agent unit>.service`, which `agent-tool-command` starts with the

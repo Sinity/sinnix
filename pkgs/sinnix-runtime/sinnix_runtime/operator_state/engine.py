@@ -133,6 +133,8 @@ def wait_text(job: Mapping[str, Any], now: datetime) -> str | None:
             line += f", {wait.get('free_mib')} MiB free"
             if wait.get("bound") == "ceiling":
                 line += " under the job plane's ceiling"
+            elif wait.get("bound") == "swap":
+                line += " above the out-of-memory line (swap nearly full)"
         if isinstance(wait.get("behind"), dict):
             line += f", behind {named([wait['behind']])}"
         return line

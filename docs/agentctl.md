@@ -134,7 +134,8 @@ queued row a `wait` reason: `group-paused`, `dependencies`, `pool-full` (with
 the jobs holding the pool), `priority-order` or `ready`. A job held by
 [memory admission](#memory-admission) has phase `waiting-memory` and reason
 `memory` (its `memory_mib`, the `free_mib` it was compared with, `bound`
-saying whether host memory or the job plane's ceiling set that, and `behind`
+saying whether host memory, host memory near oomd's swap rule (`swap`) or
+the job plane's ceiling set that, and `behind`
 when an older held job may not be passed), or phase `queued` with reason
 `pool-full`, `group-paused` or `deferred`. `job get` reports the same reason,
 `job list` the same phase, and `job start` and `job wait` print the line on
@@ -280,7 +281,13 @@ margin for the desktop and the live services to grow into while a new job
 climbs to its peak, less the growth still expected from jobs already
 admitted: the part of each running reservation its job does not hold yet
 (non-reclaimable memory, `memory.current` less clean page cache) and the
-whole reservation of each released job that has not started. A running job
+whole reservation of each released job that has not started. zram swap is
+held in RAM, and systemd-oomd kills jobs once memory and swap are both more
+than its `SwapUsedLimit` (90%) used. So when swap cannot take that growth
+without passing the limit, free memory must also stay above oomd's memory
+line, the same fraction of `MemTotal` (3.1 GiB); admission reads the limit
+from `/etc/systemd/oomd.conf`, and the wait line then says `above the
+out-of-memory line (swap nearly full)`. A running job
 is charged that difference until it ends, because jobs reach their peak
 anywhere from their first seconds to their last minute. The job plane's room
 under its `MemoryMax` (the ceiling less what the plane holds, less the same

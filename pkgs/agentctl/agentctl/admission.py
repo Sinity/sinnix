@@ -16,7 +16,10 @@ Free memory is the host's ``MemAvailable`` less ``MARGIN_MIB`` for the
 desktop and the live services to grow into, less the growth still
 expected from jobs already admitted: for a running job, its reservation less
 what it holds now that reclaim cannot free; for a released job that has not
-started, its whole reservation. When the job plane has a ``MemoryMax``, the plane's own room
+started, its whole reservation. When swap cannot take that growth without passing
+systemd-oomd's ``SwapUsedLimit``, free memory must also stay above oomd's
+memory line (the same fraction of ``MemTotal``), where it would start
+killing jobs. When the job plane has a ``MemoryMax``, the plane's own room
 under it (ceiling less current use less the same growth) bounds free memory
 too. When no reserved job is running, the first held job is released whatever
 its size: a reservation larger than free memory, or memory held by
@@ -54,6 +57,9 @@ from .run import POOL_SLICE_PREFIX, append_event, systemd_environment
 PLANE_SLICE = f"{POOL_SLICE_PREFIX}.slice"
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 MEMINFO = Path("/proc/meminfo")
+OOMD_CONFIG = Path("/etc/systemd/oomd.conf")
+# systemd-oomd's own default for SwapUsedLimit.
+DEFAULT_SWAP_USED_LIMIT = 0.9
 # How long a held job that does not fit may be passed by smaller ones. Long
 # enough that a type check slips in beside a running build, short enough that
 # a full check is not starved by a stream of small jobs.
@@ -78,17 +84,44 @@ class Plane:
     units_mib: Mapping[str, int] = field(default_factory=dict)
     # The host's MemAvailable at the moment of the read.
     available_mib: int | None = None
+    # MemTotal, SwapTotal and swap in use, for systemd-oomd's swap rule.
+    total_mib: int = 0
+    swap_total_mib: int = 0
+    swap_used_mib: int = 0
+    # oomd's SwapUsedLimit as a fraction.
+    swap_limit: float = DEFAULT_SWAP_USED_LIMIT
+
+
+def _meminfo(meminfo: Path = MEMINFO) -> dict[str, int]:
+    """``/proc/meminfo`` in MiB; empty when unreadable."""
+    values: dict[str, int] = {}
+    try:
+        for line in meminfo.read_text().splitlines():
+            name, _, rest = line.partition(":")
+            fields = rest.split()
+            if fields and fields[0].isdigit():
+                values[name] = int(fields[0]) // 1024
+    except OSError:
+        return {}
+    return values
 
 
 def _available_mib(meminfo: Path = MEMINFO) -> int | None:
     """``MemAvailable``: free memory plus what reclaim can free without swap."""
+    return _meminfo(meminfo).get("MemAvailable")
+
+
+def _swap_used_limit(config: Path = OOMD_CONFIG) -> float:
+    """systemd-oomd's ``SwapUsedLimit``: it kills agent work when both memory
+    and swap are more than this fraction used."""
     try:
-        for line in meminfo.read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) // 1024
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
+        for line in config.read_text().splitlines():
+            name, _, value = line.strip().partition("=")
+            if name.strip() == "SwapUsedLimit" and value.strip().endswith("%"):
+                return float(value.strip()[:-1]) / 100
+    except (OSError, ValueError):
+        pass
+    return DEFAULT_SWAP_USED_LIMIT
 
 
 def _unreclaimable_mib(cgroup: Path) -> int | None:
@@ -115,7 +148,15 @@ def read_plane() -> Plane | None:
 
     A plane without a ceiling (``infinity``) is bounded by host memory alone.
     """
-    available = _available_mib()
+    memory = _meminfo()
+    host = {
+        "available_mib": memory.get("MemAvailable"),
+        "total_mib": memory.get("MemTotal", 0),
+        "swap_total_mib": memory.get("SwapTotal", 0),
+        "swap_used_mib": memory.get("SwapTotal", 0) - memory.get("SwapFree", 0),
+        "swap_limit": _swap_used_limit(),
+    }
+    available = host["available_mib"]
     try:
         completed = subprocess.run(
             [
@@ -135,7 +176,7 @@ def read_plane() -> Plane | None:
     except (OSError, subprocess.SubprocessError):
         completed = None
     if completed is None or completed.returncode != 0:
-        return Plane(None, 0, {}, available) if available is not None else None
+        return Plane(None, 0, {}, **host) if available is not None else None
     properties = dict(
         line.partition("=")[::2]
         for line in completed.stdout.splitlines()
@@ -145,7 +186,7 @@ def read_plane() -> Plane | None:
     ceiling = int(maximum) // MIB if maximum.isdigit() else None
     group = properties.get("ControlGroup", "")
     if not group:
-        return Plane(ceiling, 0, {}, available)
+        return Plane(ceiling, 0, {}, **host)
     root = CGROUP_ROOT / group.lstrip("/")
     units: dict[str, int] = {}
     for directory, children, _ in os.walk(root):
@@ -154,7 +195,7 @@ def read_plane() -> Plane | None:
                 if (used := _unreclaimable_mib(Path(directory) / child)) is not None:
                     units[child] = used
         children[:] = [child for child in children if child.endswith(".slice")]
-    return Plane(ceiling, _unreclaimable_mib(root) or 0, units, available)
+    return Plane(ceiling, _unreclaimable_mib(root) or 0, units, **host)
 
 
 def reservation(document: Mapping[str, Any] | None) -> int:
@@ -215,11 +256,27 @@ class Plan:
     documents: dict[int, dict[str, Any]]
 
 
-def _free(plane: Plane | None, margin: int, growth: int) -> tuple[int | None, str]:
-    """Free memory and which bound sets it: the host or the plane's ceiling."""
+def _free(
+    plane: Plane | None, margin: int, growth: int, need: int = 0
+) -> tuple[int | None, str]:
+    """Free memory and which bound sets it: the host, the host near
+    systemd-oomd's swap rule, or the plane's ceiling.
+
+    oomd kills agent work once memory and swap are both more than
+    ``swap_limit`` used. While swap can take the new growth without passing
+    that line, the kernel can make room by swapping; once it cannot, the
+    desktop's and services' growth (the margin) has to fit above oomd's
+    memory line too.
+    """
     bounds: list[tuple[int, str]] = []
     if plane is not None and plane.available_mib is not None:
-        bounds.append((plane.available_mib - margin - growth, "host"))
+        host = plane.available_mib - margin - growth
+        swap_room = plane.swap_limit * plane.swap_total_mib - plane.swap_used_mib
+        if plane.swap_total_mib and swap_room < growth + need:
+            line = int((1 - plane.swap_limit) * plane.total_mib)
+            bounds.append((host - line, "swap"))
+        else:
+            bounds.append((host, "host"))
     if plane is not None and plane.ceiling_mib is not None:
         bounds.append((plane.ceiling_mib - plane.used_mib - growth, "ceiling"))
     if not bounds:
@@ -301,7 +358,7 @@ def plan(
         if width and occupied.get(task.group, 0) >= width:
             waits[task.task_id] = {"reason": "pool-full"}
             continue
-        free, bound = _free(plane, margin, growth)
+        free, bound = _free(plane, margin, growth, need)
         memory = {
             "reason": "memory",
             "memory_mib": need,
@@ -416,6 +473,8 @@ def wait_line(wait: Mapping[str, Any]) -> str:
         line += f", {wait['free_mib']} MiB free"
         if wait.get("bound") == "ceiling":
             line += " under the job plane's ceiling"
+        elif wait.get("bound") == "swap":
+            line += " above the out-of-memory line (swap nearly full)"
     if isinstance(behind := wait.get("behind"), Mapping):
         line += f", behind {behind.get('label')} (task {behind.get('task_id')})"
     return line
