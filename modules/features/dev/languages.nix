@@ -130,6 +130,12 @@ mkFeatureModule {
             # like it shut down unexpectedly" means the server dropped the
             # connection mid-compile, and only its own log says why.
             SCCACHE_LOG = "warn";
+            # glibc keeps a heap arena per busy thread and rarely returns
+            # them; the server held 1.5 GiB in swap after a day. One fresh
+            # check build of polylogue-store left 153-173 MiB peak and
+            # 180-220 MiB of heap with default arenas, 41-43 MiB and 25 MiB
+            # with two (30 November).
+            MALLOC_ARENA_MAX = "2";
           };
           serviceConfig = {
             ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${sccacheDir} ${sccacheDir}-tmp";
