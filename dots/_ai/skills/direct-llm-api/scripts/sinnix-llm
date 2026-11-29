@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Send one native provider request and retain the observed exchange."""
+
+import argparse
+import base64
+import datetime
+import email.utils
+import http.client
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import time
+import uuid
+
+# The skills are linked live from the checkout. Use the same writer as the
+# packaged capture producers without a host rebuild or a package download.
+repo = Path(__file__).resolve().parents[5]
+sys.path[:0] = [
+    str(repo / "pkgs" / "sinnix-capture"),
+    str(repo / "pkgs" / "sinnix-lib"),
+]
+from sinnix_capture import CaptureWriter
+
+CAPTURE_ROOT = Path("/realm/activity/shared")
+LANE = "direct-llm-api"
+OPENAI_KEY_FILE = Path("/run/agenix/openai-api-key")
+ENDPOINTS = {
+    "responses": ("api.openai.com", "/v1/responses"),
+    "messages": ("api.anthropic.com", "/v1/messages"),
+    "decisions": ("api.openai.com", "/v1/decisions"),
+}
+RESPONSE_HEADERS = {
+    "content-type",
+    "content-encoding",
+    "date",
+    "request-id",
+    "x-request-id",
+    "retry-after",
+    "openai-processing-ms",
+    "openai-version",
+}
+RETRY_STATUSES = {429, 503, 529}
+
+
+def credential(endpoint):
+    if endpoint == "messages":
+        return os.environ.get("ANTHROPIC_API_KEY_MANUAL", "").strip()
+    # Local Hermes profiles put a loopback token in OPENAI_API_KEY.
+    if os.environ.get("OPENAI_BASE_URL", "").rstrip("/") not in {
+        "",
+        "https://api.openai.com/v1",
+        "https://api.openai.com",
+    }:
+        try:
+            return OPENAI_KEY_FILE.read_text().strip()
+        except FileNotFoundError:
+            return ""
+    return os.environ.get("OPENAI_API_KEY", "").strip()
+
+
+def encode_body(body):
+    try:
+        return {"encoding": "utf-8", "data": body.decode("utf-8")}
+    except UnicodeDecodeError:
+        return {"encoding": "base64", "data": base64.b64encode(body).decode("ascii")}
+
+
+def capture_writer():
+    lane_dir = CAPTURE_ROOT / LANE
+    lane_dir.mkdir(mode=0o700, exist_ok=True)
+    info = lane_dir.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_mode & 0o077
+    ):
+        raise OSError(f"capture requires a private, user-owned directory at {lane_dir}")
+    return CaptureWriter(CAPTURE_ROOT, LANE)
+
+
+def redact(data, secrets):
+    for secret in secrets:
+        if secret in data:
+            # Split and join removes every literal occurrence, even when the
+            # configured value itself happens to be part of the marker.
+            replacement = b"[redacted]" if secret not in b"[redacted]" else b""
+            data = replacement.join(data.split(secret))
+    return data
+
+
+def exchange(host, path, headers, body, timeout):
+    """Keep the observed response prefix if reading the body fails."""
+    connection = http.client.HTTPSConnection(host, timeout=timeout)
+    status, response_headers, chunks = None, [], []
+    error = None
+    try:
+        connection.request("POST", path, body=body, headers=headers)
+        with connection.getresponse() as response:
+            status = response.status
+            response_headers = [
+                (name.lower(), value)
+                for name, value in response.getheaders()
+                if name.lower() in RESPONSE_HEADERS
+                or name.lower().startswith(("x-ratelimit-", "anthropic-ratelimit-"))
+            ]
+            while chunk := response.read1(65536):
+                chunks.append(chunk)
+            if response.length:
+                error = "IncompleteRead"
+    except http.client.IncompleteRead as exc:
+        chunks.append(exc.partial)
+        error = type(exc).__name__
+    except (OSError, http.client.HTTPException, KeyboardInterrupt) as exc:
+        error = type(exc).__name__
+    finally:
+        connection.close()
+    return status, response_headers, b"".join(chunks), error
+
+
+def retry_delay(headers, attempt):
+    value = dict(headers).get("retry-after")
+    if value:
+        try:
+            return max(0, int(value))
+        except ValueError:
+            try:
+                date = email.utils.parsedate_to_datetime(value)
+                if date.tzinfo is not None:
+                    return max(
+                        0, (date - datetime.datetime.now(datetime.UTC)).total_seconds()
+                    )
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return 2 ** (attempt - 1)
+
+
+def send(args, body, key):
+    host, path = ENDPOINTS[args.endpoint]
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if args.endpoint == "messages":
+        headers["anthropic-version"] = "2023-06-01"
+        auth = {"x-api-key": key}
+    else:
+        auth = {"Authorization": f"Bearer {key}"}
+    secrets = {
+        secret.encode("utf-8")
+        for secret in (
+            key,
+            os.environ.get("OPENAI_API_KEY", "").strip(),
+            os.environ.get("ANTHROPIC_API_KEY_MANUAL", "").strip(),
+        )
+        if secret
+    }
+    if any(secret in body for secret in secrets):
+        sys.exit("Request body contains an API credential. Remove it before sending.")
+
+    writer = capture_writer()
+    call_id = uuid.uuid4().hex
+    print(
+        f"capture={writer.lane_dir} call_id={call_id} polylogue=not_ingested",
+        file=sys.stderr,
+    )
+    for attempt in range(1, args.retries + 2):
+        record = {
+            "call_id": call_id,
+            "attempt": attempt,
+            "method": "POST",
+            "url": f"https://{host}{path}",
+            "polylogue": "not_ingested",
+        }
+        writer.write(
+            record
+            | {
+                "phase": "request",
+                "completeness": "response_pending",
+                "headers": headers,
+                "body": encode_body(body),
+            }
+        )
+        status, response_headers, raw, error = exchange(
+            host, path, headers | auth, body, args.timeout
+        )
+        clean_body = redact(raw, secrets)
+        clean_headers = [
+            (name, redact(value.encode("utf-8"), secrets).decode("utf-8"))
+            for name, value in response_headers
+        ]
+        writer.write(
+            record
+            | {
+                "phase": "result",
+                "completeness": (
+                    "complete"
+                    if error is None
+                    else "none" if status is None else "partial"
+                ),
+                "http_status": status,
+                "headers": clean_headers,
+                "body": encode_body(clean_body),
+                "credentials_redacted": clean_body != raw
+                or clean_headers != response_headers,
+                "transport_error": error,
+            }
+        )
+        if error is not None:
+            print(f"attempt={attempt} transport_error={error}", file=sys.stderr)
+            return 130 if error == "KeyboardInterrupt" else 1
+        delay = retry_delay(clean_headers, attempt)
+        if status in RETRY_STATUSES and attempt <= args.retries and delay <= 60:
+            print(
+                f"attempt={attempt} HTTP={status} retry_in={delay:g}s", file=sys.stderr
+            )
+            time.sleep(delay)
+            continue
+        sys.stdout.buffer.write(clean_body)
+        print(f"attempt={attempt} HTTP={status}", file=sys.stderr)
+        return 0 if 200 <= status < 300 else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("endpoint", choices=ENDPOINTS)
+    parser.add_argument(
+        "request", nargs="?", default="-", help="JSON file or - for stdin"
+    )
+    parser.add_argument("--model", help="Override the request model")
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=0,
+        choices=range(4),
+        help="Extra attempts for HTTP 429, 503 or 529 (default: 0)",
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=120, help="Socket timeout in seconds"
+    )
+    args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    try:
+        request = json.loads(
+            sys.stdin.buffer.read()
+            if args.request == "-"
+            else Path(args.request).read_bytes()
+        )
+    except (OSError, ValueError):
+        parser.error("expected a readable UTF-8 JSON request")
+    if not isinstance(request, dict):
+        parser.error("request must be a JSON object")
+    if args.model is not None:
+        request["model"] = args.model
+    if not isinstance(request.get("model"), str) or not request["model"].strip():
+        parser.error("set model in the request or use --model")
+    if request.get("stream") or request.get("background"):
+        parser.error("use a synchronous non-streaming request")
+    if args.endpoint == "responses":
+        request.setdefault("store", False)
+    try:
+        body = json.dumps(request, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, UnicodeError):
+        parser.error("request contains an invalid JSON value or Unicode character")
+
+    try:
+        key = credential(args.endpoint)
+        if not key:
+            name = (
+                "ANTHROPIC_API_KEY_MANUAL"
+                if args.endpoint == "messages"
+                else "OPENAI_API_KEY"
+            )
+            parser.error(f"{name} is unavailable for the direct provider endpoint")
+        if not key.isascii() or any(ord(char) < 33 or ord(char) > 126 for char in key):
+            parser.error("API credential is malformed")
+        return send(args, body, key)
+    except OSError:
+        sys.exit(
+            f"Local I/O failed. Check {CAPTURE_ROOT / LANE} for the last recorded phase."
+        )
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

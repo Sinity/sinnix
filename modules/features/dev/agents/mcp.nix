@@ -217,6 +217,7 @@ mkFeatureModule {
                   direct_link "$HOME/.config/claude/agents" "${dotsRoot}/claude/agents"
                   direct_link "$HOME/.config/claude/skills" "${dotsRoot}/_ai/skills"
                   direct_link "$HOME/.agents/skills" "${dotsRoot}/_ai/skills"
+                  direct_link "$HOME/.local/bin/sinnix-llm" "${dotsRoot}/_ai/skills/direct-llm-api/scripts/sinnix-llm"
                   ${lib.concatMapStringsSep "\n" (
                     role: ''direct_link "$HOME/.${codexAgentRoleFile role}" "${dotsRoot}/${codexAgentRoleFile role}"''
                   ) codexAgentRoles}
