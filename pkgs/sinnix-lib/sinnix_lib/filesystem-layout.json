@@ -80,7 +80,7 @@
     "archive-backup": "archive/backup",
     "archive-conversation": "archive/conversation",
     "archive-repository-bundle": "archive/repository-bundle",
-    "archive-knowledgebase-reference": "archive/knowledgebase-reference"
+    "archive-knowledgebase-reference": "project/knowledge-system/history/vault-reference"
   },
   "retired_paths": [
     "document/lastpass",
