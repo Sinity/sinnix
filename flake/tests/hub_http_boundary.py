@@ -112,11 +112,15 @@ with tempfile.TemporaryDirectory() as temporary:
         env.pop("STATUS_FAIL", None)
         if fail:
             env["STATUS_FAIL"] = "1"
+        # Each case takes well under a second on an idle host but passed 10 s
+        # once on a loaded one (29 November). 60 s stays below the resolver's
+        # own 120 s wait for an address, so a resolver that cannot find one
+        # still fails here.
         result = subprocess.run(
             [str(resolver_script), str(bind_environment)],
             env=env,
             capture_output=True,
-            timeout=10,
+            timeout=60,
         )
         assert (result.returncode == 0) == valid, result.stderr
         if valid:
