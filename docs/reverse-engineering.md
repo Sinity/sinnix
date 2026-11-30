@@ -2,9 +2,7 @@
 
 The development workbench installs REA 6.2.0, Ghidra, Binwalk, Unblob,
 binutils and 7-Zip through Nix; `rea` is wired to the Nix-provided Ghidra, JDK
-and extractors. Known gaps: Partclone is built without its NILFS copier, and
-Unblob's Btrfs-stream extraction is untested here (its upstream test fails in
-the build sandbox and is skipped).
+and extractors, all as nixpkgs ships them.
 
 The `reverse-engineering` skill owns the investigation workflow and drives
 REA through its CLI.

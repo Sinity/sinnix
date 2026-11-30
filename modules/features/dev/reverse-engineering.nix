@@ -23,7 +23,7 @@ mkFeatureModule {
         scriptPkgs.rea
         pkgs.ghidra
         pkgs.binwalk
-        scriptPkgs.firmware-unblob
+        pkgs.unblob
         pkgs.binutils
         pkgs.p7zip
       ];
