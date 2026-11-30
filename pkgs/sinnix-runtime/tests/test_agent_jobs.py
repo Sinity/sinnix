@@ -38,7 +38,8 @@ def test_native_timeout_reaps_descendant_before_closing_output(tmp_path):
     def stopped():
         try:
             return state.read_text().split(") ", 1)[1].startswith("Z ")
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # The entry vanishes, or reads as gone, while the process is reaped.
             return True
 
     try:
