@@ -82,9 +82,8 @@ mkServiceModule {
         "${userManager}/init.scope"
         # The compositor, audio, portals and the session bus.
         "${userManager}/session.slice"
-        # The desktop shell and the status hub it shows.
+        # The desktop shell.
         "${userManager}/desktop.slice"
-        "${userManager}/app.slice/sinnix-hub-server.service"
         # The terminals the owner types in.
         "${userManager}/app.slice/app-graphical.slice/*kitty*"
       ];

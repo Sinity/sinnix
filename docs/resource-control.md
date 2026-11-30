@@ -208,7 +208,7 @@ services and the system bus, the logins (greetd, the consoles, the login
 session, the user manager), the services needed to observe or regain
 control (this program, sshd, the keyboard remapper, below, telemetry), the
 live record and the capture producers (killed mid-write they lose data),
-the compositor and session services, the desktop shell and its status hub,
+the compositor and session services, the desktop shell,
 and the terminals. The browser is not protected: outside agent work it is
 the usual culprit, and ending its unit is what a person would do. The
 interactive agent sessions are never chosen as agent work, but they can be
