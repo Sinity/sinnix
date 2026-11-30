@@ -41,22 +41,6 @@
         StandardError = lib.mkDefault "journal";
       };
 
-      # systemd-oomd logs, every time it evaluates a rule, a header line and
-      # then one tab-indented line per candidate cgroup and value (Path:,
-      # Swap Usage:, ...). While swap stays above its limit without a kill it
-      # re-evaluates several times a second: 179,000 entries on 2026-11-15,
-      # 59% of that day's journal. Keep the header ("Considered N cgroups for
-      # killing") and every decision ("Marked ...", "Killed ...", notice
-      # priority); drop the indented candidate detail. The per-unit rate
-      # limit is a backstop for the header flood (journald scales the burst
-      # up with free disk space, so it binds only on a sustained loop);
-      # journald counts each suppressed run.
-      systemd-oomd.serviceConfig = {
-        LogFilterPatterns = "~^[[:blank:]]";
-        LogRateLimitIntervalSec = "30s";
-        LogRateLimitBurst = 10;
-      };
-
       # udevmon logs JSON stats constantly (thousands of messages an hour).
       interception-tools.serviceConfig = {
         # mkForce: the keyboard/intercept-bounce stack re-enables journal
