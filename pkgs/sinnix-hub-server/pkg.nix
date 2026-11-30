@@ -30,7 +30,9 @@ python3Packages.buildPythonApplication {
     python3Packages.pytest
     nodejs
   ];
-  SINNIX_CAPABILITIES_WRAPPER = ../../scripts/sinnix-capabilities;
+  # Python packages build with structured attributes now, which export only
+  # `env` to the builder.
+  env.SINNIX_CAPABILITIES_WRAPPER = "${../../scripts/sinnix-capabilities}";
   checkPhase = ''
     runHook preCheck
     pytest -q
