@@ -1,4 +1,4 @@
-"""Audit chain verification, receipts, result snapshots, and the capability index."""
+"""Audit chain verification, receipts and result snapshots."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import Field, model_validator
 
 from ..action import Action, Example, RequestControls
-from ..capability_index import CapabilityIndexError
 from ..contexts import ContextSnapshotStore
 from ..contracts import VerbFamily
 from ..results import ProtocolError, ResultError
@@ -157,72 +156,6 @@ def _result(runtime: Runtime, inp: ResultInput) -> ResultSnapshot:
     )
 
 
-# ------------------------------------------------------------ capabilities
-
-
-class SearchOp(GatewayModel):
-    operation: Literal["search"] = "search"
-    query: str = Field(
-        default="",
-        max_length=1_024,
-        description="Terms matched against kind, name, description, invoke, owner and docs.",
-    )
-    kind: str | None = Field(default=None, min_length=1, max_length=64)
-    enabled: bool | None = None
-    cursor: int = Field(default=0, ge=0)
-    limit: int = Field(default=100, ge=1, le=500)
-
-
-class DescribeOp(GatewayModel):
-    operation: Literal["describe"] = "describe"
-    name: str = Field(min_length=1, max_length=1_024)
-    kind: str | None = Field(default=None, min_length=1, max_length=64)
-
-
-class CapabilitiesInput(RequestControls):
-    request: SearchOp | DescribeOp = Field(
-        default_factory=SearchOp, discriminator="operation"
-    )
-
-
-class Capabilities(GatewayModel):
-    operation: Literal["search", "describe"]
-    available: bool
-    reason: str | None = None
-    source: dict[str, Any] | None = None
-    query: str | None = None
-    name: str | None = None
-    kind: str | None = None
-    enabled: bool | None = None
-    ambiguous: bool | None = None
-    total: int | None = None
-    cursor: int | None = None
-    next_cursor: int | None = None
-    rows: list[dict[str, Any]] = Field(default_factory=list)
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _capabilities(runtime: Runtime, inp: CapabilitiesInput) -> Capabilities:
-    op = inp.request
-    try:
-        if isinstance(op, DescribeOp):
-            payload = runtime.capability_index.describe(op.name, op.kind)
-        else:
-            payload = runtime.capability_index.search(
-                op.query, op.kind, op.enabled, op.cursor, op.limit
-            )
-    except CapabilityIndexError as exc:
-        raise ProtocolError(exc.code, str(exc)) from exc
-    for row in payload.get("rows", []):
-        if isinstance(row.get("name"), str) and "ref" not in row:
-            row["ref"] = f"sinnix://capabilities/{row['name']}"
-    return Capabilities(
-        operation=op.operation,
-        **{k: v for k, v in payload.items() if k in Capabilities.model_fields},
-        next_actions=["capabilities.query"],
-    )
-
-
 ACTIONS: tuple[Action, ...] = (
     Action(
         name="audit.verify",
@@ -297,33 +230,5 @@ ACTIONS: tuple[Action, ...] = (
         next_actions=("audit.receipt",),
         aliases=("result snapshot", "replay response"),
         examples=(Example(title="By id", input={"result_id": "example-result"}),),
-    ),
-    Action(
-        name="capabilities.query",
-        family=VerbFamily.CATALOG,
-        owner="capability-index",
-        summary="Search the generated machine capability index or describe one capability exactly.",
-        Input=CapabilitiesInput,
-        Output=Capabilities,
-        handler=_capabilities,
-        resource_kinds=("capability",),
-        next_actions=("capabilities.query",),
-        aliases=(
-            "what can this machine do",
-            "scripts",
-            "services",
-            "which command",
-            "capability index",
-        ),
-        examples=(
-            Example(
-                title="Search",
-                input={"request": {"operation": "search", "query": "screenshot"}},
-            ),
-            Example(
-                title="Describe",
-                input={"request": {"operation": "describe", "name": "sinnix-observe"}},
-            ),
-        ),
     ),
 )

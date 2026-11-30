@@ -100,9 +100,8 @@ the destructive-command guard, and agentctl own their respective behavior.
 Instruction and skill text is live through symlinks; Codex's per-skill links
 change at activation when a skill is added, renamed, or removed.
 
-The MCP registry and capability index (`/etc/sinnix/capability-index.json`,
-read with `sinnix capabilities`) list servers and tools; skill frontmatter is
-the skill list.
+The MCP registry (`flake/data/mcp-registry.nix`) lists servers; skill
+frontmatter is the skill list.
 
 ## Workflow and verification
 

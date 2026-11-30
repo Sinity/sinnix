@@ -1,10 +1,9 @@
 --!nonstrict
 -- Bar widget probe. Owns the polling so the widgets stay render-only: every few
 -- seconds it asks Hyprland which scratch or agent workspaces hold windows, and it
--- rereads the capability index when the file's mtime moves. No daemon, no
+-- rereads the reading stack when the file's mtime moves. No daemon, no
 -- timer unit — this runs inside the shell the widgets already live in.
 
-local INDEX_PATH = noctalia.getConfig("index_path") or "/etc/sinnix/capability-index.json"
 -- The reading stack's working state, written atomically by sinnix-reading-stack.
 local STACK_PATH = noctalia.expandPath("~/.local/state/sinnix/reading-stack.json")
 
@@ -44,35 +43,6 @@ local function pollScratchpads()
   if not accepted then polling = false end
 end
 
-local indexMtime = nil
-
-local function readIndex()
-  local info = noctalia.fileInfo(INDEX_PATH)
-  local mtime = type(info) == "table" and info.mtime or nil
-  if mtime ~= nil and mtime == indexMtime then return end
-  indexMtime = mtime
-  local raw = noctalia.readFile(INDEX_PATH)
-  if raw == nil then
-    noctalia.state.set("sinnix-bar.capabilities", nil)
-    return
-  end
-  local index = noctalia.json.decode(raw)
-  if type(index) ~= "table" or index.schema ~= "sinnix-capability-index-v1" or type(index.rows) ~= "table" then
-    noctalia.state.set("sinnix-bar.capabilities", { schema_mismatch = true })
-    return
-  end
-  local kinds = {}
-  for _, row in ipairs(index.rows) do
-    local kind = type(row) == "table" and row.kind or nil
-    if type(kind) == "string" then kinds[kind] = (kinds[kind] or 0) + 1 end
-  end
-  noctalia.state.set("sinnix-bar.capabilities", {
-    total = #index.rows,
-    kinds = kinds,
-    revision = index.revision,
-  })
-end
-
 local stackMtime = nil
 
 local function readStack()
@@ -103,11 +73,9 @@ end
 
 noctalia.setUpdateInterval(5000)
 pollScratchpads()
-readIndex()
 readStack()
 
 function update()
   pollScratchpads()
-  readIndex()
   readStack()
 end

@@ -3,7 +3,6 @@
 # description: Save and restore the desktop's working session across boots
 # runtimeInputs: hyprland kitty libnotify systemd @agentctl
 # pythonPackages: @sinnix-lib @sinnix-runtime
-# docs: docs/desktop-session.md
 """Snapshot only the data needed to reopen windows, conversations and jobs."""
 
 import argparse

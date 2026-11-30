@@ -26,9 +26,7 @@ craft is in `writing-for-agents`; this skill covers the package.
 4. Check that every link in the skill resolves and that the frontmatter
    parses; read the advice itself for correctness.
 5. When the name or description changes, check routing with a trigger and
-   near miss. The live skill list and descriptions are what agents load; the
-   capability index (`/etc/sinnix/capability-index.json`, `sinnix capabilities`)
-   lists MCP servers and tools.
+   near miss. The live skill list and descriptions are what agents load.
 
 ## Retiring or merging
 

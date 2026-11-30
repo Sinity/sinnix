@@ -13,7 +13,6 @@
 mkAiService {
   name = "tts";
   description = "OpenedAI-Speech TTS bridge (Piper + XTTS, containerized)";
-  docs = "docs/local-ai-activation.md";
   unit = "podman-openedai-speech.service";
   backendKind = "container";
   requiresCuda = true;

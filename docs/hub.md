@@ -226,22 +226,6 @@ Swap at or above 75% while memory full PSI is still below 20 raises a desktop
 notification: past freezes started with swap nearly full while "available
 memory" still looked healthy, so this is the warning that leaves time to act.
 
-## Capability index
-
-`sinnix capabilities` lists every feature, service, AI backend, script,
-devshell command, skill, capture lane, MCP server and agent CLI, with its
-description, how to run it, whether it is enabled, and the file that declares
-it. `/etc/sinnix/capability-index.json` is built at evaluation time
-(`modules/capability-index.nix`) from the descriptions those declarations
-already require, so nothing is written twice; the hub-server adds the hub's
-own routes.
-
-```bash
-sinnix capabilities                            # grouped table
-sinnix capabilities --json
-sinnix capabilities --kind script
-```
-
 ## Access boundaries
 
 - **Binding.** Caddy listens only on loopback and on this machine's

@@ -558,22 +558,14 @@ assert lib.assertMsg (
         ) "The Beads restore check must follow a configured task authority outside state/tasks";
         assert lib.assertMsg (
           let
-            serviceSurfaces =
-              evaluated:
-              let
-                index = builtins.fromJSON evaluated.config.environment.etc."sinnix/capability-index.json".text;
-                service = builtins.head (
-                  builtins.filter (row: row.kind == "service" && row.name == "machine-telemetry") index.rows
-                );
-              in
-              map (surface: surface.name) service.surfaces;
-            backupSurfaces = serviceSurfaces backupRuntimeEval;
-            telemetrySurfaces = serviceSurfaces telemetryOnlyEval;
+            units = evaluated: builtins.attrNames evaluated.config.sinnix.runtime.units;
+            backupUnits = units backupRuntimeEval;
+            telemetryUnits = units telemetryOnlyEval;
           in
-          builtins.elem "machine-telemetry-sqlite-backup" backupSurfaces
-          && !(builtins.elem "machine-telemetry-sqlite-backup-timer" backupSurfaces)
-          && builtins.elem "machine-telemetry-sqlite-backup-timer" telemetrySurfaces
-        ) "Capability index must export effective producer units and omit disabled standalone timers";
+          builtins.elem "machine-telemetry-sqlite-backup" backupUnits
+          && !(builtins.elem "machine-telemetry-sqlite-backup-timer" backupUnits)
+          && builtins.elem "machine-telemetry-sqlite-backup-timer" telemetryUnits
+        ) "The backup runtime must replace the standalone telemetry backup timer with its producer unit";
         mkRuntimeCheck system {
           name = "backup-borg-hook-runtime-check";
           nativeBuildInputs = [

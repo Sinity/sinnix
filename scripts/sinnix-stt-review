@@ -3,7 +3,6 @@
 # description: Transcribe selected recordings with Polish-conditioned Scribe v2 and retain word evidence
 # runtimeInputs: python3
 # pythonPackages: tzdata @sinnix-lib
-# docs: docs/speech.md
 """Explicit cloud transcription with raw word evidence, independent of the capture pass."""
 
 import argparse

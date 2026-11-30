@@ -66,7 +66,6 @@ class GatewayConfig:
     runtime_inventory: Path = Path("/etc/sinnix/runtime-inventory.json")
     runtime_transitions: Path = Path("/run/sinnix/health-transitions.jsonl")
     event_spool: Path = Path("/realm/state/agentctl/events.jsonl")
-    capability_index: Path = Path("/etc/sinnix/capability-index.json")
     observe_command: str = "sinnix-observe"
     max_result_bytes: int = 262_144
     package_manifest_path: Path | None = None
@@ -290,9 +289,6 @@ class GatewayConfig:
             ),
             event_spool=Path(
                 raw.get("eventSpool", "/realm/state/agentctl/events.jsonl")
-            ),
-            capability_index=Path(
-                raw.get("capabilityIndex", "/etc/sinnix/capability-index.json")
             ),
             observe_command=raw.get("observeCommand", "sinnix-observe"),
             max_result_bytes=int(raw.get("maxResultBytes", 262_144)),

@@ -8,12 +8,8 @@ let
       arguments = { inherit action; };
     }) actions;
 
-  # Every server describes itself in one line, the same contract script
-  # frontmatter and the module factories carry: the capability index
-  # (/etc/sinnix/capability-index.json) renders this registry for a reader who
-  # is asking what "firecrawl" even is, and a nameless row there is
-  # worse than absent. Enforced where it is consumed, so a missing description
-  # is a build failure rather than a blank cell on the hub.
+  # Every server describes itself in one line: pi lists that description in
+  # its system prompt and ranks tool searches by it.
   undescribed = lib.attrNames (
     lib.filterAttrs (_: server: (server.description or "") == "") rawRegistry
   );

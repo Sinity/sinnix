@@ -18,7 +18,6 @@ from .artifacts import ArtifactService
 from .audit import AuditService
 from .beads import BeadsError, BeadsService
 from .browser import BrowserService
-from .capability_index import CapabilityIndexService
 from .captures import CaptureService
 from .config import GatewayConfig
 from .contexts import source_revision
@@ -70,12 +69,6 @@ RESOURCE_READERS: dict[
     "browser_page": ("browser.page", _by_ref("target")),
     "host_file": ("files.stat", _by_ref("target")),
     "desktop": ("desktop.snapshot", lambda _reference, _values: {}),
-    "capability": (
-        "capabilities.query",
-        lambda _reference, values: {
-            "request": {"operation": "describe", "name": values["name"]}
-        },
-    ),
 }
 
 TOKEN_ESTIMATE_BYTES_PER_TOKEN = 4
@@ -150,7 +143,6 @@ class Runtime:
     terminals: TerminalService
     browser: BrowserService
     beads: BeadsService
-    capability_index: CapabilityIndexService
     captures: CaptureService
     files: HostFileService
     mcp_broker: McpBrokerService
@@ -182,7 +174,6 @@ class Runtime:
             terminals=TerminalService(config, artifacts),
             browser=BrowserService(config, artifacts),
             beads=beads,
-            capability_index=CapabilityIndexService(config),
             captures=CaptureService(config),
             files=HostFileService(config),
             mcp_broker=McpBrokerService(config, artifacts),

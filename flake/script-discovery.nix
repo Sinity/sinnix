@@ -190,11 +190,6 @@ let
         ffmpeg
       ];
       runtimeInputs = lib.unique (baseRuntimeInputs ++ declaredInputs);
-      # Optional `docs: docs/foo.md` frontmatter key, consumed by
-      # modules/lib/capability-index.nix in place of (falling back to) its
-      # docs/<name>.md filename convention. Absent unless the script's
-      # frontmatter names one.
-      docs = fields.docs or null;
       # The interpreter a Python script's shebang is patched against.
       # `runtimeInputs` cannot serve this purpose: it builds a PATH, and an
       # `import` never consults PATH -- the kernel jumps straight at the
@@ -268,7 +263,6 @@ let
       inherit
         description
         runtimeInputs
-        docs
         ;
       package = pkg;
     };

@@ -2,7 +2,6 @@
 # @sinnix-package
 # description: Save the current graphical session and request a reboot
 # runtimeInputs: systemd
-# docs: docs/desktop-session.md
 set -euo pipefail
 
 if [[ $# != 0 ]]; then

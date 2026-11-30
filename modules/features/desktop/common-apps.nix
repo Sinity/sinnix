@@ -22,7 +22,6 @@ mkFeatureModule {
     "common-apps"
   ];
   description = "Common desktop applications and settings";
-  docs = "docs/desktop-file-navigation.md";
   extraOptions = {
     fileNavigation = {
       manager = lib.mkOption {

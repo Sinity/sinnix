@@ -187,13 +187,6 @@ def build_registry() -> ResourceRegistry:
             True,
         ),
         ResourceSpec(
-            "capability",
-            RefTemplate("capability", "sinnix://capabilities/{name}"),
-            "capability-index",
-            ("summary",),
-            True,
-        ),
-        ResourceSpec(
             "context_snapshot",
             RefTemplate("context_snapshot", "sinnix://contexts/{snapshot_id}"),
             "context",

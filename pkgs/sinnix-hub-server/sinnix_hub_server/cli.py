@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from sinnix_runtime import capabilities, health
+from sinnix_runtime import health
 from sinnix_runtime import inventory as runtime_inventory
 from sinnix_runtime.actions import ActionService
 from sinnix_runtime.agent_jobs import AgentCtlClient
@@ -84,60 +84,9 @@ def emit_failure_command(argv: list[str]) -> int:
     return 0
 
 
-def capabilities_command(argv: list[str]) -> int:
-    """`sinnix-hub-server capabilities` -- the merged capability index.
-
-    The Nix-generated declarations plus the hub's own routes, on stdout, from
-    the process that owns the merge rather than a reimplementation of it.
-    """
-    parser = argparse.ArgumentParser(prog="sinnix-hub-server capabilities")
-    parser.add_argument(
-        "--index",
-        type=Path,
-        default=capabilities.DEFAULT_INDEX,
-        help="capability index JSON",
-    )
-    parser.add_argument(
-        "--kind", action="append", help="restrict to one kind (repeatable)"
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="emit the merged view as JSON instead of a table",
-    )
-    args = parser.parse_args(argv)
-    view = pages.capability_view(args.index)
-    if args.kind:
-        wanted = set(args.kind)
-        view["groups"] = [group for group in view["groups"] if group["kind"] in wanted]
-        view["rows"] = [row for row in view["rows"] if row.get("kind") in wanted]
-    if args.json:
-        json.dump(view, sys.stdout, indent=2, sort_keys=True)
-        sys.stdout.write("\n")
-        return 0
-    if not view["groups"]:
-        print(
-            f"no capability index at {args.index}; this host was built before it existed",
-            file=sys.stderr,
-        )
-        return 1
-    index_status = view.get("index_status") or {}
-    print(
-        f"Declaration index: {index_status.get('status', 'unavailable')}; {index_status.get('reason', '')}"
-    )
-    for group in view["groups"]:
-        print(f"\n{group['label']} ({len(group['rows'])}) — {group['note']}")
-        for row in group["rows"]:
-            invoke = row.get("invoke") or ""
-            print(f"  {row['name']:<34} {invoke:<34} {row['description']}")
-    return 0
-
-
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "emit-failure":
         raise SystemExit(emit_failure_command(sys.argv[2:]))
-    if len(sys.argv) > 1 and sys.argv[1] == "capabilities":
-        raise SystemExit(capabilities_command(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "status":
         from sinnix_runtime.status import main as status_main
 

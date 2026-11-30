@@ -26,7 +26,6 @@
 mkAiService {
   name = "kokoro";
   description = "Kokoro-82M TTS (CPU, OpenAI-compatible /v1/audio/speech, containerized)";
-  docs = "docs/local-ai-activation.md";
   unit = "podman-kokoro.service";
   backendKind = "container";
   requiresCuda = false;

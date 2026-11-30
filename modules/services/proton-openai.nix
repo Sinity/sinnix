@@ -17,7 +17,6 @@ in
 mkServiceModule {
   name = "proton-openai";
   description = "Proton WireGuard route for ChatGPT, Codex and OpenAI web traffic";
-  docs = "docs/proton-openai.md";
   extraOptions = {
     wireGuardConfigFile = lib.mkOption {
       type = lib.types.str;

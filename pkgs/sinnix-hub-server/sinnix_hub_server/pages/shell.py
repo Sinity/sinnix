@@ -440,10 +440,7 @@ function setPolicy(unit, property, current, button){
 """
 
 
-# The hub's own surface, in one table: the nav renders it, and the capability
-# index takes its `hub-page` rows from it (capabilities.py). Routes are declared
-# in Python, so this is the only place that can describe them -- a second list in
-# Nix would be a drift class with nothing to gain.
+# The hub's own surface, in one table: the nav renders it.
 PAGES = (
     ("/", "sinnix", "The three-second read: one verdict, then tiles, then detail"),
     (

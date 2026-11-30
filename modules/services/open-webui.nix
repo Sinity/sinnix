@@ -21,7 +21,6 @@
 mkAiService {
   name = "open-webui";
   description = "Open WebUI chat frontend for local models";
-  docs = "docs/local-ai-activation.md";
   unit = "open-webui.service";
   activation = {
     mode = "socket-proxy";

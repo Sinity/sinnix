@@ -2,7 +2,6 @@
 # @sinnix-package
 # description: VAD-gated offline speech recognition over many wave files with one model load, on stock sherpa-onnx's Python bindings
 # pythonPackages: sherpa-onnx numpy
-# docs: docs/speech.md
 
 """sherpa-onnx-vad-with-offline-asr, for many wave files in one run.
 

@@ -3,7 +3,6 @@
 # description: Preference ranking over any item domain (backlog, options, images) on the shared rank-core engine
 # runtimeInputs: coreutils xdg-utils @sinnix-image-features
 # pythonPackages: @sinnix-lib @sinnix-rank-core
-# docs: docs/ranking.md
 
 """Frontend for rank_core: register items into a domain, compare them (in a
 terminal, through an agent, on a hub page, or on a live loopback page for

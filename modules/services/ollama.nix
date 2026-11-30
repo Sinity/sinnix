@@ -14,7 +14,6 @@
 mkServiceModule {
   name = "ollama";
   description = "Ollama local LLM/VLM inference hub (CUDA)";
-  docs = "docs/local-ai-activation.md";
   surface = {
     ai = {
       backendKind = "native";

@@ -219,7 +219,7 @@ in
                 (mkServiceModule {
                   name = "factory-collision";
                   description = "Capability collision fixture";
-                  extraOptions.docs = lib.mkOption {
+                  extraOptions.meta = lib.mkOption {
                     type = lib.types.str;
                     default = "invalid";
                   };

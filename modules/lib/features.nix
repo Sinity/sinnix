@@ -26,20 +26,6 @@ let
       internal = true;
     };
 
-  # Repo-relative doc that deliberately documents this capability, consumed
-  # by modules/lib/capability-index.nix in place of (falling back to) its
-  # filename convention (docs/<name>.md). Left null where no doc genuinely
-  # exists for the capability -- the index's own filename-convention
-  # fallback still applies in that case.
-  mkDocsOption =
-    docsValue:
-    lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = docsValue;
-      description = "Repo-relative doc that documents this capability, or null.";
-      internal = true;
-    };
-
   # Both user-facing features and fixed services are capabilities.  Keep the
   # common option ownership and enable semantics here so the two public
   # factories cannot drift in their treatment of metadata or nested options.
@@ -50,7 +36,6 @@ let
       extraOptions ? { },
       generatedOptions ? { },
       meta ? { },
-      docs ? null,
       enableDefault,
       configFn,
     }:
@@ -59,7 +44,6 @@ let
       reservedOptionNames = [
         "enable"
         "meta"
-        "docs"
       ];
       conflictingOptions = lib.filter (name: extraOptions ? ${name}) reservedOptionNames;
       capabilityName = builtins.concatStringsSep "." capabilityPath;
@@ -73,7 +57,6 @@ let
               default = enableDefault config;
             };
             meta = mkMetaOption meta;
-            docs = mkDocsOption docs;
           };
       cfg = lib.getAttrFromPath capabilityPath config;
       user = config.sinnix.user.name;
@@ -92,7 +75,6 @@ let
       # subFeatures = { vscode = { description = "VSCode"; default = true; }; ... }
       subFeatures ? { },
       meta ? { },
-      docs ? null,
       # CLI, development, and system features are part of every host. Desktop
       # features follow the machine role unless a host declares an exception.
       defaultOnDesktop ? builtins.head path == "desktop",
@@ -110,7 +92,6 @@ let
         description
         extraOptions
         meta
-        docs
         configFn
         ;
     };
@@ -126,7 +107,6 @@ let
       # paths without being pushed down into configFn.
       surface ? null,
       meta ? { },
-      docs ? null,
       defaultOnDesktop ? false,
       # Declarative scheduled-oneshot job: sugar over
       # lib.sinnix.mkScheduledJob (modules/lib/scheduled-job.nix, where the
@@ -153,7 +133,6 @@ let
         description
         extraOptions
         meta
-        docs
         ;
       configFn =
         moduleArgs:
@@ -196,7 +175,6 @@ let
       browserRequests ? "loopback",
       extraOptions ? { },
       meta ? { },
-      docs ? null,
       configFn,
     }:
     mkServiceModule {
@@ -205,7 +183,6 @@ let
         description
         extraOptions
         meta
-        docs
         ;
       surface = {
         inherit unit resourceClass activation;

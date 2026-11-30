@@ -66,21 +66,18 @@ let
       package = externalPackages.sinnix-rank-desktop;
       runtimeInputs = [ ];
       owner = "pkgs/sinnix-rank-desktop";
-      docs = "docs/ranking.md";
     };
     sinnix-backup = {
       description = "Archive snapshots into Borg, run the nightly backup sequence, checks and maintenance";
       package = externalPackages.sinnix-backup;
       runtimeInputs = [ ];
       owner = "pkgs/sinnix-backup";
-      docs = "docs/backups.md";
     };
     sinnix-fs = {
       description = "Inspect, classify, catalog and maintain the filesystem";
       package = externalPackages.sinnix-fs;
       runtimeInputs = [ ];
       owner = "pkgs/sinnix-fs";
-      docs = "docs/filesystem-index.md";
     };
     # The witness and its login helper are packaged entry points, so script
     # discovery cannot expose their existing operator commands by itself.
@@ -89,7 +86,6 @@ let
       package = externalPackages.sinnix-capture-xiaomi-cloud;
       runtimeInputs = [ ];
       owner = "flake/scripts.nix";
-      docs = "docs/phone.md";
     };
     sinnix-xiaomi-cloud-login = {
       description = "Authenticate the Xiaomi cloud band witness";
@@ -100,7 +96,6 @@ let
       });
       runtimeInputs = [ ];
       owner = "flake/scripts.nix";
-      docs = "docs/phone.md";
     };
   };
   scriptPackages = lib.mapAttrs (_: v: v.package) registry // {

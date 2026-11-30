@@ -13,7 +13,6 @@ in
 mkAiService {
   name = "stt";
   description = "Speech-to-text hub (Parakeet TDT via sherpa-onnx)";
-  docs = "docs/speech.md";
   unit = "sinnix-stt.service";
   requiresCuda = false;
   browserRequests = "native-only";

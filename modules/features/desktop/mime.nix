@@ -5,7 +5,6 @@ mkFeatureModule {
     "mime"
   ];
   description = "Desktop MIME associations";
-  docs = "docs/desktop-file-navigation.md";
   configFn =
     {
       config,

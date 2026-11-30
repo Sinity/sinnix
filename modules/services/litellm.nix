@@ -24,7 +24,6 @@
 mkServiceModule {
   name = "litellm";
   description = "LiteLLM gateway (Anthropic↔OpenAI) for local models";
-  docs = "docs/local-ai-activation.md";
   surface = {
     ai = {
       backendKind = "native";

@@ -31,7 +31,6 @@ in
 mkServiceModule {
   name = "llama-cpp";
   description = "Named llama.cpp model services";
-  docs = "docs/local-ai-activation.md";
   extraOptions.profiles = args.lib.mkOption {
     type = args.lib.types.attrsOf profileType;
     default = helpers.data.localModels.llamaCppProfiles;
