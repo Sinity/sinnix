@@ -76,7 +76,14 @@ mkFeatureModule {
           scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
           nvidiaEgl = import ../../lib/noctalia-egl-platform.nix { inherit pkgs; };
           usesNvidia = builtins.elem "nvidia" nixosConfig.services.xserver.videoDrivers;
+          # On nixpkgs' recipe, the same 5.0.1 source as the noctalia flake.
+          # That recipe builds and runs the test suite; this patched copy
+          # does not, so it compiles only the program.
           noctalia = pkgs.noctalia.overrideAttrs (old: {
+            mesonFlags = map (
+              flag: if flag == "-Dtests=enabled" then "-Dtests=disabled" else flag
+            ) (old.mesonFlags or [ ]);
+            doCheck = false;
             patches = (old.patches or [ ]) ++ [
               ./noctalia-notification-prewarm.patch
               # Keep policy in Noctalia's typed state boundary. These patches
