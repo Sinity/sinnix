@@ -1,5 +1,5 @@
 # Shell lint/syntax gate for the second body of shell scripts: dots/_ai/skills
-# scripts, dots/claude/hooks, dots/qutebrowser/userscripts, dots/taskwarrior,
+# scripts, dots/claude/hooks, dots/qutebrowser/userscripts and
 # dots/zsh -- none of which the packaged-scripts shellcheck pass in `lint`
 # (flake/command-registry.nix, which only walks `scripts/`) ever touches.
 # dots/claude/hooks already gets shellcheck+bash -n via hooks-harness.sh
@@ -12,11 +12,10 @@
 # Every *.zsh gets `zsh -n` (zsh is already a transitive nixpkgs dependency
 # here, so the syntax check is effectively free).
 #
-# Mutation proof this check can actually fail: appending an unused local
-# (`local desc tags project unused; unused=$(true)`) to
-# dots/taskwarrior/shell-aliases.sh's twork() and building
-# `.#checks.x86_64-linux.dots-shell` failed on
-# `SC2034 (warning): unused appears unused` before the line was reverted.
+# Mutation proof this check can actually fail: an unused local
+# (`local unused; unused=$(true)`) added to a function in any dots/*.sh makes
+# `.#checks.x86_64-linux.dots-shell` fail on
+# `SC2034 (warning): unused appears unused`.
 { inputs, ... }:
 {
   perSystem =

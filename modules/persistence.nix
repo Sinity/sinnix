@@ -179,10 +179,8 @@ in
       ".config/activitywatch" # AW watcher configs (runtime-written)
       ".config/awatcher" # awatcher config.toml
 
-      # Task/time tracking
-      ".config/task"
-      ".task" # taskwarrior DB (TW3/taskchampion)
-      ".config/timewarrior"
+      # Data left by the removed Taskwarrior and Timewarrior
+      ".task"
       ".local/share/timewarrior"
 
       # Per-device audio state: volumes, default sink/source routing, stream

@@ -23,8 +23,6 @@ mkFeatureModule {
         environment.systemPackages =
           (with pkgs; [
             git
-            taskwarrior3
-            timewarrior
             repomix
             difftastic
             bubblewrap
@@ -180,10 +178,6 @@ mkFeatureModule {
                 stress-ng
                 glances
                 fio
-              ]
-              ++ lib.filter (p: p != null) [
-                (pkgs.tasksh or null)
-                (pkgs.taskwarrior-tui or null)
               ]
             );
 

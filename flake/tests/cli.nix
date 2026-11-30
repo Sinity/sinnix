@@ -15,11 +15,6 @@ in
         mkHmRuntimeCheck
         ;
 
-      repoFixtureRoot = builtins.path {
-        path = ../../.;
-        name = "sinnix-runtime-fixture-root";
-      };
-
       cliCoreRuntimeSpec = mkFeatureTest {
         name = "cli-core-runtime";
         feature = "sinnix.features.cli.core.enable";
@@ -31,20 +26,6 @@ in
         feature = "sinnix.features.cli.polylogue.enable";
         assertions = _config: [ ];
       };
-      cliTaskTrackingRuntimeSpec = mkFeatureTest {
-        name = "cli-task-tracking-runtime";
-        feature = "sinnix.features.cli.task-tracking.enable";
-        extraModules = [
-          (
-            { config, ... }:
-            {
-              home-manager.users.${config.sinnix.user.name}.programs.zsh.enable = true;
-            }
-          )
-        ];
-        assertions = _config: [ ];
-      };
-
       cliPolylogueRuntime = mkHmRuntimeCheck system {
         name = "cli-polylogue-runtime-check";
         evaluated = evalTestSpec system cliPolylogueRuntimeSpec;
@@ -80,98 +61,6 @@ in
           # gpg-agent as well.
           ssh -G -F "$ssh_config" example.org > "$TMPDIR/default-ssh-config"
           grep -qx 'addkeystoagent false' "$TMPDIR/default-ssh-config"
-        '';
-      };
-      # Provably fails when: a shared taskwarrior/timewarrior alias or helper
-      # stops being defined (verified by repointing `ta`), or task/timew stop
-      # resolving the deployed rc, hooks, data and extension directories.
-      cliTaskTrackingRuntime = mkHmRuntimeCheck system {
-        name = "cli-task-tracking-runtime-check";
-        evaluated = evalTestSpec system cliTaskTrackingRuntimeSpec;
-        # The rendered zshrc initialises atuin.
-        homePackages = [ "atuin" ];
-        nativeBuildInputs = [
-          pkgs.coreutils
-          pkgs.gnugrep
-          pkgs.jq
-          pkgs.taskwarrior3
-          pkgs.timewarrior
-          pkgs.zsh
-        ];
-        fixtureAssets = [
-          {
-            source = repoFixtureRoot + "/dots/taskwarrior/taskrc";
-            target = ".config/task/taskrc";
-            rewrites = [
-              {
-                from = "/realm/project/sinnix/repo";
-                to = toString repoFixtureRoot;
-              }
-            ];
-          }
-          {
-            source = repoFixtureRoot + "/dots/timewarrior/timewarrior.cfg";
-            target = ".config/timewarrior/timewarrior.cfg";
-            rewrites = [
-              {
-                from = "/realm/project/sinnix/repo";
-                to = toString repoFixtureRoot;
-              }
-            ];
-          }
-          {
-            source = repoFixtureRoot + "/dots/timewarrior/extensions";
-            target = ".config/timewarrior/extensions";
-            recursive = true;
-          }
-        ];
-        rewriteFiles = [
-          {
-            target = ".zshrc";
-            rewrites = [
-              {
-                from = "/realm/project/sinnix/repo";
-                to = toString repoFixtureRoot;
-              }
-            ];
-          }
-        ];
-        useHmZshrc = true;
-        setup = ''
-          export PATH="${
-            lib.makeBinPath [
-              pkgs.coreutils
-              pkgs.gnugrep
-              pkgs.jq
-              pkgs.taskwarrior3
-              pkgs.timewarrior
-              pkgs.zsh
-            ]
-          }:$PATH"
-          mkdir -p \
-            "$HOME/.config/task" \
-            "$HOME/.config/timewarrior/extensions" \
-            "$HOME/.task" \
-            "$HOME/.local/share/timewarrior"
-        '';
-        script = ''
-            task diagnostics > "$TMPDIR/task.diagnostics"
-            grep -q "$HOME/.config/task/taskrc" "$TMPDIR/task.diagnostics"
-            grep -q '${repoFixtureRoot}/dots/taskwarrior/hooks' "$TMPDIR/task.diagnostics"
-
-            timew diagnostics > "$TMPDIR/timew.diagnostics"
-            grep -q "$HOME/.config/timewarrior/timewarrior.cfg" "$TMPDIR/timew.diagnostics"
-            grep -q "$HOME/.local/share/timewarrior" "$TMPDIR/timew.diagnostics"
-            grep -q "$HOME/.config/timewarrior/extensions" "$TMPDIR/timew.diagnostics"
-
-          AGENT_NAME=codex AGENT_SESSION_ID=test-session ${pkgs.zsh}/bin/zsh -ic '
-            set -e
-            alias ta | grep -q "task add"
-            alias twstart | grep -q "timew start"
-            type agent_project >/dev/null
-            [[ "$(agent_project)" == "agent.codex.test-session" ]]
-            type atr >/dev/null
-          '
         '';
       };
     in
@@ -269,7 +158,6 @@ in
       };
 
       checks = {
-        cli-task-tracking-runtime = cliTaskTrackingRuntime;
       };
     };
 }

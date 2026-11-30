@@ -7,10 +7,10 @@
 #
 # Schema:
 #   meta.dotfiles.configFile = {
-#     "task/taskrc" = "taskwarrior/taskrc";          # string ⇒ simple symlink, recursive=false
+#     "foo/foorc" = "foo/foorc";                     # string ⇒ simple symlink, recursive=false
 #     "nvim" = { source = "nvim"; recursive = true; force = true; };
 #   };
-#   meta.dotfiles.dataFile = { "task/hooks/on-add.py" = "taskwarrior/hooks/on-add.py"; };
+#   meta.dotfiles.dataFile = { "foo/hooks/on-add.py" = "foo/hooks/on-add.py"; };
 #   meta.dotfiles.homeFile = { ".agents/skills" = "_ai/skills"; };  # arbitrary $HOME path
 #
 # String value ⇒ `{ source = <str>; recursive = false; force = false; }` (HM defaults).
