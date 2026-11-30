@@ -118,10 +118,11 @@
     nix-vscode-extensions.inputs.nixpkgs.follows = "nixpkgs";
 
     # Beads (`bd`) durable issue tracker for coding-agent work memory.
-    # Unpinned deliberately: tracks the default branch so `nix flake update
-    # beads` picks up releases without a manual version bump.
+    # Held at the 1.2.2 revision: the local owner-contract patches
+    # (pkgs/beads/*.patch) do not apply to 1.3.4 (store_factory.go, show.go
+    # and the OpenAPI spec moved). Unpin once they are rebased (sinnix-a5cy0).
     beads = {
-      url = "github:gastownhall/beads";
+      url = "github:gastownhall/beads/2bb1e20de0f0072d7600656ea3cb7f606929dcc6";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
