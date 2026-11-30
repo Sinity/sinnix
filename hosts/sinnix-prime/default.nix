@@ -135,9 +135,8 @@
     };
     polylogue = {
       enable = true;
-      # The checked index and final record cut are prepared here before activation.
-      dataHome = "/realm/state/polylogue-live/data-v24-2dcd9780";
       retainedArchives = [
+        "/realm/state/polylogue-live/data-v24-2dcd9780/polylogue"
         "/realm/state/polylogue-live/data-20261111/polylogue"
         "/realm/state/polylogue-live/data-20261123/polylogue"
         "/realm/state/polylogue-live/data-20261124/polylogue"

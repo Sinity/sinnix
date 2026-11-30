@@ -46,6 +46,11 @@ let
     "${name}-shm"
   ]) polylogueDbNames;
   polylogueArchiveRoot = config.sinnix.runtime.inventory.polylogue.archiveRoot;
+  polylogueHourlyDatabases = [
+    "inputs"
+    "authored"
+    "queries"
+  ];
 
   borgSnapshotBindRoot = "/run/borgbackup-snapshot-inputs";
   # Local /realm and /persist snapshots kept by count: two days at four cuts a
@@ -247,6 +252,8 @@ let
     ++ lib.concatMap (
       archive:
       map (name: lib.removePrefix "${realmRoot}/" "${archive}/${name}") [
+        "index"
+        "scratch"
         "index.db"
         "index.db-wal"
         "index.db-shm"
@@ -464,7 +471,9 @@ let
         user = username;
         persist_source = "/persist";
         persist_cut = "/persist/.btrfs/borg-hourly-cut";
-        polylogue_archive_database = "${polylogueArchiveRoot}/archive.db";
+        polylogue_databases = lib.genAttrs polylogueHourlyDatabases (
+          name: "${polylogueArchiveRoot}/archive/${name}.db"
+        );
         tasks_root = "${realmRoot}/state/tasks";
         tasks_excludes = [
           "migration-backups"
@@ -517,7 +526,10 @@ let
         ++ [
           (keep "root-snapshots" "root-*" "")
           (keep "polylogue-state" "polylogue-state-*" "")
-          (keep "live-small" "live-small-* polylogue-archive-*" "")
+          (keep "live-small" (
+            "live-small-* polylogue-archive-* "
+            + lib.concatMapStringsSep " " (name: "polylogue-${name}-*") polylogueHourlyDatabases
+          ) "")
         ];
       };
       integrity = {

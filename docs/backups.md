@@ -140,9 +140,9 @@ paths. Neither measurement establishes that a directory is disposable.
 | Retained Sinex deployments                    | the whole stopped deployment read in place, its PostgreSQL cluster included                                                                                                              | nightly coordinator                              | `borg-sinex-blobs-v1`                       |
 | Polylogue state                               | hooks archived directly from a read-only snapshot of its subvolume                                                                                                                       | nightly coordinator                              | `borg-polylogue-state-v1`                   |
 | Purchased embedding vectors                   | the purchased stores on `/neo-outer-realm/archive/polylogue/embeddings`, in the same archive as Polylogue state; they never change, so Borg stores them once                             | nightly coordinator                              | `borg-polylogue-state-v1`                   |
-| Polylogue live archive                        | `state/polylogue-live` (except `index.db`) inside the `/realm` btrbk snapshot; an atomic snapshot is consistent for Polylogue                                                            | same as `/realm`                                 | `borg-realm-v2`                             |
+| Polylogue live archive                        | `state/polylogue-live` inside the `/realm` btrbk snapshot, excluding the rebuildable index and scratch files; the atomic snapshot keeps all databases and segments together                  | same as `/realm`                                 | `borg-realm-v2`                             |
 | Polylogue live spools                         | `~/.local/state/polylogue` (hook, browser and collector spools; the AI Studio Drive token), persisted on `/persist`                                                                      | same as `/persist`                               | `borg-persist-v1`                           |
-| Polylogue archive database, hourly            | `.dump` of the whole `archive.db` in one read transaction, streamed into a `polylogue-archive-*` archive; it follows whatever schema is deployed, so no table list exists to fall behind | hourly at :47                                    | `borg-live-small-v1`                        |
+| Polylogue archive databases, hourly           | `.dump` of `inputs.db`, `authored.db` and `queries.db`, each streamed in one read transaction to its own archive series. Restore a complete archive from the `/realm` snapshot.            | hourly at :47                                    | `borg-live-small-v1`                        |
 | Beads task databases and Sinex spools, hourly | the `state/tasks` tree (minus migration backups) and the producer spools, read in place                                                                                                  | hourly at :47                                    | `borg-live-small-v1`, `live-small-*` series |
 | Telemetry database dumps                      | `--rsyncable` zstd copies in `state/db-dumps/`, archived with `/realm`                                                                                                                   | dumps before nightly cut, seal Sunday            | `borg-realm-v2`                             |
 
@@ -259,10 +259,11 @@ Genome cuts are not counted: the genome drain deletes each only after its own
 checked archive.
 
 The live Polylogue archive and every directory in
-`sinnix.services.polylogue.retainedArchives` exclude only their derived
-`index.db`, `index.db-wal` and `index.db-shm`. Keep that list complete when an
-archive moves: queued snapshots still contain its earlier directory. Raw
-segments, archive databases and purchased vectors remain covered.
+`sinnix.services.polylogue.retainedArchives` exclude their `index/` and
+`scratch/` directories and the earlier layout's derived index files. Keep
+that list complete when an archive moves because queued snapshots still
+contain its earlier directory. Raw segments, archive databases and purchased
+vectors remain covered.
 
 Snapshot inputs are bind-mounted at stable paths under
 `/run/borgbackup-snapshot-inputs`. Borg keeps `ctime,size,inode` validation;
@@ -406,10 +407,9 @@ rather than the whole Steam tree.
 - The generated filesystem index under `state/fs-index/generations`. The
   authored judgments and references beside it stay covered. Run a fresh scan
   after restoring the authored inputs to regenerate the index.
-- Polylogue's `index.db`, its WAL and SHM files, and `index-rebuild/` in the
-  live archive and every directory in `sinnix.services.polylogue.retainedArchives`.
-  Polylogue rebuilds the index from the archive and segment log. The backup
-  takes the remaining files from the atomic snapshot.
+- Polylogue's `index/` and `scratch/` directories, plus `index.db`, its WAL
+  and SHM files, and `index-rebuild/` in the earlier layout. The atomic
+  snapshot holds the archive databases and segments used to rebuild the index.
 
 Evaluation asserts that the scratch roots in
 `modules/lib/storage/scratch-roots.nix` stay within these exclusions, and that no

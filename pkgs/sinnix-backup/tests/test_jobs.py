@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -78,6 +79,40 @@ def live_sources(config):
     )
     write_files(spool, {"frame": "synthetic spool frame"})
     return tasks, spool
+
+
+def test_hourly_live_streams_each_polylogue_database(fixture_config, host):
+    config_path, config = fixture_config
+    live_sources(config)
+    databases = config.jobs["hourly"]["polylogue_databases"]
+    assert set(databases) == {"authored", "inputs", "queries"}
+    for name, path in databases.items():
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE marker (name TEXT)")
+            db.execute("INSERT INTO marker VALUES (?)", (name,))
+    runuser = host.bin / "runuser"
+    runuser.write_text(
+        f"#!{sys.executable}\n"
+        'import os, sys\n'
+        'assert sys.argv[1] == "-u" and sys.argv[3] == "--"\n'
+        'os.execvp(sys.argv[4], sys.argv[4:])\n'
+    )
+    runuser.chmod(0o755)
+    assert run(config_path, "hourly-live") == 0
+    repository = config.repository("live-small")
+    assert len(creates(host, "polylogue-")) == len(databases)
+    for name in databases:
+        [command] = creates(host, f"polylogue-{name}-")
+        sql = host.borg(
+            "extract",
+            "--stdout",
+            f"{repository.url}::{archive_name(command)}",
+            f"polylogue-{name}.sql",
+        ).stdout
+        with sqlite3.connect(":memory:") as restored:
+            restored.executescript(sql)
+            assert restored.execute("SELECT name FROM marker").fetchall() == [(name,)]
 
 
 @pytest.mark.parametrize("status", [0, 100])

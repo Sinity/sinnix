@@ -628,6 +628,7 @@ assert lib.assertMsg (
               pkgs.bash
               pkgs.borgbackup
               pkgs.coreutils
+              pkgs.sqlite
               pkgs.util-linux
               sinnixScriptRegistry.packageSet.sinnix-borg-check
               sinnixScriptRegistry.packageSet.sinnix-borg-expire

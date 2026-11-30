@@ -204,8 +204,8 @@ mkServiceModule {
               # The daemon exits 78 when it refuses the archive (a schema it
               # cannot migrate); restarting cannot change that.
               RestartPreventExitStatus = 78;
-              # Clean stops sync the index build so it resumes; SIGKILL forces a rebuild.
-              # Fifteen minutes covers syncing a large file under disk contention.
+              # A clean stop drains queued writes. After interruption the
+              # next start also resumes from the last committed work.
               TimeoutStopSec = "15min";
             };
             Install.WantedBy = lib.optional cfg.startDaemon "default.target";

@@ -473,7 +473,7 @@ def archive_hourly_persist(config: BackupConfig) -> int:
 
 
 def archive_hourly_live(config: BackupConfig) -> int:
-    """Archive Polylogue's archive database, the Beads task stores and the Sinex spools."""
+    """Archive Polylogue's database dumps, the Beads task stores and the Sinex spools."""
     env, started = _hourly_start(config, "live-small")
     lock = BorgLock(config.lock_path)
     if not take_or_skip(lock, "hourly live-small archive"):
@@ -484,12 +484,12 @@ def archive_hourly_live(config: BackupConfig) -> int:
         settings = config.jobs["hourly"]
         create_env = {**env, "BORG_EXIT_CODES": "modern"}
         lock_wait = str(config.lock_wait_seconds)
-        # One read transaction gives a consistent dump of whatever schema is
-        # deployed while the daemon writes. It streams into its own archive,
-        # never onto a disk, and runs as the database's owner so no root-owned
-        # WAL files appear.
-        database = settings["polylogue_archive_database"]
-        if Path(database).exists():
+        # Each database has its own consistent read transaction and retention
+        # series. Dump as its owner so no root-owned WAL files appear.
+        stamp = utc_stamp()
+        for name, database in settings["polylogue_databases"].items():
+            if not Path(database).exists():
+                continue
             run_borg(
                 [
                     "create",
@@ -499,9 +499,9 @@ def archive_hourly_live(config: BackupConfig) -> int:
                     lock_wait,
                     "--stats",
                     "--stdin-name",
-                    "polylogue-archive.sql",
+                    f"polylogue-{name}.sql",
                     "--content-from-command",
-                    f"::polylogue-archive-{utc_stamp()}",
+                    f"::polylogue-{name}-{stamp}",
                     "--",
                     "runuser",
                     "-u",
