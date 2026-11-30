@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # @sinnix-package
 # description: Sinnix's speech-to-text stack — VAD-gated Parakeet transcription, diarization, and the OpenAI-compatible hub
-# runtimeInputs: coreutils ffmpeg sherpa-onnx curl gnutar bzip2
+# runtimeInputs: coreutils ffmpeg sherpa-onnx curl gnutar bzip2 @sinnix-stt-vad-asr
 # pythonPackages: @sinnix-lib
 # docs: docs/speech.md
 
@@ -280,9 +280,9 @@ def _recogniser_args() -> list[str]:
     ]
 
 
-#: Block markers from the batch VAD binary (the sherpa-onnx overlay patch):
-#: `#file N` opens the stdout block of its Nth wave argument, `#error N why`
-#: says that file could not be read.
+#: Block markers from the batch VAD driver (sinnix-stt-vad-asr): `#file N`
+#: opens the stdout block of its Nth wave argument, `#error N why` says that
+#: file could not be read.
 _FILE_RE = re.compile(r"^#file (\d+)$")
 _ERROR_RE = re.compile(r"^#error (\d+) (.*)$")
 
@@ -293,7 +293,7 @@ def _decode_with_vad(windows: list[tuple[dict, float, Path]]) -> None:
     A run that dies (an OOM kill, a crash) loses only the window it was on:
     that window is recorded as an error and the next run resumes after it.
     """
-    binary = ["sherpa-onnx-vad-with-offline-asr", f"--silero-vad-model={SILERO}"]
+    binary = ["sinnix-stt-vad-asr", f"--silero-vad-model={SILERO}"]
     remaining = windows
     while remaining:
         proc = subprocess.run(

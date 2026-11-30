@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: VAD-gated offline speech recognition over many wave files with one model load, on stock sherpa-onnx's Python bindings
+# pythonPackages: sherpa-onnx numpy
+# docs: docs/speech.md
+
+"""sherpa-onnx-vad-with-offline-asr, for many wave files in one run.
+
+Takes the same options as sherpa-onnx's own binary (`--silero-vad-model`,
+`--encoder`, `--decoder`, `--joiner`, `--tokens`, `--model-type`,
+`--num-threads`) followed by any number of wave files. For each file it
+prints `#file N` (1-based), then one `start -- end: text` line per speech
+segment, or `#error N reason` when the file cannot be read. The recognizer
+is constructed at the first segment that needs it, so silent input loads
+only the VAD, and every later file reuses it.
+"""
+
+import argparse
+import sys
+import wave
+
+import numpy as np
+import sherpa_onnx
+
+SAMPLE_RATE = 16000
+
+
+def read_wave(path):
+    """Mono float samples in [-1, 1] and the file's sample rate."""
+    with wave.open(path, "rb") as handle:
+        if handle.getsampwidth() != 2:
+            raise ValueError(f"{handle.getsampwidth() * 8}-bit samples, need 16-bit")
+        frames = handle.readframes(handle.getnframes())
+        channels = handle.getnchannels()
+        rate = handle.getframerate()
+    samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768
+    if channels > 1:
+        samples = samples.reshape(-1, channels)[:, 0]
+    return samples, rate
+
+
+def resample(samples, rate):
+    if rate == SAMPLE_RATE or not len(samples):
+        return samples
+    count = int(round(len(samples) * SAMPLE_RATE / rate))
+    positions = np.arange(count) * (rate / SAMPLE_RATE)
+    return np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="sinnix-stt-vad-asr")
+    parser.add_argument("--silero-vad-model", required=True)
+    parser.add_argument("--encoder", required=True)
+    parser.add_argument("--decoder", required=True)
+    parser.add_argument("--joiner", required=True)
+    parser.add_argument("--tokens", required=True)
+    parser.add_argument("--model-type", default="transducer")
+    parser.add_argument("--num-threads", type=int, default=1)
+    parser.add_argument("waves", nargs="+")
+    args = parser.parse_args(argv)
+
+    vad_config = sherpa_onnx.VadModelConfig()
+    vad_config.silero_vad.model = args.silero_vad_model
+    vad_config.sample_rate = SAMPLE_RATE
+    window = vad_config.silero_vad.window_size
+    recognizer = None
+
+    for number, path in enumerate(args.waves, start=1):
+        print(f"#file {number}", flush=True)
+        try:
+            samples, rate = read_wave(path)
+        except (OSError, EOFError, ValueError, wave.Error) as error:
+            print(f"#error {number} failed to read {path}", flush=True)
+            print(f"Failed to read {path}: {error}", file=sys.stderr, flush=True)
+            continue
+        samples = resample(samples, rate)
+        # A fresh detector per file: timestamps restart at 0 and no speech
+        # state carries over between files.
+        vad = sherpa_onnx.VoiceActivityDetector(vad_config, buffer_size_in_seconds=60)
+        for start in range(0, len(samples), window):
+            if start + window <= len(samples):
+                vad.accept_waveform(samples[start : start + window])
+            else:
+                vad.flush()
+            while not vad.empty():
+                segment = vad.front
+                duration = len(segment.samples) / SAMPLE_RATE
+                begin = segment.start / SAMPLE_RATE
+                if duration >= 0.1:
+                    if recognizer is None:
+                        print("Creating recognizer ...", file=sys.stderr, flush=True)
+                        recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+                            encoder=args.encoder,
+                            decoder=args.decoder,
+                            joiner=args.joiner,
+                            tokens=args.tokens,
+                            num_threads=args.num_threads,
+                            model_type=args.model_type,
+                        )
+                        print("Recognizer created!", file=sys.stderr, flush=True)
+                    stream = recognizer.create_stream()
+                    stream.accept_waveform(SAMPLE_RATE, segment.samples)
+                    recognizer.decode_stream(stream)
+                    text = stream.result.text
+                    if text:
+                        print(f"{begin:.3f} -- {begin + duration:.3f}: {text}")
+                vad.pop()
+        sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

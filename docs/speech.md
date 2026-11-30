@@ -27,6 +27,7 @@ curl -F file=@clip.wav -F model=parakeet-tdt-0.6b-v3 \
 
 The HTTP frontend starts on the first connection and exits after 300 s idle.
 Recordings are cut into windows of at most 60 s, and one recognizer process
+(`sinnix-stt-vad-asr`, a short driver over stock sherpa-onnx's Python bindings)
 decodes every window of a batch (up to 32 files in a `recordings` pass, or the
 files of one `transcribe` call), so the model is read once per batch. The
 process initializes its ASR model only after VAD first emits speech; a batch
