@@ -210,7 +210,6 @@
           scriptPkgs.lsp-root
           scriptPkgs.sinnix-rank
           scriptPkgs.sinnix-fs
-          scriptPkgs.sinnix-url-ledger
           # Verification must use this checkout, not the installed CLI dispatcher.
           scriptPkgs.sinnix-sqlite-backup
 

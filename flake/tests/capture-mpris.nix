@@ -28,8 +28,6 @@
             sinnix.services.polylogue.dataDir = "/sinnix-test-polylogue";
             sinnix.paths.healthRoot = "/sinnix-test-health";
             sinnix.paths.documentsRoot = "/sinnix-test-documents";
-            sinnix.services.video-resolve.enable = true;
-            sinnix.services.url-ledger.enable = true;
             sinnix.services.lynchpin.enable = true;
             sinnix.features.desktop.browser.enable = true;
             sinnix.services.stt.enable = true;
@@ -117,10 +115,6 @@
             message = "Raw ranking evidence must have an owner-only entrance.";
           }
           {
-            assertion = config.systemd.services.sinnix-url-ledger.serviceConfig.UMask == "0077";
-            message = "URL evidence jobs must create owner-only output.";
-          }
-          {
             assertion =
               config.home-manager.users.${config.sinnix.user.name}.systemd.user.services.sinnix-capture-browser-nav.Service.UMask
               == "0077";
@@ -141,10 +135,6 @@
           {
             assertion = config.systemd.services.sinnix-stt-recordings.serviceConfig.UMask == "0077";
             message = "Transcript writers must create owner-only output.";
-          }
-          {
-            assertion = config.systemd.services.sinnix-video-resolve.serviceConfig.UMask == "0077";
-            message = "Video recovery writers must create owner-only output.";
           }
           {
             assertion = config.systemd.user.services.sinnix-capture-xiaomi-cloud.serviceConfig.UMask == "0077";
@@ -178,7 +168,6 @@
                 )
                 [
                   config.sinnix.paths.capturePaths.webhistory
-                  config.sinnix.paths.capturePaths.url-ledger
                   config.sinnix.paths.capturePaths.irc
                   config.sinnix.paths.capturePaths.shell
                   config.sinnix.paths.capturePaths.activitywatch

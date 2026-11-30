@@ -249,13 +249,6 @@ description = "Audit current entrance links against the private explicit manifes
 exec = ["sinnix-fs", "links", "--manifest", "/realm/report/catalog/navigation-audit.json"]
 pool = "normal"
 
-[operations.url_ledger_build]
-description = "Publish a coherent URL-ledger generation from explicit local state without provider requests"
-exec = ["sinnix-url-ledger", "build"]
-arguments = "required"
-pool = "bulk"
-timeout_seconds = 1800
-
 [operations.fs_index_restore]
 description = "Restore a coherent filesystem-index generation from explicit dated scan artifacts"
 exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index", "--retained-inputs"]

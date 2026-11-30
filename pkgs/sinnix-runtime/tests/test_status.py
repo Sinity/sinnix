@@ -40,7 +40,7 @@ INVENTORY: dict[str, Any] = {
 }
 
 HEALTH_MIXED: dict[str, Any] = {
-    "capture:video-resolve": {"status": "stale"},
+    "capture:mpris": {"status": "stale"},
     "capture:webhistory": {"status": "healthy"},
     "service:user:sinnix-capture-kitty-scrollback.service": {"status": "failed"},
 }
@@ -130,7 +130,7 @@ def test_capture_freshness_counts_and_lists_non_healthy() -> None:
     assert freshness["total"] == 3
     assert freshness["healthy"] == 1
     assert freshness["non_healthy"] == [
-        {"key": "capture:video-resolve", "status": "stale"},
+        {"key": "capture:mpris", "status": "stale"},
         {
             "key": "service:user:sinnix-capture-kitty-scrollback.service",
             "status": "failed",
@@ -275,7 +275,7 @@ def test_attention_block_lists_problems_and_is_empty_when_healthy() -> None:
     text = status.render_attention(data)
     assert "desktop notices failing since t" in text
     assert "unit failed: sinnix-capture-kitty-scrollback.service" in text
-    assert "health lane stale: capture:video-resolve" in text
+    assert "health lane stale: capture:mpris" in text
 
     healthy = {
         "system": {"status": "healthy"},

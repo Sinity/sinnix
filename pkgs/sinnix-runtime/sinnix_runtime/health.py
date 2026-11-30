@@ -693,7 +693,7 @@ def sweep_captures(
       * `healthy` -- it produced recently enough, or it is an event-driven lane
         inside a generous budget with nothing to say. Indistinguishable from
         `unproduced` before this split, which is why a correctly-wired
-        video-resolve lane that had simply never matched a candidate URL read
+        event-driven lane that had simply never had anything to record read
         as a dead one.
     """
     for lane in captures:

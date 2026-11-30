@@ -114,13 +114,6 @@
             pkgs.jq
           ];
         };
-        url-ledger-suite = mkScriptSuite {
-          name = "url-ledger";
-          suiteDir = ../../scripts/tests/url-ledger;
-          scripts = [ "sinnix-url-ledger" ];
-          extraPythonPackages = [ sinnix-lib ];
-          nativeBuildInputs = [ pkgs.duckdb ];
-        };
         audio-mic-suite = mkScriptSuite {
           name = "audio-mic";
           suiteDir = ../../scripts/tests/audio-mic;
@@ -162,8 +155,6 @@
           scripts = [
             "sinnix-ytdlp"
             "ytdlp-clip-watch"
-            "sinnix-video-resolve"
-            "sinnix-url-ledger"
           ];
           extraPythonPackages = [ sinnix-lib ];
           nativeBuildInputs = [
