@@ -39,6 +39,15 @@ class Handler(BaseHTTPRequestHandler):
         # would double the volume of the least interesting log on the host.
         sys.stderr.write("phone-dispatcher: " + (fmt % fmt_args) + "\n")
 
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        # The phone polls and uploads every few seconds; a line per successful
+        # request was about 4,000 journal entries a day. Requests that fail
+        # (4xx/5xx) and errors (log_error) are still logged.
+        status = code.value if isinstance(code, HTTPStatus) else code
+        if isinstance(status, int) and status < 400:
+            return
+        super().log_request(code, size)
+
     def _send(self, status: HTTPStatus, payload: Any) -> None:
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)

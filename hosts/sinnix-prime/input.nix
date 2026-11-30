@@ -18,8 +18,12 @@ let
     "${interceptBouncePkg}/bin/intercept-bounce"
     "--debounce-time"
     "40ms"
+    # Each periodic report is ~830 lines of pretty JSON per keyboard device
+    # (three device nodes), 10,000 journal entries a day at 6h. A daily
+    # report keeps the chatter statistics; individual bounces are still
+    # logged by --log-bounces.
     "--log-interval"
-    "6h"
+    "24h"
     "--log-bounces"
     "--stats-json"
   ];

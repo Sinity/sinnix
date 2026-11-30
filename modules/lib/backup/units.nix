@@ -196,6 +196,11 @@ in
       }";
       unit.restartIfChanged = false;
       serviceConfig.TimeoutStartSec = "40s";
+      # Every 30 s, systemd's Starting/Finished/Deactivated lines for this
+      # unit were about 8,600 journal entries a day. LogLevelMax also covers
+      # the manager's own lines about the unit; failures (warning and above)
+      # are still logged.
+      serviceConfig.LogLevelMax = "notice";
       timer.intervalSec = 30;
       timer.accuracySec = "1s";
     }

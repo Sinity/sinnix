@@ -238,6 +238,13 @@ mkServiceModule {
           execStart = "${scriptPkgs.agentctl}/bin/agentctl job admit";
           serviceConfig = {
             TimeoutStartSec = "60s";
+            # Once a minute the pass printed its table and JSON document and
+            # the manager logged Starting/Finished: about 5,800 entries a day
+            # that nothing reads (the queue state is pueue's). In a user unit
+            # LogLevelMax only filters the manager's lines, so stdout is
+            # dropped here; errors on stderr still reach the journal.
+            LogLevelMax = "notice";
+            StandardOutput = "null";
           };
           timer = {
             intervalSec = 60;

@@ -445,3 +445,18 @@ def test_action_media_type_refused_before_body_and_owner(path, types, monkeypatc
     handler.do_POST()
     assert sent[0][0] == HTTPStatus.UNSUPPORTED_MEDIA_TYPE
     assert handler.close_connection
+
+
+def test_successful_requests_are_not_logged_but_failures_are(capsys):
+    handler = server_mod.Handler.__new__(server_mod.Handler)
+    handler.requestline = "POST /v1/events HTTP/1.1"
+    handler.client_address = ("phone", 0)
+    handler.log_request(HTTPStatus.OK)
+    handler.log_request(204)
+    assert capsys.readouterr().err == ""
+    handler.log_request(HTTPStatus.BAD_REQUEST)
+    handler.log_request(500)
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 2
+    assert all(line.startswith("phone-dispatcher: ") for line in err)
+    assert '"POST /v1/events HTTP/1.1" 400' in err[0]

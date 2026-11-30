@@ -48,6 +48,9 @@ mkFeatureModule {
               serviceConfig = {
                 TimeoutStartSec = "20s";
                 UMask = "0077";
+                # A run every minute: drop the manager's per-run
+                # Starting/Finished/Deactivated lines; failures still log.
+                LogLevelMax = "notice";
               };
               timer = {
                 intervalSec = 60;
