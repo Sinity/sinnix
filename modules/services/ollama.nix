@@ -43,7 +43,6 @@ mkServiceModule {
       ];
     };
     notifyOnFailure = true;
-    operatorRestart = true;
   };
   extraOptions = {
     autoStart = args.lib.mkOption {

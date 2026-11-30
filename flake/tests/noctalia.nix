@@ -1,4 +1,4 @@
-# Noctalia v5 plugin lint and bounded bridge contract.
+# Noctalia v5 plugin lint, configuration and EGL checks.
 { inputs, ... }:
 {
   perSystem =
@@ -56,28 +56,6 @@
             !(builtins.any (pkgs.lib.hasPrefix "__EGL_EXTERNAL_PLATFORM_CONFIG_FILENAMES=") (service other)
             .Environment);
           pkgs.runCommand "noctalia-egl-options-check" { } "touch $out";
-        noctalia-hub-bridge =
-          pkgs.runCommand "noctalia-hub-bridge-check"
-            {
-              nativeBuildInputs = [
-                noctalia
-                pkgs.bash
-                pkgs.coreutils
-                pkgs.gnugrep
-                pkgs.gnused
-                pkgs.luau
-                pkgs.python3
-              ];
-            }
-            ''
-              NOCTALIA_HUB_PLUGIN=${../../dots/noctalia/plugins/sinnix-hub} \
-              NOCTALIA_HUB_SERVER=${../../pkgs/sinnix-hub-server} \
-              NOCTALIA_RUNTIME=${../../pkgs/sinnix-runtime} \
-              NOCTALIA_HUB_CONTRACT=${../../flake/tests/noctalia-state-contract.py} \
-              NOCTALIA_HUB_ORDERING=${./noctalia-hub-ordering.py} \
-                ${pkgs.bash}/bin/bash ${../../flake/tests/noctalia-hub-bridge.sh}
-              touch "$out"
-            '';
         noctalia-bar-lint =
           pkgs.runCommand "noctalia-bar-lint-check"
             {

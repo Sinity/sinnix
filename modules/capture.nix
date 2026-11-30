@@ -27,7 +27,6 @@ let
       execStart = mkOption { type = types.str; };
       directories = value (types.listOf types.str) [ ];
       outputs = mkOption { type = types.listOf outputType; };
-      operatorRestart = value types.bool true;
       environment = value (types.listOf types.str) [ ];
       poll = nullable (types.submodule {
         options = {
@@ -68,7 +67,6 @@ let
         inherit unit;
         manager = "user";
         resourceClass = "capture";
-        inherit (producer) operatorRestart;
         notifyOnFailure = !judgedByFreshness;
         captures = producer.outputs;
       };

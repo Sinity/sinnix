@@ -44,7 +44,6 @@ mkServiceModule {
       exclusiveResource = "gpu-inference";
     };
     notifyOnFailure = true;
-    operatorRestart = true;
   };
   extraOptions = {
     autoStart = args.lib.mkOption {

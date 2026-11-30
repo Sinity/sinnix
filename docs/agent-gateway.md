@@ -17,9 +17,7 @@ ChatGPT operator connector
 The tunnel unit owns the remote connection; the MCP unit serves `/mcp` on a
 socket in the user runtime directory. Jobs are pueue tasks owned by agentctl
 (`docs/agentctl.md`); the gateway calls agentctl in process and is not a second
-job controller. Local agents use the agentctl CLI directly. Machine actions use the shared
-`sinnix-runtime` socket client, which delegates to the existing hub action
-owner; remote and local clients do not create additional action writers.
+job controller. Local agents use the agentctl CLI directly.
 
 ## Remote orientation and ChatGPT Custom Instructions
 
@@ -254,8 +252,7 @@ returns only new log bytes.
   are unsupported because the native owners are read directly. Every composed
   context retains the full observation behind its immutable snapshot reference.
 - **Machine.** `machine.snapshot` and `machine.query` delegate to
-  `sinnix-observe`. `machine.prepare` and `machine.operate` send typed requests
-  to the hub server.
+  `sinnix-observe`; the `machine.units.*` actions read systemd and the journal.
 
 Gateway composition inputs belong to the Gateway.
 

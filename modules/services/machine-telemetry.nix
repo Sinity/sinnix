@@ -42,7 +42,6 @@ mkServiceModule {
     unit = "machine-telemetry.service";
     resourceClass = "critical";
     notifyOnFailure = true;
-    operatorRestart = true;
     captures = [
       {
         name = "machine-telemetry";

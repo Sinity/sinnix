@@ -124,7 +124,6 @@ mkServiceModule {
     manager = "system";
     resourceClass = "capture";
     notifyOnFailure = true;
-    operatorRestart = true;
     captures = [
       {
         name = "netflow";

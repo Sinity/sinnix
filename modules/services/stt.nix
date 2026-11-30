@@ -93,7 +93,6 @@ mkAiService {
           unit = "sinnix-stt-recordings.service";
           resourceClass = "background";
           notifyOnFailure = true;
-          operatorRestart = true;
           captures = [
             {
               name = "transcripts";

@@ -49,7 +49,6 @@ mkServiceModule {
               # long-running daemon a restart could bring back.
             }
           ];
-          operatorRestart = false;
           execStart = "${scriptPkgs.kitty-scrollback-capture}/bin/kitty-scrollback-capture";
           environment = [
             "KITTY_SCROLLBACK_DIR=${scrollbackDir}"

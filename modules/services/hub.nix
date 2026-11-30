@@ -1,35 +1,14 @@
-# Sinnix hub — the operator's browser entry point to the system, reachable from
-# the tailnet and nowhere else.
+# Sinnix hub: the tailnet's web entry point to this machine, reachable from
+# the tailnet and loopback and nowhere else.
 #
-# One unit of its own, in the user manager, default-off until a host opts in:
+# One Caddy unit in the user manager (sinnix-hub.service) serves three things:
 #
-#   sinnix-hub.service          Caddy: static serving + reverse proxying
+#   :port          /phone/*, the phone app's live plane, reverse-proxied to
+#                  the phone dispatcher's Unix socket
+#   :reportsPort   /reports/, the published report site, as files
+#   frontends      Open WebUI and ComfyUI republished on their own ports
 #
-# Everything the hub serves that is not a file on disk -- the pages, the action
-# API, the annotation spool -- comes from the hub-server over its Unix socket.
-#
-# ── Why the user manager ────────────────────────────────────────────────────
-# The dashboard's whole value is the hub-server's current-state snapshot, and
-# the hub server is a *user* service whose Unix socket is 0600-owned by the
-# operator. Running the hub in the same manager lets it reach that socket, the
-# operator-owned reports tree, and the hub server's bounded action API without
-# loosening a single permission. Nothing here needs a privileged port.
-#
-# ── Where the pages come from ───────────────────────────────────────────────
-# Caddy serves no HTML of its own beyond /reports/. Every page is rendered on
-# request by the hub-server, which already holds the state the pages show, and
-# Caddy reverse-proxies page paths to the hub server's Unix socket; rendering on request keeps pages current.
-#
-# ── Where annotations go ────────────────────────────────────────────────────
-# `/feedback` appends JSONL by UTC day and fsyncs each line.
-# A sinnix-rank-v1 judgment starts coalesced ingest so a comparison session is drained once.
-#
-# Auth: the hub server treats its Unix socket as authorized (it is 0600 in the
-# operator's runtime dir) and still demands a bearer token on its loopback TCP
-# listener, so proxying the page paths through
-# the socket exposes exactly what the action API already exposed there and
-# nothing more: the same-origin gate below and the hub server's own
-# target identity check remain the admission checks for POSTs.
+# The phone dispatcher unit that answers /phone/* is declared here as well.
 #
 # ── Why it cannot be seen from the LAN ──────────────────────────────────────
 # Two independent layers, either of which alone would suffice:
@@ -48,13 +27,6 @@
 #     upstream does *not* put tailscale0 in trustedInterfaces, so the ports are
 #     opened per-interface on tailscale0 only. A LAN peer is dropped by the
 #     firewall before it reaches a socket that was never bound for it anyway.
-#
-# ── Why there is no second control plane ────────────────────────────────────
-# Every button on every page posts to the hub-server's existing action API
-# through a reverse-proxied path. That API owns admission (targets must be
-# attested runtime-inventory units, queued jobs, or admitted
-# processes), target identity checks (expected_target), idempotency keys, and
-# receipts. The hub adds no shell-out, no sudo, and no privileged helper.
 {
   mkServiceModule,
   config,
@@ -74,21 +46,20 @@ let
 in
 mkServiceModule {
   name = "hub";
-  description = "Tailnet-only web hub: reports, system dashboard, AI control panel";
+  description = "Tailnet-only web entry point: the phone's live plane, reports and AI frontends";
 
   surface = {
     unit = "sinnix-hub.service";
     manager = "user";
     resourceClass = "ordinary";
     notifyOnFailure = true;
-    operatorRestart = true;
   };
 
   extraOptions = {
     port = lib.mkOption {
       type = lib.types.port;
       default = helpers.data.ports.hub.self;
-      description = "Port the hub itself listens on, on loopback and the tailnet address.";
+      description = "Port of the phone's live plane, on loopback and the tailnet address.";
     };
 
     reportsPort = lib.mkOption {
@@ -100,26 +71,13 @@ mkServiceModule {
     stateDir = lib.mkOption {
       type = lib.types.str;
       default = "/realm/state/sinnix-hub";
-      description = ''
-        Directory holding the rendered pages and Caddy's own scratch state.
-        Lives on the /realm NVMe volume rather than the wear-limited root, and
-        holds nothing that is not regenerated on the next render.
-      '';
+      description = "Caddy's access log and scratch state, on /realm rather than the wear-limited root.";
     };
 
     reportsDir = lib.mkOption {
       type = lib.types.str;
       default = "/realm/report/site";
       description = "Explicit report publication projection served under /reports/; catalog sources remain private.";
-    };
-
-    feedbackDir = lib.mkOption {
-      type = lib.types.str;
-      default = "/realm/state/hub-feedback";
-      description = ''
-        Spool directory for report annotations posted to /feedback. One
-        append-only JSONL file per UTC day; agents read it directly.
-      '';
     };
 
     frontends = lib.mkOption {
@@ -151,7 +109,7 @@ mkServiceModule {
           options = {
             label = lib.mkOption {
               type = lib.types.str;
-              description = "Human-facing name shown on the dashboard.";
+              description = "Human-facing name of the frontend.";
             };
             port = lib.mkOption {
               type = lib.types.port;
@@ -187,18 +145,12 @@ mkServiceModule {
         respond @${label}Host "unknown host refused" 403
       '';
 
-      browserGuard = label: allowOpaque: listenerPort: ''
+      browserGuard = label: listenerPort: ''
         @${label}Origin {
           header Origin *
           ${lib.concatMapStringsSep "\n" (
             host: "not header Origin http://${host}:${toString listenerPort}"
           ) acceptedHosts}
-          ${lib.optionalString allowOpaque (
-            lib.concatMapStringsSep "\n" (
-              host: "not header Origin http://${host}:${toString cfg.reportsPort}"
-            ) acceptedHosts
-          )}
-          ${lib.optionalString allowOpaque "not header Origin null"}
         }
         header @${label}Origin Connection close
         respond @${label}Origin "cross-origin request refused" 403
@@ -213,12 +165,6 @@ mkServiceModule {
             header Sec-Fetch-Dest document
             header Sec-Fetch-User ?1
           }
-          ${lib.optionalString allowOpaque "not header Origin null"}
-          ${lib.optionalString allowOpaque (
-            lib.concatMapStringsSep "\n" (
-              host: "not header Origin http://${host}:${toString cfg.reportsPort}"
-            ) acceptedHosts
-          )}
         }
         header @${label}Fetch Connection close
         respond @${label}Fetch "cross-site request refused" 403
@@ -244,40 +190,11 @@ mkServiceModule {
         name: _: (config.sinnix.services.${name} or { }).enable or false
       ) cfg.frontends;
 
-      manifest = pkgs.writeText "sinnix-hub-manifest.json" (
-        builtins.toJSON {
-          schema = "sinnix-hub-manifest-v1";
-          host = config.networking.hostName;
-          inherit (cfg) port reportsPort;
-          reportsDir = cfg.reportsDir;
-          feedbackDir = cfg.feedbackDir;
-          frontends = lib.mapAttrsToList (name: frontend: {
-            inherit name;
-            inherit (frontend) label port upstream;
-          }) activeFrontends;
-          # The pages themselves are reachable from the nav on every page, so
-          # this list is only the things a link is the *only* way to reach.
-          links = [
-            {
-              label = "Hub snapshot (JSON)";
-              href = "/ops/v1/snapshot";
-              note = "the hub server's current-state document";
-            }
-            {
-              label = "Action receipts (JSON)";
-              href = "/ops/v1/receipts";
-              note = "what was done through the hub, and by whom it was refused";
-            }
-          ];
-        }
-      );
-
       # The reverse-proxy targets live in the operator's runtime directory,
       # whose path depends on a uid this module has no business hardcoding.
       # systemd expands %t for the units; Caddy expands {$VAR} in its own
       # config text, so the units hand the same directory to both and neither
       # side needs the uid at evaluation time.
-      hubSocket = "{$SINNIX_HUB_RUNTIME}/sinnix/hub.sock";
       phoneSocket = "{$SINNIX_HUB_RUNTIME}/sinnix/phone-dispatcher.sock";
 
       accessLog = ''
@@ -296,7 +213,7 @@ mkServiceModule {
             bind {$SINNIX_HUB_TAILNET_IP} 127.0.0.1
             route {
               ${hostGuard "frontend${toString frontend.port}"}
-              ${browserGuard "frontend${toString frontend.port}" false frontend.port}
+              ${browserGuard "frontend${toString frontend.port}" frontend.port}
               # The guards above vetted the browser. Upstream AI proxies
               # accept only loopback authorities, so forward as a native
               # client of the upstream rather than replaying browser metadata.
@@ -345,28 +262,6 @@ mkServiceModule {
           route {
             ${hostGuard "hub"}
 
-          # The hub server trusts this Unix socket. Apply the same browser
-          # boundary to its API and page routes, before proxying.
-          handle_path /ops/* {
-            ${browserGuard "ops" false cfg.port}
-            ${jsonGuard "ops" [
-              "/v1/actions"
-              "/v1/actions/prepare"
-              "/v1/health/failure"
-              "/v1/state/looked"
-            ]}
-            reverse_proxy unix/${hubSocket}
-          }
-
-          # Not handle_path: the hub server routes on `/feedback` itself, and
-          # the CORS answer it gives this route (reports are opened off disk
-          # as file://, Origin null) is deliberately not given to /ops/*.
-          handle /feedback* {
-            ${browserGuard "feedback" true cfg.port}
-            ${jsonGuard "feedback" [ "/feedback" ]}
-            reverse_proxy unix/${hubSocket}
-          }
-
           # The phone's native live plane. The receiver rejects browser
           # Origin/Fetch-Metadata before reading or acknowledging a request.
           # Reject at the proxy too, before it can wait for a request body.
@@ -394,22 +289,7 @@ mkServiceModule {
             reverse_proxy unix/${phoneSocket}
           }
 
-          # The pages themselves. Rendered on request by the hub-server from
-          # the state it already holds -- no prefix stripping here, unlike
-          # /ops/* above: the hub server routes on the page path itself.
-          redir /state /state/
-          redir /work /work/
-          redir /services /services/
-
-          handle {
-            ${browserGuard "pages" false cfg.port}
-            ${jsonGuard "pages" [
-              "/v1/actions"
-              "/v1/actions/prepare"
-              "/v1/health/failure"
-            ]}
-            reverse_proxy unix/${hubSocket}
-          }
+          respond "not found" 404
           }
         }
 
@@ -433,11 +313,6 @@ mkServiceModule {
             ${hostGuard "reports"}
             redir / /reports/
             redir /reports /reports/
-            handle /feedback* {
-              ${browserGuard "reportFeedback" true cfg.port}
-              ${jsonGuard "reportFeedback" [ "/feedback" ]}
-              reverse_proxy unix/${hubSocket}
-            }
             handle_path /reports/* {
               root * ${cfg.reportsDir}
               file_server browse
@@ -470,15 +345,6 @@ mkServiceModule {
           '';
         }
         {
-          assertion = config.sinnix.services.hub-server.enable;
-          message = ''
-            sinnix.services.hub requires sinnix.services.hub-server.enable —
-            every page except /reports/ is rendered by the hub server on request,
-            and every button posts to its action API. Without it the hub is a
-            proxy to nothing.
-          '';
-        }
-        {
           assertion =
             let
               ports = [
@@ -491,16 +357,6 @@ mkServiceModule {
           message = "sinnix.services.hub: the hub port and every frontend port must be distinct.";
         }
       ];
-
-      # The pages are rendered by the hub server, which needs the manifest this
-      # module owns the content of; so is /feedback, which needs the spool
-      # directory. Ranking ingest is the hub server's declared AgentCTL
-      # operation: the hub server requests and waits for it without acquiring
-      # access to the ranking store itself.
-      sinnix.services.hub-server = {
-        hubManifest = manifest;
-        feedbackDir = cfg.feedbackDir;
-      };
 
       # Per-interface, not networking.firewall.allowedTCPPorts: tailscale0 is
       # not a trusted interface under useRoutingFeatures = "none", so this is
@@ -520,7 +376,6 @@ mkServiceModule {
         "d ${config.sinnix.paths.photosRoot}/phone-dispatcher 0700 ${userName} users -"
         "d ${config.sinnix.paths.photosRoot}/phone-dispatcher/DCIM 0700 ${userName} users -"
         "d ${cfg.stateDir} 0755 ${userName} users -"
-        "d ${cfg.feedbackDir} 0755 ${userName} users -"
         # Absorbed from an earlier standalone receiver module. The
         # CaptureWriter/SpeechLane ports in the dispatcher script also
         # mkdir(parents=True) these lazily on first write, but declaring them
@@ -551,7 +406,6 @@ mkServiceModule {
           manager = "user";
           resourceClass = "ordinary";
           notifyOnFailure = true;
-          operatorRestart = true;
           # The app deletes each ambient chunk only after its hash is verified; the receiving unit owns its capture.
           # Chunks ship every five minutes, so the freshness budget is two hours.
           captures = [
@@ -583,19 +437,8 @@ mkServiceModule {
       };
 
       home-manager.users.${userName} = {
-        home.packages = [
-          scriptPkgs.sinnix-rank
-        ];
-
         systemd.user.services.sinnix-hub = {
-          Unit = {
-            Description = "Sinnix tailnet hub (Caddy)";
-            After = [ "sinnix-hub-server.socket" ];
-            # The hub server renders every page Caddy does not serve off disk and
-            # takes the annotation posts, so its socket has to exist before the
-            # proxy takes a request.
-            Wants = [ "sinnix-hub-server.socket" ];
-          };
+          Unit.Description = "Sinnix tailnet hub (Caddy)";
           Service = {
             Type = "simple";
             # Resolves the tailnet address into the environment file the
@@ -651,13 +494,11 @@ mkServiceModule {
             ];
             Restart = "on-failure";
             RestartSec = "5s";
-            # sd_notify from the serve loop's own thread (server.py), same
-            # qokz/hub-server pattern: this detects a stalled main loop,
-            # not an independently blocked HTTP worker or stream receiver.
-            # Type stays simple rather than notify --
-            # READY does not gate start ordering here any more than it does
-            # for the hub server, and the value wanted is the crash detection
-            # WatchdogSec buys, not a start-order dependency on it.
+            # sd_notify from the serve loop's own thread (server.py): this
+            # detects a stalled main loop, not an independently blocked HTTP
+            # worker or stream receiver. Type stays simple rather than notify:
+            # the value wanted is the crash detection WatchdogSec buys, not a
+            # start-order dependency on READY.
             NotifyAccess = "main";
             WatchdogSec = "60s";
             NoNewPrivileges = true;

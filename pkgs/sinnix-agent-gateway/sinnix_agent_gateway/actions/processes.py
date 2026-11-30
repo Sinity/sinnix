@@ -1,4 +1,4 @@
-"""Process actions over /proc (psutil when importable), signals through the hub server or os.kill."""
+"""Process actions over /proc (psutil when importable) and signals through a pidfd."""
 
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ from ..locators import (
 from ..redaction import redact, redact_env
 from ..results import ProtocolError
 from ..schemas import GatewayModel
-from .machine import OperateResult, _operate_via_hub
 
 if TYPE_CHECKING:
     from ..runtime import Runtime
@@ -441,13 +440,6 @@ def _tree(runtime: Runtime, inp: TreeInput) -> ProcessTree:
 # ---------------------------------------------------------------------- signal
 
 
-class HubStop(GatewayModel):
-    operation: Literal["stop"] = "stop"
-    expected_target: dict[str, Any] = Field(
-        description="Target identity from machine.prepare for this process stop."
-    )
-
-
 SignalName = Literal[
     "TERM", "KILL", "INT", "HUP", "USR1", "USR2", "STOP", "CONT", "QUIT"
 ]
@@ -460,9 +452,9 @@ class DirectSignal(GatewayModel):
 
 class SignalInput(MutationControls):
     target: ProcessLocator
-    request: HubStop | DirectSignal = Field(
-        discriminator="operation",
-        description="stop: SIGTERM/SIGKILL through the hub server (admitted slices only). signal: direct os.kill by the operator.",
+    request: DirectSignal = Field(
+        default_factory=DirectSignal,
+        description="The signal, sent directly by the operator through a pidfd.",
     )
 
 
@@ -472,30 +464,11 @@ class SignalResult(GatewayModel):
     operation: str
     signal: str | None = None
     delivered: bool
-    owner_receipt: dict[str, Any] | None = None
     next_actions: list[str] = Field(default_factory=list)
 
 
 def _signal(runtime: Runtime, inp: SignalInput) -> SignalResult:
     raw, ref = inp.target.resolve()
-    if isinstance(inp.request, HubStop):
-        receipt: OperateResult = _operate_via_hub(
-            runtime,
-            inp,
-            target=ref,
-            action="stop",
-            parameters={},
-            expected_target=inp.request.expected_target,
-        )
-        return SignalResult(
-            ref=ref,
-            pid=raw["pid"],
-            operation="stop",
-            signal="TERM",
-            delivered=True,
-            owner_receipt=receipt.owner_receipt,
-            next_actions=["processes.wait", "audit.receipt"],
-        )
     if raw["pid"] in {1, os.getpid()}:
         raise ProtocolError(
             "policy_denied", "refusing to signal init or the gateway itself"
@@ -649,7 +622,7 @@ ACTIONS: tuple[Action, ...] = (
         name="processes.signal",
         family=VerbFamily.OPERATE,
         owner="machine",
-        summary="Stop a process through the hub server (admitted slices) or send one signal directly as the operator.",
+        summary="Send one signal to a process directly as the operator.",
         Input=SignalInput,
         Output=SignalResult,
         handler=_signal,
@@ -657,24 +630,8 @@ ACTIONS: tuple[Action, ...] = (
         next_actions=("processes.wait", "processes.get", "audit.receipt"),
         aliases=("kill", "pkill", "terminate", "sigterm", "sigkill"),
         supports_precondition=True,
-        documentation="The hub-server path is the checked one and needs expected_target; the direct path is receipted by the gateway audit chain only.",
+        documentation="The signal is receipted by the gateway audit chain.",
         examples=(
-            Example(
-                title="Hub stop",
-                input={
-                    "target": {"pid": 4242},
-                    "request": {
-                        "operation": "stop",
-                        "expected_target": {
-                            "kind": "process",
-                            "pid": 4242,
-                            "start_ticks": 12345,
-                        },
-                    },
-                    "reason": "runaway rg",
-                    "idempotency_key": "stop-4242",
-                },
-            ),
             Example(
                 title="Direct SIGHUP",
                 input={

@@ -92,8 +92,8 @@
   ];
 
   sinnix.services = {
-    # Browser entry point to the system: reports, the hub server's current-state
-    # dashboard, and the AI control panel. Binds loopback plus the tailscale0
+    # Tailnet web entry point: the phone's live plane, reports and the AI
+    # frontends. Binds loopback plus the tailscale0
     # address only, and its ports are opened on tailscale0 alone -- the LAN
     # never sees it. Depends on tailscale above (asserted in the module).
     hub.enable = true;

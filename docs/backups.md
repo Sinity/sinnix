@@ -466,7 +466,7 @@ the comparison. This checks a tree copy, not a Borg archive.
 - **Notifications.** A failed backup unit raises a critical desktop
   notification, repeated daily while it stays failed.
 - **Do not trust `systemctl --failed` alone.** Every NixOS switch resets the
-  failed state of all units. Use the hub's health view
+  failed state of all units. Use the health sweep's view
   (`sinnix status`) or the journal.
 - **Journal.** Drains log `backup_phase=create` and `backup_phase=verify`
   lines: `journalctl -u borgbackup-job-realm -u borgbackup-job-persist`.

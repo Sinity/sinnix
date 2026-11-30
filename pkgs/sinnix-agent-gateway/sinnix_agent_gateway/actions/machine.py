@@ -1,4 +1,4 @@
-"""Machine actions: sinnix-observe sections, systemd units, hub-server operations."""
+"""Machine actions: sinnix-observe sections and systemd units."""
 
 from __future__ import annotations
 
@@ -8,12 +8,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
-from sinnix_runtime.client import RuntimeClientError
 
 from ..action import (
     Action,
     Example,
-    MutationControls,
     RequestControls,
 )
 from ..contracts import VerbFamily
@@ -42,74 +40,7 @@ SectionOperation = Literal[
     "workloads",
     "slices",
     "blocked_tasks",
-    "actions",
 ]
-
-
-class _Op(GatewayModel):
-    def parameters(self) -> dict[str, Any]:
-        return self.model_dump(exclude={"action"})
-
-
-class InterruptOp(_Op):
-    action: Literal["interrupt"] = "interrupt"
-
-
-class FreezeOp(_Op):
-    action: Literal["freeze"] = "freeze"
-
-
-class ThawOp(_Op):
-    action: Literal["thaw"] = "thaw"
-
-
-class ResetPolicyOp(_Op):
-    action: Literal["reset_policy"] = "reset_policy"
-
-
-class SetPolicyOp(_Op):
-    action: Literal["set_policy"] = "set_policy"
-    property: Literal[
-        "MemoryHigh", "MemoryMax", "MemoryLow", "CPUWeight", "IOWeight", "Nice"
-    ]
-    value: str = Field(min_length=1, max_length=64)
-
-
-class ParkOp(_Op):
-    action: Literal["park"] = "park"
-    deadline_seconds: int = Field(ge=1, le=86_400)
-
-
-class RebuildOverrideOp(_Op):
-    action: Literal["rebuild_override"] = "rebuild_override"
-    name: Literal["max_jobs", "cores", "eval_cache"]
-    value: str = Field(min_length=1, max_length=32)
-
-
-class RestartOp(_Op):
-    action: Literal["restart"] = "restart"
-
-
-class StartOp(_Op):
-    action: Literal["start"] = "start"
-
-
-class StopOp(_Op):
-    action: Literal["stop"] = "stop"
-
-
-MachineRequest = (
-    InterruptOp
-    | FreezeOp
-    | ThawOp
-    | ResetPolicyOp
-    | SetPolicyOp
-    | ParkOp
-    | RebuildOverrideOp
-    | RestartOp
-    | StartOp
-    | StopOp
-)
 
 
 def _run(
@@ -147,7 +78,7 @@ def _failed(result: ExecutionResult, what: str) -> ProtocolError:
 
 class QueryInput(RequestControls):
     operation: SectionOperation = Field(
-        description="One sinnix-observe section, or actions for the hub-server revision."
+        description="One sinnix-observe section."
     )
     cursor: int = Field(
         default=0,
@@ -179,19 +110,6 @@ class MachineSection(GatewayModel):
     sources: dict[str, Any] | None = None
 
 
-def _ops_revision(runtime: Runtime) -> dict[str, Any]:
-    try:
-        return runtime.machine_actions.snapshot()
-    except RuntimeClientError as exc:
-        return {
-            "available": False,
-            "operation": "actions",
-            "owner": "hub-server",
-            "failure_class": "owner_unavailable",
-            "reason": str(exc),
-        }
-
-
 def _section(payload: dict[str, Any]) -> MachineSection:
     renamed = {
         ("schema_name" if key == "schema" else key): value
@@ -201,12 +119,6 @@ def _section(payload: dict[str, Any]) -> MachineSection:
 
 
 def _query(runtime: Runtime, inp: QueryInput) -> MachineSection:
-    if inp.operation == "actions":
-        if inp.cursor:
-            raise ProtocolError(
-                "invalid_request", "machine actions snapshot does not support a cursor"
-            )
-        return _section(_ops_revision(runtime))
     try:
         payload = runtime.observe.machine_query(inp.operation, inp.cursor, inp.limit)
     except ValueError as exc:
@@ -239,7 +151,6 @@ class MachineSnapshot(GatewayModel):
     blocked_tasks: SnapshotSection
     network: SnapshotSection
     incidents: SnapshotSection
-    ops_revision: SnapshotSection
     next_actions: list[str] = Field(default_factory=list)
 
 
@@ -345,18 +256,6 @@ def _snapshot(runtime: Runtime, inp: SnapshotInput) -> MachineSnapshot:
             source="sinnix-observe",
             data={"total": len(units.data), "notable": notable[: inp.unit_limit]},
         )
-    ops = _ops_revision(runtime)
-    ops_section = SnapshotSection(
-        available=bool(ops.get("available")),
-        source="hub-server",
-        data=(
-            {k: ops.get(k) for k in ("revision", "observed_at", "degradation")}
-            if ops.get("available")
-            else None
-        ),
-        reason=ops.get("reason"),
-        failure_class=ops.get("failure_class"),
-    )
     return MachineSnapshot(
         generated_at=(
             (pressure.data or {}).get("generated_at")
@@ -377,12 +276,10 @@ def _snapshot(runtime: Runtime, inp: SnapshotInput) -> MachineSnapshot:
             available=False, source="none", reason="no owner exposes a network section"
         ),
         incidents=_incidents(runtime, inp.incident_limit),
-        ops_revision=ops_section,
         next_actions=[
             "machine.query",
             "machine.units.list",
             "processes.list",
-            "machine.operate",
         ],
     )
 
@@ -608,7 +505,7 @@ def _units_get(runtime: Runtime, inp: UnitGetInput) -> UnitDetail:
         process_ref=process_ref,
         control_group=shown.get("ControlGroup") or None,
         properties=shown,
-        next_actions=["machine.units.logs", "machine.units.operate", "processes.list"],
+        next_actions=["machine.units.logs", "processes.list"],
     )
 
 
@@ -733,137 +630,7 @@ def _units_logs(runtime: Runtime, inp: UnitLogsInput) -> UnitLogs:
         entries=entries,
         returned=len(entries),
         truncated=truncated or result.output_exceeded,
-        next_actions=["machine.units.get", "machine.units.operate"],
-    )
-
-
-# -------------------------------------------------------------- machine.operate
-
-
-class PrepareInput(RequestControls):
-    target: str = Field(
-        min_length=1,
-        max_length=2_048,
-        pattern=r"^sinnix://(?:jobs|machine/units|processes)/",
-    )
-    request: MachineRequest = Field(discriminator="action")
-
-
-class PreparedAction(GatewayModel):
-    ref: str
-    action: str
-    target: dict[str, Any]
-    parameters: dict[str, Any] = Field(default_factory=dict)
-    expected_target: dict[str, Any]
-    observed_at: str
-    next_actions: list[str] = Field(default_factory=lambda: ["machine.operate"])
-
-
-def _prepare(runtime: Runtime, inp: PrepareInput) -> PreparedAction:
-    try:
-        payload = runtime.prepare_machine_action(
-            reference=inp.target,
-            action=inp.request.action,
-            parameters=inp.request.parameters(),
-        )
-    except RuntimeClientError as exc:
-        raise ProtocolError("unavailable", str(exc)) from exc
-    return PreparedAction(**{**payload, "ref": inp.target})
-
-
-class OperateInput(MutationControls):
-    target: str = Field(
-        min_length=1,
-        max_length=2_048,
-        pattern=r"^sinnix://(?:jobs|machine/units|processes)/",
-        description="Canonical job, unit or process ref.",
-    )
-    request: MachineRequest = Field(
-        discriminator="action", description="The hub server action and its parameters."
-    )
-    expected_target: dict[str, Any] | None = Field(
-        default=None,
-        description="Target identity from machine.prepare or the displayed owner observation; also accepted as preconditions.expected_target.",
-    )
-
-
-class OperateResult(GatewayModel):
-    ref: str
-    action: str
-    owner_receipt: dict[str, Any]
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _operate_via_hub(
-    runtime: Runtime,
-    inp: MutationControls,
-    *,
-    target: str,
-    action: str,
-    parameters: dict[str, Any],
-    expected_target: dict[str, Any] | None,
-) -> OperateResult:
-    if not inp.reason:
-        raise ProtocolError("invalid_request", "machine operation requires reason")
-    preconditions = dict(inp.preconditions or {})
-    if expected_target is not None:
-        if (
-            "expected_target" in preconditions
-            and preconditions["expected_target"] != expected_target
-        ):
-            raise ProtocolError(
-                "invalid_request",
-                "expected_target disagrees with preconditions.expected_target",
-            )
-        preconditions["expected_target"] = expected_target
-    try:
-        payload = runtime.operate(
-            reference=target,
-            action=action,
-            parameters=parameters,
-            reason=inp.reason,
-            idempotency_key=inp.idempotency_key,
-            preconditions=preconditions,
-        )
-    except RuntimeClientError as exc:
-        message = str(exc)
-        code = (
-            "conflict"
-            if "stale" in message or "revision" in message
-            else "unavailable"
-            if "unavailable" in message
-            else "owner_failed"
-        )
-        raise ProtocolError(code, message) from exc
-    return OperateResult(**payload, next_actions=["machine.query", "audit.receipt"])
-
-
-def _operate(runtime: Runtime, inp: OperateInput) -> OperateResult:
-    return _operate_via_hub(
-        runtime,
-        inp,
-        target=inp.target,
-        action=inp.request.action,
-        parameters=inp.request.parameters(),
-        expected_target=inp.expected_target,
-    )
-
-
-class UnitOperateInput(MutationControls):
-    target: UnitLocator
-    action: Literal["start", "stop", "restart"]
-    expected_target: dict[str, Any] | None = Field(default=None)
-
-
-def _units_operate(runtime: Runtime, inp: UnitOperateInput) -> OperateResult:
-    _unit, _scope, ref = inp.target.resolve()
-    return _operate_via_hub(
-        runtime,
-        inp,
-        target=ref,
-        action=inp.action,
-        parameters={},
-        expected_target=inp.expected_target,
+        next_actions=["machine.units.get"],
     )
 
 
@@ -872,7 +639,7 @@ ACTIONS: tuple[Action, ...] = (
         name="machine.snapshot",
         family=VerbFamily.STATUS,
         owner="machine",
-        summary="One bounded overview: load, PSI pressure, memory/swap, disks, notable units, slices, blocked tasks, incidents, ops revision.",
+        summary="One bounded overview: load, PSI pressure, memory/swap, disks, notable units, slices, blocked tasks, incidents.",
         Input=SnapshotInput,
         Output=MachineSnapshot,
         handler=_snapshot,
@@ -881,7 +648,6 @@ ACTIONS: tuple[Action, ...] = (
             "machine.query",
             "machine.units.list",
             "processes.list",
-            "machine.operate",
         ),
         aliases=("overview", "health", "how is the machine", "system status", "top"),
         documentation="Each section carries its own availability and source; GPU and network report unavailable because no owner exposes them.",
@@ -891,24 +657,22 @@ ACTIONS: tuple[Action, ...] = (
         name="machine.query",
         family=VerbFamily.QUERY,
         owner="machine",
-        summary="Read one sinnix-observe section with cursor paging, or the hub-server revision (operation=actions).",
+        summary="Read one sinnix-observe section with cursor paging.",
         Input=QueryInput,
         Output=MachineSection,
         handler=_query,
         resource_kinds=("machine_unit", "process"),
         next_actions=(
-            "machine.operate",
             "machine.units.get",
             "processes.get",
             "artifacts.read",
         ),
-        aliases=("observe", "pressure", "storage", "workloads", "slices", "revision"),
+        aliases=("observe", "pressure", "storage", "workloads", "slices"),
         examples=(
             Example(
                 title="Units page",
                 input={"operation": "units", "cursor": 0, "limit": 50},
             ),
-            Example(title="Ops revision", input={"operation": "actions"}),
         ),
     ),
     Action(
@@ -923,7 +687,6 @@ ACTIONS: tuple[Action, ...] = (
         next_actions=(
             "machine.units.get",
             "machine.units.logs",
-            "machine.units.operate",
         ),
         aliases=("systemctl list-units", "services", "timers", "failed units"),
         examples=(
@@ -941,7 +704,7 @@ ACTIONS: tuple[Action, ...] = (
         Output=UnitDetail,
         handler=_units_get,
         resource_kinds=("machine_unit",),
-        next_actions=("machine.units.logs", "machine.units.operate", "processes.get"),
+        next_actions=("machine.units.logs", "processes.get"),
         aliases=("systemctl status", "unit status", "service status", "is it running"),
         examples=(
             Example(
@@ -959,7 +722,7 @@ ACTIONS: tuple[Action, ...] = (
         Output=UnitLogs,
         handler=_units_logs,
         resource_kinds=("machine_unit",),
-        next_actions=("machine.units.get", "machine.units.operate"),
+        next_actions=("machine.units.get",),
         aliases=("journalctl", "logs", "journal", "why did it fail"),
         examples=(
             Example(
@@ -968,122 +731,6 @@ ACTIONS: tuple[Action, ...] = (
                     "target": {"name": "polylogue-live"},
                     "lines": 50,
                     "since": "-1h",
-                },
-            ),
-        ),
-    ),
-    Action(
-        name="machine.prepare",
-        family=VerbFamily.GET,
-        owner="hub-server",
-        summary="Read the selected target identity and action preconditions without changing it.",
-        Input=PrepareInput,
-        Output=PreparedAction,
-        handler=_prepare,
-        resource_kinds=("job", "machine_unit", "process"),
-        next_actions=("machine.operate",),
-        examples=(
-            Example(
-                title="Prepare unit restart",
-                input={
-                    "target": "sinnix://machine/units/user/example.service",
-                    "request": {"action": "restart"},
-                },
-            ),
-        ),
-    ),
-    Action(
-        name="machine.operate",
-        family=VerbFamily.OPERATE,
-        owner="hub-server",
-        summary="Submit one target-checked hub-server action against a canonical job, unit or process ref.",
-        Input=OperateInput,
-        Output=OperateResult,
-        handler=_operate,
-        resource_kinds=("job", "machine_unit", "process"),
-        next_actions=("machine.query", "machine.units.get", "audit.receipt"),
-        aliases=(
-            "restart service",
-            "freeze",
-            "thaw",
-            "park",
-            "set policy",
-            "interrupt job",
-        ),
-        supports_precondition=True,
-        documentation="expected_target must match the target identity returned by machine.prepare; the hub server receipt is verified against the submitted action and target.",
-        examples=(
-            Example(
-                title="Restart a unit",
-                input={
-                    "target": "sinnix://machine/units/user/example.service",
-                    "request": {"action": "restart"},
-                    "reason": "apply the approved restart",
-                    "expected_target": {
-                        "kind": "unit",
-                        "unit": "example.service",
-                        "manager": "user",
-                        "properties": {
-                            "InvocationID": "example-invocation",
-                            "ActiveState": "active",
-                        },
-                    },
-                    "idempotency_key": "restart-example",
-                },
-            ),
-            Example(
-                title="Cap a unit's memory",
-                input={
-                    "target": "sinnix://machine/units/user/example.service",
-                    "request": {
-                        "action": "set_policy",
-                        "property": "MemoryHigh",
-                        "value": "4G",
-                    },
-                    "reason": "bound the runaway",
-                    "expected_target": {
-                        "kind": "unit",
-                        "unit": "example.service",
-                        "manager": "user",
-                        "properties": {
-                            "InvocationID": "example-invocation",
-                            "ActiveState": "active",
-                        },
-                    },
-                    "idempotency_key": "policy-example",
-                },
-            ),
-        ),
-    ),
-    Action(
-        name="machine.units.operate",
-        family=VerbFamily.OPERATE,
-        owner="hub-server",
-        summary="Start, stop or restart one unit through the hub server (reload and wait are not hub actions).",
-        Input=UnitOperateInput,
-        Output=OperateResult,
-        handler=_units_operate,
-        resource_kinds=("machine_unit",),
-        next_actions=("machine.units.get", "machine.units.logs", "audit.receipt"),
-        aliases=("systemctl restart", "systemctl start", "systemctl stop", "bounce"),
-        supports_precondition=True,
-        examples=(
-            Example(
-                title="Restart by name",
-                input={
-                    "target": {"name": "example", "scope": "user"},
-                    "action": "restart",
-                    "reason": "apply config",
-                    "expected_target": {
-                        "kind": "unit",
-                        "unit": "example.service",
-                        "manager": "user",
-                        "properties": {
-                            "InvocationID": "example-invocation",
-                            "ActiveState": "active",
-                        },
-                    },
-                    "idempotency_key": "restart-example-2",
                 },
             ),
         ),

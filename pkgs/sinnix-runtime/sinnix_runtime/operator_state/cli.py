@@ -1,8 +1,7 @@
 """``sinnix state`` and ``sinnix estimate``: the state document in a terminal.
 
-``sinnix state`` reads the document the hub server already computed. It never
-moves the "last looked" time: that advances only when the operator opens the
-panel or the page.
+``sinnix state`` computes the document in this process. It never moves the
+"last looked" time stored in ``MEMORY_PATH``.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..status import default_socket_path, fetch_socket_json
 from . import sources
 from .engine import range_text
 from .history import SIZES, estimate_range, summarize
@@ -25,7 +23,7 @@ MEMORY_PATH = Path("/realm/state/hub/operator-state.json")
 
 
 def local_service(agentctl_config: Path = AGENTCTL_CONFIG) -> OperatorState:
-    """The same engine in this process, for a host whose hub is not running."""
+    """The engine in this process; a reader writes nothing back."""
     from ..agent_jobs import AgentCtlClient
 
     service = OperatorState(
@@ -45,28 +43,13 @@ def state_main(argv: list[str] | None = None) -> int:
         "--json", action="store_true", help="print the state document as JSON"
     )
     parser.add_argument(
-        "--local",
-        action="store_true",
-        help="compute in this process instead of asking the hub server (slow)",
-    )
-    parser.add_argument("--socket", type=Path, default=default_socket_path())
-    parser.add_argument(
         "--agentctl-config",
         type=Path,
         default=AGENTCTL_CONFIG,
-        help="with --local: the agentctl config that lists the projects",
+        help="the agentctl config that lists the projects",
     )
     args = parser.parse_args(argv)
-    state: dict[str, Any] | None = None
-    if not args.local:
-        state = fetch_socket_json(args.socket, "/v1/state", timeout=20)
-        if state is None:
-            print(
-                "sinnix state: the hub server did not answer; computing locally",
-                file=sys.stderr,
-            )
-    if state is None:
-        state = local_service(args.agentctl_config).current()
+    state = local_service(args.agentctl_config).current()
     if args.json:
         print(json.dumps(state, sort_keys=True))
     else:

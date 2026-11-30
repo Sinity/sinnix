@@ -80,7 +80,6 @@ means anything is what `evidence` answers.
 ```bash
 sinnix rank add wallpaper --items items.json --image-features
 sinnix rank serve wallpaper --open           # side-by-side page on this machine
-sinnix rank session wallpaper -n 20          # page on the hub, tap from the phone
 sinnix rank explain wallpaper                # which features the choices track
 ```
 
@@ -89,14 +88,7 @@ sinnix rank explain wallpaper                # which features the choices track
 the operator's pair choices and correlates each feature with the fitted
 theta, which is a question about the items rather than about the ranking.
 
-`session` renders a fixed pair list into `/realm/report/rank/<domain>/`, served
-by the hub. Each tap posts a `sinnix-rank-v1` judgment to the hub's
-`/feedback` spool, and its arrival runs `sinnix rank ingest` through the
-`rank_ingest` operation. `ingest` appends a judgment only if its domain's log
-has never carried that id, tombstoned ones included, and only if it names
-registered items.
-
-`serve` runs the same judgment against a live process on this machine: two
+`serve` judges against a live process on this machine: two
 images filling the screen, one keypress each (left/right pick, `d` draw, `s`
 skip, `u` undo, `q` quit), a refit after every answer, and the next pair
 chosen from what the operator just said. It ranks a 126-image roster in one

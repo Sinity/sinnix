@@ -98,7 +98,6 @@ center = ["tray", "notifications", "clock", "workspaces"]
 end = [
   "sinity/sinnix-bar:capture-strip",
   "sinity/sinnix-bar:reading-stack",
-  "sinity/sinnix-hub:capsule",
   "sysmon",
 ]
 
@@ -156,8 +155,3 @@ show_toast = true
 save_history = true
 play_sound = false
 bypass_dnd = true
-
-[plugin_settings."sinity/sinnix-hub"]
-now_placement = "floating"
-now_position = "center"
-now_open_near_click = false

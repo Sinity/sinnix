@@ -14,7 +14,7 @@ python3Packages.buildPythonPackage {
       ./sinnix_lib
     ];
   };
-  # notify-send by absolute path: system units and the hub server do not
+  # notify-send by absolute path: system units and user timers do not
   # have the user profile on PATH, and a missing binary must not silently
   # drop every desktop notice.
   postPatch = ''

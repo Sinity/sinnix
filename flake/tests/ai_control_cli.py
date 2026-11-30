@@ -1,4 +1,4 @@
-"""AI CLI discovery and lifecycle labels with an unavailable hub."""
+"""AI CLI discovery and lifecycle labels from the runtime inventory."""
 
 import json
 import os
@@ -107,10 +107,6 @@ sys.exit(1)
     detail = run("status", "direct-ai")
     assert detail.returncode == 0 and "manual" in detail.stdout, detail
     assert "backend is not running" in detail.stdout
-    assert not any(
-        "sinnix-hub-server.service" in json.loads(line)
-        for line in calls.read_text().splitlines()
-    )
     before = calls.read_bytes()
     for name in ("--help", "--version", "-e"):
         result = run("start", name)
@@ -128,5 +124,5 @@ sys.exit(1)
     result = run("list")
     assert result.returncode == 0 and len(result.stdout.splitlines()) == 1, result
     print(
-        "AI CLI: direct and proxy discovery independent of hub; accurate lifecycle; missing/malformed versus valid empty inventory"
+        "AI CLI: direct and proxy discovery; accurate lifecycle; missing/malformed versus valid empty inventory"
     )

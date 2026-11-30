@@ -1,4 +1,4 @@
-"""Typed machine actions: observe sections, systemd units, hub operations."""
+"""Typed machine actions: observe sections and systemd units."""
 
 from __future__ import annotations
 
@@ -138,31 +138,6 @@ print(json.dumps(report))
     )
 
 
-class FakeResponse:
-    def __init__(self, status: int, payload: object):
-        self.status = status
-        self.payload = json.dumps(payload).encode()
-
-    def read(self, _amount: int) -> bytes:
-        return self.payload
-
-
-class FakeConnection:
-    def __init__(self, responses: dict[str, FakeResponse]):
-        self.responses = responses
-        self.requests: list[tuple] = []
-
-    def request(self, method, path, body=None, headers=None) -> None:
-        self.requests.append((method, path, json.loads(body) if body else None))
-        self.current = self.responses[path]
-
-    def getresponse(self) -> FakeResponse:
-        return self.current
-
-    def close(self) -> None:
-        pass
-
-
 def make_runtime(tmp_path: Path) -> Runtime:
     transitions = tmp_path / "transitions.jsonl"
     transitions.write_text(
@@ -175,52 +150,8 @@ def make_runtime(tmp_path: Path) -> Runtime:
         journalctl_command=str(fake_journalctl(tmp_path)),
         observe_command=str(fake_observe(tmp_path)),
         runtime_transitions=transitions,
-        hub_socket_path=tmp_path / "hub.sock",
     )
-    runtime = Runtime.create(cfg)
-    receipt = {
-        "schema": "sinnix-hub-action-v1",
-        "receipt_id": "owner-receipt",
-        "idempotency_key": "restart-alpha",
-        "action": "restart",
-        "target": {"unit": "alpha.service", "manager": "user"},
-        "operator_reason": "test",
-        "expected_target": {
-            "kind": "unit",
-            "unit": "alpha.service",
-            "manager": "user",
-            "properties": {"InvocationID": "fixture-invocation"},
-        },
-        "status": "accepted",
-    }
-    connection = FakeConnection(
-        {
-            "/v1/revision": FakeResponse(
-                200,
-                {
-                    "schema": "sinnix-hub-v1",
-                    "sequence": 17,
-                    "observed_at": "2026-08-25T00:00:00Z",
-                    "degradation": None,
-                    "sources": {},
-                },
-            ),
-            "/v1/actions/prepare": FakeResponse(
-                200,
-                {
-                    "action": "restart",
-                    "target": {"unit": "alpha.service", "manager": "user"},
-                    "parameters": {},
-                    "expected_target": receipt["expected_target"],
-                    "observed_at": "2026-09-13T00:00:00Z",
-                },
-            ),
-            "/v1/actions": FakeResponse(201, receipt),
-        }
-    )
-    runtime.machine_actions.connection_factory = lambda _path: connection
-    runtime._fake_connection = connection  # type: ignore[attr-defined]
-    return runtime
+    return Runtime.create(cfg)
 
 
 def test_unit_locator_forms() -> None:
@@ -273,18 +204,13 @@ def test_units_list_get_logs(tmp_path: Path) -> None:
     assert "--since" in args and "-p" in args
 
 
-def test_query_sections_and_actions_revision(tmp_path: Path) -> None:
+def test_query_sections(tmp_path: Path) -> None:
     runtime = make_runtime(tmp_path)
     units = call(
         runtime, "machine.query", {"operation": "units", "cursor": 1, "limit": 1}
     )["data"]
     assert units["available"] and units["total"] == 3 and units["next_cursor"] == 2
     assert units["rows"][0]["unit"] == "beta.service"
-    revision = call(runtime, "machine.query", {"operation": "actions"})["data"]
-    # The hub server counter retains its declared integer type.
-    assert revision["revision"] == 17 and revision["schema_name"] == "sinnix-hub-v1"
-    bad = call(runtime, "machine.query", {"operation": "actions", "cursor": 3})
-    assert bad["error"]["code"] == "invalid_request"
 
 
 def test_snapshot_composes_sections_with_availability(tmp_path: Path) -> None:
@@ -297,112 +223,6 @@ def test_snapshot_composes_sections_with_availability(tmp_path: Path) -> None:
     assert [row["unit"] for row in data["units"]["data"]["notable"]] == ["beta.service"]
     assert data["gpu"]["available"] is False and data["network"]["available"] is False
     assert data["incidents"]["data"][-1] == {"unit": "alpha.service", "to": "active"}
-    assert data["ops_revision"]["data"]["revision"] == 17
-
-
-def test_operate_and_units_operate_go_through_hub(tmp_path: Path) -> None:
-    runtime = make_runtime(tmp_path)
-    result = call(
-        runtime,
-        "machine.operate",
-        {
-            "target": "sinnix://machine/units/user/alpha.service",
-            "request": {"action": "restart"},
-            "reason": "test",
-            "expected_target": {
-                "kind": "unit",
-                "unit": "alpha.service",
-                "manager": "user",
-                "properties": {"InvocationID": "fixture-invocation"},
-            },
-            "idempotency_key": "restart-alpha",
-        },
-    )
-    assert result["result"]["outcome"] == "ok", result
-    assert result["data"]["owner_receipt"]["receipt_id"] == "owner-receipt"
-    method, path, body = runtime._fake_connection.requests[-1]  # type: ignore[attr-defined]
-    assert (method, path) == ("POST", "/v1/actions")
-    assert body == {
-        "action": "restart",
-        "target": {"unit": "alpha.service", "manager": "user"},
-        "expected_target": {
-            "kind": "unit",
-            "unit": "alpha.service",
-            "manager": "user",
-            "properties": {"InvocationID": "fixture-invocation"},
-        },
-        "idempotency_key": "restart-alpha",
-        "operator_reason": "test",
-        "parameters": {},
-    }
-
-    units = call(
-        runtime,
-        "machine.units.operate",
-        {
-            "target": {"name": "alpha"},
-            "action": "restart",
-            "reason": "test",
-            "preconditions": {
-                "expected_target": {
-                    "kind": "unit",
-                    "unit": "alpha.service",
-                    "manager": "user",
-                    "properties": {"InvocationID": "fixture-invocation"},
-                }
-            },
-            "idempotency_key": "restart-alpha",
-        },
-    )
-    assert units["result"]["outcome"] == "ok", units
-    assert units["data"]["ref"] == "sinnix://machine/units/user/alpha.service"
-
-    no_reason = call(
-        runtime,
-        "machine.operate",
-        {
-            "target": "sinnix://machine/units/user/alpha.service",
-            "request": {"action": "restart"},
-            "expected_target": {
-                "kind": "unit",
-                "unit": "alpha.service",
-                "manager": "user",
-                "properties": {"InvocationID": "fixture-invocation"},
-            },
-            "idempotency_key": "k2",
-        },
-    )
-    assert no_reason["error"]["code"] == "invalid_request"
-    no_revision = call(
-        runtime,
-        "machine.operate",
-        {
-            "target": "sinnix://machine/units/user/alpha.service",
-            "request": {"action": "restart"},
-            "reason": "r",
-            "idempotency_key": "k3",
-        },
-    )
-    assert no_revision["error"]["code"] == "precondition_failed"
-
-
-def test_operator_can_prepare_exact_target_precondition(tmp_path: Path) -> None:
-    runtime = make_runtime(tmp_path)
-    result = call(
-        runtime,
-        "machine.prepare",
-        {
-            "target": "sinnix://machine/units/user/alpha.service",
-            "request": {"action": "restart"},
-        },
-    )
-    assert result["result"]["outcome"] == "ok", result
-    assert (
-        result["data"]["expected_target"]["properties"]["InvocationID"]
-        == "fixture-invocation"
-    )
-    assert result["data"]["ref"] == "sinnix://machine/units/user/alpha.service"
-    assert runtime._fake_connection.requests[-1][:2] == ("POST", "/v1/actions/prepare")
 
 
 def _env_recording_systemctl(tmp_path: Path) -> Path:

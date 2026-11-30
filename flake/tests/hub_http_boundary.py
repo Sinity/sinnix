@@ -213,14 +213,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     1 if expected in (200, 101) else 0
                 ), (path, headers, Owner.calls)
 
-            for path in (
-                "/ops/v1/actions",
-                "/work/",
-                "/v1/actions",
-                "/feedback",
-                "/phone/v1/ping",
-                "/reports/missing",
-            ):
+            for path in ("/phone/v1/ping", "/reports/missing"):
                 request(path, {"Host": f"rebound.example.invalid:{port}"}, 403)
             for name in (
                 "localhost",
@@ -228,11 +221,10 @@ with tempfile.TemporaryDirectory() as temporary:
                 "127.0.0.2",
                 "neutral.tailnet.invalid",
             ):
-                request(
-                    "/v1/actions",
-                    {"Host": f"{name}:{port}", "Origin": f"http://{name}:{port}"},
-                    200,
-                )
+                request("/phone/v1/ping", {"Host": f"{name}:{port}"}, 200)
+            # Only the phone plane is routed on this port.
+            for path in ("/ops/v1/actions", "/work/", "/feedback", "/"):
+                request(path, {}, 404)
             for frontend_port in frontend_ports:
                 request(
                     "/",
@@ -314,9 +306,7 @@ with tempfile.TemporaryDirectory() as temporary:
                 )
             before = len(Owner.calls)
             for path in (
-                "/ops/v1/actions",
-                "/v1/actions",
-                "/work/",
+                "/feedback",
                 "/phone/v1/ping",
                 "/private/file-catalog",
             ):
@@ -336,54 +326,6 @@ with tempfile.TemporaryDirectory() as temporary:
             assert response.status == 200
             response.read()
             client.close()
-            request(
-                "/feedback",
-                {
-                    "Origin": f"http://127.0.0.1:{report_port}",
-                    "Sec-Fetch-Site": "same-origin",
-                },
-                200,
-                request_port=report_port,
-            )
-            request(
-                "/feedback",
-                {"Origin": "https://example.invalid"},
-                403,
-                request_port=report_port,
-            )
-            request(
-                "/ops/v1/actions", {"Origin": f"http://127.0.0.1:{report_port}"}, 403
-            )
-            request(
-                "/feedback",
-                {
-                    "Origin": f"http://127.0.0.1:{report_port}",
-                    "Sec-Fetch-Site": "same-site",
-                },
-                200,
-            )
-            same_origin = f"http://127.0.0.1:{port}"
-            for path in ("/ops/v1/actions", "/work/", "/v1/actions", "/feedback"):
-                request(path, {"Origin": "https://example.invalid"}, 403)
-                request(
-                    path, {"Origin": same_origin, "Sec-Fetch-Site": "same-origin"}, 200
-                )
-                request(path, {}, 200)
-                request(path, {"Sec-Fetch-Site": "cross-site"}, 403)
-            for path in ("/ops/v1/actions", "/work/", "/v1/actions"):
-                request(path, {"Origin": "null"}, 403)
-                request(path, {"Sec-Fetch-Site": "same-site"}, 403)
-            request(
-                "/feedback", {"Origin": "null", "Sec-Fetch-Site": "cross-site"}, 200
-            )
-            navigation = {
-                "Sec-Fetch-Site": "cross-site",
-                "Sec-Fetch-Mode": "navigate",
-                "Sec-Fetch-Dest": "document",
-                "Sec-Fetch-User": "?1",
-            }
-            request("/work/", navigation, 200, method="GET")
-            request("/work/", navigation, 403)
             for header in (
                 "Origin",
                 "Sec-Fetch-Site",
@@ -392,14 +334,7 @@ with tempfile.TemporaryDirectory() as temporary:
                 "Sec-Fetch-User",
             ):
                 request("/phone/v1/intent", {header: "same-origin"}, 403)
-            request(
-                "/work/", {"Origin": "https://example.invalid"}, 403, send_body=False
-            )
             for path in (
-                "/ops/v1/actions",
-                "/ops/v1/actions/prepare",
-                "/v1/health/failure",
-                "/feedback",
                 "/phone/v1/intent",
                 "/phone/v1/job-answer/",
                 "/phone/intent///",
@@ -411,18 +346,8 @@ with tempfile.TemporaryDirectory() as temporary:
                 ):
                     request(path, {"Content-Type": media}, 415, send_body=False)
                 request(path, {"Content-Type": "Application/JSON; charset=utf-8"}, 200)
-            request(
-                "/feedback",
-                {
-                    "Content-Type": "text/plain",
-                    "Origin": f"http://127.0.0.1:{report_port}",
-                },
-                415,
-                send_body=False,
-                request_port=report_port,
-            )
             print(
-                "hub browser boundary: native, same-origin and local-report routes preserved; forged requests never reached owner"
+                "hub browser boundary: phone, report and frontend routes preserved; forged requests never reached owner"
             )
         finally:
             process.terminate()

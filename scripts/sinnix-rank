@@ -5,8 +5,7 @@
 # pythonPackages: @sinnix-lib @sinnix-rank-core
 
 """Frontend for rank_core: register items into a domain, compare them (in a
-terminal, through an agent, on a hub page, or on a live loopback page for
-image domains), read the fitted ranking with its stopping statement, explain
+terminal, through an agent, or on a live loopback page for image domains), read the fitted ranking with its stopping statement, explain
 choices against item features, and draw one item per a policy.
 
 Store convention: raw comparisons and items are behavioral capture, kept
@@ -45,15 +44,6 @@ from rank_core.store import VALID_KINDS, append_log, domain_path, read_log
 CAPTURE_ROOT = Path(
     os.environ.get("SINNIX_RANK_ROOT", "/realm/activity/shared/ranking")
 )
-REPORTS_DIR = Path(os.environ.get("SINNIX_HUB_REPORTS_DIR", "/realm/report"))
-FEEDBACK_DIR = Path(
-    os.environ.get("SINNIX_HUB_FEEDBACK_DIR", "/realm/state/hub-feedback")
-)
-
-#: The schema a hub session page stamps on the judgments it posts to
-#: /feedback, and the one the hub server triggers `ingest` on.
-SCHEMA = "sinnix-rank-v1"
-
 #: Below this top-k stability the fitted order is a working hypothesis, not an
 #: answer. `status` refuses to call anything settled under it, and every
 #: consumer reads `evidence.settled` rather than re-deriving a threshold.
@@ -696,252 +686,10 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# session: a fixed pair page served by the hub, posting to its /feedback spool
-# ──────────────────────────────────────────────────────────────────────────
-PAGE_TEMPLATE = """<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rank: __DOMAIN__</title>
-<style>
- body{margin:0;background:#111;color:#ddd;font-family:system-ui,sans-serif;display:flex;flex-direction:column;min-height:100vh}
- #stage{flex:1;display:flex;gap:8px;padding:8px}
- .opt{flex:1;display:flex;flex-direction:column;cursor:pointer;border:3px solid #333;border-radius:8px;overflow:hidden;background:#1a1a1a}
- .opt:hover{border-color:#4ea1ff}
- .opt img{width:100%;height:100%;object-fit:contain;min-height:0;flex:1}
- .opt .txt{padding:16px;font-size:1.1em;white-space:pre-wrap}
- .opt .cap{padding:6px 10px;font-size:.8em;color:#888;background:#161616}
- @media (orientation:portrait){#stage{flex-direction:column}}
- #bar{display:flex;gap:8px;align-items:center;padding:8px;background:#181818;font-size:.9em}
- #bar button{background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:6px;padding:8px 14px;font-size:1em}
- #done{padding:40px;text-align:center;font-size:1.2em;display:none}
- #sync{margin-left:auto;color:#7a7}
-</style>
-<div id="stage"></div>
-<div id="done"></div>
-<div id="bar">
- <span id="progress"></span>
- <button onclick="answer(null)">tie</button>
- <button onclick="skip()">skip</button>
- <button onclick="undo()">undo</button>
- <span id="sync"></span>
-</div>
-<script>
-const SESSION = __SESSION_JSON__;
-const KEY = "rank-" + SESSION.session;
-let idx = 0, log = JSON.parse(localStorage.getItem(KEY) || "[]");
-idx = log.filter(r => !r.undone).length;
-function card(item, side){
-  const el = document.createElement("div");
-  el.className = "opt";
-  el.onclick = () => answer(side);
-  if (item.image) { const im = document.createElement("img"); im.src = item.image; el.appendChild(im); }
-  if (item.description && !item.image) { const t = document.createElement("div"); t.className = "txt"; t.textContent = item.description; el.appendChild(t); }
-  const c = document.createElement("div"); c.className = "cap"; c.textContent = item.label || item.id; el.appendChild(c);
-  return el;
-}
-function render(){
-  const stage = document.getElementById("stage");
-  stage.innerHTML = "";
-  if (idx >= SESSION.pairs.length){
-    stage.style.display = "none";
-    const d = document.getElementById("done");
-    d.style.display = "block";
-    d.textContent = "Done — " + log.filter(r=>!r.undone).length + " judgments recorded. They are ingested a few seconds after you stop — check with: sinnix rank status " + SESSION.domain;
-    document.getElementById("progress").textContent = "complete";
-    return;
-  }
-  const [a, b] = SESSION.pairs[idx];
-  stage.appendChild(card(SESSION.items[a], a));
-  stage.appendChild(card(SESSION.items[b], b));
-  document.getElementById("progress").textContent = (idx+1) + " / " + SESSION.pairs.length;
-}
-function post(rec){
-  fetch("/feedback", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(rec)})
-    .then(r => { document.getElementById("sync").textContent = r.ok ? "synced" : "spool error " + r.status; })
-    .catch(() => { document.getElementById("sync").textContent = "offline — kept locally, re-open on the hub"; });
-}
-function answer(winner){
-  const pair = SESSION.pairs[idx];
-  const rec = {schema: SESSION.schema, domain: SESSION.domain, session: SESSION.session,
-               id: crypto.randomUUID(), set: pair, winner: winner, at: new Date().toISOString()};
-  log.push(rec);
-  localStorage.setItem(KEY, JSON.stringify(log));
-  post(rec);
-  idx++; render();
-}
-function skip(){ idx++; render(); }
-function undo(){
-  const last = log.filter(r=>!r.undone).pop();
-  if (!last) return;
-  last.undone = true;
-  localStorage.setItem(KEY, JSON.stringify(log));
-  post({schema: SESSION.schema, domain: SESSION.domain, session: SESSION.session, delete: last.id});
-  idx = Math.max(0, idx-1); render();
-}
-document.addEventListener("keydown", e => {
-  if (idx >= SESSION.pairs.length) return;
-  const [a, b] = SESSION.pairs[idx];
-  if (e.key === "1" || e.key === "ArrowLeft") answer(a);
-  else if (e.key === "2" || e.key === "ArrowRight") answer(b);
-  else if (e.key === "t") answer(null);
-  else if (e.key === "s") skip();
-  else if (e.key === "u") undo();
-});
-render();
-</script>
-"""
-
-
-def publish_text(path: Path, text: str) -> None:
-    """Publish a readable page without partial files."""
-    from sinnix_lib.atomic import atomic_publish
-
-    atomic_publish(path, text.encode("utf-8"), fsync=True, mode=0o644)
-
-
-def cmd_session(args: argparse.Namespace) -> int:
-    store = Store(domain_dir(args.domain))
-    items, comparisons, result = _fit_domain(store)
-    if not require_items(args, items, 2):
-        return 1
-    selector = build_selector(list(items), comparisons, result, grid_n=2)
-    pairs = [list(chosen) for chosen, _strategy in selector.pick_sets(args.pairs)]
-    session_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir = REPORTS_DIR / "rank" / args.domain
-    assets = out_dir / "assets"
-    page_items = {}
-    for pair in pairs:
-        for item_id in pair:
-            if item_id in page_items:
-                continue
-            item = items[item_id]
-            entry = {
-                "id": item_id,
-                "label": item.label,
-                "description": item.meta.get("description"),
-            }
-            if item.meta.get("image"):
-                src = Path(item.meta["image"])
-                if not src.exists():
-                    print(f"item {item_id}: image not found: {src}", file=sys.stderr)
-                    return 1
-                assets.mkdir(parents=True, exist_ok=True)
-                dest = assets / f"{item_id}{src.suffix}"
-                if not dest.exists():
-                    shutil.copy2(src, dest)
-                entry["image"] = f"assets/{dest.name}"
-            page_items[item_id] = entry
-    session = {
-        "schema": SCHEMA,
-        "domain": args.domain,
-        "session": session_id,
-        "pairs": pairs,
-        "items": page_items,
-    }
-    page = PAGE_TEMPLATE.replace("__DOMAIN__", html.escape(args.domain)).replace(
-        "__SESSION_JSON__", json.dumps(session)
-    )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"session-{session_id}.html"
-    publish_text(out, page)
-    rel = out.relative_to(REPORTS_DIR)
-    print(f"session page: {out}")
-    print(f"hub URL:      <report-origin>/reports/{rel}   ({len(pairs)} pairs)")
-    return 0
-
-
-def ingest_payload(store, items, payload, seen, tombstoned):
-    """Append one spooled judgment or undo; 'judgment', 'undo' or None."""
-    if "delete" in payload:
-        target = str(payload["delete"])
-        if target in tombstoned:
-            return None
-        append_log(store.comparisons_path, {"delete": target})
-        tombstoned.add(target)
-        return "undo"
-    record_id = payload.get("id")
-    if not record_id or record_id in seen:
-        return None
-    members = payload.get("set")
-    if not isinstance(members, list) or len(members) != 2:
-        return None
-    members = [str(m) for m in members]
-    winner = payload.get("winner")
-    winner = str(winner) if winner is not None else None
-    if (
-        len(set(members)) != 2
-        or any(m not in items for m in members)
-        or (winner is not None and winner not in members)
-    ):
-        return None
-    append_log(
-        store.comparisons_path,
-        {
-            "id": str(record_id),
-            "at": str(payload.get("at") or ""),
-            "kind": "pair",
-            "set": members,
-            "winner": winner,
-            "weight": 1.0,
-            "context": payload.get("session"),
-        },
-    )
-    seen.add(record_id)
-    return "judgment"
-
-
-def cmd_ingest(args: argparse.Namespace) -> int:
-    """Drain the hub feedback spool into the domains its records name.
-
-    Idempotent: a record is appended only if its domain's log has never
-    carried that id (tombstoned ones included), so it runs safely on every
-    spool arrival and by hand.
-    """
-    wanted = set(args.domains) or None
-    payloads: dict[str, list[dict]] = {}
-    for spool in sorted(FEEDBACK_DIR.glob("*.jsonl")):
-        for line in spool.read_text().splitlines():
-            if not line.strip():
-                continue
-            try:
-                payload = json.loads(line).get("payload") or {}
-            except (json.JSONDecodeError, AttributeError):
-                continue
-            if not isinstance(payload, dict) or payload.get("schema") != SCHEMA:
-                continue
-            name = payload.get("domain")
-            if isinstance(name, str) and (wanted is None or name in wanted):
-                payloads.setdefault(name, []).append(payload)
-    for name, records in sorted(payloads.items()):
-        try:
-            store = Store(domain_dir(name))
-        except ValueError as error:
-            print(f"{name!r}: skipped ({error})", file=sys.stderr)
-            continue
-        items = store.load_items()
-        if not items:
-            print(f"{name!r}: skipped (no such domain)", file=sys.stderr)
-            continue
-        replay = read_log(store.comparisons_path)
-        seen, tombstoned = set(replay.seen_ids), set(replay.tombstoned)
-        counts = {"judgment": 0, "undo": 0}
-        for payload in records:
-            outcome = ingest_payload(store, items, payload, seen, tombstoned)
-            if outcome:
-                counts[outcome] += 1
-        print(
-            f"{name}: ingested {counts['judgment']} judgments, {counts['undo']} undos"
-        )
-    return 0
-
-
-# ──────────────────────────────────────────────────────────────────────────
 # serve: live side-by-side comparison on a loopback page
 # ──────────────────────────────────────────────────────────────────────────
-# `session` renders a fixed pair list into a file the hub serves, so nothing
-# can refit between taps. `serve` is the same judgment against a live process:
-# it refits after every answer, so the next pair is chosen from what the
-# operator just said, and a 126-image roster is one sitting rather than rounds
+# `serve` judges against a live process: it refits after every answer, so the
+# next pair is chosen from what the operator just said, and a 126-image roster is one sitting rather than rounds
 # of page, tap, drain, refit. It selects through `rank_core.build_selector`,
 # which deliberately bridges components; without that, a cold roster's thetas
 # stay mutually meaningless however long the operator clicks.
@@ -1561,22 +1309,6 @@ def build_parser() -> argparse.ArgumentParser:
     explain_parser.add_argument("domain")
     explain_parser.add_argument("--json", action="store_true")
     explain_parser.set_defaults(func=cmd_explain)
-
-    session = sub.add_parser(
-        "session",
-        help="render a pair page on the hub; taps post to its /feedback spool",
-    )
-    session.add_argument("domain")
-    session.add_argument("-n", "--pairs", type=int, default=20)
-    session.set_defaults(func=cmd_session)
-
-    ingest = sub.add_parser(
-        "ingest", help="move hub session judgments from the feedback spool into domains"
-    )
-    ingest.add_argument(
-        "domains", nargs="*", help="limit to these domains (default: all)"
-    )
-    ingest.set_defaults(func=cmd_ingest)
 
     serve = sub.add_parser(
         "serve", help="live side-by-side image comparison on a loopback page"

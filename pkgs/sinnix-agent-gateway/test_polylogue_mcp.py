@@ -50,7 +50,6 @@ for line in sys.stdin:
         GatewayConfig(
             projects={},
             state_dir=tmp_path / "state",
-            hub_socket_path=tmp_path / "hub.sock",
             mcp_broker_servers={
                 "polylogue": {
                     "description": "Fixture archive",
@@ -180,7 +179,6 @@ def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
                 GatewayConfig(
                     projects={},
                     state_dir=tmp_path / "gateway",
-                    hub_socket_path=tmp_path / "hub.sock",
                     mcp_broker_servers={
                         "polylogue": {
                             "description": "Synthetic archive",

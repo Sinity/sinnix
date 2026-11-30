@@ -54,7 +54,6 @@ mkFeatureModule {
           earlyoomAvoid = true;
         };
         notifyOnFailure = true;
-        operatorRestart = true;
       };
 
       home-manager.users.${user} =
@@ -107,8 +106,6 @@ mkFeatureModule {
             };
 
           home.file.".local/share/noctalia/pinned/official/timer".source = "${officialPlugins}/timer";
-          home.file.".local/share/noctalia/local/sinnix-hub".source =
-            ../../../dots/noctalia/plugins/sinnix-hub;
           home.file.".local/share/noctalia/local/sinnix-bar".source =
             ../../../dots/noctalia/plugins/sinnix-bar;
           # The bar reading-stack widget dispatches the picker by a stable path.

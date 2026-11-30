@@ -1,13 +1,14 @@
 """Inventory-driven health transitions: the sweep that watches every attested
 runtime surface for staleness, failure, and recovery.
 
-The hub server already reads the runtime inventory and already runs on a clock,
-so the sweep runs here, on its own 60s tick inside the hub server's loop, with a
-deduplicated transition ledger plus desktop and phone notifications. Two
-properties that follow from living here rather than as a separate root
-oneshot:
+`sinnix-health sweep` runs once a minute as a user oneshot
+(sinnix-health-sweep.timer, modules/runtime.nix), with a deduplicated
+transition ledger plus desktop and phone notifications. `sinnix-health
+emit-failure` is what each notified unit's OnFailure= and ExecStopPost= hooks
+run. Two properties that follow from running as the operator rather than as a
+root oneshot:
 
-  * It runs IN the operator's session. A root process with no session bus
+  * The sweep runs IN the operator's session. A root process with no session bus
     would have to bridge every user-manager query and every liveness probe
     back into the session through sudo -- the kind of bridge that silently
     broke the PipeWire coverage probe (root cannot reach the user's pw-dump).
@@ -20,9 +21,8 @@ oneshot:
 Preserved exactly, because they are contracts other things read:
   * the ledger schema `sinnix-health-transition-v1` and its `k=v;k=v` evidence
     strings, at /run/sinnix/health-transitions.jsonl. The schema is open over
-    the `status` value and every reader treats it that way (`/v1/health/lanes`
-    hands the state file back verbatim; `sinnix status` lists anything that is not
-    "healthy"), so a new status is an additive change under the same name. The
+    the `status` value and every reader treats it that way (`sinnix status`
+    lists anything that is not "healthy"), so a new status is an additive change under the same name. The
     `capture_stale` statuses are `healthy`, `stale`, and -- added 2026-08-18 --
     `unproduced`, which means the lane's path holds no file at all: it has
     never produced, as opposed to having produced and stopped. That third
@@ -44,11 +44,13 @@ as a silent success.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import signal
 import stat
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -61,6 +63,7 @@ from sinnix_lib.notify import notify_desktop, notify_phone
 from sinnix_lib.paths import runtime_dir
 from sinnix_lib.systemd import show_units
 
+from . import inventory as runtime_inventory
 from . import pressure
 
 SCHEMA = "sinnix-health-transition-v1"
@@ -1317,3 +1320,39 @@ def reported_failures_outside(
 def current_state(state: Path | None = None) -> dict[str, Any]:
     value = read_json(state or state_path(), {})
     return value if isinstance(value, dict) else {}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """`sinnix-health sweep` (the minute timer) and `sinnix-health
+    emit-failure` (each notified unit's failure hooks)."""
+    parser = argparse.ArgumentParser(prog="sinnix-health")
+    parser.add_argument(
+        "--inventory", type=Path, default=runtime_inventory.default_path()
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("sweep", help="judge every inventory surface once")
+    failure = commands.add_parser(
+        "emit-failure", help="record and announce one unit's failure"
+    )
+    failure.add_argument("--unit", required=True)
+    failure.add_argument("--result", default="unknown")
+    failure.add_argument("--manager", choices=sorted(MANAGERS))
+    args = parser.parse_args(argv)
+    inventory, error = runtime_inventory.load(args.inventory)
+    if args.command == "sweep":
+        if inventory is None:
+            print(f"sinnix-health: {error}", file=sys.stderr)
+            return 1
+        sweep(inventory, Emitter())
+        return 0
+    # The journal line: the hook's own unit logs which unit failed and how.
+    print(
+        f"sinnix-health: {args.unit} ({args.manager or 'system'}) failed: result={args.result}",
+        file=sys.stderr,
+    )
+    emit_failure(args.unit, args.result, inventory or {}, manager=args.manager)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

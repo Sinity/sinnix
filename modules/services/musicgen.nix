@@ -34,7 +34,6 @@ mkServiceModule {
       exclusiveResource = "gpu-inference";
     };
     notifyOnFailure = true;
-    operatorRestart = true;
   };
   extraOptions = {
     image = args.lib.mkOption {

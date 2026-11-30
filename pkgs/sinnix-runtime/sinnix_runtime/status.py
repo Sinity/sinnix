@@ -1,21 +1,17 @@
 """`sinnix status` -- one-call system status for agents.
 
 Thin, read-only composition over sources that are already authoritative
-elsewhere: the hub server's own /v1/snapshot (which embeds the runtime
-inventory and the live systemd unit list), /v1/health/lanes (the sentinel
-sweep's believed status per key), and this repo's Beads workspace, resolved
-from the caller's CWD. No new
-daemon and no new state -- every field here is a GET or a `bd ready`, and a
-source that is unreachable renders as one "unavailable" line rather than a
-traceback.
+elsewhere: systemd's failed and activating units in both managers, the health
+sweep's believed status per key (/run/sinnix/health-state.json), the runtime
+inventory's acknowledged outages, and this repo's Beads workspace, resolved
+from the caller's CWD. No new state -- a source that is unreachable renders as
+one "unavailable" line rather than a traceback.
 """
 
 from __future__ import annotations
 
 import argparse
-import http.client
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -26,75 +22,61 @@ from sinnix_lib.ledger import utc_ts
 from sinnix_lib.atomic_json import read_json
 
 from . import inventory as runtime_inventory
-from .client import UnixConnection
-from .health import delivery_path
+from .health import current_state, delivery_path
 
 SCHEMA = "sinnix-status-v1"
 
-SOCKET_TIMEOUT = 3.0
+SYSTEMCTL_TIMEOUT = 3.0
 BD_TIMEOUT = 8.0
 BD_HEAD_LIMIT = 5
 TITLE_MAX = 88
 
 
-def fetch_socket_json(
-    socket_path: Path, route: str, timeout: float = SOCKET_TIMEOUT
-) -> dict[str, Any] | None:
-    """GET `route` over the hub server's socket. None on any failure: the
-    hub server is not running, the socket is stale, the response is not JSON --
-    all degrade to "unavailable" rather than raising."""
-    connection: UnixConnection | None = None
-    try:
-        connection = UnixConnection(str(socket_path), timeout=timeout)
-        connection.request("GET", route)
-        response = connection.getresponse()
-        body = response.read()
-        if response.status >= 400:
-            return None
-        value = json.loads(body)
-        return value if isinstance(value, dict) else None
-    except (OSError, http.client.HTTPException, json.JSONDecodeError, ValueError):
-        return None
-    finally:
-        if connection is not None:
-            try:
-                connection.close()
-            except OSError:
-                pass
+def list_attention_units(
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> list[dict[str, Any]] | None:
+    """Failed and activating units of both managers, from systemctl's JSON
+    listing. None when neither manager answered."""
+    units: list[dict[str, Any]] = []
+    answered = False
+    for manager in ("system", "user"):
+        argv = ["systemctl", *(["--user"] if manager == "user" else [])]
+        argv += [
+            "list-units",
+            "--all",
+            "--state=failed,activating",
+            "--output=json",
+            "--no-pager",
+        ]
+        try:
+            result = runner(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=SYSTEMCTL_TIMEOUT,
+                check=False,
+            )
+            rows = json.loads(result.stdout) if result.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            rows = None
+        if not isinstance(rows, list):
+            continue
+        answered = True
+        units.extend(
+            {
+                "unit": row.get("unit"),
+                "manager": manager,
+                "active_state": row.get("active"),
+                "sub_state": row.get("sub"),
+            }
+            for row in rows
+            if isinstance(row, dict) and row.get("active") in {"failed", "activating"}
+        )
+    return units if answered else None
 
 
 def read_static_inventory(path: Path) -> dict[str, Any] | None:
     return runtime_inventory.load(path)[0]
-
-
-def failed_and_attention_units(state: dict[str, Any]) -> list[dict[str, Any]]:
-    """Units in `failed` or `activating` -- the same two states pages/dashboard.py
-    treats as needing attention, reimplemented here (not imported) so this
-    module has no dependency on the hub page's own evolution."""
-    units = state.get("systemd_units")
-    if not isinstance(units, list):
-        return []
-    return [
-        {
-            "unit": entry.get("unit"),
-            "manager": entry.get("manager"),
-            "active_state": entry.get("active_state"),
-            "sub_state": entry.get("sub_state"),
-        }
-        for entry in units
-        if isinstance(entry, dict)
-        and entry.get("active_state") in {"failed", "activating"}
-    ]
-
-
-def degraded_sources(sources: dict[str, Any] | None) -> list[str]:
-    if not isinstance(sources, dict):
-        return []
-    return sorted(
-        name
-        for name, value in sources.items()
-        if isinstance(value, dict) and value.get("status") == "unavailable"
-    )
 
 
 # Lane statuses that mean something is wrong now, as opposed to "unknown"
@@ -117,7 +99,6 @@ def desktop_delivery(path: Path | None = None) -> dict[str, Any]:
 
 def system_verdict(
     units: list[dict[str, Any]],
-    degraded: list[str],
     lanes: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     """(status, one-line summary) -- the three-second read."""
@@ -132,11 +113,6 @@ def system_verdict(
     if activating:
         problems.append(
             f"{len(activating)} unit{'s' if len(activating) != 1 else ''} stuck activating"
-        )
-    if degraded:
-        problems.append(
-            f"{len(degraded)} source{'s' if len(degraded) != 1 else ''} unavailable "
-            f"({', '.join(degraded)})"
         )
     if lanes:
         names = ", ".join(str(row["key"]) for row in lanes[:3])
@@ -165,12 +141,11 @@ def acknowledged_outages(inventory: dict[str, Any] | None) -> list[dict[str, Any
     return rows
 
 
-def capture_freshness(lanes: dict[str, Any] | None) -> dict[str, Any]:
-    """Counts plus the non-healthy list from the hub server's merged health state
+def capture_freshness(keys: dict[str, Any] | None) -> dict[str, Any]:
+    """Counts plus the non-healthy list from the health sweep's state
     (capture/payload/publisher/service/socket/mount keys alike)."""
-    if not isinstance(lanes, dict) or not isinstance(lanes.get("keys"), dict):
+    if not isinstance(keys, dict) or not keys:
         return {"available": False}
-    keys = lanes["keys"]
     non_healthy = sorted(
         (
             {"key": key, "status": value.get("status")}
@@ -233,46 +208,33 @@ def bd_ready_head(
 
 def compose(
     *,
-    socket_path: Path,
     static_inventory_path: Path | None = None,
-    fetch: Callable[[Path, str], dict[str, Any] | None] = fetch_socket_json,
+    list_units: Callable[[], list[dict[str, Any]] | None] = list_attention_units,
+    read_health: Callable[[], dict[str, Any]] = current_state,
     read_static: Callable[[Path], dict[str, Any] | None] = read_static_inventory,
     bd_head: Callable[[], dict[str, Any]] = bd_ready_head,
     read_delivery: Callable[[], dict[str, Any]] = desktop_delivery,
 ) -> dict[str, Any]:
     if static_inventory_path is None:
         static_inventory_path = runtime_inventory.default_path()
-    snapshot = fetch(socket_path, "/v1/snapshot")
-    lanes = fetch(socket_path, "/v1/health/lanes")
-    state = snapshot.get("state") if isinstance(snapshot, dict) else None
-    state = state if isinstance(state, dict) else {}
-
-    inventory = state.get("runtime_inventory")
-    if not isinstance(inventory, dict):
-        inventory = read_static(static_inventory_path)
+    inventory = read_static(static_inventory_path)
+    units = list_units()
 
     result: dict[str, Any] = {"schema": SCHEMA, "generated_at": utc_ts()}
-    freshness = capture_freshness(lanes)
+    freshness = capture_freshness(read_health())
     result["desktop_delivery"] = read_delivery()
-    if not isinstance(snapshot, dict) or state == {}:
+    if units is None:
         result["system"] = {
             "status": "unavailable",
-            "summary": "the hub-server snapshot is unavailable",
+            "summary": "systemd did not answer for either manager",
         }
     else:
-        units = failed_and_attention_units(state)
-        degraded = degraded_sources(
-            snapshot.get("sources") if isinstance(snapshot.get("sources"), dict) else {}
-        )
-        status, summary = system_verdict(units, degraded, failing_lanes(freshness))
+        status, summary = system_verdict(units, failing_lanes(freshness))
         result["system"] = {
             "status": status,
             "summary": summary,
-            "sequence": snapshot.get("sequence"),
-            "observed_at": snapshot.get("observed_at"),
             "failed_units": [u for u in units if u["active_state"] == "failed"],
             "attention_units": [u for u in units if u["active_state"] == "activating"],
-            "degraded_sources": degraded,
         }
     result["acknowledged_outages"] = acknowledged_outages(inventory)
     result["capture_freshness"] = freshness
@@ -302,8 +264,6 @@ def render_human(data: dict[str, Any]) -> str:
         lines.append(f"  FAILED      {unit.get('unit')} ({unit.get('manager')})")
     for unit in system.get("attention_units") or []:
         lines.append(f"  ACTIVATING  {unit.get('unit')} ({unit.get('manager')})")
-    for name in system.get("degraded_sources") or []:
-        lines.append(f"  SOURCE DOWN {name}")
 
     acked = data.get("acknowledged_outages") or []
     if acked:
@@ -355,8 +315,6 @@ def render_attention(data: dict[str, Any]) -> str:
         lines.append(f"- unit failed: {unit.get('unit')} ({unit.get('manager')})")
     for unit in system.get("attention_units") or []:
         lines.append(f"- unit stuck activating: {unit.get('unit')}")
-    for name in system.get("degraded_sources") or []:
-        lines.append(f"- source unavailable: {name}")
     for row in failing_lanes(data.get("capture_freshness") or {}):
         lines.append(f"- health lane {row['status']}: {row['key']}")
     acked = data.get("acknowledged_outages") or []
@@ -374,14 +332,6 @@ def render_attention(data: dict[str, Any]) -> str:
     return "\n".join(out) + "\n"
 
 
-def default_socket_path() -> Path:
-    return (
-        Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000"))
-        / "sinnix"
-        / "hub.sock"
-    )
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sinnix status")
     parser.add_argument(
@@ -395,7 +345,6 @@ def main(argv: list[str] | None = None) -> int:
             "context); silent when the machine is healthy."
         ),
     )
-    parser.add_argument("--socket", type=Path, default=default_socket_path())
     parser.add_argument(
         "--inventory", type=Path, default=runtime_inventory.default_path()
     )
@@ -403,7 +352,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.attention:
         data = compose(
-            socket_path=args.socket,
             static_inventory_path=args.inventory,
             bd_head=lambda: {"available": False},
         )
@@ -412,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(text)
         return 0
 
-    data = compose(socket_path=args.socket, static_inventory_path=args.inventory)
+    data = compose(static_inventory_path=args.inventory)
     if args.json:
         print(json.dumps(data, sort_keys=True))
     else:

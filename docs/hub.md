@@ -1,31 +1,43 @@
 # The hub
 
-`sinnix.services.hub` is the browser entry point to the workstation: a
-dashboard, generated reports, and the phone's receiver. It is
-reachable from the desktop and over Tailscale (the phone), and from nowhere
-else. It runs as a Caddy user service in front of `sinnix-hub-server`, the
-user service that serves machine state and executes actions through the shared
-`sinnix-runtime` implementation. CLI observation and gateway machine actions
-use that same runtime package. The existing hub socket remains the single
-action writer; clients never create an independent receipt owner.
+`sinnix.services.hub` is the tailnet's web entry point to the workstation,
+reachable from loopback and Tailscale and from nowhere else. It is one Caddy
+user service, `sinnix-hub.service`:
 
-## Routes
+| Port | What it serves                                                          |
+| ---- | ----------------------------------------------------------------------- |
+| 8880 | `/phone/*`: the phone app's live plane, proxied to the phone dispatcher |
+| 8883 | `/reports/`: the published report site (`/realm/report/site`), as files |
+| 8881 | Open WebUI, republished when its service is enabled                     |
+| 8882 | ComfyUI, republished when its service is enabled                        |
 
-Control pages use port 8880; generated reports use a separate port, 8883.
-Open WebUI and ComfyUI are republished on 8881 and 8882 (they cannot run under
-a sub-path).
+The phone dispatcher (`sinnix-phone-dispatcher.service`, see
+[phone](phone.md)) answers `/phone/*` over a Unix socket and runs the phone's
+always-on telemetry receiver on its own tailnet port.
 
-| Route        | What it is                                                     |
-| ------------ | -------------------------------------------------------------- |
-| `/`          | Summary: a verdict, six tiles, then detail                     |
-| `/state/`    | Agent work across every project (see "Operator state")         |
-| `/work/`     | What is running: project commands and slice budgets            |
-| `/services/` | Declared services grouped by resource class                    |
-| `/reports/`  | Generated reports (report port only)                           |
-| `/ops/v1/*`  | The hub-server's read and action API                           |
-| `/feedback`  | Write-only inbox for report annotations                        |
+## Health notifications
 
-Terminal capture runs independently of the hub. `sinnix-captured-shell` uses
+`sinnix-health-sweep.timer` runs `sinnix-health sweep` once a minute as the
+operator. It judges every surface in `/etc/sinnix/runtime-inventory.json`:
+capture lanes against their freshness budgets, notified services and sockets,
+mount usage, swap headroom and I/O stalls. A change confirmed by two sweeps is
+appended to `/run/sinnix/health-transitions.jsonl` and announced as a desktop
+and phone notice; an unresolved failure is announced again daily, and a
+recovery only if its outage was announced. `sinnix status` lists every key
+that is not healthy.
+
+Each unit that declares `notifyOnFailure` runs
+`sinnix-health emit-failure` from its `OnFailure=` and `ExecStopPost=` hooks.
+The failure is a line in that hook's journal, a transition in the same ledger
+and state, and a notice.
+
+Swap at or above 75% while memory full PSI is still below 20 raises a notice:
+past freezes started with swap nearly full while "available memory" still
+looked healthy, so this is the warning that leaves time to act.
+
+## Terminal capture
+
+`sinnix-captured-shell` uses
 `asciinema rec` to write `session.cast` alongside session and command metadata
 under `/realm/activity/terminal/asciinema/YYYY/MM/DD/<session-id>/`. It records
 input and output through an anonymous pipe to a separate writer with a bounded
@@ -47,51 +59,15 @@ launcher sends it the recorder's exit status over the same pipe and does not
 wait for it. If no session writer is reading, the pipe write fails and the
 shell and launcher write those files themselves.
 
-## Actions
-
-Every button posts to `/ops/v1/actions`, the hub-server's action API; the hub
-itself runs no commands. The API only accepts:
-
-- `start`, `stop`, `restart` on a unit listed in
-  `/etc/sinnix/runtime-inventory.json` that declares `operatorRestart`;
-- `interrupt` on a queued or running agentctl job, and `retry` on one that
-  ended without success;
-- `stop` on one process, identified by PID and start time, and only inside
-  `agent-cli.slice`, `agent-tool.slice` or a slice the inventory marks as killable
-  (SIGTERM, then SIGKILL after 3 s);
-- `park` (freeze a unit with a required thaw time) and
-  `set_policy`/`reset_policy` (runtime-only changes to the resource limits a
-  unit declares).
-
-Each action carries the target the page observed; if the unit, job or process
-changed in the meantime, the action is refused rather than retargeted. Pages
-build their buttons from the same inventory, so they never offer an action the
-API would refuse. Privilege comes from the existing polkit rule for `wheel`.
-
 ## Operator state
 
 One engine (`sinnix_runtime.operator_state`) computes what is going on across
-all agent work, and four views show its document. None of them computes its
-own.
-
-| View             | Reads                                                          |
-| ---------------- | -------------------------------------------------------------- |
-| Desktop bar      | `counts.waiting` from the summary in the hub snapshot          |
-| Desktop panel    | the summary's ready-made lines                                 |
-| `/state/` page   | the whole document                                             |
-| `sinnix state`   | the whole document, as text or with `--json`                   |
-
-The bar shows only the number of things waiting on the operator; zero means
-nothing needs him. The panel and the page list what waits on him first, then
-what runs, then what finished since he last looked, then the rest: stalled or
-looping jobs, limits and load, forecast, the state of each product, recent
-jobs. The page offers cancel on an unfinished job and retry on a failed one,
-through the action API.
-
-"Last looked" is one stored time. It moves when the operator opens the panel
-or the page (`POST /ops/v1/state/looked`), never when `sinnix state` or
-`GET /ops/v1/state` reads the document. `/state/?peek=1` renders the page
-without moving it.
+all agent work; `sinnix state` prints its document as text or, with `--json`,
+whole. It lists what waits on the operator first, then what runs, then what
+finished since the stored "last looked" time
+(`/realm/state/hub/operator-state.json`, which `sinnix state` never moves),
+then the rest: stalled or looping jobs, limits and load, forecast, the state
+of each product, recent jobs.
 
 What each part is computed from:
 
@@ -220,12 +196,6 @@ take" from the closed Beads, and `sinnix estimate job <project> <operation>`
 does the same for a declared operation. When the exact kind and size have too
 few closed tasks, the answer says which wider set it used.
 
-## Swap warning
-
-Swap at or above 75% while memory full PSI is still below 20 raises a desktop
-notification: past freezes started with swap nearly full while "available
-memory" still looked healthy, so this is the warning that leaves time to act.
-
 ## Access boundaries
 
 - **Binding.** Caddy listens only on loopback and on this machine's
@@ -247,7 +217,7 @@ memory" still looked healthy, so this is the warning that leaves time to act.
 - **Firewall.** The ports are opened on `tailscale0` only
   (`networking.firewall.interfaces.tailscale0.allowedTCPPorts`).
 
-The hub runs in the user manager because the hub-server's socket and the
+The hub runs in the user manager because the phone dispatcher's socket and the
 reports tree are operator-owned; no privileged port or extra permission is
 needed.
 
@@ -256,24 +226,7 @@ needed.
 The local AI backends start on first connection and stop when idle, so "idle"
 is their normal state. See `docs/local-ai-activation.md`.
 
-## Report annotations
+## AI backends
 
-Reports made with the html-report skill can send their annotations with one
-request:
-
-```js
-fetch("/feedback", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(collectState()),
-});
-```
-
-Submissions are appended to `/realm/state/hub-feedback/<UTC-date>.jsonl`, each
-wrapped with receive time, referring page and a sequence number. There is no
-route that reads the inbox back. POST routes require exactly one
-`application/json` Content-Type.
-
-A `sinnix-rank-v1` submission (a `sinnix rank session` page) starts
-`sinnix-rank ingest` a few seconds after the last tap, so a burst of
-comparisons is drained once.
+The local AI backends start on first connection and stop when idle, so "idle"
+is their normal state. See `docs/local-ai-activation.md`.

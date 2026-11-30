@@ -169,7 +169,6 @@ in
           MemoryLow = mib budget.sinexd;
         };
         notifyOnFailure = true;
-        operatorRestart = false;
       };
       sinex-nats = {
         unit = "sinex-nats.service";
@@ -181,7 +180,6 @@ in
           MemoryMax = "1536M";
         };
         notifyOnFailure = true;
-        operatorRestart = false;
       };
       sinex-capture-journald = {
         unit = "sinex-capture-journald.service";
@@ -194,7 +192,6 @@ in
           MemoryMax = "2G";
         };
         notifyOnFailure = true;
-        operatorRestart = false;
       };
       # PostgreSQL serves only Sinex on this host.
       postgresql = {
@@ -210,7 +207,6 @@ in
           MemoryLow = mib budget.postgresql;
         };
         notifyOnFailure = true;
-        operatorRestart = false;
       };
       # The session producer waits on sinexd's acknowledgment of each frame.
       sinex-session = {
@@ -220,20 +216,17 @@ in
         # Keep the session producer's working set resident because it waits on acknowledgments.
         resources.MemoryLow = mib budget.sessionProducer;
         notifyOnFailure = true;
-        operatorRestart = false;
       };
       sinex-backup = {
         unit = "sinex-backup.service";
         resourceClass = "backup";
         notifyOnFailure = true;
-        operatorRestart = false;
       };
     }
     // lib.genAttrs backupArchiveUnits (name: {
       unit = "${name}.service";
       resourceClass = "backup";
       notifyOnFailure = true;
-      operatorRestart = false;
     });
 
     # The producer retries unacknowledged frames without a start limit; its spool preserves them across restarts.

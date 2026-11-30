@@ -7,8 +7,7 @@ sd_notify datagram, one guarded subprocess wrapper, lenient scalar reads,
 and common path resolution.
 
 Library only, by contract: no daemons, no CLIs of its own. Consumers are
-sinnix's Python tools and packages (sinnix-hub-server and migrated
-scripts), which depend on this package rather than copying its
+sinnix's Python tools and packages, which depend on this package rather than copying its
 bodies.
 """
 

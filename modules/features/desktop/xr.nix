@@ -153,7 +153,6 @@ mkFeatureModule {
           unit = "sinnix-quest-media-prune.timer";
           manager = "user";
           notifyOnFailure = true;
-          operatorRestart = false;
         };
       })
       (lib.mkIf cfg.wivrn.enable (

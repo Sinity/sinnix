@@ -16,18 +16,17 @@
 # WHY NOT UNIX SOCKETS EVERYWHERE. Where a service is genuinely local-only and
 # speaks a protocol we control, a unix socket IS better -- filesystem
 # permissions instead of "anything on loopback", no port space, no collisions
-# at all. The hub-server already does this (%t/sinnix/hub.sock). TCP survives
+# at all (the phone dispatcher's HTTP plane is one). TCP survives
 # here for the cases that need it: OpenAI-compatible HTTP clients, containers
 # with their own network namespace, and anything reached across the tailnet.
 {
   # ── Operator surfaces ────────────────────────────────────────────────────
   hub = {
     reports = 8883; # isolated report scripts and assets
-    self = 8880; # Caddy: dashboard, reports, AI panel (loopback + tailscale0)
+    self = 8880; # Caddy: the phone's live plane (loopback + tailscale0)
     openWebui = 8881; # tailnet republish of the Open WebUI frontend
     comfyui = 8882; # tailnet republish of the ComfyUI frontend
   };
-  hubServer = 3090; # hub server: current machine state and actions (also a unix socket)
 
   # ── Local AI backends (public proxy / private backend) ──────────────
   ollama = {

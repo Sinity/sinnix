@@ -198,7 +198,6 @@ in
     ai = null;
     resourceClass = "ordinary";
     notifyOnFailure = backendNames != [ ];
-    operatorRestart = backendNames != [ ];
   };
   services.caddy = lib.mkIf (backendNames != [ ]) {
     enable = true;

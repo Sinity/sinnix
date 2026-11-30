@@ -162,7 +162,6 @@ mkServiceModule {
             manager = "user";
             resourceClass = "capture";
             notifyOnFailure = true;
-            operatorRestart = true;
             captures = [
               {
                 # The supervisor's own state lane, not the audio directories:
@@ -190,7 +189,6 @@ mkServiceModule {
             manager = "user";
             resourceClass = "capture";
             notifyOnFailure = true;
-            operatorRestart = true;
             captures = [
               {
                 name = "audio-topology";
@@ -209,7 +207,6 @@ mkServiceModule {
             manager = "user";
             resourceClass = "capture";
             notifyOnFailure = true;
-            operatorRestart = true;
             captures = [
               {
                 name = "audio-index";

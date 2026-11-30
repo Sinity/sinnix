@@ -165,7 +165,6 @@ mkFeatureModule {
           manager = "user";
           resourceClass = "capture";
           notifyOnFailure = true;
-          operatorRestart = true;
           captures = [
             {
               name = "browser-nav-edges";

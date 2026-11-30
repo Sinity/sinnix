@@ -65,7 +65,6 @@ in
     ./tests/filesystem.nix
     ./tests/report-navigation.nix
     ./tests/pkg-suites.nix
-    ./tests/hub-server.nix
     ./tests/quota.nix
     ./tests/noctalia.nix
     ./tests/scratch-subvolumes.nix

@@ -15,17 +15,19 @@ let
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   resourceClassNames = builtins.attrNames runtimeDefaults.classes;
 
-  # Failure notifications share the hub's per-unit state and write it directly
-  # if the hub is down; root and user templates share group users and umask 0002.
+  # A failure is a line in the hook's journal, a transition in the health
+  # ledger, and a desktop and phone notice (sinnix-health emit-failure); the
+  # health sweep shares the same per-unit state, so root and user templates
+  # share group users and umask 0002.
   # Two hooks run it: OnFailure= (the unit entered failed) and ExecStopPost=
   # (any end of the main process, with SERVICE_RESULT set). A unit that
   # Restart= brings back never enters failed, so only ExecStopPost sees its
-  # crash; when both run for one failure, the hub's state records it once.
+  # crash; when both run for one failure, the shared state records it once.
   unitFailureNotify = pkgs.writeShellApplication {
     name = "sinnix-unit-failure-notify";
     runtimeInputs = [
       pkgs.systemd
-      scriptPkgs.sinnix-hub-server
+      scriptPkgs.sinnix-runtime
     ];
     text = ''
       umask 0002
@@ -40,12 +42,12 @@ let
         manager=system
         result="''${SERVICE_RESULT:-$(systemctl show "$unit" -p Result --value 2>/dev/null || true)}"
       fi
-      sinnix-hub-server emit-failure --unit "$unit" --result "''${result:-unknown}" --manager "$manager"
+      sinnix-health emit-failure --unit "$unit" --result "''${result:-unknown}" --manager "$manager"
     '';
   };
   # Units reach the helper through a fixed path, the system one under /etc
   # and the user one under the home directory. A store path in every unit's
-  # ExecStopPost would change with the hub server and every library it
+  # ExecStopPost would change with the runtime package and every library it
   # imports, and each change would restart every notified service,
   # PostgreSQL included.
   systemFailureNotifyFile = "sinnix/unit-failure-notify";
@@ -246,14 +248,8 @@ in
               default = false;
               description = ''
                 Attach the failure-notify template (OnFailure=) and list the unit in
-                the inventory's observedServices, which the hub server's health
-                sweep watches.
+                the inventory's observedServices, which the health sweep watches.
               '';
-            };
-            operatorRestart = lib.mkOption {
-              type = lib.types.bool;
-              default = false;
-              description = "Whether the hub server may restart this unit on the operator's request.";
             };
             ai = lib.mkOption {
               type = lib.types.nullOr (
@@ -393,6 +389,39 @@ in
   };
 
   config = lib.mkMerge [
+    # The health sweep: once a minute, every inventory surface is judged for
+    # staleness, failure and recovery, with desktop and phone notices on a
+    # confirmed change (sinnix_runtime.health).
+    (lib.mkIf cfg.machine.isDesktop (
+      lib.sinnix.mkScheduledJob
+        {
+          inherit config;
+          unitName = "sinnix-health-sweep";
+          description = "Judge every runtime surface's health once";
+          surface = config.sinnix.runtime.units.health-sweep;
+        }
+        {
+          manager = "user";
+          resourceClass = "background";
+          execStart = "${scriptPkgs.sinnix-runtime}/bin/sinnix-health sweep";
+          timer = {
+            intervalSec = 60;
+            accuracySec = "5s";
+            description = "Minute health sweep";
+          };
+        }
+    ))
+    (lib.mkIf cfg.machine.isDesktop {
+      sinnix.runtime.units.health-sweep = {
+        unit = "sinnix-health-sweep.service";
+        manager = "user";
+        resourceClass = "background";
+        notifyOnFailure = true;
+      };
+      # Path claims, parked sessions and the operator-state memory
+      # (sinnix_runtime.operator_state).
+      systemd.tmpfiles.rules = [ "d /realm/state/hub 0700 ${cfg.user.name} users -" ];
+    })
     {
       assertions =
         let
@@ -487,13 +516,13 @@ in
         scriptPkgs.sinnix-preflight
       ];
       # setgid: the health transition ledger and its dedup state are written by
-      # the hub-server (as the operator) and, when the hub server is down, by the
+      # the health sweep and user failure hooks (as the operator) and by the
       # root-run failure template. Group `users` inherited by both is what keeps
       # the second writer from locking the first out of its own state file.
       systemd.tmpfiles.rules = [
         "d /run/sinnix 2775 root users -"
         # The two shared files, made group-writable wherever they came from:
-        # the root-run failure template can create them before the hub server ever
+        # the root-run failure template can create them before the sweep ever
         # does, and a live switch inherits whatever the previous generation
         # left. `z` is a no-op when the path does not exist.
         "z /run/sinnix/health-transitions.jsonl 0664 root users -"

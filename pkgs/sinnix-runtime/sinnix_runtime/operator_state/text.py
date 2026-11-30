@@ -7,7 +7,6 @@ from typing import Any, Mapping
 from . import claims, sessions
 from .engine import range_text, span
 
-PANEL_ROWS = 6
 TEXT_FINISHED_ROWS = 20
 IDLE_UNITS_NAMED = 4
 STATE_WORDS = {
@@ -230,36 +229,6 @@ def clock_lines(forecast: Mapping[str, Any]) -> list[str]:
         "total_elapsed": "total elapsed",
     }
     return [f"{names[key]}: {range_text(forecast['clocks'][key])}" for key in names]
-
-
-def summary_lines(state: Mapping[str, Any]) -> dict[str, list[str]]:
-    """Ready-made short lines for the desktop panel, in display order."""
-
-    def head(rows: list[Any], render: Any) -> list[str]:
-        lines = [render(row) for row in rows[:PANEL_ROWS]]
-        if len(rows) > PANEL_ROWS:
-            lines.append(f"and {len(rows) - PANEL_ROWS} more on the hub page")
-        return lines
-
-    finished = state["finished"]
-    return {
-        "waiting": head(state["waiting"], waiting_line),
-        "running": head([*state["running"], *state["queued"]], job_line),
-        "finished": head(finished["new"], change_line),
-        "merged_not_live": head(finished["merged_not_live"], change_line),
-        "stalled": head(state["stalled"], lambda row: row["text"]),
-        "failed": head(
-            state["rest"]["failed_new"],
-            lambda row: (
-                f"{row['label']} ended {row['outcome']} (exit {row['exit_code']}) at {row['ended_at']}"
-            ),
-        ),
-        "limits": limit_lines(state["limits"]),
-        "products": [product_line(row) for row in state["products"]],
-        "activations": head(state["activations"], activation_line),
-        "claims": claim_lines(state["claims"])[:PANEL_ROWS],
-        "sessions": session_lines(state["sessions"])[:PANEL_ROWS],
-    }
 
 
 def render_text(state: Mapping[str, Any]) -> str:

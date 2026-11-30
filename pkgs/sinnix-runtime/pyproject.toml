@@ -5,12 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sinnix-runtime"
 version = "0.1.0"
-description = "Native machine observations and guarded owner action client"
+description = "Native machine observations, health notifications and operator state"
 requires-python = ">=3.12"
 
 [project.scripts]
 sinnix-observe = "sinnix_runtime.observe.cli:main"
 sinnix-runtime-status = "sinnix_runtime.status:main"
+sinnix-health = "sinnix_runtime.health:main"
 sinnix-runtime-state = "sinnix_runtime.operator_state.cli:state_main"
 sinnix-runtime-estimate = "sinnix_runtime.operator_state.cli:estimate_main"
 sinnix-runtime-claims = "sinnix_runtime.operator_state.claims:main"

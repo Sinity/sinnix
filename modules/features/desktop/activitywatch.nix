@@ -41,7 +41,6 @@ mkFeatureModule {
           manager = "user";
           resourceClass = "background";
           notifyOnFailure = true;
-          operatorRestart = true;
           # Points directly at AW's own SQLite state, which the backup
           # pipeline already covers -- same pattern as atuin's surface.
           #
@@ -65,7 +64,6 @@ mkFeatureModule {
           manager = "user";
           resourceClass = "background";
           notifyOnFailure = true;
-          operatorRestart = true;
         };
       };
 

@@ -337,7 +337,7 @@ class NormalizedEventService:
                     event = self._event(
                         event_id=str(row.get("event_id") or f"offset:{start}"),
                         kind="runtime_transition",
-                        source="hub-server.transitions",
+                        source="health.transitions",
                         source_revision=revision,
                         data=row,
                         exact=row.get("schema") == "sinnix-health-transition-v1",
@@ -416,16 +416,9 @@ class NormalizedEventService:
             }
             for row in audit_rows:
                 payload = row.get("payload", {})
-                owner = payload.get("owner") if isinstance(payload, Mapping) else None
-                kind = (
-                    "ops_receipt"
-                    if owner == "hub-server"
-                    or row.get("operation") == "machine.operate"
-                    else "gateway_receipt"
-                )
                 event = self._event(
                     event_id=str(row["event_id"]),
-                    kind=kind,
+                    kind="gateway_receipt",
                     source="gateway.audit",
                     source_revision=str(row["entry_hash"]),
                     data=row,
@@ -615,7 +608,7 @@ class NormalizedEventService:
                 limit - len(events),
                 lambda event: self._accept(events, sources, event, limit),
             )
-            sources["hub-server.transitions"] = runtime_source
+            sources["health.transitions"] = runtime_source
             truncated = truncated or runtime_more
 
         # A busy source can fill any page. Start the next page at the next

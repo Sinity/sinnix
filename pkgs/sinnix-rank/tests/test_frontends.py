@@ -1,4 +1,4 @@
-"""The hub session page, `explain` and `list`."""
+"""`explain` and `list`."""
 
 from __future__ import annotations
 
@@ -6,28 +6,6 @@ import argparse
 import json
 
 import pytest
-
-
-def test_a_session_page_posts_rank_judgments_for_its_domain(
-    rank_module, domain, store, tmp_path
-):
-    store.add_items(
-        [
-            rank_module.Item(id=i, label=f"option {i}", meta={"description": i})
-            for i in "abcd"
-        ]
-    )
-
-    assert rank_module.cmd_session(argparse.Namespace(domain=domain, pairs=3)) == 0
-
-    [page] = (tmp_path / "report" / "rank" / domain).glob("session-*.html")
-    text = page.read_text()
-    session = json.loads(text.split("const SESSION = ", 1)[1].split(";\n", 1)[0])
-    assert session["schema"] == rank_module.SCHEMA == "sinnix-rank-v1"
-    assert session["domain"] == domain
-    assert 1 <= len(session["pairs"]) <= 3
-    assert all(len(pair) == 2 and set(pair) <= set("abcd") for pair in session["pairs"])
-    assert "set: pair, winner: winner" in text
 
 
 def test_explain_tracks_the_feature_the_choices_follow(rank_module, domain, store):

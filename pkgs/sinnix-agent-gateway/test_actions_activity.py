@@ -45,7 +45,6 @@ def runtime(tmp_path: Path) -> tuple[Runtime, dict[str, Path]]:
         state_dir=tmp_path / "state",
         projects={},
         runtime_inventory=inventory,
-        hub_socket_path=tmp_path / "hub.sock",
         capture_command="sinnix-capture-absent",
     )
     rt = Runtime.create(cfg)

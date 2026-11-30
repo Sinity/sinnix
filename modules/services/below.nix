@@ -27,7 +27,6 @@ mkServiceModule {
     unit = "below.service";
     resourceClass = "critical";
     notifyOnFailure = true;
-    operatorRestart = true;
   };
   extraOptions = {
     # Keep this at 1. The operator wants full-fidelity history and has

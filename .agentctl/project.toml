@@ -204,12 +204,6 @@ exec = ["sinnix-stt", "diarize"]
 pool = "normal"
 timeout_seconds = 3600
 
-[operations.rank_ingest]
-description = "Move ranking judgments posted to the hub into their domains"
-exec = ["sinnix-rank", "ingest"]
-pool = "normal"
-timeout_seconds = 300
-
 [operations.ambient_audit]
 description = "Refresh content-bound decode inspections for retained phone audio"
 exec = ["bash", "scripts/sinnix-phone", "ambient-audit"]

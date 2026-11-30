@@ -93,7 +93,6 @@ def runtime(
         state_dir=tmp_path / "state",
         projects={},
         max_result_bytes=max_result_bytes,
-        hub_socket_path=tmp_path / "hub.sock",
         mcp_broker_servers={
             "fixture": {
                 "description": "Fixture",

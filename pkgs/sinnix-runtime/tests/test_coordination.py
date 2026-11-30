@@ -615,5 +615,3 @@ def test_state_shows_activations_claims_sessions_and_a_deferred_job(
         in rendered
     )
     assert "stays: running tool call: Bash" in rendered
-    lines = text.summary_lines(state)
-    assert lines["activations"] and lines["claims"] and lines["sessions"]

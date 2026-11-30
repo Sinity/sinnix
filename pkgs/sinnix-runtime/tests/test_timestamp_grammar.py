@@ -1,13 +1,9 @@
-"""One UTC grammar across the records this package writes and joins.
+"""One UTC grammar across the records this package writes.
 
-The health ledger, the snapshot, the action receipts and the status report are
-read together -- a lane's transition is matched against the snapshot revision
-that observed it, and a receipt against the snapshot it was admitted from.
-While the health ledger stamped seconds and everything else stamped
-microseconds, joining this package's own records meant handling two grammars.
-Every producer here emits ``%Y-%m-%dT%H:%M:%SZ``.
+The health ledger and the status report are read together. Every producer here
+emits ``%Y-%m-%dT%H:%M:%SZ``.
 
-The sentinel tests are what make that structural rather than coincidental: a
+The sentinel test is what makes that structural rather than coincidental: a
 producer that goes back to a local ``datetime.now(...)`` spelling never sees
 the patched helper, whatever string it happens to format.
 """
@@ -19,69 +15,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-from sinnix_runtime import actions as actions_module
 from sinnix_runtime import health
-from sinnix_runtime import snapshot as snapshot_module
-from sinnix_runtime import status as hub_status
-from sinnix_runtime.actions import ActionService
-from sinnix_runtime.snapshot import SnapshotBuilder
+from sinnix_runtime import status
 
 UTC_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 SENTINEL = "1999-12-31T23:59:58Z"
 
 INVENTORY = {
     "schema": "sinnix-runtime-inventory-v2",
-    "units": {
-        "safe": {
-            "unit": "safe.service",
-            "manager": "system",
-            "operatorRestart": True,
-        }
-    },
+    "units": {"safe": {"unit": "safe.service", "manager": "system"}},
 }
-
-
-def _inventory(path: Path) -> Path:
-    path.write_text(json.dumps(INVENTORY))
-    return path
-
-
-def _action_service(tmp_path: Path, builder: SnapshotBuilder) -> ActionService:
-    return ActionService(
-        builder.snapshot,
-        _inventory(tmp_path / "inventory.json"),
-        tmp_path / "receipts.jsonl",
-        adapter=lambda request, resolved: {"name": request["action"], "status": "fake"},
-        unit_state_prober=lambda unit, manager: {
-            "ActiveState": "active",
-            "SubState": "running",
-            "LoadState": "loaded",
-            "InvocationID": "fixture",
-            "FreezerState": "running",
-        },
-    )
-
-
-def _request(key: str) -> dict[str, Any]:
-    return {
-        "action": "freeze",
-        "target": {"unit": "safe"},
-        "expected_target": {
-            "kind": "unit",
-            "unit": "safe.service",
-            "manager": "system",
-            "properties": {
-                "ActiveState": "active",
-                "SubState": "running",
-                "LoadState": "loaded",
-                "InvocationID": "fixture",
-                "FreezerState": "running",
-            },
-        },
-        "idempotency_key": key,
-        "operator_reason": "timestamp grammar fixture",
-        "parameters": {},
-    }
 
 
 def _transition(tmp_path: Path) -> dict[str, Any]:
@@ -95,70 +38,19 @@ def _transition(tmp_path: Path) -> dict[str, Any]:
     return json.loads(ledger.read_text().splitlines()[0])
 
 
-def test_every_record_this_package_joins_carries_one_utc_grammar(
-    tmp_path: Path,
-) -> None:
-    builder = SnapshotBuilder(
-        tmp_path / "status.json",
-        tmp_path / "token",
-        lambda: {},
-        tmp_path / "sequence.json",
-    )
-    snapshot = builder.refresh()
-    actions = _action_service(tmp_path, builder)
-    receipt = actions.execute(_request("grammar-1"))
-
-    stamps = {
-        "health transition ts": _transition(tmp_path)["ts"],
-        "snapshot observed_at": snapshot["observed_at"],
-        "snapshot source observed_at": snapshot["sources"]["sinnix-observe"][
-            "observed_at"
-        ],
-        "builder health observed_at": builder.health()["observed_at"],
-        "action receipt created_at": receipt["created_at"],
-    }
-    off_grammar = {
-        name: value for name, value in stamps.items() if not UTC_TS.fullmatch(value)
-    }
-    assert off_grammar == {}
+def test_health_transition_carries_the_utc_grammar(tmp_path: Path) -> None:
+    assert UTC_TS.fullmatch(_transition(tmp_path)["ts"])
 
 
 def test_status_stamps_the_same_grammar(tmp_path: Path) -> None:
-    generated = hub_status.compose(
-        socket_path=tmp_path / "absent.sock",
+    generated = status.compose(
         static_inventory_path=tmp_path / "absent.json",
-        fetch=lambda _socket, _route: None,
+        list_units=lambda: None,
+        read_health=lambda: {},
         read_static=lambda _path: None,
         bd_head=lambda: {"available": False},
     )["generated_at"]
     assert UTC_TS.fullmatch(generated)
-
-
-def test_snapshot_stamps_through_the_shared_helper(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(snapshot_module, "utc_ts", lambda: SENTINEL)
-    builder = SnapshotBuilder(
-        tmp_path / "status.json",
-        tmp_path / "token",
-        lambda: {},
-        tmp_path / "sequence.json",
-    )
-    assert builder.refresh()["observed_at"] == SENTINEL
-    assert builder.health()["observed_at"] == SENTINEL
-
-
-def test_action_receipts_stamp_through_the_shared_helper(
-    tmp_path: Path, monkeypatch
-) -> None:
-    builder = SnapshotBuilder(
-        tmp_path / "status.json",
-        tmp_path / "token",
-        lambda: {},
-        tmp_path / "sequence.json",
-    )
-    builder.refresh()
-    monkeypatch.setattr(actions_module, "utc_ts", lambda: SENTINEL)
-    receipt = _action_service(tmp_path, builder).execute(_request("grammar-2"))
-    assert receipt["created_at"] == SENTINEL
 
 
 def test_health_transitions_stamp_through_the_shared_helper(

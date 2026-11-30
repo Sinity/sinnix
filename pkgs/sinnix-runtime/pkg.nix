@@ -18,9 +18,7 @@ python3Packages.buildPythonPackage {
   dependencies = [ sinnix-lib ];
   doCheck = false;
   pythonImportsCheck = [
-    "sinnix_runtime.client"
-    "sinnix_runtime.actions"
+    "sinnix_runtime.health"
     "sinnix_runtime.observe.cli"
-    "sinnix_runtime.snapshot"
   ];
 }

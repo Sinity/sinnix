@@ -190,7 +190,6 @@ let
           inherit backendKind requiresCuda browserRequests;
         };
         notifyOnFailure = true;
-        operatorRestart = true;
       };
       configFn =
         args:

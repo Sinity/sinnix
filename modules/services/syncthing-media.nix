@@ -15,7 +15,6 @@ mkServiceModule {
     unit = "syncthing.service";
     resourceClass = "background";
     notifyOnFailure = true;
-    operatorRestart = true;
   };
   configFn =
     {

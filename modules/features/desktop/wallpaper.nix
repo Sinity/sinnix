@@ -152,7 +152,6 @@ mkFeatureModule {
           unit = "sinnix-wallpaper-timeofday.timer";
           manager = "user";
           notifyOnFailure = true;
-          operatorRestart = false;
         };
 
         environment.systemPackages = [

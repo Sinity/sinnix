@@ -295,8 +295,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     # the sd_notify/watchdog loop below -- calling server.shutdown() from the
     # thread that is itself inside serve_forever() would deadlock, which is
     # why the retired script-era version spawned a one-shot thread per signal
-    # instead; one long-lived server thread plus a main-thread loop is the
-    # same shape sinnix-hub-server's serve() uses.
+    # instead.
     shutdown_event = threading.Event()
 
     def request_shutdown(_signum: int, _frame: Any) -> None:

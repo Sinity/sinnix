@@ -7,8 +7,8 @@ targets API 33.
 
 ## What it does
 
-- **Remote:** prime's status, what agents are doing, answering an agent's
-  question, and the actions the hub's action API accepts.
+- **Remote:** prime's status, what agents are doing, and answering an agent's
+  question.
 - **Capture:** ambient audio, light and motion, notifications, location,
   Health Connect, power and thermal events.
 - **Instruments:** short measurement sessions (a "Check" of two to four

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: On-demand control plane for local AI services (list/status/start/stop/logs/pin)
-# runtimeInputs: bash coreutils systemd curl gnugrep gawk gnused jq python3
+# runtimeInputs: bash coreutils systemd gnugrep gawk gnused jq python3
 set -euo pipefail
 
 export LC_ALL=C
@@ -16,10 +16,9 @@ PIN_PREFIX="sinnix-ai-pin-"
 DEFAULT_PIN_DURATION="2h"
 
 INVENTORY="${SINNIX_RUNTIME_INVENTORY_FILE:-/etc/sinnix/runtime-inventory.json}"
-HUB_SOCKET="${XDG_RUNTIME_DIR:-/run/user/1000}/sinnix/hub.sock"
 
 # AI membership and service facts come from the runtime inventory, including
-# direct services. Discovery does not depend on the hub being enabled or up.
+# direct services.
 inventory_json() {
   if [[ ! -r "$INVENTORY" ]]; then
     echo "sinnix-ai: runtime inventory unreadable: $INVENTORY" >&2
@@ -46,8 +45,7 @@ usage: sinnix-ai <command> [args]
 commands:
   list                 All AI services: state, endpoint, autostart, admission key
   status [name]        Detail for one service (or GPU + active summary)
-  start <name>...      Start service(s) (proxy reset-failed direct; backend via the
-                       hub-server action API, same admission path the hub uses)
+  start <name>...      Start service(s): reset a latched proxy, then the backend
   stop <name>...       Stop service(s) and free VRAM
   pin <name> [dur]     Keep service resident past its idle timeout (default: 2h)
   unpin <name>         Release a pin early (idempotent; ok if not pinned)
@@ -72,13 +70,9 @@ or a number with s/m/h suffix (e.g. 30m, 2h). Services without an
 idle-aware proxy (open-webui) don't idle-teardown in the first place, so
 pinning them is a no-op refused with an explanation.
 
-start/stop delegate the backend unit's own lifecycle to the hub-server's
-action API (%t/sinnix/hub.sock), so restartability and idempotency stay
-single-sourced.
-Bringing the socket proxy back from a latched trigger-limit (reset-failed
-+ start) has no equivalent action-API verb and stays a direct systemctl
-call -- it is cleanup of the proxy, not a lifecycle decision about
-the registered backend.
+start/stop run systemctl on the backend unit in its own manager; starting
+first brings the socket proxy back from a latched trigger-limit
+(reset-failed + start).
 EOF
 }
 
@@ -158,12 +152,13 @@ lookup() {
   surface="$(inventory_json | jq -c --arg n "$name" '.units[$n] // null')"
   if [[ "$surface" == "null" ]]; then
     REG_REGISTERED=0
-    REG_UNIT=""; REG_ENDPOINT=""; REG_IDLE=""
+    REG_UNIT=""; REG_MANAGER=""; REG_ENDPOINT=""; REG_IDLE=""
     REG_ADMISSION=""; REG_HAS_PROXY=0
     return
   fi
   REG_REGISTERED=1
   REG_UNIT="$(jq -r '.unit' <<<"$surface")"
+  REG_MANAGER="$(jq -r '.manager // "system"' <<<"$surface")"
   REG_ENDPOINT="$(jq -r '.activation.publicEndpoint // empty' <<<"$surface")"
   REG_IDLE="$(jq -r '.activation.idleTimeout // empty' <<<"$surface")"
   REG_ADMISSION="$(jq -r '.activation.exclusiveResource // empty' <<<"$surface")"
@@ -244,33 +239,14 @@ cmd_status() {
   fi
 }
 
-hub_get() {
-  curl -fsS -m 3 --unix-socket "$HUB_SOCKET" "http://localhost$1" 2>/dev/null
-}
-
-# All backend lifecycle actions use the hub server's admission and receipts.
-ops_action() {
-  local action="$1" unit="$2" reason="$3"
-  local body prepared resp http_code err
-  body="$(jq -nc --arg action "$action" --arg unit "$unit" \
-    '{action:$action,target:{unit:$unit},parameters:{}}')"
-  prepared="$(curl --fail-with-body -sS -m 15 --unix-socket "$HUB_SOCKET" \
-    -H 'Content-Type: application/json' -d "$body" \
-    'http://localhost/v1/actions/prepare')" || {
-      echo "sinnix-ai: target observation failed: $prepared" >&2
-      return 1
-    }
-  body="$(jq -c --arg key "$(cat /proc/sys/kernel/random/uuid)" --arg reason "$reason" \
-    'del(.observed_at) + {idempotency_key:$key,operator_reason:$reason}' <<<"$prepared")"
-  resp="$(curl -sS -m 15 --unix-socket "$HUB_SOCKET" \
-    -H 'Content-Type: application/json' -d "$body" \
-    -w $'\n%{http_code}' 'http://localhost/v1/actions')"
-  http_code="${resp##*$'\n'}"
-  resp="${resp%$'\n'*}"
-  if [[ "$http_code" -ge 200 && "$http_code" -lt 300 ]]; then return 0; fi
-  err="$(jq -r '.error // "unknown error"' <<<"$resp" 2>/dev/null || echo "unknown error")"
-  echo "sinnix-ai: $action $unit refused ($http_code): $err" >&2
-  return 1
+# The backend unit's lifecycle, in the manager the inventory names.
+unit_action() {
+  local action="$1"
+  if [[ "$REG_MANAGER" == user ]]; then
+    systemctl --user "$action" "$REG_UNIT"
+  else
+    sudo systemctl "$action" "$REG_UNIT"
+  fi
 }
 
 cmd_start() {
@@ -291,7 +267,7 @@ cmd_start() {
       sudo systemctl reset-failed "$socket" "${REG_NAME}-proxy.service" 2>/dev/null || true
       sudo systemctl start "$socket"
     fi
-    ops_action start "$REG_UNIT" "sinnix-ai start $REG_NAME"
+    unit_action start
     local host="" port="" responding="no"
     if [[ -n "$REG_ENDPOINT" ]]; then host="${REG_ENDPOINT%%:*}"; port="${REG_ENDPOINT##*:}"; fi
     if [[ -n "$port" ]]; then
@@ -318,7 +294,7 @@ cmd_stop() {
       # .socket stays listening so the next request cold-starts normally.
       sudo systemctl stop "${REG_NAME}-proxy.service"
     fi
-    ops_action stop "$REG_UNIT" "sinnix-ai stop $REG_NAME"
+    unit_action stop
     echo "$REG_NAME: $(unit_state "$REG_UNIT")"
   done
 }

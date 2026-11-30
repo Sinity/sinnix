@@ -22,9 +22,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-# Per thread: the hub server collects reports in-process from its refresh
-# worker and from page requests at once, and each report publishes only the
-# failures of its own collection.
+# Per thread: a process may collect reports from several threads at once, and
+# each report publishes only the failures of its own collection.
 _STATE = threading.local()
 
 

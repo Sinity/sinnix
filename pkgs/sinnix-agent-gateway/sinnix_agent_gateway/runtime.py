@@ -9,7 +9,6 @@ from typing import Any, Awaitable, Callable, Mapping
 
 import anyio
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
-from sinnix_runtime.client import RuntimeClient
 
 from .action import Action, ActionResult
 from .actions import BY_NAME as ACTIONS_BY_NAME
@@ -82,18 +81,6 @@ PRE_EFFECT_FAILURES = frozenset(
         "conflict",
     }
 )
-MACHINE_OPERATIONS = (
-    "interrupt",
-    "freeze",
-    "thaw",
-    "reset_policy",
-    "set_policy",
-    "park",
-    "rebuild_override",
-    "restart",
-    "start",
-    "stop",
-)
 
 
 def canonical_manifest(tools: list[Any]) -> dict[str, Any]:
@@ -138,7 +125,6 @@ class Runtime:
     results: ResultService
     jobs: LocalJobs
     observe: ObserveService
-    machine_actions: RuntimeClient
     desktop: DesktopService
     terminals: TerminalService
     browser: BrowserService
@@ -167,9 +153,6 @@ class Runtime:
             results=results,
             jobs=LocalJobs(),
             observe=ObserveService(config, artifacts),
-            machine_actions=RuntimeClient(
-                config.hub_socket_path, config.max_result_bytes
-            ),
             desktop=DesktopService(config, artifacts),
             terminals=TerminalService(config, artifacts),
             browser=BrowserService(config, artifacts),
@@ -562,22 +545,6 @@ class Runtime:
             )
         return {**result, "ref": REGISTRY.reference("job", {"task_id": task_id})}
 
-    @staticmethod
-    def _required_preconditions(
-        preconditions: Mapping[str, Any] | None,
-        allowed: set[str],
-    ) -> dict[str, Any]:
-        if not isinstance(preconditions, Mapping) or not preconditions:
-            raise ProtocolError(
-                "precondition_failed", "mutation requires preconditions"
-            )
-        values = dict(preconditions)
-        if set(values) - allowed:
-            raise ProtocolError(
-                "invalid_request", "mutation preconditions are not recognized"
-            )
-        return values
-
     def _recent_jobs(self, limit: int, cursor: str | None = None) -> dict[str, Any]:
         arguments: dict[str, Any] = {"limit": limit}
         if cursor:
@@ -624,160 +591,6 @@ class Runtime:
                 "not_found", "machine unit is not in the current bounded owner page"
             )
         return dict(unit)
-
-    def _machine_target(self, reference: str) -> tuple[str, dict[str, Any]]:
-        try:
-            resource, values = REGISTRY.resolve(reference)
-        except RegistryError as exc:
-            raise ProtocolError(
-                "not_found", "canonical machine target was not found"
-            ) from exc
-        canonical_ref = str(resource.ref_template.format(values))
-        if resource.kind == "job":
-            return canonical_ref, {"task_id": values["task_id"]}
-        if resource.kind == "machine_unit":
-            if values["manager"] not in {"user", "system"}:
-                raise ProtocolError(
-                    "invalid_request", "machine unit manager is not recognized"
-                )
-            return canonical_ref, {"unit": values["unit"], "manager": values["manager"]}
-        if resource.kind == "process":
-            try:
-                pid = int(values["pid"])
-                start_ticks = int(values["start_ticks"])
-            except ValueError as exc:
-                raise ProtocolError(
-                    "invalid_request", "process reference is malformed"
-                ) from exc
-            if pid <= 1 or start_ticks < 0:
-                raise ProtocolError("invalid_request", "process reference is malformed")
-            return canonical_ref, {"process": {"pid": pid, "start_ticks": start_ticks}}
-        raise ProtocolError(
-            "invalid_request", "reference does not identify an operable machine target"
-        )
-
-    @staticmethod
-    def _machine_receipt(
-        receipt: Mapping[str, Any],
-        *,
-        action: str,
-        target: Mapping[str, Any],
-        expected_target: Mapping[str, Any],
-        idempotency_key: str,
-        operator_reason: str,
-        parameters: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        required = {
-            "schema": str,
-            "receipt_id": str,
-            "idempotency_key": str,
-            "action": str,
-            "target": dict,
-            "operator_reason": str,
-            "expected_target": dict,
-        }
-        if any(
-            not isinstance(receipt.get(key), value_type)
-            for key, value_type in required.items()
-        ):
-            raise ProtocolError(
-                "owner_failed", "hub server returned a malformed action receipt"
-            )
-        if receipt["schema"] != "sinnix-hub-action-v1" or (
-            receipt["idempotency_key"] != idempotency_key
-            or receipt["action"] != action
-            or receipt["target"] != target
-            or receipt["expected_target"] != expected_target
-            or receipt["operator_reason"] != operator_reason
-            or receipt.get("parameters", parameters) != parameters
-        ):
-            raise ProtocolError(
-                "owner_failed",
-                "hub server receipt does not match the submitted action",
-            )
-        return {
-            key: receipt[key]
-            for key in (
-                "schema",
-                "receipt_id",
-                "idempotency_key",
-                "action",
-                "target",
-                "operator_reason",
-                "expected_target",
-                "parameters",
-                "request_hash",
-                "status",
-                "preconditions",
-                "previous_state",
-                "resulting_state",
-                "adapter",
-                "created_at",
-            )
-            if key in receipt
-        }
-
-    def prepare_machine_action(
-        self,
-        *,
-        reference: str,
-        action: str,
-        parameters: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        canonical_ref, target = self._machine_target(reference)
-        if action not in MACHINE_OPERATIONS:
-            raise ProtocolError("invalid_request", "machine action is not recognized")
-        return {
-            **self.machine_actions.prepare(action, target, dict(parameters or {})),
-            "ref": canonical_ref,
-        }
-
-    def operate(
-        self,
-        *,
-        reference: str,
-        action: str,
-        parameters: Mapping[str, Any] | None,
-        reason: str | None,
-        idempotency_key: str | None,
-        preconditions: Mapping[str, Any] | None,
-    ) -> dict[str, Any]:
-        canonical_ref, target = self._machine_target(reference)
-        values = self._required_preconditions(preconditions, {"expected_target"})
-        expected_target = values.get("expected_target")
-        if not isinstance(expected_target, Mapping) or not expected_target:
-            raise ProtocolError(
-                "invalid_request", "expected_target must be a nonempty object"
-            )
-        if not isinstance(action, str) or action not in MACHINE_OPERATIONS:
-            raise ProtocolError("invalid_request", "machine action is not recognized")
-        if not isinstance(parameters, Mapping):
-            raise ProtocolError(
-                "invalid_request", "machine parameters must be an object"
-            )
-        if not isinstance(reason, str) or not reason:
-            raise ProtocolError("invalid_request", "machine operation requires reason")
-        if not isinstance(idempotency_key, str) or not idempotency_key:
-            raise ProtocolError(
-                "invalid_request", "machine operation requires idempotency_key"
-            )
-        owner_receipt = self._machine_receipt(
-            self.machine_actions.execute(
-                action,
-                target,
-                expected_target,
-                idempotency_key,
-                reason,
-                dict(parameters),
-            ),
-            action=action,
-            target=target,
-            expected_target=expected_target,
-            idempotency_key=idempotency_key,
-            operator_reason=reason,
-            parameters=parameters,
-        )
-        return {"ref": canonical_ref, "action": action, "owner_receipt": owner_receipt}
 
     async def wait_async(
         self,
@@ -1114,13 +927,6 @@ class Runtime:
             "post_write": dict(post_write) if isinstance(post_write, Mapping) else None,
             "created_objects": created_objects,
             "artifact_refs": sorted(set(artifact_refs)),
-            "owner_receipt_id": (
-                result.get("owner_receipt", {}).get("receipt_id")
-                if isinstance(result, Mapping)
-                and isinstance(result.get("owner_receipt"), Mapping)
-                and isinstance(result["owner_receipt"].get("receipt_id"), str)
-                else None
-            ),
             "atomicity": (
                 "read_only_with_observability_persistence"
                 if action.effect is EffectMode.READ
@@ -1350,90 +1156,6 @@ class Runtime:
                 "idempotency key was already used with a different request",
             )
         if state == "indeterminate":
-            hub_stop = (
-                action.name == "processes.signal"
-                and isinstance(request.get("request"), Mapping)
-                and request["request"].get("operation") == "stop"
-            )
-            if action.name in {"machine.operate", "machine.units.operate"} or hub_stop:
-                inp = action.Input.model_validate(request)
-                if hub_stop:
-                    expected = inp.request.expected_target
-                    reference = f"sinnix://processes/{expected.get('pid')}/{expected.get('start_ticks')}"
-                    if (inp.target.ref is not None and inp.target.ref != reference) or (
-                        inp.target.pid is not None
-                        and inp.target.pid != expected.get("pid")
-                    ):
-                        raise ProtocolError(
-                            "indeterminate",
-                            "Process identity token does not match the original target",
-                        )
-                    verb, parameters = "stop", {}
-                elif action.name == "machine.operate":
-                    reference = inp.target
-                    verb = inp.request.action
-                    parameters = inp.request.parameters()
-                else:
-                    _, _, reference = inp.target.resolve()
-                    verb = inp.action
-                    parameters = {}
-                reference, target = self._machine_target(reference)
-                if not hub_stop:
-                    expected = inp.expected_target or (inp.preconditions or {}).get(
-                        "expected_target"
-                    )
-                owner_request = {
-                    "action": verb,
-                    "target": target,
-                    "expected_target": expected,
-                    "idempotency_key": context.idempotency_key,
-                    "operator_reason": context.reason,
-                    "parameters": parameters,
-                }
-                expected_hash = hashlib.sha256(
-                    json.dumps(
-                        owner_request, sort_keys=True, separators=(",", ":")
-                    ).encode()
-                ).hexdigest()
-                try:
-                    receipt = await anyio.to_thread.run_sync(
-                        lambda: self.machine_actions.lookup(context.idempotency_key)
-                    )
-                except Exception:
-                    receipt = None
-                if (
-                    isinstance(receipt, Mapping)
-                    and receipt.get("status") == "confirmed"
-                    and receipt.get("request_hash") == expected_hash
-                ):
-                    verified = self._machine_receipt(
-                        receipt,
-                        action=verb,
-                        target=target,
-                        expected_target=expected,
-                        idempotency_key=context.idempotency_key,
-                        operator_reason=context.reason,
-                        parameters=parameters,
-                    )
-                    recovered = {
-                        "ref": reference,
-                        "action": verb,
-                        "owner_receipt": verified,
-                        "next_actions": ["machine.query", "audit.receipt"],
-                    }
-                    if hub_stop:
-                        recovered = {
-                            "ref": reference,
-                            "pid": target["process"]["pid"],
-                            "operation": "stop",
-                            "signal": "TERM",
-                            "delivered": True,
-                            "owner_receipt": verified,
-                            "next_actions": ["processes.wait", "audit.receipt"],
-                        }
-                    response = self._success(action, recovered, context)
-                    response = self._complete_idempotency(action, context, response)
-                    return response
             if action.name == "operations.run":
                 from .actions.jobs import _job_view
 

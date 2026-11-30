@@ -34,9 +34,6 @@ def rank_module():
 def domain(tmp_path, monkeypatch):
     """A domain name rooted in tmp_path, reached the way the CLI reaches it."""
     monkeypatch.setattr(rank, "CAPTURE_ROOT", tmp_path / "ranking")
-    monkeypatch.setattr(rank, "FEEDBACK_DIR", tmp_path / "hub-feedback")
-    monkeypatch.setattr(rank, "REPORTS_DIR", tmp_path / "report")
-    (tmp_path / "hub-feedback").mkdir()
     return "wallpaper"
 
 

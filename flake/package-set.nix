@@ -238,10 +238,6 @@ let
       inherit sinnix-lib;
     };
 
-    sinnix-hub-server = pkgs.callPackage ../pkgs/sinnix-hub-server/pkg.nix {
-      inherit sinnix-lib sinnix-runtime sinnix-phone-dispatcher;
-    };
-
     # Shared Python library (importable, not a CLI): atomic state, ledgers,
     # locks, notify, systemd probes. Python packages here depend on
     # it instead of carrying private copies of these helpers.

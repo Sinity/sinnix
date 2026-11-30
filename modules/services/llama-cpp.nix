@@ -68,7 +68,6 @@ mkServiceModule {
           exclusiveResource = if profile.requiresCuda then "gpu-inference" else null;
         };
         notifyOnFailure = true;
-        operatorRestart = true;
       };
       mkExecStart =
         name: profile:

@@ -241,7 +241,6 @@ mkServiceModule {
             manager = "user";
             resourceClass = "ordinary";
             notifyOnFailure = true;
-            operatorRestart = true;
             workload = {
               class = "protected";
               rationale = "Outbound operator control path; independently bounded and restartable.";
@@ -257,7 +256,6 @@ mkServiceModule {
             manager = "user";
             resourceClass = "ordinary";
             notifyOnFailure = true;
-            operatorRestart = true;
             workload = {
               class = "protected";
               rationale = "Loopback MCP server for the operator tunnel.";

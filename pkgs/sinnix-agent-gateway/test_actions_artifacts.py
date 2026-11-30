@@ -25,7 +25,6 @@ def runtime(tmp_path: Path) -> Runtime:
         GatewayConfig(
             state_dir=tmp_path / "state",
             projects={},
-            hub_socket_path=tmp_path / "hub.sock",
         ),
     )
 

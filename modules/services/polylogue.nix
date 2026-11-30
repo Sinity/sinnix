@@ -227,7 +227,6 @@ mkServiceModule {
         # within the user live slice's protection (runtime-defaults.nix).
         resources.MemoryLow = "${toString args.helpers.data.runtimeDefaults.memoryBudget.polylogue}M";
         notifyOnFailure = true;
-        operatorRestart = true;
       };
     };
 } args

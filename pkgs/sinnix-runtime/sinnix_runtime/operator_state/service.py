@@ -1,9 +1,7 @@
-"""Keeps the operator state current at a bounded cost.
+"""Collects the operator state's facts and assembles the document.
 
-Slow facts (Beads, hosted checks, usage limits) are refreshed one at a time on
-a background thread, each on its own period. Reading the state never waits on
-them: ``current`` assembles the latest collected values and says how old each
-source is.
+``refresh_all`` asks every source once; ``current`` assembles the latest
+collected values and says how old each source is.
 """
 
 from __future__ import annotations
@@ -20,7 +18,6 @@ from sinnix_lib.atomic_json import read_json, write_json_atomic
 
 from . import claims, engine, sessions, sources
 from .history import JobLog, TaskRunnerHistory
-from .text import summary_lines
 
 AGENTCTL_CONFIG = Path("/etc/sinnix/agentctl.json")
 TASK_RUNNER_HISTORY = Path.home() / ".local/state/devkit/history.db"
@@ -40,16 +37,6 @@ class Source:
         self.error: str | None = None
         self.seconds: float | None = None
         self.failures = 0
-
-    def due(self, now: float) -> float:
-        """How overdue this source is, as a fraction of its period.
-
-        Each consecutive failure doubles the wait, up to eight periods, so a
-        source that keeps timing out cannot occupy the refresh thread.
-        """
-        if self.attempted is None:
-            return float("inf")
-        return (now - self.attempted) / (self.period * min(8, 2**self.failures))
 
     def refresh(self) -> None:
         started = time.monotonic()
@@ -106,7 +93,6 @@ class OperatorState:
         self.slugs: dict[str, str | None] = {}
         self.sources: dict[str, Source] = {}
         self._declare_sources()
-        self.thread: threading.Thread | None = None
 
     # ------------------------------------------------------------ sources
 
@@ -179,33 +165,10 @@ class OperatorState:
                 self._slug(project["id"], project["root"])
         return sources.deployment(self.projects, self.slugs)
 
-    def refresh_next(self) -> bool:
-        """Refresh the most overdue source. False when none is due."""
-        now = time.monotonic()
-        source = max(self.sources.values(), key=lambda item: item.due(now))
-        if source.due(now) < 1:
-            return False
-        source.refresh()
-        with self.lock:
-            self.cached = None
-        return True
-
     def refresh_all(self) -> None:
-        """Every source once, in turn: the terminal command without a hub."""
+        """Every source once, in turn."""
         for source in self.sources.values():
             source.refresh()
-
-    def start(self) -> None:
-        def loop() -> None:
-            while True:
-                try:
-                    worked = self.refresh_next()
-                except Exception:  # the loop outlives any one source
-                    worked = False
-                time.sleep(0.2 if worked else 2.0)
-
-        self.thread = threading.Thread(target=loop, name="operator-state", daemon=True)
-        self.thread.start()
 
     # ------------------------------------------------------------ state
 
@@ -350,29 +313,6 @@ class OperatorState:
                 self._save()
             self.cached = (now, state)
             return state
-
-    def summary(self) -> dict[str, Any]:
-        """The compact projection the desktop bar and panel read."""
-        state = self.current()
-        return {
-            "schema": state["schema"],
-            "generated_at": state["generated_at"],
-            "last_looked_at": state["last_looked_at"],
-            "counts": state["counts"],
-            "lines": summary_lines(state),
-        }
-
-    def mark_looked(self, shown_generated_at: str | None = None) -> dict[str, Any]:
-        """Advance "last looked" to the state the operator was shown."""
-        moment = engine.parse_time(shown_generated_at) or datetime.now(timezone.utc)
-        moment = min(moment, datetime.now(timezone.utc))
-        with self.lock:
-            previous = engine.parse_time(self.memory.get("last_looked_at"))
-            if previous is None or moment > previous:
-                self.memory["last_looked_at"] = engine.iso(moment)
-                self._save()
-            self.cached = None
-            return {"last_looked_at": self.memory.get("last_looked_at")}
 
     def _save(self) -> None:
         try:
