@@ -14,7 +14,6 @@
   mkFeatureModule,
   pkgs,
   inputs,
-  helpers,
   lib,
   ...
 }@args:
@@ -66,7 +65,6 @@ mkFeatureModule {
         }:
         let
           mkDotsFile = mkDotsFileFor config;
-          scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
           nvidiaEgl = import ../../lib/noctalia-egl-platform.nix { inherit pkgs; };
           usesNvidia = builtins.elem "nvidia" nixosConfig.services.xserver.videoDrivers;
           officialPlugins = pkgs.fetchFromGitHub {
@@ -108,8 +106,6 @@ mkFeatureModule {
           home.file.".local/share/noctalia/pinned/official/timer".source = "${officialPlugins}/timer";
           home.file.".local/share/noctalia/local/sinnix-bar".source =
             ../../../dots/noctalia/plugins/sinnix-bar;
-          # The bar reading-stack widget dispatches the picker by a stable path.
-          home.file.".local/bin/sinnix-picker".source = "${scriptPkgs.sinnix-picker}/bin/sinnix-picker";
 
           home.packages = with pkgs; [
             nvibrant # digital vibrance (nvibrant plugin)

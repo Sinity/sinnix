@@ -97,7 +97,6 @@ start = ["session", "wallpaper", "control-center", "volume", "media", "launcher"
 center = ["tray", "notifications", "clock", "workspaces"]
 end = [
   "sinity/sinnix-bar:capture-strip",
-  "sinity/sinnix-bar:reading-stack",
   "sysmon",
 ]
 

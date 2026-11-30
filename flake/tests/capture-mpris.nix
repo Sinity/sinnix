@@ -135,7 +135,6 @@
                 )
                 [
                   config.sinnix.paths.capturePaths.browser-nav-edges
-                  config.sinnix.paths.capturePaths.reading-stack
                 ];
             message = "Browser evidence must retain private entrances owned by its writer.";
           }

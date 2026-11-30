@@ -156,7 +156,6 @@ mkFeatureModule {
       systemd.tmpfiles.rules = [
         "d ${config.sinnix.paths.capturePaths.browser-nav-edges} 0700 ${user} ${user} -"
         "d ${config.sinnix.paths.capturePaths.chromium-history-api} 0700 ${user} ${user} -"
-        "d ${config.sinnix.paths.capturePaths.reading-stack} 0700 ${user} ${user} -"
       ];
 
       sinnix.runtime.units = {
@@ -183,17 +182,6 @@ mkFeatureModule {
                 "profile"
                 "url"
                 "visit"
-              ];
-            }
-            # Written by the sinnix-reading-stack CLI on every push and pop;
-            # the bar shows the stack through the sinnix-bar plugin.
-            {
-              name = "reading-stack";
-              path = "${config.sinnix.paths.capturePaths.reading-stack}";
-              eventDriven = true;
-              requiredPayloadFields = [
-                "event"
-                "url"
               ];
             }
           ];

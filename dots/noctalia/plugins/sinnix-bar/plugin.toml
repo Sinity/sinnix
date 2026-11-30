@@ -7,7 +7,7 @@ license = "MIT"
 dependencies = ["hyprctl"]
 tags = ["bar", "system", "utility", "hyprland"]
 icon = "layout-dashboard"
-description = "Visible bar affordances for capture and the reading stack."
+description = "Visible bar affordances for capture and the scratchpads."
 
 [[service]]
 id = "probe"
@@ -16,7 +16,3 @@ entry = "service.luau"
 [[widget]]
 id = "capture-strip"
 entry = "capture-strip.luau"
-
-[[widget]]
-id = "reading-stack"
-entry = "reading-stack.luau"

@@ -110,65 +110,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === HISTORY_RETRY) return resumeHistory().catch(reportHistoryError);
 });
 
-async function linkContext(tabId, info, tab) {
-  let captured = {};
-  try {
-    captured = await chrome.tabs.sendMessage(tabId, { type: "link-context" });
-  } catch {
-    // Browser-owned pages do not have a content script.
-  }
-  return {
-    source_url: info.pageUrl || captured.source_url || tab.url || null,
-    source_title: tab.title || captured.source_title || null,
-    target_url: info.linkUrl || captured.target_url || null,
-    target_title: captured.target_title || null,
-    anchor_text: captured.anchor_text || null,
-    ts: Date.now() / 1000,
-  };
-}
-
-async function promptInPage(tabId, message) {
-  const result = await chrome.scripting.executeScript({
-    target: { tabId },
-    func: (promptMessage) => window.prompt(promptMessage, ""),
-    args: [message],
-  });
-  return result[0]?.result;
-}
-
-chrome.commands.onCommand.addListener(async (command) => {
-  if (command !== "push-current-page") return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.url) return;
-  post("/v1/reading-stack/push", {
-    target_url: tab.url,
-    target_title: tab.title || tab.url,
-    anchor_text: tab.title || null,
-    source_url: null,
-    source_title: null,
-    ts: Date.now() / 1000,
-  }).catch(() => {});
-});
-
 chrome.runtime.onInstalled.addListener(() => {
   void deliverPendingLinks();
   void resumeHistory().catch(reportHistoryError);
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: "defer-link", title: "Defer link", contexts: ["link"] });
-    chrome.contextMenus.create({ id: "defer-link-with-note", title: "Defer link with note", contexts: ["link"] });
-  });
-});
-
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (!tab?.id) return;
-  if (info.menuItemId === "defer-link" || info.menuItemId === "defer-link-with-note") {
-    const payload = await linkContext(tab.id, info, tab);
-    if (info.menuItemId === "defer-link-with-note") {
-      const note = await promptInPage(tab.id, "Why defer this link?");
-      if (note === null) return;
-      payload.note = note;
-    }
-    post("/v1/reading-stack/push", payload).catch(() => {});
-    return;
-  }
 });

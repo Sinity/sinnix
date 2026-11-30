@@ -10,8 +10,6 @@ function nearestAnchor(node) {
   return node;
 }
 
-let contextLink = null;
-
 function edgePayload(anchor) {
   return {
     source_url: location.href,
@@ -34,21 +32,6 @@ function captureLink(payload) {
     // The extension may have been reloaded since this document opened.
   }
 }
-
-document.addEventListener(
-  "contextmenu",
-  (ev) => {
-    if (!ev.isTrusted) return; // Page-generated events are not operator input.
-    const a = nearestAnchor(ev.target);
-    contextLink = a && a.href ? edgePayload(a) : null;
-  },
-  { capture: true }
-);
-
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type !== "link-context") return;
-  sendResponse(contextLink || {});
-});
 
 document.addEventListener(
   "click",

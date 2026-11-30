@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-let contextMenuHandler;
 let storageHandler;
 let alarmHandler;
 let startupHandler;
@@ -30,12 +29,6 @@ globalThis.chrome = {
     create: async (name, options) => { alarms.set(name, options); },
     onAlarm: { addListener(handler) { alarmHandler = handler; } },
   },
-  commands: { onCommand: { addListener() {} } },
-  contextMenus: {
-    create() {},
-    removeAll(callback) { callback(); },
-    onClicked: { addListener(handler) { contextMenuHandler = handler; } },
-  },
   history: {
     onVisited: { addListener(handler) { historyHandler = handler; } },
     async getVisits({ url }) {
@@ -57,48 +50,22 @@ globalThis.chrome = {
     },
     onChanged: { addListener(handler) { storageHandler = handler; } },
   },
-  scripting: { executeScript: async () => [{ result: null }] },
-  tabs: {
-    query: async () => [],
-    sendMessage: async () => ({
-      source_url: "https://stale-frame.example/",
-      source_title: "Stale frame",
-      target_url: "https://stale-target.example/",
-      anchor_text: "Stale target",
-    }),
-  },
 };
 
 const [, , backgroundScript, expectedPort, contentScript] = process.argv;
 
 await import(backgroundScript);
 
-await contextMenuHandler(
-  {
-    menuItemId: "defer-link",
-    pageUrl: "https://page.example/",
-    linkUrl: "https://context-link.example/",
-  },
-  { id: 1, title: "Page title", url: "https://tab.example/" },
-);
-
-assert.equal(requests.length, 1);
-assert.equal(requests[0].url, `http://127.0.0.1:${expectedPort}/v1/reading-stack/push`);
-assert.equal(requests[0].payload.target_url, "https://context-link.example/");
-assert.equal(requests[0].payload.source_url, "https://page.example/");
-
-// Exercise the content producer separately from the background relay.
+// Exercise the content producer separately from the background worker.
 const handlers = {};
 const messages = [];
 const captured = [];
-let contextHandler;
 vm.runInNewContext(fs.readFileSync(contentScript, "utf8"), {
   document: { title: "Neutral page", addEventListener: (name, fn) => { handlers[name] = fn; } },
   location: { href: "https://source.example/" },
   chrome: {
     runtime: {
       sendMessage: (message) => { messages.push(message); return Promise.resolve(); },
-      onMessage: { addListener: (fn) => { contextHandler = fn; } },
     },
     storage: { local: { set: async entries => { captured.push(...Object.entries(entries)); } } },
   },
@@ -111,13 +78,10 @@ function event(isTrusted) {
   return { isTrusted, target: anchor, button: 1,
     preventDefault: () => { prevented++; }, stopPropagation() {} };
 }
-for (const kind of ["click", "auxclick", "contextmenu"]) handlers[kind](event(false));
+for (const kind of ["click", "auxclick"]) handlers[kind](event(false));
 assert.equal(messages.length, 0);
 assert.equal(captured.length, 0);
 assert.equal(prevented, 0);
-let context;
-contextHandler({ type: "link-context" }, {}, (value) => { context = value; });
-assert.equal(Object.keys(context).length, 0);
 handlers.click(event(true));
 handlers.auxclick(event(true));
 // A middle click is recorded like any other and left to open its tab.
@@ -126,10 +90,6 @@ assert.equal(captured.length, 2);
 assert.equal(captured[0][1].trigger, "click");
 assert.equal(captured[1][1].trigger, "middle-click");
 assert.equal(prevented, 0);
-handlers.contextmenu(event(true));
-handlers.contextmenu({ ...event(false), target: { ...anchor, href: "https://forged.example/" } });
-contextHandler({ type: "link-context" }, {}, (value) => { context = value; });
-assert.equal(context.target_url, anchor.href);
 
 const [key, payload] = captured[0];
 assert.match(payload.capture_id, /^[a-f0-9]{32}$/);

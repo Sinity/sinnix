@@ -29,8 +29,6 @@ in
           let
             hm = hmFor config;
             inventory = config.sinnix.runtime.inventory;
-            # Bindings render as hl.bind(...) calls in sinnix-startup.lua.
-            bindings = hm.xdg.configFile."hypr/sinnix-startup.lua".text;
             # The id is only known once the CRX is signed, so the policy is
             # generated with it rather than declared here; the derivation
             # below checks the pinned id against the packed archive.
@@ -52,24 +50,10 @@ in
               message = "The browser provenance receiver must be supervised by the user manager.";
             }
             {
-              assertion = lib.hasInfix "sinnix-bar:reading-stack" (
-                builtins.readFile ../../dots/noctalia/config.toml
-              );
-              message = "The reading stack must stay visible on the Noctalia bar.";
-            }
-            {
               assertion = lib.hasInfix "sinnix-capture-browser-nav" (
                 toString hm.systemd.user.services.sinnix-capture-browser-nav.Service.ExecStart
               );
               message = "The browser provenance receiver must execute the declared daemon package.";
-            }
-            {
-              assertion = lib.hasInfix "SUPER + O" bindings && lib.hasInfix "sinnix-picker" bindings;
-              message = "SUPER+O must reach the unified picker that consumes reading-stack entries.";
-            }
-            {
-              assertion = lib.elem ".local/state/sinnix" config.sinnix.persistence.home.directories;
-              message = "Reading-stack working state must outlive the impermanent home.";
             }
             {
               assertion = lib.any (
@@ -81,8 +65,7 @@ in
               assertion =
                 builtins.hasAttr "sinnix-capture-browser-nav" inventory.units
                 && builtins.any (capture: capture.name == "browser-nav-edges") inventory.captures
-                && builtins.any (capture: capture.name == "chromium-history-api") inventory.captures
-                && builtins.any (capture: capture.name == "reading-stack") inventory.captures;
+                && builtins.any (capture: capture.name == "chromium-history-api") inventory.captures;
               message = "The runtime inventory must declare the browser services and their capture lanes.";
             }
           ];

@@ -147,26 +147,14 @@
           pythonPackages = [ "tzdata" ];
           extraPythonPackages = [ sinnix-lib ];
         };
-        reading-stack-suite = mkScriptSuite {
-          name = "sinnix-reading-stack";
-          suiteDir = ../../pkgs/sinnix-reading-stack/tests;
-          scripts = [
-            "sinnix-reading-stack"
-            "sinnix-capture-browser-nav"
-          ];
-          # The stack's state file is published through sinnix_lib.atomic_json;
-          # the suite drives the real publish rather than a stub, so a change
-          # to the atomic write reaches these assertions.
-          extraPythonPackages = [ (pkgs.callPackage ../../pkgs/sinnix-lib/pkg.nix { }) ];
+        capture-browser-nav-suite = mkScriptSuite {
+          name = "sinnix-capture-browser-nav";
+          suiteDir = ../../pkgs/sinnix-capture-browser-nav/tests;
+          scripts = [ "sinnix-capture-browser-nav" ];
+          extraPythonPackages = [ sinnix-lib ];
           nativeBuildInputs = [
             (pkgs.callPackage ../../pkgs/sinnix-capture/pkg.nix { inherit sinnix-lib; })
           ];
-        };
-        picker-suite = mkScriptSuite {
-          name = "sinnix-picker";
-          suiteDir = ../../pkgs/sinnix-picker/tests;
-          scripts = [ "sinnix-picker" ];
-          extraPythonPackages = [ sinnix-lib ];
         };
         ytdlp-suite = mkScriptSuite {
           name = "sinnix-ytdlp";

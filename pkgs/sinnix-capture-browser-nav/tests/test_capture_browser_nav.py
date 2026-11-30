@@ -34,30 +34,6 @@ def test_retry_uses_the_original_click_time_and_id(capture_writer):
     assert recorded["argv"][-3:] == ["--write-once", "--ts", str(observed_at)]
 
 
-def test_large_browser_push_reaches_stack_and_capture(
-    tmp_path, monkeypatch, capture_writer
-):
-    owner = load_script("sinnix-reading-stack")
-    runner = tmp_path / "bin" / "sinnix-reading-stack"
-    runner.write_text(
-        f"#!{sys.executable}\nimport os,sys\n"
-        f"os.execv(sys.executable, [sys.executable, {owner.__file__!r}, *sys.argv[1:]])\n"
-    )
-    runner.chmod(0o700)
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    payload = {
-        "target_url": "https://example.test/",
-        "target_title": "synthetic title " * 12000,
-        "note": 'Unicode Łódź 🙂\nwith quotes " and spaces',
-    }
-    daemon.reading_stack_push(payload)
-    (entry,) = json.loads((tmp_path / "state/sinnix/reading-stack.json").read_text())
-    assert entry["title"] == payload["target_title"]
-    assert entry["note"] == payload["note"]
-    capture = json.loads(capture_writer.read_text())["payload"]
-    assert capture == {"event": "push", **entry}
-
-
 def setup_handler(handler):
     headers = Message()
     for key, value in handler.headers.items():
@@ -164,39 +140,6 @@ def test_history_visit_reply_is_idempotent_through_the_capture_writer(
     assert first["payload"]["capture_id"] != second["payload"]["capture_id"]
 
 
-def test_reading_stack_push_passes_provenance_and_note(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        daemon.subprocess,
-        "run",
-        lambda command, **kwargs: calls.append((command, kwargs)),
-    )
-
-    daemon.reading_stack_push(
-        {
-            "target_url": "https://target.example/article",
-            "target_title": "Target article",
-            "source_url": "https://source.example/list",
-            "source_title": "Source list",
-            "anchor_text": "Read this next",
-            "note": "Compare with the earlier report",
-        }
-    )
-
-    assert len(calls) == 1
-    command, options = calls[0]
-    assert command == ["sinnix-reading-stack", "push", "--json-stdin"]
-    assert json.loads(options.pop("input")) == {
-        "url": "https://target.example/article",
-        "title": "Target article",
-        "source_url": "https://source.example/list",
-        "source_title": "Source list",
-        "anchor_text": "Read this next",
-        "note": "Compare with the earlier report",
-    }
-    assert options == {"text": True, "check": True, "capture_output": True}
-
-
 @pytest.mark.parametrize(
     "framing",
     [
@@ -279,19 +222,24 @@ def test_forged_request_refused_before_body(extra, status, monkeypatch):
 
 
 def test_extension_origin_allows_privileged_cross_site_fetch(monkeypatch):
+    body = json.dumps(
+        {"source_url": "https://a.example/", "target_url": "https://b.example/"}
+    ).encode()
     handler = object.__new__(daemon.Handler)
-    handler.headers = {"Content-Length": "2"}
+    handler.headers = {"Content-Length": str(len(body))}
     setup_handler(handler)
     handler.headers["Origin"] = handler.server.extension_origin
     handler.headers["Sec-Fetch-Site"] = "cross-site"
-    handler.rfile = io.BytesIO(b"{}")
-    handler.path = "/v1/reading-stack/push"
+    handler.rfile = io.BytesIO(body)
+    handler.path = "/v1/link-event"
     responses, calls = [], []
     handler._respond = responses.append
-    monkeypatch.setattr(daemon, "reading_stack_push", lambda *args: calls.append(args))
+    monkeypatch.setattr(
+        daemon, "sinnix_capture_write", lambda *args, **kwargs: calls.append(args)
+    )
     handler.do_POST()
     assert responses == [204]
-    assert calls == [({},)]
+    assert [call[0] for call in calls] == ["browser-nav-edges"]
 
 
 def test_extension_identity_validation(tmp_path, monkeypatch):
