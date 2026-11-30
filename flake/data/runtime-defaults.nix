@@ -65,9 +65,8 @@ let
     # 1.3 GiB) and the free-page watermarks (min_free_kbytes 256 MiB).
     kernel = 2048;
     desktop = desktopMemory.totalMin;
-    # The huge-page reservation for shared buffers (bridge.nix: 2,202 pages,
-    # 4.3 GiB, charged to the unit) plus 1.2 GiB of backends and cache.
-    postgresql = 5632;
+    # Shared buffers (1 GiB, bridge.nix) plus 1.2 GiB of backends and cache.
+    postgresql = 2304;
     sinexd = 1024;
     nats = 128;
     # The Polylogue daemon (1.5 GiB) and the session producer.

@@ -24,7 +24,7 @@ in `hostMemory` and `agentMemory` in `flake/data/runtime-defaults.nix`.
 | Physical memory (`MemTotal`)        | 31.2 |                                                                                                      |
 | Kernel memory and free-page reserve | 2.0  | uncharged slab, vmalloc and stacks (~1.3), `min_free_kbytes` and watermarks (used, not a protection) |
 | Desktop: apps, session, shell       | 6.5  | `MemoryMin` on app (4), session (1.5) and desktop-shell (1)                                          |
-| PostgreSQL                          | 5.5  | `MemoryLow`; 4.3 of it are the huge pages of shared buffers                                          |
+| PostgreSQL                          | 2.25 | `MemoryLow`: 1 GiB of shared buffers plus backends and cache                                         |
 | sinexd                              | 1.0  | `MemoryLow`                                                                                          |
 | NATS, journald capture              | 0.25 | `MemoryLow` 128M each                                                                                |
 | Polylogue daemon                    | 1.5  | `MemoryLow`                                                                                          |
@@ -33,12 +33,12 @@ in `hostMemory` and `agentMemory` in `flake/data/runtime-defaults.nix`.
 | Other system services               | 1.0  | `MemoryLow` on `system.slice`                                                                        |
 | Recovery services                   | 0.25 | `MemoryLow` on `system-critical.slice`                                                               |
 | User capture producers              | 0.5  | `MemoryLow` on the user `background.slice`                                                           |
-| **The most agent work may hold**    | 11.6 | the job plane's `MemoryMax`                                                                          |
+| **The most agent work may hold**    | 14.9 | the job plane's `MemoryMax`                                                                          |
 
 Inside agent work: interactive CLIs (`agent-cli.slice`) keep 3 GiB protected
 and have no ceiling; tool commands and MCP servers (`agent-tool.slice`) stop
 at 5. The job plane (`agent-ctl.slice`) stops at what the protections leave,
-11.6 GiB. That ceiling is a backstop, not the admission limit: it ends one
+14.9 GiB. That ceiling is a backstop, not the admission limit: it ends one
 job that outgrows its reservation before the plane alone can push the
 desktop or a service under its guarantee. A pool slice sets its own limit
 only where it is tighter than the plane's.
@@ -95,18 +95,13 @@ Each live service also has a ceiling that ends a leak inside its own unit:
 The Polylogue daemon, its index build included, must fit 8 GiB resident and
 1 GiB swapped; beyond that the kernel kills it inside its own unit.
 
-PostgreSQL's huge pages (2,202 pages of 2 MiB, 4.3 GiB, reserved at boot for
-4 GiB of shared buffers) are one line with the rest of its memory: the cgroup
-filesystem is mounted with `memory_hugetlb_accounting`, so the pages count in
-`postgresql.service`'s `memory.current` and its 8G high and 9G max include
-them, leaving about 3.7 GiB for backends and page cache. The reservation is
-RAM whether PostgreSQL uses it or not, so it is sized by how hot the pool is:
-on 2026-11-16 `pg_buffercache` (installed in the `postgres` database) showed
-67% of buffers at usage count 3-5 and 14% at 0-1, for a 196 GB database whose
-reads land on the QLC drive. The pool stays at 4 GiB. Shrinking it is worth
-revisiting if, at steady state, more than about 40% of buffers sit at usage
-count 0-1 while the cluster's block reads (`pg_stat_database.blks_read`) and
-the unit's `workingset_refault_file` stay low.
+PostgreSQL keeps 1 GiB of shared buffers in ordinary shared memory, charged to
+`postgresql.service`; its 8G high and 9G max cover the buffers, backends and
+the cluster's page cache. The rest of the 380 GB cluster is read through the
+kernel's page cache. The pool is too small if, at steady state, the buffer hit
+ratio in `pg_stat_database` (`blks_hit / (blks_hit + blks_read)`) falls well
+below 99% while `pg_buffercache` shows most buffers at usage count 4-5 and the
+unit's `workingset_refault_file` climbs.
 
 The cgroup filesystem is mounted with `memory_recursiveprot`: protection a
 consumer does not use passes to its siblings. The user slice's `MemoryLow`

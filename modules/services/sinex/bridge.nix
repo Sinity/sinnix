@@ -90,10 +90,6 @@ let
     RestartSteps = 6;
     RestartMaxDelaySec = "5min";
   };
-  # Reserve unswappable 2 MiB huge pages at boot, before fragmentation limits allocation.
-  # The reservation includes a 6% margin and 32 extra pages for PostgreSQL shared memory.
-  sharedBuffersMiB = 4096;
-  hugePages = (sharedBuffersMiB / 2) * 106 / 100 + 32;
 in
 {
   config = lib.mkIf (options.services ? sinex && cfg.enable) {
@@ -131,11 +127,14 @@ in
     # checkpoints forced by WAL size during a catch-up. Sorts spilled 2.4 TB
     # to temp files at 4MB work_mem. Spills of 16MB and more are logged so
     # the next one names its statement.
+    # The 380 GB cluster is read mostly through the kernel's page cache;
+    # shared buffers hold its hottest pages (on 2026-11-16 about 2.7 GiB of a
+    # 4 GiB pool were at usage count 3-5) without reserving RAM the rest of
+    # the machine cannot use. Ordinary shared memory, not huge pages: a
+    # boot-time reservation is unavailable to everything else.
     services.postgresql.settings = {
-      shared_buffers = "${toString sharedBuffersMiB}MB";
-      # `try` until the host has booted with the reservation: `on` would
-      # refuse to start PostgreSQL while the pages are missing.
-      huge_pages = "try";
+      shared_buffers = "1GB";
+      huge_pages = "off";
       effective_cache_size = "12GB";
       work_mem = "64MB";
       maintenance_work_mem = "512MB";
@@ -145,8 +144,6 @@ in
       # Release query work and its transaction when the owning client exits.
       client_connection_check_interval = "1s";
     };
-
-    boot.kernelParams = [ "hugepages=${toString hugePages}" ];
 
     systemd.tmpfiles.rules = sqliteIndexRules;
     sinnix.persistence.home.directories = lib.optional (lib.hasPrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir) (
@@ -198,11 +195,10 @@ in
         unit = "postgresql.service";
         resourceClass = "live";
         resources = {
-          # The huge pages of shared buffers (4.3G) are charged here; the rest
-          # of the band is backends and page cache of the cluster.
+          # Shared buffers, backends and the cluster's page cache.
           MemoryHigh = "8G";
           MemoryMax = "9G";
-          # The huge pages plus 1.2G of backends and cache stay resident when
+          # Shared buffers plus 1.2G of backends and cache stay resident when
           # the host reclaims. Needs live.slice's MemoryLow (runtime-defaults.nix).
           MemoryLow = mib budget.postgresql;
         };
