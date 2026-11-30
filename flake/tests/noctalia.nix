@@ -6,7 +6,8 @@
     let
       pkgs = inputs.nixpkgs.legacyPackages.${system};
       eglPlatform = import ../../modules/lib/noctalia-egl-platform.nix { inherit pkgs; };
-      noctalia = pkgs.callPackage "${inputs.noctalia}/nix/package.nix" { };
+      # nixpkgs ships the same 5.0.1 source and caches its build.
+      inherit (pkgs) noctalia;
     in
     {
       checks = {
