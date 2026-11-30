@@ -177,9 +177,9 @@ three conditions:
   figure separates the freezes from healthy heavy days, so it acts only on
   the conjunction, judged over each 60 s: refaults at least 40,000 pages/s,
   every task stalled on I/O at least 60% of the time, free swap never above
-  25% and at least 20 tasks blocked on average, held for 5 min on end. That
-  held for 12-59 min in each freeze and at most 3.3 min on any healthy day
-  replayed.
+  25% and at least 20 tasks blocked on average, held for 7 min on end. That
+  held for 11.7-59 min in each freeze and at most 4.2 min on any other day
+  of the month.
 - A fast memory stall: every non-idle task stalled on memory for 300 ms
   within 2 s (a pressure-stall trigger on `/proc/pressure/memory`) while at
   most 10% of RAM is available. A group throttled at its own ceiling, or

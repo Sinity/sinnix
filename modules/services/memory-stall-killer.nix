@@ -107,15 +107,16 @@ mkServiceModule {
         ++ [
           # The thrash this host froze in (11-15, 11-16, 11-23 16:12):
           # file pages re-read from disk with swap nearly full. Replayed
-          # over below's per-second record (60 s windows), no single figure
-          # separates those freezes from healthy heavy days: refaults ran
-          # 41,000-94,000 pages/s (10th percentile) in the freezes but up to
-          # 63,000-105,000 (99th) on 11-01, 11-06 and the night of 11-29;
-          # I/O full and free swap overlap completely; blocked tasks were
-          # 17-38 (10th) in the freezes and 29-211 (99th) on healthy days.
-          # The conjunction below held for 12-59 min on end in each freeze
-          # and for at most 3.3 min on any healthy day replayed (11-01; the
-          # night of 11-29 at most 1.1 min), so it must hold for 5 min.
+          # over below's per-second record of 1-30 November (60 s windows),
+          # no single figure separates those freezes from healthy heavy
+          # days: in the freezes refaults ran 22,000-94,000 pages/s (10th
+          # percentile) against up to 183,000 (99th) on days without any
+          # firing; I/O full, free swap and blocked tasks overlap as well.
+          # The conjunction below held for 11.7-59 min on end in each
+          # freeze and for at most 4.2 min on any other day (11-06; 3.6 on
+          # 11-24, 3.5 on 11-09, 1.1 the night of 11-29), so it must hold for
+          # 7 min: 1.7 times the longest healthy run and 1/1.7 of the
+          # shortest freeze run.
           "--thrash-seconds"
           "60"
           "--thrash-refaults"
@@ -127,7 +128,7 @@ mkServiceModule {
           "--thrash-blocked"
           "20"
           "--thrash-hold"
-          "300"
+          "420"
           # A fast memory stall: every task stalled for 300 ms within 2 s.
           # In the minute before the 30 November kill, windows held at most
           # about 80 ms of full stall until 00:17:14, then 160-600 ms up to
