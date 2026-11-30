@@ -1257,7 +1257,7 @@ def test_each_pool_with_a_declared_slice_runs_in_it(
     assert f"--slice=agent-ctl-{pool}.slice" in fake_systemd.run_argv()
 
 
-def test_measure_units_are_the_last_choice_for_the_oom_killers(
+def test_measure_units_are_the_last_choice_for_the_kernel_oom_killer(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
     fake_pueue.groups["measure"] = 1
@@ -1266,12 +1266,11 @@ def test_measure_units_are_the_last_choice_for_the_oom_killers(
     assert main([str(launch)]) == 0
 
     argv = fake_systemd.run_argv()
-    assert "ManagedOOMPreference=avoid" in argv
     assert "OOMScoreAdjust=100" in argv
     assert "OOMScoreAdjust=900" not in argv
 
 
-def test_build_units_rank_first_for_the_oom_killers(
+def test_build_units_rank_first_for_the_kernel_oom_killer(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
     launch = write_launch(tmp_path, pool="normal")
@@ -1281,7 +1280,6 @@ def test_build_units_rank_first_for_the_oom_killers(
     argv = fake_systemd.run_argv()
     assert "OOMScoreAdjust=900" in argv
     assert "OOMPolicy=kill" in argv
-    assert "ManagedOOMPreference=avoid" not in argv
 
 
 def test_an_out_of_memory_kill_reports_the_observed_outcome(

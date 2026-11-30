@@ -46,6 +46,21 @@ pool = "bulk"
 timeout_seconds = 1800
 admission = { memory_mib = 4096 }
 
+[operations.memory_stall_vm_verify]
+retry_after_reboot = true
+description = "Measure who is killed in a memory shortage, how soon, and that healthy heavy work survives, in a VM"
+exec = ["nix", "build", "--no-link", "--print-out-paths", "--max-jobs", "1", "--cores", "2", ".#heavyChecks.x86_64-linux.memory-stall-vm"]
+pool = "bulk"
+timeout_seconds = 3600
+admission = { memory_mib = 4608 }
+
+[operations.memory_stall_oomd_vm_measure]
+description = "The same VM cases with systemd-oomd's pressure rule instead of memory-stall-killer"
+exec = ["nix", "build", "--no-link", "--print-out-paths", "--max-jobs", "1", "--cores", "2", ".#heavyChecks.x86_64-linux.memory-stall-oomd-vm"]
+pool = "bulk"
+timeout_seconds = 3600
+admission = { memory_mib = 4608 }
+
 # Driver build is bounded to one builder/two cores; runtime QEMU is a direct
 # descendant, so these kernel limits cover the actual pressure workload.
 [operations.earlyoom_pressure_vm_verify]

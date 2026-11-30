@@ -58,23 +58,24 @@ guarantee. When the desktop or a service then grows:
    slow down; the desktop does not, because what it holds below its
    `MemoryMin` is never reclaimed and services below their `MemoryLow` are
    reclaimed only when nothing unprotected is left.
-2. If the jobs stall in reclaim, systemd-oomd ends the job with the most
-   reclaim (job plane above 40% memory pressure for 15 s).
+2. If the whole machine then stalls on memory with little available,
+   memory-stall-killer ends the newest job, tool command or build, whole
+   (see below).
 3. If memory still runs out, the kernel kills by OOM score: job units first
    (900), then rebuilds, tool commands, the CLIs; the desktop and services
    rank below all of them (see below).
 
 Admission stops starting new jobs as soon as free memory falls, so this
 happens only to jobs already running. Step 1 needs room in swap: when zram
-is nearly full (past oomd's 90% `SwapUsedLimit`), admission also keeps free
-memory above oomd's memory line, so that the desktop's growth does not
-carry the host straight into step 2 or 3.
+is nearly full (past 90%), admission also keeps free memory above 10% of
+`MemTotal`, so that the desktop's growth does not carry the host straight
+into step 2 or 3.
 
 An agent's tool commands and MCP servers share one unit,
 `agent-tool-<agent unit>.service`, which `agent-tool-command` starts with the
 agent's first command and which stops when the agent's own unit does. Each
 command runs in its own leaf cgroup of that unit (`cmd-<pid>`) with the memory
-controller enabled, so the kernel and systemd-oomd still act on one command;
+controller enabled, so the kernel and memory-stall-killer act on one command;
 the unit's own process removes the leaves of finished commands. A unit per
 command would be a journal line per command, with no end recorded for a scope.
 A helper launch of an agent CLI that is not a session (a version or help
@@ -133,9 +134,9 @@ inside it at once. No agent slice has a `MemoryHigh`: a `MemoryHigh` below a
 ceiling throttles without ever killing. On the job and tool slices it held
 runaway allocators throttled for minutes; on the CLI slice, with its swap full,
 it held every session asleep while the kernel evicted and re-read the CLIs'
-own code, until the host was rebooted. oomd's pressure rule is not used here
-either: it killed bystanders that were being reclaimed. The victim is chosen by OOM score, and the scores rank the kinds
-of agent work:
+own code, until the host was rebooted. At a ceiling the kernel chooses by OOM
+score, and the scores rank the kinds of agent work (they also rank them for
+the kernel's killer when the whole machine runs out):
 
 1. agentctl job units, `OOMScoreAdjust=900` (measurement jobs 100). A job unit
    carries `OOMPolicy=kill`, so the whole job ends, and agentctl reports it as
@@ -161,21 +162,59 @@ playing measure 1.7 GiB and frames alone 0.4 GiB. Closing a player returns
 that memory; its launcher sets `MALLOC_ARENA_MAX=2` so glibc does not keep
 an arena per finished decoder thread.
 
-systemd-oomd ends sustained thrash before the kernel has to: it kills the job
-with the most reclaim when the job plane's memory pressure stays above 40% for
-15 s (pytest and bulk pools: 50% for 30 s), the tool command with the most
-reclaim when `agent-tool.slice` stays above 50% for 20 s, and the job or tool
-command using the most swap when memory and swap are both more than 90%
-used (about 3.3 GiB still available). pueued, whose children
-are every running job's wrapper, is omitted from oomd's choices
-(`ManagedOOMPreference=omit`). No oomd policy covers a slice that holds an
-agent CLI, the desktop or a service.
+When the whole machine stalls for want of memory, `memory-stall-killer`
+(`modules/services/memory-stall-killer.nix`, one C file in
+`pkgs/memory-stall-killer/`) ends the newest unit of agent work. It fires on
+two shapes:
 
-The same scores apply if the host as a whole runs out (a service or the
-desktop far above its line): job units and tool commands rank above Chrome's
-renderers (200-300) and everything else. earlyoom remains the last resort
-when available memory and swap are both nearly gone and memory pressure is
-high.
+- Thrash, the shape of this host's freezes: zram full, so reclaim can only
+  drop file pages, which are read straight back from disk. Memory pressure
+  stays at 1-12% and `MemAvailable` stays high (file cache counts as
+  available); what shows is the file working-set refault rate
+  (`workingset_refault_file`) and I/O pressure. It acts when, over 10 s,
+  refaults average at least 20,000 pages/s, every task is stalled on I/O at
+  least 50% of the time, and free swap never exceeds 15%. Heavy streaming
+  disk work has the I/O pressure but not the refaults; with free swap the
+  kernel can still move anonymous memory out of the way.
+- A fast memory stall: every non-idle task stalled on memory for 300 ms
+  within 2 s (a pressure-stall trigger on `/proc/pressure/memory`) while at
+  most 10% of RAM is available. A group throttled at its own ceiling, or
+  the only work on an idle machine, stalls just as fully with memory to
+  spare, which the availability gate tells apart.
+
+It kills the newest leaf cgroup holding at least 256 MiB of anonymous memory
+plus swap among the job pools (not pueued's slice, not measurements), the
+tool commands' leaves and the Nix daemon's slice, all at once through
+`cgroup.kill`, and chooses nothing else until that cgroup is empty and 3 s
+have passed. The newest work is what tipped the machine over and has the
+least done. It marks the cgroup as systemd-oomd did, so a job unit ends
+`Result=oom-kill` and agentctl reports it `out-of-memory`; a tool command
+dies with SIGKILL (exit 137). Each kill is one journal line naming the
+cgroup, its memory and swap, its age, its process count and the figures
+that fired it. The interactive sessions, the desktop and services are never
+candidates.
+
+systemd-oomd is off. Its pressure rule reads the monitored group's own
+`memory.pressure` "full" ten-second average and its swap rule reads swap
+fullness, so it was blind to the thrash (memory pressure 1-12%; on 15
+November it considered agent groups 751 times in ten minutes and killed
+nothing) and killed healthy work: Nix evaluation throttled at a 3 GiB
+`MemoryHigh` with memory to spare (June), lanes in their verification phase
+at 10%/5 s (August), an ordinary build and a check with 6.6 GiB available at
+an 80% swap line (November). In the VM check at 10%/2 s it killed a job
+brushing its `MemoryHigh` about 5 s after it started, with 1.9 of 3 GiB
+available, and never acted on a job growing past the machine's memory.
+
+The same scores apply if the kernel's own killer has to act (the thrash
+guard `lru_gen/min_ttl_ms` 1000, or a true out-of-memory): job units and
+tool commands rank above Chrome's renderers (200-300) and everything else.
+The thrash guard acts only from kswapd, never in a group's own reclaim at
+its ceiling, and only when every group's oldest evictable generation is
+younger than a second; a refault cycle through 1-5 GiB of cache at
+80-500 MB/s takes 2-60 s, so the thrash above does not reach it.
+earlyoom remains the process-level last resort when available memory and
+swap are both nearly gone and memory pressure is high, for a shortage no
+agent work explains.
 
 ### Swap
 

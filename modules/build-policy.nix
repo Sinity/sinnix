@@ -142,12 +142,13 @@ in
         serviceConfig = {
           # Places the daemon — and every build process it spawns — under the
           # slice's resource policy. flake/data/runtime-defaults.nix is the
-          # single source of its CPU weight, memory ceilings, and oomd
-          # policy; do not duplicate caps here.
+          # single source of its CPU weight and memory ceilings; do not
+          # duplicate caps here.
           Slice = "nix-build.slice";
-          # Builders inherit this: under host OOM a builder goes before the
-          # desktop and services, but after agentctl jobs, ranked with
-          # rebuilds (docs/resource-control.md, What is killed).
+          # Builders inherit this: when the kernel's own killer acts, a
+          # builder goes before the desktop and services, but after agentctl
+          # jobs, ranked with rebuilds (docs/resource-control.md, What is
+          # killed).
           OOMScoreAdjust = 850;
         };
       };

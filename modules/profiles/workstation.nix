@@ -285,8 +285,11 @@ in
         services.earlyoom = {
           enable = true;
           enableNotifications = true;
-          # Last resort when swap is nearly full and the host stalls; -m5 retains a memory gate because MemAvailable includes cache.
-          # oomd handles thrashing inside the agent budget; this fallback also covers pressure outside it and swap-ineligible jobs.
+          # The process-level last resort, for a shortage memory-stall-killer
+          # cannot end because no agent work qualifies (a runaway desktop
+          # app or session): it acts only when memory and swap are both
+          # nearly gone and memory pressure is high. -m5 retains a memory
+          # gate because MemAvailable includes cache.
           freeMemThreshold = 5;
           # Keep the same RAM floor for SIGKILL: a victim that survives SIGTERM
           # must not hold a fully swapped host between 2.5% and 5% available RAM.
@@ -296,9 +299,8 @@ in
           # below the default half (5%) if SIGTERM cannot recover the host.
           freeSwapThreshold = 10;
           extraArgs = [
-            # No --prefer regex: at the stalled-swap floor oom_score ranks victims,
-            # and slice-scoped oomd handles "kill the runaway build, not the
-            # desktop" at cgroup granularity. Only recovery-critical surfaces are
+            # No --prefer regex: at the stalled-swap floor oom_score ranks
+            # victims. Only recovery-critical surfaces are
             # avoided — agents stay eligible victims, since process-name avoidance
             # is not a containment boundary (per-scope MemoryHigh/Max is).
             "--avoid"
@@ -315,23 +317,14 @@ in
           after = [ "swap.target" ];
         };
 
-        # systemd-oomd is the first-line kill policy. Only sacrificial job/tool
-        # trees opt into pressure/swap monitoring in runtime-defaults.nix;
-        # coordinator and desktop trees stay outside their candidate sets.
-        # earlyoom covers global near-full swap with actual memory stalls.
-        systemd.oomd = {
-          enable = true;
-          # oomd's swap rule acts when both memory and swap are more than this
-          # full. Swap holds cold pages long after the pressure that wrote
-          # them, so the memory side decides: at 90% about 3.3 GiB stays
-          # available, just above the budget's kernel reserve. At 80% the
-          # rule killed ordinary builds on a host with 6.6 GiB available.
-          settings.OOM.SwapUsedLimit = "90%";
-        };
-        # oomd reads its configuration only at start.
-        systemd.services.systemd-oomd.restartTriggers = [
-          config.environment.etc."systemd/oomd.conf".text
-        ];
+        # No systemd-oomd. Its pressure rule reads a group's own memory
+        # pressure, which a group throttled at its own ceiling or reading
+        # files heavily shows as much as one starved by the machine, and its
+        # swap rule reads zram that stays full of cold pages; here both
+        # killed healthy builds and checks. memory-stall-killer
+        # (modules/services/memory-stall-killer.nix) acts on the machine-wide
+        # stall instead.
+        systemd.oomd.enable = false;
 
         # Devshell/agent scratch belongs on /realm NVMe, not the RAM-backed /tmp
         # tmpfs: `nix develop` uses `nix-shell.*` and `nix-develop-*` scratch

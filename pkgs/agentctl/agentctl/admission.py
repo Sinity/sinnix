@@ -1,8 +1,8 @@
 """Memory admission across pools: a job starts when the host has room for it.
 
 Each pueue group admits its own jobs, so groups alone let several large builds
-start together and overrun the memory the host has free, where the kernel or
-systemd-oomd kills one of them. A job with a memory reservation is therefore
+start together and overrun the memory the host has free, where
+memory-stall-killer or the kernel kills one of them. A job with a memory reservation is therefore
 added to pueue stashed and released into its group only when
 
 - its group is running and has a free slot, so a released job starts at once
@@ -16,10 +16,10 @@ Free memory is the host's ``MemAvailable`` less ``MARGIN_MIB`` for the
 desktop and the live services to grow into, less the growth still
 expected from jobs already admitted: for a running job, its reservation less
 what it holds now that reclaim cannot free; for a released job that has not
-started, its whole reservation. When swap cannot take that growth without passing
-systemd-oomd's ``SwapUsedLimit``, free memory must also stay above oomd's
-memory line (the same fraction of ``MemTotal``), where it would start
-killing jobs. When the job plane has a ``MemoryMax``, the plane's own room
+started, its whole reservation. When zram cannot take that growth without
+passing ``SWAP_FULL_FRACTION``, free memory must also stay above the same
+fraction's line of ``MemTotal``: with no swap left to compress into, growth
+below it stalls the machine, and memory-stall-killer ends the newest job. When the job plane has a ``MemoryMax``, the plane's own room
 under it (ceiling less current use less the same growth) bounds free memory
 too. A held job larger than free memory starts anyway when waiting cannot
 help: when what every running job holds (any pool, reserved or not, by its
@@ -59,9 +59,9 @@ PLANE_SLICE = f"{POOL_SLICE_PREFIX}.slice"
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 BUILDERS_CGROUP = CGROUP_ROOT / "nix.slice" / "nix-build.slice"
 MEMINFO = Path("/proc/meminfo")
-OOMD_CONFIG = Path("/etc/systemd/oomd.conf")
-# systemd-oomd's own default for SwapUsedLimit.
-DEFAULT_SWAP_USED_LIMIT = 0.9
+# zram this full has no room left to compress cold pages into (it was
+# systemd-oomd's swap line until oomd was removed; the value stayed).
+SWAP_FULL_FRACTION = 0.9
 # How long a held job that does not fit may be passed by smaller ones. Long
 # enough that a type check slips in beside a running build, short enough that
 # a full check is not starved by a stream of small jobs.
@@ -97,15 +97,15 @@ class Plane:
     units_mib: Mapping[str, int] = field(default_factory=dict)
     # The host's MemAvailable at the moment of the read.
     available_mib: int | None = None
-    # MemTotal, SwapTotal and swap in use, for systemd-oomd's swap rule.
+    # MemTotal, SwapTotal and swap in use, for the swap-full line.
     total_mib: int = 0
     swap_total_mib: int = 0
     swap_used_mib: int = 0
     # What the Nix daemon's builders hold now: builders a job started run
     # outside its unit.
     builders_mib: int = 0
-    # oomd's SwapUsedLimit as a fraction.
-    swap_limit: float = DEFAULT_SWAP_USED_LIMIT
+    # The swap-full line as a fraction.
+    swap_limit: float = SWAP_FULL_FRACTION
 
 
 def _meminfo(meminfo: Path = MEMINFO) -> dict[str, int]:
@@ -125,19 +125,6 @@ def _meminfo(meminfo: Path = MEMINFO) -> dict[str, int]:
 def _available_mib(meminfo: Path = MEMINFO) -> int | None:
     """``MemAvailable``: free memory plus what reclaim can free without swap."""
     return _meminfo(meminfo).get("MemAvailable")
-
-
-def _swap_used_limit(config: Path = OOMD_CONFIG) -> float:
-    """systemd-oomd's ``SwapUsedLimit``: it kills agent work when both memory
-    and swap are more than this fraction used."""
-    try:
-        for line in config.read_text().splitlines():
-            name, _, value = line.strip().partition("=")
-            if name.strip() == "SwapUsedLimit" and value.strip().endswith("%"):
-                return float(value.strip()[:-1]) / 100
-    except (OSError, ValueError):
-        pass
-    return DEFAULT_SWAP_USED_LIMIT
 
 
 def _unreclaimable_mib(cgroup: Path) -> int | None:
@@ -170,7 +157,6 @@ def read_plane() -> Plane | None:
         "total_mib": memory.get("MemTotal", 0),
         "swap_total_mib": memory.get("SwapTotal", 0),
         "swap_used_mib": memory.get("SwapTotal", 0) - memory.get("SwapFree", 0),
-        "swap_limit": _swap_used_limit(),
         "builders_mib": _unreclaimable_mib(BUILDERS_CGROUP) or 0,
     }
     available = host["available_mib"]
@@ -276,14 +262,13 @@ class Plan:
 def _free(
     plane: Plane | None, margin: int, growth: int, need: int = 0
 ) -> tuple[int | None, str]:
-    """Free memory and which bound sets it: the host, the host near
-    systemd-oomd's swap rule, or the plane's ceiling.
+    """Free memory and which bound sets it: the host, the host with zram
+    nearly full, or the plane's ceiling.
 
-    oomd kills agent work once memory and swap are both more than
-    ``swap_limit`` used. While swap can take the new growth without passing
-    that line, the kernel can make room by swapping; once it cannot, the
-    desktop's and services' growth (the margin) has to fit above oomd's
-    memory line too.
+    While swap can take the new growth without passing ``swap_limit``, the
+    kernel can make room by compressing cold pages; once it cannot, the
+    desktop's and services' growth (the margin) has to fit above the same
+    fraction's line of memory too.
     """
     bounds: list[tuple[int, str]] = []
     if plane is not None and plane.available_mib is not None:

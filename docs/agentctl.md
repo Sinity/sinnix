@@ -134,7 +134,7 @@ queued row a `wait` reason: `group-paused`, `dependencies`, `pool-full` (with
 the jobs holding the pool), `priority-order` or `ready`. A job held by
 [memory admission](#memory-admission) has phase `waiting-memory` and reason
 `memory` (its `memory_mib`, the `free_mib` it was compared with, `bound`
-saying whether host memory, host memory near oomd's swap rule (`swap`) or
+saying whether host memory, host memory with zram nearly full (`swap`) or
 the job plane's ceiling set that, `running` with each running job and the
 memory it holds and `builders_mib` for the Nix builders, which are what the
 wait is for, and `behind`
@@ -181,12 +181,11 @@ attempt 1. A retry never overwrites an earlier attempt.
 | `cancelled` | 130  | the job was cancelled                                            |
 | `vanished`  | 126  | the unit's terminal status could not be observed                 |
 | (refused)   | 125  | refused before starting (vanished workdir, unresolvable command) |
-| `out-of-memory` | 121 | the kernel or systemd-oomd killed the unit (`Result=oom-kill`) |
+| `out-of-memory` | 121 | the kernel or memory-stall-killer killed the unit (`Result=oom-kill`) |
 
-An `out-of-memory` job records a kernel or systemd-oomd kill; the log ends
-with `killed: out of memory (docs/resource-control.md)`. Use the kernel and
-systemd-oomd journals to distinguish a unit or slice ceiling from host-wide
-pressure ([resource control](resource-control.md)). Job units carry
+An `out-of-memory` job records a kernel or memory-stall-killer kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
+Use the kernel and `memory-stall-killer.service` journals to distinguish a
+unit or slice ceiling from a stall of the whole machine ([resource control](resource-control.md)). Job units carry
 `OOMPolicy=kill`, so the whole unit ends with the killed process. Compare the
 outcomes' `memory_peak_mib` (the unit's peak, page cache included) with the
 operation's `admission` and the applicable memory limits when diagnosing it.
@@ -284,12 +283,12 @@ climbs to its peak, less the growth still expected from jobs already
 admitted: the part of each running reservation its job does not hold yet
 (non-reclaimable memory, `memory.current` less clean page cache) and the
 whole reservation of each released job that has not started. zram swap is
-held in RAM, and systemd-oomd kills jobs once memory and swap are both more
-than its `SwapUsedLimit` (90%) used. So when swap cannot take that growth
-without passing the limit, free memory must also stay above oomd's memory
-line, the same fraction of `MemTotal` (3.1 GiB); admission reads the limit
-from `/etc/systemd/oomd.conf`, and the wait line then says `above the
-out-of-memory line (swap nearly full)`. A running job
+held in RAM, and with it more than 90% used there is no room left to
+compress cold pages into, so further growth stalls the machine, where
+memory-stall-killer ends the newest job. So when swap cannot take that
+growth without passing 90%, free memory must also stay above 10% of
+`MemTotal` (3.1 GiB), and the wait line then says `above the out-of-memory
+line (swap nearly full)`. A running job
 is charged that difference only for its first five minutes, the time by
 which 95% of jobs reach 90% of their peak; after that it is charged what it
 holds, which `MemAvailable` already shows, and a job that grows later is met

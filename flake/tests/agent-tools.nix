@@ -438,8 +438,6 @@ in
             && !(budget ? MemoryHigh)
             && !(budget ? MemorySwapMax)
             && budget ? TasksMax
-            && !(budget ? ManagedOOMMemoryPressure)
-            && !(budget ? ManagedOOMSwap)
             &&
               lib.max (sliceBytes managedWork.MemoryMax) (sliceBytes userSlices.agent-tool.MemoryMax)
               + (hostBudget.kernel + hostBudget.protected) * 1024 * 1024
@@ -454,38 +452,12 @@ in
             && managedWork.CPUWeight < userSlices.app.CPUWeight
             && !(managedWork ? MemoryHigh)
             && !(userSlices.agent-tool ? MemoryHigh)
-            && managedWork.ManagedOOMSwap == "kill"
-            && managedWork.ManagedOOMMemoryPressure == "kill"
-            && managedWork.ManagedOOMMemoryPressureLimit == "40%"
-            && managedWork.ManagedOOMMemoryPressureDurationSec == "15s"
-            && userSlices.agent-tool.ManagedOOMSwap == "kill"
-            && userSlices.agent-tool.ManagedOOMMemoryPressure == "kill"
-            # These trees have no monitored ancestor either: no oomd candidate
-            # may contain the coordinator or basic desktop interactivity.
-            &&
-              lib.all
-                (name: !(userSlices.${name} ? ManagedOOMMemoryPressure) && !(userSlices.${name} ? ManagedOOMSwap))
-                [
-                  "agent-cli"
-                  "app"
-                  "session"
-                  "desktop"
-                  "desktop-shell"
-                ]
-            # Interactive agents are protected and never capped, throttled
-            # or given a pressure kill that would take the coordinator.
+            # Interactive agents are protected and never capped or throttled.
             && userSlices.agent-cli ? MemoryLow
             && !(userSlices.agent-cli ? MemoryHigh)
             && !(userSlices.agent-cli ? MemoryMax)
             && !(userSlices.agent-cli ? MemorySwapMax)
-            && !(userSlices.agent-cli ? ManagedOOMMemoryPressure)
             && userSlices.agent-cli.CPUWeight > userSlices.agent-tool.CPUWeight
-            && !(poolSlices.agent-ctl-agent ? ManagedOOMPreference)
-            && !(poolSlices.agent-ctl-agent ? ManagedOOMMemoryPressure)
-            && !(poolSlices.agent-ctl-agent ? ManagedOOMSwap)
-            # No extra pytest-parent trigger; plane-wide monitoring still
-            # makes every eligible test job a candidate under sustained thrash.
-            && !(poolSlices.agent-ctl-pytest ? ManagedOOMMemoryPressure)
             && poolSlices.agent-ctl-pytest.CPUWeight == 200
             # A pool sets a memory limit only where it is tighter than the
             # plane's, and throttles below its own ceiling.
@@ -497,14 +469,12 @@ in
                 && sliceBytes slice.MemoryHigh < sliceBytes slice.MemoryMax
               )
             ) (lib.attrValues poolSlices)
-            && poolSlices.agent-ctl-pytest-heavy.ManagedOOMMemoryPressure == "kill"
             && poolSlices.agent-ctl-pytest-heavy.CPUWeight == 200
             && !(poolSlices.agent-ctl-bulk ? IOReadBandwidthMax)
             # Every pool's swap fits inside the plane's.
             && lib.all (slice: sliceBytes slice.MemorySwapMax <= sliceBytes managedWork.MemorySwapMax) (
               lib.attrValues poolSlices
             )
-            && poolSlices.agent-ctl-bulk.ManagedOOMMemoryPressure == "kill"
             && poolSlices.agent-ctl-bulk.CPUWeight == 20
             && lib.all (slice: slice.IOAccounting == true) (lib.attrValues poolSlices)
           )

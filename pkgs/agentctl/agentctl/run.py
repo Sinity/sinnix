@@ -113,7 +113,8 @@ POLICY_POOLS = frozenset(
 )
 DEFAULT_SLICE_POOL = "normal"
 # Measurements cannot be retried without losing the run, so their units rank
-# low for the kernel OOM killer and last for oomd within their own cgroup.
+# low for the kernel OOM killer (memory-stall-killer never chooses their
+# slice).
 PROTECTED_POOLS = frozenset({"measure"})
 RUN_EXECUTABLE = "agentctl-run"
 DESCRIPTION_PREFIX = "agentctl"
@@ -584,7 +585,6 @@ def _service_command(
         # A kernel OOM kill of any process ends the whole unit at once
         # (memory.oom.group), so a job never continues with a killed child.
         "OOMPolicy=kill",
-        *(("ManagedOOMPreference=avoid",) if pool in PROTECTED_POOLS else ()),
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",
         f"StandardError=append:{log_path}",
@@ -621,7 +621,8 @@ def _classify(
         return Outcome.VANISHED, VANISHED_EXIT_CODE
     if properties.get("Result") == "timeout":
         return Outcome.TIMEOUT, TIMEOUT_EXIT_CODE
-    # The kernel's and systemd-oomd's kills both end the unit with this result.
+    # Kills by the kernel and by memory-stall-killer (which marks the unit's
+    # cgroup for systemd the way systemd-oomd did) end the unit this way.
     if properties.get("Result") == "oom-kill":
         return Outcome.OUT_OF_MEMORY, OUT_OF_MEMORY_EXIT_CODE
     try:

@@ -335,9 +335,10 @@ rec {
       # Only work that can run away has a ceiling: the tool slice and the
       # job plane, each within what the protections leave for agent work
       # (memoryBudget above, docs/resource-control.md). Interactive
-      # sessions have none. When the host as a whole runs short, the
-      # kernel's OOM killer picks by score: job units 900, tool commands
-      # 800, the CLIs 300.
+      # sessions have none. When the whole machine stalls on memory,
+      # memory-stall-killer ends the newest job, tool command or build;
+      # if the kernel's own killer has to act, it picks by score: job units
+      # 900, tool commands 800, the CLIs 300.
       # No slice under it has a MemoryHigh. Here a MemoryHigh held runaway
       # allocators, and on the CLI slice every session, throttled for
       # minutes to hours without ever reaching a ceiling, while oomd's
@@ -368,10 +369,8 @@ rec {
         # held every session asleep for 90 minutes while the kernel evicted
         # and re-read the CLIs' own code; a ceiling would kill a session to
         # protect builds. Runaway work is bounded where it runs (the tool
-        # slice and the job plane), and host-wide shortage kills by OOM
-        # score, which ranks the CLIs last. No oomd policy: every in-process
-        # subagent shell is a child of the coordinator's Claude process in
-        # the same scope, so oomd would take the session down with it.
+        # slice and the job plane); memory-stall-killer never chooses a
+        # session, and the kernel's killer ranks the CLIs last.
         TasksMax = 8192;
       };
       # Tool commands and MCP servers use a sibling slice with its own
@@ -381,16 +380,9 @@ rec {
         # Just below agent-cli.slice, so the coordinator wins CPU contention
         # against its own tools.
         CPUWeight = 90;
-        # The ceiling ends a runaway command (the largest at score 800); the
-        # pressure rule ends sustained thrash among many commands.
+        # The ceiling ends a runaway command (the largest at score 800).
         MemoryMax = mib agentMemory.toolMax;
         MemorySwapMax = "2G";
-        ManagedOOMMemoryPressure = "kill";
-        ManagedOOMMemoryPressureLimit = "50%";
-        ManagedOOMMemoryPressureDurationSec = "20s";
-        # At oomd's global swap threshold, offer command scopes (not
-        # coordinator sessions) to its swap ranking.
-        ManagedOOMSwap = "kill";
         TasksMax = 8192;
       };
       # The live class's user units (the session producer, Polylogue's live
@@ -457,19 +449,6 @@ rec {
         # A job's own cold pages are cheaper to page than its page cache is to
         # re-read.
         MemorySwapMax = "2G";
-        # Sustained reclaim among several jobs below the ceiling: monitor the
-        # whole plane so every pool contributes eligible job units. 40% full
-        # PSI means all runnable work is stalled for two fifths of
-        # the sampling window; 15s above it tolerates short allocation bursts
-        # but sacrifices the job with most reclaim before minutes of thrash.
-        # Only descendants are selected, so pueued and job units are candidates;
-        # agent-cli and the desktop are outside this tree.
-        ManagedOOMMemoryPressure = "kill";
-        ManagedOOMMemoryPressureLimit = "40%";
-        ManagedOOMMemoryPressureDurationSec = "15s";
-        # At oomd's global swap threshold (workstation.nix), rank eligible
-        # descendants by swap use, even without local pressure.
-        ManagedOOMSwap = "kill";
       };
       agent-ctl-work = {
         IOAccounting = true;
@@ -506,9 +485,6 @@ rec {
         IOAccounting = true;
         CPUWeight = 200;
         MemorySwapMax = "2G";
-        ManagedOOMMemoryPressure = "kill";
-        ManagedOOMMemoryPressureLimit = "50%";
-        ManagedOOMMemoryPressureDurationSec = "30s";
       };
       # Short, bounded pytest selections (one file, one worker's focused
       # check): a separate pool so they never queue behind the corpus.
@@ -518,18 +494,12 @@ rec {
         MemoryHigh = "4G";
         MemoryMax = "5G";
         MemorySwapMax = "1G";
-        ManagedOOMMemoryPressure = "kill";
-        ManagedOOMMemoryPressureLimit = "50%";
-        ManagedOOMMemoryPressureDurationSec = "30s";
       };
       # Bulk work yields to interactive reads.
       agent-ctl-bulk = {
         IOAccounting = true;
         CPUWeight = 20;
         MemorySwapMax = "2G";
-        ManagedOOMMemoryPressure = "kill";
-        ManagedOOMMemoryPressureLimit = "50%";
-        ManagedOOMMemoryPressureDurationSec = "30s";
       };
       # Focused Cargo test builds, 2-7 GiB each.
       agent-ctl-normal = {

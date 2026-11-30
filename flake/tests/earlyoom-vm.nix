@@ -28,6 +28,14 @@
       };
     in
     {
+      heavyChecks.memory-stall-vm = import ./memory-stall-vm.nix {
+        inherit pkgs host;
+        killer = "stall-killer";
+      };
+      heavyChecks.memory-stall-oomd-vm = import ./memory-stall-vm.nix {
+        inherit pkgs host;
+        killer = "oomd";
+      };
       packages.earlyoom-real-pressure-driver =
         (import ./earlyoom-real-pressure.nix { inherit pkgs host; }).driver;
       heavyChecks.earlyoom-emergency-vm = pkgs.testers.runNixOSTest {
