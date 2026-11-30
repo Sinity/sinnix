@@ -69,7 +69,7 @@
     # own nixpkgs: its shared crates need a newer rustc than Sinnix's.
     # When changing the release, run `update polylogue-rewrite`. It fetches
     # the package from sinity.cachix.org before updating the lock.
-    polylogue-rewrite.url = "github:Sinity/polylogue/29b3675948ff1ce29a8097c0e35b1ffb12e4285f";
+    polylogue-rewrite.url = "github:Sinity/polylogue/8a65e96d3edc04428c71ffaa2da95abab29c7970";
 
     # Private repo — fetch via HTTPS through the local gh/git credential helper.
     yt-polisher = {
