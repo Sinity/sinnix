@@ -148,10 +148,8 @@ let
       if [ "$managed" = 1 ]; then
         exec "''${app[@]}"
       fi
-      # A named scope attributes this closed binary's I/O; its write ceiling
-      # keeps bursts below the rate that stalls the desktop.
+      # A named scope attributes this closed binary's I/O.
       exec systemd-run --user --scope --quiet --collect --unit="app-chatgpt-$$" \
-        --property=IOWriteBandwidthMax="$state 30M" \
         "''${app[@]}"
     '';
   };

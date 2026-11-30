@@ -181,7 +181,6 @@ mkFeatureModule {
               Type = "exec";
               ExecStart = "${lib.getExe scriptPkgs.chatgpt-app} --systemd-service";
               Environment = "CHATGPT_APP_HOME=${chatgptState}";
-              IOWriteBandwidthMax = "${chatgptState} 30M";
               Restart = "on-failure";
               RestartSec = "10s";
             };
