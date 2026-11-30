@@ -770,6 +770,13 @@ in
       '';
     };
 
+    beads-migrate = {
+      description = "Move every task store to stock bd 1.3.4 with a verified backup (run once after the reboot that installs it)";
+      script = ''
+        exec ${scriptPkgs.beads-migrate}/bin/beads-migrate "$@"
+      '';
+    };
+
     host-smoke-terminal = {
       description = "Run an opt-in tmux-driven host smoke probe for interactive terminal integrations";
       script = hostSmokeTerminalScript;
@@ -837,6 +844,11 @@ in
       name = "agenix";
       category = "Maintain";
       description = "Manage encrypted secrets";
+    }
+    {
+      name = "beads-migrate";
+      category = "Maintain";
+      description = "Move the task stores to stock bd 1.3.4 with verified backups";
     }
     {
       name = "smoke";

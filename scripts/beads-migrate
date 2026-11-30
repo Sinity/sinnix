@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: Move every task store under /realm/state/tasks from the retired patched bd to stock bd 1.3.4, with a verified backup of each
+# runtimeInputs: coreutils git dolt systemd
+"""Move the task stores from the retired patched bd to stock bd 1.3.4.
+
+The patched build was cut from an upstream main commit whose schema is v67;
+stock 1.3.4 knows v66 and refuses a v67 store. Migration 0067 only added
+empty tables (issue_versions, store_epoch) and an unused column
+(current_revision on issues and wisps), and its clone-local twin 0026 is the
+wisps column. Stock 1.3.4 numbers a different clone-local migration 0026.
+Per store this command:
+
+1. starts the store's Dolt server with the old binary, records its table
+   counts and HEAD, and exports it to JSONL;
+2. stops the server and copies the whole store directory, byte for byte, to
+   <backup-root>/<store>/store (the original bytes survive there);
+3. reverts 0067 offline with dolt (refusing if its tables hold rows), drops
+   the old clone-local 0026 record, and commits;
+4. starts the server with stock bd, runs `bd migrate schema`, and verifies
+   the counts, `bd ready`, `bd show` of a known issue, a fresh export equal to
+   the first, and schema v66;
+5. makes the store directory a git repository if it is not one, which stock
+   `bd serve` needs to find a root.
+
+It stops at the first store that fails and prints how to restore it. A store
+whose backup records a completed verification is skipped, so a second run
+continues where the first stopped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DEFAULT_OLD_BD = "/realm/state/tasks-backup-20261130/old-bd-1.2.2-patched/bin/bd"
+COUNTS = (
+    "SELECT (SELECT COUNT(*) FROM issues) AS issues, (SELECT COUNT(*) FROM dependencies) AS dependencies, "
+    "(SELECT COUNT(*) FROM comments) AS comments, (SELECT COUNT(*) FROM labels) AS labels, (SELECT COUNT(*) FROM wisps) AS wisps"
+)
+AUTHOR = "beads-migrate <beads-migrate@localhost>"
+
+
+class Failed(Exception):
+    pass
+
+
+def now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Store:
+    def __init__(self, root: Path, backup_root: Path, args: argparse.Namespace):
+        self.root = root
+        self.name = root.name
+        self.beads = root / ".beads"
+        self.backup = backup_root / self.name
+        self.state_path = self.backup / "state.json"
+        self.args = args
+        meta = json.loads((self.beads / "metadata.json").read_text())
+        self.database = meta.get("dolt_database") or self.name
+        if meta.get("dolt_mode") != "server":
+            raise Failed(f"{self.name}: dolt_mode is {meta.get('dolt_mode')!r}; this command handles server-mode stores")
+
+    def state(self) -> dict:
+        try:
+            return json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def save(self, **values) -> None:
+        state = {**self.state(), **values, "updated_at": now()}
+        self.backup.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=1) + "\n")
+        tmp.replace(self.state_path)
+
+    def bd(self, binary: str, *args: str, check: bool = True, timeout: int = 900) -> subprocess.CompletedProcess:
+        env = {**os.environ, "BEADS_DIR": str(self.beads), "BD_NON_INTERACTIVE": "1"}
+        result = subprocess.run([binary, *args], cwd=self.beads, env=env, capture_output=True, text=True, timeout=timeout)
+        if check and result.returncode != 0:
+            raise Failed(f"{self.name}: `{Path(binary).name} {' '.join(args)}` exited {result.returncode}: {(result.stderr or result.stdout).strip()[:600]}")
+        return result
+
+    def sql(self, binary: str, query: str) -> list[dict]:
+        out = self.bd(binary, "--json", "--readonly", "sql", query).stdout
+        value = json.loads(out)
+        if not isinstance(value, list):
+            raise Failed(f"{self.name}: unexpected SQL answer {out[:300]}")
+        return value
+
+    def dolt(self, query: str) -> list[dict]:
+        data = self.beads / "dolt" / self.database
+        result = subprocess.run(
+            [self.args.dolt, "sql", "-r", "json", "-q", query], cwd=data, capture_output=True, text=True, timeout=900
+        )
+        if result.returncode != 0:
+            raise Failed(f"{self.name}: dolt `{query[:80]}` exited {result.returncode}: {result.stderr.strip()[:600]}")
+        text = result.stdout.strip()
+        if not text:
+            return []
+        return json.loads(text).get("rows", [])
+
+    def server_pid(self) -> int | None:
+        try:
+            pid = int((self.beads / "dolt-server.pid").read_text().strip())
+        except (OSError, ValueError):
+            return None
+        return pid if Path(f"/proc/{pid}").exists() else None
+
+    def start_server(self, binary: str) -> None:
+        # On a loaded host a Dolt server has been seen to hang before it
+        # listens; a fresh start then opens the same store in a second.
+        for attempt in range(3):
+            started = self.bd(binary, "dolt", "start", check=False)
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                if self.bd(binary, "--readonly", "sql", "SELECT 1", check=False).returncode == 0:
+                    return
+                time.sleep(1)
+            self.stop_server(binary)
+        raise Failed(f"{self.name}: its Dolt server does not answer: {(started.stdout + started.stderr).strip()[:400]}")
+
+    def stop_server(self, binary: str) -> None:
+        pid = self.server_pid()
+        self.bd(binary, "dolt", "stop", check=False)
+        deadline = time.monotonic() + 60
+        while pid is not None and Path(f"/proc/{pid}").exists():
+            if time.monotonic() > deadline:
+                raise Failed(f"{self.name}: Dolt server {pid} did not stop within 60 s")
+            time.sleep(0.5)
+
+    def export(self, binary: str, target: Path) -> list[dict]:
+        # A large store on a busy host can drop the client connection
+        # mid-read; an export is read-only, so it is simply repeated.
+        for attempt in range(3):
+            result = self.bd(binary, "--readonly", "export", "-o", str(target), check=False)
+            if result.returncode == 0:
+                break
+            if "invalid connection" not in result.stderr and "i/o timeout" not in result.stderr or attempt == 2:
+                raise Failed(f"{self.name}: export exited {result.returncode}: {result.stderr.strip()[:600]}")
+            time.sleep(5)
+        return [json.loads(line) for line in target.read_text().splitlines() if line.strip()]
+
+
+def migrate(store: Store, args: argparse.Namespace) -> dict:
+    report: dict = {"store": store.name, "started_at": now()}
+    state = store.state()
+    if state.get("stage") == "verified":
+        return {**report, "outcome": "skipped", "reason": f"verified at {state.get('verified_at')}; backup {store.backup}"}
+    store.backup.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+
+    if state.get("stage") not in {"copied", "reverted"}:
+        # 1. observe and export with the old binary
+        store.start_server(args.old_bd)
+        version = store.sql(args.old_bd, "SELECT MAX(version) AS v FROM schema_migrations")[0]["v"]
+        if int(version) != 67:
+            raise Failed(f"{store.name}: schema is v{version}, expected v67 from the patched build")
+        counts = store.sql(args.old_bd, COUNTS)[0]
+        head = store.sql(args.old_bd, "SELECT DOLT_HASHOF('HEAD') AS h")[0]["h"]
+        rows = store.export(args.old_bd, store.backup / "before.jsonl")
+        known = next((r["id"] for r in rows if r.get("status") != "closed"), rows[0]["id"] if rows else None)
+        store.save(stage="exported", exported=len(rows), counts=counts, head_before=head, known_id=known, old_bd=os.path.realpath(args.old_bd))
+        # 2. stop and copy byte for byte
+        store.stop_server(args.old_bd)
+        copy = store.backup / "store"
+        if copy.exists():
+            aside = store.backup / f"store.partial-{int(time.time())}"
+            copy.rename(aside)
+            report["set_aside_partial_copy"] = str(aside)
+        t_copy = time.monotonic()
+        subprocess.run(
+            ["cp", "-a", "--reflink=auto"]
+            + (["--no-preserve=ownership"] if args.no_preserve_ownership else [])
+            + [str(store.root), str(copy)],
+            check=True,
+        )
+        files = sum(len(f) for _, _, f in os.walk(copy))
+        store.save(stage="copied", copy=str(copy), copy_files=files, copy_seconds=round(time.monotonic() - t_copy, 1))
+    state = store.state()
+
+    if state["stage"] == "copied":
+        # 3. revert the pre-release migration offline
+        if store.server_pid() is not None:
+            store.stop_server(args.old_bd)
+        for table in ("issue_versions", "store_epoch"):
+            present = store.dolt(f"SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '{table}'")
+            if present and present[0]["n"]:
+                held = store.dolt(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
+                if held:
+                    raise Failed(f"{store.name}: {table} holds {held} rows; migration 0067 is not empty here")
+                store.dolt(f"DROP TABLE {table}")
+        for table in ("issues", "wisps"):
+            has = store.dolt(
+                "SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = DATABASE() "
+                f"AND table_name = '{table}' AND column_name = 'current_revision'"
+            )
+            if has and has[0]["n"]:
+                store.dolt(f"ALTER TABLE {table} DROP COLUMN current_revision")
+        store.dolt("DELETE FROM schema_migrations WHERE version = 67")
+        store.dolt("DELETE FROM ignored_schema_migrations WHERE version = 26")
+        if store.dolt("SELECT COUNT(*) AS n FROM dolt_status")[0]["n"]:
+            store.dolt(f"CALL DOLT_COMMIT('-Am', 'Revert pre-release schema migration 0067 for stock bd 1.3.4', '--author', '{AUTHOR}')")
+        store.save(stage="reverted")
+
+    # 4. stock binary: start, migrate, verify
+    t_mig = time.monotonic()
+    store.start_server(args.new_bd)
+    migrated = store.bd(args.new_bd, "migrate", "schema", check=False)
+    report["migrate_schema"] = {"exit": migrated.returncode, "output": (migrated.stdout + migrated.stderr).strip()[-800:]}
+    report["migration_seconds"] = round(time.monotonic() - t_mig, 1)
+    state = store.state()
+    version = store.sql(args.new_bd, "SELECT MAX(version) AS v FROM schema_migrations")[0]["v"]
+    if int(version) != 66:
+        raise Failed(f"{store.name}: stock bd reports schema v{version} after migration, expected v66")
+    counts = store.sql(args.new_bd, COUNTS)[0]
+    if counts != state["counts"]:
+        raise Failed(f"{store.name}: counts changed: before {state['counts']}, after {counts}")
+    store.bd(args.new_bd, "--json", "--readonly", "ready", "--limit", "1")
+    if state.get("known_id"):
+        shown = json.loads(store.bd(args.new_bd, "--json", "--readonly", "show", state["known_id"]).stdout)
+        shown = shown[0] if isinstance(shown, list) else shown
+        if shown.get("id") != state["known_id"]:
+            raise Failed(f"{store.name}: bd show {state['known_id']} answered {shown.get('id')}")
+    before = {r["id"]: r for r in (json.loads(l) for l in (store.backup / "before.jsonl").read_text().splitlines() if l.strip())}
+    after = {r["id"]: r for r in store.export(args.new_bd, store.backup / "after.jsonl")}
+    differing = sorted(i for i in before.keys() | after.keys() if json.dumps(before.get(i), sort_keys=True) != json.dumps(after.get(i), sort_keys=True))
+    if differing:
+        raise Failed(f"{store.name}: {len(differing)} issues differ between the exports before and after, e.g. {differing[:5]}")
+    head_log = store.sql(args.new_bd, "SELECT commit_hash, message FROM dolt_log LIMIT 5")
+    # 5. a git root for stock `bd serve`
+    if subprocess.run(["git", "-C", str(store.root), "rev-parse", "--show-toplevel"], capture_output=True).returncode != 0:
+        subprocess.run(["git", "init", "-q", str(store.root)], check=True)
+        subprocess.run(["git", "-C", str(store.root), "config", "beads.role", "maintainer"], check=True)
+        report["git_initialised"] = True
+    if args.stop_after:
+        store.stop_server(args.new_bd)
+    store.save(stage="verified", verified_at=now(), counts_after=counts, commits_after=head_log)
+    return {
+        **report,
+        "outcome": "migrated",
+        "counts": counts,
+        "known_id": state.get("known_id"),
+        "exports_equal": True,
+        "seconds": round(time.monotonic() - t0, 1),
+        "backup": str(store.backup),
+    }
+
+
+def restore_text(store: Store) -> str:
+    stamp = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
+    return (
+        f"To restore {store.name} exactly as it was:\n"
+        f"  kill the store's Dolt server if one runs: pid in {store.beads}/dolt-server.pid\n"
+        f"  mv {store.root} {store.root}.failed-{stamp}\n"
+        f"  cp -a {store.backup}/store {store.root}\n"
+        f"The restored store is readable only with the old binary: {store.args.old_bd}"
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--tasks-root", type=Path, default=Path("/realm/state/tasks"))
+    parser.add_argument("--backup-root", type=Path, default=Path("/realm/state/tasks-backup-20261130"))
+    parser.add_argument("--old-bd", default=DEFAULT_OLD_BD, help="the retired patched bd, kept as a GC root beside the backups")
+    parser.add_argument("--new-bd", default=shutil.which("bd") or "bd")
+    parser.add_argument("--dolt", default=shutil.which("dolt") or "dolt")
+    parser.add_argument("--store", action="append", default=[], help="limit to these store directory names")
+    parser.add_argument("--stop-after", action="store_true", help="stop each store's Dolt server once it is verified")
+    parser.add_argument("--no-units", action="store_true", help="do not stop and start the gateway's beads-serve units")
+    parser.add_argument(
+        "--no-preserve-ownership",
+        action="store_true",
+        help="copy without owners, for a rehearsal inside a user namespace that maps one uid",
+    )
+    args = parser.parse_args()
+
+    if not Path(args.old_bd).exists():
+        print(f"the old binary is missing: {args.old_bd}", file=sys.stderr)
+        return 2
+    version = subprocess.run([args.new_bd, "version"], capture_output=True, text=True).stdout
+    if "1.3." not in version:
+        print(f"--new-bd is not stock 1.3.x: {version.strip()}", file=sys.stderr)
+        return 2
+    roots = sorted(p.parent.parent for p in args.tasks_root.glob("*/.beads/metadata.json"))
+    if args.store:
+        roots = [r for r in roots if r.name in set(args.store)]
+    if not args.no_units:
+        subprocess.run(["systemctl", "--user", "stop", "beads-serve-*.socket", "beads-serve-*.service"], check=False)
+    reports = []
+    status = 0
+    for root in roots:
+        try:
+            store = Store(root, args.backup_root, args)
+        except Failed as exc:
+            reports.append({"store": root.name, "outcome": "refused", "reason": str(exc)})
+            print(f"{root.name}: refused: {exc}", flush=True)
+            status = 1
+            break
+        print(f"{store.name}: starting", flush=True)
+        try:
+            report = migrate(store, args)
+        except (Failed, subprocess.SubprocessError, OSError, KeyError, ValueError) as exc:
+            reports.append({"store": store.name, "outcome": "failed", "reason": str(exc), "stage": store.state().get("stage")})
+            print(f"{store.name}: FAILED: {exc}\n{restore_text(store)}", flush=True)
+            status = 1
+            break
+        reports.append(report)
+        print(f"{store.name}: {report['outcome']} {json.dumps({k: report[k] for k in ('counts', 'seconds', 'migration_seconds', 'reason') if k in report})}", flush=True)
+    if not args.no_units and status == 0:
+        # A gateway call before the migration may have left a serve unit failed.
+        subprocess.run(["systemctl", "--user", "reset-failed", "beads-serve-*"], check=False)
+        subprocess.run(["systemctl", "--user", "start", "sockets.target"], check=False)
+    args.backup_root.mkdir(parents=True, exist_ok=True)
+    out = args.backup_root / f"report-{dt.datetime.now().strftime('%Y%m%dT%H%M%S')}.json"
+    out.write_text(json.dumps(reports, indent=1) + "\n")
+    print(f"report: {out}")
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
