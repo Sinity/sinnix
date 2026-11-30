@@ -237,14 +237,6 @@ class GatewayRoutePreflight:
                 ExecutionResult.decode_json,
                 lambda value: self._is_json_object(value, "Browser"),
             ),
-            self._probe(
-                "beads",
-                [self.config.beads_command, "--version"],
-                OwnerRoute("beads"),
-                "non_empty_text",
-                ExecutionResult.decode_json_or_text,
-                lambda value: isinstance(value, str) and bool(value.strip()),
-            ),
         ]
         if any(
             server.get("brokered") for server in self.config.mcp_broker_servers.values()

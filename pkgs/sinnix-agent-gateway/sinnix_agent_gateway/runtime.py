@@ -926,25 +926,20 @@ class Runtime:
             if resource.kind != "bead":
                 raise ValueError("Beads waits require a canonical bead reference")
             bead = self.beads.get(values["project_id"], values["bead_id"])
-            fields = (
-                bead.get("fields", {})
-                if isinstance(bead.get("fields"), Mapping)
-                else {}
-            )
             current = (
-                fields.get("status")
+                bead.get("status")
                 if request.target is WaitTarget.BEAD_STATUS
-                else bead.get("task_revision")
+                else bead.get("revision")
             )
             wanted = (
                 expected.get("status")
                 if request.target is WaitTarget.BEAD_STATUS
-                else expected.get("revision", expected.get("task_revision"))
+                else expected.get("revision")
             )
             return WaitEvidence(
                 current == wanted,
                 {"current": current, "bead": bead},
-                str(bead.get("task_revision", source_revision(bead))),
+                str(bead.get("revision") or source_revision(bead)),
             )
         if request.target is WaitTarget.UNIT_STATE:
             if resource.kind != "machine_unit":

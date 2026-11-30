@@ -1,5 +1,5 @@
-# Full suites depend on the exact deployed runtime outputs. Test sources and
-# owner-contract validation never become inputs of those runtime packages.
+# Full suites depend on the exact deployed runtime outputs. Test sources never
+# become inputs of those runtime packages.
 { inputs, ... }:
 {
   perSystem =
@@ -98,7 +98,14 @@
               lib.concatMap (p: p.dependencies or [ ]) ([ package ] ++ locals)
             )
           );
-          python = pkgs.python3.withPackages (ps: [ ps.pytest ps.pytest-timeout ] ++ external);
+          python = pkgs.python3.withPackages (
+            ps:
+            [
+              ps.pytest
+              ps.pytest-timeout
+            ]
+            ++ external
+          );
           checkoutPaths = map (p: "pkgs/${p.pname}") locals;
         in
         pkgs.mkShellNoCC {
@@ -118,6 +125,7 @@
             pkgs.file
             pkgs.git
             pkgs.ripgrep
+            sinnixScriptRegistry.packageSet.beads
           ];
           testEnvironment = ''
             export SINNIX_CAPTURE_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-capture}/bin/sinnix-capture"
@@ -125,10 +133,6 @@
               inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue
             }/bin/polylogue"
             export SINNIX_GATEWAY_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-agent-gateway}/bin/sinnix-agent-gateway"
-          '';
-          beforeTests = ''
-            ${sinnixScriptRegistry.packageSet.beads}/bin/bd owner schema --json > "$TMPDIR/beads-owner-schema.json"
-            python generate_beads_inputs.py "$TMPDIR/beads-owner-schema.json" --check
           '';
         };
         machine-telemetry = {
@@ -182,7 +186,6 @@
     in
     {
       checks = {
-        beads-owner-contract = sinnixScriptRegistry.packageSet.beads.ownerContractCheck;
         # Provably fails when: is_near_duplicate's threshold boundary stops
         # being inclusive. Verified by flipping `<= threshold` to `< threshold`
         # in hashing.py -- caught by

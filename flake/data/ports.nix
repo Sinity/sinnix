@@ -75,6 +75,28 @@
   museGlimmer.public = 8083; # direct OpenAI-compatible Glimmer endpoint
   qwen38Vram.public = 8085; # direct OpenAI-compatible VRAM-resident Qwen3.8 endpoint
 
+  # ── Beads task stores ────────────────────────────────────────────────────
+  # `bd serve` per gateway task store: the public port is the activation
+  # socket the gateway calls, the backend the store's own HTTP server.
+  beadsServe = {
+    sinnix = {
+      public = 47401;
+      backend = 47411;
+    };
+    sinex = {
+      public = 47402;
+      backend = 47412;
+    };
+    polylogue = {
+      public = 47403;
+      backend = 47413;
+    };
+    lynchpin = {
+      public = 47404;
+      backend = 47414;
+    };
+  };
+
   # ── Other ────────────────────────────────────────────────────────────────
   chromeDevtools = 9222; # live Chrome remote-debugging port
   polylogue.web = 8765;

@@ -31,9 +31,7 @@ ACTIONS = validate_actions(
     also_known=(
         "beads.query",
         "beads.get",
-        "beads.update",
         "beads.changeset",
-        "beads.operate",
     ),
 )
 

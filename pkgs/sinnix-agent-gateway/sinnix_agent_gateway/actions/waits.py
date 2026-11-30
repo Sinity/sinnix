@@ -53,7 +53,9 @@ class BeadRevision(GatewayModel):
     kind: Literal["bead_revision"] = "bead_revision"
     bead: BeadLocator
     revision: str = Field(
-        min_length=1, max_length=256, description="task_revision to wait for."
+        min_length=1,
+        max_length=256,
+        description="The bead's revision token (beads.get `bead.revision`) to wait for.",
     )
 
 

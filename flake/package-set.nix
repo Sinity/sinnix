@@ -131,19 +131,10 @@ let
     beads =
       let
         doltPackage = pkgs.dolt;
-        beadsBase =
-          (pkgs.callPackage (inputs.beads + "/default.nix") {
-            self = inputs.beads;
-            buildGoModule = pkgs.buildGo126Module;
-          }).overrideAttrs
-            (old: {
-              # Stock bd lacks the gateway reads, conflict versions and standalone
-              # context; retire these patches when stock bd provides them.
-              patches = (old.patches or [ ]) ++ [
-                ../pkgs/beads/owner-contracts.patch
-                ../pkgs/beads/standalone-context.patch
-              ];
-            });
+        # Stock bd from nixpkgs, as the public cache builds it. Upstream's
+        # HTTP API (`bd serve`) carries the gateway's guarded writes, so no
+        # local patch is applied.
+        beadsBase = pkgs.beads;
         # bd's upstream --directory flag chooses the requested checkout only
         # while finding its configuration, then a redirect can send the
         # command back to the caller's cwd authority.  Normalize the flag at
@@ -193,18 +184,7 @@ let
         paths = [ beadsBase ];
         # Consumers that need the standalone Dolt CLI should use this exact
         # package, so its version cannot drift from the one wrapped into bd.
-        passthru = {
-          dolt = doltPackage;
-          ownerContractCheck = beadsBase.overrideAttrs {
-            doCheck = true;
-            checkPhase = ''
-              runHook preCheck
-              BEADS_TEST_EMBEDDED_DOLT=1 go test -tags=gms_pure_go ./cmd/bd ./internal/beads ./internal/storage/issueops ./internal/storage/embeddeddolt -run 'OwnerContract|WrapWithSchemaVersion|OutputJSONWithPagination' -count=1 -timeout=2m
-              go test -tags=gms_pure_go ./internal/httpapi ./issueops ./internal/storage/externaldeps -count=1 -timeout=2m
-              runHook postCheck
-            '';
-          };
-        };
+        passthru.dolt = doltPackage;
         nativeBuildInputs = [ pkgs.makeWrapper ];
         postBuild = ''
           mv "$out/bin/bd" "$out/bin/.bd-upstream"

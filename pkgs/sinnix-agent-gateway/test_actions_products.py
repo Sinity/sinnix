@@ -108,29 +108,14 @@ def test_owner_refusal_is_unavailable(tmp_path, monkeypatch, data):
     assert result.product.data == data
 
 
-def test_native_campaign_pins_history_without_current_job_evidence(
+def test_native_campaign_history_is_reported_unavailable_without_reads(
     tmp_path, monkeypatch
 ):
     _, runtime, fake = make_server(tmp_path, monkeypatch)
     calls = []
-
-    def closure(project, roots, **kwargs):
-        calls.append((project, roots, kwargs))
-        return {
-            "owner_product": {
-                "revision": kwargs["at"],
-                "closure": {"complete": False},
-                "items": [
-                    {
-                        "id": "fixture-1",
-                        "status": "closed",
-                        "notes": "reported delivered",
-                    }
-                ],
-            }
-        }
-
-    monkeypatch.setattr(runtime.beads, "campaign_closure", closure)
+    monkeypatch.setattr(
+        runtime.beads, "dependency_tree", lambda *a, **kw: calls.append(a)
+    )
     runtime.mcp_broker = Broker(failure=True)
     result = anyio.run(
         products._campaign,
@@ -142,22 +127,11 @@ def test_native_campaign_pins_history_without_current_job_evidence(
             baseline={"revision": "older"},
         ),
     )
-    assert [x[2]["at"] for x in calls] == ["newer", "older"]
-    assert calls[0][2] == {
-        "at": "newer",
-        "relation": "blocks",
-        "direction": "prerequisites",
-        "max_nodes": 500,
-        "max_depth": 50,
-    }
     data = result.product.data
-    assert (
-        data["components"]["tasks"]["data"]["owner_product"]["items"][0]["status"]
-        == "closed"
-    )
+    assert data["components"]["tasks"]["status"] == "unavailable"
     assert data["delivery"]["state"] == data["acceptance"]["state"] == "unknown"
     assert data["components"]["agentctl"]["status"] == "unavailable"
-    assert not fake.calls and not runtime.mcp_broker.calls
+    assert not calls and not fake.calls and not runtime.mcp_broker.calls
 
 
 @pytest.mark.parametrize("intent", ["verification.regression", "project.trajectory"])
@@ -324,15 +298,12 @@ def test_native_campaign_current_receipts_do_not_promote_acceptance(
     _, runtime, fake = make_server(tmp_path, monkeypatch)
     monkeypatch.setattr(
         runtime.beads,
-        "campaign_closure",
+        "dependency_tree",
         lambda *a, **kw: {
-            "owner_product": {
-                "revision": "tasks",
-                "closure": {"complete": True},
-                "items": [
-                    {"id": "fixture-1", "status": "closed", "notes": "reported success"}
-                ],
-            }
+            "has_more": False,
+            "items": [
+                {"id": "fixture-1", "status": "closed", "notes": "reported success"}
+            ],
         },
     )
     fake.responses["job.list"] = {
@@ -359,15 +330,12 @@ def test_native_campaign_action_retains_exact_immutable_observation(
 ):
     _, runtime, fake = make_server(tmp_path, monkeypatch)
     owner = {
-        "revision": "task-revision",
-        "closure": {"complete": True},
+        "has_more": False,
         "items": [
             {"id": "fixture-1", "status": "closed", "notes": "reported delivery"}
         ],
     }
-    monkeypatch.setattr(
-        runtime.beads, "campaign_closure", lambda *a, **kw: {"owner_product": owner}
-    )
+    monkeypatch.setattr(runtime.beads, "dependency_tree", lambda *a, **kw: owner)
     fake.responses["job.list"] = {"jobs": [DONE], "truncated": False}
     monkeypatch.setattr(server_module, "ALL_ACTIONS", products.ACTIONS)
     server = create_server(runtime.config)
@@ -383,9 +351,9 @@ def test_native_campaign_action_retains_exact_immutable_observation(
     saved = runtime.results.read(response["result"]["result_id"])
     assert saved["data"] == expected
     assert (
-        saved["data"]["product"]["data"]["components"]["tasks"]["data"][
-            "owner_product"
-        ]["items"][0]["notes"]
+        saved["data"]["product"]["data"]["components"]["tasks"]["data"]["items"][0][
+            "notes"
+        ]
         == "reported delivery"
     )
 
@@ -400,7 +368,7 @@ def test_task_owner_failure_keeps_native_job_evidence_and_unknown_scope(
     def unavailable(*a, **kw):
         raise BeadsError("configured authority unavailable")
 
-    monkeypatch.setattr(runtime.beads, "campaign_closure", unavailable)
+    monkeypatch.setattr(runtime.beads, "dependency_tree", unavailable)
     fake.responses["job.list"] = {"jobs": [DONE], "truncated": False}
     result = anyio.run(
         products._campaign,
@@ -415,23 +383,14 @@ def test_task_owner_failure_keeps_native_job_evidence_and_unknown_scope(
 
 
 @pytest.mark.parametrize("intent", ["verification.regression", "project.trajectory"])
-def test_explicit_context_roots_use_same_historical_native_closure(
+def test_explicit_context_roots_report_history_unavailable(
     tmp_path, monkeypatch, intent
 ):
     _, runtime, fake = make_server(tmp_path, monkeypatch)
     calls = []
-
-    def closure(project, roots, **kwargs):
-        calls.append((project, roots, kwargs["at"]))
-        return {
-            "owner_product": {
-                "revision": kwargs["at"],
-                "closure": {"complete": True},
-                "items": [],
-            }
-        }
-
-    monkeypatch.setattr(runtime.beads, "campaign_closure", closure)
+    monkeypatch.setattr(
+        runtime.beads, "dependency_tree", lambda *a, **kw: calls.append(a)
+    )
     result = anyio.run(
         contexts._compose,
         runtime,
@@ -443,10 +402,7 @@ def test_explicit_context_roots_use_same_historical_native_closure(
             baseline={"revision": "baseline"},
         ),
     )
-    assert calls == [
-        ("fixture", ["fixture-1"], "current"),
-        ("fixture", ["fixture-1"], "baseline"),
-    ]
+    assert not calls
     assert result.components[0].data["data"]["acceptance"]["state"] == "unknown"
     assert not fake.calls
 
@@ -463,7 +419,7 @@ def test_all_native_owners_unavailable_is_not_an_empty_campaign(tmp_path, monkey
     def jobs(*args, **kwargs):
         raise ProtocolError("unavailable", "retained jobs offline")
 
-    monkeypatch.setattr(runtime.beads, "campaign_closure", tasks)
+    monkeypatch.setattr(runtime.beads, "dependency_tree", tasks)
     monkeypatch.setattr(runtime, "_job", jobs)
     result = anyio.run(
         products._campaign,

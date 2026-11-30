@@ -90,7 +90,7 @@ Session search, reads and status use the rewrite's MCP tools through `mcp.tools`
   calls through agentctl launch identities. Machine actions and process stop
   reconcile only exact confirmed owner receipts.
 - **Preconditions** are best-effort checks unless the owner guarantees an
-  atomic compare-and-write (Beads `expected_version`, file `expected_sha256`).
+  atomic compare-and-write (Beads `expected_version` in `beads.changeset`, file `expected_sha256`).
 
 **Locators.** Wherever a `sinnix://` ref is accepted, a host path, project id,
 bead id or title fragment, window title, kitty id, page URL fragment or unit
@@ -208,17 +208,24 @@ returns only new log bytes.
 
 ## Beads, sessions and evidence
 
-- **Beads** actions attest the configured workspace and database against the
-  native owner, and compare the checkout redirect and configured project UUID
-  with the current store metadata. A mismatch refuses the read instead of
-  substituting a historical task store. Historical stores retain their own
-  identity. Actions use the typed contracts of the packaged `bd owner` command.
-  `beads.read` exposes beads queries and paging; `beads.query` pages through a
-  pinned revision and stores the pages as an immutable result. `beads.create`,
-  `beads.update`, `beads.close` and `beads.dependencies.add` are the specific
-  writes. `beads.changeset` applies one project's ordered batch atomically.
-  Row versions are 64-bit, so they travel as decimal strings; `expected_version`
-  accepts them back unchanged.
+- **Beads** actions call each task store's stock HTTP API (`bd serve`), one
+  request per call, and return stock's issue shapes. Every served store has a
+  loopback activation socket (`beads-serve-<project>.socket`) whose session
+  token authenticates the gateway; the store's `bd serve` starts on the first
+  call and stops after ten idle minutes. Reads reach only the API's GET
+  endpoints. Views are stock's lists, the same ones `bd` shows coding agents:
+  `ready` is `bd ready`, `deferred` is status deferred. `beads.query` pages one
+  result through cursors stored as an immutable result; `beads.read` returns
+  one project's list or count whole. A query stock refuses is an error, never
+  an empty list. `beads.create`, `beads.changeset` and
+  `beads.dependencies.remove` are the writes; `beads.changeset` is stock's
+  atomic batch. Guard it with `expected_version`, the issue's `revision`
+  string from `beads.get`; a stale guard refuses the whole batch with
+  `precondition_failed` and stock's problem object. Add to notes with
+  `append_notes`. The HTTP API has no historical read or history include;
+  `bd show --as-of` and `bd history` serve those on the command line. The
+  configured checkout redirect and project UUID are compared with the store
+  before task authority status is reported.
 - **Provenance.** Write `split_from` or `residual_of` as metadata on the new
   task (`bd update <id> --set-metadata 'split_from=<ref>'`).
   `discovered-from` and `supersedes` are native dependency edges.
@@ -232,12 +239,11 @@ returns only new log bytes.
   leaves code and job evidence visible with degraded availability. Live
   orientation refuses historical selectors rather than presenting current
   state as historical evidence.
-- **Campaign and verification evidence.** `campaign.progress` reads the configured
-  Beads authority's bounded closure for explicit roots, retaining native task
-  fields, provenance, completeness and resolved revisions. `at` and `baseline`
-  pin separate owner observations. Their presence leaves historical AgentCTL
-  coverage explicitly unknown; current jobs never stand in for historical
-  receipts. Without historical selectors, one bounded current AgentCTL page
+- **Campaign and verification evidence.** `campaign.progress` reads stock's
+  dependency tree of each explicit root, with its completeness. `at` and
+  `baseline` report task and AgentCTL evidence unavailable, because neither
+  owner serves a historical observation; current state never stands in for
+  it. Without historical selectors, one bounded current AgentCTL page
   remains separate from task claims, with its native continuation. Closed tasks
   and successful jobs do not prove delivery or acceptance. Those assessments
   remain unknown, as does an exact scope delta without complete owner evidence.
@@ -251,9 +257,7 @@ returns only new log bytes.
   `sinnix-observe`. `machine.prepare` and `machine.operate` send typed requests
   to the hub server.
 
-The checked-in Beads input models are generated from the owner's published
-contract (`generate_beads_inputs.py`); package checks compare them with the
-pinned native schema. Gateway composition inputs belong to the Gateway.
+Gateway composition inputs belong to the Gateway.
 
 ## Audit and events
 

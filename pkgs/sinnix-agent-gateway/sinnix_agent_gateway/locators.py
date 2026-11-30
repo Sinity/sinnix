@@ -329,12 +329,7 @@ class BeadLocator(GatewayModel):
                 project_id = prefix
             return project_id, self.id, bead_ref(project_id, self.id)
         project_id = _configured_project(runtime, self.project or "")
-        rows = runtime.beads.query(
-            project_ids=[project_id],
-            view="all",
-            native_filters={"title_contains": self.title_contains},
-            limit=20,
-        )["items"]
+        rows = runtime.beads.find_by_title(project_id, self.title_contains or "")
         if not rows:
             raise not_found("bead", self.model_dump(exclude_none=True))
         if len(rows) > 1:
@@ -342,17 +337,14 @@ class BeadLocator(GatewayModel):
                 "bead",
                 [
                     Candidate(
-                        ref=row["ref"],
-                        label=str(row.get("fields", {}).get("title", row["id"])),
-                        detail={
-                            "id": row["id"],
-                            "status": row.get("fields", {}).get("status"),
-                        },
+                        ref=bead_ref(project_id, row["id"]),
+                        label=str(row.get("title", row["id"])),
+                        detail={"id": row["id"], "status": row.get("status")},
                     )
-                    for row in rows
+                    for row in rows[:20]
                 ],
             )
-        return project_id, rows[0]["id"], rows[0]["ref"]
+        return project_id, rows[0]["id"], bead_ref(project_id, rows[0]["id"])
 
 
 # ------------------------------------------------------------ desktop windows

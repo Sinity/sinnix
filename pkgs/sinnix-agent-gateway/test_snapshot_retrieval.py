@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import time
 from pathlib import Path
 
 import anyio
-from conftest import error, ok
+from conftest import ok
 from sinnix_agent_gateway.app import create_server
-from test_actions_beads import commands, fixture
+from sinnix_agent_gateway.config import GatewayConfig, ProjectConfig
 from test_contexts import historical_context
+
+
+def fixture(tmp_path: Path) -> tuple[GatewayConfig, None]:
+    project = tmp_path / "project"
+    project.mkdir(parents=True)
+    config = GatewayConfig(
+        state_dir=tmp_path / "state",
+        projects={"fixture": ProjectConfig(project_id="fixture", path=project)},
+    )
+    return config, None
 
 
 def read_resource(server, reference: str) -> dict:
@@ -20,38 +28,6 @@ def read_resource(server, reference: str) -> dict:
         return json.loads(list(result)[0].content)
 
     return anyio.run(read)
-
-
-def test_beads_public_snapshot_and_frozen_paging_after_restart(tmp_path: Path) -> None:
-    config, log = fixture(tmp_path)
-    server = create_server(config)
-    query = {"projects": ["fixture"], "view": "open", "limit": 1}
-    first = ok(server, "beads.query", query)
-    reference = first["page"]["snapshot_ref"]
-    cursor = first["page"]["next_cursor"]
-    (tmp_path / "owner-state.json").write_text(json.dumps({"writes": 10, "created": 0}))
-    restarted = create_server(config)
-    reads = len(commands(log))
-    second = ok(restarted, "beads.query", {**query, "cursor": cursor})
-    assert [row["id"] for row in second["items"]] == ["fixture-2"]
-    assert second["source_revisions"] == first["source_revisions"]
-    assert second["coverage"] == first["coverage"]
-    assert second["totals"] == first["totals"]
-    assert len(commands(log)) == reads
-    stored = ok(restarted, "results.get", {"ref": reference})["envelope"]
-    assert [row["id"] for row in stored["rows"]] == ["fixture-1", "fixture-2"]
-    assert stored["metadata"]["coverage"] == first["coverage"]
-    assert read_resource(restarted, reference) == stored
-    assert (
-        error(restarted, "beads.query", {**query, "view": "all", "cursor": cursor})
-        == "stale_cursor"
-    )
-    other = create_server(config)
-    assert (
-        ok(other, "beads.query", {**query, "cursor": cursor})["items"]
-        == second["items"]
-    )
-    assert ok(other, "results.get", {"ref": reference})["envelope"] == stored
 
 
 def test_context_public_retrieval_after_restart_retains_provenance(
@@ -110,57 +86,6 @@ def test_historical_context_refs_remain_publicly_readable_without_rewrite(
         == snapshot
     )
     assert path.read_bytes() == contents and path.stat().st_mtime_ns == before
-
-
-def test_legacy_beads_cursor_imports_frozen_rows_without_modifying_source(
-    tmp_path: Path,
-) -> None:
-    config, _ = fixture(tmp_path)
-    request = {
-        "principal": "operator",
-        "projects": ["fixture"],
-        "view": "open",
-        "filters": {},
-        "expression": None,
-        "native": {},
-        "order": {},
-        "includes": [],
-        "at": None,
-        "projection": "summary",
-        "aggregate": None,
-    }
-    key = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
-    token = "a" * 64
-    path = config.state_dir / "beads-snapshots" / f"{token}.json"
-    path.parent.mkdir(parents=True)
-    rows = [
-        {"id": "fixture-1", "project_id": "fixture", "fields": {"title": "original"}},
-        {"id": "fixture-2", "project_id": "fixture", "fields": {"title": "frozen"}},
-    ]
-    contents = json.dumps(
-        {
-            "key": key,
-            "source_revision": "old-revision",
-            "expires_at": time.time() + 300,
-            "rows": rows,
-            "metadata": {},
-        }
-    )
-    path.write_text(contents)
-    server = create_server(config)
-    page = ok(
-        server,
-        "beads.query",
-        {"projects": ["fixture"], "view": "open", "limit": 1, "cursor": f"{token}.1"},
-    )
-    assert page["items"][0]["id"] == "fixture-2"
-    assert (
-        ok(server, "results.get", {"ref": page["page"]["snapshot_ref"]})["envelope"][
-            "rows"
-        ]
-        == rows
-    )
-    assert path.read_text() == contents
 
 
 def test_published_prompt_accepts_its_declared_target(tmp_path: Path) -> None:

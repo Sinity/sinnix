@@ -6,8 +6,9 @@ description: "Read, claim, update, relate, close, or write Beads tasks with bd: 
 # Beads
 
 On this host, run `/run/current-system/sw/bin/bd` from the owning repository.
-Long-lived project devshells can retain an older Beads build in PATH. The
-commands below use `bd` as shorthand for the installed host executable.
+Long-lived project devshells can retain an older Beads build in PATH; an older
+build refuses a store migrated by a newer one. The commands below use `bd` as
+shorthand for the installed host executable.
 
 Task state lives outside every checkout, in the Beads/Dolt database under
 `/realm/state/tasks/<project>`, reached through the repository's `.beads`
@@ -70,7 +71,8 @@ A store has three levels: a release milestone, area epics, work items.
   changes (created-to-merged times of similar merged pull requests, recorded
   job durations); unset without evidence.
 - **Notes:** one dated paragraph of current state, replaced when the state
-  changes. `--notes` and `--design` replace the field.
+  changes. `--notes` and `--design` replace the field; `--append-notes` adds
+  a line without overwriting a concurrent writer's text.
 - **Comments:** dated evidence that outlives the current state (a measurement
   with its command, a disproved hypothesis, a ruling in paraphrase), appended
   with `bd comment`.
@@ -105,7 +107,8 @@ something else: it creates one task per `##` heading.
 
 1. **Select** with `bd ready`, `bd show <id>`, `bd graph --open <epic>`. Ready
    means dependency-ready; check the design for an operational window or
-   consent. Status is a claim: check an item's statement about the code at
+   consent. `bd search` includes closed items; add `--status open` to look
+   only at open work. Status is a claim: check an item's statement about the code at
    head before dispatching it or accepting it as done.
 2. **Claim** with `bd update <id> --claim`. An owner that stops early runs
    `bd unclaim <id>` and updates the notes.
@@ -114,7 +117,8 @@ something else: it creates one task per `##` heading.
 4. **Close** when the acceptance rows are met under the project's delivery
    rules: `bd close <id> -r "<commit> #<pr>: <result>"`. Rows not met move to
    a successor with `residual_of` first. A close refused by an open blocker
-   means close the blocker, or `--force` with the reason stated.
+   or open children means close those, or `--force` with the reason stated.
+   `bd update --status closed` applies the same refusal.
 5. **Findings on the way** are fixed in the same change when they share its
    edits. Otherwise file a new item under its area at discovery time, with a
    real title and a `discovered-from` edge; never a note on an unrelated item.
@@ -136,3 +140,9 @@ labels and edges merge, so removals need `bd update --remove-label` and
 A `bd` write that ends with a connection loss or "result indeterminate" may
 have applied. Read the item (`bd show`, or `bd list` for a create) before
 retrying, so the write is never applied twice.
+
+Command-line writes carry no version guard, so two writers editing the same
+field concurrently end with the last one's value. Where that matters, write
+through the HTTP API (the gateway's `beads.changeset`), whose
+`expected_version` is the issue's `revision` string from `bd show --json`; a
+stale value refuses the write.

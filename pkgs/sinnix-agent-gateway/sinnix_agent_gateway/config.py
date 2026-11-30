@@ -44,6 +44,8 @@ class TaskAuthorityConfig:
     database: Path
     project_uuid: str | None = None
     publication_policy: str = "local"
+    # Loopback port of the store's `bd serve` activation socket.
+    serve_port: int | None = None
 
 
 @dataclass(frozen=True)
@@ -77,7 +79,6 @@ class GatewayConfig:
     screenshot_control_command: str = "sinnix-screenshot-control"
     kitty_control_command: str = "sinnix-kitty-control"
     chrome_control_command: str = "sinnix-chrome-control"
-    beads_command: str = "bd"
     mcp_broker_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
     capture_command: str = "sinnix-capture"
 
@@ -170,6 +171,7 @@ class GatewayConfig:
                     "database",
                     "projectUuid",
                     "publicationPolicy",
+                    "servePort",
                 }
                 unsupported_authority_fields = set(task_authority_row).difference(
                     allowed_authority_fields
@@ -208,12 +210,22 @@ class GatewayConfig:
                     raise ValueError(
                         f"project {project_id} taskAuthority publicationPolicy is invalid"
                     )
+                serve_port = task_authority_row.get("servePort")
+                if serve_port is not None and (
+                    isinstance(serve_port, bool)
+                    or not isinstance(serve_port, int)
+                    or not 0 < serve_port < 65536
+                ):
+                    raise ValueError(
+                        f"project {project_id} taskAuthority servePort must be a port"
+                    )
                 task_authority = TaskAuthorityConfig(
                     owner=owner,
                     workspace=Path(workspace).resolve(),
                     database=Path(database).resolve(),
                     project_uuid=project_uuid,
                     publication_policy=publication_policy,
+                    serve_port=serve_port,
                 )
             devtools_entrypoint = row.get("devtoolsEntrypoint")
             if devtools_entrypoint is not None and (
@@ -304,7 +316,6 @@ class GatewayConfig:
             chrome_control_command=raw.get(
                 "chromeControlCommand", "sinnix-chrome-control"
             ),
-            beads_command=raw.get("beadsCommand", "bd"),
             mcp_broker_servers=normalized_broker_servers,
             capture_command=raw.get("captureCommand", "sinnix-capture"),
         )

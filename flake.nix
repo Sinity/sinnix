@@ -117,15 +117,6 @@
     nix-vscode-extensions.url = "github:nix-community/nix-vscode-extensions";
     nix-vscode-extensions.inputs.nixpkgs.follows = "nixpkgs";
 
-    # Beads (`bd`) durable issue tracker for coding-agent work memory.
-    # Held at the 1.2.2 revision: the local owner-contract patches
-    # (pkgs/beads/*.patch) do not apply to 1.3.4 (store_factory.go, show.go
-    # and the OpenAPI spec moved). Unpin once they are rebased (sinnix-a5cy0).
-    beads = {
-      url = "github:gastownhall/beads/2bb1e20de0f0072d7600656ea3cb7f606929dcc6";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     # Pi coding agent, built from its own flake at a release tag. A bump is
     # this tag plus `update pi`; `pi update` cannot replace a store path.
     pi = {

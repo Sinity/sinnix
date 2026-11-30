@@ -1,285 +1,470 @@
-"""Beads transport and observation persistence against synthetic native envelopes."""
+"""Beads actions against a real stock `bd serve` on a scratch store.
+
+One store and one server per module: `bd init` in server mode inside a fresh
+git repository, its Dolt server and `bd serve` started here and stopped at
+the end. `bd` on PATH must be the stock binary the host installs.
+"""
 
 from __future__ import annotations
 
 import json
-import sys
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import threading
+import time
+import urllib.request
 from pathlib import Path
 
 import pytest
-from sinnix_agent_gateway.beads import BeadsError, BeadsService
+from conftest import call, ok
+from sinnix_agent_gateway import server as server_module
+from sinnix_agent_gateway.actions import beads as actions
+from sinnix_agent_gateway.app import create_server
+from sinnix_agent_gateway.beads import BeadsError, BeadsService, filters_to_expression
 from sinnix_agent_gateway.config import (
     GatewayConfig,
     ProjectConfig,
     TaskAuthorityConfig,
 )
+from sinnix_agent_gateway.contracts import VerbFamily
+
+BD = shutil.which("bd")
+pytestmark = pytest.mark.skipif(BD is None, reason="stock bd is not on PATH")
 
 
-def beads_service(tmp_path: Path):
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    project = tmp_path / "project"
-    project.mkdir()
-    authority = tmp_path / "tasks" / ".beads"
-    (authority / "dolt").mkdir(parents=True)
-    log = tmp_path / "commands.jsonl"
-    state = tmp_path / "owner-state.json"
-    state.write_text(
-        json.dumps(
-            {
-                "revision": "working-0",
-                "items": [
-                    {
-                        "id": "fixture-1",
-                        "title": "first",
-                        "status": "open",
-                        "revision": "native-row-1",
-                    },
-                    {
-                        "id": "fixture-2",
-                        "title": "second",
-                        "status": "open",
-                        "revision": "native-row-2",
-                    },
-                ],
-            }
-        )
-    )
-    runner = tmp_path / "bd"
-    runner.write_text(f"""#!{sys.executable}
-import json,pathlib,sys,os
-args=sys.argv[1:]
-payload=json.load(sys.stdin) if 'owner' in args else None
-with pathlib.Path({str(log)!r}).open('a') as output:
-    output.write(json.dumps({{'argv':args,'payload':payload,'actor':os.environ.get('BEADS_ACTOR')}})+'\\n')
-root=args[args.index('--directory')+1]
-state=json.loads(pathlib.Path({str(state)!r}).read_text())
-if args[-1]=='where': value={{'path':{str(authority)!r},'database_path':{str(authority / "dolt")!r}}}
-elif args[-1]=='status': value={{'summary':{{'total_issues':len(state['items'])}}}}
-elif args[-2:]==['owner','read']:
-    rows=state['items']
-    if payload.get('roots'): rows=[r for r in rows if r['id'] in payload['roots']]
-    if payload.get('aggregate') is not None: rows=[{{'count':len(rows)}}]
-    value={{'items':rows,'revision':payload.get('at') or state['revision'],'total':len(rows),
-           'total_exact':True,'has_more':False,'closure':{{'complete':True}},
-           'temporal':{{'requested':payload.get('at'),'known_at':None}}}}
-elif 'call' in args:
-    if payload.get('body',{{}}).get('actor')=='conflict':
-        print(json.dumps({{'code':'precondition_failed','detail':'row revision changed'}}));sys.exit(1)
-    value={{'native_operation':args[-1],'request':payload,'revision':'native-after'}}
-else: value={{'ok':True}}
-print(json.dumps(value))
-""")
-    runner.chmod(0o700)
-    config = GatewayConfig(
-        state_dir=tmp_path / "state",
-        projects={
-            "fixture": ProjectConfig(
-                project_id="fixture",
-                path=project,
-                task_authority=TaskAuthorityConfig(
-                    owner="beads",
-                    workspace=authority,
-                    database=authority / "dolt",
-                ),
-            )
-        },
-        beads_command=str(runner),
-    )
-    return BeadsService(config), log
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
-def commands(log: Path):
-    return [json.loads(line) for line in log.read_text().splitlines()]
-
-
-def test_task_reads_and_mutations_do_not_require_source_checkout(tmp_path):
-    beads, log = beads_service(tmp_path)
-    project = beads.config.projects["fixture"]
-    project.path.rmdir()
-    assert beads.query(project_ids=["fixture"], view="all")["items"]
-    value = beads.native(
-        "fixture",
-        "updateIssue",
-        {
-            "path": {"id": "fixture-1"},
-            "body": {"actor": "operator", "patch": {"notes": "neutral fixture"}},
-        },
-        write=True,
-    )
-    assert value["native_operation"] == "updateIssue"
-    for call in commands(log):
-        argv = call["argv"]
-        assert argv[argv.index("--directory") + 1] == str(
-            project.task_authority.workspace
-        )
-        assert argv[argv.index("--db") + 1] == str(project.task_authority.database)
-    assert not project.path.exists()
-
-
-def test_query_preserves_native_request_and_continues_frozen_observation(tmp_path):
-    beads, log = beads_service(tmp_path)
-    arguments = {
-        "project_ids": ["fixture"],
-        "filters": {"status": "open"},
-        "expression": 'title = "needle"',
-        "native_filters": {"label_any": ["one", "two"]},
-        "includes": ["comments"],
-        "limit": 1,
-    }
-    first = beads.query(**arguments)
-    query = [
-        row
-        for row in commands(log)
-        if row["payload"] and row["payload"].get("expression")
-    ][0]
-    assert query["payload"]["filters"] == arguments["filters"]
-    assert query["payload"]["native_filters"] == arguments["native_filters"]
-    assert query["payload"]["include"] == ["comments"]
-    assert query["payload"]["projection"] == "summary"
-    before = len(commands(log))
-    (tmp_path / "owner-state.json").write_text(
-        json.dumps({"revision": "working-1", "items": []})
-    )
-    second = beads.query(**arguments, cursor=first["page"]["next_cursor"])
-    assert second["items"][0]["id"] == "fixture-2"
-    assert len(commands(log)) == before
-    assert first["items"][0]["native"]["revision"] == "native-row-1"
-    assert beads.query(**arguments)["items"] == []
-
-
-def test_get_and_closure_pin_exact_native_revision_and_keep_native_evidence(tmp_path):
-    beads, log = beads_service(tmp_path)
-    value = beads.get("fixture", "fixture-1", as_of="historic", includes=["history"])
-    assert value["task_revision"] == "historic"
-    value = beads.campaign_closure(
-        "fixture", ["fixture-1"], at="historic", relation="blocks"
-    )
-    assert value["owner_product"]["temporal"]["known_at"] is None
-    payload = commands(log)[-1]["payload"]
-    assert payload["direction"] == "dependencies" and payload["relations"] == ["blocks"]
-    assert payload["provenance"] is True
-
-
-def test_native_mutation_preserves_body_and_owner_preconditions(tmp_path):
-    beads, log = beads_service(tmp_path)
-    payload = {
-        "path": {"id": "fixture-1"},
-        "body": {
-            "actor": "operator",
-            "expected_version": "native-row-1",
-            "patch": {"notes": "new"},
-        },
-    }
-    value = beads.native("fixture", "updateIssue", payload, write=True)
-    assert value["request"] == payload
-    assert commands(log)[-1]["payload"] == payload
-    assert "--readonly" not in commands(log)[-1]["argv"]
-    with pytest.raises(BeadsError) as raised:
-        beads.native(
-            "fixture", "updateIssue", {"body": {"actor": "conflict"}}, write=True
-        )
-    assert raised.value.code == "precondition_failed"
-    assert raised.value.details["owner_error"]["detail"] == "row revision changed"
-
-
-@pytest.mark.parametrize("field", ["created", "updated", "closed"])
-@pytest.mark.parametrize(
-    "old,new",
-    [
-        ("2026-10-16T01:30:00+02:00", "2026-10-16T00:00:00Z"),
-        ("2026-10-16T00:00:00Z", "2026-10-16T00:00:00.000000001Z"),
-        ("2026-10-15T23:00:00Z", "2026-10-15T22:00:00-02:00"),
-    ],
-)
-def test_date_order_preserves_instants_and_nanoseconds(tmp_path, field, old, new):
-    from sinnix_agent_gateway.actions.beads import Order
-
-    beads, _ = beads_service(tmp_path)
-    state = tmp_path / "owner-state.json"
-    value = json.loads(state.read_text())
-    value["items"][0][field + "_at"] = old
-    value["items"][1][field + "_at"] = new
-    state.write_text(json.dumps(value))
-    for direction, expected in (
-        ("newest_first", ["fixture-2", "fixture-1"]),
-        ("oldest_first", ["fixture-1", "fixture-2"]),
-    ):
-        rows = beads.query(
-            project_ids=["fixture"],
-            order=Order(field=field, direction=direction).owner_order(),
-        )
-        assert [row["id"] for row in rows["items"]] == expected
-        # Canonical sorting must not rewrite the owner's timestamp evidence.
-        assert {row["id"]: row["fields"][field + "_at"] for row in rows["items"]} == {
-            "fixture-1": old,
-            "fixture-2": new,
+class Store:
+    def __init__(self, root: Path):
+        self.root = root
+        self.workspace = root / "store" / ".beads"
+        self.env = {
+            "HOME": str(root / "home"),
+            "PATH": os.environ["PATH"],
+            "BD_NON_INTERACTIVE": "1",
+            "BEADS_ACTOR": "fixture",
+            "GIT_AUTHOR_NAME": "fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+            "GIT_COMMITTER_NAME": "fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
         }
 
-
-@pytest.mark.parametrize("invalid", [123, "not-a-date", "2026-10-16T00:00:00"])
-def test_invalid_owner_date_is_explicit_partial_coverage(tmp_path, invalid):
-    beads, _ = beads_service(tmp_path)
-    state = tmp_path / "owner-state.json"
-    value = json.loads(state.read_text())
-    value["items"][0]["created_at"] = invalid
-    state.write_text(json.dumps(value))
-    rows = beads.query(project_ids=["fixture"], order={"field": "created"})
-    assert rows["items"] == []
-    assert rows["coverage"]["fixture"]["state"] == "partial"
-    assert rows["coverage"]["fixture"]["code"] == "owner_failed"
-
-
-def test_date_order_is_named_newest_or_oldest_first(tmp_path):
-    """Fails if a created order can list the oldest tasks without asking.
-
-    A ChatGPT curation session sent {field: created, reverse: true} meaning
-    "newest first" and got July records. The public order names its
-    direction, and the ambiguous flag is refused rather than guessed.
-    """
-    from pydantic import ValidationError
-    from sinnix_agent_gateway.actions.beads import Order
-
-    beads, _ = beads_service(tmp_path)
-    state = tmp_path / "owner-state.json"
-    value = json.loads(state.read_text())
-    value["items"][0]["created_at"] = "2026-07-01T00:00:00Z"
-    value["items"][1]["created_at"] = "2026-09-28T00:00:00Z"
-    state.write_text(json.dumps(value))
-
-    def listed(order: Order) -> list[str]:
-        rows = beads.query(project_ids=["fixture"], order=order.owner_order())
-        return [row["id"] for row in rows["items"]]
-
-    assert listed(Order(field="created")) == ["fixture-2", "fixture-1"]
-    assert listed(Order(field="created", direction="newest_first")) == [
-        "fixture-2",
-        "fixture-1",
-    ]
-    assert listed(Order(field="created", direction="oldest_first")) == [
-        "fixture-1",
-        "fixture-2",
-    ]
-    with pytest.raises(ValidationError):
-        Order.model_validate({"field": "created", "reverse": True})
-    with pytest.raises(ValidationError):
-        Order(field="created", direction="ascending")
-
-
-def test_run_actor_reaches_beads_subprocess(tmp_path):
-    from sinnix_agent_gateway.calllog import RUN_ID
-
-    beads, log = beads_service(tmp_path)
-    token = RUN_ID.set("wfr_fixture")
-    try:
-        beads.native(
-            "fixture",
-            "updateIssue",
-            {"path": {"id": "fixture-1"}, "body": {"patch": {"notes": "fixture"}}},
-            write=True,
+    def bd(self, *args: str) -> dict:
+        result = subprocess.run(
+            [BD, "--json", *args],
+            cwd=self.root / "store",
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
         )
-    finally:
-        RUN_ID.reset(token)
-    assert commands(log)
-    assert all(
-        row["actor"] == "sinnix-gateway:operator:wfr_fixture" for row in commands(log)
+        return json.loads(result.stdout)
+
+
+@pytest.fixture(scope="module")
+def stock(tmp_path_factory: pytest.TempPathFactory):
+    root = tmp_path_factory.mktemp("beads-stock")
+    (root / "home").mkdir()
+    (root / "store").mkdir()
+    store = Store(root)
+    subprocess.run(["git", "init", "-q"], cwd=root / "store", env=store.env, check=True)
+    subprocess.run(
+        [
+            BD,
+            "init",
+            "-p",
+            "fx",
+            "--server",
+            "--server-port",
+            str(free_port()),
+            "--non-interactive",
+        ],
+        cwd=root / "store",
+        env=store.env,
+        capture_output=True,
+        check=True,
+        timeout=180,
     )
+    serve = None
+    try:
+        subprocess.run(
+            [BD, "dolt", "start"],
+            cwd=root / "store",
+            env=store.env,
+            capture_output=True,
+            timeout=120,
+        )
+        ids = {
+            name: store.bd("create", title, "--type", "task", "-p", str(priority))["id"]
+            for name, title, priority in (
+                ("alpha", "Alpha review task", 1),
+                ("beta", "Beta follow-up", 2),
+                ("gamma", "Gamma blocked work", 2),
+                ("delta", "Delta deferred idea", 3),
+            )
+        }
+        store.bd("dep", "add", ids["gamma"], ids["beta"])
+        store.bd("update", ids["delta"], "--status", "deferred")
+        store.bd("comment", ids["alpha"], "first comment")
+        tokens = root / "run" / "beads-serve"
+        tokens.mkdir(parents=True)
+        (tokens / "fx.token").write_text(secrets.token_hex(16) + "\n")
+        port = free_port()
+        serve = subprocess.Popen(
+            [
+                BD,
+                "serve",
+                "--addr",
+                f"127.0.0.1:{port}",
+                "--auth-token-file",
+                str(tokens / "fx.token"),
+            ],
+            cwd=store.workspace,
+            env={**store.env, "BEADS_DIR": str(store.workspace)},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2)
+                break
+            except OSError as exc:
+                if time.monotonic() > deadline or serve.poll() is not None:
+                    raise RuntimeError("bd serve did not start") from exc
+                time.sleep(0.2)
+        config = GatewayConfig(
+            state_dir=root / "state",
+            projects={
+                "fx": ProjectConfig(
+                    project_id="fx",
+                    path=root / "checkout",
+                    task_authority=TaskAuthorityConfig(
+                        owner="beads",
+                        workspace=store.workspace,
+                        database=store.workspace / "dolt",
+                        serve_port=port,
+                    ),
+                )
+            },
+        )
+        yield BeadsService(config, token_dir=tokens), ids, store
+    finally:
+        if serve is not None:
+            serve.send_signal(signal.SIGTERM)
+            try:
+                serve.wait(20)
+            except subprocess.TimeoutExpired:
+                serve.kill()
+        subprocess.run(
+            [BD, "dolt", "stop"],
+            cwd=root / "store",
+            env=store.env,
+            capture_output=True,
+            timeout=60,
+        )
+        # `bd serve` leaves its database proxy running; end that too.
+        try:
+            proxy = json.loads((store.workspace / "dolt" / "proxy.pid").read_text())
+            os.kill(proxy["pid"], signal.SIGTERM)
+        except (OSError, ValueError, KeyError):
+            pass
+
+
+def test_get_returns_stock_issue_with_requested_includes(stock):
+    beads, ids, _ = stock
+    issue = beads.get("fx", ids["alpha"], includes=["comments"])
+    assert issue["id"] == ids["alpha"]
+    assert isinstance(issue["revision"], str)
+    assert [comment["text"] for comment in issue["comments"]] == ["first comment"]
+    blocked = beads.get("fx", ids["beta"], includes=["dependents"])
+    assert [row["id"] for row in blocked["dependents"]] == [ids["gamma"]]
+
+
+def test_get_refuses_what_the_http_api_does_not_serve(stock):
+    beads, ids, _ = stock
+    with pytest.raises(BeadsError) as refused:
+        beads.get("fx", ids["alpha"], includes=["history"])
+    assert refused.value.code == "unsupported_capability"
+    with pytest.raises(BeadsError) as missing:
+        beads.get("fx", "fx-nothere")
+    assert missing.value.code == "not_found"
+    assert missing.value.details["owner_error"]["code"] == "not_found"
+
+
+def test_views_are_stocks_own_lists(stock):
+    beads, ids, store = stock
+    ready = {row["id"] for row in beads.rows("fx", view="ready")}
+    assert ready == {row["id"] for row in store.bd("ready", "--limit", "0")}
+    assert ids["gamma"] not in ready
+    assert [row["id"] for row in beads.rows("fx", view="deferred")] == [ids["delta"]]
+    every = beads.rows("fx", view="all", order={"field": "id", "reverse": False})
+    assert [row["id"] for row in every] == sorted(ids.values())
+    recent = beads.rows("fx", view="recent")
+    assert ids["delta"] in {row["id"] for row in recent}
+
+
+def test_query_expression_filters_and_aggregate(stock):
+    beads, ids, _ = stock
+    rows = beads.rows("fx", expression="priority<=1")
+    assert [row["id"] for row in rows] == [ids["alpha"]]
+    titled = beads.rows(
+        "fx", filters={"title": {"op": "contains", "value": "follow-up"}}
+    )
+    assert [row["id"] for row in titled] == [ids["beta"]]
+    assert (
+        filters_to_expression(
+            {"status": {"op": "ne", "value": "closed"}, "title": "a b"}
+        )
+        == '(status!=closed AND title="a b")'
+    )
+    counted = beads.shape(
+        beads.rows("fx", view="all"), "summary", {"group_by": ["status", "priority"]}
+    )
+    assert counted["total"] == 4
+    assert {"status": "deferred", "priority": 3, "count": 1} in counted["groups"]
+
+
+def test_a_refused_query_is_an_error_not_an_empty_page(stock):
+    beads, _, _ = stock
+    with pytest.raises(BeadsError) as refused:
+        beads.query(project_ids=["fx"], expression="title~x")
+    assert refused.value.code == "invalid_request"
+    assert refused.value.details["owner_error"]["param"] == "q"
+
+
+def test_query_pages_one_result_through_cursors(stock):
+    beads, ids, _ = stock
+    first = beads.query(project_ids=["fx"], view="all", order={"field": "id"}, limit=3)
+    assert first["page"]["total"] == 4 and len(first["items"]) == 3
+    rest = beads.query(
+        project_ids=["fx"],
+        view="all",
+        order={"field": "id"},
+        limit=3,
+        cursor=first["page"]["next_cursor"],
+    )
+    assert [row["id"] for row in first["items"] + rest["items"]] == sorted(ids.values())
+    assert "description" not in first["items"][0]
+
+
+def test_guarded_update_and_stale_refusal(stock):
+    beads, ids, _ = stock
+    revision = beads.get("fx", ids["beta"])["revision"]
+    batch = {
+        "kind": "update",
+        "update": {
+            "target": {"id": ids["beta"]},
+            "expected_version": revision,
+            "patch": {"title": "Beta guarded"},
+        },
+    }
+    beads.write("fx", "applyBatch", {"actor": "fixture", "items": [batch]})
+    assert beads.get("fx", ids["beta"])["title"] == "Beta guarded"
+    with pytest.raises(BeadsError) as stale:
+        beads.write("fx", "applyBatch", {"actor": "fixture", "items": [batch]})
+    assert stale.value.code == "precondition_failed"
+    assert stale.value.details["owner_error"]["expected_version"] == revision
+
+
+def test_batch_is_rolled_back_when_its_second_item_is_refused(stock):
+    beads, ids, _ = stock
+    before = beads.get("fx", ids["alpha"])
+    items = [
+        {
+            "kind": "update",
+            "update": {
+                "target": {"id": ids["alpha"]},
+                "expected_version": before["revision"],
+                "patch": {"title": "Changed"},
+            },
+        },
+        {
+            "kind": "update",
+            "update": {
+                "target": {"id": ids["beta"]},
+                "expected_version": "12345",
+                "patch": {"title": "Changed"},
+            },
+        },
+    ]
+    with pytest.raises(BeadsError) as refused:
+        beads.write("fx", "applyBatch", {"actor": "fixture", "items": items})
+    assert refused.value.details["owner_error"]["item_index"] == 1
+    after = beads.get("fx", ids["alpha"])
+    assert after["title"] == before["title"] and after["revision"] == before["revision"]
+
+
+def test_concurrent_appends_keep_both_notes(stock):
+    beads, ids, _ = stock
+
+    def append(text: str) -> None:
+        beads.write(
+            "fx",
+            "applyBatch",
+            {
+                "actor": text,
+                "items": [
+                    {
+                        "kind": "update",
+                        "update": {
+                            "target": {"id": ids["gamma"]},
+                            "patch": {"append_notes": text},
+                        },
+                    }
+                ],
+            },
+        )
+
+    writers = [threading.Thread(target=append, args=(f"writer-{n}",)) for n in (1, 2)]
+    for writer in writers:
+        writer.start()
+    for writer in writers:
+        writer.join()
+    notes = beads.get("fx", ids["gamma"])["notes"]
+    assert "writer-1" in notes and "writer-2" in notes
+
+
+def test_create_and_remove_dependency(stock):
+    beads, ids, _ = stock
+    created = beads.write(
+        "fx",
+        "createIssue",
+        {"actor": "fixture", "title": "Epsilon", "issue_type": "task", "priority": 2},
+    )
+    assert created["id"].startswith("fx-")
+    removed = beads.write(
+        "fx",
+        "removeDependency",
+        {"actor": "fixture", "issue_id": ids["gamma"], "depends_on_id": ids["beta"]},
+    )
+    assert removed == {"removed": True}
+    assert ids["gamma"] in {row["id"] for row in beads.rows("fx", view="ready")}
+
+
+def test_status_and_dependency_tree(stock):
+    beads, ids, _ = stock
+    status = beads.task_authority_status("fx")
+    assert (
+        status["revision"].endswith(
+            "|" + max(ids.values(), key=lambda i: beads.get("fx", i)["updated_at"])
+        )
+        or "|" in status["revision"]
+    )
+    assert status["summary"]["total_issues"] >= 4
+    tree = beads.dependency_tree("fx", ids["alpha"], max_depth=1)
+    assert tree["items"][0]["id"] == ids["alpha"]
+
+
+def test_read_actions_reach_only_get_endpoints(stock, monkeypatch):
+    beads, ids, _ = stock
+    methods = []
+    original = beads._request
+
+    def record(project_id, method, path, query=None, body=None):
+        methods.append(method)
+        return original(project_id, method, path, query, body)
+
+    monkeypatch.setattr(beads, "_request", record)
+    beads.get("fx", ids["alpha"], includes=["comments", "dependents"])
+    beads.query(project_ids=["fx"], view="ready")
+    beads.rows("fx", expression="status!=closed")
+    beads.task_authority_status("fx")
+    beads.dependency_tree("fx", ids["alpha"])
+    assert set(methods) == {"GET"}
+    families = {action.name: action.family for action in actions.ACTIONS}
+    assert families["beads.changeset"] is VerbFamily.CHANGE
+    assert all(
+        families[name] is not VerbFamily.CHANGE
+        for name in ("beads.get", "beads.query", "beads.read")
+    )
+
+
+def test_actions_through_the_gateway_server(stock, monkeypatch):
+    beads, ids, _ = stock
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(beads.token_dir.parent))
+    monkeypatch.setattr(server_module, "ALL_ACTIONS", actions.ACTIONS)
+    server = create_server(beads.config)
+    page = ok(
+        server,
+        "beads.query",
+        {"projects": ["fx"], "view": "all", "order": {"field": "id"}, "limit": 2},
+    )
+    assert page["page"]["total"] >= 4 and len(page["items"]) == 2
+    following = ok(
+        server,
+        "beads.query",
+        {
+            "projects": ["fx"],
+            "view": "all",
+            "order": {"field": "id"},
+            "limit": 2,
+            "cursor": page["page"]["next_cursor"],
+        },
+    )
+    assert following["items"][0]["id"] > page["items"][-1]["id"]
+    notes = ok(
+        server,
+        "beads.get",
+        {"target": {"project": "fx", "id": ids["alpha"]}, "projection": "notes"},
+    )
+    assert set(notes["bead"]) <= {
+        "id",
+        "title",
+        "status",
+        "notes",
+        "description",
+        "design",
+        "acceptance_criteria",
+        "revision",
+    }
+    titled = ok(
+        server, "beads.get", {"target": {"project": "fx", "title_contains": "Delta"}}
+    )
+    assert titled["bead_id"] == ids["delta"]
+    counted = ok(
+        server,
+        "beads.read",
+        {
+            "project": {"project": "fx"},
+            "view": "all",
+            "aggregate": {"group_by": "status"},
+        },
+    )
+    assert counted["owner_result"]["total"] >= 4
+    refused = call(server, "beads.query", {"projects": ["fx"], "expression": "title~x"})
+    assert (
+        refused["result"]["outcome"] != "ok"
+        and refused["error"]["code"] == "invalid_request"
+    )
+    stale = call(
+        server,
+        "beads.changeset",
+        {
+            "project": {"project": "fx"},
+            "idempotency_key": "stale-1",
+            "body": {
+                "actor": "fixture",
+                "items": [
+                    {
+                        "kind": "update",
+                        "update": {
+                            "target": {"id": ids["alpha"]},
+                            "expected_version": "1",
+                            "patch": {"title": "x"},
+                        },
+                    }
+                ],
+            },
+        },
+    )
+    assert stale["error"]["code"] == "precondition_failed"

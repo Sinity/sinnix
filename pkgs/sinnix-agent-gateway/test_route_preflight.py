@@ -67,7 +67,6 @@ def preflight(tmp_path: Path, **overrides: object) -> GatewayRoutePreflight:
         "screenshot_control_command": command,
         "kitty_control_command": command,
         "chrome_control_command": command,
-        "beads_command": command,
         "systemctl_command": command,
     }
     config_values.update(overrides)
@@ -132,16 +131,6 @@ def test_route_preflight_probes_configured_owner_routes(tmp_path: Path) -> None:
     assert routes["desktop.screenshot"]["decoder"] == "json_object_with_tools"
     assert routes["terminal.kitty"]["decoder"] == "json_list"
     assert routes["browser.chrome"]["decoder"] == "json_object_with_browser"
-    assert routes["beads"] == {
-        "route": "beads",
-        "command": [str(tmp_path / "owner-command"), "--version"],
-        "decoder": "non_empty_text",
-        "timeout_seconds": 5,
-        "stdout_bytes": len("fixture\n"),
-        "stderr_bytes": 0,
-        "exit_status": 0,
-        "status": "pass",
-    }
 
 
 def test_route_preflight_probes_two_distinct_capture_roots(tmp_path: Path) -> None:
@@ -217,7 +206,6 @@ def test_route_preflight_reports_missing_owner_command(tmp_path: Path) -> None:
         ("screenshot_control_command", "desktop.screenshot"),
         ("kitty_control_command", "terminal.kitty"),
         ("chrome_control_command", "browser.chrome"),
-        ("beads_command", "beads"),
     ],
 )
 def test_route_preflight_marks_each_missing_owner_command_unavailable(
@@ -304,7 +292,6 @@ def test_route_preflight_reports_missing_queryable_lane(tmp_path: Path) -> None:
         screenshot_control_command=command,
         kitty_control_command=command,
         chrome_control_command=command,
-        beads_command=command,
     )
 
     result = GatewayRoutePreflight(config).run()

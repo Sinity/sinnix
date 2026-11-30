@@ -19,25 +19,26 @@ the owner grows back into its guarantee, the kernel reclaims unprotected
 memory to make room, and agent work is almost all of that. The numbers live
 in `hostMemory` and `agentMemory` in `flake/data/runtime-defaults.nix`.
 
-| Protection                          | GiB  | Mechanism                                                                  |
-| ----------------------------------- | ---- | -------------------------------------------------------------------------- |
-| Physical memory (`MemTotal`)        | 31.2 |                                                                            |
+| Protection                          | GiB  | Mechanism                                                                                            |
+| ----------------------------------- | ---- | ---------------------------------------------------------------------------------------------------- |
+| Physical memory (`MemTotal`)        | 31.2 |                                                                                                      |
 | Kernel memory and free-page reserve | 2.0  | uncharged slab, vmalloc and stacks (~1.3), `min_free_kbytes` and watermarks (used, not a protection) |
-| Desktop: apps, session, shell       | 6.5  | `MemoryMin` on app (4), session (1.5) and desktop-shell (1)               |
-| PostgreSQL                          | 5.5  | `MemoryLow`; 4.3 of it are the huge pages of shared buffers              |
-| sinexd                              | 1.0  | `MemoryLow`                                                                |
-| NATS, journald capture              | 0.25 | `MemoryLow` 128M each                                                     |
-| Polylogue daemon                    | 1.5  | `MemoryLow`                                                                |
-| Session producer                    | 0.25 | `MemoryLow`                                                                |
-| Other system services               | 1.0  | `MemoryLow` on `system.slice`                                             |
-| Recovery services                   | 0.25 | `MemoryLow` on `system-critical.slice`                                    |
-| User capture producers              | 0.5  | `MemoryLow` on the user `background.slice`                                |
-| **The most agent work may hold**    | 12.5 | the job plane's `MemoryMax`                                                |
+| Desktop: apps, session, shell       | 6.5  | `MemoryMin` on app (4), session (1.5) and desktop-shell (1)                                          |
+| PostgreSQL                          | 5.5  | `MemoryLow`; 4.3 of it are the huge pages of shared buffers                                          |
+| sinexd                              | 1.0  | `MemoryLow`                                                                                          |
+| NATS, journald capture              | 0.25 | `MemoryLow` 128M each                                                                                |
+| Polylogue daemon                    | 1.5  | `MemoryLow`                                                                                          |
+| Session producer                    | 0.25 | `MemoryLow`                                                                                          |
+| Task-store HTTP servers (on demand) | 0.6  | four `bd serve` units, `MemoryMax` 512M each, stopped after 10 idle minutes                          |
+| Other system services               | 1.0  | `MemoryLow` on `system.slice`                                                                        |
+| Recovery services                   | 0.25 | `MemoryLow` on `system-critical.slice`                                                               |
+| User capture producers              | 0.5  | `MemoryLow` on the user `background.slice`                                                           |
+| **The most agent work may hold**    | 11.6 | the job plane's `MemoryMax`                                                                          |
 
 Inside agent work: interactive CLIs (`agent-cli.slice`) keep 3 GiB protected
 and have no ceiling; tool commands and MCP servers (`agent-tool.slice`) stop
 at 5. The job plane (`agent-ctl.slice`) stops at what the protections leave,
-12.5 GiB. That ceiling is a backstop, not the admission limit: it ends one
+11.6 GiB. That ceiling is a backstop, not the admission limit: it ends one
 job that outgrows its reservation before the plane alone can push the
 desktop or a service under its guarantee. A pool slice sets its own limit
 only where it is tighter than the plane's.
@@ -82,14 +83,14 @@ unit.
 
 Each live service also has a ceiling that ends a leak inside its own unit:
 
-| Unit                  | `MemoryHigh` | `MemoryMax` | `MemorySwapMax` | Two-week peak             |
-| --------------------- | ------------ | ----------- | --------------- | ------------------------- |
-| PostgreSQL            | 8G           | 9G          | -               | 8.1G (at its high)        |
-| sinexd                | -            | 8G          | 2G              | 6.0G resident, 2G swapped |
-| NATS                  | 1G           | 1.5G        | -               | 0.7G                      |
-| journald capture      | 1G           | 2G          | -               | 2G, page cache            |
-| Polylogue daemon      | -            | 8G          | 1G              | 5.3G resident             |
-| User capture producers| -            | 3G          | -               | 0.3G                      |
+| Unit                   | `MemoryHigh` | `MemoryMax` | `MemorySwapMax` | Two-week peak             |
+| ---------------------- | ------------ | ----------- | --------------- | ------------------------- |
+| PostgreSQL             | 8G           | 9G          | -               | 8.1G (at its high)        |
+| sinexd                 | -            | 8G          | 2G              | 6.0G resident, 2G swapped |
+| NATS                   | 1G           | 1.5G        | -               | 0.7G                      |
+| journald capture       | 1G           | 2G          | -               | 2G, page cache            |
+| Polylogue daemon       | -            | 8G          | 1G              | 5.3G resident             |
+| User capture producers | -            | 3G          | -               | 0.3G                      |
 
 The Polylogue daemon, its index build included, must fit 8 GiB resident and
 1 GiB swapped; beyond that the kernel kills it inside its own unit.
@@ -202,10 +203,10 @@ cost model and latency targets (`sinnix.machine.blockCost`) has its virtual
 rate lowered when the targets are missed, which is what makes the weights take
 effect before the device saturates.
 
-| Device                      | Holds                                     | IOCost                                                    |
-| --------------------------- | ----------------------------------------- | --------------------------------------------------------- |
-| NVMe (Crucial P3, QLC)      | `/realm`: worktrees, builds, PostgreSQL   | measured model, p90 read 10 ms, p90 write 50 ms, rate 50-600% |
-| SATA SSD (Crucial MX500)    | `/`, `/nix/store`, `/home`                | kernel automatic model, no latency targets               |
+| Device                   | Holds                                   | IOCost                                                        |
+| ------------------------ | --------------------------------------- | ------------------------------------------------------------- |
+| NVMe (Crucial P3, QLC)   | `/realm`: worktrees, builds, PostgreSQL | measured model, p90 read 10 ms, p90 write 50 ms, rate 50-600% |
+| SATA SSD (Crucial MX500) | `/`, `/nix/store`, `/home`              | kernel automatic model, no latency targets                    |
 
 Weights at the root: system `live.slice` 400, `user.slice` 400, `system.slice`
 100, `nix.slice` 25, `background.slice` 20. Inside the user manager the

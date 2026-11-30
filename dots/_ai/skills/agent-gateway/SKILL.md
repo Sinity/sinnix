@@ -5,7 +5,7 @@ description: Use when invoking, inspecting, or documenting Sinnix Agent Gateway 
 
 <!-- GENERATED FILE. DO NOT EDIT. -->
 <!-- gateway-catalog-revision: v3-typed-actions -->
-<!-- gateway-catalog-sha256: 3dd02439d756f1713abe97c1a3db1c2d170d6de3673f6af6850f356e4b2f7132 -->
+<!-- gateway-catalog-sha256: 8b8c73fb573f7fd312b95f4270f9180a74804fef063dab45f4a50c5419a46e26 -->
 
 # Agent Gateway
 
@@ -45,4 +45,4 @@ The live catalog owns action names, schemas, examples and follow-up actions. `si
 
 `gateway.status` compares live, packaged and last-recorded connector hashes. The saved connector snapshot does not prove which tools the current client loaded. After a refresh, inspect the client's actual schema before recording its observed hash. A numeric `job_id` schema is stale: the current contract uses a string and a separate numeric `task_id`.
 
-Catalog revision: `v3-typed-actions`. Catalog SHA-256: `3dd02439d756f1713abe97c1a3db1c2d170d6de3673f6af6850f356e4b2f7132`.
+Catalog revision: `v3-typed-actions`. Catalog SHA-256: `8b8c73fb573f7fd312b95f4270f9180a74804fef063dab45f4a50c5419a46e26`.

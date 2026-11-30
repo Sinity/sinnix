@@ -6,6 +6,7 @@
   lib,
   pkgs,
   config,
+  helpers,
   ...
 }:
 let
@@ -234,6 +235,11 @@ in
                               ];
                               default = "local";
                             };
+                            servePort = mkOption {
+                              type = types.nullOr types.port;
+                              default = null;
+                              description = "Loopback port of the store's on-demand `bd serve` HTTP API, which the agent gateway calls; null serves none.";
+                            };
                           };
                         }
                       );
@@ -252,6 +258,7 @@ in
                     workspace = "${cfg.paths.stateRoot}/tasks/sinnix/.beads";
                     database = "${cfg.paths.stateRoot}/tasks/sinnix/.beads/dolt";
                     publicationPolicy = "dolt-sync";
+                    servePort = helpers.data.ports.beadsServe.sinnix.public;
                   };
                 };
                 sinex = {
@@ -262,6 +269,7 @@ in
                     projectUuid = "9a23622c-4af5-4f3a-99d9-467edd816653";
                     database = "${cfg.paths.stateRoot}/tasks/sinex-next/.beads/dolt";
                     publicationPolicy = "dolt-sync";
+                    servePort = helpers.data.ports.beadsServe.sinex.public;
                   };
                 };
                 polylogue = {
@@ -272,6 +280,7 @@ in
                     projectUuid = "d06821b6-158a-4b18-add6-6d26e936a97e";
                     database = "${cfg.paths.stateRoot}/tasks/polylogue-next/.beads/dolt";
                     publicationPolicy = "dolt-sync";
+                    servePort = helpers.data.ports.beadsServe.polylogue.public;
                   };
                 };
                 turing_studio = {
@@ -290,6 +299,7 @@ in
                     workspace = "${cfg.paths.stateRoot}/tasks/lynchpin/.beads";
                     database = "${cfg.paths.stateRoot}/tasks/lynchpin/.beads/dolt";
                     publicationPolicy = "local";
+                    servePort = helpers.data.ports.beadsServe.lynchpin.public;
                   };
                 };
               };

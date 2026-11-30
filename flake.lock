@@ -88,27 +88,6 @@
         "type": "github"
       }
     },
-    "beads": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1788896830,
-        "narHash": "sha256-dKaUcSZk7K162UY8Qy88PLEh+lXUK55tiGpb0RxiwsY=",
-        "owner": "gastownhall",
-        "repo": "beads",
-        "rev": "2bb1e20de0f0072d7600656ea3cb7f606929dcc6",
-        "type": "github"
-      },
-      "original": {
-        "owner": "gastownhall",
-        "repo": "beads",
-        "rev": "2bb1e20de0f0072d7600656ea3cb7f606929dcc6",
-        "type": "github"
-      }
-    },
     "cachix": {
       "inputs": {
         "devenv": [
@@ -1266,7 +1245,6 @@
     "root": {
       "inputs": {
         "agenix": "agenix",
-        "beads": "beads",
         "colmena": "colmena",
         "disko": "disko",
         "flake-parts": "flake-parts",

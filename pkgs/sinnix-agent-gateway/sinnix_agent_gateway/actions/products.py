@@ -186,14 +186,14 @@ class HistoricalSelector(GatewayModel):
             raise ValueError("select exactly one revision or timestamp")
         return self
 
-    def owner_value(self) -> str:
-        return self.revision or self.timestamp or ""
-
 
 class CampaignInput(RequestControls):
     project: ProjectLocator
     roots: list[str] = Field(min_length=1, max_length=100)
-    relation: Literal["blocks", "parent-child"] = "blocks"
+    relation: Literal["blocks", "parent-child"] = Field(
+        default="blocks",
+        description="Accepted for older callers; stock's dependency tree follows every dependency type.",
+    )
     direction: Literal["prerequisites", "dependents"] = "prerequisites"
     max_nodes: int = Field(default=500, ge=1, le=1000)
     max_depth: int = Field(default=50, ge=1, le=100)
@@ -231,41 +231,44 @@ async def _campaign(runtime: Runtime, inp: CampaignInput) -> CampaignResult:
         )
     components: dict[str, Any] = {}
     failures: dict[str, str] = {}
-    for name, selector in (("tasks", inp.at), ("baseline", inp.baseline)):
-        if name == "baseline" and selector is None:
-            continue
+    if inp.at is not None or inp.baseline is not None:
+        reason = "stock Beads' HTTP API reads only the current task state"
+        components["tasks"] = {"status": "unavailable", "reason": reason}
+        failures["tasks"] = reason
+    else:
         try:
-            value = await anyio.to_thread.run_sync(
-                lambda selector=selector: runtime.beads.campaign_closure(
-                    project,
-                    inp.roots,
-                    at=selector.owner_value() if selector else None,
-                    relation=inp.relation,
-                    direction=inp.direction,
-                    max_nodes=inp.max_nodes,
-                    max_depth=inp.max_depth,
-                )
+            trees = await anyio.to_thread.run_sync(
+                lambda: [
+                    runtime.beads.dependency_tree(
+                        project,
+                        root,
+                        direction="down" if inp.direction == "prerequisites" else "up",
+                        max_depth=inp.max_depth,
+                    )
+                    for root in inp.roots
+                ]
             )
         except BeadsError as exc:
-            components[name] = {"status": "unavailable", "reason": str(exc)}
-            failures[name] = str(exc)
-            continue
-        owner = value["owner_product"]
-        complete = (owner.get("closure") or {}).get("complete") is True
-        components[name] = {
-            "status": "available" if complete else "degraded",
-            "source_ref": f"{project_ref(project)}/task-authority",
-            "source_revision": owner.get("revision"),
-            "coverage": {
-                "complete": complete,
-                "scope": "explicit roots and native closure",
-            },
-            "data": value,
-        }
-        if not complete:
-            failures[name] = (
-                "Native closure is incomplete; an exact campaign denominator is unknown"
+            components["tasks"] = {"status": "unavailable", "reason": str(exc)}
+            failures["tasks"] = str(exc)
+        else:
+            items = [item for tree in trees for item in tree.get("items", [])]
+            complete = not any(tree.get("has_more") for tree in trees) and not any(
+                item.get("truncated") for item in items
             )
+            components["tasks"] = {
+                "status": "available" if complete else "degraded",
+                "source_ref": f"{project_ref(project)}/task-authority",
+                "coverage": {
+                    "complete": complete,
+                    "scope": "stock dependency trees of the explicit roots, every dependency type",
+                },
+                "data": {"roots": inp.roots, "items": items[: inp.max_nodes]},
+            }
+            if not complete or len(items) > inp.max_nodes:
+                failures["tasks"] = (
+                    "The dependency tree is cut short; an exact campaign denominator is unknown"
+                )
     # AgentCTL has a current bounded observation, not an as-of task-history API.
     if inp.at is not None or inp.baseline is not None:
         components["agentctl"] = {

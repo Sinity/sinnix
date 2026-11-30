@@ -73,7 +73,11 @@ let
     # The Polylogue daemon (1.5 GiB) and the session producer.
     polylogue = 1536;
     sessionProducer = 256;
-    userLive = polylogue + sessionProducer;
+    # The gateway's four on-demand `bd serve` units while all are active:
+    # 144 MiB of server after an hour's worth of the logged calls and 91 MiB
+    # of its database proxy each.
+    beadsServe = 4 * 240;
+    userLive = polylogue + sessionProducer + beadsServe;
     systemLive = postgresql + sinexd + nats;
     # Other system daemons (system.slice, 0.9 GiB median) and recovery tools.
     systemServices = 1024;
