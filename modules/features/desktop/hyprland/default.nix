@@ -282,19 +282,12 @@ in
                   dim_inactive = false;
                   dim_strength = 0.0;
                   blur = {
-                    # Off since 23 August, against the dark column Noctalia's
-                    # full-height notification surface drew by requesting blur
-                    # for its whole rectangle (layer-rule blur=false and
-                    # ignore_alpha did not override that request). Two days
-                    # later noctalia-notification-prewarm.patch fixed the same
-                    # symptom in Noctalia itself, and with that patch and blur
-                    # switched on at runtime a toast shows no column (tested
-                    # 30 November). So this setting and the patch are now
-                    # redundant with each other, and while blur is off the
-                    # layer rules asking for blur on Noctalia's surfaces do
-                    # nothing. Which one stays is the operator's choice: blur
-                    # on for the bar and panels with the patch kept, or no
-                    # blur and the patch dropped.
+                    # Off on purpose (the operator's choice, 30 November): with
+                    # blur on, Noctalia's full-height notification surface asks
+                    # for blur over its whole rectangle and Hyprland draws it as
+                    # a dark column; layer-rule blur=false and ignore_alpha do
+                    # not override that request. Global blur off is what
+                    # prevents it; Noctalia runs unpatched.
                     enabled = false;
                   };
                   shadow = {

@@ -21,7 +21,6 @@
         '';
       };
       guest = enableLocker: {
-        imports = [ inputs.noctalia.nixosModules.default ];
         virtualisation = {
           graphics = true;
           qemu.options = [ "-vga virtio" ];

@@ -18,7 +18,7 @@ EOF
   cat <<'EOF'
 set -euo pipefail
 printf '%s\n' "$*" >> "$NOCTALIA_TEST_LOG"
-if [[ "${1:-}" == msg && "${2:-}" == wallpaper-automation-get ]]; then
+if [[ "${1:-}" == msg && "${2:-}" == config-get && "${3:-}" == wallpaper.automation.enabled ]]; then
   case "${NOCTALIA_TEST_AUTOMATION:-true}" in
     true|false) printf '%s\n' "$NOCTALIA_TEST_AUTOMATION" ;;
     unavailable) exit 1 ;;

@@ -83,9 +83,10 @@ mkFeatureModule {
           enable = true;
           nssmdns4 = true;
           openFirewall = false;
-          publish = {
-            enable = true;
-            userServices = true;
+          settings.publish = {
+            disable-publishing = false;
+            disable-user-service-publishing = false;
+            publish-addresses = true;
           };
         };
         networking.firewall.interfaces.${lanInterface} = {

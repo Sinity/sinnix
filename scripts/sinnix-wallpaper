@@ -81,13 +81,14 @@ cmd_random() { require_daemon; "$NOCTALIA_BIN" msg wallpaper-random; }
 
 # Automation is app-owned state.  In particular config.toml is an out-of-store
 # managed symlink, so replacing it through a temporary file would silently
-# destroy the managed link.  The native IPC validates and persists this narrow
-# setting to Noctalia's settings.toml overlay instead.
+# destroy the managed link.  Noctalia's `config-set` validates and persists
+# the value to its settings.toml overlay instead (it prints `ok`), and the
+# wallpaper service resets its automation state on the reload that follows.
 set_automation() {
   local value="$1"
   case "$value" in true|false) ;; *) echo "sinnix-wallpaper: invalid automation value" >&2; exit 1 ;; esac
   require_daemon
-  "$NOCTALIA_BIN" msg wallpaper-automation-set "$value"
+  "$NOCTALIA_BIN" msg config-set wallpaper.automation.enabled "$value"
 }
 
 cmd_pin() {

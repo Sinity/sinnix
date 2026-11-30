@@ -6,7 +6,7 @@
     let
       pkgs = inputs.nixpkgs.legacyPackages.${system};
       eglPlatform = import ../../modules/lib/noctalia-egl-platform.nix { inherit pkgs; };
-      # nixpkgs ships the same 5.0.1 source and caches its build.
+      # The deployed package: nixpkgs' cached, unpatched build.
       inherit (pkgs) noctalia;
     in
     {
@@ -111,22 +111,17 @@
               ${pkgs.bash}/bin/bash ${../../flake/tests/noctalia-config.sh} ${../../dots/noctalia}
               touch "$out"
             '';
-        noctalia-patches-apply =
-          pkgs.runCommand "noctalia-patches-apply-check"
+        noctalia-wallpaper-scripts =
+          pkgs.runCommand "noctalia-wallpaper-scripts-check"
             {
               nativeBuildInputs = [
                 pkgs.bash
                 pkgs.coreutils
-                pkgs.git
-                pkgs.patch
                 pkgs.ripgrep
               ];
             }
             ''
-              ${pkgs.bash}/bin/bash ${../../flake/tests/noctalia-patches.sh} \
-                ${inputs.noctalia.outPath} \
-                ${../../modules/features/desktop/noctalia-automation-ipc.patch} \
-                ${../../modules/features/desktop/noctalia-pipewire-reconnect.patch} \
+              ${pkgs.bash}/bin/bash ${../../flake/tests/noctalia-wallpaper-scripts.sh} \
                 ${../../scripts/sinnix-wallpaper} \
                 ${../../scripts/sinnix-wallpaper-timeofday} \
                 ${../../flake/tests/noctalia-wallpaper-timeofday.sh}

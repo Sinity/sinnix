@@ -16,11 +16,13 @@ WALLPAPER_DIR="${HOME}/wallpaper"
 # to hold images today.
 FALLBACK="${SINNIX_WALLPAPER_FALLBACK:-${WALLPAPER_DIR}/stash}"
 
-# Pinning transfers selection ownership to Noctalia.  Check the native IPC
-# toggle before touching the watched links: a relink can otherwise make the
+# Pinning transfers selection ownership to Noctalia.  Check the automation
+# setting before touching the watched links: a relink can otherwise make the
 # pinned image resolve differently (or disappear) after Noctalia restarts.
+# `config-get` prints the effective value as a TOML node (`true` or `false`);
+# anything else, an error reply included, counts as paused.
 noctalia_bin="${SINNIX_NOCTALIA_BIN:-noctalia}"
-if ! automation_enabled="$("$noctalia_bin" msg wallpaper-automation-get 2>/dev/null)"; then
+if ! automation_enabled="$("$noctalia_bin" msg config-get wallpaper.automation.enabled 2>/dev/null)"; then
   echo "sinnix-wallpaper-timeofday: Noctalia automation owner unavailable; leaving wallpaper targets untouched" >&2
   exit 0
 fi

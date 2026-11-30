@@ -70,24 +70,6 @@ mkFeatureModule {
           scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
           nvidiaEgl = import ../../lib/noctalia-egl-platform.nix { inherit pkgs; };
           usesNvidia = builtins.elem "nvidia" nixosConfig.services.xserver.videoDrivers;
-          # On nixpkgs' recipe, the same 5.0.1 source as the noctalia flake.
-          # That recipe builds and runs the test suite; this patched copy
-          # does not, so it compiles only the program.
-          noctalia = pkgs.noctalia.overrideAttrs (old: {
-            mesonFlags = map (
-              flag: if flag == "-Dtests=enabled" then "-Dtests=disabled" else flag
-            ) (old.mesonFlags or [ ]);
-            doCheck = false;
-            patches = (old.patches or [ ]) ++ [
-              ./noctalia-notification-prewarm.patch
-              # Keep policy in Noctalia's typed state boundary. These patches
-              # are pinned to the flake's upstream source and verified below.
-              ./noctalia-automation-ipc.patch
-            ];
-            postPatch = (old.postPatch or "") + ''
-              patch -p1 < ${./noctalia-pipewire-reconnect.patch}
-            '';
-          });
           officialPlugins = pkgs.fetchFromGitHub {
             owner = "noctalia-dev";
             repo = "official-plugins";
@@ -96,14 +78,12 @@ mkFeatureModule {
           };
         in
         {
-          imports = [ inputs.noctalia.homeModules.default ];
-
           # No `settings` here on purpose: setting programs.noctalia.settings
           # would serialize a read-only store config.toml and fight the GUI.
           # config.toml is provided as a writable dots/ symlink (meta.dotfiles).
+          # Home Manager's own module, with nixpkgs' cached, unpatched build.
           programs.noctalia = {
             enable = true;
-            package = noctalia;
             systemd.enable = true;
           };
 

@@ -113,14 +113,6 @@
     stylix.inputs.nixpkgs.follows = "nixpkgs";
     stylix.inputs.flake-parts.follows = "flake-parts";
 
-    # Wayland desktop shell (Quickshell/Qt). Owns bar, launcher, notifications,
-    # lock, OSD, and wallpaper, and acts as the live Material-You color authority
-    # (wallpaper -> palette -> app templates). See modules/features/desktop/noctalia.nix.
-    noctalia = {
-      url = "github:noctalia-dev/noctalia-shell/v5.0.1";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     # VSCode extensions overlay (community-maintained)
     nix-vscode-extensions.url = "github:nix-community/nix-vscode-extensions";
     nix-vscode-extensions.inputs.nixpkgs.follows = "nixpkgs";
@@ -181,14 +173,7 @@
     colmena = {
       url = "github:zhaofengli/colmena";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.flake-utils.follows = "flake-utils-for-colmena";
       inputs.stable.follows = "nixpkgs";
-    };
-
-    # colmena pulls in flake-utils; pin it once here so the dep graph stays
-    # de-duplicated.
-    flake-utils-for-colmena = {
-      url = "github:numtide/flake-utils";
     };
 
   };

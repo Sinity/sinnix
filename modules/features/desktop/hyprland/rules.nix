@@ -130,13 +130,11 @@ let
 in
 {
   windowRules = dialogs ++ [ pip ] ++ scratchpads ++ applications ++ idle;
-  # Noctalia's own guidance for Hyprland: blur its shell surfaces behind
-  # translucent regions only, and skip layer animations it animates itself.
+  # Noctalia animates its own shell surfaces, so Hyprland skips layer
+  # animations for them. No blur request: blur is off globally (default.nix).
   layerRules = [
     (mkLayerRule "noctalia" {
       namespace = "^noctalia-(bar-.+|notification|dock|panel|attached-panel|osd|window-switcher)$";
-      blur = true;
-      ignoreAlpha = 0.5;
       noAnim = true;
     })
   ];

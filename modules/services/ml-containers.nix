@@ -31,9 +31,10 @@ in
     };
     virtualisation.oci-containers.backend = "podman";
 
-    # Keep OCI layers under the declared service-state root.
-    virtualisation.containers.storage.settings.storage = {
-      driver = "overlay";
+    # Keep the services' (rootful) OCI layers under the declared
+    # service-state root; rootless podman keeps its per-user default.
+    virtualisation.containers.storage.settings.storage.driver = "overlay";
+    virtualisation.containers.storage.rootful.settings.storage = {
       graphroot = containersRoot;
       runroot = "/run/containers/storage";
     };
