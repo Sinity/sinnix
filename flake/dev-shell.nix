@@ -46,7 +46,9 @@
               # sinity.cachix.org: the new lock is written aside, each moved
               # product's package is fetched with --max-jobs 0, and only then
               # does the lock replace flake.lock. A switch therefore never
-              # compiles a product. The flake reference names the same source
+              # compiles a product. Each fetched build is then pinned in the
+              # cache as <host>-<product> (sinnix-prime-sinex,
+              # sinnix-prime-polylogue). The flake reference names the same source
               # Sinnix evaluates; products keep their own nixpkgs, so it is the
               # same derivation.
               _lock_dir=$(mktemp -d)
@@ -92,6 +94,21 @@
                   echo "update: its package workflow publishes master commits; for another revision run" >&2
                   echo "update:   gh workflow run package -R $_repo -f rev=$_new" >&2
                   exit 1
+                fi
+                # sinity.cachix.org evicts least-recently-used paths account
+                # wide when storage fills; a pinned path and its runtime
+                # closure are exempt. Keep the build this host runs and the
+                # one before it (for a rollback). A failed pin (no push
+                # token, no network) is reported and the lock still moves.
+                case "$_product" in
+                  polylogue-rewrite) _pin_name=polylogue ;;
+                  *) _pin_name=$_product ;;
+                esac
+                _pin="$(${pkgs.coreutils}/bin/uname -n)-$_pin_name"
+                if ${pkgs.cachix}/bin/cachix pin sinity "$_pin" "$_package_path" --keep-revisions 2; then
+                  echo "update: pinned $_package_path in sinity.cachix.org as $_pin" >&2
+                else
+                  echo "update: could not pin $_package_path as $_pin in sinity.cachix.org; the cache may evict it" >&2
                 fi
               done
               cp "$_lock_dir/flake.lock" flake.lock
