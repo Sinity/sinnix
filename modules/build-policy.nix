@@ -72,11 +72,9 @@ in
       # Neither idle class: the daemon also serves store queries, devshells
       # and switches, and idle scheduling starved those behind any steady
       # load (multi-minute `nix develop`, store queries over two minutes).
-      # Batch CPU and a low best-effort IO priority keep it behind
-      # interactive work; the build slice supplies weights and ceilings.
+      # Batch CPU keeps it behind interactive work; the build slice supplies
+      # CPU weight and memory ceilings.
       daemonCPUSchedPolicy = "batch";
-      daemonIOSchedClass = "best-effort";
-      daemonIOSchedPriority = 6;
 
       extraOptions = ''
         build-dir = /var/cache/nix-build
@@ -144,7 +142,7 @@ in
         serviceConfig = {
           # Places the daemon — and every build process it spawns — under the
           # slice's resource policy. flake/data/runtime-defaults.nix is the
-          # single source of its CPU/IO weights, memory ceilings, and oomd
+          # single source of its CPU weight, memory ceilings, and oomd
           # policy; do not duplicate caps here.
           Slice = "nix-build.slice";
           # Builders inherit this: under host OOM a builder goes before the

@@ -114,7 +114,7 @@ def render_human(report: dict[str, Any]) -> str:
             f"{unit.get('unit'):<34} active={unit.get('active_state')}/{unit.get('sub_state')} "
             f"pid={unit.get('main_pid')} class={unit.get('resource_class')} "
             f"cgroup={unit.get('control_group')} high={policy.get('memory_high')} "
-            f"max={policy.get('memory_max')} io_weight={policy.get('io_weight')}"
+            f"max={policy.get('memory_max')}"
         )
 
     section("AgentCTL jobs")
@@ -134,8 +134,7 @@ def render_human(report: dict[str, Any]) -> str:
         policy = unit.get("policy", {})
         lines.append(
             f"{unit.get('manager')}/{unit.get('unit'):<24} active={unit.get('active_state')}/{unit.get('sub_state')} "
-            f"high={policy.get('memory_high')} max={policy.get('memory_max')} "
-            f"io_weight={policy.get('io_weight')}"
+            f"high={policy.get('memory_high')} max={policy.get('memory_max')}"
         )
 
     section("chrome I/O attribution")

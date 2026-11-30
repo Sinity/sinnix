@@ -433,7 +433,6 @@ in
               "agent-ctl"
             ]
             && budget.CPUWeight < userSlices.app.CPUWeight
-            && budget.IOWeight * 10 <= userSlices.app.IOWeight
             && budget ? CPUQuota
             && !(budget ? MemoryMax)
             && !(budget ? MemoryHigh)
@@ -488,7 +487,6 @@ in
             # makes every eligible test job a candidate under sustained thrash.
             && !(poolSlices.agent-ctl-pytest ? ManagedOOMMemoryPressure)
             && poolSlices.agent-ctl-pytest.CPUWeight == 200
-            && poolSlices.agent-ctl-pytest.IOWeight == 200
             # A pool sets a memory limit only where it is tighter than the
             # plane's, and throttles below its own ceiling.
             && lib.all (
@@ -501,7 +499,6 @@ in
             ) (lib.attrValues poolSlices)
             && poolSlices.agent-ctl-pytest-heavy.ManagedOOMMemoryPressure == "kill"
             && poolSlices.agent-ctl-pytest-heavy.CPUWeight == 200
-            && poolSlices.agent-ctl-pytest-heavy.IOWeight == 200
             && !(poolSlices.agent-ctl-bulk ? IOReadBandwidthMax)
             # Every pool's swap fits inside the plane's.
             && lib.all (slice: sliceBytes slice.MemorySwapMax <= sliceBytes managedWork.MemorySwapMax) (
@@ -509,11 +506,6 @@ in
             )
             && poolSlices.agent-ctl-bulk.ManagedOOMMemoryPressure == "kill"
             && poolSlices.agent-ctl-bulk.CPUWeight == 20
-            && poolSlices.agent-ctl-bulk.IOWeight == 10
-            # Offloads yield the disk to every other job pool.
-            && lib.all (slice: poolSlices.agent-ctl-background.IOWeight < slice.IOWeight) (
-              lib.attrValues (removeAttrs poolSlices [ "agent-ctl-background" ])
-            )
             && lib.all (slice: slice.IOAccounting == true) (lib.attrValues poolSlices)
           )
           "agentctl coordinator work must yield to protected interactive slices; pool slices own fixed caps";

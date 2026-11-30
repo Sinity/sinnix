@@ -688,7 +688,6 @@ in
           # Memory headroom for the low-I/O-priority drains alone.
           systemd.slices.borgdrain.sliceConfig = {
             CPUWeight = 3;
-            IOWeight = 20;
             MemoryHigh = "6G";
             MemoryMax = "6G";
             MemorySwapMax = 0;

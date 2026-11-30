@@ -30,9 +30,7 @@ in
             service:
             service.Slice == "background.slice"
             && service.CPUWeight == 20
-            && service.IOWeight == 20
             && service.Nice == 10
-            && service.IOSchedulingPriority == 7
             && service.MemoryHigh == "1G"
           )
           [

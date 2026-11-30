@@ -165,8 +165,6 @@ let
       "-p KillMode=control-group"
       "-p ExitType=main"
       "-p TimeoutStopSec=5s"
-      "-p IOSchedulingClass=best-effort"
-      "-p IOSchedulingPriority=6"
     ]
     + " \\";
   rebuildGuard = pkgs.writeShellScript "sinnix-rebuild-guard" ''

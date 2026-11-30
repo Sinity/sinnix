@@ -107,8 +107,7 @@ in
           [
             {
               assertion =
-                config.nix.daemonIOSchedClass == "best-effort"
-                && config.nix.daemonIOSchedPriority == 6
+                config.nix.daemonIOSchedClass != "idle"
                 && config.systemd.services.nix-daemon.serviceConfig.Slice == "nix-build.slice";
               message = "Nix metadata requests must remain eligible under sustained readers while retaining the bounded build slice.";
             }
@@ -146,10 +145,7 @@ in
               # ...and the keys it did not name must survive from the class,
               # or an override silently narrows a unit's whole policy.
               assertion =
-                surfaces.runtime-policy-system.effectiveResources.IOWeight == backgroundClass.IOWeight
-                &&
-                  surfaces.runtime-policy-system.effectiveResources.IOSchedulingClass
-                  == backgroundClass.IOSchedulingClass
+                surfaces.runtime-policy-system.effectiveResources.CPUWeight == backgroundClass.CPUWeight
                 && surfaces.runtime-policy-system.effectiveResources.MemoryHigh == backgroundClass.MemoryHigh;
               message = "resource-class defaults the surface did not override must survive into effective policy";
             }

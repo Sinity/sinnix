@@ -193,7 +193,6 @@ mkServiceModule {
             # store, bound into an otherwise empty /realm.
             TemporaryFileSystem = [ "/realm:ro" ];
             BindPaths = [ modelsDir ];
-            IOWeight = 10;
           };
           # Conflicts= against every other GPU-inference backend is computed
           # centrally in ai-control.nix's gpuInferenceConflicts.

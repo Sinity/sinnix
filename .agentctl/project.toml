@@ -57,7 +57,7 @@ pool = "bulk"
 result = "json"
 timeout_seconds = 1800
 admission = { memory_mib = 4608 }
-unit_properties = ["MemoryMax=4G", "MemorySwapMax=0", "IOWeight=10", "IOReadBandwidthMax=/realm 8M", "IOWriteBandwidthMax=/realm 8M", "IOReadBandwidthMax=/nix 8M", "IOWriteBandwidthMax=/nix 8M"]
+unit_properties = ["MemoryMax=4G", "MemorySwapMax=0", "IOReadBandwidthMax=/realm 8M", "IOWriteBandwidthMax=/realm 8M", "IOReadBandwidthMax=/nix 8M", "IOWriteBandwidthMax=/nix 8M"]
 
 [operations.verify_snapshot_restore]
 description = "Restore one small file from an exact scoped Realm or Persist archive and verify its complete digest"
@@ -121,7 +121,7 @@ pool = "bulk"
 result = "json"
 timeout_seconds = 120
 admission = { memory_mib = 128 }
-unit_properties = ["MemoryHigh=1G", "MemoryMax=1536M", "MemorySwapMax=0", "IOWeight=10", "IOReadBandwidthMax=/realm 20M", "IOWriteBandwidthMax=/realm 20M"]
+unit_properties = ["MemoryHigh=1G", "MemoryMax=1536M", "MemorySwapMax=0", "IOReadBandwidthMax=/realm 20M", "IOWriteBandwidthMax=/realm 20M"]
 
 [operations.verify_agent_recovery]
 description = "Verify pinned CLI recovery and native versions in an isolated HOME"

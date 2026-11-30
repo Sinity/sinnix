@@ -4,7 +4,7 @@ Agent work on sinnix-prime can slow itself down or lose its own jobs; it
 cannot take the desktop, the live services or the host with it. Memory is
 held to that by protections: the kernel keeps for the desktop and each live
 service the memory it needs, and reclaims and kills agent work before them.
-The disk is shared by IOCost weights. agentctl starts a job when the memory
+Nothing divides the disk between them (see Disk). agentctl starts a job when the memory
 the host has free at that moment covers the job's reservation
 ([memory admission](agentctl.md#memory-admission)); pool widths only say how
 many jobs of a kind share the CPU and the disk usefully.
@@ -191,37 +191,33 @@ sessions are not limited, so idle ones compress into zram.
 
 ## Disk
 
-The workstation's IOCost initializer enables IOCost on every physical block
-device (`sinnix-iocost-init`), so `IOWeight` is a share of the device under
-contention; an idle share is lent to whoever is busy. A device with a measured
-cost model and latency targets (`sinnix.machine.blockCost`) has its virtual
-rate lowered when the targets are missed, which is what makes the weights take
-effect before the device saturates.
+No controller divides disk time between slices: the kernel's I/O cost
+controller is off on every device, and the block schedulers in use
+(`mq-deadline` on the NVMe, set by a udev rule, and on the SATA drives) do not
+honour `IOWeight`, so no unit sets one. What still shapes I/O:
 
-| Device                   | Holds                                   | IOCost                                                        |
-| ------------------------ | --------------------------------------- | ------------------------------------------------------------- |
-| NVMe (Crucial P3, QLC)   | `/realm`: worktrees, builds, PostgreSQL | measured model, p90 read 10 ms, p90 write 50 ms, rate 50-600% |
-| SATA SSD (Crucial MX500) | `/`, `/nix/store`, `/home`              | kernel automatic model, no latency targets                    |
+- `IOSchedulingClass=idle` on units that yield the disk for themselves (the
+  hourly Borg custody jobs, the previous-boot `/realm/tmp` sweep) and
+  `ionice -c 3` in the tmp sweep and the Cargo target pruner: `mq-deadline`
+  dispatches the idle class only when no other class has requests queued.
+  Priority levels within a class have no effect.
+- `IOReadBandwidthMax`/`IOWriteBandwidthMax`, which the block throttle
+  enforces regardless of scheduler: the ChatGPT app's state writes are capped
+  at 30 MB/s, and an agentctl operation may declare a cap in
+  `unit_properties`.
+- The NVMe's own dirty-page budget (`hosts/sinnix-prime/storage.nix`).
 
-Weights at the root: system `live.slice` 400, `user.slice` 400, `system.slice`
-100, `nix.slice` 25, `background.slice` 20. Inside the user manager the
-desktop and live slices carry 300 and `agent.slice` 25; inside agent work the
-CLIs 100, tools 90 and the job plane 100, whose pools range from 300 (agent
-workers) down to 5 (copies and offloads).
-
-Sinex's journal reader uses the background slice. It can read from its saved
-cursor while the live database and desktop have first use of a busy device.
-
-IOLatency targets must not overlap IOCost on any device: the two controllers
-use incompatible modes of the same block-cgroup delay state (`blkcg_set_delay`
-against `blkcg_use_delay`), which the kernel's helper contract prohibits. The
-rendered controller-exclusion check covers declared slices and services.
+| Device                   | Holds                                   | Scheduler   |
+| ------------------------ | --------------------------------------- | ----------- |
+| NVMe (Crucial P3, QLC)   | `/realm`: worktrees, builds, PostgreSQL | mq-deadline |
+| SATA SSD (Crucial MX500) | `/`, `/nix/store`, `/home`              | mq-deadline |
 
 The QLC NVMe sustains about 25-50 MB/s of writes once its SLC cache is spent.
-No weight makes it faster: a write-heavy agent job beside PostgreSQL shares
-that rate, and the latency targets keep PostgreSQL's reads ahead of it.
-
-Primary contract: [Linux block-cgroup delay helpers](https://raw.githubusercontent.com/gregkh/linux/v6.18.50/block/blk-cgroup.h#L373-L425).
+A write-heavy agent job beside PostgreSQL shares that rate. With the cost
+controller on and a hand-set model, the NVMe ran a sequential agent write at
+6 MB/s (945 ms mean latency) against 18 MB/s (387 ms) with it off, and 4 KiB
+random writes at 791 against 1,119 per second (2026-11-30, other work
+running).
 
 ### Full-volume backup admission and live archive activation
 

@@ -169,12 +169,9 @@ in
                 type = lib.types.nullOr lib.types.str;
                 default = null;
               };
+              # Only `idle` changes anything with the schedulers in use.
               IOSchedulingClass = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              IOSchedulingPriority = lib.mkOption {
-                type = lib.types.nullOr lib.types.int;
                 default = null;
               };
               MemoryHigh = lib.mkOption {
@@ -190,10 +187,6 @@ in
                 default = null;
               };
               CPUWeight = lib.mkOption {
-                type = lib.types.nullOr lib.types.int;
-                default = null;
-              };
-              IOWeight = lib.mkOption {
                 type = lib.types.nullOr lib.types.int;
                 default = null;
               };

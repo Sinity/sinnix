@@ -93,9 +93,7 @@
         assert builtins.all (
           service:
           service.Slice == "background.slice"
-          && service.IOWeight == 20
           && service.Nice == 10
-          && service.IOSchedulingPriority == 7
           && service.MemoryHigh == "6G"
           && service.MemoryMax == "8G"
         ) producerServices;

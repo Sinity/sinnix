@@ -18,14 +18,12 @@ def main():
             "memory.high",
             "memory.max",
             "memory.swap.max",
-            "io.weight",
             "io.max",
         )
     }
     assert limits["memory.high"] == str(1024**3), limits
     assert limits["memory.max"] == str(1536 * 1024**2), limits
     assert limits["memory.swap.max"] == "0", limits
-    assert limits["io.weight"] == "default 10", limits
     devices = [
         dict(field.split("=", 1) for field in line.split()[1:])
         for line in limits["io.max"].splitlines()

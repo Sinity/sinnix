@@ -227,8 +227,6 @@
                 grep -Fq -- '-p ExitType=main' "$ACTIVATION_LOG"
                 grep -Fq -- '${registry.rebuildGuard} --owner-pid' "$ACTIVATION_LOG"
                 grep -Eq -- '--owner-pid [0-9]+ --owner-start-ticks [0-9]+' "$ACTIVATION_LOG"
-                grep -Fq -- '-p IOSchedulingClass=best-effort' "$ACTIVATION_LOG"
-                grep -Fq -- '-p IOSchedulingPriority=6' "$ACTIVATION_LOG"
                 if grep -q 'unexpected-nix' "$ACTIVATION_LOG"; then
                   echo "$name failure attempted another execution route" >&2
                   exit 1

@@ -492,8 +492,8 @@ The weekly repository checker has four hours of partial-check budgets and a
 4h30m service deadline. The main realm pass gets 7,200 seconds, plus another
 1,800-second pass from the no-argument check script. Checks resume Borg's
 saved segment cursor and verify segment CRCs. They do not cryptographically
-verify archive contents. The backup resource class sets I/O priority 7 and
-IOWeight 20; it sets no device bandwidth cap. A full-pass horizon therefore
+verify archive contents. The backup resource class sets no I/O priority,
+weight or device bandwidth cap. A full-pass horizon therefore
 needs measured throughput; 40 MB/s is not an enforced limit.
 
 Borg archive, maintenance and restore-check commands use a stable

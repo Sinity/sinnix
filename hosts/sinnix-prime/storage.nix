@@ -8,7 +8,6 @@
 let
   scrubServiceConfig = {
     Slice = "background.slice";
-    IOWeight = 10;
     CPUWeight = 5;
   };
   # Each filesystem is on its own device (/ SATA SSD, /realm NVMe,
@@ -87,12 +86,6 @@ in
   # stay defined for manual starts; btrbk snapshots keep their schedule.
   sinnix.backup.archive.enable = false;
 
-  # The QLC NVMe needs latency targets for IO weights to take effect;
-  # QoS allows higher rates while those targets hold.
-  sinnix.machine.blockCost.CT4000P3SSD8 = {
-    model = "rbps=1171981054 rseqiops=14123 rrandiops=26675 wbps=24114864 wseqiops=2633 wrandiops=924";
-    qos = "rpct=90.00 rlat=10000 wpct=90.00 wlat=50000 min=50.00 max=600.00";
-  };
   services = {
     # The 12 TB genome HDD is idle apart from snapshot cuts and the nightly
     # drain; it parks after 10 idle minutes instead of spinning (and
@@ -287,7 +280,7 @@ in
     # Keep a soft 25% share of the global dirty budget for this filesystem.
     # Strict enforcement also shrinks each writeback cgroup's share and can
     # pause writers while the global budget remains mostly unused. The global
-    # 1 GiB dirty limit bounds the combined backlog; IO-cost paces device work.
+    # 1 GiB dirty limit bounds the combined backlog.
     services.sinnix-realm-writeback = {
       description = "Set Realm Btrfs buffered-write share";
       wantedBy = [ "multi-user.target" ];

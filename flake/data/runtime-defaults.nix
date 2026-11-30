@@ -4,16 +4,11 @@ let
     inherit description serviceConfig;
   };
 
-  # The workstation's IOCost initializer owns every physical block device.
-  # IOLatency shares incompatible blkcg delay state with IOCost, so these
-  # policies use relative weights rather than simultaneous latency targets.
-
   # The user nix-build.slice holds a rebuild's evaluation (2.5-6.4 GiB);
   # pressure killing would terminate it.
   buildSlicePolicy = {
     IOAccounting = true;
     CPUWeight = 20;
-    IOWeight = 20;
     MemoryHigh = "10G";
     MemoryMax = "12G";
     MemorySwapMax = "4G";
@@ -33,7 +28,6 @@ let
   builderSlicePolicy = {
     IOAccounting = true;
     CPUWeight = 20;
-    IOWeight = 20;
     MemoryMax = "6G";
     MemorySwapMax = "0";
   };
@@ -258,16 +252,10 @@ rec {
     critical = mkClass "Services needed to observe or regain control" {
       Slice = "system-critical.slice";
       Nice = -5;
-      IOSchedulingClass = "best-effort";
-      IOSchedulingPriority = 0;
     };
-    # Use low best-effort priority: idle IO can delay scheduled jobs indefinitely.
     background = mkClass "Maintenance that should yield to interaction" {
       Nice = 10;
-      IOSchedulingClass = "best-effort";
-      IOSchedulingPriority = 7;
       CPUWeight = 20;
-      IOWeight = 20;
       MemoryHigh = "1G";
       MemoryMax = "3G";
     };
@@ -276,10 +264,7 @@ rec {
     backup = mkClass "Snapshot and backup jobs" {
       Slice = "background.slice";
       Nice = 10;
-      IOSchedulingClass = "best-effort";
-      IOSchedulingPriority = 7;
       CPUWeight = 20;
-      IOWeight = 20;
       MemoryHigh = "4G";
       MemoryMax = "8G";
     };
@@ -289,9 +274,6 @@ rec {
     };
     capture = mkClass "Long-running capture daemons" {
       Nice = 10;
-      IOSchedulingClass = "best-effort";
-      IOSchedulingPriority = 7;
-      IOWeight = 20;
       MemoryHigh = "6G";
       MemoryMax = "8G";
     };
@@ -310,7 +292,6 @@ rec {
       live = {
         IOAccounting = true;
         CPUWeight = 400;
-        IOWeight = 400;
         # memory.low is limited by every ancestor, so the live units' own
         # protection counts only up to this slice's.
         MemoryLow = mib memoryBudget.systemLive;
@@ -322,7 +303,6 @@ rec {
       user = {
         IOAccounting = true;
         # Give the desktop equal disk weight with live system services.
-        IOWeight = 400;
         MemoryMin = mib desktopMemory.totalMin;
         # The user manager's live and capture slices are protected only
         # within this. With memory_recursiveprot, protection a child does not
@@ -335,20 +315,17 @@ rec {
       # Individual units set memory limits; the shared slice yields IO.
       background = {
         CPUWeight = 20;
-        IOWeight = 20;
       };
       # The daemon and every build it runs live here (nix-build.slice is
       # its only child), so this weight is the builds' share at the root
       # level. Builds and devshells are agent work and yield to the desktop.
       nix = {
         IOAccounting = true;
-        IOWeight = 25;
       };
       nix-build = builderSlicePolicy;
       system-critical = {
         IOAccounting = true;
         CPUWeight = 400;
-        IOWeight = 300;
         MemoryLow = mib memoryBudget.systemCritical;
       };
     };
@@ -376,7 +353,6 @@ rec {
         CPUWeight = 60;
         CPUQuota = "1600%";
         # IOCost lends idle shares while favoring the desktop under contention.
-        IOWeight = 25;
         TasksMax = 16384;
       };
       # Interactive agents run here; their tools and declared jobs use sibling slices.
@@ -385,7 +361,6 @@ rec {
         # Above the tools and the job plane, so a coordinator stays
         # responsive during a wave.
         CPUWeight = 100;
-        IOWeight = 100;
         # The sessions' measured p95 (all sessions, 3.0G) stays resident, so
         # reclaim inside the budget lands on jobs and tools first.
         MemoryLow = mib agentMemory.cliLow;
@@ -406,7 +381,6 @@ rec {
         # Just below agent-cli.slice, so the coordinator wins CPU contention
         # against its own tools.
         CPUWeight = 90;
-        IOWeight = 90;
         # The ceiling ends a runaway command (the largest at score 800); the
         # pressure rule ends sustained thrash among many commands.
         MemoryMax = mib agentMemory.toolMax;
@@ -425,21 +399,17 @@ rec {
       live = {
         IOAccounting = true;
         CPUWeight = 200;
-        IOWeight = 300;
         MemoryLow = mib memoryBudget.userLive;
       };
       app = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 300;
-        # Chrome claims part of this guaranteed memory. IO weights do not
-        # guarantee latency.
+        # Chrome claims part of this guaranteed memory.
         MemoryMin = mib desktopMemory.appMin;
       };
       session = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 300;
         # Hyprland (claiming desktopMemory.compositorMin), kitty, PipeWire and
         # the portals need about 0.9 GiB together.
         MemoryMin = mib desktopMemory.sessionMin;
@@ -449,20 +419,17 @@ rec {
       desktop = {
         IOAccounting = true;
         CPUWeight = 400;
-        IOWeight = 300;
         MemoryMin = mib desktopMemory.shellMin;
       };
       # The shell has its own memory protection.
       desktop-shell = {
         IOAccounting = true;
         CPUWeight = 400;
-        IOWeight = 300;
         MemoryMin = mib desktopMemory.shellMin;
       };
       backup = {
         IOAccounting = true;
         CPUWeight = 20;
-        IOWeight = 20;
         MemoryHigh = "8G";
         MemoryMax = "12G";
       };
@@ -472,7 +439,6 @@ rec {
       background = {
         IOAccounting = true;
         CPUWeight = 20;
-        IOWeight = 20;
         MemoryLow = mib memoryBudget.captureProducers;
         MemoryMax = "3G";
       };
@@ -487,7 +453,6 @@ rec {
         IOAccounting = true;
         # Give queued work enough CPU to make progress alongside the desktop.
         CPUWeight = 90;
-        IOWeight = 100;
         MemoryMax = mib memoryBudget.agents;
         # A job's own cold pages are cheaper to page than its page cache is to
         # re-read.
@@ -509,14 +474,12 @@ rec {
       agent-ctl-work = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 100;
       };
       # Pueue tasks run in pool slices under the plane's ceiling. A pool sets
       # its own memory limit only where it is tighter than the plane's.
       agent-ctl-agent = {
         IOAccounting = true;
         CPUWeight = 400;
-        IOWeight = 300;
         MemorySwapMax = "1G";
       };
       # Codex workers (`codex` operation): light processes, ~136 MB resident
@@ -524,7 +487,6 @@ rec {
       agent-ctl-codex = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 100;
         MemoryHigh = "3G";
         MemoryMax = "4G";
         MemorySwapMax = "1G";
@@ -536,7 +498,6 @@ rec {
         # Tests are the wave's critical path; agent processes mostly wait on
         # the API, so the test pools outrank them.
         CPUWeight = 200;
-        IOWeight = 200;
         MemorySwapMax = "2G";
       };
       # The corpus gate: one xdist worker peaks at 2.3 GiB, so the plane holds
@@ -544,7 +505,6 @@ rec {
       agent-ctl-pytest-heavy = {
         IOAccounting = true;
         CPUWeight = 200;
-        IOWeight = 200;
         MemorySwapMax = "2G";
         ManagedOOMMemoryPressure = "kill";
         ManagedOOMMemoryPressureLimit = "50%";
@@ -555,7 +515,6 @@ rec {
       agent-ctl-pytest-quick = {
         IOAccounting = true;
         CPUWeight = 200;
-        IOWeight = 200;
         MemoryHigh = "4G";
         MemoryMax = "5G";
         MemorySwapMax = "1G";
@@ -567,7 +526,6 @@ rec {
       agent-ctl-bulk = {
         IOAccounting = true;
         CPUWeight = 20;
-        IOWeight = 10;
         MemorySwapMax = "2G";
         ManagedOOMMemoryPressure = "kill";
         ManagedOOMMemoryPressureLimit = "50%";
@@ -577,13 +535,11 @@ rec {
       agent-ctl-normal = {
         IOAccounting = true;
         CPUWeight = 50;
-        IOWeight = 50;
         MemorySwapMax = "2G";
       };
       agent-ctl-interactive = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 100;
         MemoryHigh = "2G";
         MemoryMax = "4G";
         MemorySwapMax = "512M";
@@ -593,7 +549,6 @@ rec {
       agent-ctl-shell = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 100;
         MemorySwapMax = "2G";
       };
       # Quick reads (rg, sed, git status) come first for CPU and IO; a runaway
@@ -601,7 +556,6 @@ rec {
       agent-ctl-shell-quick = {
         IOAccounting = true;
         CPUWeight = 200;
-        IOWeight = 200;
         MemoryHigh = "3G";
         MemoryMax = "4G";
         MemorySwapMax = "512M";
@@ -611,7 +565,6 @@ rec {
       agent-ctl-shell-long = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 100;
         MemorySwapMax = "2G";
       };
       # Offloads and copies: the lowest I/O weight in the plane, so builds
@@ -619,7 +572,6 @@ rec {
       agent-ctl-background = {
         IOAccounting = true;
         CPUWeight = 10;
-        IOWeight = 5;
         MemoryHigh = "4G";
         MemoryMax = "6G";
         MemorySwapMax = "512M";
@@ -629,7 +581,6 @@ rec {
       agent-ctl-compile = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 100;
         MemorySwapMax = "1G";
       };
       # One benchmark or measurement at a time. Its numbers are only valid on
@@ -639,7 +590,6 @@ rec {
       agent-ctl-measure = {
         IOAccounting = true;
         CPUWeight = 100;
-        IOWeight = 100;
         MemorySwapMax = "2G";
       };
       # One full workstation build (`sinnix:build_system`); evaluation runs
@@ -647,7 +597,6 @@ rec {
       agent-ctl-system-build = {
         IOAccounting = true;
         CPUWeight = 20;
-        IOWeight = 10;
         MemorySwapMax = "2G";
       };
       # The switch commands place their evaluation scope here.
