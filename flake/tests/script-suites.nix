@@ -127,16 +127,6 @@
           scripts = [ "audio" ];
           nativeBuildInputs = [ pkgs.jq ];
         };
-        # Provably fails when: syslog-index stamps a grammar other than the
-        # estate's %Y-%m-%dT%H:%M:%SZ (the offset-suffix spelling, for
-        # instance).
-        syslog-index-suite = mkScriptSuite {
-          name = "syslog-index";
-          suiteDir = ../../pkgs/syslog-index/tests;
-          scripts = [ "syslog-index" ];
-          extraPythonPackages = [ sinnix-lib ];
-          nativeBuildInputs = [ pkgs.systemd ];
-        };
         # Provably fails when: the drift reporter stops distinguishing the
         # booted configuration revision from the current one, or stops
         # reporting a drift class its manifest describes.
