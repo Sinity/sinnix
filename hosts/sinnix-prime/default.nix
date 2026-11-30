@@ -39,6 +39,9 @@
   # isDesktop=true machine role. Keep only host-specific choices here.
   sinnix.features.dev.editors.vscode.enable = true;
   sinnix.features.dev.editors.antigravity.enable = true;
+  # Off while nixpkgs cannot build docling-parse 7.28.0 (sinnix-bciyh):
+  # third-party code is not compiled here.
+  sinnix.features.cli.docling.enable = false;
   sinnix.persistence.enable = true;
   sinnix.services = {
     agent-gateway = {
