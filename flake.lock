@@ -1706,11 +1706,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1792255449,
-        "narHash": "sha256-4lTGN7OdO+Waay4DvQx53mHsYgvOaEjL/BGgy4HQ2S4=",
+        "lastModified": 1796003881,
+        "narHash": "sha256-K4eRp5T8d3wRmgyluXhFKJI1P0EuACNBkhfKV4d7tbA=",
         "ref": "master",
-        "rev": "a3565d43061f284d66d5fddb4ed752bab83e7824",
-        "revCount": 113,
+        "rev": "80b9b7ea62a3783d27f55b44692c15a29aa669c6",
+        "revCount": 115,
         "type": "git",
         "url": "https://github.com/Sinity/yt-polisher.git"
       },
