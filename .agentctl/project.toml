@@ -133,7 +133,7 @@ admission = { memory_mib = 2048 }
 
 [operations.gateway_codegen]
 description = "Render the generated gateway catalog and skill from their source"
-exec = ["nix", "develop", ".#gateway-tests", "--command", "sinnix-agent-gateway-generate", "--root", ".", "--write"]
+exec = ["nix", "develop", ".#pkg-test-sinnix-agent-gateway", "--command", "bash", "-c", 'p=""; for x in $SINNIX_PKG_TEST_LOCAL_PATHS pkgs/sinnix-agent-gateway; do p="$PWD/$x${p:+:$p}"; done; PYTHONPATH="$p" exec python -m sinnix_agent_gateway.gateway_codegen --root . --write']
 pool = "normal"
 timeout_seconds = 1800
 
