@@ -76,9 +76,21 @@ status_line = ["current-dir", "model-with-reasoning", "context-remaining", "cont
 context_management.experimental_mode = true
 hooks = true
 multi_agent = true
-multi_agent_v2 = true
+# A coordinator that is correctly waiting must not be given a new turn every
+# time one ends: persistent thread goals did that 4,147 times in one
+# eleven-day session.
+goals = false
 prevent_idle_sleep = true
 apps = true
+
+# A wait returns as soon as a message arrives, so a long timeout adds no
+# delay; a short one makes the model run again every time it expires (two
+# workers made 86 one-minute waits in an hour on 28 November).
+[features.multi_agent_v2]
+enabled = true
+min_wait_timeout_ms = 300000
+default_wait_timeout_ms = 900000
+max_wait_timeout_ms = 3600000
 
 # Wrapper profiles are declared in flake/data/agent-profiles.nix. The settings
 # below are fallbacks, not an allocation policy. Deliberate dispatch selects
