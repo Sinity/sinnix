@@ -2,8 +2,9 @@
 
 `sinnix fs` (package `sinnix-fs`) keeps an inventory of directories, bounded
 content fingerprints, and views of the authored file judgments. It does not own
-payload storage and never deletes or deduplicates indexed files. The weekly
-`sinnix-fs-index.service` runs `sinnix fs scan --out-dir /realm/state/fs-index`.
+payload storage and never deletes or deduplicates indexed files. Nothing runs
+a scan on a schedule; `agentctl job start sinnix fs_index_scan` runs
+`sinnix fs scan --out-dir /realm/state/fs-index` on request.
 
 ## Commands
 
@@ -47,19 +48,17 @@ Consumer census (2026-10-27): searches for `fs-index`, `files.jsonl`,
   and read-only query. All now read the unified database.
 - `pkgs/sinnix-fs/tests/test_integrity.py` and `test_materialization.py`:
   synthetic scanner inputs and database readers, updated with the publisher.
-- `modules/services/fs-index.nix`: invokes the scan command and registers
-  its state directory; it reads no table format.
 - No gateway or Lynchpin fs-index table reader.
   `/realm/project/lynchpin/repo` is absent on this host.
 
 A synthetic test compares streamed tables with file-fed scans and sums Linux
 `/proc/self/io` `write_bytes` for the publisher and reaped DuckDB children.
-This is a local regression check; the scheduled service's systemd accounting
+This is a local regression check; the scan operation's systemd accounting
 on a full scan remains the operational acceptance check (target <=1.5 times
 the resulting generation size).
 
-DuckDB sessions use a 2 GiB buffer and two workers, sized to the scheduled
-unit's 3G memory bound. Writers spill to a private directory under
+DuckDB sessions use a 1 GiB buffer and two workers, sized to the scan
+operation's 3G memory bound. Writers spill to a private directory under
 `/realm/tmp/work` that is removed when the statement ends. A failure for lack
 of memory names that limit and where it is set. Read-only queries run in
 DuckDB's safe mode and cannot write files.
@@ -149,7 +148,7 @@ changing during a scan, FIFOs, aliases and malformed JSON.
 It reports mounted-volume availability and the 15% Realm / 10% outer-volume
 targets. `sinnix fs maintain admission` admits discretionary work at or above
 10% / 5%, and exits 1 below either floor or when a required observation is
-unavailable. The fresh-scan CLI and scheduled filesystem/Lynchpin refresh units
+unavailable. The fresh-scan CLI and scheduled Lynchpin units
 select their Realm output volume for this live condition. `--volume /outer-realm`
 checks an outer-disk writer explicitly; an offline selected destination defers.
 An unrelated full media disk does not block Realm-only work. The existing timers

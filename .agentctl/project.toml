@@ -268,8 +268,8 @@ exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index", "--retai
 arguments = "required"
 pool = "bulk"
 timeout_seconds = 7200
-# Reserve the index service's 3 GiB envelope. Its 1 GiB DuckDB buffer
-# allowance leaves headroom for allocations outside the buffer manager.
+# A 3 GiB envelope: the 1 GiB DuckDB buffer allowance leaves headroom for
+# allocations outside the buffer manager.
 admission = { memory_mib = 3072 }
 unit_properties = ["MemoryMax=3G", "MemorySwapMax=0"]
 
@@ -278,6 +278,8 @@ description = "Scan managed filesystems and publish one coherent index generatio
 exec = ["sinnix-fs", "scan", "--out-dir", "/realm/state/fs-index"]
 pool = "bulk"
 timeout_seconds = 21600
+admission = { memory_mib = 3072 }
+unit_properties = ["MemoryMax=3G", "MemorySwapMax=0"]
 
 [operations.verify_report_navigation]
 retry_after_reboot = true

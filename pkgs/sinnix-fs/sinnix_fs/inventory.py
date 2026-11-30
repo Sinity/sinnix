@@ -66,8 +66,9 @@ def safe(value):
 
 
 # DuckDB otherwise sizes buffers and workers from the whole host, even inside
-# the scheduled service's memory boundary. Its 3G envelope has no swap
-# (MemoryMax in modules/services/fs-index.nix). Give the buffer manager 1 GiB
+# the unit's memory boundary. The fs_index_scan and fs_index_restore
+# operations run in a 3G envelope with no swap (unit_properties in
+# .agentctl/project.toml). Give the buffer manager 1 GiB
 # so the remaining envelope covers allocations outside that manager, the
 # scanning Python process and file metadata; the buffer limit is not a
 # bound on the complete process working set.
@@ -107,7 +108,7 @@ def name_memory_limit(
         return result
     result.stderr = (
         f"{reason} (DUCKDB_MEMORY_LIMIT in sinnix_fs/inventory.py, sized to the "
-        f"MemoryMax of sinnix-fs-index.service).\n{result.stderr or ''}"
+        f"MemoryMax of the fs_index_scan operation).\n{result.stderr or ''}"
     )
     return result
 
