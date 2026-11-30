@@ -644,7 +644,11 @@ in
 
             config = tomllib.loads(Path("${agentToolsCodexConfigSource}").read_text())
             assert "model_catalog_json" not in config
-            assert config["features"]["multi_agent_v2"] is True
+            # The harness, not prose in a skill, keeps waits long and goals off.
+            waits = config["features"]["multi_agent_v2"]
+            assert waits["enabled"] is True
+            assert waits["min_wait_timeout_ms"] >= 300000
+            assert config["features"]["goals"] is False
             PY
           '';
           script = ''
