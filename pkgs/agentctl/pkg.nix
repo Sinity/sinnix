@@ -47,8 +47,13 @@ python3Packages.buildPythonApplication {
   dependencies = [
     sinnix-lib
   ];
+  # One argument per word: the wrapper hook no longer splits a single
+  # string into options.
   makeWrapperArgs = [
-    "--prefix PATH : ${lib.makeBinPath runtimeDependencies}"
+    "--prefix"
+    "PATH"
+    ":"
+    (lib.makeBinPath runtimeDependencies)
   ];
   passthru = { inherit runtimeDependencies; };
 

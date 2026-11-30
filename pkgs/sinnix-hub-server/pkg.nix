@@ -20,7 +20,12 @@ python3Packages.buildPythonApplication {
     sinnix-lib
     sinnix-runtime
   ];
-  makeWrapperArgs = [ "--prefix PATH : ${lib.makeBinPath [ sinnix-phone-dispatcher ]}" ];
+  makeWrapperArgs = [
+    "--prefix"
+    "PATH"
+    ":"
+    (lib.makeBinPath [ sinnix-phone-dispatcher ])
+  ];
   nativeCheckInputs = [
     python3Packages.pytest
     nodejs
