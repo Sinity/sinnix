@@ -7,43 +7,8 @@
       pkgs = inputs.nixpkgs.legacyPackages.${system};
       eglPlatform = import ../../modules/lib/noctalia-egl-platform.nix { inherit pkgs; };
       noctalia = pkgs.callPackage "${inputs.noctalia}/nix/package.nix" { };
-      noctaliaThemeDefaultsMigration = noctalia.overrideAttrs (old: {
-        # Match the deployed source, but opt into Meson's test targets only for
-        # this check. The production package deliberately keeps tests disabled.
-        patches = (old.patches or [ ]) ++ [
-          ../../modules/features/desktop/noctalia-notification-prewarm.patch
-          ../../modules/features/desktop/noctalia-automation-ipc.patch
-        ];
-        postPatch = (old.postPatch or "") + ''
-          patch -p1 < ${../../modules/features/desktop/noctalia-pipewire-reconnect.patch}
-        '';
-        mesonFlags = builtins.filter (flag: flag != "-Dtests=disabled") (old.mesonFlags or [ ]) ++ [
-          "-Dtests=enabled"
-        ];
-        # Do not compile Noctalia's complete upstream suite: this target pulls
-        # in the core library plus the one migration executable under test.
-        buildPhase = ''
-          runHook preBuild
-              meson compile theme_defaults_migration_test
-          runHook postBuild
-        '';
-        doCheck = true;
-        checkPhase = ''
-          runHook preCheck
-              meson test --no-rebuild --print-errorlogs theme_defaults_migration
-          runHook postCheck
-        '';
-        installPhase = ''
-          mkdir -p "$out"
-          touch "$out/passed"
-        '';
-        postFixup = "";
-      });
     in
     {
-      # A third noctalia build with Meson's test targets: heavy, and the build
-      # that ran the host out of memory on 30 November.
-      heavyChecks.noctalia-theme-defaults-migration = noctaliaThemeDefaultsMigration;
       checks = {
         noctalia-egl-wayland2 = eglPlatform.package;
         noctalia-egl-queues =
