@@ -406,6 +406,8 @@ in
             jq
             libnotify
             tesseract
+            # weechat-scratchpad attaches to the WeeChat session's tmux server.
+            tmux
             wl-clipboard
             wl-screenrec
           ];

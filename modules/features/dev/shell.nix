@@ -1,5 +1,5 @@
 # Shell environment: zsh, prompt (Starship/Atuin/Zoxide/FZF), CLI utilities
-# and session variables, and tmux — each a separately toggleable subFeature.
+# and session variables — each a separately toggleable subFeature.
 {
   mkFeatureModule,
   lib,
@@ -21,7 +21,6 @@ mkFeatureModule {
     "zsh/agent-tool-scope.zsh" = "zsh/agent-tool-scope.zsh";
     "atuin/config.toml" = "atuin/config.toml";
     "nvim" = "nvim";
-    "tmux/user.conf" = "tmux/tmux.conf";
   };
   subFeatures = {
     zsh = {
@@ -34,10 +33,6 @@ mkFeatureModule {
     };
     utilities = {
       description = "CLI tools and session configuration";
-      default = true;
-    };
-    tmux = {
-      description = "Tmux terminal multiplexer";
       default = true;
     };
   };
@@ -399,25 +394,6 @@ mkFeatureModule {
               '';
             };
           };
-      })
-
-      # Tmux Configuration
-      (lib.mkIf cfg.tmux.enable {
-        home-manager.users.${user} = {
-          programs.tmux = {
-            enable = true;
-            baseIndex = 1;
-            escapeTime = 0;
-            historyLimit = 50000;
-            keyMode = "vi";
-            mouse = true;
-            prefix = "C-Space";
-            terminal = "tmux-256color";
-            # Sourced from an out-of-store symlink (meta.dotfiles above) so
-            # edits hot-reload without a rebuild.
-            extraConfig = "source-file ~/.config/tmux/user.conf";
-          };
-        };
       })
     ];
 } args
