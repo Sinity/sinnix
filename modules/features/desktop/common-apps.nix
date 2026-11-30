@@ -151,6 +151,25 @@ mkFeatureModule {
           ...
         }:
         {
+          # obex-data-server 0.4.6 ships its session-bus activation file as
+          # obex-data-server.service, but the bus looks activation files up
+          # by bus name, so OBEX receive needs it as org.openobex.service.
+          # recheck: when nixpkgs' obex_data_server ships the file under the
+          # bus name.
+          xdg.dataFile."dbus-1/services/org.openobex.service".text = ''
+            [D-BUS Service]
+            Name=org.openobex
+            Exec=${pkgs.obex_data_server}/bin/obex-data-server --no-daemon
+          '';
+          # The session starts blueman-applet as its own unit (base.nix); a
+          # hidden user entry of the same name keeps the XDG autostart
+          # generator from starting a second one from blueman's own entry.
+          xdg.configFile."autostart/blueman.desktop".text = ''
+            [Desktop Entry]
+            Type=Application
+            Name=Blueman Applet
+            Hidden=true
+          '';
           # Local tasks use the same tools as the graphical user's other agents.
           systemd.user.services.app-chatgpt = {
             Unit = {
