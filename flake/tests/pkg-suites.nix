@@ -62,27 +62,113 @@
             cp runtime-import-before.json runtime-import-after.json "$out/"
             printf '%s\n' "$RUNTIME_PACKAGE" > "$out/runtime"
           '';
-      gatewaySuite =
-        pytestArgs:
-        pythonSuite {
+      # The iteration path for the same suites: a shell with the package's
+      # dependencies and test tools, the package and its sibling Sinnix
+      # packages imported from the checkout, and the suite's environment.
+      # flake/tests/pkg-test.sh runs pytest there (`agentctl job start
+      # sinnix test_package -- <package> [pytest args]`). The check above
+      # stays the proof: it imports the built package and holds the runtime
+      # import contract, which a checkout run cannot.
+      localPythonPackages = lib.attrNames (
+        lib.filterAttrs (
+          name: kind: kind == "directory" && builtins.pathExists (../../pkgs + "/${name}/pyproject.toml")
+        ) (builtins.readDir ../../pkgs)
+      );
+      isLocal = dep: lib.elem (dep.pname or "") localPythonPackages;
+      localClosure =
+        package:
+        let
+          direct = builtins.filter isLocal (package.dependencies or [ ]);
+        in
+        lib.unique (direct ++ lib.concatMap localClosure direct);
+      packageTestShell =
+        {
+          name,
+          package ? sinnixScriptRegistry.packageSet.${name},
+          extraInputs ? [ ],
+          testEnvironment ? "",
+          beforeTests ? "",
+          pytestArgs ? "",
+          ...
+        }:
+        let
+          locals = localClosure package;
+          external = lib.unique (
+            builtins.filter (dep: !isLocal dep) (
+              lib.concatMap (p: p.dependencies or [ ]) ([ package ] ++ locals)
+            )
+          );
+          python = pkgs.python3.withPackages (ps: [ ps.pytest ps.pytest-timeout ] ++ external);
+          checkoutPaths = map (p: "pkgs/${p.pname}") locals;
+        in
+        pkgs.mkShellNoCC {
+          name = "${name}-tests";
+          packages = [ python ] ++ extraInputs;
+          SINNIX_PKG_TEST_LOCAL_PATHS = lib.concatStringsSep " " checkoutPaths;
+          SINNIX_PKG_TEST_BEFORE = testEnvironment + beforeTests;
+          SINNIX_PKG_TEST_DEFAULT_ARGS = pytestArgs;
+        };
+      # Each suite's inputs and environment, shared by its check and its
+      # iteration shell.
+      suiteSpecs = {
+        sinnix-agent-gateway = {
           name = "sinnix-agent-gateway";
-          inherit pytestArgs;
           extraInputs = [
             pkgs.fd
             pkgs.file
             pkgs.git
             pkgs.ripgrep
           ];
-          beforeTests = ''
+          testEnvironment = ''
             export SINNIX_CAPTURE_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-capture}/bin/sinnix-capture"
             export SINNIX_POLYLOGUE_TEST_EXECUTABLE="${
               inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue
             }/bin/polylogue"
             export SINNIX_GATEWAY_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-agent-gateway}/bin/sinnix-agent-gateway"
+          '';
+          beforeTests = ''
             ${sinnixScriptRegistry.packageSet.beads}/bin/bd owner schema --json > "$TMPDIR/beads-owner-schema.json"
             python generate_beads_inputs.py "$TMPDIR/beads-owner-schema.json" --check
           '';
         };
+        machine-telemetry = {
+          name = "machine-telemetry";
+          extraInputs = [
+            pkgs.coreutils
+            pkgs.zstd
+          ];
+          pytestArgs = "tests/test_collector_process_memory.py tests/test_segments.py tests/test_capacity.py";
+          testEnvironment = ''
+            export SINNIX_SQLITE_BACKUP="${sinnixScriptRegistry.packageSet.sinnix-sqlite-backup}/bin/sinnix-sqlite-backup"
+          '';
+        };
+        sinnix-capture-a11y.name = "sinnix-capture-a11y";
+        sinnix-phone-dispatcher.name = "sinnix-phone-dispatcher";
+        sinnix-lib.name = "sinnix-lib";
+        sinnix-runtime.name = "sinnix-runtime";
+        sinnix-capture.name = "sinnix-capture";
+        agentctl = {
+          name = "agentctl";
+          extraInputs = builtins.filter (
+            p:
+            lib.elem (p.pname or (lib.getName p)) [
+              "git"
+              "beads"
+              "beads-with-dolt"
+              "pueue"
+            ]
+          ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies;
+        };
+      };
+      suite =
+        spec:
+        pythonSuite (
+          removeAttrs spec [ "testEnvironment" ]
+          // {
+            beforeTests = (spec.testEnvironment or "") + (spec.beforeTests or "");
+          }
+        );
+      gatewaySuite = pytestArgs: suite (suiteSpecs.sinnix-agent-gateway // { inherit pytestArgs; });
       # Exercise the real registry entries and renderer without realizing
       # unrelated commands (including their unfree runtime dependencies).
       xiaomiDispatcher = import ../cli-dispatcher.nix {
@@ -114,16 +200,14 @@
         # inverts. Verified by flipping `< self._min_interval` to `>` in
         # debounce.py -- caught by three tests (two unit, one daemon
         # integration: 3 failed, 16 passed); reverted after confirming red.
-        sinnix-capture-a11y-suite = pythonSuite { name = "sinnix-capture-a11y"; };
+        sinnix-capture-a11y-suite = suite suiteSpecs.sinnix-capture-a11y;
 
         # Provably fails when: send_token dedup stops recognizing a token
         # it's already seen. Verified by making seen_token() always return
         # False in execute.py -- caught by
         # test_second_execution_with_same_token_is_a_noop_duplicate (1
         # failed, 46 passed); reverted after confirming red.
-        sinnix-phone-dispatcher-suite = pythonSuite {
-          name = "sinnix-phone-dispatcher";
-        };
+        sinnix-phone-dispatcher-suite = suite suiteSpecs.sinnix-phone-dispatcher;
 
         # Provably fails when: the project-path sandbox stops rejecting a
         # path that resolves outside the project root (e.g. via a symlink).
@@ -132,25 +216,19 @@
         # test_project_tree_and_read_reject_symlink_escape ("DID NOT RAISE
         # ProjectError"; 1 failed, 23 passed); reverted after confirming red.
         sinnix-agent-gateway-suite = gatewaySuite "";
-        machine-telemetry-suite = pythonSuite {
-          name = "machine-telemetry";
-          testSource = lib.fileset.toSource {
-            root = ../../pkgs/machine-telemetry;
-            fileset = lib.fileset.unions [
-              ../../pkgs/machine-telemetry/tests/test_collector_process_memory.py
-              ../../pkgs/machine-telemetry/tests/test_segments.py
-              ../../pkgs/machine-telemetry/tests/test_capacity.py
-            ];
-          };
-          extraInputs = [
-            pkgs.coreutils
-            pkgs.zstd
-          ];
-          pytestArgs = "tests/test_collector_process_memory.py tests/test_segments.py tests/test_capacity.py";
-          beforeTests = ''
-            export SINNIX_SQLITE_BACKUP="${sinnixScriptRegistry.packageSet.sinnix-sqlite-backup}/bin/sinnix-sqlite-backup"
-          '';
-        };
+        machine-telemetry-suite = suite (
+          suiteSpecs.machine-telemetry
+          // {
+            testSource = lib.fileset.toSource {
+              root = ../../pkgs/machine-telemetry;
+              fileset = lib.fileset.unions [
+                ../../pkgs/machine-telemetry/tests/test_collector_process_memory.py
+                ../../pkgs/machine-telemetry/tests/test_segments.py
+                ../../pkgs/machine-telemetry/tests/test_capacity.py
+              ];
+            };
+          }
+        );
         sqlite-backup-package = sinnixScriptRegistry.packageSet.sinnix-sqlite-backup;
         sqlite-backup-suite =
           pkgs.runCommand "sqlite-backup-suite"
@@ -192,8 +270,8 @@
         # process.py -- caught by test_run_returns_a_result_when_the_command_hangs
         # (subprocess.TimeoutExpired; 1 failed, 30 passed); reverted after
         # confirming red.
-        sinnix-lib-suite = pythonSuite { name = "sinnix-lib"; };
-        sinnix-runtime-suite = pythonSuite { name = "sinnix-runtime"; };
+        sinnix-lib-suite = suite suiteSpecs.sinnix-lib;
+        sinnix-runtime-suite = suite suiteSpecs.sinnix-runtime;
         xiaomi-cloud-cli = sinnixScriptRegistry.packageSet.sinnix-capture-xiaomi-cloud;
         xiaomi-cloud-dispatch =
           pkgs.runCommand "xiaomi-cloud-dispatch-check"
@@ -222,24 +300,17 @@
         # shard prefix length changes (fails
         # test_binary_selection_lands_in_a_two_character_shard and the
         # store-once case). Both Wayland lanes use this exact runtime output.
-        sinnix-capture-suite = pythonSuite { name = "sinnix-capture"; };
+        sinnix-capture-suite = suite suiteSpecs.sinnix-capture;
 
         # Provably fails when: the launch input stops carrying the descriptor's
         # argv, pool, label or artifact paths, or the pueue adapter misreads
         # the daemon's JSON. The suite drives a private pueued end to end.
-        agentctl-suite = pythonSuite {
-          name = "agentctl";
-          extraInputs = builtins.filter (
-            p:
-            lib.elem (p.pname or (lib.getName p)) [
-              "git"
-              "beads"
-              "beads-with-dolt"
-              "pueue"
-            ]
-          ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies;
-        };
+        agentctl-suite = suite suiteSpecs.agentctl;
       };
+
+      devShells = lib.mapAttrs' (
+        name: spec: lib.nameValuePair "pkg-test-${name}" (packageTestShell spec)
+      ) suiteSpecs;
 
       heavyChecks.polylogue-gateway = gatewaySuite (
         lib.escapeShellArgs [

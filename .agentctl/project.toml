@@ -95,13 +95,13 @@ arguments = "required"
 pool = "bulk"
 timeout_seconds = 1800
 
-[operations.pytest_focused]
-retry_after_reboot = true
-description = "Run selected AgentCTL and gateway Python tests"
-exec = ["nix", "develop", ".#gateway-tests", "--command", "gateway-pytest", "-q"]
+[operations.test_package]
+description = "Iterate on one Python package: its pytest suite from this checkout, in seconds; pass the package directory under pkgs/ and optional pytest arguments. The package's Nix check stays the proof before landing"
+exec = ["bash", "flake/tests/pkg-test.sh"]
 arguments = "required"
-pool = "pytest"
+pool = "interactive"
 timeout_seconds = 1800
+cache = "none"
 
 [operations.verify_telemetry_restore]
 retry_after_reboot = true

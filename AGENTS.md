@@ -115,6 +115,12 @@ cleanup uses `agentctl worktree clean`.
 - Short checks run from the devshell. Heavy checks run as declared operations:
   `agentctl job start sinnix lint`, `agentctl job start sinnix check`
   (`agentctl project operations sinnix` lists the rest).
+- Iterate on a Python package under `pkgs/` with
+  `agentctl job start sinnix test_package -- <package> [pytest args]`, which
+  runs its suite from the checkout in seconds for most packages.
+- The package's Nix check (`checks.<package>-suite`, part of `check`) is the
+  proof before landing: it tests the built package under the runtime import
+  contract.
 - Use the narrowest check that proves the changed contract. For a module
   change, inspect the evaluated option, unit, or file, not just the source
   expression; for a registry, test duplicate rejection and source-to-output
