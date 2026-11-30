@@ -19,10 +19,6 @@ mkFeatureModule {
       description = "WiVRn OpenXR streaming dashboard and LAN discovery";
       default = true;
     };
-    sidequest = {
-      description = "SideQuest headset application manager";
-      default = true;
-    };
     kdeconnect = {
       description = "KDE Connect LAN companion for headset file and input utilities";
       default = true;
@@ -230,9 +226,6 @@ mkFeatureModule {
             48010
           ];
         };
-      })
-      (lib.mkIf cfg.sidequest.enable {
-        home-manager.users.${user}.home.packages = [ pkgs.sidequest ];
       })
       (lib.mkIf cfg.kdeconnect.enable {
         home-manager.users.${user}.home.packages = [ pkgs.kdePackages.kdeconnect-kde ];

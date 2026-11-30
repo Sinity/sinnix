@@ -28,7 +28,7 @@ mkFeatureModule {
       default = true;
     };
     documents = {
-      description = "Document viewers (zathura, zotero, ebook tools)";
+      description = "Document viewers (zathura, ebook tools)";
       default = true;
     };
     recording = {
@@ -247,7 +247,6 @@ mkFeatureModule {
       (lib.mkIf cfg.documents.enable {
         home-manager.users.${user}.home.packages = with pkgs; [
           zathura
-          zotero
           epy
           tdf
           fanficfare

@@ -47,15 +47,6 @@ in
       config = {
         allowUnfree = true;
         checkMeta = false;
-        # Marked insecure in nixpkgs, kept because the operator uses them;
-        # named by exact version, so the next bump that changes them asks
-        # again. Zotero runs on its bundled Firefox ESR 140 (end of life
-        # 2026-10-13), its private runtime rather than a browser here.
-        # SideQuest (the Quest headset manager) is built on Electron 29.
-        permittedInsecurePackages = [
-          "firefox-esr-140-bin-unwrapped-140.17.0esr"
-          "sidequest-1.4.1"
-        ];
       };
       hostPlatform = "x86_64-linux";
     };
