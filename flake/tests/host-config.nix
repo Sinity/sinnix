@@ -140,9 +140,24 @@
         assert builtins.elem "var-log-journal.mount" journalSource.before;
         assert journalSource.unitConfig.DefaultDependencies == false;
         assert host.fileSystems."/var/log/journal".device == "/realm/state/journal";
-        assert host.services.journald.settings.Journal.SystemMaxFiles == 10000;
-        assert host.services.journald.settings.Journal.SystemMaxUse == "100G";
-        assert host.services.journald.settings.Journal.MaxRetentionSec == "365day";
+        # The rendered file is what journald reads: check the retention keys
+        # there, and that no module adds a journald.conf.d drop-in that could
+        # override them.
+        assert
+          let
+            inherit (inputs.nixpkgs) lib;
+            lines = lib.splitString "\n" host.environment.etc."systemd/journald.conf".text;
+            has = line: builtins.elem line lines;
+          in
+          has "MaxRetentionSec=0"
+          && has "SystemMaxUse=1T"
+          && has "SystemKeepFree=1G"
+          && has "SystemMaxFiles=100000"
+          && has "SystemMaxFileSize=128M";
+        assert
+          builtins.filter (name: inputs.nixpkgs.lib.hasPrefix "systemd/journald.conf.d/" name) (
+            builtins.attrNames host.environment.etc
+          ) == [ ];
         pkgs.runCommand "journal-source-check"
           {
             nativeBuildInputs = [

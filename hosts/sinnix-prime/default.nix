@@ -288,22 +288,26 @@
     depends = [ "/realm" ];
   };
   # The persistent journal supplies the out-of-memory kill-event capture.
-  # Retention is time-based; the size cap is a backstop, not a preallocation.
+  # Retention: keep everything. No deletion by age (MaxRetentionSec=0), a
+  # count that never binds, and a size cap far above the expected volume:
+  # ~165 MB a day once the noisy units are quieted (log-hygiene.nix), about
+  # 60 GB a year, so the 1T cap is ~16 years away; journald then removes the
+  # oldest archived files, never new entries. SystemKeepFree only acts when
+  # /realm is within 1 GiB of full, where the whole host is failing anyway;
+  # a value of 0 would make journald drop new entries on a full disk instead.
+  # Every key is forced so no imported module's default can lower it (Sinex's
+  # SystemMaxFiles = 10 once did); flake/tests/host-config.nix checks the
+  # rendered journald.conf.
   services.journald.settings.Journal = {
     Storage = lib.mkForce "persistent";
     RateLimitIntervalSec = lib.mkForce "30s";
     RateLimitBurst = lib.mkForce 500;
     Compress = lib.mkForce true;
     SyncIntervalSec = lib.mkForce "2min";
-    MaxRetentionSec = lib.mkForce "365day";
-    SystemMaxUse = lib.mkForce "100G";
-    # The journal lives on /realm. At 200G, journald deleted almost every
-    # archived file while /realm sat near full, leaving five days of logs.
-    SystemKeepFree = lib.mkForce "20G";
-    # Sinex's imported ten-file default would rotate this window at about
-    # 1 GiB despite the host's 100 GiB budget. Keep count secondary to size
-    # and time, including journals split across system and user streams.
-    SystemMaxFiles = lib.mkForce 10000;
+    MaxRetentionSec = lib.mkForce 0;
+    SystemMaxUse = lib.mkForce "1T";
+    SystemKeepFree = lib.mkForce "1G";
+    SystemMaxFiles = lib.mkForce 100000;
     SystemMaxFileSize = lib.mkForce "128M";
     MaxFileSec = lib.mkForce "1week";
     ForwardToSyslog = lib.mkForce false;
