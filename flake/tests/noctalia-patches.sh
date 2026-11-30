@@ -8,9 +8,6 @@ audio_patch="$(realpath -e "${3:?audio patch required}")"
 wallpaper_script="$(realpath -e "${4:?wallpaper script required}")"
 timeofday_script="$(realpath -e "${5:?time-of-day script required}")"
 timeofday_contract="$(realpath -e "${6:?time-of-day behavior test required}")"
-memory_patch="$(realpath -e "${7:?allocator statistics patch required}")"
-ownership_patch="$(realpath -e "${8:?runtime allocation ownership patch required}")"
-profile_patch="$(realpath -e "${9:?bounded heap profile patch required}")"
 
 work_root="$(mktemp -d)"
 trap 'rm -rf "$work_root"' EXIT
@@ -25,13 +22,6 @@ git -C "$work_root" apply "$automation_patch"
   patch -p1 --dry-run <"$audio_patch"
   patch -p1 <"$audio_patch"
 )
-
-git -C "$work_root" apply --check "$memory_patch"
-git -C "$work_root" apply "$memory_patch"
-git -C "$work_root" apply --check "$ownership_patch"
-git -C "$work_root" apply "$ownership_patch"
-git -C "$work_root" apply --check "$profile_patch"
-git -C "$work_root" apply "$profile_patch"
 
 bash -n "$wallpaper_script" "$timeofday_script"
 bash "$timeofday_contract" "$timeofday_script"

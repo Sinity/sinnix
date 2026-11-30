@@ -24,7 +24,6 @@ mkFeatureModule {
     "noctalia"
   ];
   description = "Noctalia Wayland shell (bar, launcher, notifications, lock, OSD, wallpaper, dynamic color)";
-  extraOptions.heapProfiling.enable = lib.mkEnableOption "explicit bounded Noctalia heap profiling";
   meta.dotfiles.configFile = {
     "noctalia/config.toml" = "noctalia/config.toml";
     "noctalia/plugins.toml" = "noctalia/plugins.toml";
@@ -37,17 +36,12 @@ mkFeatureModule {
       pkgs,
       inputs,
       user,
-      cfg,
       ...
     }:
     let
       nixosConfig = config;
-      heapProfileDirectory = "${config.sinnix.paths.realmRoot}/state/noctalia-heap-profiles";
     in
     {
-      systemd.tmpfiles.rules = lib.optionals cfg.heapProfiling.enable [
-        "d ${heapProfileDirectory} 0700 ${user} users - -"
-      ];
       sinnix.runtime.units.noctalia = {
         unit = "noctalia.service";
         manager = "user";
@@ -89,9 +83,6 @@ mkFeatureModule {
               # Keep policy in Noctalia's typed state boundary. These patches
               # are pinned to the flake's upstream source and verified below.
               ./noctalia-automation-ipc.patch
-              ./noctalia-memory-stats.patch
-              ./noctalia-luau-ownership.patch
-              ./noctalia-heap-profile.patch
             ];
             postPatch = (old.postPatch or "") + ''
               patch -p1 < ${./noctalia-pipewire-reconnect.patch}
@@ -132,12 +123,7 @@ mkFeatureModule {
               RestartSec = 2;
               # The vendor loader override belongs to this service and its
               # future descendants, not the global graphics configuration.
-              Environment =
-                lib.optional usesNvidia nvidiaEgl.environment
-                ++ lib.optionals cfg.heapProfiling.enable [
-                  "MALLOC_CONF=prof:true,prof_active:false,prof_accum:false,prof_final:false,prof_gdump:false,lg_prof_interval:-1,lg_prof_sample:16,prof_prefix:"
-                  "NOCTALIA_HEAP_PROFILE_DIR=${heapProfileDirectory}"
-                ];
+              Environment = lib.optional usesNvidia nvidiaEgl.environment;
             };
 
           home.file.".local/share/noctalia/pinned/official/timer".source = "${officialPlugins}/timer";

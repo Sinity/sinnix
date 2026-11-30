@@ -138,7 +138,6 @@
             root = ../../pkgs/machine-telemetry;
             fileset = lib.fileset.unions [
               ../../pkgs/machine-telemetry/tests/test_collector_process_memory.py
-              ../../pkgs/machine-telemetry/tests/test_allocator.py
               ../../pkgs/machine-telemetry/tests/test_segments.py
               ../../pkgs/machine-telemetry/tests/test_capacity.py
             ];
@@ -147,7 +146,7 @@
             pkgs.coreutils
             pkgs.zstd
           ];
-          pytestArgs = "tests/test_collector_process_memory.py tests/test_allocator.py tests/test_segments.py tests/test_capacity.py";
+          pytestArgs = "tests/test_collector_process_memory.py tests/test_segments.py tests/test_capacity.py";
           beforeTests = ''
             export SINNIX_SQLITE_BACKUP="${sinnixScriptRegistry.packageSet.sinnix-sqlite-backup}/bin/sinnix-sqlite-backup"
           '';
