@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Sinnix Navigation Capture",
-  "version": "0.4.0",
-  "description": "Capture browser visits and link provenance, and defer links without opening tabs.",
+  "version": "0.5.0",
+  "description": "Capture browser visits and link provenance, and defer chosen links to the reading stack.",
   "permissions": ["activeTab", "alarms", "contextMenus", "history", "scripting", "storage", "tabs"],
   "host_permissions": ["http://127.0.0.1/*", "<all_urls>"],
   "background": {

@@ -3,7 +3,6 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 let contextMenuHandler;
-let relayHandler;
 let storageHandler;
 let alarmHandler;
 let startupHandler;
@@ -47,7 +46,7 @@ globalThis.chrome = {
   },
   runtime: {
     onInstalled: { addListener() {} },
-    onMessage: { addListener(handler) { relayHandler = handler; } },
+    onMessage: { addListener() {} },
     onStartup: { addListener(handler) { startupHandler = handler; } },
   },
   storage: {
@@ -121,12 +120,12 @@ contextHandler({ type: "link-context" }, {}, (value) => { context = value; });
 assert.equal(Object.keys(context).length, 0);
 handlers.click(event(true));
 handlers.auxclick(event(true));
-assert.equal(messages.length, 1);
+// A middle click is recorded like any other and left to open its tab.
+assert.equal(messages.length, 0);
 assert.equal(captured.length, 2);
 assert.equal(captured[0][1].trigger, "click");
 assert.equal(captured[1][1].trigger, "middle-click");
-assert.equal(messages[0].path, "/v1/reading-stack/push");
-assert.equal(prevented, 1);
+assert.equal(prevented, 0);
 handlers.contextmenu(event(true));
 handlers.contextmenu({ ...event(false), target: { ...anchor, href: "https://forged.example/" } });
 contextHandler({ type: "link-context" }, {}, (value) => { context = value; });
@@ -181,19 +180,3 @@ assert.deepEqual(requests.at(-1), visitAttempt);
 assert.equal(historyRequests, lookups);
 assert.equal(pending.has(historyKey), false);
 
-// Content messages can submit clicks, never committed history observations.
-assert.equal(relayHandler({ path: "/v1/history-visit", body: visitAttempt.payload }, {}, assert.fail), false);
-
-// An HTTP refusal is a failed relay, even when fetch itself resolves.
-for (const ok of [true, false]) {
-  responseOK = ok;
-  const reply = await new Promise((resolve) => {
-    assert.equal(relayHandler({ path: "/v1/link-event", body: {} }, {}, resolve), true);
-  });
-  assert.equal(reply.ok, ok);
-}
-globalThis.fetch = async () => { throw new Error("neutral transport failure"); };
-const failedReply = await new Promise((resolve) => {
-  relayHandler({ path: "/v1/link-event", body: {} }, {}, resolve);
-});
-assert.equal(failedReply.ok, false);

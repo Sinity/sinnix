@@ -136,14 +136,6 @@ async function promptInPage(tabId, message) {
   return result[0]?.result;
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (!message?.body || !["/v1/link-event", "/v1/reading-stack/push"].includes(message.path)) return false;
-  post(message.path, message.body)
-    .then((ok) => sendResponse({ ok }))
-    .catch(() => sendResponse({ ok: false }));
-  return true;
-});
-
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== "push-current-page") return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
