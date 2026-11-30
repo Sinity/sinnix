@@ -1,6 +1,9 @@
-# memory-stall-killer: when the whole machine stalls on memory, kill the
-# newest unit of agent work, whole, then wait for its memory to come back
-# (pkgs/memory-stall-killer/memory-stall-killer.c holds the mechanism).
+# memory-stall-killer: the machine's one user-space out-of-memory handler.
+# When the whole machine stalls for want of memory it kills, whole, the
+# newest unit of agent work, or if none qualifies the largest unprotected
+# group, then waits for its memory to come back
+# (pkgs/memory-stall-killer/memory-stall-killer.c holds the mechanism). The
+# kernel's own out-of-memory killer remains underneath.
 #
 # It fires on the machine-wide thrash of file pages that this host's
 # freezes showed (refaults and I/O pressure with zram full), and on a fast
@@ -20,7 +23,7 @@ in
 mkServiceModule {
   name = "memory-stall-killer";
   defaultOnDesktop = true;
-  description = "Kill the newest agent job, tool command or Nix build when the machine stalls on memory";
+  description = "Kill the newest agent work, or else the largest unprotected group, when the machine stalls on memory";
   surface = {
     unit = "memory-stall-killer.service";
     resourceClass = "critical";
@@ -44,10 +47,47 @@ mkServiceModule {
       );
       # Tool commands: the per-agent command units' leaves (one per command)
       # and the one-command fallback scopes, not the MCP and database
-      # services that share agent-tool.slice. Builds: builds run inside
-      # nix-daemon.service, so the daemon and every running build die
-      # together. The interactive sessions (agent-cli.slice) are never
+      # services that share agent-tool.slice. Builds: each in its own cgroup
+      # under nix-daemon.service (use-cgroups, build-policy.nix); the
+      # daemon's own cgroup holds too little memory to qualify. The interactive sessions (agent-cli.slice) are never
       # candidates.
+      userManager = "/user.slice/user-${uid}.slice/user@${uid}.service";
+      # When no agent work qualifies, the largest group anywhere else is the
+      # victim, except in these subtrees, which the machine or its data
+      # cannot do without. The browser is not here: outside agent work it
+      # is the usual culprit, and ending its unit is what a person would do.
+      protected = [
+        # PID 1.
+        "/init.scope"
+        # systemd's own services: the journal, logins, devices, DNS, time.
+        "/system.slice/systemd-*.service"
+        # The system bus.
+        "/system.slice/dbus-broker.service"
+        # The graphical login and the text consoles, the ways back in.
+        "/system.slice/greetd.service"
+        "/system.slice/system-getty.slice"
+        # Observing and regaining control: this program, sshd, the keyboard
+        # remapper, below and the telemetry collector.
+        "/system.slice/system-critical.slice"
+        # The live record (Sinex's database, daemon and NATS; Polylogue's
+        # live daemon; the session producer): killed mid-write, it loses data.
+        "/live.slice"
+        "${userManager}/live.slice"
+        # Capture producers: an interrupted append loses records.
+        "/system.slice/sinex-capture-*.service"
+        "/system.slice/sinnix-capture-*.service"
+        "${userManager}/background.slice/sinnix-capture-*.service"
+        # The login session and the user manager itself.
+        "/user.slice/user-${uid}.slice/session-*.scope"
+        "${userManager}/init.scope"
+        # The compositor, audio, portals and the session bus.
+        "${userManager}/session.slice"
+        # The desktop shell and the status hub it shows.
+        "${userManager}/desktop.slice"
+        "${userManager}/app.slice/sinnix-hub-server.service"
+        # The terminals the owner types in.
+        "${userManager}/app.slice/app-graphical.slice/*kitty*"
+      ];
       parents =
         map (pool: "${agentSlice}/agent-ctl.slice/${pool}") jobPools
         ++ [
@@ -60,24 +100,34 @@ mkServiceModule {
           "--parent"
           parent
         ]) parents
+        ++ lib.concatMap (path: [
+          "--protect"
+          path
+        ]) protected
         ++ [
-          # The thrash this host froze in (08-27, 10-18, 10-27, 11-15,
-          # 11-16, 11-23): zram full, file refaults of 20,000-125,000
-          # pages/s, I/O "full" 70-90%, memory pressure only 1-12%. Over
-          # 11-15 to 11-26 (77,443 telemetry samples) refaults ran at a
-          # median of 4,000-5,600 pages/s and I/O full at 25-36% in normal
-          # use, so each figure alone is ordinary here; together, held for
-          # 10 s with free swap at most 15%, they first held at 17:01 local
-          # on 11-15, two hours and twenty minutes before that freeze ended
-          # in a typed reboot.
-          "--thrash-refaults"
-          "20000"
-          "--thrash-io-percent"
-          "50"
-          "--thrash-swap-free-percent"
-          "15"
+          # The thrash this host froze in (11-15, 11-16, 11-23 16:12):
+          # file pages re-read from disk with swap nearly full. Replayed
+          # over below's per-second record (60 s windows), no single figure
+          # separates those freezes from healthy heavy days: refaults ran
+          # 41,000-94,000 pages/s (10th percentile) in the freezes but up to
+          # 63,000-105,000 (99th) on 11-01, 11-06 and the night of 11-29;
+          # I/O full and free swap overlap completely; blocked tasks were
+          # 17-38 (10th) in the freezes and 29-211 (99th) on healthy days.
+          # The conjunction below held for 12-59 min on end in each freeze
+          # and for at most 3.3 min on any healthy day replayed (11-01; the
+          # night of 11-29 at most 1.1 min), so it must hold for 5 min.
           "--thrash-seconds"
-          "10"
+          "60"
+          "--thrash-refaults"
+          "40000"
+          "--thrash-io-percent"
+          "60"
+          "--thrash-swap-free-percent"
+          "25"
+          "--thrash-blocked"
+          "20"
+          "--thrash-hold"
+          "300"
           # A fast memory stall: every task stalled for 300 ms within 2 s.
           # In the minute before the 30 November kill, windows held at most
           # about 80 ms of full stall until 00:17:14, then 160-600 ms up to
@@ -91,6 +141,12 @@ mkServiceModule {
           # heavy use (6.1 GiB available, 30 November 05:0x, dry run).
           "--available-percent"
           "10"
+          # Whatever the cause, at most 3% (about 1 GiB) available: the
+          # kernel's own killer is seconds away, and it would choose by
+          # score. On 30 November 1.9 GiB was available at the 00:17:31
+          # kill; in the VM check the kernel struck at 0-30 MiB.
+          "--floor-available-percent"
+          "3"
           # A group needs this much anonymous memory plus swap, so a new
           # `sleep` or client is never the victim for being new.
           "--min-mib"
@@ -104,7 +160,7 @@ mkServiceModule {
     in
     {
       systemd.services.memory-stall-killer = {
-        description = "Kill the newest agent job, tool command or Nix build when the machine stalls on memory";
+        description = "Kill the newest agent work, or else the largest unprotected group, when the machine stalls on memory";
         wantedBy = [ "multi-user.target" ];
         serviceConfig = {
           ExecStart = lib.escapeShellArgs ([ (lib.getExe package) ] ++ arguments);

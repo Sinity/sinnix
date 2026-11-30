@@ -17,8 +17,9 @@ let
   # rebuilds but outside their units, so admission neither sees nor charges
   # them. At 00:17 on 30 November two four-core C++ builds grew from 0.2 to
   # 9.9 GiB in 32 s while the host had 10 GiB available; the old 10G high and
-  # 12G max sat above that, so nothing fired inside the slice and earlyoom
-  # killed four processes host-wide, two of them bystanders. Over the two
+  # 12G max sat above that, so nothing fired inside the slice and the
+  # emergency killer then in use took four processes host-wide, two of
+  # them bystanders. Over the two
   # days before, builders held at most 0.9 GiB, and the host had at least
   # 5.4 GiB available 90% of the time. At 6G the kernel ends the largest
   # builder inside the slice (nix-daemon keeps running, OOMPolicy=continue)
@@ -117,7 +118,6 @@ let
           class = "unclassified";
           rationale = "";
           processMatchers = [ ];
-          earlyoomAvoid = false;
         };
         resources = { };
       }
@@ -217,35 +217,6 @@ rec {
       agentMemory.toolMax <= hostMemory.agents
     ) "the tool slice's ceiling exceeds what the protections leave for agent work";
     hostMemory;
-
-  # Global earlyoom is only the last-resort floor. Per-scope cgroups own
-  # workload containment; this process-name fallback protects only surfaces
-  # needed to keep or recover the graphical/login session. Agents, language
-  # runtimes, browsers, and generic shells deliberately remain eligible.
-  # Single base list: earlyoomPatternFor extends exactly this with the
-  # processMatchers of surfaces that opt in via workload.earlyoomAvoid.
-  # Entries match unanchored against /proc/<pid>/comm (15 chars max, hence
-  # the truncated xdg-desktop-po): keep entries <=15 chars, and only for
-  # processes that can exist on our hosts.
-  earlyoomEmergencyAvoidBase = [
-    "systemd"
-    "systemd-logind"
-    "dbus-daemon"
-    "sshd"
-    "agetty"
-    "uwsm"
-    "start-hyprland"
-    "Hyprland"
-    "Xwayland"
-    "noctalia"
-    "xdg-desktop-po"
-    "pipewire"
-    "wireplumber"
-    "kitty"
-    "below"
-    "nix-daemon"
-  ];
-  earlyoomEmergencyAvoidPattern = "(${lib.concatStringsSep "|" earlyoomEmergencyAvoidBase})";
 
   classes = {
     ordinary = mkClass "Services without shared resource overrides" { };
@@ -605,18 +576,6 @@ rec {
     };
   };
 
-  earlyoomPatternFor =
-    surfaces:
-    let
-      protectedMatchers = lib.concatLists (
-        lib.mapAttrsToList (
-          _: surface:
-          if surface.workload.earlyoomAvoid or false then surface.workload.processMatchers or [ ] else [ ]
-        ) surfaces
-      );
-    in
-    "(${lib.concatStringsSep "|" (lib.unique (earlyoomEmergencyAvoidBase ++ protectedMatchers))})";
-
   mkInventory =
     {
       hostname ? "",
@@ -627,7 +586,6 @@ rec {
     {
       schema = "sinnix-runtime-inventory-v2";
       inherit hostname slices;
-      earlyoomEmergencyAvoidPattern = earlyoomPatternFor (lib.mapAttrs (_: normalizeSurface) units);
       units = lib.mapAttrs (_: effectiveSurface classes) units;
       inherit mounts;
       observedServices = observedServiceRows units;

@@ -50,7 +50,7 @@ PROCESS_IO_TOP = 40
 # Top-PSS processes persisted per smaps_rollup sample.
 PROCESS_MEMORY_TOP = 50
 PROCESS_MEMORY_INTERVAL_SEC = 60.0
-# Journald scans for earlyoom, systemd-oomd and kernel OOM kills.
+# Journald scans for memory-stall-killer and kernel OOM kills.
 KILL_EVENT_INTERVAL_SEC = 30.0
 
 SCHEMA_VERSION = 6
@@ -2082,24 +2082,19 @@ def insert_service_states(
 
 # journalctl -g pre-filters at the journald layer so a cursor-less backfill
 # over weeks of history doesn't have to pipe every uninteresting line through
-# Python. The earlyoom pattern is calibrated against this host's real kill
-# storms; systemd-oomd and kernel-OOM patterns are best-effort from
+# Python. The memory-stall-killer pattern is its own kill line
+# (pkgs/memory-stall-killer); the kernel-OOM patterns are best-effort from
 # documented formats (raw_line is always kept, so an imperfect match loses
 # nothing).
 KILL_EVENT_GREP = (
-    r"sending (SIGTERM|SIGKILL) to process|"
+    r"^killing /|"
     r"^Killed process|"
-    r"oom-kill:constraint=|"
-    r"^Killed /"
+    r"oom-kill:constraint="
 )
 KILL_EVENT_PATTERNS = (
     (
-        "earlyoom",
-        re.compile(
-            r"sending (?:SIGTERM|SIGKILL) to process (?P<pid>\d+) uid \d+ "
-            r'"(?P<comm>[^"]+)": oom_score (?P<oom_score>\d+), '
-            r"oom_score_adj -?\d+, VmRSS (?P<rss_mib>\d+) MiB"
-        ),
+        "memory-stall-killer",
+        re.compile(r"^killing (?P<cgroup>/\S+): memory \d+ MiB \(anon (?P<rss_mib>\d+) MiB\)"),
     ),
     (
         "kernel-oom",
@@ -2113,12 +2108,6 @@ KILL_EVENT_PATTERNS = (
         re.compile(
             r"oom-kill:constraint=(?P<constraint>\S+).*?"
             r"task_memcg=(?P<memcg>\S+).*?task=(?P<comm>\S+),pid=(?P<pid>\d+)"
-        ),
-    ),
-    (
-        "systemd-oomd",
-        re.compile(
-            r"^Killed (?P<cgroup>\S+)(?: with pid (?P<pid>\d+) \((?P<comm>[^)]+)\))? due to"
         ),
     ),
 )
@@ -2167,7 +2156,7 @@ def scan_kill_events(
     # 2026-10-19, months after the last kill, growing every day.
     cmd = [
         "journalctl",
-        # Kernel, earlyoom and systemd-oomd events live in system journals.
+        # Kernel and memory-stall-killer events live in system journals.
         # Opening user archives adds a cold mmap working set to every scan.
         "--system",
         "-o",

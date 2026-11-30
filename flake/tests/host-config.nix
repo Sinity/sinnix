@@ -15,21 +15,6 @@
       journalSource = host.systemd.services.ensure-journal-source;
     in
     {
-      # earlyoom rejects a memory threshold above 99 at startup, and the
-      # rendered arguments are the ones the emergency check replays.
-      checks.workstation-oom-policy =
-        let
-          inherit (inputs.nixpkgs) lib;
-          earlyoomArgs = host.systemd.services.earlyoom.environment.EARLYOOM_ARGS;
-        in
-        assert host.services.earlyoom.freeMemThreshold <= 99;
-        assert lib.all (arg: lib.hasInfix arg earlyoomArgs) [
-          "-m5,5"
-          "-s10"
-          "--mem-psi-min 10"
-        ];
-        pkgs.runCommand "workstation-oom-policy-check" { } "touch $out";
-
       # The shared compiler cache server runs as the host's user unit, and a
       # client given only what the host exports reaches it: the unit's own
       # command and environment, with its paths moved into the build

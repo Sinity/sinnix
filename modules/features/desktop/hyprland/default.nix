@@ -191,7 +191,7 @@ in
                   # HYPRLAND_CONFIG retains the path through symlink replacements.
                   # Hyprland 0.56+ expects its start-hyprland watchdog (it
                   # warns otherwise); uwsm's hyprland plugin recognises that
-                  # launcher, and the earlyoom avoid pattern protects it.
+                  # launcher.
                   export HYPRLAND_CONFIG="$HOME/.config/hypr/hyprland.lua"
                   exec uwsm start -e -D Hyprland -- ${hyprlandPkg}/bin/start-hyprland
                 fi
@@ -373,7 +373,7 @@ in
           # WeeChat must run from login and stay up independent of the F6
           # scratchpad so IRC logs are captured continuously. The old
           # Type=oneshot unit fired once and then stopped tracking the tmux
-          # server (Tasks:0); when that server later died (crash/earlyoom)
+          # server (Tasks:0); when that server later died (crash or OOM kill)
           # nothing restarted it, so weechat only reappeared when the
           # scratchpad was opened — silently dropping every log line in
           # between. Supervise the tmux server as the unit's main process and

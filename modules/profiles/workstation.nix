@@ -2,8 +2,8 @@
 #
 # Applied automatically to desktop hosts. It owns the resource-governance stack
 # that keeps desktop-critical processes protected while declared services and
-# AgentCTL jobs receive their own resource policy: systemd slices, earlyoom
-# policy, io.cost init, RAPL power
+# AgentCTL jobs receive their own resource policy: systemd slices, io.cost
+# init, RAPL power
 # caps, the interactive memory sysctls, and the bounded stop timeout that
 # keeps one wedged session unit from owning the whole reboot.
 {
@@ -22,19 +22,6 @@ let
   interactiveMemoryLow = runtimeInventory.slices.system.user.MemoryLow;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   userTmpRoot = "/realm/tmp/work";
-  earlyoomAvoidPattern = runtimeInventory.earlyoomEmergencyAvoidPattern;
-  forbiddenEarlyoomAvoidTokens = [
-    "bash"
-    "chrome"
-    "chromium"
-    "claude"
-    "codex"
-    "electron"
-    "firefox"
-    "node"
-    "python"
-    "zsh"
-  ];
   panicLogCapture = pkgs.writeShellApplication {
     name = "sinnix-capture-panic-log";
     runtimeInputs = [ pkgs.coreutils ];
@@ -128,19 +115,6 @@ in
         }
       )
       {
-        assertions = [
-          {
-            assertion = lib.all (
-              token: !(lib.hasInfix token earlyoomAvoidPattern)
-            ) forbiddenEarlyoomAvoidTokens;
-            message = "earlyoom must not exempt agents, browsers, language runtimes, or generic shells";
-          }
-          {
-            assertion = lib.hasInfix "start-hyprland" earlyoomAvoidPattern;
-            message = "earlyoom must protect the lowercase Hyprland session launcher used by UWSM";
-          }
-        ];
-
         # zram is the only swap; overcommit beyond it is killed because disk paging stalls the host.
         # Telemetry samples zram, PSI and refaults.
         # The zram store's RAM is a line of the host memory budget
@@ -282,48 +256,14 @@ in
         # No periodic cache-drop machinery: kernel LRU reclaim is the cache bound,
         # and a drop_caches timer manufactures the pressure it claims to relieve
         # since MemAvailable already counts reclaimable cache.
-        services.earlyoom = {
-          enable = true;
-          enableNotifications = true;
-          # The process-level last resort, for a shortage memory-stall-killer
-          # cannot end because no agent work qualifies (a runaway desktop
-          # app or session): it acts only when memory and swap are both
-          # nearly gone and memory pressure is high. -m5 retains a memory
-          # gate because MemAvailable includes cache.
-          freeMemThreshold = 5;
-          # Keep the same RAM floor for SIGKILL: a victim that survives SIGTERM
-          # must not hold a fully swapped host between 2.5% and 5% available RAM.
-          # Swap still gives it a grace band between 10% and 5% free.
-          freeMemKillThreshold = 5;
-          # SIGTERM below 10% free swap (~1.6 GiB of 16 GiB zram), SIGKILL
-          # below the default half (5%) if SIGTERM cannot recover the host.
-          freeSwapThreshold = 10;
-          extraArgs = [
-            # No --prefer regex: at the stalled-swap floor oom_score ranks
-            # victims. Only recovery-critical surfaces are
-            # avoided — agents stay eligible victims, since process-name avoidance
-            # is not a containment boundary (per-scope MemoryHigh/Max is).
-            "--avoid"
-            earlyoomAvoidPattern
-            # At the near-full-swap emergency floor, full-memory PSI
-            # above 10 already makes the graphical session unreliable.
-            "--mem-psi-min"
-            "10"
-          ];
-        };
 
-        systemd.services.earlyoom = {
-          wants = [ "swap.target" ];
-          after = [ "swap.target" ];
-        };
-
-        # No systemd-oomd. Its pressure rule reads a group's own memory
-        # pressure, which a group throttled at its own ceiling or reading
-        # files heavily shows as much as one starved by the machine, and its
-        # swap rule reads zram that stays full of cold pages; here both
-        # killed healthy builds and checks. memory-stall-killer
-        # (modules/services/memory-stall-killer.nix) acts on the machine-wide
-        # stall instead.
+        # No earlyoom and no systemd-oomd: memory-stall-killer
+        # (modules/services/memory-stall-killer.nix) is the one user-space
+        # out-of-memory handler, with the kernel's killer underneath. oomd's
+        # pressure rule reads a group's own memory pressure, which a group
+        # throttled at its own ceiling or reading files heavily shows as much
+        # as one starved by the machine, and its swap rule reads zram that
+        # stays full of cold pages; here both killed healthy builds and checks.
         systemd.oomd.enable = false;
 
         # Devshell/agent scratch belongs on /realm NVMe, not the RAM-backed /tmp

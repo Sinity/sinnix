@@ -1,34 +1,19 @@
 # What ends a memory shortage, measured in a VM with real pressure: who is
 # killed, how soon after the machine starts stalling, and that healthy heavy
-# work is never killed. `killer` selects the mechanism under test:
-#   "stall-killer": the host's memory-stall-killer and earlyoom exactly as
-#     rendered for sinnix-prime (no systemd-oomd, as on the host);
-#   "oomd": systemd-oomd's pressure rule on the parents of agent work and
-#     builds at the given limit and duration, without memory-stall-killer.
+# work is never killed, with the host's memory-stall-killer exactly as
+# rendered for sinnix-prime (its only user-space out-of-memory handler).
 # The guest has 3 GiB of RAM and 1.5 GiB of zram, the host's proportions,
 # and the host's vm.* sysctls (swappiness 170, watermarks).
 # Agent work runs without the host's memory ceilings (except in the
 # MemoryHigh case), because a shortage of the whole machine is what this
 # measures; a single runaway inside a ceiling is the kernel's to end.
-{
-  pkgs,
-  host,
-  killer,
-  oomdLimit ? "10%",
-  oomdDuration ? "2s",
-}:
+{ pkgs, host }:
 let
   load = pkgs.writeText "memory-stall-load.py" (builtins.readFile ./memory_stall_load.py);
   py = "${pkgs.python3}/bin/python3 ${load}";
-  oomdRule = {
-    ManagedOOMMemoryPressure = "kill";
-    ManagedOOMMemoryPressureLimit = oomdLimit;
-    ManagedOOMMemoryPressureDurationSec = oomdDuration;
-  };
-  stallKiller = killer == "stall-killer";
 in
 pkgs.testers.runNixOSTest {
-  name = "memory-stall-${killer}";
+  name = "memory-stall";
   globalTimeout = 2400;
   nodes.machine =
     { lib, ... }:
@@ -57,17 +42,9 @@ pkgs.testers.runNixOSTest {
         "vm.panic_on_oom" = lib.mkForce 0;
       };
 
-      services.earlyoom = {
-        enable = true;
-        inherit (host.services.earlyoom) package;
-      };
-      systemd.services.earlyoom.environment.EARLYOOM_ARGS = lib.mkForce (
-        lib.replaceStrings [ " -n " ] [ " " ] host.systemd.services.earlyoom.environment.EARLYOOM_ARGS
-      );
+      systemd.oomd.enable = host.systemd.oomd.enable;
 
-      systemd.oomd.enable = if stallKiller then host.systemd.oomd.enable else true;
-
-      systemd.services.memory-stall-killer = lib.mkIf stallKiller {
+      systemd.services.memory-stall-killer = {
         wantedBy = [ "multi-user.target" ];
         serviceConfig = {
           inherit (host.systemd.services.memory-stall-killer.serviceConfig) ExecStart OOMScoreAdjust;
@@ -76,9 +53,6 @@ pkgs.testers.runNixOSTest {
 
       # The desktop's guarantee, scaled to the guest.
       systemd.user.slices.app.sliceConfig.MemoryMin = "512M";
-      systemd.user.slices.agent-ctl.sliceConfig = lib.mkIf (!stallKiller) oomdRule;
-      systemd.user.slices.agent-tool.sliceConfig = lib.mkIf (!stallKiller) oomdRule;
-      systemd.slices.nix-build.sliceConfig = lib.mkIf (!stallKiller) oomdRule;
       # The case with a group brushing its own ceiling.
       systemd.user.slices.agent-ctl-interactive.sliceConfig = {
         MemoryHigh = "600M";
@@ -91,7 +65,6 @@ pkgs.testers.runNixOSTest {
     import json
     import time
 
-    KILLER = "${killer}"
     user = "runuser -u fixture -- env XDG_RUNTIME_DIR=/run/user/1000"
     results = {}
 
@@ -102,17 +75,13 @@ pkgs.testers.runNixOSTest {
     machine.succeed("mkfs.ext4 -q /dev/vdb && mkdir -p /mnt/io && mount /dev/vdb /mnt/io && chmod 777 /mnt/io")
     machine.succeed("systemd-run --unit=sampler -p OOMScoreAdjust=-1000 ${py} sample /run/memory-stall/samples.jsonl")
     machine.succeed(f"{user} systemd-run --user --unit=observer --slice=app.slice ${py} observe /run/memory-stall/observer.json")
-    if KILLER == "stall-killer":
-        machine.wait_for_unit("memory-stall-killer.service")
-    machine.wait_for_unit("earlyoom.service")
-    if KILLER == "oomd":
-        machine.wait_for_unit("systemd-oomd.service")
+    machine.wait_for_unit("memory-stall-killer.service")
 
     def job(name, mib, rate, extra="", slice="agent-ctl-normal.slice", props=""):
         # An agentctl job: a user unit in a pool slice; one killed process
-        # ends the whole unit.
+        # ends the whole unit. Other slices stand for the desktop's units.
         machine.succeed(
-            f"{user} systemd-run --user --unit={name} --slice={slice} -p OOMPolicy=kill {props} "
+            f"{user} systemd-run --user --collect --unit={name} --slice={slice} -p OOMPolicy=kill {props} "
             f"${py} hog {name} {mib} {rate} {extra}"
         )
         machine.wait_until_succeeds(f"test -s /run/memory-stall/{name}.ready", timeout=120)
@@ -179,10 +148,12 @@ pkgs.testers.runNixOSTest {
         # hot one, which then exits: swap stays nearly full of cold pages.
         machine.execute("systemctl stop cold pusher; systemctl reset-failed cold pusher")
         # More than zram holds, so swap ends full and the rest stays resident.
-        machine.succeed("systemd-run --collect --unit=cold ${py} hog cold 1700 0")
+        # Fixtures that build the state run in a protected subtree, or the
+        # handler's fallback would end them as the runaways they are.
+        machine.succeed("systemd-run --collect --unit=cold --slice=system-critical.slice ${py} hog cold 1700 0")
         machine.wait_until_succeeds("test -s /run/memory-stall/cold.ready", timeout=120)
         time.sleep(10)
-        machine.execute("systemd-run --collect --unit=pusher -p RuntimeMaxSec=180 --wait ${py} push 12", timeout=240)
+        machine.execute("systemd-run --collect --unit=pusher --slice=system-critical.slice -p RuntimeMaxSec=180 --wait ${py} push 12", timeout=240)
         info = machine.succeed("grep -E 'MemAvailable|SwapFree|SwapTotal' /proc/meminfo")
         print("after prefill:", info.replace(chr(10), " "))
 
@@ -217,8 +188,11 @@ pkgs.testers.runNixOSTest {
     start = time.time()
     job("old-steady", 400, 0, "--touch")
     time.sleep(15)
-    job("new-growing", 3000, 80, "--touch")
-    wait_for_kill(start, 120)
+    # 25 MiB/s: in a 3 GiB guest faster growth exhausts memory within about
+    # a second of the first stall and the kernel's own killer gets there
+    # first (as in case b); on the host the same 300 MB/s takes over 20 s.
+    job("new-growing", 3000, 25, "--touch")
+    wait_for_kill(start, 240)
     time.sleep(20)
     summarize("a_new_growing_vs_old_steady", start, time.time(), ["old-steady", "new-growing"])
     reset(["old-steady", "new-growing"])
@@ -233,16 +207,28 @@ pkgs.testers.runNixOSTest {
     summarize("b_tiny_new_beside_growing", start, time.time(), ["growing", "tiny"])
     reset(["growing", "tiny"])
 
-    # (d) the newest and growing work is outside the candidates (an
-    # interactive session); a steady job is inside.
+    # (d) agent work and a larger, growing group outside it (an interactive
+    # session): the agent work goes first.
     start = time.time()
     job("inside-steady", 600, 0, "--touch")
     time.sleep(5)
-    job("outside-growing", 3000, 80, "--touch", slice="agent-cli.slice")
-    wait_for_kill(start, 120)
+    job("outside-growing", 3000, 25, "--touch", slice="agent-cli.slice")
+    wait_for_kill(start, 240)
     time.sleep(30)
     summarize("d_outside_candidates", start, time.time(), ["inside-steady", "outside-growing"])
     reset(["inside-steady", "outside-growing"])
+
+    # (j) no agent work: a desktop program grows (a browser in app.slice)
+    # beside a larger protected group (in session.slice, like the
+    # compositor). The browser is killed whole; the protected group never.
+    start = time.time()
+    job("protected-big", 1400, 0, "--touch", slice="session.slice")
+    time.sleep(5)
+    job("browser", 3000, 20, "--touch", slice="app.slice")
+    wait_for_kill(start, 240)
+    time.sleep(20)
+    summarize("j_fallback_largest_unprotected", start, time.time(), ["protected-big", "browser"])
+    reset(["protected-big", "browser"])
 
     # (g) the heavy healthy load with swap already nearly full.
     prefill_swap()
@@ -266,7 +252,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("echo 0 > /sys/kernel/mm/lru_gen/min_ttl_ms")
     avail = int(machine.succeed("awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo"))
     filler = max(100, avail - 900)
-    machine.succeed(f"systemd-run --collect --unit=filler ${py} hog filler {filler} 30 --touch")
+    machine.succeed(f"systemd-run --collect --unit=filler --slice=system-critical.slice ${py} hog filler {filler} 30 --touch")
     machine.wait_until_succeeds("test -s /run/memory-stall/filler.ready", timeout=120)
     time.sleep(filler / 30 + 10)
     start = time.time()
@@ -293,29 +279,34 @@ pkgs.testers.runNixOSTest {
     machine.copy_from_machine("/run/memory-stall")
     print("RESULTS " + json.dumps(results))
 
-    if KILLER == "stall-killer":
-        def by(case, mech):
-            return [k for k in results[case]["kills"] if k["by"] == mech]
-        # Healthy work: memory-stall-killer never acts. (A kernel kill here
-        # is recorded in the results and reported, but is the kernel's.)
-        for case in ("h_two_healthy_loads", "f_heavy_healthy_load", "i_load_at_its_memory_high", "g_healthy_with_swap_full"):
-            assert by(case, "stall-killer") == [], (case, results[case])
-        a = results["a_new_growing_vs_old_steady"]
-        assert a["kills"] and a["kills"][0]["by"] == "stall-killer" and "new-growing" in a["kills"][0]["what"], a
-        assert a["alive"]["old-steady"], a
-        assert len(by("a_new_growing_vs_old_steady", "stall-killer")) == 1, a
-        # Growth at 80 MiB/s in a 3 GiB guest exhausts memory within a
-        # second of the first stall, so the kernel may get there first;
-        # whoever kills must take the growing job and spare the tiny one.
-        b = results["b_tiny_new_beside_growing"]
-        assert b["kills"] and not b["alive"]["growing"] and b["alive"]["tiny"], b
-        d = results["d_outside_candidates"]
-        assert not any("outside-growing" in k["what"] for k in by("d_outside_candidates", "stall-killer")), d
-        # The thrash case is recorded, not asserted: the guest has not yet
-        # reproduced the host's shape (it either runs out of memory outright
-        # or shows no I/O pressure), so the thrash trigger's thresholds rest
-        # on the host's recorded telemetry (docs/resource-control.md).
-        r = results["replay_build_growing_with_swap_full"]
-        assert all("builder" in k["what"] for k in by("replay_build_growing_with_swap_full", "stall-killer")), r
+    def by(case, mech):
+        return [k for k in results[case]["kills"] if k["by"] == mech]
+
+    # Healthy work: memory-stall-killer never acts. (A kernel kill here
+    # is recorded in the results and reported, but is the kernel's.)
+    for case in ("h_two_healthy_loads", "f_heavy_healthy_load", "i_load_at_its_memory_high", "g_healthy_with_swap_full"):
+        assert by(case, "stall-killer") == [], (case, results[case])
+    a = results["a_new_growing_vs_old_steady"]
+    assert a["kills"] and a["kills"][0]["by"] == "stall-killer" and "new-growing" in a["kills"][0]["what"], a
+    assert a["alive"]["old-steady"], a
+    assert len(by("a_new_growing_vs_old_steady", "stall-killer")) == 1, a
+    # Growth at 80 MiB/s in a 3 GiB guest exhausts memory within a
+    # second of the first stall, so the kernel may get there first;
+    # whoever kills must take the growing job and spare the tiny one.
+    b = results["b_tiny_new_beside_growing"]
+    assert b["kills"] and not b["alive"]["growing"] and b["alive"]["tiny"], b
+    d = results["d_outside_candidates"]
+    dk = by("d_outside_candidates", "stall-killer")
+    assert not dk or ("inside-steady" in dk[0]["what"] and "newest agent work" in dk[0]["why"]), d
+    j = results["j_fallback_largest_unprotected"]
+    jk = by("j_fallback_largest_unprotected", "stall-killer")
+    assert jk and "browser" in jk[0]["what"] and "largest outside agent work" in jk[0]["why"], j
+    assert j["alive"]["protected-big"] and not any("protected-big" in k["what"] for k in j["kills"]), j
+    # The thrash case is recorded, not asserted: the guest has not yet
+    # reproduced the host's shape (it either runs out of memory outright
+    # or shows no I/O pressure), so the thrash trigger's thresholds rest
+    # on the host's recorded telemetry (docs/resource-control.md).
+    r = results["replay_build_growing_with_swap_full"]
+    assert all("builder" in k["what"] for k in by("replay_build_growing_with_swap_full", "stall-killer")), r
   '';
 }

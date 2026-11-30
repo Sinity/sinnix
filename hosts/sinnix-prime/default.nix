@@ -287,7 +287,7 @@
     ];
     depends = [ "/realm" ];
   };
-  # The persistent journal supplies the OOM/earlyoom kill-event capture.
+  # The persistent journal supplies the out-of-memory kill-event capture.
   # Retention is time-based; the size cap is a backstop, not a preallocation.
   services.journald.settings.Journal = {
     Storage = lib.mkForce "persistent";

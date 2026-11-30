@@ -123,7 +123,8 @@ their memory in advance nor charges it to that job. Their slice stops at
 keeps running and that build fails as out of memory. On 30 November two
 four-core C++ builds grew from 0.2 to 9.9 GiB in 32 s, with the host at
 10 GiB available and the slice's ceiling then at 12G; the host ran out and
-earlyoom killed four processes, two of them bystanders. Over the two days
+the emergency killer then in use took four processes, two of them
+bystanders. Over the two days
 before, builders held at most 0.9 GiB.
 
 ### What is killed
@@ -165,34 +166,53 @@ an arena per finished decoder thread.
 When the whole machine stalls for want of memory, `memory-stall-killer`
 (`modules/services/memory-stall-killer.nix`, one C file in
 `pkgs/memory-stall-killer/`) ends the newest unit of agent work. It fires on
-two shapes:
+three conditions:
 
-- Thrash, the shape of this host's freezes: zram full, so reclaim can only
-  drop file pages, which are read straight back from disk. Memory pressure
+- Thrash, the shape of this host's freezes: swap nearly full, so reclaim
+  drops file pages, which are read straight back from disk. Memory pressure
   stays at 1-12% and `MemAvailable` stays high (file cache counts as
   available); what shows is the file working-set refault rate
-  (`workingset_refault_file`) and I/O pressure. It acts when, over 10 s,
-  refaults average at least 20,000 pages/s, every task is stalled on I/O at
-  least 50% of the time, and free swap never exceeds 15%. Heavy streaming
-  disk work has the I/O pressure but not the refaults; with free swap the
-  kernel can still move anonymous memory out of the way.
+  (`workingset_refault_file`), I/O pressure and tasks blocked in
+  uninterruptible sleep. Over below's per-second record of November no one
+  figure separates the freezes from healthy heavy days, so it acts only on
+  the conjunction, judged over each 60 s: refaults at least 40,000 pages/s,
+  every task stalled on I/O at least 60% of the time, free swap never above
+  25% and at least 20 tasks blocked on average, held for 5 min on end. That
+  held for 12-59 min in each freeze and at most 3.3 min on any healthy day
+  replayed.
 - A fast memory stall: every non-idle task stalled on memory for 300 ms
   within 2 s (a pressure-stall trigger on `/proc/pressure/memory`) while at
   most 10% of RAM is available. A group throttled at its own ceiling, or
   the only work on an idle machine, stalls just as fully with memory to
   spare, which the availability gate tells apart.
+- A floor: at most 3% of RAM available, whatever the cause. The kernel's
+  own killer is then seconds away, and it would choose by score.
 
 It kills the newest leaf cgroup holding at least 256 MiB of anonymous memory
 plus swap among the job pools (not pueued's slice, not measurements), the
-tool commands' leaves and the Nix daemon's slice, all at once through
+tool commands' leaves and the Nix builds (each in its own cgroup under
+`nix-daemon.service`, `use-cgroups`), all at once through
 `cgroup.kill`, and chooses nothing else until that cgroup is empty and 3 s
 have passed. The newest work is what tipped the machine over and has the
 least done. It marks the cgroup as systemd-oomd did, so a job unit ends
 `Result=oom-kill` and agentctl reports it `out-of-memory`; a tool command
 dies with SIGKILL (exit 137). Each kill is one journal line naming the
 cgroup, its memory and swap, its age, its process count and the figures
-that fired it. The interactive sessions, the desktop and services are never
-candidates.
+that fired it and the rule that chose the victim.
+
+When no agent work qualifies, the shortage has another cause (a browser, a
+service, a runaway desktop program), and the victim is the largest leaf
+cgroup anywhere by the same measure, outside a short protected list that
+the module declares with a reason for each entry: PID 1, systemd's own
+services and the system bus, the logins (greetd, the consoles, the login
+session, the user manager), the services needed to observe or regain
+control (this program, sshd, the keyboard remapper, below, telemetry), the
+live record and the capture producers (killed mid-write they lose data),
+the compositor and session services, the desktop shell and its status hub,
+and the terminals. The browser is not protected: outside agent work it is
+the usual culprit, and ending its unit is what a person would do. The
+interactive agent sessions are never chosen as agent work, but they can be
+the largest group outside it.
 
 systemd-oomd is off. Its pressure rule reads the monitored group's own
 `memory.pressure` "full" ten-second average and its swap rule reads swap
@@ -212,9 +232,8 @@ The thrash guard acts only from kswapd, never in a group's own reclaim at
 its ceiling, and only when every group's oldest evictable generation is
 younger than a second; a refault cycle through 1-5 GiB of cache at
 80-500 MB/s takes 2-60 s, so the thrash above does not reach it.
-earlyoom remains the process-level last resort when available memory and
-swap are both nearly gone and memory pressure is high, for a shortage no
-agent work explains.
+Nothing else in user space kills for memory: earlyoom and systemd-oomd are
+gone.
 
 ### Swap
 

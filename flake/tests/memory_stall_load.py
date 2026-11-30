@@ -209,10 +209,6 @@ def main() -> None:
             if unit == "memory-stall-killer.service" and message.startswith("killing "):
                 found.append({"t": t, "by": "stall-killer", "what": message.split(":")[0][len("killing "):],
                               "why": message.split("; ", 1)[-1]})
-            elif unit == "systemd-oomd.service" and message.startswith("Marked "):
-                found.append({"t": t, "by": "oomd", "what": message.split()[1]})
-            elif unit == "earlyoom.service" and message.startswith("sending SIG"):
-                found.append({"t": t, "by": "earlyoom", "what": message.split(":")[0]})
             elif entry.get("_TRANSPORT") == "kernel" and ("Killed process" in message or "oom-kill:" in message):
                 found.append({"t": t, "by": "kernel", "what": message[:200]})
         print(json.dumps(found))

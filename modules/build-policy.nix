@@ -20,7 +20,13 @@ in
           "nix-command"
           "flakes"
           "fetch-tree"
+          "cgroups"
         ];
+        # Each build runs in its own cgroup (nix-daemon.service/
+        # nix-build-uid-<uid>) and the daemon in nix-daemon.service/nix-daemon,
+        # so memory-stall-killer and the slice's MemoryMax end one build, not
+        # the daemon with every build at once.
+        use-cgroups = true;
         accept-flake-config = true;
         trusted-users = [
           username

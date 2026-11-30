@@ -74,8 +74,7 @@ in
     ./tests/hyprland-lua-tools.nix
     ./tests/machine-telemetry-cgroups.nix
     ./tests/dots-shell.nix
-    ./tests/earlyoom.nix
-    ./tests/earlyoom-vm.nix
+    ./tests/memory-stall-checks.nix
     ./tests/tmp-sweep.nix
     ./tests/activitywatch.nix
     ./tests/config-boundaries.nix

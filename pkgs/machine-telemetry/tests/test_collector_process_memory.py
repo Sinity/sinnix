@@ -283,26 +283,26 @@ def test_kill_event_scan_keeps_cursor_on_bounded_failure(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("message", "killer"),
+    ("message", "killer", "pid"),
     [
         (
-            'sending SIGKILL to process 42 uid 1000 "worker": oom_score 800, oom_score_adj 0, VmRSS 512 MiB',
-            "earlyoom",
+            "killing /agent.slice/worker.service: memory 600 MiB (anon 512 MiB), swap 0 MiB, age 30 s, "
+            "2 processes; newest agent work; every task stalled on memory 300 ms within 2000 ms, "
+            "900 MiB (2.8%) available",
+            "memory-stall-killer",
+            None,
         ),
-        ("Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB", "kernel-oom"),
+        ("Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB", "kernel-oom", 42),
         (
             "oom-kill:constraint=CONSTRAINT_MEMCG,task_memcg=/agent.slice,task=worker,pid=42",
             "memcg-oom",
-        ),
-        (
-            "Killed /agent.slice/worker.service with pid 42 (worker) due to memory pressure",
-            "systemd-oomd",
+            42,
         ),
     ],
 )
 @pytest.mark.parametrize("after_cursor", [None, "legacy-user-cursor"])
 def test_kill_event_scan_parses_complete_bounded_output(
-    monkeypatch, message, killer, after_cursor
+    monkeypatch, message, killer, pid, after_cursor
 ) -> None:
     collector = _collector()
     entry = {
@@ -322,7 +322,7 @@ def test_kill_event_scan_parses_complete_bounded_output(
     rows, cursor = collector.scan_kill_events("host", "boot", after_cursor)
     assert cursor == "next-cursor"
     assert rows[0]["killer"] == killer
-    assert rows[0]["victim_pid"] == 42
+    assert rows[0]["victim_pid"] == pid
     assert "--system" in calls[0]
     assert calls[0][-2:] == (
         ["--after-cursor", after_cursor]
@@ -486,7 +486,7 @@ def test_heartbeat_retries_failed_journal_scan_without_advancing_cursor(
     calls = []
     entry = {
         "__CURSOR": "system-kill-cursor",
-        "MESSAGE": 'sending SIGKILL to process 42 uid 1000 "worker": oom_score 800, oom_score_adj 0, VmRSS 512 MiB',
+        "MESSAGE": "Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB",
     }
 
     def bounded(argv, **kwargs):

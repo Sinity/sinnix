@@ -50,7 +50,6 @@ mkFeatureModule {
           class = "interactive";
           rationale = "Visible desktop shell must remain responsive while remaining cgroup-containable.";
           processMatchers = [ "noctalia" ];
-          earlyoomAvoid = true;
         };
         notifyOnFailure = true;
       };

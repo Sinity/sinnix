@@ -230,11 +230,6 @@ in
                 default = [ ];
                 description = "Bounded fallback matchers for children without their own unit identity.";
               };
-              earlyoomAvoid = lib.mkOption {
-                type = lib.types.bool;
-                default = false;
-                description = "Add this surface's processMatchers to the earlyoom emergency avoid pattern (session-recovery surfaces only).";
-              };
             };
             notifyOnFailure = lib.mkOption {
               type = lib.types.bool;

@@ -325,8 +325,8 @@ def describe(
         return (
             "Swap is full and tasks are stalling",
             "The warning window has closed: this is the freeze, not the lead-up "
-            "to it. earlyoom will stay silent because available memory is not "
-            "the thing that ran out.",
+            "to it. memory-stall-killer should end the newest agent work within "
+            "seconds; its journal says what it killed or why nothing qualified.",
         )
     if key == "swap_headroom:healthy":
         percent = evidence_field(evidence, "swap_percent")

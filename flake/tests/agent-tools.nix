@@ -329,16 +329,10 @@ in
         agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.claudeSymlink.data
       );
 
-      # Provably fails when: a generic runtime, browser, shell or agent binary
-      # is added to the earlyoom emergency avoid list (verified by adding
-      # "node"), which would make the last-resort OOM killer skip exactly the
-      # processes that cause the pressure.
-      #
       # Note: this is an eval-time assert, so it takes down the whole checks
       # attribute rather than one derivation.
       agentResourcePolicy =
         let
-          avoidPattern = runtimeDefaults.earlyoomEmergencyAvoidPattern;
           userSlices = runtimeDefaults.slices.user;
           # "12G" -> bytes, so the hierarchy asserts below compare magnitudes
           # rather than spellings.
@@ -376,18 +370,6 @@ in
             "agent-ctl-compile"
             "agent-ctl-codex"
           ] (name: userSlices.${name});
-          forbiddenAvoidTokens = [
-            "bash"
-            "chrome"
-            "chromium"
-            "claude"
-            "codex"
-            "electron"
-            "firefox"
-            "node"
-            "python"
-            "zsh"
-          ];
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
         in
         # The gateway's shell.run pools (sinnix_agent_gateway/shell_pools.py)
@@ -418,9 +400,6 @@ in
           "interactive"
           "service"
         ]) "pools whose jobs are agents reserve no memory";
-        assert lib.assertMsg (lib.all (token: !(lib.hasInfix token avoidPattern))
-          forbiddenAvoidTokens
-        ) "the earlyoom fallback must not exempt agents, browsers, runtimes, or generic shells";
         assert lib.assertMsg
           (
             # Agent work's runaway-prone slices each fit, with the kernel
