@@ -263,6 +263,8 @@ class Controller(QObject):
                 if not self._copy_error:
                     if action == "dismiss":
                         review.next_group()
+                    elif action == "both":
+                        review.keep_both(*self._copy_pair)
                     elif action == "merge":
                         review.groups[review.index] = (False, [
                             str(row["id"]) for row in review.files[result["keep"]].versions
@@ -271,7 +273,7 @@ class Controller(QObject):
                         f"Verified removal · {file_size(result['freed'])} reclaimed"
                         if "freed" in result else
                         {"merge": "Matched scenes grouped", "keep": "Primary copy saved",
-                         "dismiss": "Match dismissed"}.get(action, "")
+                         "dismiss": "Match dismissed", "both": "Kept both copies"}.get(action, "")
                     )
                     self._copy_pair = review.pair()
                 self.copy_changed.emit()
@@ -597,16 +599,13 @@ class Controller(QObject):
         self._copy_review.choose(keep.id)
         self._copy_error = ""
         self._copy_message = ""
-        if action in ("next", "both"):
-            if action == "next":
-                self._copy_review.next_group()
-            else:
-                self._copy_review.keep_both(left, right)
+        if action == "next":
+            self._copy_review.next_group()
             self._copy_pair = self._copy_review.pair()
             self._request_media()
             self.copy_changed.emit()
             return
-        if action not in ("keep", "delete", "merge", "dismiss"):
+        if action not in ("keep", "delete", "merge", "dismiss", "both"):
             return
         session = self._session
 
@@ -614,7 +613,7 @@ class Controller(QObject):
             result = session.source.call(
                 "copy-action", action=action, keep=keep.identity, other=other.identity,
             )
-            if action != "dismiss":
+            if action not in ("dismiss", "both"):
                 session.source.reconcile(result["scenes"])
                 session.refresh(reconcile=False)
             return {**result, "copy_action": action, "keep": keep.id}

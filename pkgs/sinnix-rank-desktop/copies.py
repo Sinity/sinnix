@@ -7,7 +7,9 @@ class CopyReview:
     def __init__(self, session, candidates, preferred):
         self.files = session.source.files
         self.favorite = str(preferred)
-        self.completed = set()
+        self.completed = {
+            frozenset(pair) for pair in candidates.get("kept_pairs", ()) if self.favorite not in pair
+        }
         self.index = 0
         self.coverage = (candidates["fingerprinted"], candidates["total"])
         attached = {}

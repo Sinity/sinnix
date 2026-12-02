@@ -17,3 +17,8 @@ def test_version_review_keeps_selected_copy_for_third_file():
     assert [item.id for item in review.pair()] == ["2", "3"]
     review.keep_both(*review.pair())
     assert review.pair() == (None, None)
+    decisions = {"groups": [], "dismissed": [], "fingerprinted": 3, "total": 3, "kept_pairs": [["2", "3"]]}
+    reopened = CopyReview(session, decisions, "")
+    assert reopened.pair() == (None, None)
+    explicit = CopyReview(session, decisions, "2")
+    assert [item.id for item in explicit.pair()] == ["2", "3"]
