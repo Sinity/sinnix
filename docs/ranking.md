@@ -121,8 +121,9 @@ with the stronger value lit. In Largest first a card shows the file the next
 pair brings in, already prefetched. At the bottom are the choice buttons
 (**Prefer left** and **Prefer right**, keys ← and → or 1 and 2), **Tie** (T)
 and **Skip** (S), and the last few actions of the sitting with **Undo** (U).
-Largest first reviews files in size order and keeps the preferred file on its
-side. Most informative draws the next pair from the current evidence.
+Largest first reviews files in size order and keeps the preferred item on its side.
+For a connected scene library, each scene appears once, represented by its
+primary file when that file matches the collection filter. Most informative draws the next pair from the current evidence.
 **Keys** (?) lists every shortcut.
 
 Each pane's header holds the file's title and its own actions. Before playback, a video shows six frames from across its length; click
@@ -130,18 +131,36 @@ one to play from that point. During playback the frames shrink into a strip
 under the video that also serves as its timeline: drag along it to scrub. The
 selected pane has an outline and gets the sound and keyboard: click a pane or
 press Tab to switch. Space pauses or resumes, J and L step back or forward ten
-seconds, F expands the pane and Esc returns to the frames. VR video fills the
+seconds, F expands the pane. Esc restores its contact sheet during playback. Pressing
+Esc again restores the two-pane view. VR video fills the
 pane; drag to look around and scroll to zoom. If the lens looks wrong, use the
 pane's **More** menu to set projection and eyes. Saved per-file corrections
 also apply to mpv and Yazi previews.
 
 Preferring a file records a vote. To permanently remove a file, hold its
 **Delete** button in the pane header until the bar fills; releasing early
-cancels. When a scene has other versions, the header offers them; each can be
-played or deleted from that list. Undo reverses a ranking decision, not a
-deletion.
+cancels. Undo restores the preceding ranking decision. File removal is permanent.
 
 The Compare window title identifies the displayed left and right files. For
 Stash it includes both file IDs. Open **Comment…** from a video's **More**
 menu to save or edit a private comment. Comments follow the file across pairs,
 filters, and restarts.
+
+For a connected scene library, Compare prepares six timestamps for each file in
+the active collection. The current pair and next contender have priority. The
+readiness count shows how many full sheets are available. **Pause** suspends
+background preparation while the displayed files remain available for preview.
+**Resume** continues from the frames already saved. Preparation continues after
+the window closes. **Retry** repeats failed previews when the media is available.
+
+**Review copies** opens attached versions and possible fingerprint matches side
+by side. A pane's version count opens review at that scene. Compare files at
+corresponding moments, select the preferred primary, or keep both. Confirm a
+suspected match to group its scenes, or dismiss it. Hold the Delete control on
+the unwanted file to remove that copy. Copy review leaves preference votes
+unchanged.
+
+**Results** opens the searchable scene ranking and vote history. Rows show
+the evidence behind each scene's rank. After a vote, the recent action and
+history show the model's pre-vote prediction when available. Closing Results
+returns to the same pair.
