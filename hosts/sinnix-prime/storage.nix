@@ -240,6 +240,17 @@ in
       ];
     };
 
+    "/mnt/nvme-1tb" = {
+      device = "/dev/disk/by-uuid/9fb6081a-b6e0-46be-8312-1cf1bfe43579";
+      fsType = "btrfs";
+      options = [
+        "compress=zstd"
+        "noatime"
+        "discard=async"
+        "nofail"
+      ];
+    };
+
     # There is no /realm/home bind mount: /home/${username} is ephemeral (part
     # of @, wiped every boot by the rollback-root initrd script) and populated
     # from /persist bind-mounts plus Home Manager activation.
