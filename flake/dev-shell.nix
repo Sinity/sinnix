@@ -219,9 +219,10 @@
         ++ builtins.attrValues devCommands;
 
         shellHook = ''
-          # Cached shells resolve their source afresh on entry. Metadata copies
-          # the tracked tree to an immutable store path without evaluating the
-          # host, and binds its revision before the caller can change directory.
+          # Cached shells resolve their source afresh on entry. Metadata reads
+          # the tracked tree's revision and store path without evaluating the
+          # host; Nix 2.35+ computes `.path` lazily, so archive it on demand if
+          # not yet materialized in the store.
           unset SINNIX_DEV_SHELL_FLAKE SINNIX_DEV_SHELL_REV SINNIX_DEV_SHELL_SOURCE
           ${resolveFlakeDir}
           _sinnix_shell_root="$_flake_dir"
@@ -231,6 +232,12 @@
           fi
           SINNIX_DEV_SHELL_SOURCE="$(printf '%s' "$_sinnix_source_metadata" | ${pkgs.jq}/bin/jq -er '.path')" || exit 69
           SINNIX_DEV_SHELL_REV="$(printf '%s' "$_sinnix_source_metadata" | ${pkgs.jq}/bin/jq -er '.revision // .dirtyRevision // "unknown"')" || exit 69
+          if [ ! -f "$SINNIX_DEV_SHELL_SOURCE/flake.nix" ]; then
+            if ! ${nix} flake archive --json --no-write-lock-file "$_sinnix_shell_root" >/dev/null || [ ! -f "$SINNIX_DEV_SHELL_SOURCE/flake.nix" ]; then
+              echo "sinnix: cannot materialize devshell source: $SINNIX_DEV_SHELL_SOURCE" >&2
+              exit 69
+            fi
+          fi
           export SINNIX_DEV_SHELL_SOURCE SINNIX_DEV_SHELL_REV
           export SINNIX_DEV_SHELL_FLAKE="$_sinnix_shell_root"
           unset _sinnix_source_metadata
