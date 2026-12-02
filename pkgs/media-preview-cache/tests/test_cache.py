@@ -66,6 +66,24 @@ def run(cache, *args, mode="success"):
     return result
 
 
+def test_indexed_batch_reuses_compatible_shared_frame_and_checks_file(cache):
+    root, videos, calls, env = cache
+    source = videos / "first.mp4"
+    assert run(cache, "ensure", source, 5).returncode == 0
+    (calls / "first.mp4").unlink()
+    target = root / "indexed"
+    stat = source.stat()
+    env["MEDIA_PREVIEW_EXPECTED_FILE"] = f"{stat.st_size}\t{int(stat.st_mtime)}"
+    result = run(cache, "batch", "--publish-dir", target, source, 5, mode="fail")
+    assert result.stdout.strip() == f"5\t{target}/5.jpg"
+    assert (target / "5.jpg").read_bytes() == b"fixture thumbnail"
+    assert not (calls / "first.mp4").exists()
+    source.write_bytes(b"replaced since catalog read")
+    result = run(cache, "batch", "--publish-dir", target, source, 22)
+    assert result.returncode != 0
+    assert not (target / "22.jpg").exists()
+
+
 def test_generator_failure_removes_partial_stage_and_preserves_source(cache):
     _root, videos, _calls, _env = cache
     source = videos / "first.mp4"

@@ -10,11 +10,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Property, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
+from prepare_previews import CollectionPreviews, catalog_entry
 from previews import PERCENTAGES, PreviewWorker
 from session import comparison_title, largest_first, DomainSource, Item, LocalSource, Session, StashSource
 
@@ -158,6 +159,7 @@ class Controller(QObject):
     recents_changed = Signal()
     pair_changed = Signal()
     upcoming_changed = Signal()
+    preparation_changed = Signal()
     operation_completed = Signal(object, object, object)
     frames_completed = Signal(str, object, object)
     video_completed = Signal(str, object)
@@ -179,6 +181,14 @@ class Controller(QObject):
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rank-session")
         self._metadata = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rank-metadata")
         self._frames = PreviewWorker()
+        self._preparation = None
+        self._preparation_items = []
+        self._preparation_scope = None
+        self._prepared_visible = {}
+        self._preparation_status = {}
+        self._preparation_timer = QTimer(self)
+        self._preparation_timer.setInterval(150)
+        self._preparation_timer.timeout.connect(self._read_preparation)
         self._frames_by_item = {}
         self._metadata_by_item = {}
         self._frame_requests = {}
@@ -200,6 +210,7 @@ class Controller(QObject):
         self.video_completed.connect(self._receive_video)
 
     def close(self):
+        self._preparation_timer.stop()
         self._frames.close()
         self._metadata.shutdown(wait=False, cancel_futures=True)
         self._pool.shutdown(wait=True, cancel_futures=True)
@@ -247,6 +258,17 @@ class Controller(QObject):
                 self._session.close()
             self._session = result
             self._source = source
+            self._preparation = None
+            self._preparation_status = {}
+            self._prepared_visible.clear()
+            self._preparation_timer.stop()
+            if isinstance(result.source, StashSource):
+                try:
+                    self._preparation = CollectionPreviews(result.source.command[-1])
+                    self._preparation_timer.start()
+                except (OSError, IndexError):
+                    self._preparation_status = {"error": "Could not open the preview cache."}
+            self.preparation_changed.emit()
             self._version = None
             self._save_recent(source)
         self._request_media()
@@ -494,6 +516,67 @@ class Controller(QObject):
     def _pair(self):
         return self._session.pair if self._session else (None, None)
 
+    def _read_preparation(self):
+        if not self._preparation:
+            return
+        status = self._preparation.status()
+        if status != self._preparation_status:
+            self._preparation_status = status
+            self.preparation_changed.emit()
+        failures = status.get("failed_visible", [])
+        for path, entry in self._prepared_visible.items():
+            frames = self._preparation.frames(entry)
+            if entry["key"] in failures:
+                frames = {pct: frames.get(pct, "") for pct in PERCENTAGES}
+            previous = self._frames_by_item.get(path, {})
+            if frames != previous:
+                self._frames_by_item[path] = frames
+                for pct in frames.keys() | previous.keys():
+                    if frames.get(pct) != previous.get(pct):
+                        self.frame_changed.emit(path, pct)
+                if path == self._prefetch:
+                    self.upcoming_changed.emit()
+
+    def _plan_preparation(self, items, **changes):
+        if not self._preparation:
+            return
+        session = self._session
+        scope = (session.scope, session.order, session.items)
+        if (self._preparation_scope is None or self._preparation_scope[:2] != scope[:2]
+                or self._preparation_scope[2] is not scope[2]):
+            self._preparation_items = sorted(session.items.values(), key=largest_first)
+            self._preparation_scope = scope
+        self._prepared_visible = {
+            item.path: entry for item in items if (entry := catalog_entry(item))
+        }
+        try:
+            self._preparation.set_collection(session.scope, items, self._preparation_items, **changes)
+        except OSError:
+            self._preparation_status = {"error": "Could not start preview preparation."}
+            self.preparation_changed.emit()
+            return
+        self._read_preparation()
+
+    @Property("QVariantMap", notify=preparation_changed)
+    def preparation(self):
+        if not self._preparation and not self._preparation_status:
+            return {}
+        return {"ready": 0, "total": len(self._preparation_items), **self._preparation_status}
+
+    @Slot()
+    def toggle_preparation(self):
+        items = [item for item in (*self._pair(), self._version) if item]
+        if self._prefetch:
+            items.extend(item for item in self._preparation_items if item.path == self._prefetch)
+        self._plan_preparation(items, paused=not self._preparation_status.get("paused", False))
+
+    @Slot()
+    def retry_preparation(self):
+        items = [item for item in (*self._pair(), self._version) if item]
+        if self._prefetch:
+            items.extend(item for item in self._preparation_items if item.path == self._prefetch)
+        self._plan_preparation(items, retry=True)
+
     def _request_media(self):
         items = tuple(item for item in (*self._pair(), self._version) if item and item.kind == "video" and item.path)
         self._prefetch = None
@@ -508,7 +591,8 @@ class Controller(QObject):
         replaced = set()
         for item in items:
             path = str(item.path)
-            identity = (item.id, item.size, item.identity.get("mod_time"))
+            entry = catalog_entry(item) if self._preparation else None
+            identity = (item.id, item.size, item.identity.get("mod_time"), entry["key"] if entry else None)
             previous = self._file_identities.get(path)
             if previous is not None and previous != identity:
                 replaced.add(path)
@@ -528,13 +612,16 @@ class Controller(QObject):
         for key in self._video_requests.keys() - keys:
             if self._video_requests[key].cancel():
                 del self._video_requests[key]
+        self._plan_preparation(items)
         for item in items:
             key = str(item.path)
+            if key in self._prepared_visible and item.identity.get("projection_settings"):
+                continue
             background = key == self._prefetch
             known = self._frames_by_item.get(key, {})
             moments = PERCENTAGES[:1] if background else PERCENTAGES
             pending = tuple(pct for pct in moments if pct not in known)
-            if pending and key not in self._frame_requests:
+            if pending and key not in self._prepared_visible and key not in self._frame_requests:
                 generation = object()
                 self._frame_requests[key] = generation
                 if background:
@@ -579,6 +666,9 @@ class Controller(QObject):
 
     @Slot(str)
     def retry_frames(self, path):
+        if path in self._prepared_visible:
+            self.retry_preparation()
+            return
         if path not in self._frame_requests:
             return
         self._frames.cancel_except(self._frame_requests.keys() - {path})

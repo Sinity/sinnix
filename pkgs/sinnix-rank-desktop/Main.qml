@@ -398,6 +398,31 @@ ApplicationWindow {
                     }
                     CompareButton { u: window.u; flat: true; text: "Keys"; keyHint: "?"; onClicked: keysHelp.open() }
                 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: (controller.preparation.total || 0) > 0 || !!controller.preparation.error
+                    Label {
+                        Layout.fillWidth: true
+                        text: controller.preparation.error || ((controller.preparation.ready || 0)
+                              + " of " + (controller.preparation.total || 0) + " previews ready")
+                        color: window.mutedText
+                        wrapMode: Text.Wrap
+                    }
+                    CompareButton {
+                        u: window.u
+                        flat: true
+                        visible: !!controller.preparation.error || (controller.preparation.failed || 0) > 0
+                        text: controller.preparation.error ? "Retry" : "Retry " + controller.preparation.failed
+                        onClicked: controller.retry_preparation()
+                    }
+                    CompareButton {
+                        u: window.u
+                        flat: true
+                        visible: !controller.preparation.error
+                        text: controller.preparation.paused ? "Resume" : "Pause"
+                        onClicked: controller.toggle_preparation()
+                    }
+                }
                 Label {
                     Layout.fillWidth: true
                     visible: controller.tally.compared > 0 || controller.tally.deleted > 0
