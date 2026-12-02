@@ -307,7 +307,7 @@ Rectangle {
                 visible: !pane.previewOnly && !!pane.info.scene_id
                 flat: true
                 enabled: (pane.info.versions?.length || 0) > 1 && !pane.rankController.busy
-                text: (pane.info.versions?.length || 0) > 1 ? pane.info.versions.length + " versions" : "Only copy in Stash"
+                text: (pane.info.versions?.length || 0) > 1 ? pane.info.versions.length + " versions" : "1 attached file"
                 onClicked: { pane.activated(); pane.versionsRequested() }
             }
             CompareButton {

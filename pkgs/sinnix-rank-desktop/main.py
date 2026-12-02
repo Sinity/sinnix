@@ -152,6 +152,7 @@ def compare_rows(left, right):
 
 class Controller(QObject):
     changed = Signal()
+    busy_changed = Signal()
     left_changed = Signal()
     right_changed = Signal()
     frame_changed = Signal(str, int)
@@ -229,8 +230,10 @@ class Controller(QObject):
         if self._busy:
             return
         self._busy = True
-        self._error = ""
-        self.changed.emit()
+        if self._error:
+            self._error = ""
+            self.changed.emit()
+        self.busy_changed.emit()
         task = self._pool.submit(fn)
 
         def finished(done):
@@ -320,6 +323,7 @@ class Controller(QObject):
         self._request_media()
         self._publish_items()
         self.changed.emit()
+        self.busy_changed.emit()
         if self._saving_comment is not None:
             key, self._saving_comment = self._saving_comment, None
             if not error:
@@ -962,7 +966,7 @@ class Controller(QObject):
         done, total = self._session.progress if self._session else (0, 0)
         return done / total if total else -1.0
 
-    @Property(bool, notify=changed)
+    @Property(bool, notify=busy_changed)
     def busy(self):
         return self._busy
 
