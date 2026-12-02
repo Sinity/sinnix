@@ -55,34 +55,55 @@ class CollectionPreviews:
         default = Path(session) if session else Path(adapter).resolve().parents[2] / "ranker"
         self.root = (Path(override) if override else default / "previews").absolute()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.request = self.root / "collection.json"
+        self.collection_file = self.root / "collection.json"
+        self.request = self.root / "priority.json"
+        self.plan_lock = self.root / "plan.lock"
+        self.collection = None
         self.status_file = self.root / "status.json"
         self.plan = read_json(self.request)
         self.worker = None
 
-    def set_collection(self, scope, foreground, collection, *, paused=None, retry=False):
+    def set_collection(self, scope, foreground, collection, *, lookahead=(), paused=None, retry=False):
         visible = [entry for item in foreground if (entry := catalog_entry(item))]
-        entries = [entry for item in collection if (entry := catalog_entry(item))]
+        next_entries = [entry for item in lookahead if (entry := catalog_entry(item))]
         plan = {
             "scope": scope,
             "visible": visible,
-            "collection": entries,
+            "next": next_entries,
             "paused": self.plan.get("paused", False) if paused is None else paused,
             "retry": time.time_ns() if retry else self.plan.get("retry", 0),
         }
-        if plan != self.plan:
-            publish(self.request, plan)
-            self.plan = plan
-        if self.worker is None or retry:
-            self.start()
+        with self.plan_lock.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            collection_changed = self.collection is not collection
+            if collection_changed:
+                entries = [entry for item in collection if (entry := catalog_entry(item))]
+                publish(self.collection_file, entries)
+                self.collection = collection
+            if collection_changed or plan != self.plan:
+                publish(self.request, plan)
+                self.plan = plan
+                status = self.status()
+                complete = "total" in status and status["ready"] == status["total"]
+                visible_ready = all(len(self.frames(entry)) == len(PERCENTAGES) for entry in visible)
+                if collection_changed or retry or not visible_ready or not (complete or plan["paused"]):
+                    self.wake()
+
+    def wake(self):
+        # An exiting worker releases this lock while it still holds plan.lock.
+        # New work either sees that release or is read by the existing worker.
+        with (self.root / "worker.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+        self.start()
 
     def start(self):
-        if self.worker is not None and self.worker.poll() is None:
-            return
         unit = hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]
         command = [
             "systemd-run", "--user", "--collect", "--quiet",
-            f"--unit=compare-previews-{unit}",
+            f"--unit=compare-previews-{unit}-{time.time_ns()}",
             "--property=Nice=10", "--property=IOSchedulingClass=best-effort",
             "--property=IOSchedulingPriority=7", "--property=UMask=0077",
         ]
@@ -99,7 +120,7 @@ class CollectionPreviews:
         status = read_json(self.status_file)
         if status.get("scope") != self.plan.get("scope"):
             status = {}
-        if self.worker is not None and self.worker.poll() and not status:
+        if self.worker is not None and self.worker.poll() and status.get("retry") != self.plan.get("retry"):
             status["error"] = "Preview preparation could not start."
         return {**status, "paused": self.plan.get("paused", False)}
 
@@ -110,21 +131,29 @@ def available_frames(root, key):
 
 
 def prepare(root):
-    request = root / "collection.json"
+    request = root / "priority.json"
     status = root / "status.json"
+    plan_lock = root / "plan.lock"
     with (root / "worker.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run_preparation(root, request, status)
+        # Bootstrap processes may briefly overlap. Only the lock holder decodes.
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        run_preparation(root, request, status, lock, plan_lock)
 
 
-def run_preparation(root, request, status):
+def run_preparation(root, request, status, worker_lock, plan_lock):
     signature = None
-    failures = set()
-    plan = {}
+    old_status = read_json(status)
+    failures = set(old_status.get("failed_keys", []))
+    plan = {"scope": old_status.get("scope"), "retry": old_status.get("retry")}
+    collection_signature = None
     progress = None
     job = None
     active = None
     deadline = 0
+    active_count = 0
     ready = set()
 
     def stop_job():
@@ -140,21 +169,31 @@ def run_preparation(root, request, status):
         while True:
             modified = request.stat().st_mtime_ns
             if modified != signature:
-                signature = modified
-                updated = read_json(request)
-                scope_changed = updated.get("scope") != plan.get("scope")
-                if scope_changed or updated.get("retry") != plan.get("retry"):
-                    failures.clear()
-                if updated.get("collection") != plan.get("collection"):
+                with plan_lock.open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    signature = request.stat().st_mtime_ns
+                    updated = read_json(request)
+                    collection_file = root / "collection.json"
+                    collection_modified = collection_file.stat().st_mtime_ns
+                    collection_changed = collection_modified != collection_signature
+                    if collection_changed:
+                        collection_signature = collection_modified
+                        collection = read_json(collection_file)
+                if collection_changed:
+                    keys = {entry["key"] for entry in collection}
                     ready = {
-                        entry["key"] for entry in updated["collection"]
+                        entry["key"] for entry in collection
                         if len(available_frames(root, entry["key"])) == len(PERCENTAGES)
                     }
+                if updated["scope"] != plan.get("scope") or updated["retry"] != plan.get("retry"):
+                    failures.clear()
                 plan = updated
-                collection = plan["collection"]
-                keys = {entry["key"] for entry in collection}
-                work = plan["visible"] + ([] if plan["paused"] else collection)
+                work = plan["visible"] + ([] if plan["paused"] else plan["next"] + collection)
             if job is not None:
+                prepared_count = len(available_frames(root, active["key"]))
+                if prepared_count > active_count:
+                    active_count = prepared_count
+                    deadline = time.monotonic() + 120
                 if job.poll() is not None or time.monotonic() >= deadline:
                     stop_job()
                     if len(available_frames(root, active["key"])) == len(PERCENTAGES):
@@ -183,18 +222,27 @@ def run_preparation(root, request, status):
                     env=environment, start_new_session=True,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 )
+                active_count = len(PERCENTAGES) - len(missing)
                 deadline = time.monotonic() + 120
             current = {
                 "scope": plan["scope"],
                 "total": len(keys),
                 "ready": len(keys & ready),
                 "failed": len(keys & failures),
+                "failed_keys": sorted(failures),
+                "retry": plan["retry"],
                 "failed_visible": [entry["key"] for entry in plan["visible"] if entry["key"] in failures],
             }
             if current != progress:
                 publish(status, current)
                 progress = current
-            time.sleep(0.25 if job is not None else 1)
+            if job is None and following is None:
+                with plan_lock.open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if request.stat().st_mtime_ns == signature:
+                        fcntl.flock(worker_lock, fcntl.LOCK_UN)
+                        return
+            time.sleep(0.25)
     finally:
         if job is not None:
             stop_job()

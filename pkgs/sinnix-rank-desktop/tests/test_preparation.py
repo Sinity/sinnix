@@ -51,8 +51,15 @@ for pct in sys.argv[5:]:
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("SINNIX_RANK_PREVIEW_ROOT", str(tmp_path))
     cache = CollectionPreviews("/fixture/plugins/ranker/desktop_adapter.py")
+    workers = []
+
+    def start():
+        workers.append(subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve().parents[1] / "prepare_previews.py"), str(tmp_path)]
+        ))
+
     # Run the same systemd entry point in a subprocess the test owns.
-    monkeypatch.setattr(cache, "start", lambda: None)
+    monkeypatch.setattr(cache, "start", start)
     current, next_item, bulk = (video(str(index)) for index in range(3))
     entry = catalog_entry(current)
     prepared = tmp_path / "frames" / entry["key"] / "5.jpg"
@@ -60,10 +67,6 @@ for pct in sys.argv[5:]:
     prepared.write_bytes(b"previous worker")
     collection = [bulk, next_item, current]
     cache.set_collection("vr", [current, next_item], collection, paused=True)
-    worker = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve().parents[1] / "prepare_previews.py"), str(tmp_path)]
-    )
-
     def wait_ready(count):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -77,8 +80,14 @@ for pct in sys.argv[5:]:
         assert set(cache.frames(entry)) == set(PERCENTAGES)
         assert prepared.read_bytes() == b"previous worker"
         assert cache.frames(catalog_entry(bulk)) == {}
+        assert workers[0].wait(timeout=5) == 0
+        collection_version = cache.collection_file.stat().st_ino
         cache.set_collection("vr", [current, next_item], collection, paused=False)
         wait_ready(3)
+        assert workers[1].wait(timeout=5) == 0
+        assert cache.collection_file.stat().st_ino == collection_version
     finally:
-        worker.terminate()
-        worker.wait(timeout=5)
+        for worker in workers:
+            if worker.poll() is None:
+                worker.terminate()
+                worker.wait(timeout=5)

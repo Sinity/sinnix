@@ -541,16 +541,24 @@ class Controller(QObject):
         if not self._preparation:
             return
         session = self._session
-        scope = (session.scope, session.order, session.items)
-        if (self._preparation_scope is None or self._preparation_scope[:2] != scope[:2]
-                or self._preparation_scope[2] is not scope[2]):
-            self._preparation_items = sorted(session.items.values(), key=largest_first)
+        files = session.source.files
+        scope = (session.scope, files)
+        if self._preparation_scope is None or self._preparation_scope[0] != scope[0] or self._preparation_scope[1] is not files:
+            self._preparation_items = sorted(
+                (item for item in files.values()
+                 if scope[0] == "all" or item.projection_kind == scope[0]
+                 or (scope[0] == "unknown" and item.projection.get("projection") == "unknown")),
+                key=largest_first,
+            )
             self._preparation_scope = scope
+        foreground = [item for item in items if item.path != self._prefetch]
+        lookahead = [item for item in items if item.path == self._prefetch]
         self._prepared_visible = {
             item.path: entry for item in items if (entry := catalog_entry(item))
         }
         try:
-            self._preparation.set_collection(session.scope, items, self._preparation_items, **changes)
+            self._preparation.set_collection(session.scope, foreground, self._preparation_items,
+                                             lookahead=lookahead, **changes)
         except OSError:
             self._preparation_status = {"error": "Could not start preview preparation."}
             self.preparation_changed.emit()

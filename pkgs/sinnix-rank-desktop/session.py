@@ -251,7 +251,7 @@ class StashSource:
     def reconcile(self, scenes=None):
         data = self.call("roster", scenes=scenes)
         if scenes is None:
-            self.files.clear()
+            self.files = {}
             self.rows = data["comparisons"]
             self.passes = data["passes"]
         else:
