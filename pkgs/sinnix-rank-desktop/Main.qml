@@ -28,7 +28,6 @@ ApplicationWindow {
     property string focusedSide: ""
     property bool leftMuted: false
     property bool rightMuted: true
-    property string versionSide: "left"
     property var deleteKeys: []
 
     readonly property var scopes: [
@@ -65,7 +64,13 @@ ApplicationWindow {
 
     function activePane() { return activeSide === "left" ? left : right }
 
-    readonly property bool dialogsOpen: sources.visible || versions.visible || versionPreview.visible
+    function reviewCopies(preferred) {
+        left.video?.pause()
+        right.video?.pause()
+        copyReview.show(preferred)
+    }
+
+    readonly property bool dialogsOpen: sources.visible || copyReview.visible
         || left.dialogOpen || right.dialogOpen || sessionMenu.visible || keysHelp.visible
 
     function pairAction(action, keys, ids) {
@@ -320,7 +325,7 @@ ApplicationWindow {
             muted: window.leftMuted
             onActivated: window.selectSide(side)
             onFocusRequested: window.focusSide(side)
-            onVersionsRequested: { window.versionSide = side; versions.open() }
+            onVersionsRequested: window.reviewCopies(info.id)
             onDeletePressed: window.deleteKeys = window.pairKeys()
             onDeleteHeld: window.pairAction("delete", window.deleteKeys, [controller.left.id])
         }
@@ -332,6 +337,15 @@ ApplicationWindow {
             Layout.preferredWidth: Math.round(300 * window.u)
             Layout.maximumWidth: Math.round(300 * window.u)
             spacing: Math.round(8 * window.u)
+            CompareButton {
+                Layout.fillWidth: true
+                visible: controller.can_scope
+                enabled: !controller.busy
+                u: window.u
+                text: "Review copies"
+                onClicked: window.reviewCopies("")
+            }
+
 
             Card {
                 id: sessionCard
@@ -581,7 +595,7 @@ ApplicationWindow {
             muted: window.rightMuted
             onActivated: window.selectSide(side)
             onFocusRequested: window.focusSide(side)
-            onVersionsRequested: { window.versionSide = side; versions.open() }
+            onVersionsRequested: window.reviewCopies(info.id)
             onDeletePressed: window.deleteKeys = window.pairKeys()
             onDeleteHeld: window.pairAction("delete", window.deleteKeys, [controller.right.id])
         }
@@ -683,79 +697,13 @@ ApplicationWindow {
         onAccepted: { sources.close(); controller.open_files([String(selectedFolder)]); }
     }
 
-    Drawer {
-        id: versions
-        edge: window.versionSide === "left" ? Qt.LeftEdge : Qt.RightEdge
-        width: Math.min(Math.round(640 * window.u), window.width * 0.6)
-        height: window.height
-        background: Rectangle { color: "#161b22" }
-
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: Math.round(16 * window.u)
-            spacing: Math.round(12 * window.u)
-            Label {
-                text: "Versions of this scene"
-                font.pixelSize: Math.round(20 * window.u)
-                font.bold: true
-            }
-            ListView {
-                Layout.fillHeight: true
-                Layout.fillWidth: true
-                clip: true
-                spacing: Math.round(10 * window.u)
-                model: (window.versionSide === "left" ? controller.left.versions : controller.right.versions) || []
-                delegate: ColumnLayout {
-                    required property var modelData
-                    width: ListView.view.width
-                    spacing: Math.round(5 * window.u)
-                    Label { Layout.fillWidth: true; text: modelData.label; wrapMode: Text.Wrap; font.bold: true }
-                    Label { Layout.fillWidth: true; text: modelData.details; wrapMode: Text.Wrap; color: window.mutedText }
-                    Label { Layout.fillWidth: true; text: modelData.path; wrapMode: Text.WrapAnywhere; color: window.mutedText; font.pixelSize: Math.round(12 * window.u) }
-                    RowLayout {
-                        CompareButton {
-                            u: window.u
-                            text: "Play version"
-                            onClicked: { controller.preview_version(modelData); versionPreview.open(); }
-                        }
-                        Item { Layout.fillWidth: true }
-                        HoldButton {
-                            id: versionDelete
-                            property var keys: []
-                            u: window.u
-                            text: "Delete version · " + modelData.size_label
-                            enabled: !controller.busy
-                            onHoldStarted: keys = window.pairKeys()
-                            onHeld: window.pairAction("delete", keys, [modelData.id])
-                        }
-                    }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: "#2a323d" }
-                }
-            }
-        }
-    }
-
-    Dialog {
-        id: versionPreview
+    CopyReview {
+        id: copyReview
         anchors.centerIn: parent
-        width: window.width * 0.8
-        height: window.height * 0.8
-        title: "File version"
-        modal: true
-        onClosed: controller.close_preview()
-        standardButtons: Dialog.Close
-        ItemPane {
-            anchors.fill: parent
-            u: window.u
-            rankController: window.rankController
-            info: controller.preview
-            side: "left"
-            active: true
-            focused: true
-            previewOnly: true
-            muted: false
-            onIdentityChanged: if (identity) Qt.callLater(() => jump(0))
-        }
+        width: window.width * 0.96
+        height: window.height * 0.94
+        rankController: window.rankController
+        u: window.u
     }
 
     DropArea {

@@ -15,6 +15,8 @@ Rectangle {
     property real u: 1
     property bool canDelete: false
     property bool previewOnly: false
+    property bool copyOnly: false
+    signal seekRequested(real fraction, bool playing)
     signal activated
     signal focusRequested
     signal versionsRequested
@@ -63,6 +65,17 @@ Rectangle {
         imageY = 0;
     }
 
+    function seekLinked(fraction, playing) {
+        if (!videoVisible && !playing)
+            return;
+        pendingFraction = fraction;
+        videoVisible = true;
+        if (video && video.duration > 0) {
+            video.seek(pendingFraction * video.duration);
+            pendingFraction = -1;
+        }
+    }
+
     function jump(fraction) {
         pane.activated();
         pendingFraction = fraction;
@@ -72,6 +85,7 @@ Rectangle {
             pendingFraction = -1;
         }
         if (video) video.play();
+        seekRequested(fraction, true);
     }
 
     function toggle() {
@@ -290,14 +304,15 @@ Rectangle {
             }
             CompareButton {
                 u: pane.u
-                visible: !pane.previewOnly && (pane.info.versions?.length || 0) > 1
+                visible: !pane.previewOnly && !!pane.info.scene_id
                 flat: true
-                text: (pane.info.versions?.length || 0) + " versions"
+                enabled: (pane.info.versions?.length || 0) > 1 && !pane.rankController.busy
+                text: (pane.info.versions?.length || 0) > 1 ? pane.info.versions.length + " versions" : "Only copy in Stash"
                 onClicked: { pane.activated(); pane.versionsRequested() }
             }
             CompareButton {
                 u: pane.u
-                visible: pane.info.kind === "video" && pane.info.projection?.projection === "unknown"
+                visible: !pane.copyOnly && pane.info.kind === "video" && pane.info.projection?.projection === "unknown"
                 text: "Set projection"
                 onClicked: pane.setProjection()
             }
@@ -311,7 +326,7 @@ Rectangle {
             }
             CompareButton {
                 u: pane.u
-                visible: !!pane.info.key
+                visible: !!pane.info.key && !pane.copyOnly
                 flat: true
                 text: "More"
                 onClicked: { pane.activated(); options.open() }
@@ -324,7 +339,6 @@ Rectangle {
                         enabled: pane.info.kind === "video" && !pane.rankController.busy
                         onTriggered: commentDialog.edit()
                     }
-                    MenuItem { text: "Other versions…"; enabled: !!pane.info.versions?.length; onTriggered: pane.versionsRequested() }
                     MenuSeparator {}
                     MenuItem { text: "Original view"; checkable: true; enabled: !!pane.video; checked: pane.video?.original || false; onTriggered: pane.video.original = checked }
                     MenuItem { text: "Recenter view"; enabled: !!pane.video; onTriggered: pane.video.recenter() }
@@ -577,7 +591,10 @@ Rectangle {
                             seekTimer.targetTime = fraction * (pane.video?.duration || 0);
                             if (!seekTimer.running) seekTimer.start();
                         }
-                        onReleased: mouse => { if (pane.video) pane.video.seek(at(mouse.x) * pane.video.duration) }
+                        onReleased: mouse => {
+                            if (pane.video) pane.video.seek(at(mouse.x) * pane.video.duration)
+                            pane.seekRequested(at(mouse.x), false)
+                        }
                     }
                     Timer {
                         id: seekTimer

@@ -16,6 +16,7 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from prepare_previews import CollectionPreviews, catalog_entry
+from copies import CopyReview
 from previews import PERCENTAGES, PreviewWorker
 from session import comparison_title, largest_first, DomainSource, Item, LocalSource, Session, StashSource
 
@@ -153,13 +154,13 @@ class Controller(QObject):
     changed = Signal()
     left_changed = Signal()
     right_changed = Signal()
-    preview_changed = Signal()
     frame_changed = Signal(str, int)
     comment_saved = Signal(str)
     recents_changed = Signal()
     pair_changed = Signal()
     upcoming_changed = Signal()
     preparation_changed = Signal()
+    copy_changed = Signal()
     operation_completed = Signal(object, object, object)
     frames_completed = Signal(str, object, object)
     video_completed = Signal(str, object)
@@ -193,11 +194,14 @@ class Controller(QObject):
         self._metadata_by_item = {}
         self._frame_requests = {}
         self._video_requests = {}
-        self._version = None
+        self._copy_review = None
+        self._copy_pair = (None, None)
+        self._copy_error = ""
+        self._copy_message = ""
         self._epoch = 0
         self._file_identities = {}
-        self._visible_items = [None, None, None]
-        self._descriptions = [{}, {}, {}]
+        self._visible_items = [None, None]
+        self._descriptions = [{}, {}]
         self._prefetch = None
         self._saving_comment = None
         self._first_frame_requests = set()
@@ -240,6 +244,34 @@ class Controller(QObject):
         self._busy = False
         self._epoch += 1
         self._error = error
+        if isinstance(result, dict) and result.get("fingerprint_job"):
+            self._copy_message = f"Stash queued fingerprint generation (job {result['fingerprint_job']})."
+            self.copy_changed.emit()
+        elif isinstance(result, CopyReview):
+            self._copy_review = result
+            self._copy_pair = result.pair()
+            self.copy_changed.emit()
+        elif isinstance(result, dict) and result.get("copy_action"):
+            review = self._copy_review
+            if review:
+                review.files = self._session.source.files
+                action = result["copy_action"]
+                self._copy_error = result.get("error_message", "")
+                if not self._copy_error:
+                    if action == "dismiss":
+                        review.next_group()
+                    elif action == "merge":
+                        review.groups[review.index] = (False, [
+                            str(row["id"]) for row in review.files[result["keep"]].versions
+                        ])
+                    self._copy_message = (
+                        f"Verified removal · {file_size(result['freed'])} reclaimed"
+                        if "freed" in result else
+                        {"merge": "Matched scenes grouped", "keep": "Primary copy saved",
+                         "dismiss": "Match dismissed"}.get(action, "")
+                    )
+                    self._copy_pair = review.pair()
+                self.copy_changed.emit()
         if isinstance(result, str):
             path = result
             self._metadata_by_item.pop(path, None)
@@ -269,7 +301,8 @@ class Controller(QObject):
                 except (OSError, IndexError):
                     self._preparation_status = {"error": "Could not open the preview cache."}
             self.preparation_changed.emit()
-            self._version = None
+            self._copy_review = None
+            self._copy_pair = (None, None)
             self._save_recent(source)
         self._request_media()
         self._publish_items()
@@ -498,20 +531,85 @@ class Controller(QObject):
 
         self._schedule(apply)
 
-    @Slot("QVariantMap")
-    def preview_version(self, info):
-        self._version = Item(
-            id=str(info["id"]), label=info["label"], path=info["path"], size=int(info.get("size") or 0),
-            kind="video", duration=info.get("duration"),
-        )
-        self._request_media()
-        self._publish_items()
+    @Slot(str)
+    def open_copies(self, preferred):
+        session = self._session
+        if self._busy or not session or not isinstance(session.source, StashSource):
+            return
+        self._copy_error = ""
+        self._copy_message = ""
+        self._schedule(lambda: CopyReview(session, session.source.call("copies"), preferred))
 
     @Slot()
-    def close_preview(self):
-        self._version = None
+    def generate_copy_fingerprints(self):
+        session = self._session
+        if not self._busy and self._copy_review and session:
+            self._schedule(lambda: {
+                "fingerprint_job": session.source.call("copy-fingerprints")["job"],
+            })
+
+    @Slot()
+    def close_copies(self):
+        self._copy_review = None
+        self._copy_pair = (None, None)
         self._request_media()
-        self._publish_items()
+        self.copy_changed.emit()
+
+    @Slot(str, int, str, str)
+    def choose_copy(self, action, keep_index, left_key, right_key):
+        if self._busy or not self._copy_review or keep_index not in (0, 1):
+            return
+        left, right = self._copy_pair
+        if not left or not right:
+            return
+        if [left_key, right_key] != [f"{item.id}\n{item.path}" for item in (left, right)]:
+            return
+        keep, other = self._copy_pair[keep_index], self._copy_pair[1 - keep_index]
+        self._copy_review.choose(keep.id)
+        self._copy_error = ""
+        self._copy_message = ""
+        if action in ("next", "both"):
+            if action == "next":
+                self._copy_review.next_group()
+            else:
+                self._copy_review.keep_both(left, right)
+            self._copy_pair = self._copy_review.pair()
+            self._request_media()
+            self.copy_changed.emit()
+            return
+        if action not in ("keep", "delete", "merge", "dismiss"):
+            return
+        session = self._session
+
+        def apply():
+            result = session.source.call(
+                "copy-action", action=action, keep=keep.identity, other=other.identity,
+            )
+            if action != "dismiss":
+                session.source.reconcile(result["scenes"])
+                session.refresh(reconcile=False)
+            return {**result, "copy_action": action, "keep": keep.id}
+
+        self._schedule(apply)
+
+    @Property("QVariantList", notify=copy_changed)
+    def copy_pair(self):
+        return [self._describe(item) for item in self._copy_pair]
+
+    @Property(bool, notify=copy_changed)
+    def copy_need_fingerprints(self):
+        return bool(self._copy_review and self._copy_review.coverage[0] < self._copy_review.coverage[1])
+
+    @Property(str, notify=copy_changed)
+    def copy_coverage(self):
+        if not self._copy_review:
+            return ""
+        fingerprinted, total = self._copy_review.coverage
+        return f"{fingerprinted:,} of {total:,} video files fingerprinted"
+
+    @Property(str, notify=copy_changed)
+    def copy_message(self):
+        return self._copy_error or self._copy_message
 
     def _pair(self):
         return self._session.pair if self._session else (None, None)
@@ -573,20 +671,20 @@ class Controller(QObject):
 
     @Slot()
     def toggle_preparation(self):
-        items = [item for item in (*self._pair(), self._version) if item]
+        items = [item for item in (*self._copy_pair, *self._pair()) if item]
         if self._prefetch:
             items.extend(item for item in self._preparation_items if item.path == self._prefetch)
         self._plan_preparation(items, paused=not self._preparation_status.get("paused", False))
 
     @Slot()
     def retry_preparation(self):
-        items = [item for item in (*self._pair(), self._version) if item]
+        items = [item for item in (*self._copy_pair, *self._pair()) if item]
         if self._prefetch:
             items.extend(item for item in self._preparation_items if item.path == self._prefetch)
         self._plan_preparation(items, retry=True)
 
     def _request_media(self):
-        items = tuple(item for item in (*self._pair(), self._version) if item and item.kind == "video" and item.path)
+        items = tuple(item for item in (*self._copy_pair, *self._pair()) if item and item.kind == "video" and item.path)
         self._prefetch = None
         if (self._session and self._session.order == "largest" and items):
             seen = set(self._session.slot["seen"]) | set(self._session.slot["current"])
@@ -692,6 +790,8 @@ class Controller(QObject):
             del self._video_requests[path]
             self._metadata_by_item[path] = (projection, duration, video)
             self._publish_items(path)
+            if any(item and item.path == path for item in self._copy_pair):
+                self.copy_changed.emit()
 
     def _describe(self, item):
         if item is None:
@@ -712,6 +812,8 @@ class Controller(QObject):
             facts.append(str(video["video_codec"]).upper())
         if duration:
             facts.append(timestamp(duration))
+            if item.size:
+                facts.append(f"{item.size * 8 / duration / 1_000_000:.1f} Mb/s")
         if item.scene_id is not None:
             facts.append(f"{item.play_count} plays")
         stats = {
@@ -742,6 +844,7 @@ class Controller(QObject):
                 f"{item.scene_url.replace('/scenes/', '/scene/')}/screenshot"
                 if item.scene_url and item.identity.get("primary") else ""
             ),
+            "scene_id": item.scene_id or "",
             "kind": kind, "media": source_url(media), "text": text, "duration": (duration or 0) * 1000,
             "projection": projection or item.projection or {}, "size_label": file_size(item.size),
             "details": " · ".join(facts), "frames": frames, "stats": stats,
@@ -750,8 +853,8 @@ class Controller(QObject):
         }
 
     def _publish_items(self, changed_path=None):
-        for index, (item, signal) in enumerate(zip((*self._pair(), self._version),
-                (self.left_changed, self.right_changed, self.preview_changed))):
+        for index, (item, signal) in enumerate(zip(self._pair(),
+                (self.left_changed, self.right_changed))):
             if item != self._visible_items[index] or (item and item.path == changed_path):
                 self._visible_items[index] = item
                 self._descriptions[index] = self._describe(item)
@@ -767,10 +870,6 @@ class Controller(QObject):
     @Property("QVariantMap", notify=right_changed)
     def right(self):
         return self._descriptions[1]
-
-    @Property("QVariantMap", notify=preview_changed)
-    def preview(self):
-        return self._descriptions[2]
 
     @Property(str, notify=changed)
     def undo_label(self):
