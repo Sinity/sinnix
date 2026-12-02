@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 
+import prepare_previews
 from prepare_previews import CollectionPreviews, catalog_entry
 from previews import PERCENTAGES
 from session import Item
@@ -55,7 +56,7 @@ for pct in sys.argv[5:]:
 
     def start():
         workers.append(subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve().parents[1] / "prepare_previews.py"), str(tmp_path)]
+            [sys.executable, prepare_previews.__file__, str(tmp_path)]
         ))
 
     # Run the same systemd entry point in a subprocess the test owns.
