@@ -255,10 +255,11 @@ class StashSource:
 
     def reconcile(self, scenes=None):
         data = self.call("roster", scenes=scenes)
+        if "scene_aliases" in data:
+            self.scene_aliases = data["scene_aliases"]
         if scenes is None:
             self.files = {}
             self.rows = data["comparisons"]
-            self.scene_aliases = data.get("scene_aliases", {})
             self.passes = data["passes"]
         else:
             self.files = {key: item for key, item in self.files.items() if item.scene_id not in scenes}
@@ -456,6 +457,23 @@ class Session:
     def save(self):
         self.state["scope"] = self.scope
         self.state["order"] = self.order
+        if isinstance(self.source, StashSource):
+            # Passes still name the exact file to resume. Keep its scene too
+            # so a replacement can inherit that place after a copy is removed.
+            prior_scenes = self.state.get("file_scenes", {})
+            file_scenes = {}
+            for slot in self.state.get("passes", {}).values():
+                for position in (slot, slot.get("undo")):
+                    if not position:
+                        continue
+                    ids = set(position["current"]) | set(position["seen"])
+                    ids.update(file for pair in position["pairs"] for file in pair)
+                    for key in ids:
+                        item = self.source.files.get(key)
+                        scene = item.scene_id if item else prior_scenes.get(key)
+                        if scene is not None:
+                            file_scenes[key] = self.source.scene(scene)
+            self.state["file_scenes"] = file_scenes
         atomic_publish(self.path, json.dumps(self.state).encode(), fsync=True)
 
     def comment(self, file_id):
@@ -494,9 +512,14 @@ class Session:
         if isinstance(self.source, StashSource):
             representatives = {item.scene_id: item.id for item in self.items.values()}
 
+            prior_scenes = self.state.get("file_scenes", {})
+
             def representative(item_id):
+                if item_id is None:
+                    return None
                 item = self.source.files.get(item_id)
-                return representatives.get(item.scene_id) if item else None
+                scene = item.scene_id if item else prior_scenes.get(item_id)
+                return representatives.get(self.source.scene(scene))
 
             def migrate(slot):
                 slot["current"] = [representative(item_id) for item_id in slot["current"]]
@@ -580,6 +603,21 @@ class Session:
                 if item_id is None and (item := next(available, None)) is not None:
                     current[index] = item.id
                     self.slot["seen"].append(item.id)
+        elif isinstance(self.source, StashSource) and current.count(None) == 1:
+            surviving = next(key for key in current if key is not None)
+            asked = {frozenset(pair) for pair in self.slot["pairs"]}
+            candidates = sorted(
+                (item for item in self.items.values() if item.id != surviving),
+                key=largest_first,
+            )
+            if candidates:
+                challenger = next(
+                    (item for item in candidates if frozenset((surviving, item.id)) not in asked),
+                    candidates[0],
+                )
+                current[current.index(None)] = challenger.id
+                if frozenset(current) not in asked:
+                    self.slot["pairs"].append(current)
         elif None in current:
             ids = list(self.items)
             if len(ids) > 1:
@@ -700,10 +738,11 @@ class Session:
         if removed:
             # Save the verified outcome before refreshing the external library.
             self.slot["undo"] = None
-            self.slot["current"] = [
-                item.id if item is not None and item.id not in removed else None
-                for item in pair
-            ]
+            if not isinstance(self.source, StashSource):
+                self.slot["current"] = [
+                    item.id if item is not None and item.id not in removed else None
+                    for item in pair
+                ]
             for item_id in removed:
                 self.items.pop(item_id, None)
             self.finish(f"Removed {len(removed)} of {len(ids)} files")

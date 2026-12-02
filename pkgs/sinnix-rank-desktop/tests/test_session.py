@@ -173,3 +173,79 @@ def test_stash_ranks_scenes_and_migrates_an_old_file_pass(tmp_path):
         assert len(source.files) == 3
     finally:
         session.close()
+
+
+def test_stash_copy_removal_preserves_scene_and_undo_across_reopen(tmp_path):
+    from session import StashSource
+
+    source = StashSource(["adapter"])
+    source.passes = {}
+    source.files = {
+        "1": Item("1", "Primary", scene_id="10", size=50,
+                  projection_kind="vr", identity={"primary": True}),
+        "2": Item("2", "Alternative", scene_id="10", size=20, projection_kind="vr"),
+        "3": Item("3", "Second scene", scene_id="20", size=30, projection_kind="vr"),
+        "4": Item("4", "Challenger", scene_id="30", size=15, projection_kind="vr"),
+    }
+    source.record = lambda *_args: True
+    undone = []
+    source.undo = undone.append
+    session = Session(source, state_root=tmp_path)
+    assert displayed(session) == ("1", "3")
+    session.prefer(0)
+    assert displayed(session) == ("1", "4")
+    session.close()
+
+    source.files.pop("1")
+    resumed = Session(source, state_root=tmp_path)
+    try:
+        assert displayed(resumed) == ("2", "4")
+        assert set(resumed.slot["seen"]) == {"2", "3", "4"}
+        resumed.undo()
+        assert displayed(resumed) == ("2", "3")
+        assert len(undone) == 1
+    finally:
+        resumed.close()
+
+
+@pytest.mark.parametrize("order", ["largest", "informative"])
+def test_stash_targeted_scene_merge_preserves_survivor(tmp_path, order):
+    from session import StashSource
+
+    source = StashSource(["adapter"])
+    source.passes = {}
+    source.files = {
+        "1": Item("1", "Removed scene", scene_id="10", size=40, projection_kind="vr"),
+        "2": Item("2", "Surviving scene", scene_id="20", size=30, projection_kind="vr"),
+        "3": Item("3", "Challenger", scene_id="30", size=20, projection_kind="vr"),
+    }
+    session = Session(source, state_root=tmp_path)
+    try:
+        session.order = order
+        session.slot.update(current=["1", "2"], seen=["1", "2"], pairs=[["1", "2"]])
+        session.save()
+
+        def roster(op, *, scenes):
+            assert op == "roster" and scenes == ["10", "20"]
+            return {
+                "groups": [{
+                    "id": "20", "play_count": 0, "files": [
+                        {"id": "2", "basename": "Surviving scene", "path": "/fixture.mp4",
+                         "size": 30, "kind": "vr", "projection": "equirect", "primary": True},
+                    ],
+                }],
+                "origin": "http://localhost",
+                "scene_aliases": {"10": "20"},
+            }
+
+        source.call = roster
+        source.reconcile(["10", "20"])
+        session.refresh(reconcile=False)
+        assert source.scene("10") == "20"
+        assert displayed(session) == ("2", "3")
+        if order == "largest":
+            assert session.slot["seen"] == ["2", "3"]
+        else:
+            assert session.slot["pairs"] == [["2", "3"]]
+    finally:
+        session.close()
