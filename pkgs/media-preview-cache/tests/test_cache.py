@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -338,3 +339,38 @@ def test_library_vr_evidence_and_overrides_with_frame_shape(cache):
     assert bulk[str(corrected)]["projection"] == "flat"
     assert bulk[str(plain)]["kind"] == "flat"
     assert json.loads(projection(cache, "inspect", "--vr", plain))["projection"] == "unknown"
+
+
+def test_catalog_uses_local_projection_index_without_media_path(cache):
+    root, videos, _calls, env = cache
+    source = videos / "scene.mp4"
+    source.touch()
+    projection(cache, "set", source, "--projection", "flat")
+    identity = source.stat()
+    entry = {"path": str(source), "size": identity.st_size,
+             "mod_time": datetime.fromtimestamp(identity.st_mtime_ns // 10**9, UTC).isoformat()}
+    cache_dir = Path(env["XDG_CACHE_HOME"]) / "video-projection" / "v1"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(source)).hexdigest()
+    settings = {"projection": "equirect", "layout": "sbs", "swap": False, "hfov": 180, "kind": "vr"}
+    (cache_dir / (key + ".json")).write_text(json.dumps({
+        "identity": [identity.st_dev, identity.st_ino, identity.st_size,
+                     identity.st_mtime_ns, identity.st_ctime_ns],
+        "result": settings,
+    }))
+    source.unlink()
+
+    def catalog(row):
+        return json.loads(subprocess.run(
+            [str(SCRIPT.with_name("video-projection")), "inspect", "--catalog", "--paths-from-stdin"],
+            env=env, input=json.dumps([row]), check=True, capture_output=True, text=True, timeout=10,
+        ).stdout)[str(source)]
+
+    assert catalog(entry)["source"] == "override"
+    projection(cache, "clear", source)
+    assert catalog(entry) == settings
+    assert catalog({**entry, "size": identity.st_size + 1})["kind"] == "flat"
+    assert catalog({**entry, "mod_time": "2020-01-01T00:00:00Z"})["kind"] == "flat"
+    assert "v360=input=equirect" in projection(
+        cache, "thumbnail-filter", source, "--settings", json.dumps(settings)
+    )

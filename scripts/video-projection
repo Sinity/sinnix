@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 
@@ -197,12 +198,41 @@ def inspect(path, quick=False, vr=False, size=None):
     return assume_from_shape(classify(path, {}), vr, size)
 
 
-def inspect_entry(entry, quick):
+def inspect_catalog(path, entry, vr, size):
+    # Catalog records use absolute library paths and whole-second modification dates.
+    # Looking at indexed metadata here lets the library open on a cold mount.
+    override = read_json(override_path(path))
+    if override is not None:
+        return override
+
+    cache = storage_dir("XDG_CACHE_HOME", ".cache") / "v1" / (path_key(path) + ".json")
+    cached = read_json(cache)
+    if isinstance(cached, dict):
+        identity = cached.get("identity")
+        try:
+            modified = datetime.fromisoformat(entry.get("mod_time", ""))
+            catalog_stamp = int(modified.timestamp()) if modified.utcoffset() is not None else None
+        except (TypeError, ValueError, OverflowError, OSError):
+            catalog_stamp = None
+        if (isinstance(identity, list) and len(identity) >= 4
+                and isinstance(identity[3], int) and catalog_stamp is not None
+                and (identity[2], identity[3] // 10**9) == (entry.get("size"), catalog_stamp)
+                and isinstance(cached.get("result"), dict)):
+            return assume_from_shape(cached["result"], vr, size or cached.get("size"))
+    return assume_from_shape(classify(path, {}), vr, size)
+
+
+def inspect_entry(entry, quick, catalog=False):
     """Inspect one stdin entry: a path, or {path, vr, width, height}."""
     if isinstance(entry, str):
         return entry, inspect(Path(entry), quick)
     size = (entry.get("width") or 0, entry.get("height") or 0)
-    return entry["path"], inspect(Path(entry["path"]), quick, bool(entry.get("vr")), size if all(size) else None)
+    size = size if all(size) else None
+    path = Path(entry["path"])
+    vr = bool(entry.get("vr"))
+    if catalog:
+        return entry["path"], inspect_catalog(path, entry, vr, size)
+    return entry["path"], inspect(path, quick, vr, size)
 
 
 def thumbnail_filter(settings):
@@ -232,6 +262,8 @@ def main():
     query = commands.add_parser("inspect", help="report projection and eye layout as JSON")
     query.add_argument("path", type=Path, nargs="?")
     query.add_argument("--quick", action="store_true", help="use overrides, cache and names without probing")
+    query.add_argument("--catalog", action="store_true",
+                       help="use indexed size and modification time without accessing video files")
     query.add_argument("--paths-from-stdin", action="store_true",
                        help="read a JSON array of paths or {path, vr, width, height} objects")
     query.add_argument("--vr", action="store_true", help="treat PATH as VR even when it looks flat")
@@ -242,26 +274,43 @@ def main():
     change.add_argument("--hfov", type=float)
     change.add_argument("--swap", action="store_true")
     commands.add_parser("clear", help="remove a projection override").add_argument("path", type=Path)
-    commands.add_parser("thumbnail-filter", help="print the filter for a centered perspective still").add_argument("path", type=Path)
+    thumbnail = commands.add_parser("thumbnail-filter", help="print the filter for a centered perspective still")
+    thumbnail.add_argument("path", type=Path)
+    thumbnail.add_argument("--settings", type=json.loads, help="use prepared projection settings")
     args = parser.parse_args()
 
     if args.command == "inspect":
         if args.paths_from_stdin == (args.path is not None):
             query.error("specify PATH or --paths-from-stdin")
+        if args.catalog and not args.paths_from_stdin:
+            query.error("--catalog requires --paths-from-stdin")
         if args.paths_from_stdin:
             entries = json.load(sys.stdin)
             valid = isinstance(entries, list) and all(
-                isinstance(entry, str) or (isinstance(entry, dict) and isinstance(entry.get("path"), str))
+                (isinstance(entry, str) and not args.catalog)
+                or (isinstance(entry, dict) and isinstance(entry.get("path"), str)
+                    and (not args.catalog or Path(entry["path"]).is_absolute()))
                 for entry in entries
             )
             if not valid:
-                query.error("expected a JSON array of paths or {path, vr, width, height} objects")
-            result = dict(inspect_entry(entry, args.quick) for entry in entries)
+                query.error(
+                    "catalog mode expects objects with absolute paths"
+                    if args.catalog else "expected a JSON array of paths or {path, vr, width, height} objects"
+                )
+            result = dict(inspect_entry(entry, args.quick, args.catalog) for entry in entries)
         else:
             result = inspect(args.path, args.quick, args.vr)
         print(json.dumps(result))
     elif args.command == "thumbnail-filter":
-        print(thumbnail_filter(inspect(args.path)))
+        settings = args.settings if args.settings is not None else inspect(args.path)
+        if not isinstance(settings, dict) or settings.get("projection") not in PROJECTIONS:
+            thumbnail.error("invalid projection settings")
+        if settings["projection"] in ("equirect", "fisheye"):
+            hfov = settings.get("hfov")
+            if (settings.get("layout") not in LAYOUTS or not isinstance(settings.get("swap"), bool)
+                    or type(hfov) not in (float, int) or not 1 <= hfov <= 360):
+                thumbnail.error("invalid projection layout, eye order, or field of view")
+        print(thumbnail_filter(settings))
     elif args.command == "clear":
         override_path(args.path.resolve()).unlink(missing_ok=True)
     else:

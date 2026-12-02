@@ -266,7 +266,7 @@ class StashSource:
                     size=int(row["size"]), projection_kind=row["kind"], scene_id=scene,
                     scene_url=f"{data['origin']}/scenes/{scene}", play_count=group["play_count"] or 0,
                     duration=row.get("duration"), versions=versions, identity=row,
-                    projection={"projection": row["projection"]},
+                    projection=row.get("projection_settings") or {"projection": row["projection"]},
                 )
 
     def load(self, scope):
