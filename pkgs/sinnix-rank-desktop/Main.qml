@@ -329,220 +329,271 @@ ApplicationWindow {
             onDeletePressed: window.deleteKeys = window.pairKeys()
             onDeleteHeld: window.pairAction("delete", window.deleteKeys, [controller.left.id])
         }
-        // The rail: the session, the pair's facts side by side, the choice,
-        // what comes next and what this sitting has done.
+        // Keep the decisions in view when the session details need to scroll.
         ColumnLayout {
             id: rail
             Layout.fillHeight: true
             Layout.preferredWidth: Math.round(300 * window.u)
             Layout.maximumWidth: Math.round(300 * window.u)
             spacing: Math.round(8 * window.u)
-            CompareButton {
+            Flickable {
+                id: railScroll
+                objectName: "railScroll"
                 Layout.fillWidth: true
-                visible: controller.can_scope
-                enabled: !controller.busy
-                u: window.u
-                text: "Review copies"
-                onClicked: window.reviewCopies("")
-            }
+                Layout.fillHeight: true
+                Layout.minimumHeight: 0
+                clip: true
+                contentWidth: width
+                contentHeight: railDetails.implicitHeight
+                flickableDirection: Flickable.VerticalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
 
-
-            Card {
-                id: sessionCard
-                spacing: Math.round(6 * window.u)
-                // Source, filter and order change once per sitting, so they
-                // share one control that opens one menu.
-                AbstractButton {
-                    id: sessionButton
-                    Layout.fillWidth: true
-                    hoverEnabled: true
-                    implicitHeight: sessionText.implicitHeight + Math.round(8 * window.u)
-                    onClicked: controller.title ? sessionMenu.open() : sources.open()
-                    background: Rectangle {
-                        radius: Math.round(6 * window.u)
-                        color: sessionButton.hovered ? "#1b2129" : "transparent"
-                    }
-                    contentItem: ColumnLayout {
-                        id: sessionText
-                        spacing: Math.round(2 * window.u)
-                        Label {
-                            Layout.fillWidth: true
-                            text: (controller.title || "Open a collection") + "  ▾"
-                            font.pixelSize: Math.round(15 * window.u)
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            visible: !!controller.title
-                            text: [controller.can_scope ? window.titleOf(window.scopes, controller.scope) : "",
-                                   window.titleOf(window.orders, controller.order)].filter(t => t).join(" · ")
-                            color: window.mutedText
-                            font.pixelSize: Math.round(13 * window.u)
-                        }
-                    }
-                }
-                CompareButton {
-                    u: window.u
-                    objectName: "rankingResultsButton"
-                    visible: controller.can_scope
-                    enabled: !controller.busy
-                    flat: true
-                    text: "Results"
-                    onClicked: rankingResults.open()
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    visible: controller.progress_fraction >= 0
-                    implicitHeight: Math.max(3, Math.round(4 * window.u))
-                    radius: height / 2
-                    color: "#1e252e"
-                    Rectangle {
-                        width: parent.width * Math.max(0, controller.progress_fraction)
-                        height: parent.height
-                        radius: parent.radius
-                        color: window.accent
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label {
-                        Layout.fillWidth: true
-                        text: controller.progress_label
-                        color: window.mutedText
-                        font.pixelSize: Math.round(12 * window.u)
-                        elide: Text.ElideRight
-                    }
-                    BusyIndicator {
-                        running: controller.busy
-                        visible: running
-                        implicitWidth: Math.round(20 * window.u)
-                        implicitHeight: implicitWidth
-                    }
-                    CompareButton { u: window.u; flat: true; text: "Keys"; keyHint: "?"; onClicked: keysHelp.open() }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: (controller.preparation.total || 0) > 0 || !!controller.preparation.error
-                    Label {
-                        Layout.fillWidth: true
-                        text: controller.preparation.error || ((controller.preparation.ready || 0)
-                              + " of " + (controller.preparation.total || 0) + " previews ready")
-                        color: window.mutedText
-                        wrapMode: Text.Wrap
-                    }
+                ColumnLayout {
+                    id: railDetails
+                    width: parent.width
+                    spacing: rail.spacing
                     CompareButton {
-                        u: window.u
-                        flat: true
-                        visible: !!controller.preparation.error || (controller.preparation.failed || 0) > 0
-                        text: controller.preparation.error ? "Retry" : "Retry " + controller.preparation.failed
-                        onClicked: controller.retry_preparation()
-                    }
-                    CompareButton {
-                        u: window.u
-                        flat: true
-                        visible: !controller.preparation.error
-                        text: controller.preparation.paused ? "Resume" : "Pause"
-                        onClicked: controller.toggle_preparation()
-                    }
-                }
-                Label {
-                    Layout.fillWidth: true
-                    visible: controller.tally.compared > 0 || controller.tally.deleted > 0
-                    text: [controller.tally.compared ? controller.tally.compared + " compared" : "",
-                           controller.tally.deleted ? controller.tally.deleted + " deleted" : "",
-                           controller.tally.freed_label ? controller.tally.freed_label + " removed" : ""]
-                          .filter(t => t).join(" · ")
-                    color: window.strongText
-                    font.pixelSize: Math.round(13 * window.u)
-                    wrapMode: Text.Wrap
-                }
-            }
-
-            Card {
-                visible: controller.comparison.length > 0
-                spacing: Math.round(2 * window.u)
-                Repeater {
-                    model: controller.comparison
-                    delegate: ColumnLayout {
-                        required property var modelData
                         Layout.fillWidth: true
-                        spacing: 0
-                        Heading {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.topMargin: Math.round(4 * window.u)
-                            text: modelData.label
+                        visible: controller.can_scope
+                        enabled: !controller.busy
+                        u: window.u
+                        text: "Review copies"
+                        onClicked: window.reviewCopies("")
+                    }
+
+
+                    Card {
+                        id: sessionCard
+                        spacing: Math.round(6 * window.u)
+                        // Source, filter and order change once per sitting, so they
+                        // share one control that opens one menu.
+                        AbstractButton {
+                            id: sessionButton
+                            Layout.fillWidth: true
+                            hoverEnabled: true
+                            implicitHeight: sessionText.implicitHeight + Math.round(8 * window.u)
+                            onClicked: controller.title ? sessionMenu.open() : sources.open()
+                            background: Rectangle {
+                                radius: Math.round(6 * window.u)
+                                color: sessionButton.hovered ? "#1b2129" : "transparent"
+                            }
+                            contentItem: ColumnLayout {
+                                id: sessionText
+                                spacing: Math.round(2 * window.u)
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: (controller.title || "Open a collection") + "  ▾"
+                                    font.pixelSize: Math.round(15 * window.u)
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: !!controller.title
+                                    text: [controller.can_scope ? window.titleOf(window.scopes, controller.scope) : "",
+                                           window.titleOf(window.orders, controller.order)].filter(t => t).join(" · ")
+                                    color: window.mutedText
+                                    font.pixelSize: Math.round(13 * window.u)
+                                }
+                            }
+                        }
+                        CompareButton {
+                            u: window.u
+                            objectName: "rankingResultsButton"
+                            visible: controller.can_scope
+                            enabled: !controller.busy
+                            flat: true
+                            text: "Results"
+                            onClicked: rankingResults.open()
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            visible: controller.progress_fraction >= 0
+                            implicitHeight: Math.max(3, Math.round(4 * window.u))
+                            radius: height / 2
+                            color: "#1e252e"
+                            Rectangle {
+                                width: parent.width * Math.max(0, controller.progress_fraction)
+                                height: parent.height
+                                radius: parent.radius
+                                color: window.accent
+                            }
                         }
                         RowLayout {
                             Layout.fillWidth: true
                             Label {
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                text: modelData.left
+                                text: controller.progress_label
+                                color: window.mutedText
+                                font.pixelSize: Math.round(12 * window.u)
                                 elide: Text.ElideRight
-                                color: modelData.winner === "left" ? window.accent
-                                       : modelData.winner ? window.mutedText : window.strongText
-                                font.weight: modelData.winner === "left" ? Font.DemiBold : Font.Normal
-                                font.pixelSize: Math.round(14 * window.u)
                             }
+                            BusyIndicator {
+                                running: controller.busy
+                                visible: running
+                                implicitWidth: Math.round(20 * window.u)
+                                implicitHeight: implicitWidth
+                            }
+                            CompareButton { u: window.u; flat: true; text: "Keys"; keyHint: "?"; onClicked: keysHelp.open() }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: (controller.preparation.total || 0) > 0 || !!controller.preparation.error
                             Label {
                                 Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                horizontalAlignment: Text.AlignRight
-                                text: modelData.right
-                                elide: Text.ElideLeft
-                                color: modelData.winner === "right" ? window.accent
-                                       : modelData.winner ? window.mutedText : window.strongText
-                                font.weight: modelData.winner === "right" ? Font.DemiBold : Font.Normal
-                                font.pixelSize: Math.round(14 * window.u)
+                                text: controller.preparation.error || ((controller.preparation.ready || 0)
+                                      + " of " + (controller.preparation.total || 0) + " previews ready")
+                                color: window.mutedText
+                                wrapMode: Text.Wrap
+                            }
+                            CompareButton {
+                                u: window.u
+                                flat: true
+                                visible: !!controller.preparation.error || (controller.preparation.failed || 0) > 0
+                                text: controller.preparation.error ? "Retry" : "Retry " + controller.preparation.failed
+                                onClicked: controller.retry_preparation()
+                            }
+                            CompareButton {
+                                u: window.u
+                                flat: true
+                                visible: !controller.preparation.error
+                                text: controller.preparation.paused ? "Resume" : "Pause"
+                                onClicked: controller.toggle_preparation()
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            visible: controller.tally.compared > 0 || controller.tally.deleted > 0
+                            text: [controller.tally.compared ? controller.tally.compared + " compared" : "",
+                                   controller.tally.deleted ? controller.tally.deleted + " deleted" : "",
+                                   controller.tally.freed_label ? controller.tally.freed_label + " removed" : ""]
+                                  .filter(t => t).join(" · ")
+                            color: window.strongText
+                            font.pixelSize: Math.round(13 * window.u)
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    Card {
+                        visible: controller.comparison.length > 0
+                        spacing: Math.round(2 * window.u)
+                        Repeater {
+                            model: controller.comparison
+                            delegate: ColumnLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Heading {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    Layout.topMargin: Math.round(4 * window.u)
+                                    text: modelData.label
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        text: modelData.left
+                                        elide: Text.ElideRight
+                                        color: modelData.winner === "left" ? window.accent
+                                               : modelData.winner ? window.mutedText : window.strongText
+                                        font.weight: modelData.winner === "left" ? Font.DemiBold : Font.Normal
+                                        font.pixelSize: Math.round(14 * window.u)
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        horizontalAlignment: Text.AlignRight
+                                        text: modelData.right
+                                        elide: Text.ElideLeft
+                                        color: modelData.winner === "right" ? window.accent
+                                               : modelData.winner ? window.mutedText : window.strongText
+                                        font.weight: modelData.winner === "right" ? Font.DemiBold : Font.Normal
+                                        font.pixelSize: Math.round(14 * window.u)
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            Card {
-                visible: controller.failed
-                color: "#3a1f25"
-                Label {
-                    Layout.fillWidth: true
-                    text: controller.message
-                    color: "#fcc3c8"
-                    wrapMode: Text.Wrap
-                    font.pixelSize: Math.round(13 * window.u)
-                }
-            }
-
-            Item { Layout.fillHeight: true }
-
-            Card {
-                visible: !!controller.upcoming.label
-                spacing: Math.round(6 * window.u)
-                Heading { text: "Next up" }
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: width * 9 / 16
-                    radius: Math.round(6 * window.u)
-                    color: "#0b0e12"
-                    clip: true
-                    Image {
-                        anchors.fill: parent
-                        source: controller.upcoming.frame || ""
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        sourceSize.width: Math.ceil(parent.width)
+                    Card {
+                        visible: controller.failed
+                        color: "#3a1f25"
+                        Label {
+                            Layout.fillWidth: true
+                            text: controller.message
+                            color: "#fcc3c8"
+                            wrapMode: Text.Wrap
+                            font.pixelSize: Math.round(13 * window.u)
+                        }
                     }
-                }
-                Label {
-                    Layout.fillWidth: true
-                    text: controller.upcoming.label || ""
-                    elide: Text.ElideMiddle
-                    font.pixelSize: Math.round(13 * window.u)
-                }
-                Label {
-                    text: controller.upcoming.size_label || ""
-                    color: window.mutedText
-                    font.pixelSize: Math.round(12 * window.u)
+
+
+                    Card {
+                        visible: !!controller.upcoming.label
+                        spacing: Math.round(6 * window.u)
+                        Heading { text: "Next up" }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: width * 9 / 16
+                            radius: Math.round(6 * window.u)
+                            color: "#0b0e12"
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                source: controller.upcoming.frame || ""
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                sourceSize.width: Math.ceil(parent.width)
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: controller.upcoming.label || ""
+                            elide: Text.ElideMiddle
+                            font.pixelSize: Math.round(13 * window.u)
+                        }
+                        Label {
+                            text: controller.upcoming.size_label || ""
+                            color: window.mutedText
+                            font.pixelSize: Math.round(12 * window.u)
+                        }
+                    }
+
+                    Card {
+                        visible: controller.recent.length > 0
+                        spacing: Math.round(4 * window.u)
+                        Heading { text: "This sitting" }
+                        Repeater {
+                            model: controller.recent.slice(0, 5)
+                            delegate: RowLayout {
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth: true
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: modelData.text
+                                        elide: Text.ElideMiddle
+                                        color: index === 0 ? window.strongText : window.mutedText
+                                        font.pixelSize: Math.round(13 * window.u)
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: index === 0 && !!modelData.prediction
+                                        text: modelData.prediction || ""
+                                        color: window.mutedText
+                                        wrapMode: Text.Wrap
+                                        font.pixelSize: Math.round(12 * window.u)
+                                    }
+                                }
+
+                            }
+                        }
+                    }
                 }
             }
 
@@ -555,46 +606,13 @@ ApplicationWindow {
                 Choice { id: rightChoice; objectName: "rightPrefer"; decision: "right"; Layout.fillWidth: true; Layout.preferredWidth: 1 }
                 Decision { decision: "tie"; text: "Tie"; keyHint: "T"; Layout.fillWidth: true; Layout.preferredWidth: 1; enabled: controller.can_compare && !controller.busy }
                 Decision { decision: "skip"; text: "Skip"; keyHint: "S"; Layout.fillWidth: true; Layout.preferredWidth: 1; enabled: !!(left.identity || right.identity) && !controller.busy }
-            }
-
-            Card {
-                visible: controller.recent.length > 0
-                spacing: Math.round(4 * window.u)
-                Heading { text: "This sitting" }
-                Repeater {
-                    model: controller.recent.slice(0, 5)
-                    delegate: RowLayout {
-                        required property var modelData
-                        required property int index
-                        Layout.fillWidth: true
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Label {
-                                Layout.fillWidth: true
-                                text: modelData.text
-                                elide: Text.ElideMiddle
-                                color: index === 0 ? window.strongText : window.mutedText
-                                font.pixelSize: Math.round(13 * window.u)
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                visible: index === 0 && !!modelData.prediction
-                                text: modelData.prediction || ""
-                                color: window.mutedText
-                                wrapMode: Text.Wrap
-                                font.pixelSize: Math.round(12 * window.u)
-                            }
-                        }
-                        Decision {
-                            visible: index === 0 && controller.can_undo
-                            decision: "undo"
-                            text: "Undo"
-                            keyHint: "U"
-                            flat: true
-                            enabled: controller.can_undo && !controller.busy
-                        }
-                    }
+                Decision {
+                    visible: controller.can_undo
+                    decision: "undo"
+                    text: "Undo"
+                    keyHint: "U"
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
                 }
             }
         }

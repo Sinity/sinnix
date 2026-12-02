@@ -116,3 +116,53 @@ def test_playback_returns_both_panes_to_their_full_contact_sheets(app):
             QTest.qWait(100)
     finally:
         window.close()
+
+
+def test_full_window_keeps_playback_and_decision_controls_in_view(app):
+    from types import SimpleNamespace
+    from main import Controller
+    from session import Item
+
+    root = Path(os.environ.get("COMPARE_QML_DIR", Path(__file__).resolve().parents[1]))
+    controller = Controller()
+    pair = tuple(Item(
+        side, side, kind="video", scene_id=side, size=4096, duration=300,
+        identity={"width": 3840, "height": 2160, "video_codec": "hevc"},
+        projection={"projection": "equirect", "layout": "sbs"},
+    ) for side in ("left", "right"))
+    upcoming = Item("next", "Next video", path="/example/next.mp4")
+    controller._session = SimpleNamespace(
+        items={"next": upcoming}, pair=pair, title="Collection", scope="vr",
+        order="largest", can_scope=True, can_delete=True, can_undo=True,
+        progress=(12, 100), progress_label="12 of 100 shown", slot={"undo": {"action": "choice"}},
+        status="", close=lambda: None,
+    )
+    controller._prefetch = upcoming.path
+    controller._recent = [{"text": "Preferred right", "prediction": "Before vote · limited evidence"}] * 5
+    controller._tally["compared"] = 5
+    controller._publish_items()
+
+    engine = QQmlEngine()
+    engine.rootContext().setContextProperty("controller", controller)
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(root / "Main.qml")))
+    assert component.isReady(), component.errorString()
+    window = component.create()
+    assert window, component.errorString()
+    try:
+        pane = window.findChild(QQuickItem, "rightPane")
+        pane.setProperty("videoVisible", True)
+        for width, height in ((3794, 2053), (1440, 870), (900, 540)):
+            window.resize(width, height)
+            QTest.qWait(80)
+            for name in ("returnToFrames", "leftPrefer", "rightPrefer"):
+                control = (pane if name == "returnToFrames" else window).findChild(QQuickItem, name)
+                assert control.isVisible()
+                top = control.mapToScene(QPointF(0, 0)).y()
+                assert 0 <= top < top + control.height() <= window.height(), (name, height, top)
+            scroll = window.findChild(QQuickItem, "railScroll")
+            assert scroll.property("contentHeight") > scroll.height()
+            scroll.setProperty("contentY", scroll.property("contentHeight") - scroll.height())
+            assert scroll.property("contentY") > 0
+    finally:
+        window.close()
+        controller.close()

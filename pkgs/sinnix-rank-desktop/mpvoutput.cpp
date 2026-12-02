@@ -4,6 +4,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QQuickOpenGLUtils>
+#include <QThreadPool>
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 #include <algorithm>
@@ -16,8 +17,12 @@ public:
     mpv_handle *handle = mpv_create();
 
     ~Mpv() {
+        // Closing a media stream can wait on disk I/O. At this point the
+        // render context and callbacks are gone; only the handle is needed.
         if (handle)
-            mpv_terminate_destroy(handle);
+            QThreadPool::globalInstance()->start([player = handle] {
+                mpv_terminate_destroy(player);
+            });
     }
 
 signals:
