@@ -180,6 +180,7 @@ class Controller(QObject):
         except (OSError, ValueError):
             self._recents = []
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rank-session")
+        self._predictions = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rank-prediction")
         self._metadata = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rank-metadata")
         self._frames = PreviewWorker()
         self._preparation = None
@@ -208,6 +209,7 @@ class Controller(QObject):
         # This sitting's work, for the rail: what was decided and freed.
         self._tally = {"compared": 0, "deleted": 0, "freed": 0}
         self._recent = []
+        self._results = {}
         self._pending = None
         self.operation_completed.connect(self._complete)
         self.frames_completed.connect(self._receive_frames)
@@ -218,6 +220,7 @@ class Controller(QObject):
         self._frames.close()
         self._metadata.shutdown(wait=False, cancel_futures=True)
         self._pool.shutdown(wait=True, cancel_futures=True)
+        self._predictions.shutdown(wait=False, cancel_futures=True)
         if self._session:
             self._session.close()
 
@@ -285,7 +288,10 @@ class Controller(QObject):
         pending, self._pending = self._pending, None
         if pending and not error and self._session:
             self._record(pending)
+        if isinstance(result, dict) and "leaderboard" in result:
+            self._results = result
         if source and result is not None:
+            self._results = {}
             if self._session:
                 self._session.close()
             self._session = result
@@ -304,6 +310,8 @@ class Controller(QObject):
             self._copy_review = None
             self._copy_pair = (None, None)
             self._save_recent(source)
+        if self._session and isinstance(self._session.source, StashSource):
+            self._session.source.prepare_prediction(self._session.pair, self._predictions)
         self._request_media()
         self._publish_items()
         self.changed.emit()
@@ -443,15 +451,36 @@ class Controller(QObject):
                 sizes[str(version["id"])] = (version.get("basename") or item.label, int(version.get("size") or 0))
         return {key: sizes[key] for key in map(str, ids) if key in sizes}
 
+    @Slot()
+    def open_results(self):
+        if not self._busy and self._session and isinstance(self._session.source, StashSource):
+            self._schedule(self._session.source.results)
+
+    @Property("QVariantMap", notify=changed)
+    def results(self):
+        return self._results
+
+    def _prediction_text(self):
+        source = self._session.source
+        if not isinstance(source, StashSource) or not source.last_prediction:
+            return ""
+        row = source.last_prediction
+        if "p" not in row:
+            return "Prediction unavailable"
+        left = round(row["p"] * 100)
+        evidence = " · limited evidence" if row.get("low_evidence") else ""
+        return f"Before vote · Left {left}% · Right {100 - left}%{evidence}"
+
     def _record(self, pending):
         action, pair = pending["action"], pending["pair"]
         if action in ("left", "right") and all(pair):
             kept = pair[action == "right"]
             self._tally["compared"] += 1
-            self._recent.insert(0, {"text": f"Kept {action} · {readable(kept.label)}", "kind": "choice"})
+            self._recent.insert(0, {"text": f"Preferred {action} · {readable(kept.label)}", "kind": "choice",
+                                    "prediction": self._prediction_text()})
         elif action == "tie":
             self._tally["compared"] += 1
-            self._recent.insert(0, {"text": "Tie", "kind": "choice"})
+            self._recent.insert(0, {"text": "Tie", "kind": "choice", "prediction": self._prediction_text()})
         elif action == "skip":
             self._recent.insert(0, {"text": "Skipped the pair", "kind": "skip"})
         elif action == "undo" and self._recent:

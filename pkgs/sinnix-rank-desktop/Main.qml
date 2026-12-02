@@ -70,7 +70,7 @@ ApplicationWindow {
         copyReview.show(preferred)
     }
 
-    readonly property bool dialogsOpen: sources.visible || copyReview.visible
+    readonly property bool dialogsOpen: sources.visible || copyReview.visible || rankingResults.visible
         || left.dialogOpen || right.dialogOpen || sessionMenu.visible || keysHelp.visible
 
     function pairAction(action, keys, ids) {
@@ -382,6 +382,15 @@ ApplicationWindow {
                         }
                     }
                 }
+                CompareButton {
+                    u: window.u
+                    objectName: "rankingResultsButton"
+                    visible: controller.can_scope
+                    enabled: !controller.busy
+                    flat: true
+                    text: "Results"
+                    onClicked: rankingResults.open()
+                }
                 Rectangle {
                     Layout.fillWidth: true
                     visible: controller.progress_fraction >= 0
@@ -558,12 +567,24 @@ ApplicationWindow {
                         required property var modelData
                         required property int index
                         Layout.fillWidth: true
-                        Label {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: modelData.text
-                            elide: Text.ElideMiddle
-                            color: index === 0 ? window.strongText : window.mutedText
-                            font.pixelSize: Math.round(13 * window.u)
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: modelData.text
+                                elide: Text.ElideMiddle
+                                color: index === 0 ? window.strongText : window.mutedText
+                                font.pixelSize: Math.round(13 * window.u)
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                visible: index === 0 && !!modelData.prediction
+                                text: modelData.prediction || ""
+                                color: window.mutedText
+                                wrapMode: Text.Wrap
+                                font.pixelSize: Math.round(12 * window.u)
+                            }
                         }
                         Decision {
                             visible: index === 0 && controller.can_undo
@@ -625,6 +646,14 @@ ApplicationWindow {
         }
     }
     Shortcut { autoRepeat: false; sequence: "Ctrl+O"; enabled: !window.dialogsOpen && !controller.busy; onActivated: sources.open() }
+
+    RankingResults {
+        id: rankingResults
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(window.width - 32, Math.round(960 * window.u))
+        height: Math.min(window.height - 32, Math.round(720 * window.u))
+        rankController: window.rankController
+    }
 
     Dialog {
         id: sources

@@ -42,7 +42,7 @@ def test_sitting_tally_counts_choices_undo_and_freed_space():
         big = Item("1", "Scene_A.mp4", size=3 * 2**30, versions=({"id": "9", "basename": "Scene_A_copy.mp4", "size": 2**30},))
         small = Item("2", "Scene_B.mp4", size=2**30)
         # After the delete the library reloads without Scene B and A's copy.
-        controller._session = SimpleNamespace(items={"1": replace(big, versions=())})
+        controller._session = SimpleNamespace(source=None, items={"1": replace(big, versions=())})
         controller._record({"action": "left", "pair": [big, small], "ids": [], "sizes": {}})
         controller._record({"action": "undo", "pair": [big, small], "ids": [], "sizes": {}})
         assert controller._tally["compared"] == 0 and controller._recent == []

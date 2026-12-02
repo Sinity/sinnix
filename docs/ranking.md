@@ -141,6 +141,17 @@ Preferring a file records a vote. To permanently remove a file, hold its
 **Delete** button in the pane header until the bar fills; releasing early
 cancels. Undo restores the preceding ranking decision. File removal is permanent.
 
+For Stash collections, each scene has one position in a ranking pass.
+Compare shows the primary file when it belongs to the current filter and
+otherwise shows the largest file for that scene in the filter. Votes still
+record the exact files you saw.
+
+**Results** opens the scene leaderboard and saved comparison history in
+Compare. The leaderboard shows each scene's comparison count alongside its
+fitted rank. After a vote, the sitting log and history show the model's
+estimate from before the vote. The results panel marks predictions based on
+limited evidence and older entries whose predictions were never recorded.
+
 The Compare window title identifies the displayed left and right files. For
 Stash it includes both file IDs. Open **Comment…** from a video's **More**
 menu to save or edit a private comment. Comments follow the file across pairs,
@@ -159,8 +170,3 @@ corresponding moments, select the preferred primary, or keep both. Confirm a
 suspected match to group its scenes, or dismiss it. Hold the Delete control on
 the unwanted file to remove that copy. Copy review leaves preference votes
 unchanged.
-
-**Results** opens the searchable scene ranking and vote history. Rows show
-the evidence behind each scene's rank. After a vote, the recent action and
-history show the model's pre-vote prediction when available. Closing Results
-returns to the same pair.

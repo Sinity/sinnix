@@ -23,6 +23,7 @@ from rank_core import (
 from rank_core import (
     Item as RankItem,
 )
+from rank_core.fit import FitResult, ItemFit
 from rank_core.store import domain_path
 from sinnix_lib.atomic import atomic_publish
 
@@ -225,6 +226,10 @@ class StashSource:
         self.scope = scope or "vr"
         self.key = json.dumps(["stash", os.path.realpath(self.command[-1])])
         self.rows = []
+        self.scene_aliases = {}
+        self.last_prediction = None
+        self.prediction_task = None
+        self.prediction_pair = None
         self.files = {}
         self.passes = None
 
@@ -253,6 +258,7 @@ class StashSource:
         if scenes is None:
             self.files = {}
             self.rows = data["comparisons"]
+            self.scene_aliases = data.get("scene_aliases", {})
             self.passes = data["passes"]
         else:
             self.files = {key: item for key, item in self.files.items() if item.scene_id not in scenes}
@@ -272,47 +278,88 @@ class StashSource:
     def load(self, scope):
         if self.passes is None:
             self.reconcile()
-        return [item for item in self.files.values()
-                if scope == "all" or item.projection_kind == scope
-                or (scope == "unknown" and item.identity["projection"] == "unknown")], self.passes.get(scope)
-
-    def comparisons(self):
-        # Use one file per scene when projecting existing scene votes into file selection.
-        ordered = sorted(self.files.values(), key=largest_first)
         by_scene = {}
-        for item in ordered:
-            by_scene.setdefault(item.scene_id, item.id)
+        for item in self.files.values():
+            if (scope == "all" or item.projection_kind == scope
+                    or (scope == "unknown" and item.identity["projection"] == "unknown")):
+                prior = by_scene.get(item.scene_id)
+                key = (not item.identity.get("primary"), largest_first(item))
+                if prior is None or key < (not prior.identity.get("primary"), largest_first(prior)):
+                    by_scene[item.scene_id] = item
+        return list(by_scene.values()), self.passes.get(scope)
+
+    def scene(self, scene_id):
+        seen = set()
+        while scene_id in self.scene_aliases and scene_id not in seen:
+            seen.add(scene_id)
+            scene_id = self.scene_aliases[scene_id]
+        return scene_id
+
+    def selection_evidence(self, items):
+        by_scene = {item.scene_id: item.id for item in items.values()}
+
+        def file(scene_id):
+            return by_scene.get(self.scene(str(scene_id)))
+
         comparisons = []
         for row in self.rows:
-            left, right = (by_scene.get(str(row.get(side))) for side in ("a", "b"))
-            outcome = {1: "a", 0: "b", 0.5: "tie"}.get(
-                row.get("outcome"), row.get("outcome")
-            )
-            if not left or not right or outcome not in ("a", "b", "tie"):
-                continue
-            winner = {"a": left, "b": right, "tie": None}[outcome]
-            comparisons.append(
-                Comparison(
-                    str(row["id"]),
-                    row.get("at", ""),
-                    "pair",
-                    [left, right],
-                    winner,
-                )
-            )
-        return comparisons
+            if row.get("kind") == "user4" and row.get("set"):
+                members = list(dict.fromkeys(file(scene_id) for scene_id in row["set"]))
+                members = [member for member in members if member is not None]
+                winner = file(row.get("winner"))
+                kind = "choice_set"
+                if len(members) < 2 or winner not in members:
+                    continue
+            else:
+                left, right = file(row.get("a")), file(row.get("b"))
+                outcome = row.get("outcome")
+                if not left or not right or left == right or outcome not in (1, 0, 0.5):
+                    continue
+                winner = {1: left, 0: right, 0.5: None}[outcome]
+                members, kind = [left, right], "pair"
+            comparisons.append(Comparison(str(row["id"]), row.get("at", ""), kind, members, winner))
+        records = {}
+        for row in self.results()["leaderboard"]:
+            if key := by_scene.get(row["id"]):
+                records[key] = ItemFit(key, row["theta"], row["se"], row["userMatches"], row["component"])
+        return comparisons, FitResult(records)
+
+    def results(self):
+        return self.call("results")
+
+    def prepare_prediction(self, pair, executor):
+        if not all(pair) or pair[0].scene_id == pair[1].scene_id:
+            return
+        key = (pair[0].id, pair[1].id, self.rows[-1]["id"] if self.rows else None)
+        if key == self.prediction_pair:
+            return
+        if self.prediction_task:
+            self.prediction_task.cancel()
+        self.prediction_pair = key
+        self.prediction_task = executor.submit(self.call, "predict", left=key[0], right=key[1])
 
     def record(self, pair, winner, operation_id):
         left, right = pair
         if left.scene_id == right.scene_id:
             return False
+        prediction = None
+        if self.prediction_task and self.prediction_pair[:2] == (left.id, right.id):
+            try:
+                prediction = self.prediction_task.result()
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                pass
+        self.last_prediction = None
         response = self.call(
-            "record", left=left.id, right=right.id, winner=winner, id=operation_id
+            "record", left=left.id, right=right.id, winner=winner, id=operation_id,
+            prediction=prediction,
         )
         if not response.get("recorded"):
             return False
         if "comparisons" in response:
             self.rows = response["comparisons"]
+            self.last_prediction = next(
+                (row for row in self.rows if row["id"] == operation_id), None,
+            )
         else:
             outcome = "tie" if winner is None else "a" if winner == left.id else "b"
             self.rows.append(
@@ -444,6 +491,31 @@ class Session:
                 "pairs": [],
                 "undo": None,
             }
+        if isinstance(self.source, StashSource):
+            representatives = {item.scene_id: item.id for item in self.items.values()}
+
+            def representative(item_id):
+                item = self.source.files.get(item_id)
+                return representatives.get(item.scene_id) if item else None
+
+            def migrate(slot):
+                slot["current"] = [representative(item_id) for item_id in slot["current"]]
+                if slot["current"][0] == slot["current"][1]:
+                    slot["current"][1] = None
+                slot["seen"] = list(dict.fromkeys(
+                    key for item_id in slot["seen"] if (key := representative(item_id))
+                ))
+                slot["pairs"] = [
+                    keys for pair in slot["pairs"]
+                    if (keys := [representative(item_id) for item_id in pair])
+                    and all(keys) and keys[0] != keys[1]
+                ]
+
+            for key, slot in passes.items():
+                if key.startswith(f"{self.scope}/"):
+                    migrate(slot)
+                    if slot.get("undo"):
+                        migrate(slot["undo"])
 
     def refresh(self, reconcile=True):
         if reconcile and isinstance(self.source, StashSource):
@@ -511,26 +583,19 @@ class Session:
         elif None in current:
             ids = list(self.items)
             if len(ids) > 1:
-                comparisons = []
-                for comparison in self.source.comparisons():
-                    members = [
-                        member for member in comparison.set if member in self.items
-                    ]
-                    if len(members) > 1 and (
-                        comparison.winner is None or comparison.winner in members
-                    ):
-                        comparisons.append(
-                            Comparison(
-                                comparison.id,
-                                comparison.at,
-                                comparison.kind,
-                                members,
-                                comparison.winner,
-                                comparison.weight,
-                                comparison.context,
-                            )
-                        )
-                selector = build_selector(ids, comparisons, fit(ids, comparisons))
+                if isinstance(self.source, StashSource):
+                    comparisons, scores = self.source.selection_evidence(self.items)
+                else:
+                    comparisons = []
+                    for comparison in self.source.comparisons():
+                        members = [member for member in comparison.set if member in self.items]
+                        if len(members) > 1 and (comparison.winner is None or comparison.winner in members):
+                            comparisons.append(Comparison(
+                                comparison.id, comparison.at, comparison.kind, members,
+                                comparison.winner, comparison.weight, comparison.context,
+                            ))
+                    scores = fit(ids, comparisons)
+                selector = build_selector(ids, comparisons, scores)
                 selector.seen_sets.update(
                     frozenset(pair) for pair in self.slot["pairs"]
                 )

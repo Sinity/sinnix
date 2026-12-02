@@ -151,3 +151,25 @@ def test_file_comment_follows_file_across_filters_and_restart(tmp_path):
     cleared = Session(source, state_root=tmp_path)
     assert cleared.comment("3") == ""
     cleared.close()
+
+
+def test_stash_ranks_scenes_and_migrates_an_old_file_pass(tmp_path):
+    from session import StashSource
+
+    source = StashSource(["adapter"])
+    source.files = {
+        "1": Item("1", "Primary", scene_id="10", size=10,
+                  projection_kind="vr", identity={"primary": True}),
+        "2": Item("2", "Alternative", scene_id="10", size=20,
+                  projection_kind="vr"),
+        "3": Item("3", "Second scene", scene_id="20", size=30,
+                  projection_kind="vr"),
+    }
+    source.passes = {"vr": {"pair": {"left": "1", "right": "2"}, "seen": ["1", "2"]}}
+    session = Session(source, state_root=tmp_path)
+    try:
+        assert displayed(session) == ("1", "3")
+        assert session.progress == (2, 2)
+        assert len(source.files) == 3
+    finally:
+        session.close()
