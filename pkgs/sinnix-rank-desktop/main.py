@@ -594,7 +594,7 @@ class Controller(QObject):
 
     @Property("QVariantList", notify=copy_changed)
     def copy_pair(self):
-        return [self._describe(item) for item in self._copy_pair]
+        return [{**self._describe(item), "poster": ""} if item else {} for item in self._copy_pair]
 
     @Property(bool, notify=copy_changed)
     def copy_need_fingerprints(self):
