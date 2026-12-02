@@ -573,7 +573,18 @@ ApplicationWindow {
     Shortcut { sequence: "L"; enabled: !window.dialogsOpen; onActivated: window.activePane().nudge(10) }
     Shortcut { autoRepeat: false; sequence: "F"; enabled: !window.dialogsOpen; onActivated: window.focusSide(window.activeSide) }
     Shortcut { autoRepeat: false; sequence: "?"; enabled: !window.dialogsOpen; onActivated: keysHelp.open() }
-    Shortcut { autoRepeat: false; sequence: "Escape"; enabled: !window.dialogsOpen; onActivated: { if (window.focusedSide) window.focusedSide = ""; else window.activePane().reset() } }
+    Shortcut {
+        autoRepeat: false
+        sequence: "Escape"
+        enabled: !window.dialogsOpen
+        onActivated: {
+            const pane = window.activePane()
+            if (pane.videoVisible || !window.focusedSide)
+                pane.reset()
+            else
+                window.focusedSide = ""
+        }
+    }
     Shortcut { autoRepeat: false; sequence: "Ctrl+O"; enabled: !window.dialogsOpen && !controller.busy; onActivated: sources.open() }
 
     Dialog {

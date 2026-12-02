@@ -447,8 +447,9 @@ Rectangle {
                 anchors.bottomMargin: pane.videoVisible ? controls.height : 0
                 height: pane.videoVisible ? grid.cellHeight : parent.height
 
-                Grid {
+                Item {
                     id: grid
+                    objectName: "videoFrames"
                     // Cached frames may be cropped to one eye, so the first
                     // decoded frame decides the cell shape.
                     property real frameAspect: 0
@@ -458,19 +459,27 @@ Rectangle {
                         return Math.min((content.width - (c - 1) * spacing) / c,
                             (content.height - (rows - 1) * spacing) / rows * aspect)
                     }
-                    columns: pane.videoVisible ? 6 : [1, 2, 3, 6].reduce((best, c) => tile(c) > tile(best) ? c : best, 1)
-                    spacing: Math.max(2, Math.round(3 * pane.u))
-                    property real stripWidth: Math.max(1, (content.width - 5 * spacing) / 6)
-                    property real cellWidth: pane.videoVisible
-                        ? Math.min(stripWidth, content.height * 0.16 * aspect) : Math.max(1, tile(columns))
-                    property real cellHeight: cellWidth / aspect
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.verticalCenter: pane.videoVisible ? undefined : parent.verticalCenter
-                    anchors.bottom: pane.videoVisible ? parent.bottom : undefined
+                    readonly property int columns: pane.videoVisible ? 6
+                        : [1, 2, 3, 6].reduce((best, c) => tile(c) > tile(best) ? c : best, 1)
+                    readonly property int rows: 6 / columns
+                    readonly property real spacing: Math.max(2, Math.round(3 * pane.u))
+                    readonly property real cellWidth: pane.videoVisible
+                        ? Math.max(1, Math.min(tile(6), content.height * 0.16 * aspect))
+                        : Math.max(1, tile(columns))
+                    readonly property real cellHeight: cellWidth / aspect
+
+                    // Size and center from the same cell geometry so switching
+                    // modes cannot leave the sheet positioned as a one-row strip.
+                    width: columns * cellWidth + (columns - 1) * spacing
+                    height: rows * cellHeight + (rows - 1) * spacing
+                    x: (strip.width - width) / 2
+                    y: (strip.height - height) / 2
+
                     Repeater {
                         model: pane.info.kind === "video" ? 6 : 0
                         delegate: Rectangle {
                             id: tile
+                            objectName: "videoFrame" + index
                             required property int index
                             property var moment: pane.info.frames?.[index] || ({})
                             property var frame
@@ -485,6 +494,8 @@ Rectangle {
                                     if (path === pane.info.path && pct === tile.moment.pct) tile.refresh()
                                 }
                             }
+                            x: (index % grid.columns) * (grid.cellWidth + grid.spacing)
+                            y: Math.floor(index / grid.columns) * (grid.cellHeight + grid.spacing)
                             width: grid.cellWidth
                             height: grid.cellHeight
                             color: "#1b2027"
@@ -585,7 +596,14 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 height: visible ? implicitHeight + Math.round(8 * pane.u) : 0
                 spacing: Math.round(6 * pane.u)
-                CompareButton { u: pane.u; flat: true; text: "Frames"; keyHint: "Esc"; onClicked: pane.reset() }
+                CompareButton {
+                    objectName: "returnToFrames"
+                    u: pane.u
+                    flat: true
+                    text: "Frames"
+                    keyHint: "Esc"
+                    onClicked: pane.reset()
+                }
                 CompareButton { u: pane.u; flat: true; text: pane.video?.playing ? "Pause" : "Play"; keyHint: "Space"; onClicked: pane.toggle() }
                 CompareButton { u: pane.u; flat: true; visible: content.width > 620 * pane.u; text: "−10 s"; keyHint: "J"; onClicked: pane.nudge(-10) }
                 CompareButton { u: pane.u; flat: true; visible: content.width > 620 * pane.u; text: "+10 s"; keyHint: "L"; onClicked: pane.nudge(10) }
