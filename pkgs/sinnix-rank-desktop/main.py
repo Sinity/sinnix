@@ -271,7 +271,7 @@ class Controller(QObject):
                             str(row["id"]) for row in review.files[result["keep"]].versions
                         ])
                     self._copy_message = (
-                        f"Verified removal · {file_size(result['freed'])} reclaimed"
+                        f"Removed file · {file_size(result['freed'])}"
                         if "freed" in result else
                         {"merge": "Matched scenes grouped", "keep": "Primary copy saved",
                          "dismiss": "Match dismissed", "both": "Kept both copies"}.get(action, "")

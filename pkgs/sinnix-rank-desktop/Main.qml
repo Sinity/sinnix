@@ -451,7 +451,7 @@ ApplicationWindow {
                     visible: controller.tally.compared > 0 || controller.tally.deleted > 0
                     text: [controller.tally.compared ? controller.tally.compared + " compared" : "",
                            controller.tally.deleted ? controller.tally.deleted + " deleted" : "",
-                           controller.tally.freed_label ? controller.tally.freed_label + " freed" : ""]
+                           controller.tally.freed_label ? controller.tally.freed_label + " removed" : ""]
                           .filter(t => t).join(" · ")
                     color: window.strongText
                     font.pixelSize: Math.round(13 * window.u)
