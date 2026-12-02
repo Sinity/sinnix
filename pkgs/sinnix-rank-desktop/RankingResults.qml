@@ -11,12 +11,12 @@ Dialog {
     required property var rankController
 
     readonly property bool showHistory: tabs.currentIndex === 1
-    readonly property var snapshot: rankController.results
+    readonly property var snapshot: visible ? rankController.results : ({})
     readonly property var rows: (showHistory ? snapshot.history : snapshot.leaderboard) || []
     readonly property var filteredRows: {
         const query = search.text.trim().toLowerCase()
+        if (!query) return rows
         return rows.filter(row => {
-            if (!query) return true
             const words = showHistory ? [...row.titles, row.name_a, row.name_b, row.a, row.b,
                                            row.file_a, row.file_b, ...(row.set || [])] : [row.title, row.id]
             return words.some(value => String(value ?? "").toLowerCase().includes(query))

@@ -161,6 +161,7 @@ class Controller(QObject):
     upcoming_changed = Signal()
     preparation_changed = Signal()
     copy_changed = Signal()
+    results_changed = Signal()
     operation_completed = Signal(object, object, object)
     frames_completed = Signal(str, object, object)
     video_completed = Signal(str, object)
@@ -292,8 +293,10 @@ class Controller(QObject):
             self._record(pending)
         if isinstance(result, dict) and "leaderboard" in result:
             self._results = result
+            self.results_changed.emit()
         if source and result is not None:
             self._results = {}
+            self.results_changed.emit()
             if self._session:
                 self._session.close()
             self._session = result
@@ -458,7 +461,7 @@ class Controller(QObject):
         if not self._busy and self._session and isinstance(self._session.source, StashSource):
             self._schedule(self._session.source.results)
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=results_changed)
     def results(self):
         return self._results
 
