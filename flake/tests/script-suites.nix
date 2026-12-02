@@ -8,7 +8,7 @@
 { inputs, ... }:
 {
   perSystem =
-    { system, ... }:
+    { system, sinnixScriptRegistry, ... }:
     let
       pkgs = inputs.nixpkgs.legacyPackages.${system};
       sinnix-lib = pkgs.callPackage ../../pkgs/sinnix-lib/pkg.nix { };
@@ -79,6 +79,31 @@
           scripts = [ "sinnix-score" ];
           extraPythonPackages = [ sinnix-lib ];
         };
+        sinnix-rank-desktop-suite =
+          let
+            desktop = sinnixScriptRegistry.packageSet.sinnix-rank-desktop;
+            python = pkgs.python3.withPackages (ps: [
+              ps.pyside6
+              ps.pytest
+              sinnix-rank-core
+            ]);
+          in
+          pkgs.runCommand "sinnix-rank-desktop-suite"
+            {
+              nativeBuildInputs = [ python ];
+              PYTHONPATH = "${desktop}/share/sinnix-rank";
+              COMPARE_QML_DIR = "${desktop}/share/sinnix-rank";
+              QML_IMPORT_PATH = "${desktop}/lib/qt-6/qml:${pkgs.qt6.qtdeclarative}/lib/qt-6/qml";
+              QT_QPA_PLATFORM = "offscreen";
+              QT_QUICK_BACKEND = "software";
+            }
+            ''
+              export HOME="$TMPDIR/home"
+              mkdir -p "$HOME"
+              cp -r ${../../pkgs/sinnix-rank-desktop/tests} tests
+              python -m pytest -q tests
+              touch "$out"
+            '';
         media-preview-cache-suite = mkScriptSuite {
           name = "media-preview-cache";
           suiteDir = ../../pkgs/media-preview-cache/tests;
