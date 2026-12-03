@@ -351,3 +351,21 @@ After activation, check `nixos-version --configuration-revision`, then run
 `journalctl --user -u sinnix-phone-logcat.service -n 50 --no-pager`.
 Confirm a new chunk under the path above, its last complete UTC timestamp
 against `/realm/state/sinnix-phone/logcat.cursor`, and any bound sidecar.
+
+## Phone inbox share
+
+On the enrolled phone, connect Tailscale and open **Inbox** in Material Files
+for browsing and copies or in VLC for playback. Both favorites use
+`smb://<sinnix-prime Tailscale IPv4>/Inbox` with the `inbox-phone` login.
+The share reads the existing media files directly from the inbox.
+
+To enroll a replacement, find its exact IPv4 address in `tailscale status`.
+As root, replace `/var/lib/samba/private/inbox-phone.conf` with one line,
+`hosts allow = <phone Tailscale IPv4>`, owned by root with mode 0600.
+Run `smbpasswd -a inbox-phone` as root to set a fresh dedicated password,
+then `systemctl restart samba-smbd`. Save the new login in both apps.
+The address and Samba account database persist with `/var/lib/samba`.
+
+To revoke access immediately, stop `samba-smbd` and move the enrollment
+file aside. To remove the share from the running configuration, disable
+`sinnix.services.phone-inbox` on `sinnix-prime` and switch.

@@ -64,6 +64,7 @@
     # tailscale0. Peer/folder identities are promoted to declarative config
     # after the Android client generates its fresh device ID.
     syncthing-media.enable = true;
+    phone-inbox.enable = true;
     transmission = {
       enable = true;
       autoStart = true;
