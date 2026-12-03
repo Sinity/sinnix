@@ -189,7 +189,8 @@ def kitty_windows(inventory, clients, rows, claude, proc):
             # still identifies the workspace if its matches agree.
             candidates = matching or peers
             client = candidates[0] if len(candidates) == 1 else None
-            workspaces = {item["workspace"]["id"] for item in candidates}
+            # Hyprland omits the numeric ID for special workspaces.
+            workspaces = {item["workspace"].get("id") for item in candidates}
             workspace = workspaces.pop() if len(workspaces) == 1 else None
             tabs = []
             for tab in window["tabs"]:

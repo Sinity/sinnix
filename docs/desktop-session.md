@@ -16,8 +16,9 @@ that fact and starts no applications.
   Hyprland puts the windows on their saved numbered workspaces when the
   process ID and window title identify the workspace. Each OS window is
   launched separately so its workspace can be assigned before it opens.
-  Windows with ambiguous placement open on the default workspace and the
-  receipt records the ambiguity. The compositor chooses the tile geometry.
+  Windows without a matched numbered workspace, including scratchpads, open
+  on the default workspace and the receipt records the fallback. The
+  compositor chooses the tile geometry.
 - The captured shell resumes a foreground Claude Code or Codex conversation
   with `claude --resume <id>` or `codex resume <id>`. Restore uses the live
   Claude registry or the Codex process's open rollout file to identify a

@@ -234,6 +234,31 @@ print(json.dumps([[tab.name, [pane.launch_spec.args for pane in tab.windows]]
     assert commands == before
 
 
+def test_snapshot_keeps_kitty_window_on_unnumbered_workspace(
+    tmp_path, monkeypatch, desktop
+):
+    proc, clients = desktop
+    clients[1]["workspace"] = {
+        "address": "special:scratch",
+        "type": "special",
+        "name": "special:scratch",
+    }
+
+    def call(*argv):
+        if argv == ("hyprctl", "-j", "clients"):
+            return json.dumps(clients)
+        if argv[:3] == ("agentctl", "job", "list"):
+            return "[]"
+        return "active"
+
+    monkeypatch.setattr(session, "call", call)
+    root = tmp_path / "state"
+    session.snapshot(root, BOOT, proc, tmp_path)
+    windows = session.read_snapshot(root, BOOT)["kitty"]
+    assert [window["workspace"] for window in windows] == [None, 7, 3]
+    assert windows[0]["tabs"][0]["panes"][0]["session"] == CLAUDE
+
+
 def test_no_snapshot_from_previous_boot(tmp_path, monkeypatch):
     def unexpected(*argv):
         raise AssertionError(argv)
