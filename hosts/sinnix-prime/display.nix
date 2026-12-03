@@ -94,9 +94,9 @@ lib.mkMerge [
           scale = 1;
         }
 
-        # AORUS FO48U OLED on DP-3, 4K120 HDR/10-bit.
+        # Match the OLED across NVIDIA DisplayPort connectors.
         {
-          output = "DP-3";
+          output = "desc:GIGA-BYTE TECHNOLOGY CO. LTD. AORUS FO48U";
           mode = "3840x2160@120";
           position = "0x0";
           scale = 1;

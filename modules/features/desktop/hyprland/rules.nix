@@ -19,10 +19,6 @@ let
   idleRules = [
     {
       mode = "focus";
-      class = "^(mpv)$";
-    }
-    {
-      mode = "focus";
       title = ".*[Yy]ou[Tt]ube.*";
     }
     {
@@ -111,6 +107,13 @@ let
         w = 1200;
         h = 800;
       };
+    })
+    (mkRule "mpv-monitor-hdr" {
+      class = "^(mpv)$";
+      idleInhibit = "focus";
+      # Keep the output in its configured HDR mode when fullscreen mpv
+      # presents an SDR surface. Changing the signal blanks the OLED.
+      noAutoHdr = true;
     })
     (mkRule "imv-floating" {
       class = "^(imv)$";
