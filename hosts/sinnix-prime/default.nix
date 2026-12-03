@@ -17,6 +17,10 @@
 
   networking.hostName = "sinnix-prime";
 
+  # Discover the phone's authenticated Wireless debugging port on the LAN.
+  networking.firewall.interfaces.enp6s0.allowedUDPPorts =
+    lib.mkIf config.sinnix.services.phone-logcat.enable [ 5353 ];
+
   # These services still wait for the network. Start them from the background
   # target so network readiness does not hold back graphical.target.
   systemd.services.caddy.wantedBy = lib.mkForce [ "sinnix-background.target" ];

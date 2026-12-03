@@ -28,7 +28,7 @@ mkServiceModule {
     intervalSec = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1800;
-      description = "Seconds between attempts. Cheap to check often -- the script skips instantly when adb cannot reach the phone.";
+      description = "Seconds between capture attempts. The run fails if the enrolled phone cannot be reached over adb.";
     };
   };
   surface = {
@@ -37,9 +37,8 @@ mkServiceModule {
     resourceClass = "capture";
     notifyOnFailure = true;
     captures = [
-      # adb-only, which is a reason for a generous budget rather than a tight
-      # one: adbd's TCP mode does not survive a reboot, so an ordinary gap
-      # here is "the cable is out and the phone has rebooted", not a fault.
+      # Capture can pause while the enrolled phone is away from trusted Wi-Fi
+      # and USB. Allow a day before raising a freshness alarm.
       {
         name = "phone-logcat";
         path = "/realm/device/shared/phone/logcat";
@@ -56,6 +55,11 @@ mkServiceModule {
     ];
   };
   configFn = _: {
+    # Android advertises a changing TLS port. Hosts allow incoming mDNS on
+    # their LAN interface.
+    services.avahi.enable = true;
+    services.avahi.openFirewall = false;
+
     # Signing key for the phone capture app (the phone-app flake input,
     # docs/phone.md). Android identifies an app by its signing certificate, so
     # losing this key turns every future install into a signature conflict

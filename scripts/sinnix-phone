@@ -1912,8 +1912,8 @@ logcat)
   # separate privileged app whose staging file is more authoritative than its
   # document-provider export.
   if ! adb_any get-state >/dev/null 2>&1; then
-    echo "logcat: no adb transport — adbd's TCP mode does not survive a reboot"
-    echo "        restore it over USB with: sinnix-phone adb-restore"
+    echo "logcat: no authenticated ADB transport to the enrolled phone" >&2
+    echo "        check Wireless debugging and LAN discovery, or use authorized USB" >&2
     exit 1
   fi
   ensure_device_capture_settings

@@ -100,7 +100,8 @@ LAN addresses; discovery checks the host key and login before remembering an
 address. ADB uses the serial enrolled over USB (`adb-serial` in the phone
 state directory, or `SINNIX_PHONE_ADB_SERIAL`; `SINNIX_PHONE_ADB_ENDPOINT` for
 an explicit address) and finds wireless debugging through Avahi. Legacy port
-5555 is never opened.
+5555 is never opened. Prime allows incoming mDNS on its wired LAN interface so
+the next pull can find the phone when its wireless debugging port changes.
 
 `adb-restore --persistent` installs a Magisk boot hook that re-enables
 wireless debugging whenever the phone joins a trusted Wi-Fi network (it checks
