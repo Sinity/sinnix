@@ -172,6 +172,7 @@ mkServiceModule {
               builtins.elem name [
                 "LYNCHPIN_REPO_ROOT"
                 "SINEX_ROOT"
+                "SCCACHE_CLIENT"
                 "SCCACHE_DIR"
                 "SCCACHE_SERVER_UDS"
                 "POLYLOGUE_ROOT"

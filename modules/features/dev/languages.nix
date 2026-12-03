@@ -49,6 +49,7 @@ mkFeatureModule {
       # (sinnix-cargo-target selects <root>/<uid>/<checkout>/target).
       sccacheDir = "${cargoCacheRoot}/${uid}/sccache";
       sccacheSocket = "/run/user/${uid}/sccache.sock";
+      sccacheClient = lib.getExe pkgs.sccache;
       cargoTarget = pkgs.writeShellScriptBin "sinnix-cargo-target" ''
         export SINNIX_CARGO_CACHE_ROOT=${lib.escapeShellArg cargoCacheRoot}
         exec ${scriptPkgs.sinnix-cargo-target}/bin/sinnix-cargo-target "$@"
@@ -101,6 +102,8 @@ mkFeatureModule {
         # through it when the variables below name it and the socket exists,
         # and never starts or stops a server itself.
         environment.variables = {
+          # The client must speak the protocol of the service using this socket.
+          SCCACHE_CLIENT = sccacheClient;
           SCCACHE_DIR = sccacheDir;
           SCCACHE_SERVER_UDS = sccacheSocket;
         };
@@ -139,7 +142,7 @@ mkFeatureModule {
           };
           serviceConfig = {
             ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${sccacheDir} ${sccacheDir}-tmp";
-            ExecStart = "${pkgs.sccache}/bin/sccache";
+            ExecStart = sccacheClient;
             Slice = "agent.slice";
             Restart = "on-failure";
             RestartSec = "2s";
