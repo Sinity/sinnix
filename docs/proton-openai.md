@@ -41,12 +41,10 @@ UID from Package Manager at each start. Tailscale keeps the Android VPN slot,
 and other applications keep their existing routes. Interface-scoped IPv4
 masquerading handles source addresses retained by Android's network service.
 App IPv6 is terminal because the phone kernel does not provide IPv6 NAT.
-The app's queries to Tailscale's DNS resolver stay on Tailscale's route;
-internet destinations use the Proton tunnel.
-Startup discovers the current Tailscale DNS routing table, since Android can
-change its tunnel number after a reboot, and waits up to two minutes for it.
-If it remains unavailable, startup fails with the app's fail-closed routing
-left in place.
+Android's VPN routing carries ChatGPT's queries to Tailscale's DNS resolver
+whenever Tailscale installs its route. If Tailscale is unavailable, an output
+rule blocks the app's resolver packets from leaving through a non-VPN
+interface. Internet destinations use the Proton tunnel.
 
 The phone needs root, kernel WireGuard support, and `wireguard-tools` in the
 existing Sinnix Debian chroot. Use a separate Proton-generated profile from
