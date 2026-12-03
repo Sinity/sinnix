@@ -71,6 +71,15 @@ let
   realmFsUuid = "43701cf7-7880-4e0c-9725-b6e12d91898a";
   realmFsDevice = "/dev/disk/by-uuid/${realmFsUuid}";
   realmDiscard = "discard=async";
+  kingstonFsUuid = "9fb6081a-b6e0-46be-8312-1cf1bfe43579";
+  polylogueIndex = "${config.sinnix.services.polylogue.dataHome}/polylogue/index";
+  checkPolylogueIndex = pkgs.writeShellScript "check-polylogue-index-mount" ''
+    # Resolving /. starts the automount, if it has not been used yet.
+    index=${lib.escapeShellArg polylogueIndex}
+    test -d "$index/." || exit 1
+    uuid="$(${pkgs.util-linux}/bin/findmnt -nr -t btrfs -o UUID --target "$index/.")"
+    test "$uuid" = ${lib.escapeShellArg kingstonFsUuid}
+  '';
 
   # Initrd scaffold: early-boot placeholders derived from persistence config
   scaffoldCfg = config.sinnix.persistence.initrdScaffold;
@@ -241,13 +250,30 @@ in
     };
 
     "/mnt/nvme-1tb" = {
-      device = "/dev/disk/by-uuid/9fb6081a-b6e0-46be-8312-1cf1bfe43579";
+      device = "/dev/disk/by-uuid/${kingstonFsUuid}";
       fsType = "btrfs";
       options = [
         "compress=zstd"
         "noatime"
         "discard=async"
         "nofail"
+      ];
+    };
+
+    # Authoritative originals and large-source scratch stay together on
+    # Realm. Mount only the derived index from the Kingston.
+    "${polylogueIndex}" = {
+      device = "/dev/disk/by-uuid/${kingstonFsUuid}";
+      fsType = "btrfs";
+      depends = [
+        realmRoot
+        "/mnt/nvme-1tb"
+      ];
+      options = [
+        "subvol=/polylogue-index"
+        "noatime"
+        "nofail"
+        "x-systemd.automount"
       ];
     };
 
@@ -284,6 +310,9 @@ in
     };
 
   };
+
+  home-manager.users.${username}.systemd.user.services.polylogue-live.Service.ExecCondition =
+    toString checkPolylogueIndex;
 
   systemd = {
     # Btrfs owns a filesystem BDI, separate from the block device's BDI.

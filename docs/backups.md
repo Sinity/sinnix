@@ -265,6 +265,12 @@ that list complete when an archive moves because queued snapshots still
 contain its earlier directory. Raw segments, archive databases and purchased
 vectors remain covered.
 
+On sinnix-prime the live `index/` mounts the Kingston's `polylogue-index`
+subvolume. The daemon checks the mount before opening the archive and
+skips startup if the disk is unavailable. Start the unit again after
+restoring the mount. The authoritative `archive/` and capture
+`scratch/` remain on Realm.
+
 Snapshot inputs are bind-mounted at stable paths under
 `/run/borgbackup-snapshot-inputs`. Borg keeps `ctime,size,inode` validation;
 Btrfs snapshots preserve inode numbers. Hourly jobs use a separate cache
