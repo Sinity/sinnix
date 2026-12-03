@@ -24,6 +24,11 @@ sweep. `btrbk.timer` keeps taking snapshots and deleting them by count. The
 nightly dumps (Polylogue, telemetry) and the Sinex backup pair are started
 only by the coordinator, so they pause too.
 
+On sinnix-prime, the HGST at `/outer-realm` is mounted read-only for
+recovery. Use `borg --bypass-lock` for read operations against its existing
+repositories. Archive writers and automated scrubs of this filesystem stay
+off while it serves as the recovery source.
+
 `sinnix-backup plan <label>` (`persist`, `realm` or `genome`) shows what the
 drain would do, without taking the Borg lock or changing anything: the policy
 hash, each queued snapshot with the archive name and complete `borg create`

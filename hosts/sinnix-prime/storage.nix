@@ -10,8 +10,7 @@ let
     Slice = "background.slice";
     CPUWeight = 5;
   };
-  # Each filesystem is on its own device (/ SATA SSD, /realm NVMe,
-  # /outer-realm HDD), so their night passes run side by side.
+  # Root and Realm are on different devices, so their night passes run side by side.
   scrubTargets = {
     root = {
       mountpoint = "/";
@@ -20,10 +19,6 @@ let
     realm = {
       mountpoint = "/realm";
       cycleDays = 30;
-    };
-    outer-realm = {
-      mountpoint = "/outer-realm";
-      cycleDays = 91;
     };
   };
   mkScrubService = name: fs: {
@@ -72,7 +67,18 @@ let
   realmFsDevice = "/dev/disk/by-uuid/${realmFsUuid}";
   realmDiscard = "discard=async";
   kingstonFsUuid = "9fb6081a-b6e0-46be-8312-1cf1bfe43579";
+  kingstonMount = "/mnt/nvme-1tb";
+  polylogueScratch = "${kingstonMount}/polylogue-scratch";
   polylogueIndex = "${config.sinnix.services.polylogue.dataHome}/polylogue/index";
+  checkKingston = pkgs.writeShellScript "check-kingston-mount" ''
+    # Resolving /. starts the automount, if it has not been used yet.
+    test -d "$1/." || exit 1
+    uuid="$(${pkgs.util-linux}/bin/findmnt -nr -t btrfs -o UUID --target "$1/.")"
+    if [ "$uuid" != ${lib.escapeShellArg kingstonFsUuid} ]; then
+      printf 'Expected the Kingston filesystem at %s\n' "$1" >&2
+      exit 1
+    fi
+  '';
   checkPolylogueIndex = pkgs.writeShellScript "check-polylogue-index-mount" ''
     # Resolving /. starts the automount, if it has not been used yet.
     index=${lib.escapeShellArg polylogueIndex}
@@ -249,7 +255,7 @@ in
       ];
     };
 
-    "/mnt/nvme-1tb" = {
+    "${kingstonMount}" = {
       device = "/dev/disk/by-uuid/${kingstonFsUuid}";
       fsType = "btrfs";
       options = [
@@ -267,7 +273,7 @@ in
       fsType = "btrfs";
       depends = [
         realmRoot
-        "/mnt/nvme-1tb"
+        kingstonMount
       ];
       options = [
         "subvol=/polylogue-index"
@@ -281,12 +287,13 @@ in
     # of @, wiped every boot by the rollback-root initrd script) and populated
     # from /persist bind-mounts plus Home Manager activation.
 
-    # 6TB HGST
+    # The damaged HGST is a recovery source. Keep its original bytes and Borg history readable.
     "${outerRealm}" = {
       device = "/dev/disk/by-uuid/250683a9-c13f-4546-a29b-a743f3babb43";
       fsType = "btrfs";
       options = [
-        "compress=zstd"
+        "ro"
+        "rescue=nologreplay"
         "noatime"
         "nofail"
       ];
@@ -350,12 +357,10 @@ in
     # with its progress kept, and the next night resumes it until it finishes.
     #   /            monthly    315 GiB   about one night
     #   /realm       monthly    2.9 TiB   about six nights
-    #   /outer-realm quarterly  4.9 TiB   HDD (separate device), several nights
     # A new pass starts when the last completed one is older than the cycle;
     # completion dates live in /var/lib/sinnix-scrub.
     services.sinnix-scrub-root = mkScrubService "root" scrubTargets.root;
     services.sinnix-scrub-realm = mkScrubService "realm" scrubTargets.realm;
-    services.sinnix-scrub-outer-realm = mkScrubService "outer-realm" scrubTargets.outer-realm;
     services.sinnix-scrub-window-end = {
       description = "End the night scrub window";
       serviceConfig.Type = "oneshot";
@@ -365,7 +370,6 @@ in
     };
     timers.sinnix-scrub-root = scrubTimer;
     timers.sinnix-scrub-realm = scrubTimer;
-    timers.sinnix-scrub-outer-realm = scrubTimer;
     timers.sinnix-scrub-window-end = {
       wantedBy = [ "timers.target" ];
       timerConfig.OnCalendar = "*-*-* 07:00:00";
@@ -478,6 +482,33 @@ in
         chown ${username}:${primaryGroupName} ${lib.escapeShellArg polylogueDbRoot}
         chmod 0700 ${lib.escapeShellArg polylogueDbRoot}
         chattr +C ${lib.escapeShellArg polylogueDbRoot} || true
+      '';
+    };
+
+    services.sinnix-polylogue-scratch = {
+      description = "Prepare private Polylogue replay scratch on the Kingston";
+      wantedBy = [ "multi-user.target" ];
+      unitConfig.RequiresMountsFor = [ kingstonMount ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      path = [
+        pkgs.btrfs-progs
+        pkgs.coreutils
+      ];
+      script = ''
+        set -eu
+        ${checkKingston} ${lib.escapeShellArg kingstonMount}
+        scratch=${lib.escapeShellArg polylogueScratch}
+        test ! -L "$scratch"
+        if [ ! -e "$scratch" ]; then
+          btrfs subvolume create "$scratch"
+        fi
+        ${checkKingston} "$scratch"
+        btrfs subvolume show "$scratch" >/dev/null
+        chown ${username}:${primaryGroupName} "$scratch"
+        chmod 0700 "$scratch"
       '';
     };
 
