@@ -8,8 +8,7 @@
 # - WiFi: WPA3/WPA2-mixed, both bands, EU regulatory domain (PL)
 # - DNS-over-HTTPS: Cloudflare via https-dns-proxy, dnsmasq as local cache
 # - Adblock: adblock-fast DNS-level blocking for all LAN devices
-# - SQM: fq_codel at 270 Mbps (90% of 300M WAN, fq_codel chosen over CAKE for
-#   MT7621 CPU budget — CAKE caps at ~100-150 Mbps on this SoC)
+# - Software flow offloading for the 300 Mbps WAN
 # - UPnP/NAT-PMP: auto port-forwarding for gaming/P2P
 # - Bandwidth monitoring: nlbwmon per-device traffic stats
 # - Firewall: strict WAN reject, port-forward for Transmission
@@ -17,8 +16,6 @@
 #
 # === Hardware constraints ===
 # MT7621ST: dual-thread MIPS 1004Kc @ 880MHz, 128MB RAM, 128MB NAND
-# - SQM + flow_offloading are MUTUALLY EXCLUSIVE (offloaded flows bypass qdiscs)
-# - CAKE is too CPU-heavy at >150 Mbps; fq_codel is ~2x lighter
 # - AdGuard Home too RAM-heavy; adblock-fast uses ~2-3MB
 #
 # === Secrets ===
@@ -92,17 +89,6 @@ let
   };
 
   # ========================
-  # WAN / Uplink
-  # ========================
-  # ISP plan: ~300 Mbps down, ~100-150 Mbps up.
-  # SQM target set to 85-90% of line speed so the qdisc stays in control.
-  wan = {
-    downloadMbit = 270; # 90% of 300
-    uploadMbit = 120; # ~85% of ~140 (typical upload)
-    interface = "wan"; # OpenWrt interface name
-  };
-
-  # ========================
   # Port forwards
   # ========================
   portForwards = [
@@ -143,11 +129,6 @@ in
     # DNS-over-HTTPS proxy: Cloudflare upstream, local dnsmasq integration
     "https-dns-proxy"
     "luci-app-https-dns-proxy"
-
-    # SQM / fq_codel: bufferbloat control on WAN
-    # (fq_codel chosen over CAKE — CAKE caps at ~100-150 Mbps on MT7621)
-    "sqm-scripts"
-    "luci-app-sqm"
 
     # DNS-level ad blocking — lightweight, auto-updating blocklists
     # adblock-fast: dnsmasq-based, available in standard OpenWrt repos (unlike adblock-lean)
@@ -435,10 +416,9 @@ in
         input = "REJECT";
         output = "ACCEPT";
         forward = "REJECT";
-        # NOTE: flow_offloading DISABLED — it conflicts with SQM.
-        # Offloaded flows bypass qdiscs entirely, making SQM useless.
-        # If SQM is ever disabled, re-enable these for maximum throughput.
-        flow_offloading = false;
+        # Software offloading carries the full WAN rate on the MT7621.
+        # Keep software flow counters available to nlbwmon.
+        flow_offloading = true;
         flow_offloading_hw = false;
       };
 
@@ -577,26 +557,9 @@ in
       }) portForwards
     );
 
-    # ----------------------------------------------------------
-    # sqm — Smart Queue Management (fq_codel)
-    # fq_codel is ~2x lighter than CAKE on MIPS and handles 300 Mbps
-    # where CAKE would cap at ~100-150 Mbps on this MT7621 SoC.
-    # Set to 90% of line speed so the qdisc stays in control of the queue.
-    # ----------------------------------------------------------
-    sqm = {
-      wan_qos = mkSection "queue" {
-        enabled = true;
-        inherit (wan) interface;
-        qdisc = "fq_codel";
-        script = "simple.qos"; # fq_codel uses simple.qos, not piece_of_cake
-        linklayer = "ethernet";
-        overhead = 0; # Direct cable (no PPPoE); set to 44 if behind PPPoE
-        download = wan.downloadMbit * 1000; # kbps
-        upload = wan.uploadMbit * 1000;
-        # ECN: signal congestion via marking instead of dropping — helps under CGNAT
-        ingress_ecn = "ECN";
-        egress_ecn = "ECN";
-      };
+    # Offloaded flows bypass SQM. Disable the queue on existing installs.
+    sqm.wan_qos = mkSection "queue" {
+      enabled = false;
     };
 
     # ----------------------------------------------------------
@@ -743,8 +706,8 @@ in
           /etc/init.d/https-dns-proxy start
         fi
         if [ -f /etc/init.d/sqm ]; then
-          /etc/init.d/sqm enable
-          /etc/init.d/sqm start
+          /etc/init.d/sqm stop
+          /etc/init.d/sqm disable
         fi
         if [ -f /etc/init.d/miniupnpd ]; then
           /etc/init.d/miniupnpd enable 2>/dev/null || true

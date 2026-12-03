@@ -170,11 +170,14 @@ _: {
         echo ""
         echo "Services:"
 
-        # SQM: not a daemon — check if qdisc is active
-        if tc qdisc show dev wan 2>/dev/null | grep -q fq_codel; then
-          check_pass "SQM (fq_codel on wan)"
+        if nft list flowtable inet fw4 ft >/dev/null 2>&1 &&
+           [ "$(uci -q get firewall.defaults.flow_offloading_hw)" = "0" ]; then
+          check_pass "Software flow offloading"
         else
-          check_warn "SQM: fq_codel not active on wan"
+          check_fail "Software flow offloading is not active"
+        fi
+        if tc qdisc show dev wan 2>/dev/null | grep -q '^qdisc ingress '; then
+          check_fail "SQM ingress shaping still active on wan"
         fi
 
         # Daemon services

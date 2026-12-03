@@ -12,8 +12,7 @@
 #   - per-AP wifi association state via `ubus call hostapd.<ap> get_clients`,
 #     carrying signal strength, kept unbucketed as a presence signal.
 #
-# The R6220 is a 128MB-RAM MT7621 whose CPU budget already forced fq_codel
-# over CAKE (see hosts/sinnix-gw/default.nix), so this lane PULLS from prime
+# The R6220 is a 128MB-RAM MT7621, so this lane pulls from prime
 # over ssh on an infrequent timer rather than running or installing anything
 # on the router, and it never touches dnsmasq query logging -- full DNS query
 # logs are both the CPU-heaviest and the most sensitive stream on the network.
@@ -74,10 +73,8 @@ mkServiceModule {
       type = lib.types.ints.positive;
       default = 1800;
       description = ''
-        Seconds between polls. The router is a 128MB-RAM MT7621 that
-        already gave up CAKE for fq_codel on CPU grounds (see
-        hosts/sinnix-gw/default.nix); this lane pulls over ssh from prime
-        rather than running anything on the router, and 30 minutes keeps
+        Seconds between polls. This lane pulls over SSH from prime,
+        and 30 minutes keeps
         even that pull invisible while still resolving syslog rotation
         (log_size=512KB, observed to cover several days of this network's
         volume) well within one interval.
