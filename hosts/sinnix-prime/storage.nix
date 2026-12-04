@@ -318,8 +318,10 @@ in
 
   };
 
-  home-manager.users.${username}.systemd.user.services.polylogue-live.Service.ExecCondition =
-    toString checkPolylogueIndex;
+  home-manager.users.${username}.systemd.user.services.polylogue-live.Service = {
+    ExecCondition = toString checkPolylogueIndex;
+    Environment = [ "SQLITE_TMPDIR=${polylogueScratch}" ];
+  };
 
   systemd = {
     # Btrfs owns a filesystem BDI, separate from the block device's BDI.
@@ -486,7 +488,7 @@ in
     };
 
     services.sinnix-polylogue-scratch = {
-      description = "Prepare private Polylogue replay scratch on the Kingston";
+      description = "Prepare private Polylogue SQLite and replay scratch on the Kingston";
       wantedBy = [ "multi-user.target" ];
       unitConfig.RequiresMountsFor = [ kingstonMount ];
       serviceConfig = {
