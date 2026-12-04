@@ -1,5 +1,5 @@
 # Poll Logitech HID++ battery and BlueZ battery/audio transport records.
-# Solaar output is parsed by Codename; BlueZ uses one ObjectManager snapshot.
+# Read battery and identity features through Solaar and take one BlueZ ObjectManager snapshot.
 # Battery1 availability requires BlueZ experimental features (networking.nix).
 # Disconnected devices and inactive transports legitimately produce no records.
 {
@@ -18,18 +18,20 @@ let
   parseBluez = pkgs.writeText "capture-peripherals-parse-bluez.py" (
     builtins.readFile ../../pkgs/sinnix-capture-peripherals/parse_bluez.py
   );
-  parseSolaar = pkgs.writeText "capture-peripherals-parse-solaar.py" (
-    builtins.readFile ../../pkgs/sinnix-capture-peripherals/parse_solaar.py
+  batteries = pkgs.writeText "logitech-batteries.py" (
+    builtins.readFile ../../pkgs/sinnix-capture-peripherals/logitech_batteries.py
   );
 
   poller = pkgs.writeShellApplication {
     name = "capture-peripherals-poll";
     runtimeInputs = [
-      pkgs.solaar
       pkgs.systemd # busctl
       pkgs.jq
       pkgs.python3
       pkgs.coreutils
+    ];
+    runtimeEnv.PYTHONPATH = pkgs.python3Packages.makePythonPath [
+      (pkgs.python3Packages.toPythonModule pkgs.solaar)
     ];
     text = builtins.readFile ../../pkgs/sinnix-capture-peripherals/poll.sh;
   };
@@ -56,7 +58,7 @@ mkServiceModule {
           name = "peripherals-logitech";
           path = "${peripheralsRoot}/logitech";
           cadenceSeconds = cfg.intervalSec;
-          # A receiver with nothing paired, or an empty result if solaar sees
+          # A receiver with nothing paired, or an empty result if there is
           # no receiver at all, is a legitimate desk state -- staleness here
           # only means the poll itself stopped happening.
           staleAfterSeconds = cfg.intervalSec * 4;
@@ -83,7 +85,7 @@ mkServiceModule {
         "${scriptPkgs.sinnix-capture}/bin/sinnix-capture"
         peripheralsRoot
         "${parseBluez}"
-        "${parseSolaar}"
+        "${batteries}"
       ];
       poll.timer = {
         intervalSec = cfg.intervalSec;
