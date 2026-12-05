@@ -87,7 +87,10 @@ let
     ];
   };
   polylogueScratch = "${kingstonMount}/polylogue-scratch";
-  polylogueIndex = "${config.sinnix.services.polylogue.dataHome}/polylogue/index";
+  polylogueHome = "${config.sinnix.services.polylogue.dataHome}/polylogue";
+  polylogueIndex = "${polylogueHome}/index";
+  polylogueArchive = "${polylogueHome}/archive";
+  polylogueArchiveSubvolume = "polylogue-archive";
   checkKingston = pkgs.writeShellScript "check-kingston-mount" ''
     # Resolving /. starts the automount, if it has not been used yet.
     test -d "$1/." || exit 1
@@ -97,12 +100,16 @@ let
       exit 1
     fi
   '';
-  checkPolylogueIndex = pkgs.writeShellScript "check-polylogue-index-mount" ''
+  checkPolylogueStorage = pkgs.writeShellScript "check-polylogue-storage" ''
     # Resolving /. starts the automount, if it has not been used yet.
-    index=${lib.escapeShellArg polylogueIndex}
-    test -d "$index/." || exit 1
-    uuid="$(${pkgs.util-linux}/bin/findmnt -nr -t btrfs -o UUID --target "$index/.")"
-    test "$uuid" = ${lib.escapeShellArg kingstonFsUuid}
+    for dir in ${
+      lib.escapeShellArgs [
+        polylogueIndex
+        polylogueArchive
+      ]
+    }; do
+      ${checkKingston} "$dir" || exit 1
+    done
   '';
 
   # Initrd scaffold: early-boot placeholders derived from persistence config
@@ -115,6 +122,10 @@ let
 in
 {
   sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
+  sinnix.backup.polylogueArchive = {
+    volume = kingstonMount;
+    subvolume = "development/${polylogueArchiveSubvolume}";
+  };
   # 2026-11-23: the operator turned archive backups off for now. Borg units
   # stay defined for manual starts; btrbk snapshots keep their schedule.
   sinnix.backup.archive.enable = false;
@@ -288,6 +299,8 @@ in
 
     # Authoritative originals and large-source scratch stay together on
     # Realm. Mount only the derived index from the Kingston.
+    "${polylogueArchive}" = developmentMount polylogueArchiveSubvolume;
+
     "${polylogueIndex}" = {
       device = "/dev/disk/by-uuid/${kingstonFsUuid}";
       fsType = "btrfs";
@@ -339,7 +352,7 @@ in
   };
 
   home-manager.users.${username}.systemd.user.services.polylogue-live.Service = {
-    ExecCondition = toString checkPolylogueIndex;
+    ExecCondition = toString checkPolylogueStorage;
     Environment = [ "SQLITE_TMPDIR=${polylogueScratch}" ];
   };
 

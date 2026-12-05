@@ -10,6 +10,8 @@
   genomeRoot,
   archiveEnable,
   genomeSnapshots,
+  polylogueArchive,
+  polylogueArchiveSnapshots,
   dumpUnits,
   archiveUnits,
   finalUnits,
@@ -45,7 +47,8 @@ let
     "borgbackup-job-realm"
     "borgbackup-job-persist"
   ]
-  ++ lib.optional (genomeRoot != null) "borgbackup-job-genome";
+  ++ lib.optional (genomeRoot != null) "borgbackup-job-genome"
+  ++ lib.optional (polylogueArchive != null) "borgbackup-job-polylogue-archive";
   plConfig = config.sinnix.services.polylogue;
   admission = "${scriptPkgs.sinnix-backup}/bin/sinnix-backup-admission";
   admissionArgs = lib.optionalString plConfig.enable (
@@ -140,14 +143,18 @@ in
         "persist.mount"
         "realm.mount"
       ];
-      unitConfig.RequiresMountsFor = lib.optional (genomeRoot != null) genomeRoot;
+      unitConfig.RequiresMountsFor =
+        lib.optional (genomeRoot != null) genomeRoot
+        ++ lib.optional (polylogueArchive != null) polylogueArchive.volume;
     };
     execStart = sinnixBackup "take-snapshots";
     serviceConfig = {
       TimeoutStopSec = "15s";
-      ExecStartPre = lib.optional (
-        genomeRoot != null
-      ) "${pkgs.coreutils}/bin/install -d -m 0750 ${genomeSnapshots}";
+      ExecStartPre =
+        lib.optional (genomeRoot != null) "${pkgs.coreutils}/bin/install -d -m 0750 ${genomeSnapshots}"
+        ++ lib.optional (
+          polylogueArchive != null
+        ) "${pkgs.coreutils}/bin/install -d -m 0750 ${polylogueArchiveSnapshots}";
     };
     # One restore point per drain window.
     timer = calendar "*-*-* 00,06,12,18:00:00" false;
@@ -165,6 +172,16 @@ in
     serviceConfig = timeouts "24h";
     execStart = sinnixBackup "drain realm";
   })
+  (lib.mkIf (polylogueArchive != null) (
+    mkBackupJob "borgbackup-job-polylogue-archive" {
+      description = "Archive the live Polylogue snapshots into Borg";
+      unit = onBackupDisk [ ] // {
+        unitConfig.RequiresMountsFor = [ polylogueArchive.volume ];
+      };
+      serviceConfig = timeouts "4h";
+      execStart = sinnixBackup "drain polylogue-archive";
+    }
+  ))
   (lib.mkIf (genomeRoot != null) (
     mkBackupJob "borgbackup-job-genome" {
       description = "Archive verified genome snapshots from the HDD";
@@ -213,7 +230,9 @@ in
       dumpUnits ++ [ "btrbk" ] ++ archiveUnits ++ finalUnits
     );
     # The children's budgets plus the dump and maintenance phases.
-    serviceConfig = timeouts (if genomeRoot == null then "56h15m" else "80h15m");
+    serviceConfig = timeouts "${
+      toString (56 + (if genomeRoot == null then 0 else 24) + (if polylogueArchive == null then 0 else 4))
+    }h15m";
     execStart = sinnixBackup "nightly";
     # The boot trigger also resumes a night interrupted after the calendar fired.
     timer = calendar "*-*-* 03:05:00" true // {

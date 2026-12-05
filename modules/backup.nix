@@ -46,6 +46,9 @@ let
     "${name}-shm"
   ]) polylogueDbNames;
   polylogueArchiveRoot = config.sinnix.runtime.inventory.polylogue.archiveRoot;
+  inherit (backupCfg) polylogueArchive;
+  polylogueArchiveSnapshots =
+    if polylogueArchive == null then null else "${polylogueArchive.volume}/.btrfs/polylogue-archive";
   polylogueHourlyDatabases = [
     "inputs"
     "authored"
@@ -328,6 +331,7 @@ let
     ++ [
       "borgbackup-job-sinex-blobs"
       "borgbackup-job-realm"
+      "borgbackup-job-polylogue-archive"
       "borgbackup-job-genome"
       "borgbackup-job-persist"
       "sinex-backup"
@@ -420,6 +424,20 @@ let
         local_snapshots = null;
       };
     }
+    // lib.optionalAttrs (polylogueArchive != null) {
+      polylogue-archive = {
+        repository = "realm";
+        snapshot_directory = polylogueArchiveSnapshots;
+        name_glob = "polylogue-archive.*";
+        bind_path = "${borgSnapshotBindRoot}/polylogue-archive";
+        archive_prefix = "polylogue-archive";
+        replacement_suffix = "";
+        coverage = mkCoverage "polylogue-archive" [ ];
+        create_check = true;
+        files_cache_suffix = "polylogue-archive";
+        local_snapshots = localSnapshots;
+      };
+    }
     // lib.optionalAttrs (backupCfg.genomeRoot != null) {
       genome = {
         repository = "realm";
@@ -443,6 +461,7 @@ let
         "realm"
         "persist"
       ]
+      ++ lib.optional (polylogueArchive != null) "polylogue-archive"
       ++ lib.optional (backupCfg.genomeRoot != null) "genome";
       verify_unit = "borgbackup-verify.service";
       acquisition_policy = acquisitionPolicy;
@@ -519,7 +538,9 @@ let
         # Active series keep recent, daily, weekly and monthly points; retired ones expire.
         repositories = [
           (keep "persist" "persist-* hourly-persist-*" "sinnix-prime-persist-*")
-          (keep "realm" "realm-* genome-genome.*" "sinnix-prime-realm-* machine-telemetry-dumps-*")
+          (keep "realm" "realm-* genome-genome.* polylogue-archive-*"
+            "sinnix-prime-realm-* machine-telemetry-dumps-*"
+          )
           (keep "sinex-blobs" "sinex-blobs-*" "")
         ]
         ++ map (repository: keep repository "sinex-core-*" "") sinexRepositoryNames
@@ -546,6 +567,7 @@ let
           "realm"
           "sinex-blobs"
         ]
+        ++ lib.optional (polylogueArchive != null) "polylogue-archive"
         ++ lib.optionals (sinexRepositoryNames != [ ]) [
           "sinex"
           "sinex-keys"
@@ -593,6 +615,14 @@ let
 
     # / is ephemeral; borgbackup-root-snapshots archives the initrd's root snapshots.
 
+  ''
+  + lib.optionalString (polylogueArchive != null) ''
+    volume ${polylogueArchive.volume}
+      snapshot_dir .btrfs/polylogue-archive
+      subvolume ${polylogueArchive.subvolume}
+        snapshot_name polylogue-archive
+        group polylogue-archive
+        snapshot_preserve_min all
   ''
   + lib.optionalString (backupCfg.genomeRoot != null) ''
     volume ${neoOuterRealm}
@@ -657,6 +687,18 @@ in
         and the archive freshness lanes are dropped. btrbk snapshots and their
         deletion by count stay scheduled either way.
       '';
+    };
+    polylogueArchive = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            volume = lib.mkOption { type = lib.types.path; };
+            subvolume = lib.mkOption { type = lib.types.str; };
+          };
+        }
+      );
+      default = null;
+      description = "Btrfs volume and relative subvolume when the live Polylogue archive is outside the Realm snapshot.";
     };
     genomeRoot = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
@@ -733,6 +775,12 @@ in
               resources = drainResources;
               captures = archiveCaptures [ (drainCapture "realm" "freshness realm") ];
             };
+            borgbackup-job-polylogue-archive = lib.mkIf (polylogueArchive != null) (
+              watchedUnit "borgbackup-job-polylogue-archive" {
+                resources = drainResources;
+                captures = archiveCaptures [ (drainCapture "polylogue-archive" "freshness polylogue-archive") ];
+              }
+            );
             borgbackup-job-genome = lib.mkIf (backupCfg.genomeRoot != null) (
               watchedUnit "borgbackup-job-genome" {
                 resources = drainResources;
@@ -800,6 +848,8 @@ in
           backupConfig
           borgRepoRoot
           genomeSnapshots
+          polylogueArchive
+          polylogueArchiveSnapshots
           dumpUnits
           archiveUnits
           finalUnits
