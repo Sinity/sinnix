@@ -22,6 +22,9 @@ def _fake_nix(bin_dir: Path, log: Path) -> None:
         "#!/bin/sh\n"
         'if [ "$1" = "--version" ]; then echo "nix (Nix) 9.9"; exit 0; fi\n'
         f'echo realized >> "{log}"\n'
+        'while [ "$1" != --profile ]; do shift; done\n'
+        'ln -sfn "$0" "$2-1-link"\n'
+        'ln -sfn "$2-1-link" "$2"\n'
         "echo 'export DEVENV_MARK=from-cache'\n"
     )
     script.chmod(0o755)
@@ -57,6 +60,24 @@ def test_an_undeclared_file_edit_reuses_the_realization(
     assert first == second
     assert log.read_text().count("realized") == 1
     assert "DEVENV_MARK=from-cache" in first.read_text()
+
+
+def test_missing_profile_realizes_again_and_expired_roots_are_released(workdir):
+    tree, log = workdir
+    script = devenv.realize(tree, INPUTS)
+    profile = script.with_suffix(".profile")
+    assert profile.exists()
+    profile.unlink()
+    assert devenv.realize(tree, INPUTS) == script
+    assert log.read_text().count("realized") == 2
+    assert profile.exists()
+
+    (tree / "flake.nix").write_text("changed")
+    os.utime(script, (0, 0))
+    assert devenv.realize(tree, INPUTS) != script
+    assert not script.exists()
+    assert not profile.is_symlink()
+    assert not Path(f"{profile}-1-link").is_symlink()
 
 
 @pytest.mark.parametrize("changed", ["flake.nix", "flake.lock", "nix/shell.sh"])

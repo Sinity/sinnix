@@ -7,7 +7,8 @@ the devShell, which costs seconds on every job run right after an edit. The
 realized environment (``nix print-dev-env``) depends only on the files the
 devShell evaluation reads, which the project declares as its cache inputs,
 and on the working directory, which nix embeds as the build outputs' prefix.
-Those, plus the nix version, key the cached script; any change re-evaluates.
+Those, plus the Nix version, key the cached script. A Nix profile keeps the
+realized environment available for the cache entry's lifetime.
 The script ends by running the project's shellHook, so per-run setup that
 reads other files (a dependency sync, for one) still happens every time. Each
 command gets private temporary storage, removed after it exits; stop signals
@@ -104,11 +105,24 @@ def realize(workdir: Path, inputs: Sequence[str]) -> Path:
     directory = cache_dir()
     key = cache_key(workdir, inputs, _nix_version())
     script = directory / f"{key}.sh"
-    if script.is_file():
-        os.utime(script)
-        return script
+    profile = directory / f"{key}.profile"
+    if script.is_file() and profile.exists():
+        try:
+            os.utime(script)
+        except FileNotFoundError:
+            pass
+        else:
+            return script
+    directory.mkdir(parents=True, exist_ok=True)
     completed = subprocess.run(
-        ["nix", "print-dev-env", "--accept-flake-config", str(workdir)],
+        [
+            "nix",
+            "print-dev-env",
+            "--accept-flake-config",
+            "--profile",
+            str(profile),
+            str(workdir),
+        ],
         cwd=workdir,
         capture_output=True,
         check=False,
@@ -118,7 +132,6 @@ def realize(workdir: Path, inputs: Sequence[str]) -> Path:
             "nix print-dev-env failed: "
             + completed.stderr.decode(errors="replace").strip()[-2000:]
         )
-    directory.mkdir(parents=True, exist_ok=True)
     atomic_publish(script, completed.stdout, fsync=False)
     _sweep(directory)
     return script
@@ -130,6 +143,10 @@ def _sweep(directory: Path) -> None:
         try:
             if entry.stat().st_mtime < cutoff:
                 entry.unlink()
+                profile = entry.with_suffix(".profile")
+                profile.unlink(missing_ok=True)
+                for generation in directory.glob(f"{profile.name}-*-link"):
+                    generation.unlink(missing_ok=True)
         except FileNotFoundError:
             continue
 
