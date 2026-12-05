@@ -1421,17 +1421,17 @@
       },
       "locked": {
         "exportIgnore": true,
-        "lastModified": 1796496709,
-        "narHash": "sha256-wfyf8OwzSn06QUNSJg1wRBAhzl9Iqbz9HWP+H6K+l6c=",
+        "lastModified": 1796500068,
+        "narHash": "sha256-OxD9d5wUpzubCZPKF3JDz5yBFJDSWvS/AFm8X/XJ1UE=",
         "ref": "refs/heads/master",
-        "rev": "e360674664f4400a1d006f9a1b59de08a165b444",
+        "rev": "c6568d2ea298b0bf908dcffd7c2519a128db93f7",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
       },
       "original": {
         "exportIgnore": true,
-        "rev": "e360674664f4400a1d006f9a1b59de08a165b444",
+        "rev": "c6568d2ea298b0bf908dcffd7c2519a128db93f7",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
