@@ -1104,6 +1104,60 @@ def test_unit_wait_backs_off_to_a_bounded_poll_rate(
     assert observations[0] < 600 / run_module.UNIT_POLL_MAX_SECONDS + 20
 
 
+def test_main_pid_exit_prompts_a_snapshot_without_classifying_the_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    running = {"LoadState": "loaded", "ActiveState": "active", "MainPID": "4200"}
+    terminal = {"LoadState": "loaded", "ActiveState": "failed", "Result": "timeout"}
+    observations = iter([running, running, terminal])
+    opened: list[int] = []
+    sleeps: list[float] = []
+
+    def gone(pid: int) -> int:
+        opened.append(pid)
+        raise ProcessLookupError
+
+    monkeypatch.setattr(run_module, "_unit_snapshot", lambda unit: next(observations))
+    monkeypatch.setattr(run_module.os, "pidfd_open", gone, raising=False)
+    monkeypatch.setattr(run_module.time, "sleep", sleeps.append)
+
+    assert run_module._wait_for_unit("fixture.service") == terminal
+    assert opened == [4200]
+    # The first exit hint triggers an immediate read. If systemd still reports
+    # that PID, back off instead of waking repeatedly on its exit.
+    assert sleeps == [run_module.UNIT_POLL_INITIAL_SECONDS]
+
+
+def test_main_pid_wait_is_bounded_by_the_next_systemd_observation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    running = {"LoadState": "loaded", "ActiveState": "active", "MainPID": "4200"}
+    observations = iter([running, {"LoadState": "not-found"}])
+    waits: list[int] = []
+    fd, write_fd = os.pipe()
+    os.close(write_fd)
+
+    def poll(timeout: int) -> list[tuple[int, int]]:
+        waits.append(timeout)
+        return []
+
+    # Reusing the PID between a snapshot and pidfd_open may attach to a
+    # different process. Even if that process stays alive, the unit's next
+    # status read still controls the result.
+    monkeypatch.setattr(run_module, "_unit_snapshot", lambda unit: next(observations))
+    monkeypatch.setattr(run_module.os, "pidfd_open", lambda pid: fd, raising=False)
+    monkeypatch.setattr(
+        run_module.select,
+        "poll",
+        lambda: SimpleNamespace(register=lambda *args: None, poll=poll),
+    )
+
+    assert run_module._wait_for_unit("fixture.service") == {}
+    assert waits == [round(run_module.UNIT_POLL_INITIAL_SECONDS * 1000)]
+    with pytest.raises(OSError):
+        os.fstat(fd)
+
+
 def test_retry_discards_predecessor_cancel_but_keeps_new_attempt_cancel(
     tmp_path: Path,
     fake_systemd: FakeSystemd,

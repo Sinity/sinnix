@@ -19,9 +19,10 @@ after the wrapper has read its status ends whatever remains in it
 (``KillMode=control-group``). Without ``--no-block``,
 ``systemd-run`` waits for unit startup; ``Type=exec`` makes its successful
 return confirm the command was exec'd before releasing the allocation lock.
-After that, the wrapper observes service completion while a canceller can
-stop the unit without this wrapper's help. RemainAfterExit retains terminal
-status until the wrapper reads it, then the wrapper stops and releases its unit.
+After that, the main process exiting wakes the wrapper to read systemd's
+status. A canceller can stop the unit without this wrapper's help.
+RemainAfterExit retains terminal status until the wrapper reads it, then the
+wrapper stops and releases its unit.
 
 """
 
@@ -33,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -70,7 +72,7 @@ USER_BUS_CONNECTION_REFUSED = (
 # Every running job's wrapper polls its unit through the user manager. A fixed
 # 50 ms poll is 20 `systemctl show` calls a second per job; with two dozen jobs
 # that saturates the manager, which then never dispatches queued unit starts.
-# Start fast for short jobs, then back off to a bounded completion latency.
+# Watch the main process for exit and back off on manager observations.
 UNIT_POLL_INITIAL_SECONDS = 0.05
 UNIT_POLL_MAX_SECONDS = 2.0
 
@@ -509,7 +511,7 @@ def _unit_snapshot(unit: str) -> dict[str, str] | None:
     shown = _systemctl(
         "show",
         "-p",
-        "LoadState,ActiveState,SubState,Result,ExecMainStatus,ExecMainCode,Type,ActiveEnterTimestampMonotonic,Job,MemoryPeak",
+        "LoadState,ActiveState,SubState,Result,MainPID,ExecMainStatus,ExecMainCode,Type,ActiveEnterTimestampMonotonic,Job,MemoryPeak",
         unit,
     )
     if shown is None:
@@ -539,6 +541,27 @@ def _unit_is_terminal(properties: Mapping[str, str]) -> bool:
     )
 
 
+def _wait_for_main_exit(pid: str, delay: float) -> bool | None:
+    """Watch for exit within the poll interval, or return None if unavailable."""
+    if not pid.isdecimal() or int(pid) == 0 or not hasattr(os, "pidfd_open"):
+        return None
+    try:
+        fd = os.pidfd_open(int(pid))
+    except ProcessLookupError:
+        # The process may have exited between the snapshot and registration.
+        return True
+    except OSError:
+        return None
+    try:
+        waiter = select.poll()
+        waiter.register(fd, select.POLLIN)
+        return bool(waiter.poll(round(delay * 1000)))
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def _wait_for_unit(unit: str) -> dict[str, str]:
     """Observe completion; systemd alone owns the queued command's deadline.
 
@@ -548,15 +571,27 @@ def _wait_for_unit(unit: str) -> dict[str, str]:
     proves command completion.
     """
     delay = UNIT_POLL_INITIAL_SECONDS
+    exited_pid = ""
     while True:
         properties = _unit_snapshot(unit)
+        pid = ""
         if properties is not None:
             load_state = properties.get("LoadState")
             if load_state and load_state != "loaded":
                 return {}
             if _unit_is_terminal(properties):
                 return properties
-        time.sleep(delay)
+            pid = properties.get("MainPID", "")
+        # A pidfd wakes the snapshot early. If the numeric PID was reused
+        # before pidfd_open, the same bounded snapshot interval still applies.
+        # The manager can briefly report a dead PID before recording its exit.
+        wait = _wait_for_main_exit(pid, delay) if pid != exited_pid else None
+        if wait is True:
+            exited_pid = pid
+            delay = UNIT_POLL_INITIAL_SECONDS
+            continue
+        if wait is None:
+            time.sleep(delay)
         delay = min(delay * 2, UNIT_POLL_MAX_SECONDS)
 
 
