@@ -65,6 +65,7 @@
     # after the Android client generates its fresh device ID.
     syncthing-media.enable = true;
     phone-inbox.enable = true;
+    phone-compare.enable = true;
     transmission = {
       enable = true;
       autoStart = true;
