@@ -1359,9 +1359,14 @@ WITH boundaries AS (
         PARTITION BY b.boundary, pj.field ORDER BY length(pj.prefix) DESC
     ) = 1
 ), segments AS (
-    SELECT p.path, p.sha256, b.boundary
+    -- Join to disjoint half-open ranges. The last boundary ends the last
+    -- rule, so paths at or beyond it need no prefix judgment.
+    SELECT p.path, p.sha256, r.boundary
     FROM all_paths p
-    ASOF JOIN boundaries b ON p.path >= b.boundary
+    JOIN (
+        SELECT boundary, lead(boundary) OVER (ORDER BY boundary) AS next_boundary
+        FROM boundaries
+    ) r ON p.path >= r.boundary AND p.path < r.next_boundary
 ), exact_matches AS (
     SELECT p.path, p.sha256, rj.field, rj.value, rj.confidence, rj.observation,
            rj.method, rj.evidence, NULL::VARCHAR AS via_prefix

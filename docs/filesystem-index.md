@@ -58,7 +58,8 @@ on a full scan remains the operational acceptance check (target <=1.5 times
 the resulting generation size).
 
 DuckDB sessions use a 1 GiB buffer and two workers, sized to the scan
-operation's 3G memory bound. Writers spill to a private directory under
+operation's 3G memory bound. Prefix judgments use disjoint lexical
+intervals so the join can spill when it cannot fit in memory. Writers spill to a private directory under
 `/realm/tmp/work` that is removed when the statement ends. A failure for lack
 of memory names that limit and where it is set. Read-only queries run in
 DuckDB's safe mode and cannot write files.

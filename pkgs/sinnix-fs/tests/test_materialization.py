@@ -935,7 +935,8 @@ def test_a_reader_that_stops_reports_its_own_error(tmp_path):
     assert result.returncode != 0
     assert "no_such_table" in result.stderr
 
-def test_prefix_segment_join_matches_component_aware_rule(tmp_path):
+@pytest.mark.parametrize("root_rule", [False, True])
+def test_prefix_segment_join_matches_component_aware_rule(tmp_path, root_rule):
     """Segments preserve exact paths and descendants, never similarly named siblings."""
     import json
     from sinnix_lib.judgments import read_judgments, resolve_judgments
@@ -955,6 +956,7 @@ def test_prefix_segment_join_matches_component_aware_rule(tmp_path):
     rows = [
         dict(target="prefix:" + p,field="topic",value=v,method="operator",evidence="fixture",ts="2026-01-01T00:00:00Z")
         for p,v in [("/", "root"),("/realm","realm"),("/realm/a","a"),("/realm/a/b","b"),("/realm/Ω","omega")]
+        if root_rule or p != "/"
     ]
     ledger_path=tmp_path/"judgments.jsonl"
     ledger_path.write_text("".join(json.dumps(r)+"\n" for r in rows))
@@ -965,5 +967,9 @@ def test_prefix_segment_join_matches_component_aware_rule(tmp_path):
     result=subprocess.run(["duckdb",str(db),"-json","-c","SELECT path,value FROM inherited_judgments WHERE field='topic'"],capture_output=True,text=True,check=True)
     actual={r["path"]:r["value"] for r in json.loads(result.stdout)}
     ledger=read_judgments(ledger_path)
+    expected = {}
     for path in paths:
-        assert actual[path] == resolve_judgments(ledger,path)["topic"]["value"]
+        topic = resolve_judgments(ledger, path).get("topic")
+        if topic is not None:
+            expected[path] = topic["value"]
+    assert actual == expected
