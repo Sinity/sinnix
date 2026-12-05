@@ -147,12 +147,7 @@ in
         # and agent CLIs at 300, so a build is the victim.
         systemd.tmpfiles.rules = [
           "w /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000"
-          # ksmd merges only memory that opted in (Chrome's unit sets
-          # MemoryKSM, browser.nix); the advisor sizes each scan to a target
-          # pass time instead of a fixed page count, bounding its CPU.
-          "w /sys/kernel/mm/ksm/advisor_mode - - - - scan-time"
         ];
-        hardware.ksm.enable = true;
 
         # No polkit password dialogs for wheel on unit management and power
         # actions: wheel already has NOPASSWD sudo, so the prompt is friction with
