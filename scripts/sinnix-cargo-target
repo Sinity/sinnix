@@ -24,6 +24,12 @@ cargo_needs_target() {
       ;;
     --color=* | --config=* | -C?* | -Z?*) shift ;;
     --help | -h | --version | -V | --list | help | version | metadata | locate-project | read-manifest | pkgid | tree | verify-project) return 1 ;;
+    nextest)
+      case "${2:-}" in
+      --help | -h | --version | -V) return 1 ;;
+      *) return 0 ;;
+      esac
+      ;;
     *) return 0 ;;
     esac
   done
