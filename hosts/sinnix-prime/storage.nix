@@ -58,6 +58,7 @@ let
     neoOuterRealm
     ;
   username = config.sinnix.user.name;
+  home = config.users.users.${username}.home;
   primaryGroupName = config.users.users.${username}.group;
   # CLI, daemon, and XDG consumers share one archive directory.
   polylogueDbRoot = config.sinnix.services.polylogue.dataDir;
@@ -229,6 +230,14 @@ in
     "${realmRoot}/tmp/work" = developmentMount "scratch";
     "${realmRoot}/state/cache/cargo" = developmentMount "cargo";
     "/var/cache/nix-build" = developmentMount "nix-build";
+    "${realmRoot}/state/cache/uv" = developmentMount "uv";
+
+    # Explicit working caches avoid contention with the system SSD.
+    "${home}/.cargo/registry" = developmentMount "cargo-registry";
+    "${home}/.cargo/git" = developmentMount "cargo-git";
+    "${home}/.cache/go-build" = developmentMount "go-build";
+    "${home}/.cache/uv" = developmentMount "uv-home";
+    "${home}/.cache/media-preview-cache" = developmentMount "media-preview";
 
     # Retained Sinex cache mount. Its retirement belongs to the product's
     # storage migration. /realm/state/cache is excluded from backups
