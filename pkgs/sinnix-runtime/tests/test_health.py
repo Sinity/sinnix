@@ -19,6 +19,22 @@ import pytest
 from sinnix_lib.atomic_json import write_json_atomic
 from sinnix_runtime import health, pressure
 
+
+@pytest.mark.parametrize("ending", ["", "\n", "\n\n"])
+def test_payload_sample_across_blocks(tmp_path: Path, ending: str) -> None:
+    older = ['{"payload":"' + "ø" * 20_000 + '"}']
+    recent = [
+        json.dumps({"payload": f"{i} " + "é" * 300}, ensure_ascii=False)
+        for i in range(health.PAYLOAD_SAMPLE_SIZE + 2)
+    ]
+    contents = "\n".join(older + recent) + ending
+    path = tmp_path / "capture.jsonl"
+    path.write_text(contents, encoding="utf-8")
+
+    expected = contents.splitlines()[-health.PAYLOAD_SAMPLE_SIZE :]
+    assert health._payload_sample(path) == expected
+
+
 # Swap with headroom and nothing stalling: the swap lane's healthy path, held
 # fixed so these tests judge the inventory sweeps alone. The lane's own
 # behaviour is asserted in test_pressure.py.

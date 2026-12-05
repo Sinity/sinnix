@@ -804,6 +804,26 @@ def degenerate(value: Any) -> bool:
     return value is None or value == "" or value == {} or value == []
 
 
+def _payload_sample(path: Path) -> list[str]:
+    with path.open("rb") as source:
+        offset = source.seek(0, os.SEEK_END)
+        blocks: list[bytes] = []
+        separators = 0
+        # One extra separator covers a trailing newline and a partial record
+        # at the start of the first block.
+        while offset and separators <= PAYLOAD_SAMPLE_SIZE:
+            size = min(offset, 16 * 1024)
+            offset -= size
+            source.seek(offset)
+            block = source.read(size)
+            blocks.append(block)
+            separators += block.count(b"\n")
+    if offset:
+        blocks[-1] = blocks[-1].partition(b"\n")[2]
+    sample = b"".join(reversed(blocks)).decode("utf-8")
+    return sample.splitlines()[-PAYLOAD_SAMPLE_SIZE:]
+
+
 def sweep_payloads(captures: Iterable[dict[str, Any]], emitter: Emitter) -> None:
     """A lane can write at full cadence forever with every meaningful field
     null, and every staleness check calls it healthy. A field that is
@@ -826,9 +846,7 @@ def sweep_payloads(captures: Iterable[dict[str, Any]], emitter: Emitter) -> None
             continue
         newest = max(candidates, key=lambda entry: entry.stat().st_mtime)
         try:
-            lines = newest.read_text(encoding="utf-8").splitlines()[
-                -PAYLOAD_SAMPLE_SIZE:
-            ]
+            lines = _payload_sample(newest)
         except OSError:
             continue
         payloads = []
