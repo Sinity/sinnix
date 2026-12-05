@@ -17,6 +17,7 @@ mkServiceModule {
   name = "phone-compare";
   description = "Serve media comparisons to the enrolled phone";
   configFn = { config, ... }: {
+    boot.kernelModules = [ "tcp_bbr" ];
     sinnix.persistence.home.directories = [
       ".config/phone-compare"
       ".local/share/phone-compare"
