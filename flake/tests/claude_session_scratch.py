@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HOOK = Path(sys.argv[1])
 del sys.argv[1]
@@ -43,6 +44,16 @@ class SessionScratch(unittest.TestCase):
         hook.remove_ended(self.base, wait=0)
         self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
         self.assertTrue(all(tree.exists() for tree in self.trees[OTHER]))
+        self.assertEqual(list((self.base / ".ended").iterdir()), [])
+        self.assertEqual(list((self.base / ".released").iterdir()), [])
+
+    def test_failed_removal_keeps_the_end_marker_for_retry(self):
+        self.assertTrue(self.end())
+        with patch.object(hook.shutil, "rmtree"):
+            hook.remove_ended(self.base, wait=0)
+        self.assertTrue((self.base / ".ended" / ENDED).exists())
+        self.assertEqual(len(list((self.base / ".released").iterdir())), 2)
+        hook.remove_ended(self.base, wait=0)
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
         self.assertEqual(list((self.base / ".released").iterdir()), [])
 

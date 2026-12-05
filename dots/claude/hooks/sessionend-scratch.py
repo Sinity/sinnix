@@ -90,20 +90,25 @@ def holders(session: str, trees: list[Path]) -> list[int]:
 def release(base: Path, session: str) -> bool:
     """Remove one ended session's trees unless something still uses them."""
     trees = session_trees(base, session)
-    if trees and holders(session, trees):
-        return False
     released = base / ".released"
+    paths = trees + list(released.glob(f"{session}.*"))
+    if paths and holders(session, paths):
+        return False
     released.mkdir(mode=0o700, exist_ok=True)
     for tree in trees:
         trash = released / f"{session}.{tree.parent.name}"
         # An interrupted earlier removal can have left the same name behind.
         shutil.rmtree(trash, ignore_errors=True)
+        if os.path.lexists(trash):
+            return False
         try:
             tree.rename(trash)
         except FileNotFoundError:
             continue  # another remover took it
     for trash in released.glob(f"{session}.*"):
         shutil.rmtree(trash, ignore_errors=True)
+    if any(released.glob(f"{session}.*")):
+        return False
     (base / ".ended" / session).unlink(missing_ok=True)
     return True
 
