@@ -67,9 +67,10 @@
 
     # The live application, CLI and MCP server. It keeps its
     # own nixpkgs: its shared crates need a newer rustc than Sinnix's.
-    # When changing the release, run `update polylogue-rewrite`. It fetches
-    # the package from sinity.cachix.org before updating the lock.
-    polylogue-rewrite.url = "github:Sinity/polylogue/c08dcf050391a0d08ce8514d5cf616171b8b33b8";
+    # Run `update polylogue-rewrite` in the dev shell after changing the release.
+    # From outside it, use `nix develop --no-write-lock-file --command update polylogue-rewrite`
+    # so the package is fetched before the lock changes.
+    polylogue-rewrite.url = "github:Sinity/polylogue/740aeb77ed3bea019cda89c12f161da62a992b3a";
 
     # Private repo — fetch via HTTPS through the local gh/git credential helper.
     yt-polisher = {
