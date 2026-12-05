@@ -62,7 +62,7 @@ mkFeatureModule {
         systemd.services.sinnix-cargo-cache = {
           description = "Provision the regenerable Cargo cache subvolume";
           wantedBy = [ "multi-user.target" ];
-          unitConfig.RequiresMountsFor = [ config.sinnix.paths.realmRoot ];
+          unitConfig.RequiresMountsFor = [ cargoCacheRoot ];
           after = [ "systemd-tmpfiles-setup.service" ];
           path = [
             pkgs.btrfs-progs

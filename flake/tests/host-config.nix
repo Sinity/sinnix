@@ -86,7 +86,7 @@
           alternate.systemd.services.sinnix-cargo-cache.environment.CARGO_CACHE_ROOT
           == "/fixture-realm/state/cache/cargo";
         assert unit.serviceConfig.Type == "oneshot";
-        assert builtins.elem "/realm" unit.unitConfig.RequiresMountsFor;
+        assert builtins.elem unit.environment.CARGO_CACHE_ROOT unit.unitConfig.RequiresMountsFor;
         pkgs.runCommand "cargo-cache-check"
           {
             nativeBuildInputs = [

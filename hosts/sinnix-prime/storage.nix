@@ -68,6 +68,23 @@ let
   realmDiscard = "discard=async";
   kingstonFsUuid = "9fb6081a-b6e0-46be-8312-1cf1bfe43579";
   kingstonMount = "/mnt/nvme-1tb";
+  developmentMount = subvolume: {
+    device = "/dev/disk/by-uuid/${kingstonFsUuid}";
+    fsType = "btrfs";
+    depends = [
+      realmRoot
+      kingstonMount
+    ];
+    options = [
+      "subvol=/development/${subvolume}"
+      "compress=zstd"
+      "noatime"
+      "lazytime"
+      "discard=async"
+      "nofail"
+      "x-systemd.before=systemd-tmpfiles-setup.service"
+    ];
+  };
   polylogueScratch = "${kingstonMount}/polylogue-scratch";
   polylogueIndex = "${config.sinnix.services.polylogue.dataHome}/polylogue/index";
   checkKingston = pkgs.writeShellScript "check-kingston-mount" ''
@@ -207,17 +224,11 @@ in
       ];
     };
 
-    # Nix build directories hold whole build trees (crane builds write their
-    # target dirs here); on the root SSD they were its largest writer.
-    "/var/cache/nix-build" = {
-      device = "${realmRoot}/state/cache/nix-build";
-      fsType = "none";
-      options = [
-        "bind"
-        "nofail"
-      ];
-      depends = [ "/realm" ];
-    };
+    # Keep checkout identities and tool paths stable across the drive move.
+    "${realmRoot}/worktree" = developmentMount "worktree";
+    "${realmRoot}/tmp" = developmentMount "tmp";
+    "${realmRoot}/state/cache/cargo" = developmentMount "cargo";
+    "/var/cache/nix-build" = developmentMount "nix-build";
 
     # Retained Sinex cache mount. Its retirement belongs to the product's
     # storage migration. /realm/state/cache is excluded from backups
@@ -523,8 +534,6 @@ in
       # regenerable-cache root that modules/core.nix declares. Excluded from
       # btrbk→borg — never persist-grade data.
       "d ${realmRoot}/state/cache/sinex 0775 ${username} users -"
-      "d ${realmRoot}/state/cache/nix-build 0755 root root -"
-      "h ${realmRoot}/state/cache/nix-build - - - - +C"
       # The session producer fsyncs small appends; on CoW each one rewrote whole
       # extents (5.6 GB written for 44 MB of frames). New segments inherit No_COW.
       "H ${config.services.sinex.session.stateDir}/spool - - - - +C"

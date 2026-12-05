@@ -25,12 +25,9 @@ leaves its reason in the command's result. See [the command contract](agentctl.m
 
 ## Compiler targets
 
-The host's `sinnix-cargo-cache.service` provisions `/realm/state/cache/cargo`
-as a nested Btrfs subvolume. It refuses an existing ordinary path or symlink;
-activation must reconcile that path separately rather than convert or delete it.
-Parent Realm snapshots retain worktree source and WIP without retaining this
-subvolume's compiler outputs. Borg's existing whole-worktree exclusion remains
-separate from local snapshot coverage.
+On sinnix-prime, the worktree and scratch roots, Cargo targets and shared compiler cache, and Nix build scratch use dedicated subvolumes on the Kingston SSD. They keep their established paths under `/realm` and `/var/cache/nix-build`. The root backups exclude these workspaces and caches. Git keeps the registered paths of individual checkouts.
+
+The host's `sinnix-cargo-cache.service` checks that `/realm/state/cache/cargo` is provisioned as a Btrfs subvolume before the compiler cache is used. It refuses an existing ordinary path or symlink.
 
 `sinnix-cargo-target` selects a stable target per real checkout path there. Its installed
 default and the provisioning unit use the same configured Realm root. Polylogue and

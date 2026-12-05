@@ -1,7 +1,7 @@
 # Build and Nix daemon policy
 #
 # Bounds local builds, keeps cache restores parallel, and puts write-heavy
-# build scratch on root-backed /var/cache rather than /tmp or /realm.
+# build scratch under /var/cache, with the device selected by the host.
 {
   lib,
   config,
@@ -142,8 +142,8 @@ in
       nix-daemon = {
         requires = [ "sinnix-root-cache-attrs.service" ];
         after = [ "sinnix-root-cache-attrs.service" ];
-        # build-dir is a bind mount onto /realm (hosts/sinnix-prime/storage.nix);
-        # Wants, not Requires: without /realm the daemon still runs, building on /.
+        # The host mounts build scratch here independently of the Nix store.
+        # The daemon can still answer store requests if the scratch drive fails.
         unitConfig.WantsMountsFor = [ "/var/cache/nix-build" ];
         serviceConfig = {
           # Places the daemon — and every build process it spawns — under the
