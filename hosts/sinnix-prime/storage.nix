@@ -90,6 +90,7 @@ let
   polylogueHome = "${config.sinnix.services.polylogue.dataHome}/polylogue";
   polylogueIndex = "${polylogueHome}/index";
   polylogueArchive = "${polylogueHome}/archive";
+  polylogueStaging = "${polylogueHome}/scratch";
   polylogueArchiveSubvolume = "polylogue-archive";
   checkKingston = pkgs.writeShellScript "check-kingston-mount" ''
     # Resolving /. starts the automount, if it has not been used yet.
@@ -106,6 +107,7 @@ let
       lib.escapeShellArgs [
         polylogueIndex
         polylogueArchive
+        polylogueStaging
       ]
     }; do
       ${checkKingston} "$dir" || exit 1
@@ -297,9 +299,10 @@ in
       ];
     };
 
-    # Authoritative originals and large-source scratch stay together on
-    # Realm. Mount only the derived index from the Kingston.
+    # Keep the archive, rebuildable index and transient encodings on Kingston
+    # as separate volumes so only the authority enters the backup stream.
     "${polylogueArchive}" = developmentMount polylogueArchiveSubvolume;
+    "${polylogueStaging}" = developmentMount "polylogue-staging";
 
     "${polylogueIndex}" = {
       device = "/dev/disk/by-uuid/${kingstonFsUuid}";
