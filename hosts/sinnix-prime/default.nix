@@ -235,6 +235,19 @@
           "External integration capture is outside the selected session sources.";
         "session.media".reason = "Screen and microphone capture are outside the selected session sources.";
       };
+      # The two retained benchmark directories produce repeated changes to
+      # generated replay and index files. File watching skips these directories
+      # as a whole, including notes kept beside the benchmark results.
+      # An explicit list replaces the file-watcher defaults, so keep them here.
+      sources."machine.file-watch".options.skip = [
+        ".git"
+        "target"
+        "node_modules"
+        ".direnv"
+        "__pycache__"
+        "convergence-20261204"
+        "performance-campaign-20261204"
+      ];
       session = {
         watch = [
           "${realm}/personal"
