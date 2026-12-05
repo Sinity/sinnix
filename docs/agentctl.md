@@ -449,8 +449,12 @@ generation; reboot remains a separate action.
 
 Unknown operation fields are ignored with a warning.
 
-`[environment]` declares `kind`, `command`, `inherit`, `unset`, `values` and
-`require`. A missing required variable fails the launch.
+`[environment]` declares `kind`, `command`, `inherit`, `unset`, `values`,
+`require` and `cache_inputs`. A missing required variable fails the launch.
+For `kind = "nix-develop"`, `cache_inputs` lists the repository-relative
+files and directories that determine the default development shell.
+AgentCTL reuses the evaluated environment for the checkout until one of
+those inputs or the Nix version changes. Its shell hook runs on each entry.
 
 `[workspace]` optionally declares `root` and `default_base`. Operations choose their
 own resources and argument requirements; a caller picks the checkout with
