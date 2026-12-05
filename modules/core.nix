@@ -26,12 +26,13 @@ let
     in
     if uid != null then toString uid else "1000";
   scratchRoot = "/realm/tmp/work";
-  previousBoot = "/realm/tmp/previous-boot";
+  previousBoot = "${scratchRoot}/.previous-boot";
   scratchReset = pkgs.writeShellScript "sinnix-scratch-reset" ''
     set -euo pipefail
     shopt -s dotglob nullglob
     ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${previousBoot}
     for entry in ${scratchRoot}/*; do
+      [ "$entry" = ${previousBoot} ] && continue
       name="''${entry##*/}"
       [[ "$name" =~ ^claude-[0-9]+$ ]] && [ -d "$entry" ] && [ ! -L "$entry" ] && continue
       target="${previousBoot}/$name"
@@ -116,7 +117,7 @@ in
           ExecStart = scratchReset;
           # A root-run tool that removes files keeps a narrowed write scope.
           ProtectSystem = "strict";
-          ReadWritePaths = [ "/realm/tmp" ];
+          ReadWritePaths = [ scratchRoot ];
         };
       };
 
@@ -125,7 +126,7 @@ in
         wantedBy = [ "sinnix-background.target" ];
         after = [ "sinnix-scratch-reset.service" ];
         unitConfig = {
-          RequiresMountsFor = [ "/realm/tmp" ];
+          RequiresMountsFor = [ scratchRoot ];
           ConditionPathExists = previousBoot;
         };
         restartIfChanged = false;
@@ -135,7 +136,7 @@ in
           IOSchedulingClass = "idle";
           Nice = 19;
           ProtectSystem = "strict";
-          ReadWritePaths = [ "/realm/tmp" ];
+          ReadWritePaths = [ scratchRoot ];
         };
       };
 
