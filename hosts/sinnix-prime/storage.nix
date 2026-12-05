@@ -226,7 +226,7 @@ in
 
     # Keep checkout identities and tool paths stable across the drive move.
     "${realmRoot}/worktree" = developmentMount "worktree";
-    "${realmRoot}/tmp" = developmentMount "tmp";
+    "${realmRoot}/tmp/work" = developmentMount "scratch";
     "${realmRoot}/state/cache/cargo" = developmentMount "cargo";
     "/var/cache/nix-build" = developmentMount "nix-build";
 

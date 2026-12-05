@@ -1,6 +1,6 @@
 # Managed scratch
 
-Interactive sessions and the user manager use `/realm/tmp/work` as TMPDIR.
+Interactive sessions and the user manager use `/realm/tmp/work` as TMPDIR. Sinnix-prime mounts that directory from the Kingston NVMe.
 It has `/tmp` semantics: it does not survive a reboot. A temporary file
 belongs to the process that made it, and a boot ends every process. At boot,
 before the owner has any session, `sinnix-scratch-reset` renames every
