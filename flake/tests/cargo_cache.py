@@ -441,15 +441,16 @@ class CargoCache(unittest.TestCase):
                 self.select(env=dict(self.env, **fields), check=False).returncode, 0
             )
 
-    def test_direnv_incremental_default_and_opt_in_with_existing_target(self):
+    def test_direnv_leaves_incremental_policy_to_cargo_and_its_caller(self):
         for cargo in (True, False):
             manifest = self.checkout / "Cargo.toml"
             if cargo:
                 manifest.touch()
             else:
                 manifest.unlink()
-            for explicit in (None, "1"):
+            for explicit in (None, "0", "1"):
                 env = dict(self.env, CARGO_TARGET_DIR=str(self.root / "leased"))
+                env.pop("CARGO_INCREMENTAL", None)
                 if explicit is not None:
                     env["CARGO_INCREMENTAL"] = explicit
                 script = f"""
@@ -457,7 +458,7 @@ class CargoCache(unittest.TestCase):
                     _sinnix_project_environment_setup
                     printf '%s' "${{CARGO_INCREMENTAL-unset}}"
                 """
-                expected = explicit or ("0" if cargo else "unset")
+                expected = explicit or "unset"
                 self.assertEqual(self.run_bash(script, env=env).stdout, expected)
 
     def test_direnv_routes_cargo_checkouts_and_preserves_shell_environment(self):

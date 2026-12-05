@@ -90,10 +90,9 @@ build lock keeps a target. A released target is renamed under its build lock
 before deletion, so a build that starts later selects a fresh target; an
 interrupted removal leaves the `.evicting.` name, which meets the same checks.
 
-Managed sessions and Cargo direnv environments default to `CARGO_INCREMENTAL=0`.
-An explicit `CARGO_INCREMENTAL=1` enables incremental rebuilds. Declared AgentCTL operation values
-still take precedence over inherited values. Workspace manifests own debuginfo
-settings.
+Interactive shells and direnv leave incrementality to Cargo's selected profile
+and explicit caller settings. Projects can set the mode for individual
+AgentCTL operations. Workspace manifests own debuginfo settings.
 
 ## Build output of idle checkouts
 

@@ -157,9 +157,6 @@ mkFeatureModule {
             cargoTarget
             pkgs.rust-analyzer
           ];
-          # Short-lived checkouts otherwise retain a second compiler cache in
-          # each target. A caller can explicitly opt into incremental rebuilds.
-          sessionVariables.CARGO_INCREMENTAL = "0";
         };
       }
 
