@@ -117,7 +117,6 @@
     capture-monitor.enable = true;
     # L0 network flow metadata via kernel conntrack events: 5-tuple +
     # byte/packet counters, no packet capture, no TLS interception.
-    capture-netflow.enable = true;
     # The phone's system log, pulled over adb because READ_LOGS is not a
     # permission a sideloaded app can hold. Everything else the phone produces
     # it pushes itself -- see docs/phone.md.
@@ -181,49 +180,53 @@
     stt.enable = true; # speech-to-text :8090 — Parakeet TDT, CPU-only, on-demand
   };
 
-  # The sources Sinex reads on this host. Sinnix capture keeps writing its
-  # lanes; Sinex reads them beside its own live capture, so the overlap is
-  # intended. Historical exports enter through Sinex's staging operations,
-  # explicitly, never as activation work.
+  # Live sources on this host. Historical exports enter through staging.
   services.sinex =
     let
       realm = config.sinnix.paths.realmRoot;
-      # Clipboard capture includes both clipboard and primary selections.
       sessionSources = [
-        "desktop.hyprland"
-        "machine.file-watch"
         "desktop.clipboard"
+        "desktop.hyprland"
         "desktop.notifications"
+        "machine.file-watch"
         "media.mpris"
       ];
-      sourceCatalog = lib.listToAttrs (
-        map (source: {
-          name = source.name;
-          value = source;
-        }) (lib.importJSON "${inputs.sinex}/nix/catalog.json").sources
-      );
-      sessionDeclarations = map (name: sourceCatalog.${name}) sessionSources;
+      selected = sessionSources ++ [
+        "analysis.request"
+        "browser.chromium-history-api"
+        "code.git"
+        "duplicate.request"
+        "forecast.request"
+        "knowledge.documents"
+        "knowledge.notes-vault"
+        "machine.journald"
+        "operator.raw-log"
+        "operator.steering"
+        "query.request"
+        "source.observation"
+        "terminal.atuin-history"
+      ];
+      derivations = [
+        "activity.days"
+        "activity.projects"
+        "activity.sessions"
+        "activity.spans"
+        "activity.windows"
+        "calendar.instances"
+        "command.fusion"
+        "conversation.days"
+        "document.text"
+        "mail.fusion"
+        "presence.intervals"
+        "reference.marks"
+        "shell.sessions"
+        "state.intervals"
+      ];
+      catalog = lib.importJSON "${inputs.sinex}/nix/catalog.json";
+      sessionDeclarations = builtins.filter (source: builtins.elem source.name sessionSources) catalog.sources;
     in
     {
-      # The running Sinex and its producers publish under this root. Streams
-      # under earlier roots (sinex-v3 and before) are left as they were;
-      # changing the value moves every producer to new, empty streams.
-      nats.subjectRoot = "sinex-v4";
-      # Downloaded Ollama blobs retain file facts and locations; authored
-      # control vectors and other library files retain their complete bytes.
-      sources."library.scan".options.ollama_blobs_metadata = [ "model/ollama/blobs" ];
-      sources."library.scan".options.metadata_only_roots = [
-        "game/steam/steamapps/common"
-        "model/gguf"
-      ];
-      exclude."library.scan".reason =
-        "Paused while Realm is near full: downloaded models and installed game files need a location-only policy before scanning resumes.";
-      # Reading of terminal recordings is paused: the parser keeps inline-image
-      # data in its stored text and the text is indexed for search. The
-      # recordings stay on disk, and reading resumes from its saved positions
-      # when this line goes.
-      exclude."terminal.asciinema".reason =
-        "Paused until the recording parser stops storing image data and its raw output leaves the text index; recordings remain under /realm/activity/terminal/asciinema";
+      nats.subjectRoot = "sinex-fresh";
       nats.producers.${config.services.sinex.session.producer} = {
         writeFamily = "sinex";
         attestedHost = config.services.sinex.host;
@@ -231,50 +234,64 @@
         writeKindPrefixes = lib.unique (lib.concatMap (source: source.eventTypes) sessionDeclarations);
         writeClasses = lib.unique (map (source: source.class) sessionDeclarations);
       };
-      exclude = {
-        "session.integrations".reason =
-          "External integration capture is outside the selected session sources.";
-        "session.media".reason = "Screen and microphone capture are outside the selected session sources.";
-      };
-      # The two retained benchmark directories produce repeated changes to
-      # generated replay and index files. File watching skips these directories
-      # as a whole, including notes kept beside the benchmark results.
-      # An explicit list replaces the file-watcher defaults, so keep them here.
-      sources."machine.file-watch".options.skip = [
-        ".git"
-        "target"
-        "node_modules"
-        ".direnv"
-        "__pycache__"
-        "convergence-20261204"
-        "performance-campaign-20261204"
-      ];
-      session = {
-        watch = [
-          "${realm}/personal"
-          "${realm}/project"
+      exclude = lib.listToAttrs (map (source: {
+        name = source.name;
+        value = { reason = "Outside this host's continuous acquisition."; };
+      }) (builtins.filter (source: !(builtins.elem source.name selected)) catalog.sources));
+      derivations = lib.listToAttrs (map (derivation: {
+        name = derivation.name;
+        value.enable = builtins.elem derivation.name derivations;
+      }) catalog.derivations);
+      # Include the handoff window on the new journal spool. Subsequent starts
+      # resume from its cursor. Historical windows are staged separately.
+      sources."machine.journald".options.since = "-10m";
+      sources."machine.file-watch".options = {
+        excluded_roots = [
+          "${realm}/personal/history"
+          "${realm}/personal/photo"
+          "${realm}/project/polylogue/analysis/convergence-20261204"
+          "${realm}/project/polylogue/analysis/performance-campaign-20261204"
+          "${realm}/project/yt-polisher/result"
+        ];
+        skip = [
+          ".cache"
+          ".direnv"
+          ".git"
+          ".gradle"
+          ".mypy_cache"
+          ".next"
+          ".pytest_cache"
+          ".ruff_cache"
+          ".venv"
+          "__pycache__"
+          "node_modules"
+          "target"
         ];
       };
+      session.watch = [
+        "${realm}/personal"
+        "${realm}/project"
+        "${realm}/worktree"
+      ];
       discovery = {
         layoutFile = ../../pkgs/sinnix-lib/sinnix_lib/filesystem-layout.json;
         inputRoots = {
           realm = [ realm ];
           projects = [ "${realm}/project" ];
-          notes = [ "${realm}/personal" ];
+          notes = map (name: "${realm}/personal/${name}") [
+            "creative"
+            "goal"
+            "idea"
+            "preference"
+            "self-model"
+          ];
           raw-log = [ "${realm}/personal/journal/raw-log.md" ];
           steering = [ "${realm}/project/steering/repo/steering.sqlite" ];
-          library = [ "${realm}/library" ];
-          documents = [ "${realm}/document" ];
-          # The download folder is not read: Sinex stored whole copies of its
-          # videos, and those copies are being released. It returns, as
-          # "${realm}/inbox/download", once Sinex records video and audio
-          # there by location and hash instead of copying the bytes.
-          downloads = [ ];
+          documents = [
+            "${realm}/document/finance"
+            "${realm}/document/insurance"
+          ];
         };
-        inputs.journal-json = [
-          "${realm}/device/sinnix-prime/maintenance/sinex-deploy-20261111/journal-json"
-        ];
-        environment.ZSH_HISTFILE = "${realm}/activity/terminal/shell/zsh/history";
       };
     };
 

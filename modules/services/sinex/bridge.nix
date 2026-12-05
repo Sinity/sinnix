@@ -6,13 +6,12 @@
 # entries of its units. The sources a host reads are host facts and are set in
 # the host's canonical roots under `services.sinex.discovery`.
 #
-# State is on /var/lib/sinex, the /realm/state/sinex subvolume on the NVMe
-# (hosts/sinnix-prime/storage.nix), outside the realm snapshots:
+# Current state is on /var/lib/sinex-current, on the Kingston subvolume.
+# The earlier database and its store remain together at /var/lib/sinex.
 #   daemon/      API tokens, NATS JetStream, capture spools, and the content
 #                store (daemon/store)
 #   postgresql/  the PostgreSQL cluster, No_COW (hosts/sinnix-prime/storage.nix
 #                sets the attribute so every file the cluster creates inherits it)
-# State of earlier deployments stays beside them under dated names.
 #
 # Sinex's own sinex-backup.service prepares its backup and archives it into
 # two Borg repositories (content, keys). The nightly coordinator starts it and
@@ -40,7 +39,7 @@ let
   cfg = config.sinnix.services.sinex;
   operator = config.sinnix.user.name;
   secrets = config.sinnix.secrets.paths;
-  root = "/var/lib/sinex";
+  root = "/var/lib/sinex-current";
   backupRoot = "${config.sinnix.paths.outerRealm}/backup";
   backupArchiveUnits = [
     "borgbackup-job-sinex"
@@ -108,7 +107,7 @@ in
       };
       session = {
         user = operator;
-        stateDir = "${config.users.users.${operator}.home}/.local/state/sinex-session-v3";
+        stateDir = "${root}/session";
         passwordFile = secrets.sinex-nats-session;
       };
       backup = {

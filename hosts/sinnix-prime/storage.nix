@@ -221,11 +221,8 @@ in
       neededForBoot = true;
     };
 
-    # Dedicated /state/sinex subvolume on /realm NVMe, not the ephemeral @ root, so
-    # Postgres data survives rollback. Per-file chattr +C (inherited, not a
-    # whole-mount nodatacow) keeps database writes in place. Excluded from
-    # btrbk (unsafe to block-snapshot a live database); recovery uses Sinex's
-    # immutable core artifact and paired content/key Borg archives.
+    # The previous PostgreSQL cluster, store and broker remain on P3 for
+    # recovery. The running services use the separate Kingston mount.
     "/var/lib/sinex" = {
       device = realmFsDevice;
       fsType = "btrfs";
@@ -235,6 +232,19 @@ in
         "noatime"
         realmDiscard
         "nofail"
+      ];
+    };
+
+    "/var/lib/sinex-current" = {
+      device = "/dev/disk/by-uuid/${kingstonFsUuid}";
+      fsType = "btrfs";
+      options = [
+        "subvol=/sinex"
+        "compress=zstd:3"
+        "noatime"
+        "discard=async"
+        "nofail"
+        "x-systemd.before=systemd-tmpfiles-setup.service"
       ];
     };
 
@@ -561,6 +571,7 @@ in
       "d ${realmRoot}/state/cache/sinex 0775 ${username} users -"
       # The session producer fsyncs small appends; on CoW each one rewrote whole
       # extents (5.6 GB written for 44 MB of frames). New segments inherit No_COW.
+      "d ${config.services.sinex.session.stateDir}/spool 0700 ${username} ${primaryGroupName} -"
       "H ${config.services.sinex.session.stateDir}/spool - - - - +C"
       # Stash's SQLite database is rewritten in place; new files inherit No_COW.
       "h ${realmRoot}/state/stashbox - - - - +C"
