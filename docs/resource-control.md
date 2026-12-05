@@ -104,6 +104,12 @@ ratio in `pg_stat_database` (`blks_hit / (blks_hit + blks_read)`) falls well
 below 99% while `pg_buffercache` shows most buffers at usage count 4-5 and the
 unit's `workingset_refault_file` climbs.
 
+The PostgreSQL maintenance database exposes `pg_stat_statements` for the
+Sinex cluster. Compare statement read blocks and read time over one window
+with the unit's physical device reads. PostgreSQL buffer misses also count
+reads supplied by the kernel page cache. Use `pg_stat_io` to distinguish
+client work from workers such as autovacuum.
+
 The cgroup filesystem is mounted with `memory_recursiveprot`: protection a
 consumer does not use passes to its siblings. The user slice's `MemoryLow`
 therefore equals the sum of the protections below it (desktop, user live

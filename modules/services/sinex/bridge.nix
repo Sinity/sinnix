@@ -141,6 +141,8 @@ in
       max_wal_size = "16GB";
       checkpoint_timeout = "30min";
       log_temp_files = "16MB";
+      shared_preload_libraries = "timescaledb,pg_stat_statements";
+      track_io_timing = true;
       # Release query work and its transaction when the owning client exits.
       client_connection_check_interval = "1s";
     };
@@ -240,6 +242,13 @@ in
     };
 
     systemd.services = {
+      # Statement counters are cluster-wide. Keep their reporting view in
+      # the maintenance database, outside the Sinex application schema.
+      sinex-db-setup.postStart = ''
+        ${config.services.postgresql.package}/bin/psql -X -w -d postgres -v ON_ERROR_STOP=1 \
+          -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
+      '';
+
       postgresql = {
         unitConfig.RequiresMountsFor = [ root ];
         serviceConfig = runtimeServiceConfig "postgresql.service" // {
