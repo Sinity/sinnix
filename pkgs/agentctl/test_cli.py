@@ -76,6 +76,7 @@ def test_job_controls_refuse_discarded_operation_arguments(
     assert refused.value.code == 2
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_cli_cancel_before_start_retains_not_started_across_reads(
     fake_pueue: FakePueue, cli_config: Config, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -718,6 +719,7 @@ def test_job_launch_wait_success_is_success(
     assert json.loads(capsys.readouterr().out)["phase"] == "succeeded"
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_wait_archived_cancellation_retains_job_failure_exit(
     fake_pueue, cli_config, capsys
 ):

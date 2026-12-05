@@ -603,6 +603,7 @@ def test_cancel_refuses_to_stop_when_request_cannot_be_written(
     assert not any("stop" in call for call in recording_systemctl())
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_default_cancel_actor_uses_os_identity_not_user_environment(
     fake_pueue: FakePueue,
     config: Config,
@@ -624,6 +625,7 @@ def test_default_cancel_actor_uses_os_identity_not_user_environment(
     )
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_cancel_request_round_trips_the_declared_unicode_limit(
     fake_pueue: FakePueue,
     config: Config,
@@ -1087,6 +1089,7 @@ def test_a_declared_scratch_tier_reaches_the_launch_input_and_job_get(
     assert "scratch" not in job_queries.get_job(plain["task_id"], config)
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_cancelling_a_queued_task_drops_it_out_of_the_queue(
     fake_pueue: FakePueue, config: Config, project_root: Path
 ) -> None:
@@ -1133,6 +1136,7 @@ def test_cancelling_a_queued_task_drops_it_out_of_the_queue(
     assert input_path in list(config.inputs_dir.iterdir())
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_cancelling_a_queued_retry_keeps_the_previous_attempt_and_its_output(
     fake_pueue: FakePueue, config: Config, project_root: Path
 ) -> None:
@@ -1256,6 +1260,7 @@ def test_result_keeps_first_attempt_allocation_out_of_its_selected_view(
     assert second["value"] == {"passed": 4}
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_cancel_racing_runner_start_does_not_fabricate_not_started(
     fake_pueue: FakePueue, config: Config, project_root: Path
 ) -> None:

@@ -281,6 +281,7 @@ def test_idempotent_request_recovers_lost_acknowledgement_without_duplicate(
     assert len(fake_pueue.added) == 1
 
 
+@pytest.mark.usefixtures("recording_systemctl")
 def test_cancel_attempt_guard_rejects_a_newer_retry_before_mutating_queue(
     config: Config,
     fake_pueue: FakePueue,
