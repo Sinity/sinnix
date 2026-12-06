@@ -93,7 +93,7 @@ mkServiceModule {
       unitArgs = lib.concatStringsSep "," (lib.unique surfaceUnitIdentities);
       userUid = "1000";
       userSliceRoot = "/user.slice/user-${userUid}.slice/user@${userUid}.service";
-      # Slice names encode hierarchy: "agent-ctl-pytest.slice" is a child of
+      # Slice names encode hierarchy: "agent-ctl-normal.slice" is a child of
       # "agent-ctl.slice", itself a child of "agent.slice". Derive the pool paths from the declared slice
       # registry rather than keeping a second copy of the pool list here --
       # the pools whose MemoryHigh gates test parallelism were invisible for

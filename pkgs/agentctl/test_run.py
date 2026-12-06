@@ -417,7 +417,7 @@ def test_terminal_outcomes_publish_records_without_phone_interruptions(
     outcome: str,
     exit_code: int,
 ) -> None:
-    overrides: dict[str, Any] = {"pool": "pytest"}
+    overrides: dict[str, Any] = {"pool": "normal"}
     if outcome == "failed":
         fake_systemd.terminal(Result="exit-code", ExecMainStatus=str(exit_code))
         overrides["argv"] = ["sh", "-c", "exit 3"]
@@ -476,9 +476,9 @@ def test_worker_exports_queue_identity_to_the_child(
         argv=[
             "sh",
             "-c",
-            'printf \'%s %s %s %s %s %s %s\' "$AGENTCTL_JOB_ID" "$AGENTCTL_PROJECT_ID" "$AGENTCTL_OPERATION" "$AGENTCTL_POOL" "$DEVKIT_JOB_RUNNER" "$DEVKIT_JOB_ID" "${DEVKIT_SCRATCH-unset}"',
+            'printf \'%s %s %s %s %s %s\' "$AGENTCTL_JOB_ID" "$AGENTCTL_PROJECT_ID" "$AGENTCTL_OPERATION" "$DEVKIT_JOB_RUNNER" "$DEVKIT_JOB_ID" "${DEVKIT_SCRATCH-unset}"',
         ],
-        pool="pytest",
+        pool="normal",
         environment={
             "PATH": os.environ["PATH"],
             "DEVKIT_JOB_RUNNER": "parent",
@@ -489,7 +489,7 @@ def test_worker_exports_queue_identity_to_the_child(
 
     assert main([str(launch)]) == 0
     assert log_of(tmp_path) == (
-        f"job-a fixture check pytest agentctl job-a {tmp_path / 'nvme' / 'job-a'}"
+        f"job-a fixture check agentctl job-a {tmp_path / 'nvme' / 'job-a'}"
     )
 
 
@@ -502,16 +502,16 @@ def test_a_declared_pool_runs_the_child_as_a_service(
     the wrapper's stop of the unit ends whatever the command left behind."""
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         argv=["sh", "-c", 'printf "%s" "$AGENTCTL_QUEUE_WORKER"'],
     )
     assert main([str(launch)]) == 0
 
     argv = fake_systemd.run_argv()
-    unit = unit_for(launch, "pytest")
+    unit = unit_for(launch, "normal")
     assert unit.endswith(".service")
     assert f"--unit={unit}" in argv
-    assert "--slice=agent-ctl-pytest.slice" in argv
+    assert "--slice=agent-ctl-normal.slice" in argv
     assert "--collect" not in argv
     for setting in (
         "ExitType=main",
@@ -540,13 +540,13 @@ def test_a_launch_input_without_a_pool_is_contained_by_its_pueue_group(
     fake_pueue: FakePueue,
 ) -> None:
     """A repository queueing the wrapper itself still gets a cgroup."""
-    monkeypatch.setenv("PUEUE_GROUP", "pytest")
+    monkeypatch.setenv("PUEUE_GROUP", "normal")
     launch = write_launch(tmp_path)
     assert "pool" not in json.loads(launch.read_text())
 
     assert main([str(launch)]) == 0
 
-    assert f"--unit={unit_for(launch, 'pytest')}" in fake_systemd.run_argv()
+    assert f"--unit={unit_for(launch, 'normal')}" in fake_systemd.run_argv()
 
 
 def test_the_start_event_records_the_group_the_task_actually_ran_in(
@@ -556,7 +556,7 @@ def test_the_start_event_records_the_group_the_task_actually_ran_in(
     fake_pueue: FakePueue,
 ) -> None:
     monkeypatch.setenv("PUEUE_GROUP", "bulk")
-    launch = write_launch(tmp_path, pool="pytest")
+    launch = write_launch(tmp_path, pool="normal")
 
     assert main([str(launch)]) == 0
 
@@ -566,18 +566,18 @@ def test_the_start_event_records_the_group_the_task_actually_ran_in(
 
 def test_units_stay_distinct_when_their_launch_inputs_share_a_name() -> None:
     """Two checkouts name their launch inputs alike; one cancel must not reach both."""
-    stem = "pytest-slot-4242"
+    stem = "normal-slot-4242"
     long_stem = "x" * 400
     units = {
-        unit_for(f"/realm/worktree/{name}/.cache/verify/{stem}.json", "pytest")
+        unit_for(f"/realm/worktree/{name}/.cache/verify/{stem}.json", "normal")
         for name in ("checkout-a", "checkout-b")
     } | {
-        unit_for(f"/inputs/{long_stem}{suffix}.json", "pytest")
+        unit_for(f"/inputs/{long_stem}{suffix}.json", "normal")
         for suffix in ("-one", "-two")
     }
 
     assert len(units) == 4
-    assert all(unit.startswith("agentctl-pytest-") for unit in units)
+    assert all(unit.startswith("agentctl-normal-") for unit in units)
     assert all(len(unit) < 256 for unit in units)
 
 
@@ -586,7 +586,7 @@ def test_unit_properties_bound_the_task_unit_itself(
 ) -> None:
     launch = write_launch(
         tmp_path,
-        pool="agent",
+        pool="codex",
         unit_properties=[
             "MemoryMax=10G",
             "CPUWeight=50",
@@ -607,7 +607,7 @@ def test_path_properties_bound_what_the_unit_can_reach(
 ) -> None:
     launch = write_launch(
         tmp_path,
-        pool="agent",
+        pool="codex",
         unit_properties=[
             "ReadOnlyPaths=/realm/project/x",
             "ReadWritePaths=/realm/project/x/.git",
@@ -764,7 +764,7 @@ def test_a_failing_service_reports_the_main_process_status(
 ) -> None:
     """The status is read from the unit, not from `systemd-run`'s own exit."""
     fake_systemd.terminal(Result="exit-code", ExecMainStatus="3")
-    launch = write_launch(tmp_path, pool="pytest", argv=["sh", "-c", "exit 3"])
+    launch = write_launch(tmp_path, pool="normal", argv=["sh", "-c", "exit 3"])
 
     assert main([str(launch)]) == 3
     assert outcome_of(tmp_path)["outcome"] == "failed"
@@ -777,7 +777,7 @@ def test_a_typed_result_is_stdout_alone_and_the_log_keeps_the_diagnostics(
     """Merging stderr into the artifact corrupts every JSON receipt."""
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         argv=["sh", "-c", "echo warming up >&2; printf '{\"passed\": 4}'"],
         result_kind="json",
         result_path=str(tmp_path / "job-a.result"),
@@ -796,7 +796,7 @@ def test_the_declared_timeout_is_the_unit_runtime_limit(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
     fake_systemd.terminal(Result="timeout")
-    launch = write_launch(tmp_path, pool="pytest", timeout_seconds=7)
+    launch = write_launch(tmp_path, pool="normal", timeout_seconds=7)
 
     assert main([str(launch)]) == TIMEOUT_EXIT_CODE
 
@@ -813,7 +813,7 @@ def test_native_deadline_extension_does_not_stop_an_active_unit(
     monkeypatch: pytest.MonkeyPatch,
     lost_ack: bool,
 ) -> None:
-    launch = write_launch(tmp_path, pool="pytest", timeout_seconds=1)
+    launch = write_launch(tmp_path, pool="normal", timeout_seconds=1)
     original_start = run_module._start_service
     original_snapshot = run_module._unit_snapshot
     original_control = run_module._systemctl
@@ -900,7 +900,7 @@ def test_a_cancel_marker_turns_a_stopped_unit_into_a_cancellation(
     """`systemctl stop` ends the wait with success; only the marker says why."""
     marker = cancel_marker_for(tmp_path / "job-a.log")
     marker.write_text(json.dumps({"attempt": 1}))
-    launch = write_launch(tmp_path, pool="pytest", argv=["sh", "-c", f"touch {marker}"])
+    launch = write_launch(tmp_path, pool="normal", argv=["sh", "-c", f"touch {marker}"])
 
     assert main([str(launch)]) == CANCELLED_EXIT_CODE
 
@@ -929,7 +929,7 @@ def test_runner_outcome_retains_request_after_consuming_cancel_marker(
     destination.write_text(json.dumps(request))
     marker = cancel_marker_for(log)
     marker.write_text(json.dumps({"attempt": 1}))
-    launch = write_launch(tmp_path, pool="pytest")
+    launch = write_launch(tmp_path, pool="normal")
     assert main([str(launch)]) == CANCELLED_EXIT_CODE
     assert outcome_of(tmp_path)["cancellation"] == request
     assert not marker.exists()
@@ -964,7 +964,7 @@ def test_cancel_during_preparation_prevents_service_creation(
     side_effect = tmp_path / "workload-started"
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         tree_receipt={},
         environment_receipt={},
         argv=["sh", "-c", f"touch {side_effect}"],
@@ -1165,7 +1165,7 @@ def test_retry_discards_predecessor_cancel_but_keeps_new_attempt_cancel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     launch = write_launch(
-        tmp_path, pool="pytest", argv=["true"], tree_receipt={}, environment_receipt={}
+        tmp_path, pool="normal", argv=["true"], tree_receipt={}, environment_receipt={}
     )
     marker = cancel_marker_for(tmp_path / "job-a.log")
     assert main([str(launch)]) == 0
@@ -1198,7 +1198,7 @@ def test_a_unit_that_cannot_be_observed_after_the_wait_is_vanished(
 ) -> None:
     """A failed unit stays loaded; one that is gone after a failing wait is lost."""
     fake_systemd.show.write_text("LoadState=not-found\nResult=success\n")
-    launch = write_launch(tmp_path, pool="pytest", argv=["sh", "-c", "exit 3"])
+    launch = write_launch(tmp_path, pool="normal", argv=["sh", "-c", "exit 3"])
 
     assert main([str(launch)]) == VANISHED_EXIT_CODE
 
@@ -1222,7 +1222,7 @@ def test_run_retains_unit_and_scratch_until_observation_recovers(
     scratch = scratch_root / "job-a"
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         timeout_seconds=1,
         scratch={"kind": "tmpfs", "path": str(scratch)},
     )
@@ -1241,7 +1241,7 @@ def test_run_retains_unit_and_scratch_until_observation_recovers(
             assert not outcome_path_for(tmp_path / "job-a.log").exists()
             assert [
                 call for call in fake_systemd.systemctl_calls() if "stop" in call
-            ] == [["systemctl", "--user", "stop", unit_for(launch, "pytest")]]
+            ] == [["systemctl", "--user", "stop", unit_for(launch, "normal")]]
             return None
         return original_snapshot(unit)
 
@@ -1267,9 +1267,9 @@ def test_run_retains_unit_and_scratch_until_observation_recovers(
 def test_the_unit_description_names_the_daemon_pool_and_task(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue, monkeypatch
 ) -> None:
-    launch = write_launch(tmp_path, pool="pytest")
+    launch = write_launch(tmp_path, pool="normal")
     task_id = fake_pueue.add(
-        group="pytest",
+        group="normal",
         label="fixture:check",
         command=("agentctl-run", str(launch)),
         working_directory=tmp_path,
@@ -1277,7 +1277,7 @@ def test_the_unit_description_names_the_daemon_pool_and_task(
 
     monkeypatch.setenv("PUEUE_ID", str(task_id))
     assert main([str(launch)]) == 0
-    assert f"--description={described('pytest', task_id)}" in fake_systemd.run_argv()
+    assert f"--description={described('normal', task_id)}" in fake_systemd.run_argv()
     assert [event["task_id"] for event in events(tmp_path)] == [task_id, task_id]
 
 
@@ -1292,9 +1292,6 @@ def test_a_pool_without_a_slice_policy_runs_under_the_normal_slice(
     argv = fake_systemd.run_argv()
     assert "--slice=agent-ctl-normal.slice" in argv
     assert f"--unit={unit_for(launch, 'fixture-land')}" in argv
-    assert (
-        any(argument == "--slice=agent-ctl-pytest.slice" for argument in argv) is False
-    )
 
 
 @pytest.mark.parametrize(
@@ -1529,10 +1526,10 @@ def test_a_restarted_task_accounts_its_outcome_again(
 ) -> None:
     """`pueue restart --in-place` reruns the same command line; each run
     leaves its own outcome record and a paired start/finish."""
-    launch = write_launch(tmp_path, pool="pytest", argv=["sh", "-c", "exit 3"])
+    launch = write_launch(tmp_path, pool="normal", argv=["sh", "-c", "exit 3"])
     fake_systemd.terminal(Result="exit-code", ExecMainStatus="3")
     task_id = fake_pueue.add(
-        group="pytest",
+        group="normal",
         label="fixture:check",
         command=("agentctl-run", str(launch)),
         working_directory=tmp_path,
@@ -1554,8 +1551,8 @@ def test_a_restarted_task_accounts_its_outcome_again(
     } == {
         "outcome": "success",
         "exit_code": 0,
-        "unit": unit_for(launch, "pytest"),
-        "pool": "pytest",
+        "unit": unit_for(launch, "normal"),
+        "pool": "normal",
         "systemd_result": "success",
     }
     spooled = events(tmp_path)
@@ -1664,7 +1661,7 @@ def test_worker_exports_observed_native_provenance(
     cwd.mkdir(exist_ok=True)
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         project_root=str(root),
         working_directory=str(cwd),
         argv=[sys.executable, "-c", command],
@@ -1697,7 +1694,7 @@ def test_worker_does_not_invent_missing_checkout_evidence(
     command = "import os,json;print(json.dumps({k:os.environ.get('AGENTCTL_'+k) for k in ['CHECKOUT_ID','CHECKOUT_HEAD']}))"
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         argv=[sys.executable, "-c", command],
         environment={
             "PATH": os.environ["PATH"],
@@ -1824,16 +1821,16 @@ def test_running_unit_cannot_prove_command_success() -> None:
 def test_same_reference_restart_preserves_its_prior_unit_release(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue, parallel: int
 ) -> None:
-    fake_pueue.groups["pytest"] = parallel
-    launch = write_launch(tmp_path, pool="pytest")
+    fake_pueue.groups["normal"] = parallel
+    launch = write_launch(tmp_path, pool="normal")
     task_id = fake_pueue.add(
-        group="pytest",
+        group="normal",
         label="fixture:check",
         command=("agentctl-run", str(launch)),
         working_directory=tmp_path,
     )
-    unit = unit_for(launch, "pytest")
-    fake_systemd.active((unit, described("pytest", task_id)))
+    unit = unit_for(launch, "normal")
+    fake_systemd.active((unit, described("normal", task_id)))
 
     assert main([str(launch)]) == 0
     assert [call for call in fake_systemd.systemctl_calls() if "stop" in call] == [
@@ -1880,7 +1877,7 @@ def test_startup_connection_refusal_recovers_without_duplicate_payload(
     payload = tmp_path / "payload-runs"
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         argv=[
             sys.executable,
             "-c",
@@ -2054,7 +2051,7 @@ def test_startup_connection_payload_stderr_cannot_trigger_retry(
     attempts = refusing_startup_client(fake_systemd, 0, exit_status=1)
     launch = write_launch(
         tmp_path,
-        pool="pytest",
+        pool="normal",
         argv=[
             sys.executable,
             "-c",
@@ -2074,7 +2071,7 @@ def test_lost_startup_ack_retains_already_observed_terminal_result(
     fake_systemd: FakeSystemd,
     fake_pueue: FakePueue,
 ) -> None:
-    launch = write_launch(tmp_path, pool="pytest")
+    launch = write_launch(tmp_path, pool="normal")
     original = run_module._start_service
 
     def lost_ack(*args, **kwargs):
@@ -2256,9 +2253,9 @@ def test_previous_unit_is_stopped_before_existing_scratch_is_refused(
     original = scratch / "original"
     original.write_text("previous job bytes")
     launch = write_launch(
-        tmp_path, pool="pytest", scratch={"kind": "tmpfs", "path": str(scratch)}
+        tmp_path, pool="normal", scratch={"kind": "tmpfs", "path": str(scratch)}
     )
-    unit = unit_for(launch, "pytest")
+    unit = unit_for(launch, "normal")
 
     assert main([str(launch)]) == REFUSED_EXIT_CODE
     assert [call for call in fake_systemd.systemctl_calls() if "stop" in call] == [

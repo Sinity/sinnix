@@ -108,24 +108,21 @@ def test_operation_started_by_an_agent_preserves_its_routing_principal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AGENTCTL_PRINCIPAL", "agent-control")
-    monkeypatch.setenv("AGENTCTL_LANE_BEAD", "fx-1")
     project = load_project_adapter(project_root)
 
     started = launch.start_operation(config, project, project.operation("check"))
 
     written = read_launch(config, fake_pueue.task(started["task_id"]))
     assert written["environment"]["AGENTCTL_PRINCIPAL"] == "agent-control"
-    assert written["environment"]["AGENTCTL_LANE_BEAD"] == "fx-1"
 
 
-def test_launch_input_records_the_calling_session_and_bead(
+def test_launch_input_records_the_calling_session(
     fake_pueue: FakePueue,
     config: Config,
     project_root: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-fixture")
-    monkeypatch.setenv("AGENTCTL_LANE_BEAD", "fixture-1")
     adapter = load_project_adapter(project_root)
     job = launch.start_operation(config, adapter, adapter.operation("check"))
 
@@ -133,7 +130,6 @@ def test_launch_input_records_the_calling_session_and_bead(
     assert document["caller"] == {
         "harness": "claude",
         "session": "session-fixture",
-        "bead": "fixture-1",
     }
     assert document["enqueued_at"]
     assert launch.caller_from_environment({}) == {}

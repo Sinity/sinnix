@@ -56,12 +56,9 @@ mkServiceModule {
       }
     );
     default = {
-      # Claude workers running focused tests reach 2-3 GiB each.
-      agent.parallel = 2;
       # Codex workers, ~136 MB each, mostly wait on builds in other pools;
       # sixteen fit their slice's 3G MemoryHigh.
       codex.parallel = 16;
-      pytest.parallel = 1;
       # Focused test builds, 2-7 GiB each, from agents in separate
       # checkouts: two run at once, so one agent's build does not queue
       # behind another's. Builds in one checkout share its Cargo target

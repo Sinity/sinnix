@@ -374,15 +374,15 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
     launch_path = tmp_path / "launch.json"
     log_path = tmp_path / "queue.log"
     job_id = "private-job"
-    subprocess.run(["pueue", "group", "add", "pytest"], check=True)
-    subprocess.run(["pueue", "parallel", "-g", "pytest", "1"], check=True)
+    subprocess.run(["pueue", "group", "add", "normal"], check=True)
+    subprocess.run(["pueue", "parallel", "-g", "normal", "1"], check=True)
     launch_path.write_text(
         json.dumps(
             {
                 "job_id": job_id,
                 "project_id": "fixture",
                 "operation": "verify",
-                "pool": "pytest",
+                "pool": "normal",
                 "argv": ["sh", "-c", "cat /proc/self/cgroup"],
                 "environment": {
                     "HOME": os.environ["HOME"],
@@ -400,7 +400,7 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
         )
     )
     task_id = pueue.add(
-        group="pytest",
+        group="normal",
         label="fixture:verify:private",
         command=(
             "env",
@@ -419,8 +419,8 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
 
     assert finished.succeeded, pueue.log(task_id)
     cgroup = log_path.read_text()
-    assert f"/{unit_for(launch_path, 'pytest')}" in cgroup
-    assert "/agent-ctl-pytest.slice/" in cgroup
+    assert f"/{unit_for(launch_path, 'normal')}" in cgroup
+    assert "/agent-ctl-normal.slice/" in cgroup
 
 
 def test_kill_reaches_the_whole_process_tree(live_pueue: str, tmp_path: Path) -> None:
@@ -499,8 +499,8 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
     monkeypatch.setenv(
         "DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus"
     )
-    subprocess.run(["pueue", "group", "add", "pytest"], check=True)
-    subprocess.run(["pueue", "parallel", "-g", "pytest", "1"], check=True)
+    subprocess.run(["pueue", "group", "add", "normal"], check=True)
+    subprocess.run(["pueue", "parallel", "-g", "normal", "1"], check=True)
 
     pids = tmp_path / "pids"
     scripts = {}
@@ -556,7 +556,7 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
         agentctl_executable="/fixture/agentctl",
     )
     task_id = pueue.add(
-        group="pytest",
+        group="normal",
         label="fixture:verify:reaped",
         command=(str(wrapper), str(launch_path)),
         working_directory=tmp_path,
@@ -574,7 +574,7 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
         )
         time.sleep(0.1)
     descendants = [int(pid) for pid in started]
-    unit = unit_for(launch_path, "pytest")
+    unit = unit_for(launch_path, "normal")
     for pid in descendants:
         assert unit in Path(f"/proc/{pid}/cgroup").read_text(), (
             "a descendant outside the task's scope is one a cancel cannot reach"

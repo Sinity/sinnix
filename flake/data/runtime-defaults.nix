@@ -417,11 +417,6 @@ rec {
       };
       # Pueue tasks run in pool slices under the plane's ceiling. A pool sets
       # its own memory limit only where it is tighter than the plane's.
-      agent-ctl-agent = {
-        IOAccounting = true;
-        CPUWeight = 400;
-        MemorySwapMax = "1G";
-      };
       # Codex workers (`codex` operation): light processes, ~136 MB resident
       # each, that spend most of their time waiting on builds in other pools.
       agent-ctl-codex = {
@@ -430,12 +425,6 @@ rec {
         MemoryHigh = "3G";
         MemoryMax = "4G";
         MemorySwapMax = "1G";
-      };
-      agent-ctl-pytest = {
-        IOAccounting = true;
-        # Give standalone tests more weight than background work.
-        CPUWeight = 200;
-        MemorySwapMax = "2G";
       };
       # Bulk work yields to interactive reads.
       agent-ctl-bulk = {
@@ -472,8 +461,7 @@ rec {
         MemoryMax = "4G";
         MemorySwapMax = "512M";
       };
-      # Agent CLIs launched from ChatGPT: 2-3 GiB each, like agent-ctl-agent
-      # workers.
+      # Long commands and agent CLIs launched from ChatGPT.
       agent-ctl-shell-long = {
         IOAccounting = true;
         CPUWeight = 100;
@@ -530,7 +518,7 @@ rec {
     "agent-ctl.slice"
   ];
   # Shell `case` pattern matched against /proc/self/cgroup. The separators
-  # are load-bearing: "agent-ctl-agent.slice" begins with "agent-ctl"
+  # are load-bearing: "agent-ctl-normal.slice" begins with "agent-ctl"
   # without being agent-ctl.slice.
   agentContainedCasePattern = lib.concatMapStringsSep "|" (
     slice: ''*"/${slice}/"*''

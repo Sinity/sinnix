@@ -526,7 +526,7 @@ def caller_from_environment(
     """Who started this job, as far as the launching process can say.
 
     The operator view reads it to answer "for whom is this running": the agent
-    session and, when the launcher exported one, the Bead it works on.
+    session and routing principal.
     """
     environ = os.environ if environ is None else environ
     caller: dict[str, str] = {}
@@ -535,8 +535,6 @@ def caller_from_environment(
             caller["harness"] = harness
             caller["session"] = session[:128]
             break
-    if bead := environ.get("AGENTCTL_LANE_BEAD", "").strip():
-        caller["bead"] = bead[:128]
     if principal := environ.get("AGENTCTL_PRINCIPAL", "").strip():
         caller["principal"] = principal[:128]
     return caller
@@ -769,9 +767,8 @@ def _start_operation(
         host_values=config.inherited_environment,
         operation_values=dict(operation.environment),
     )
-    for key in ("AGENTCTL_PRINCIPAL", "AGENTCTL_LANE_BEAD"):
-        if value := os.environ.get(key):
-            environment[key] = value
+    if principal := os.environ.get("AGENTCTL_PRINCIPAL"):
+        environment["AGENTCTL_PRINCIPAL"] = principal
     tree_receipt = None
     environment_receipt = None
     if operation.cache == "tree+environment" and idempotency_key is None:

@@ -123,8 +123,7 @@ Environment values and credentials are not part of this public selection view.
 The launch input also records when the job was enqueued and, when the
 launching process can say, who started it: `caller.harness` and
 `caller.session` from the agent session variable (`CLAUDE_CODE_SESSION_ID`,
-`CODEX_THREAD_ID`), `caller.bead` from `AGENTCTL_LANE_BEAD`, and
-`caller.principal`. Both ride on the job's `queue-task` events. `job snapshot`
+`CODEX_THREAD_ID`) and `caller.principal` from `AGENTCTL_PRINCIPAL`. Both ride on the job's `queue-task` events. `job snapshot`
 shows them on unfinished rows with the command and checkout, and gives each
 queued row a `wait` reason: `group-paused`, `dependencies`, `pool-full` (with
 the jobs holding the pool), `priority-order` or `ready`.
@@ -260,7 +259,7 @@ group while its running jobs finish. `pueue start --group <pool>` resumes it.
   `systemctl --user freeze agent-ctl.slice`, and `thaw` it afterwards. Each
   unit shows `FreezerState=frozen-by-parent` while frozen.
 - **Long copies and offloads** belong in the `background` pool, whose slice has
-  the plane's lowest I/O weight. Benchmarks and measurements run in the
+  the plane's lowest CPU weight. Benchmarks and measurements run in the
   one-slot `measure` pool, and full system builds, including `switch` and
   `boot`, in the one-slot `system-build` pool, so neither occupies a `bulk` slot
   a check is waiting for and an activation never waits behind a product check.

@@ -97,8 +97,6 @@ UNIT_PREFIX = "agentctl"
 # the default group) runs under the normal slice.
 POLICY_POOLS = frozenset(
     {
-        "agent",
-        "pytest",
         "bulk",
         "normal",
         "interactive",
@@ -917,8 +915,6 @@ def _run(
     )
     if isinstance(head, str) and head:
         environment["AGENTCTL_CHECKOUT_HEAD"] = head
-    if pool:
-        environment["AGENTCTL_POOL"] = pool
     environment["AGENTCTL_SCRATCH"] = str(scratch_dir)
     environment["DEVKIT_SCRATCH"] = str(scratch_dir)
     environment["TMPDIR"] = str(scratch_dir)

@@ -428,18 +428,10 @@ def _no_inherited_queue_group(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_inherited_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nor the identity of the queued task that runs it.
-
-    This suite is itself run from inside a batch worker, whose task exports
-    `AGENTCTL_POOL=agent` and `AGENTCTL_PRINCIPAL=agent-control`: inherited,
-    the first would refuse every launch into a pool that excludes `agent` and
-    the second would appear in the environments tests compare. A test that
-    wants either sets it itself.
-    """
-    monkeypatch.delenv("AGENTCTL_POOL", raising=False)
+    """Keep the test caller independent of its enclosing job."""
     monkeypatch.delenv("AGENTCTL_PRINCIPAL", raising=False)
     # The agent session running this suite must not appear as a job's caller.
-    for variable in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "AGENTCTL_LANE_BEAD"):
+    for variable in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
         monkeypatch.delenv(variable, raising=False)
 
 

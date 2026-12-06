@@ -354,8 +354,6 @@ in
           hostBudget = runtimeDefaults.memoryBudget;
           managedWork = userSlices.agent-ctl;
           poolSlices = lib.genAttrs [
-            "agent-ctl-agent"
-            "agent-ctl-pytest"
             "agent-ctl-bulk"
             "agent-ctl-normal"
             "agent-ctl-interactive"
@@ -423,7 +421,6 @@ in
             && !(userSlices.agent-cli ? MemoryMax)
             && !(userSlices.agent-cli ? MemorySwapMax)
             && userSlices.agent-cli.CPUWeight > userSlices.agent-tool.CPUWeight
-            && poolSlices.agent-ctl-pytest.CPUWeight == 200
             # A pool sets a memory limit only where it is tighter than the
             # plane's, and throttles below its own ceiling.
             && lib.all (
@@ -984,10 +981,10 @@ in
 
             # A lane's queued task: the service that owns its MemoryMax.
             ctl=$user/agent.slice/agent-ctl.slice
-            expect contained "0::$ctl/agent-ctl-agent.slice/agentctl-agent-sinnix-lane-sinnix-5ntw-9b15d371.service"
+            expect contained "0::$ctl/agent-ctl-codex.slice/agentctl-codex-sinnix-codex-5ntw-9b15d371.service"
             # A pool scope systemd named, rather than one named for a launch input.
-            expect contained "0::$ctl/agent-ctl-agent.slice/run-p988139-i193814380.scope"
-            # A pool other than agent still bounds what it launches.
+            expect contained "0::$ctl/agent-ctl-codex.slice/run-p988139-i193814380.scope"
+            # A build pool still bounds what it launches.
             expect contained "0::$ctl/agent-ctl-normal.slice/run-p491309-i193318106.scope"
             expect contained "0::$ctl/agent-ctl-work.slice/pueued.service"
             expect contained "0::$user/agent.slice/agent-cli.slice/run-p1088598-i193914838.scope"
