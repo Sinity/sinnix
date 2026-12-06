@@ -225,7 +225,7 @@ mkServiceModule {
         resourceClass = "live";
         # Its indexes and caches stay resident beside the session producer
         # within the user live slice's protection (runtime-defaults.nix).
-        resources.MemoryLow = "${toString args.helpers.data.runtimeDefaults.memoryBudget.polylogue}M";
+        resources.MemoryLow = "${toString args.helpers.data.runtimeDefaults.memoryProtection.polylogue}M";
         notifyOnFailure = true;
       };
     };

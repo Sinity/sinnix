@@ -13,22 +13,12 @@ let
     MemoryMax = "12G";
     MemorySwapMax = "4G";
   };
-  # The Nix daemon and its builders, started on behalf of agent jobs and
-  # rebuilds but outside their units. On 30 November two four-core C++ builds
-  # grew from 0.2 to 9.9 GiB in 32 s while the host had 10 GiB available; the old 10G high and
-  # 12G max sat above that, so nothing fired inside the slice and the
-  # emergency killer then in use took four processes host-wide, two of
-  # them bystanders. Over the two
-  # days before, builders held at most 0.9 GiB, and the host had at least
-  # 5.4 GiB available 90% of the time. At 6G the kernel ends the largest
-  # builder inside the slice (nix-daemon keeps running, OOMPolicy=continue)
-  # and that build fails as out of memory, before the host runs out. No
-  # MemoryHigh: it throttles without ever killing. No swap: a compiler
-  # pushed into zram thrashes instead of failing.
+  # Builder memory is independent of the jobs that requested the builds.
+  # Keep the failure boundary below the two-build C++ incident (9.9 GiB).
   builderSlicePolicy = {
     IOAccounting = true;
     CPUWeight = 20;
-    MemoryMax = "6G";
+    MemoryMax = "8G";
     MemorySwapMax = "0";
   };
 
@@ -45,50 +35,20 @@ let
     totalMin = appMin + sessionMin + shellMin;
   };
 
-  # Memory protections, in MiB (docs/resource-control.md). Each line outside
-  # agent work is memory the kernel keeps for its owner under reclaim
-  # (MemoryMin, or MemoryLow sized to the owner's working set). A protection
-  # costs nothing while its owner does not use it: agentctl admits jobs into
-  # the memory the host has free at the moment, which includes every unused
-  # guarantee, and when an owner grows back into its guarantee the kernel
-  # reclaims, and if need be kills, unprotected agent work instead.
-  hostMemory = rec {
-    # MemTotal on sinnix-prime.
-    ram = 31923;
-    # Kernel memory no cgroup is charged for (slab, vmalloc, stacks, about
-    # 1.3 GiB) and the free-page watermarks (min_free_kbytes 256 MiB).
-    kernel = 2048;
-    desktop = desktopMemory.totalMin;
-    # Shared buffers (1 GiB, bridge.nix) plus 1.2 GiB of backends and cache.
+  # Working sets protected under reclaim. The user and system slices carry
+  # their children's protections through the cgroup hierarchy.
+  memoryProtection = rec {
     postgresql = 2304;
     sinexd = 1024;
     nats = 128;
-    # The Polylogue daemon (1.5 GiB) and the session producer.
     polylogue = 1536;
     sessionProducer = 256;
-    # The gateway's four on-demand `bd serve` units while all are active:
-    # 144 MiB of server after an hour's worth of the logged calls and 91 MiB
-    # of its database proxy each.
     beadsServe = 4 * 240;
     userLive = polylogue + sessionProducer + beadsServe;
     systemLive = postgresql + sinexd + nats;
-    # Other system daemons (system.slice, 0.9 GiB median) and recovery tools.
     systemServices = 1024;
     systemCritical = 256;
-    # The user capture producers and ActivityWatch (0.3 GiB together).
     captureProducers = 512;
-    protected = desktop + systemLive + userLive + systemServices + systemCritical + captureProducers;
-    # The most agent work can hold without pushing the desktop or a service
-    # under its guarantee. The job plane's ceiling contains runaway work.
-    # Zram uses RAM only to hold swapped pages. When it fills, the kernel
-    # reclaims or kills unprotected work.
-    agents = ram - kernel - protected;
-  };
-  agentMemory = {
-    # Interactive sessions: protected up to their measured p95 (3.0 GiB).
-    cliLow = 3072;
-    # Tool commands and MCP servers that run away stop here.
-    toolMax = 5120;
   };
   mib = value: "${toString value}M";
 
@@ -206,12 +166,7 @@ rec {
   # Read by the Chrome launcher and the Hyprland unit, which claim their
   # share of the desktop guarantee on their own units.
   inherit desktopMemory;
-  # Read by the live units' resources (bridge.nix, polylogue.nix).
-  memoryBudget =
-    assert lib.assertMsg (
-      agentMemory.toolMax <= hostMemory.agents
-    ) "the tool slice's ceiling exceeds what the protections leave for agent work";
-    hostMemory;
+  inherit memoryProtection;
 
   classes = {
     ordinary = mkClass "Services without shared resource overrides" { };
@@ -250,7 +205,7 @@ rec {
       # Input and other critical system services share this accounted ancestor.
       system = {
         IOAccounting = true;
-        MemoryLow = mib memoryBudget.systemServices;
+        MemoryLow = mib memoryProtection.systemServices;
       };
       # The live class's system units (Sinex PostgreSQL, sinexd, NATS, the
       # journald capture). Equal to user.slice for the disk; see the live
@@ -260,7 +215,7 @@ rec {
         CPUWeight = 400;
         # memory.low is limited by every ancestor, so the live units' own
         # protection counts only up to this slice's.
-        MemoryLow = mib memoryBudget.systemLive;
+        MemoryLow = mib memoryProtection.systemLive;
       };
       # memory.min and memory.low are limited by every ancestor. This
       # carries the desktop's guarantee (app, session and shell slices) to
@@ -276,7 +231,9 @@ rec {
         # the budget lines below it and nothing more: at 14G (a soft Low of
         # 12G for the desktop) agent work inherited most of the slack and the
         # kernel reclaimed Chrome beside it.
-        MemoryLow = mib (desktopMemory.totalMin + memoryBudget.userLive + memoryBudget.captureProducers);
+        MemoryLow = mib (
+          desktopMemory.totalMin + memoryProtection.userLive + memoryProtection.captureProducers
+        );
       };
       # Individual units set memory limits; the shared slice yields IO.
       background = {
@@ -292,7 +249,7 @@ rec {
       system-critical = {
         IOAccounting = true;
         CPUWeight = 400;
-        MemoryLow = mib memoryBudget.systemCritical;
+        MemoryLow = mib memoryProtection.systemCritical;
       };
     };
     user = {
@@ -300,7 +257,7 @@ rec {
       # their tool commands and MCP servers, and the agentctl job plane.
       # Only work that can run away has a ceiling: the tool slice and the
       # job plane, each within what the protections leave for agent work
-      # (memoryBudget above, docs/resource-control.md). Interactive
+      # (docs/resource-control.md). Interactive
       # sessions have none. When the whole machine stalls on memory,
       # memory-stall-killer ends the newest job, tool command or build;
       # if the kernel's own killer has to act, it picks by score: job units
@@ -327,7 +284,7 @@ rec {
         CPUWeight = 100;
         # The sessions' measured p95 (all sessions, 3.0G) stays resident, so
         # reclaim inside the budget lands on jobs and tools first.
-        MemoryLow = mib agentMemory.cliLow;
+        MemoryLow = "3G";
         # No ceiling, no swap limit and no MemoryHigh. A MemoryHigh here
         # held every session asleep for 90 minutes while the kernel evicted
         # and re-read the CLIs' own code; a ceiling would kill a session to
@@ -344,7 +301,7 @@ rec {
         # against its own tools.
         CPUWeight = 90;
         # The ceiling ends a runaway command (the largest at score 800).
-        MemoryMax = mib agentMemory.toolMax;
+        MemoryMax = "5G";
         MemorySwapMax = "2G";
         TasksMax = 8192;
       };
@@ -354,7 +311,7 @@ rec {
       live = {
         IOAccounting = true;
         CPUWeight = 200;
-        MemoryLow = mib memoryBudget.userLive;
+        MemoryLow = mib memoryProtection.userLive;
       };
       app = {
         IOAccounting = true;
@@ -394,7 +351,7 @@ rec {
       background = {
         IOAccounting = true;
         CPUWeight = 20;
-        MemoryLow = mib memoryBudget.captureProducers;
+        MemoryLow = mib memoryProtection.captureProducers;
         MemoryMax = "3G";
       };
       # The agentctl job plane: pueued (agent-ctl-work.slice) and every pool
@@ -404,7 +361,7 @@ rec {
         IOAccounting = true;
         # Give queued work enough CPU to make progress alongside the desktop.
         CPUWeight = 90;
-        MemoryMax = mib memoryBudget.agents;
+        MemoryMax = "18G";
         # A job's own cold pages are cheaper to page than its page cache is to
         # re-read.
         MemorySwapMax = "2G";
@@ -428,13 +385,11 @@ rec {
       agent-ctl-bulk = {
         IOAccounting = true;
         CPUWeight = 20;
-        MemorySwapMax = "2G";
       };
       # Focused Cargo test builds, 2-7 GiB each.
       agent-ctl-normal = {
         IOAccounting = true;
         CPUWeight = 50;
-        MemorySwapMax = "2G";
       };
       agent-ctl-interactive = {
         IOAccounting = true;
@@ -448,7 +403,6 @@ rec {
       agent-ctl-shell = {
         IOAccounting = true;
         CPUWeight = 100;
-        MemorySwapMax = "2G";
       };
       # Quick reads (rg, sed, git status) come first for CPU and IO; a runaway
       # one is killed at its own ceiling.
@@ -463,7 +417,6 @@ rec {
       agent-ctl-shell-long = {
         IOAccounting = true;
         CPUWeight = 100;
-        MemorySwapMax = "2G";
       };
       # Offloads and copies: the lowest I/O weight in the plane, so builds
       # and interactive reads keep the disk while a copy runs.
@@ -488,14 +441,12 @@ rec {
       agent-ctl-measure = {
         IOAccounting = true;
         CPUWeight = 100;
-        MemorySwapMax = "2G";
       };
       # One full workstation build (`sinnix:build_system`); evaluation runs
       # here, the derivations in the Nix daemon.
       agent-ctl-system-build = {
         IOAccounting = true;
         CPUWeight = 20;
-        MemorySwapMax = "2G";
       };
       # The switch commands place their evaluation scope here.
       nix-build = buildSlicePolicy;

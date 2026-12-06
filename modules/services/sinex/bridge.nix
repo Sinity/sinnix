@@ -32,7 +32,7 @@
 let
   # Each live unit's protected line in the host memory budget
   # (docs/resource-control.md).
-  budget = helpers.data.runtimeDefaults.memoryBudget;
+  protection = helpers.data.runtimeDefaults.memoryProtection;
   mib = value: "${toString value}M";
   cfg = config.sinnix.services.sinex;
   operator = config.sinnix.user.name;
@@ -154,7 +154,7 @@ in
           # Its resident peak over two weeks was 6.0G with 2G more swapped.
           MemoryMax = "8G";
           # Keep the daemon's working set resident: every producer frame waits for its acknowledgment.
-          MemoryLow = mib budget.sinexd;
+          MemoryLow = mib protection.sinexd;
         };
         notifyOnFailure = true;
       };
@@ -163,7 +163,7 @@ in
         resourceClass = "live";
         # Peaks of 0.5-0.7G over two weeks.
         resources = {
-          MemoryLow = mib budget.nats;
+          MemoryLow = mib protection.nats;
           MemoryHigh = "1G";
           MemoryMax = "1536M";
         };
@@ -191,7 +191,7 @@ in
           MemoryMax = "9G";
           # Shared buffers plus 1.2G of backends and cache stay resident when
           # the host reclaims. Needs live.slice's MemoryLow (runtime-defaults.nix).
-          MemoryLow = mib budget.postgresql;
+          MemoryLow = mib protection.postgresql;
         };
         notifyOnFailure = true;
       };
@@ -201,7 +201,7 @@ in
         manager = "user";
         resourceClass = "live";
         # Keep the session producer's working set resident because it waits on acknowledgments.
-        resources.MemoryLow = mib budget.sessionProducer;
+        resources.MemoryLow = mib protection.sessionProducer;
         notifyOnFailure = true;
       };
       sinex-backup = {

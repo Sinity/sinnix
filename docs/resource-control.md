@@ -15,40 +15,19 @@ independently of CPU scheduling.
 
 ## Memory
 
-Every consumer outside agent work has a protection: memory the kernel keeps
-for it under reclaim (`MemoryMin`, or `MemoryLow` sized to its measured
-working set). A protection costs nothing while its owner does not use it:
-jobs can use that memory. When the owner grows back into its guarantee, the
-kernel reclaims unprotected
-memory to make room, and agent work is almost all of that. The numbers live
-in `hostMemory` and `agentMemory` in `flake/data/runtime-defaults.nix`.
+The desktop keeps 6.5 GiB under hard reclaim protection across the app,
+session and desktop-shell slices. The live services and interactive agent
+sessions use soft protection for their working sets. Unused protection is
+available to other work.
 
-| Protection                          | GiB  | Mechanism                                                                                            |
-| ----------------------------------- | ---- | ---------------------------------------------------------------------------------------------------- |
-| Physical memory (`MemTotal`)        | 31.2 |                                                                                                      |
-| Kernel memory and free-page reserve | 2.0  | uncharged slab, vmalloc and stacks (~1.3), `min_free_kbytes` and watermarks (used, not a protection) |
-| Desktop: apps, session, shell       | 6.5  | `MemoryMin` on app (4), session (1.5) and desktop-shell (1)                                          |
-| PostgreSQL                          | 2.25 | `MemoryLow`: 1 GiB of shared buffers plus backends and cache                                         |
-| sinexd                              | 1.0  | `MemoryLow`                                                                                          |
-| NATS, journald capture              | 0.25 | `MemoryLow` 128M each                                                                                |
-| Polylogue daemon                    | 1.5  | `MemoryLow`                                                                                          |
-| Session producer                    | 0.25 | `MemoryLow`                                                                                          |
-| Task-store HTTP servers (on demand) | 0.6  | four `bd serve` units, `MemoryMax` 512M each, stopped after 10 idle minutes                          |
-| Other system services               | 1.0  | `MemoryLow` on `system.slice`                                                                        |
-| Recovery services                   | 0.25 | `MemoryLow` on `system-critical.slice`                                                               |
-| User capture producers              | 0.5  | `MemoryLow` on the user `background.slice`                                                           |
-| **The most agent work may hold**    | 14.9 | the job plane's `MemoryMax`                                                                          |
+Queued work has an 18 GiB ceiling and shares a 2 GiB swap limit. Pools
+inherit that swap limit unless they need a tighter one. Tool commands have
+a separate 5 GiB ceiling. Interactive agent sessions have 3 GiB of soft
+protection and no ceiling so they can supervise expendable jobs. The
+protections and ceilings are declared in `flake/data/runtime-defaults.nix`.
 
-Inside agent work: interactive CLIs (`agent-cli.slice`) keep 3 GiB protected
-and have no ceiling; tool commands and MCP servers (`agent-tool.slice`) stop
-at 5. The job plane (`agent-ctl.slice`) stops at what the protections leave,
-14.9 GiB. The kernel reclaims and, if needed, kills work inside that slice
-when it exceeds the ceiling. A pool slice sets its own limit
-only where it is tighter than the plane's.
-
-The zram store has no line. Its RAM comes from the pages it holds; a full
-store (about 4.75 GiB at the measured 3.3:1) is paid for like any other
-overrun, by reclaiming and then killing agent work.
+Zram's logical swap capacity is separate from the physical memory its stored
+pages consume.
 
 ### When the desktop grows while jobs run
 
@@ -118,8 +97,8 @@ largest unprotected consumer.
 
 The Nix daemon's builders run in the system `nix-build.slice`, outside the
 unit of the job or rebuild that asked for them. Their slice stops at
-6 GiB with no swap: there the kernel ends the largest builder, the daemon
-keeps running and that build fails as out of memory. On 30 November two
+8 GiB with no swap. Reclaim and the kernel OOM boundary apply within the
+slice, and the daemon can continue serving other requests. On 30 November two
 four-core C++ builds grew from 0.2 to 9.9 GiB in 32 s, with the host at
 10 GiB available and the slice's ceiling then at 12G; the host ran out and
 the emergency killer then in use took four processes, two of them

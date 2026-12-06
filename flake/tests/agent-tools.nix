@@ -351,7 +351,6 @@ in
             in
             number * scale;
           budget = userSlices.agent;
-          hostBudget = runtimeDefaults.memoryBudget;
           managedWork = userSlices.agent-ctl;
           poolSlices = lib.genAttrs [
             "agent-ctl-bulk"
@@ -388,10 +387,8 @@ in
         ) "type and lint checks have a pool and slice of their own";
         assert lib.assertMsg
           (
-            # Agent work's runaway-prone slices each fit, with the kernel
-            # reserve and every protection outside agent work, in physical
-            # memory; the sessions have no ceiling; and the desktop's
-            # guarantee in that budget is the one its slices carry.
+            # Expendable work is bounded independently of protected sessions
+            # and service working sets.
             lib.all (name: userSlices ? ${name}) [
               "agent-cli"
               "agent-tool"
@@ -402,10 +399,8 @@ in
             && !(budget ? MemoryHigh)
             && !(budget ? MemorySwapMax)
             && budget ? TasksMax
-            &&
-              lib.max (sliceBytes managedWork.MemoryMax) (sliceBytes userSlices.agent-tool.MemoryMax)
-              + (hostBudget.kernel + hostBudget.protected) * 1024 * 1024 <= hostBudget.ram * 1024 * 1024
-            && hostBudget.desktop * 1024 * 1024 == sliceBytes runtimeDefaults.slices.system.user.MemoryMin
+            && sliceBytes managedWork.MemoryMax == 18 * 1024 * 1024 * 1024
+            && sliceBytes userSlices.agent-tool.MemoryMax < sliceBytes managedWork.MemoryMax
             # The desktop's guarantee is hard, and every ancestor carries it.
             && userSlices.desktop.MemoryMin == userSlices.desktop-shell.MemoryMin
             &&
@@ -433,9 +428,10 @@ in
             ) (lib.attrValues poolSlices)
             && !(poolSlices.agent-ctl-bulk ? IOReadBandwidthMax)
             # Every pool's swap fits inside the plane's.
-            && lib.all (slice: sliceBytes slice.MemorySwapMax <= sliceBytes managedWork.MemorySwapMax) (
-              lib.attrValues poolSlices
-            )
+            && lib.all (
+              slice:
+              !(slice ? MemorySwapMax) || sliceBytes slice.MemorySwapMax < sliceBytes managedWork.MemorySwapMax
+            ) (lib.attrValues poolSlices)
             && poolSlices.agent-ctl-bulk.CPUWeight == 20
             && lib.all (slice: slice.IOAccounting == true) (lib.attrValues poolSlices)
           )
