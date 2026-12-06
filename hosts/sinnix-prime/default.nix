@@ -203,6 +203,7 @@
         "operator.raw-log"
         "operator.steering"
         "query.request"
+        "sinex.telemetry" # Consumer positions used by status.
         "source.observation"
         "terminal.atuin-history"
       ];
