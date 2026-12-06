@@ -600,44 +600,64 @@ assert lib.assertMsg (
       backupFixtureConfig =
         pkgs.writeText "backup-fixture-config.json"
           backupRuntimeEval.config.environment.etc."sinnix/backup.json".text;
-      # pytest over the package's tests (all of them, or the files named).
-      mkBackupSuite =
-        name: testPaths:
-        pkgs.runCommand name
-          {
-            nativeBuildInputs = [
-              (pkgs.python3.withPackages (ps: [
-                ps.pytest
-                sinnixScriptRegistry.packageSet.sinnix-backup
-              ]))
-              pkgs.acl
-              pkgs.bash
-              pkgs.borgbackup
-              pkgs.coreutils
-              pkgs.sqlite
-              pkgs.util-linux
-              sinnixScriptRegistry.packageSet.sinnix-borg-check
-              sinnixScriptRegistry.packageSet.sinnix-borg-expire
-              sinnixScriptRegistry.packageSet.sinnix-borg-prune-dumps
-            ];
-            SINNIX_BACKUP_FIXTURE_CONFIG = backupFixtureConfig;
-            TZ = "UTC";
-            passthru.fixtureConfig = backupFixtureConfig;
-          }
-          ''
-            cp -r ${../../pkgs/sinnix-backup/tests} tests
-            chmod -R u+w tests
-            python3 -m pytest -q --durations=15 ${testPaths}
-            touch "$out"
-          '';
+      backupTestInputs = [
+        (pkgs.python3.withPackages (ps: [
+          ps.pytest
+          sinnixScriptRegistry.packageSet.sinnix-backup
+        ]))
+        pkgs.acl
+        pkgs.bash
+        pkgs.borgbackup
+        pkgs.coreutils
+        pkgs.sqlite
+        pkgs.util-linux
+        sinnixScriptRegistry.packageSet.sinnix-borg-check
+        sinnixScriptRegistry.packageSet.sinnix-borg-expire
+        sinnixScriptRegistry.packageSet.sinnix-borg-prune-dumps
+      ];
+      # Nix filters extended-attribute syscalls in the builder. The guest
+      # tests Borg against real xattrs and ACLs without changing that policy.
+      backupSuite = pkgs.testers.runNixOSTest {
+        name = "sinnix-backup-suite";
+        nodes.machine = {
+          virtualisation.memorySize = 2048;
+          virtualisation.cores = 2;
+          users.users.backup-fixture.isNormalUser = true;
+          environment.systemPackages = backupTestInputs;
+          time.timeZone = "UTC";
+        };
+        testScript = ''
+          machine.start()
+          machine.wait_for_unit("multi-user.target")
+          machine.succeed(
+              "runuser -l backup-fixture -c "
+              "'cp -r ${../../pkgs/sinnix-backup/tests} tests && chmod -R u+w tests && "
+              "SINNIX_BACKUP_FIXTURE_CONFIG=${backupFixtureConfig} "
+              "python3 -m pytest -q -rs --durations=15 tests'"
+          )
+        '';
+      };
     in
     {
       checks = {
-        backup-suite = mkBackupSuite "sinnix-backup-suite" "tests";
+        backup-suite = backupSuite // {
+          fixtureConfig = backupFixtureConfig;
+        };
         backup-genome-files-cache =
           assert backup.sources.genome.files_cache_suffix == "genome";
           assert backup.sources.realm.files_cache_suffix == null;
-          mkBackupSuite "backup-genome-files-cache-check" "tests/test_files_cache.py";
+          pkgs.runCommand "backup-genome-files-cache-check"
+            {
+              nativeBuildInputs = backupTestInputs;
+              SINNIX_BACKUP_FIXTURE_CONFIG = backupFixtureConfig;
+              TZ = "UTC";
+            }
+            ''
+              cp -r ${../../pkgs/sinnix-backup/tests} tests
+              chmod -R u+w tests
+              python3 -m pytest -q tests/test_files_cache.py
+              touch "$out"
+            '';
         backup-borg-hook-runtime = backupBorgHookRuntime;
         backup-health-lanes-runtime = borgHealthLanesRuntime;
         backup-headless-default =

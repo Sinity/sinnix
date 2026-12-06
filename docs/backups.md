@@ -40,8 +40,9 @@ reason and the archive queue is still shown.
 `audit-status`.
 
 The package's pytest suite (`pkgs/sinnix-backup/tests`, the `backup-suite`
-check) runs each job against real Borg with `mount`, `btrfs` and `systemctl`
-replaced by fakes, reading the policy file evaluated for a test host.
+check) runs in a VM so Borg can read and write real extended attributes and
+ACLs. The tests use the evaluated test-host policy and fake `mount`, `btrfs`
+and `systemctl`.
 `backup-genome-files-cache` runs its files-cache test alone.
 
 ## Sinex
