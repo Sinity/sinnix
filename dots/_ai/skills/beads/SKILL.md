@@ -112,19 +112,16 @@ something else: it creates one task per `##` heading.
    head before dispatching it or accepting it as done.
 2. **Claim** with `bd update <id> --claim`. An owner that stops early runs
    `bd unclaim <id>` and updates the notes.
-3. **Change** on one branch and one pull request whose body ends with
-   `Task: <id>`; set `--external-ref gh-<number>`.
+3. **Change** on one branch. In a pull-request workflow, end the body with
+   `Task: <id>` and set `--external-ref gh-<number>`.
 4. **Close** when the acceptance rows are met under the project's delivery
    rules: `bd close <id> -r "<commit> #<pr>: <result>"`. Rows not met move to
    a successor with `residual_of` first. A close refused by an open blocker
    or open children means close those, or `--force` with the reason stated.
    `bd update --status closed` applies the same refusal.
-5. **Findings on the way** are fixed in the same change when they share its
-   edits. Otherwise file a new item under its area at discovery time, with a
-   real title and a `discovered-from` edge; never a note on an unrelated item.
-6. **Coordinator checkpoint:** `bd orphans` (merged and still open),
-   in-progress items whose owner has no session, worktree or pull request,
-   `bd stale`, `bd lint`, `bd epic status`.
+5. **Reconcile** nearby findings in the same item when they share its edits.
+   Give substantial independent work its own item and `discovered-from` edge.
+   Use `bd orphans`, `bd stale`, `bd lint` and `bd epic status` for task upkeep.
 
 A wide refactor that cannot land in one change is split by callers: each item
 moves a set of callers and deletes the old form for them, and the last deletes
