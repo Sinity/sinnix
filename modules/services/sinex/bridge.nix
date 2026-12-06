@@ -119,18 +119,10 @@ in
       };
     };
 
-    # Sized for the QLC /realm NVMe, where writes are what stall the desktop.
-    # At the stock 128MB buffers, 1GB WAL and 5min checkpoints, every
-    # checkpoint made the next write to each page log the whole page again:
-    # 8.8M full-page images in 73 GB of WAL over 18 hours, with 61 of 252
-    # checkpoints forced by WAL size during a catch-up. Sorts spilled 2.4 TB
-    # to temp files at 4MB work_mem. Spills of 16MB and more are logged so
-    # the next one names its statement.
-    # The 380 GB cluster is read mostly through the kernel's page cache;
-    # shared buffers hold its hottest pages (on 2026-11-16 about 2.7 GiB of a
-    # 4 GiB pool were at usage count 3-5) without reserving RAM the rest of
-    # the machine cannot use. Ordinary shared memory, not huge pages: a
-    # boot-time reservation is unavailable to everything else.
+    # Leave the rest of the working set to the kernel page cache. Ordinary
+    # shared memory avoids setting aside a huge-page pool at boot. WAL sizing
+    # limits checkpoint frequency, and logging large temp files identifies
+    # queries that spill.
     services.postgresql.settings = {
       shared_buffers = "1GB";
       huge_pages = "off";
