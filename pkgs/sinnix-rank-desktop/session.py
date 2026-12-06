@@ -293,8 +293,9 @@ class StashSource:
                 f"tag:{tag['id']}" == collection for tag in tags
             ):
                 continue
-            if (scope == "all" or item.projection_kind == scope
-                    or (scope == "unknown" and item.identity["projection"] == "unknown")):
+            if (scope == "all"
+                    or (item.projection_kind == scope and item.identity.get("projection") != "unknown")
+                    or (scope == "unknown" and item.identity.get("projection") == "unknown")):
                 prior = by_scene.get(item.scene_id)
                 key = (not item.identity.get("primary"), largest_first(item))
                 if prior is None or key < (not prior.identity.get("primary"), largest_first(prior)):

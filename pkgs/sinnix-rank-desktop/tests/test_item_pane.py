@@ -178,6 +178,7 @@ def test_ranked_playback_freezes_current_file_order(app):
     fixture.setData(b"""
         import QtQuick
         QtObject {
+            property string scope: "flat"
             property string collection: "tag:17"
             property string collection_label: "Night"
             property bool busy: false

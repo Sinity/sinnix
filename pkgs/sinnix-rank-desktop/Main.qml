@@ -411,7 +411,7 @@ ApplicationWindow {
                             u: window.u
                             objectName: "rankingResultsButton"
                             visible: controller.can_scope
-                            enabled: !controller.busy && (controller.scope === "flat" || controller.scope === "vr")
+                            enabled: !controller.busy
                             flat: true
                             text: "Results"
                             onClicked: { left.pause(); right.pause(); rankingResults.open() }

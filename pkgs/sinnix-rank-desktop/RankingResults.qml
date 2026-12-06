@@ -10,7 +10,8 @@ Dialog {
     standardButtons: Dialog.Close
     required property var rankController
 
-    readonly property bool showHistory: tabs.currentIndex === 1
+    readonly property bool auditScope: rankController.scope === "all" || rankController.scope === "unknown"
+    readonly property bool showHistory: auditScope || tabs.currentIndex === 1
     readonly property var snapshot: visible ? rankController.results : ({})
     readonly property var rows: (showHistory ? snapshot.history : snapshot.leaderboard) || []
     readonly property var filteredRows: {
@@ -30,9 +31,9 @@ Dialog {
     readonly property bool watching: playbackIndex >= 0
 
     function exactFiles(row) {
-        if (results.showHistory)
-            return [[row.file_a, row.name_a], [row.file_b, row.name_b]].filter(file => !!file[0])
-        return (row.files || []).map(file => [file.id, file.basename || row.title])
+        if (row.files)
+            return row.files.map(file => [file.id, file.basename || row.title])
+        return [[row.file_a, row.name_a], [row.file_b, row.name_b]].filter(file => !!file[0])
     }
 
     function playRanked() {
@@ -87,7 +88,7 @@ Dialog {
         const prediction = typeof row.p === "number"
             ? "Before vote · Left " + left + "% · Right " + (100 - left) + "%" + (row.low_evidence ? " · limited evidence" : "")
             : "Prediction unavailable"
-        return [date, outcome(row), files || "Scene IDs " + (row.set || [row.a, row.b]).join(", "), prediction]
+        return [date, outcome(row), row.undone ? "Undone" : "", files || "Scene IDs " + (row.set || [row.a, row.b]).join(", "), prediction]
             .filter(value => !!value).join("\n")
     }
 
@@ -100,6 +101,7 @@ Dialog {
                 TabBar {
                     id: tabs
                     Layout.fillWidth: true
+                    visible: !results.auditScope
                     TabButton { text: "Rankings" }
                     TabButton { text: "History" }
                 }
