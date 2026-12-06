@@ -4,7 +4,6 @@ import json
 import os
 import sqlite3
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -305,88 +304,6 @@ def test_sinex_stores_accept_no_warning(
     assert not config.nightly.daily_markers["borgbackup-job-sinex-blobs.service"][
         0
     ].exists()
-
-
-ROOT_SNAPSHOT = "root.20260913T101010"
-
-
-@pytest.mark.filesystem_metadata
-def test_root_snapshots_archive_then_delete(
-    fixture_config, host, backup_root, monkeypatch, capfd
-):
-    config_path, config = fixture_config
-    device = backup_root / "root-device"
-    write_files(
-        device / ".snapshots" / ROOT_SNAPSHOT,
-        {
-            "etc/keep": "synthetic root state",
-            "tmp/scratch": "excluded",
-            "var/cache/item": "excluded",
-        },
-    )
-    host.map_device(config.jobs["root_snapshots"]["device"], device)
-    # The job mounts the device at a temporary directory; fix its path so the
-    # snapshot inside the mounted copy has a subvolume identity.
-    mount_root = backup_root / "root-mount"
-    real_mkdtemp = tempfile.mkdtemp
-
-    def mkdtemp(*args, **kwargs):
-        if args or kwargs:
-            return real_mkdtemp(*args, **kwargs)
-        mount_root.mkdir()
-        return str(mount_root)
-
-    monkeypatch.setattr(tempfile, "mkdtemp", mkdtemp)
-    snapshot = mount_root / ".snapshots" / ROOT_SNAPSHOT
-    host.register(snapshot, generation=7)
-    snapshot_uuid = host.identity(snapshot)
-    archive = "root-" + ROOT_SNAPSHOT
-
-    assert run(config_path, "root-snapshots") == 0
-    assert creates(host, "root-") == [
-        [
-            "borg",
-            "create",
-            "--timestamp",
-            "2026-09-13T10:10:10",
-            "--compression",
-            "auto,zstd,1",
-            "--comment",
-            "sinnix-snapshot-v1:" + snapshot_uuid,
-            "--lock-wait",
-            "60",
-            *(
-                part
-                for path in config.source("root").coverage
-                for part in ("--exclude", f"{snapshot}/{path}")
-            ),
-            "::" + archive,
-            f"{snapshot}/./",
-        ]
-    ]
-    commands = host.commands()
-    create_index = next(
-        i for i, command in enumerate(commands) if command[:2] == ["borg", "create"]
-    )
-    assert ["btrfs", "subvolume", "delete", str(snapshot)] in commands[create_index:]
-    assert commands[-1] == ["umount", str(mount_root)]
-    assert not mount_root.exists()
-    repository = config.repository("root-snapshots").url
-    assert (
-        "etc/keep"
-        in host.borg("list", "--short", f"{repository}::{archive}").stdout.splitlines()
-    )
-
-    # The next mount shows the snapshot again: its archive exists, so it is
-    # checked and deleted without a second archive.
-    capfd.readouterr()
-    assert run(config_path, "root-snapshots") == 0
-    assert (
-        f"Archive {archive} already exists; verifying snapshot {ROOT_SNAPSHOT}"
-        in capfd.readouterr().out
-    )
-    assert len(creates(host, "root-")) == 1
-    assert host.commands().count(["btrfs", "subvolume", "delete", str(snapshot)]) == 2
 
 
 def test_polylogue_state_archives_hooks_from_a_cut(fixture_config, host, monkeypatch):

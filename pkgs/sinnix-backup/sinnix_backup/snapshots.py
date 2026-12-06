@@ -318,10 +318,6 @@ def snapshot_details(source):
     return uuid[1], int(generation[1]), int(subvolume_id[1])
 
 
-def identity(source):
-    return snapshot_details(source)[0]
-
-
 def archive_identity(archive, snapshot_uuid):
     archives = json.loads(
         run(

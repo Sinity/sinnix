@@ -195,27 +195,13 @@ in
     );
     # The children's budgets plus the dump and maintenance phases.
     serviceConfig = timeouts "${
-      toString (56 + (if genomeRoot == null then 0 else 24) + (if polylogueArchive == null then 0 else 4))
+      toString (52 + (if genomeRoot == null then 0 else 24) + (if polylogueArchive == null then 0 else 4))
     }h15m";
     execStart = sinnixBackup "nightly";
     # The boot trigger also resumes a night interrupted after the calendar fired.
     timer = calendar "*-*-* 03:05:00" true // {
       onBootSec = "45min";
     };
-  })
-
-  # Root snapshots have their own repository, so they never hold up /persist.
-  (mkBackupJob "borgbackup-root-snapshots" {
-    description = "Archive ephemeral root snapshots to borg";
-    unit = {
-      after = [
-        "persist.mount"
-        outerRealmMountUnit
-      ];
-      requires = [ outerRealmMountUnit ];
-    };
-    serviceConfig = timeouts "4h";
-    execStart = sinnixBackup "root-snapshots";
   })
 
   # Retained Sinex stores are immutable, so Borg reads them in place.

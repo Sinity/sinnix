@@ -7,7 +7,7 @@ is stored off-site.
 
 Every backup unit runs one command of `sinnix-backup`, the Python package in
 `pkgs/sinnix-backup/`: `drain persist|realm|genome`, `nightly`,
-`take-snapshots`, `root-snapshots`, `sinex-stores`, `polylogue-dumps`,
+`take-snapshots`, `sinex-stores`, `polylogue-dumps`,
 `polylogue-state`, `hourly-persist`, `hourly-live`, `maintain`,
 `expire-dumps`, `check-repositories`, `audit-realm` and
 `check-beads-restore`. The capacity record runs its own
@@ -141,7 +141,6 @@ paths. Neither measurement establishes that a directory is disposable.
 | `/realm`                                      | btrbk read-only snapshot, archived by the Borg job                                                                                                                                       | snapshots 00/06/12/18:00, drain nightly 03:05    | `borg-realm-v2`                             |
 | `/persist`                                    | btrbk read-only snapshot, archived by the Borg job                                                                                                                                       | same as `/realm`                                 | `borg-persist-v1`                           |
 | HDD genome workspace                          | dedicated btrbk cut, archived independently of `/realm`                                                                                                                                  | six-hour cuts only when changed, drained nightly | `borg-realm-v2`, `genome-*` series          |
-| The ephemeral root                            | snapshot the initrd takes before each wipe                                                                                                                                               | nightly coordinator                              | `borg-root-snapshots-v1`                    |
 | Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), archived by two Borg jobs (see "Sinex" above)                                   | nightly coordinator                              | `borg-sinex-core-v1`, `borg-sinex-keys-v1`  |
 | Retained Sinex deployments                    | the whole stopped deployment read in place, its PostgreSQL cluster included                                                                                                              | nightly coordinator                              | `borg-sinex-blobs-v1`                       |
 | Polylogue state                               | hooks archived directly from a read-only snapshot of its subvolume                                                                                                                       | nightly coordinator                              | `borg-polylogue-state-v1`                   |
@@ -453,16 +452,15 @@ downloaded tools, Python libraries, snpEff data, GWAS summary statistics and
 `.direnv`; raw reads, alignments, vendor files, manifests, work in progress
 and results stay covered.
 
-Root snapshots leave out `rootSnapshotExcludes` (`modules/backup.nix`): other
-mounted filesystems, `/nix`, the pseudo-filesystems, `/tmp`, `~/.cache`,
-`/root/.cache` and `/var/cache`. The same list is the root coverage policy,
-so an excluded path is never reported missing.
-
 The Polylogue state archive leaves out the live databases the dump job copies
 and their WAL and SHM files, so it never copies a database mid-write, plus the
 live hook tree, which it reads from a read-only cut; retired database files
 beside them stay covered. The hourly live-small archive leaves out
 `migration-backups` and Dolt server logs under `state/tasks`.
+
+The initrd keeps three local pre-wipe root snapshots on the root filesystem.
+Historical archives in `/outer-realm/backup/borg-root-snapshots-v1` remain
+available through Borg for recovery.
 
 ## Is it healthy?
 

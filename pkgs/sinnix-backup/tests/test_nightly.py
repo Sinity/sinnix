@@ -21,7 +21,6 @@ COORDINATOR_STEPS = [
     "borgbackup-job-genome.service",
     "borgbackup-job-persist.service",
     "sinex-backup.service",
-    "borgbackup-root-snapshots.service",
     "borgbackup-maintenance.service",
     "borgbackup-coverage-audit-realm.service",
     "borgbackup-local-dumps.service",

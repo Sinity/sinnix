@@ -90,7 +90,6 @@ identities = load("identities.json")
 generations = load("generations.json")
 if command == "mount":
     source, target = args[-2:]
-    source = load("devices.json").get(source, source)
     subprocess.run(["cp", "-a", source + "/.", target], check=True)
     mounts = load("mounts.json")
     mounts[target] = source
@@ -254,10 +253,6 @@ class FakeHost:
         self._update(
             "subvolume-ids.json", {str(path): value for path, value in ids.items()}
         )
-
-    def map_device(self, device: str, directory: Path) -> None:
-        """Make `mount ... <device> <target>` copy `directory` instead."""
-        self._update("devices.json", {device: str(directory)})
 
     def set_units(self, units: dict[str, list[str]]) -> None:
         """Make `systemctl start <unit>` run an argument list; other units succeed."""

@@ -25,7 +25,6 @@ let
     "borgbackup-job-realm"
     "borgbackup-job-genome"
     "borgbackup-drain-coordinator"
-    "borgbackup-root-snapshots"
     "borgbackup-job-sinex-blobs"
     "polylogue-sqlite-backup"
     "borgbackup-job-polylogue-state"
@@ -411,12 +410,11 @@ assert lib.assertMsg (
             && backup.jobs.audit.sample_files == 128
           )
           "Weekly Borg verification must keep its CRC budgets and partial-check semantics while ending before the next archive window";
-        assert lib.assertMsg (lib.all (name: services.${name}.serviceConfig.TimeoutStartSec == "4h") [
-          "borgbackup-job-persist"
-          "borgbackup-root-snapshots"
-        ]) "Snapshot backlog drains must have a finite per-wake deadline";
         assert lib.assertMsg (
-          services.borgbackup-drain-coordinator.serviceConfig.TimeoutStartSec == "80h15m"
+          services.borgbackup-job-persist.serviceConfig.TimeoutStartSec == "4h"
+        ) "The Persist backlog drain must have a finite per-wake deadline";
+        assert lib.assertMsg (
+          services.borgbackup-drain-coordinator.serviceConfig.TimeoutStartSec == "76h15m"
           && services.borgbackup-job-realm.serviceConfig.TimeoutStartSec == "24h"
           &&
             services.borgbackup-drain-coordinator.unitConfig.PropagatesStopTo == [
@@ -429,14 +427,12 @@ assert lib.assertMsg (
               "borgbackup-job-genome.service"
               "borgbackup-job-persist.service"
               "sinex-backup.service"
-              "borgbackup-root-snapshots.service"
               "borgbackup-maintenance.service"
               "borgbackup-coverage-audit-realm.service"
               "borgbackup-local-dumps.service"
             ]
           && lib.all (name: !(builtins.hasAttr name timers)) [
             "polylogue-sqlite-backup"
-            "borgbackup-root-snapshots"
             "borgbackup-job-polylogue-state"
             "borgbackup-job-sinex-blobs"
             "borgbackup-maintenance"

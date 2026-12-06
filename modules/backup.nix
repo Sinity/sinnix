@@ -64,7 +64,6 @@ let
   repositoryUrls = lib.mapAttrs (_: directory: "file://${borgRepoRoot}/${directory}") {
     persist = "borg-persist-v1";
     realm = "borg-realm-v2";
-    root-snapshots = "borg-root-snapshots-v1";
     sinex-blobs = "borg-sinex-blobs-v1";
     polylogue-state = "borg-polylogue-state-v1";
     live-small = "borg-live-small-v1";
@@ -294,24 +293,6 @@ let
   persistCoverage = mkCoverage "persist" persistExclusions;
   realmCoverage = mkCoverage "realm" realmExclusions;
   genomeCoverage = mkCoverage "genome" genomeExclusions;
-  # Left out of root archives; the same list is their coverage policy.
-  rootSnapshotExcludes = [
-    "dev"
-    "home/${username}/.cache"
-    "mnt"
-    "neo-outer-realm"
-    "nix"
-    "outer-realm"
-    "persist"
-    "proc"
-    "realm"
-    "root/.cache"
-    "run"
-    "swap"
-    "sys"
-    "tmp"
-    "var/cache"
-  ];
   realmExcludeMatchesProtectedPath = import ./lib/backup/protected-paths.nix {
     inherit lib;
     paths = protectedRealmArchivePaths;
@@ -335,7 +316,6 @@ let
       "borgbackup-job-genome"
       "borgbackup-job-persist"
       "sinex-backup"
-      "borgbackup-root-snapshots"
     ]
   );
   finalUnits = configuredUnits [
@@ -409,19 +389,6 @@ let
         create_check = true;
         files_cache_suffix = null;
         local_snapshots = localSnapshots;
-      };
-      # Relative to the top-level subvolume of jobs.root_snapshots.device.
-      root = {
-        repository = "root-snapshots";
-        snapshot_directory = ".snapshots";
-        name_glob = "root.*";
-        bind_path = null;
-        archive_prefix = "root";
-        replacement_suffix = "";
-        coverage = rootSnapshotExcludes;
-        create_check = false;
-        files_cache_suffix = null;
-        local_snapshots = null;
       };
     }
     // lib.optionalAttrs (polylogueArchive != null) {
@@ -505,7 +472,6 @@ let
         ];
       };
       local_dumps_root = "${realmRoot}/state/db-dumps";
-      root_snapshots.device = "/dev/disk/by-uuid/f4782d9f-aabe-408e-b18b-2f2baa9e9a02";
       genome = lib.optionalAttrs (backupCfg.genomeRoot != null) {
         source = toString backupCfg.genomeRoot;
         acquisition_inventory = genomeAcquisitionInventory;
@@ -545,7 +511,6 @@ let
         ]
         ++ map (repository: keep repository "sinex-core-*" "") sinexRepositoryNames
         ++ [
-          (keep "root-snapshots" "root-*" "")
           (keep "polylogue-state" "polylogue-state-*" "")
           (keep "live-small" (
             "live-small-* polylogue-archive-* "
@@ -613,7 +578,6 @@ let
       subvolume .
         snapshot_preserve_min   all
 
-    # / is ephemeral; borgbackup-root-snapshots archives the initrd's root snapshots.
 
   ''
   + lib.optionalString (polylogueArchive != null) ''
@@ -828,7 +792,6 @@ in
                 (capture "backup-capacity" "${borgDrainStateRoot}/capacity.json" 86400)
               ];
             };
-            borgbackup-root-snapshots = backupUnit "borgbackup-root-snapshots" { };
             sinnix-borg-beads-check = backupUnit "sinnix-borg-beads-check" {
               captures = archiveCaptures [ (capture "borg-beads-check" beadsCheckLog 1814400) ];
             };

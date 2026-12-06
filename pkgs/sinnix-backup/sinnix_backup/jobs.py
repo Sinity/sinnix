@@ -7,14 +7,12 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import create_record, drain, hook_cut, markers, snapshots
+from . import drain, hook_cut, markers, snapshots
 from .borg import (
-    BorgError,
     BorgLock,
     borg_environment,
     exported,
@@ -94,144 +92,6 @@ def take_snapshots(config: BackupConfig) -> int:
         Path(settings["acquisition_inventory"]), json.dumps(inventory) + "\n"
     )
     return 0
-
-
-def root_snapshot_timestamp(name: str) -> str:
-    """The initrd names root cuts in UTC, without btrbk's numeric offset."""
-    cut = name.removeprefix("root.")
-    moment = datetime(
-        int(cut[0:4]),
-        int(cut[4:6]),
-        int(cut[6:8]),
-        int(cut[9:11]),
-        int(cut[11:13]),
-        int(cut[13:15]),
-    )
-    return moment.strftime("%Y-%m-%dT%H:%M:%S")
-
-
-def _delete_archived_root_snapshot(
-    snapshot: Path, archive: str, snapshot_uuid: str, coverage: list[str]
-) -> bool:
-    """Delete one root snapshot only after its archive matches it exactly.
-
-    Archives without a UUID binding, writable snapshots and plain directories
-    stay on disk.
-    """
-    try:
-        create_record.compare_archive(snapshot, archive, snapshot_uuid, coverage)
-        if snapshots.identity(snapshot) != snapshot_uuid:
-            return False
-    except Exception as error:
-        print(f"Snapshot retained: {error}", file=sys.stderr)
-        return False
-    return (
-        subprocess.run(["btrfs", "subvolume", "delete", str(snapshot)]).returncode == 0
-    )
-
-
-def archive_root_snapshots(config: BackupConfig) -> int:
-    source = config.source("root")
-    repository = config.repository(source.repository)
-    env = borg_environment(config, repository)
-    lock = BorgLock(config.lock_path)
-    if not take_or_skip(lock, "root snapshot Borg drain"):
-        return 0
-    mount_root = Path(tempfile.mkdtemp())
-    try:
-        subprocess.run(
-            [
-                "mount",
-                "-o",
-                "subvol=/",
-                config.jobs["root_snapshots"]["device"],
-                str(mount_root),
-            ],
-            check=True,
-        )
-        initialize_repository(repository, env, lock)
-        failed = False
-        snapshot_directory = mount_root / source.snapshot_directory
-        for snapshot in sorted(snapshot_directory.glob(source.name_glob)):
-            if not snapshot.is_dir():
-                continue
-            archive = f"{source.archive_prefix}-{snapshot.name}"
-            with exported(env):
-                try:
-                    snapshot_uuid = snapshots.identity(snapshot)
-                except Exception as error:
-                    print(f"Snapshot retained: {error}", file=sys.stderr)
-                    failed = True
-                    continue
-                listed = subprocess.run(
-                    [
-                        "borg",
-                        "list",
-                        "--short",
-                        "--glob-archives",
-                        archive,
-                        repository.url,
-                    ],
-                    env=env,
-                    text=True,
-                    stdout=subprocess.PIPE,
-                ).stdout
-                if archive in listed.splitlines():
-                    print(
-                        f"Archive {archive} already exists; verifying snapshot {snapshot.name}"
-                    )
-                    if not _delete_archived_root_snapshot(
-                        snapshot, archive, snapshot_uuid, source.coverage
-                    ):
-                        failed = True
-                    continue
-                try:
-                    run_borg(
-                        [
-                            "create",
-                            "--timestamp",
-                            root_snapshot_timestamp(snapshot.name),
-                            "--compression",
-                            "auto,zstd,1",
-                            "--comment",
-                            "sinnix-snapshot-v1:" + snapshot_uuid,
-                            "--lock-wait",
-                            str(config.lock_wait_seconds),
-                            *(
-                                part
-                                for path in source.coverage
-                                for part in ("--exclude", f"{snapshot}/{path}")
-                            ),
-                            "::" + archive,
-                            f"{snapshot}/./",
-                        ],
-                        env,
-                    )
-                except BorgError:
-                    print(
-                        f"borg create failed for {snapshot.name}; subvolume kept on disk",
-                        file=sys.stderr,
-                    )
-                    failed = True
-                    continue
-                if not _delete_archived_root_snapshot(
-                    snapshot, archive, snapshot_uuid, source.coverage
-                ):
-                    failed = True
-        # Compaction is batched by the maintenance job.
-        return 1 if failed else 0
-    finally:
-        try:
-            mounted = (
-                subprocess.run(["mountpoint", "-q", str(mount_root)]).returncode == 0
-            )
-            if (
-                not mounted
-                or subprocess.run(["umount", str(mount_root)]).returncode == 0
-            ):
-                mount_root.rmdir()
-        finally:
-            lock.release()
 
 
 def archive_sinex_stores(config: BackupConfig) -> int:

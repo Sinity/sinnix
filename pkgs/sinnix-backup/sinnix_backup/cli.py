@@ -24,10 +24,6 @@ UNIT_COMMANDS = {
         "take btrbk snapshots and record genome acquisitions",
         lambda c, a: jobs.take_snapshots(c),
     ),
-    "root-snapshots": (
-        "archive and delete the initrd's root snapshots",
-        lambda c, a: jobs.archive_root_snapshots(c),
-    ),
     "sinex-stores": (
         "archive the retained Sinex stores",
         lambda c, a: jobs.archive_sinex_stores(c),
