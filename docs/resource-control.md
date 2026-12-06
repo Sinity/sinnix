@@ -80,21 +80,21 @@ unit.
 
 Each live service also has a ceiling that ends a leak inside its own unit:
 
-| Unit                   | `MemoryHigh` | `MemoryMax` | `MemorySwapMax` | Two-week peak             |
-| ---------------------- | ------------ | ----------- | --------------- | ------------------------- |
-| PostgreSQL             | 8G           | 9G          | -               | 8.1G (at its high)        |
-| sinexd                 | -            | 8G          | 2G              | 6.0G resident, 2G swapped |
-| NATS                   | 1G           | 1.5G        | -               | 0.7G                      |
-| journald capture       | 1G           | 2G          | -               | 2G, page cache            |
-| Polylogue daemon       | -            | 8G          | 1G              | 5.3G resident             |
-| User capture producers | -            | 3G          | -               | 0.3G                      |
+| Unit                   | `MemoryHigh` | `MemoryMax` | `MemorySwapMax` |
+| ---------------------- | ------------ | ----------- | --------------- |
+| PostgreSQL             | 8G           | 9G          | - |
+| sinexd                 | -            | 8G          | 2G |
+| NATS                   | 1G           | 1.5G        | - |
+| journald capture       | 1G           | 2G          | - |
+| Polylogue daemon       | -            | 8G          | 1G |
+| User capture producers | -            | 3G          | - |
 
 The Polylogue daemon, its index build included, must fit 8 GiB resident and
 1 GiB swapped; beyond that the kernel kills it inside its own unit.
 
 PostgreSQL keeps 1 GiB of shared buffers in ordinary shared memory, charged to
 `postgresql.service`; its 8G high and 9G max cover the buffers, backends and
-the cluster's page cache. The rest of the 380 GB cluster is read through the
+the cluster's page cache. Reads outside shared buffers go through the
 kernel's page cache. The pool is too small if, at steady state, the buffer hit
 ratio in `pg_stat_database` (`blks_hit / (blks_hit + blks_read)`) falls well
 below 99% while `pg_buffercache` shows most buffers at usage count 4-5 and the
