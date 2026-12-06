@@ -323,7 +323,7 @@
           "test_actions_mcp_tools.py"
           "test_polylogue_mcp.py"
           "test_gateway_resilience.py"
-          "test_gateway_codegen.py"
+          "test_gateway_catalog.py"
         ]
       );
     };

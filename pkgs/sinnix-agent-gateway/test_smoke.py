@@ -500,7 +500,7 @@ def test_semantic_canary_exercises_catalog_and_project_list_envelopes(
 ) -> None:
     result = anyio.run(self_test, config(tmp_path))
 
-    assert result["catalog_actions"] >= 4
+    assert result["tools"] >= 4
     assert result["projects"] == 1
 
 

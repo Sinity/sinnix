@@ -45,9 +45,6 @@ _: {
         "result"
         ".direnv/*"
         "secret/*"
-        # Gateway codegen output has exactly one correct form, checked byte
-        # for byte by `sinnix-agent-gateway-generate --check`.
-        "pkgs/sinnix-agent-gateway/sinnix_agent_gateway/generated_*"
         # LazyVim rewrites its state file at runtime, without a final newline.
         "dots/nvim/lazyvim.json"
       ];

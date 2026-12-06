@@ -16,7 +16,6 @@ from .cli_support import (
     build_request,
     catalog_display,
     invoke,
-    invoke_mcp,
 )
 from .config import GatewayConfig
 from .runtime import manifest_measurement
@@ -56,26 +55,18 @@ def verify_manifest(config: GatewayConfig) -> dict[str, object]:
 
 
 async def self_test(config: GatewayConfig) -> dict[str, object]:
-    """Exercise the typed envelopes a cold session starts from."""
-    catalog = await invoke_mcp(config, "gateway.catalog", {"limit": 500})
-    data = catalog.get("data") if isinstance(catalog, dict) else None
-    if catalog.get("result", {}).get("outcome") != "ok" or not isinstance(data, dict):
-        raise ValueError("self-test catalog did not return its typed envelope")
-    names = {row.get("name") for row in data.get("actions", [])}
-    required = {"gateway.status", "projects.list", "files.read", "beads.query"}
+    """Check standard discovery and invoke a listed action."""
+    server = create_server(config)
+    names = {tool.name for tool in await server.list_tools()}
+    required = {"projects.list", "files.read", "beads.query", "jobs.wait"}
     missing = sorted(required - names)
     if missing:
-        raise ValueError(f"self-test catalog omits actions: {', '.join(missing)}")
-    projects = await invoke_mcp(config, "projects.list", {})
-    rows = projects.get("data", {}).get("projects") if projects.get("data") else None
+        raise ValueError(f"tools/list omits: {', '.join(missing)}")
+    projects = (await server.call_tool("projects.list", {})).structured_content or {}
+    rows = (projects.get("data") or {}).get("projects")
     if projects.get("result", {}).get("outcome") != "ok" or not isinstance(rows, list):
         raise ValueError("self-test projects.list did not return its typed envelope")
-    if data.get("truncated"):
-        raise ValueError("self-test catalog was truncated")
-    return {
-        "catalog_actions": len(names),
-        "projects": len(rows),
-    }
+    return {"tools": len(names), "projects": len(rows)}
 
 
 def parser() -> argparse.ArgumentParser:

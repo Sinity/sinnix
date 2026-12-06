@@ -108,12 +108,6 @@ arguments = "required"
 pool = "bulk"
 timeout_seconds = 1800
 
-[operations.gateway_codegen]
-description = "Render the generated gateway catalog and skill from their source"
-exec = ["nix", "develop", ".#pkg-test-sinnix-agent-gateway", "--command", "bash", "-c", 'p=""; for x in $SINNIX_PKG_TEST_LOCAL_PATHS pkgs/sinnix-agent-gateway; do p="$PWD/$x${p:+:$p}"; done; PYTHONPATH="$p" exec python -m sinnix_agent_gateway.gateway_codegen --root . --write']
-pool = "normal"
-timeout_seconds = 1800
-
 [operations.verify_quick]
 retry_after_reboot = true
 description = "Run maintained lint and formatting checks before lane publication"

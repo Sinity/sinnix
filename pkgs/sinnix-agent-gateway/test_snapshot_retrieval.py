@@ -86,16 +86,3 @@ def test_historical_context_refs_remain_publicly_readable_without_rewrite(
         == snapshot
     )
     assert path.read_bytes() == contents and path.stat().st_mtime_ns == before
-
-
-def test_published_prompt_accepts_its_declared_target(tmp_path: Path) -> None:
-    config, _ = fixture(tmp_path)
-    server = create_server(config)
-
-    async def get():
-        return await server.get_prompt(
-            "project-overview", {"ref": "sinnix://projects/fixture"}
-        )
-
-    prompt = anyio.run(get)
-    assert json.loads(prompt.messages[0].content.text)["intent"] == "project.overview"

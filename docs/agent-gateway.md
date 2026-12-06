@@ -19,22 +19,6 @@ socket in the user runtime directory. Jobs are pueue tasks owned by agentctl
 (`docs/agentctl.md`); the gateway calls agentctl in process and is not a second
 job controller. Local agents use the agentctl CLI directly.
 
-## Remote orientation and ChatGPT Custom Instructions
-
-The MCP instructions, gateway skill and block below render from
-`sinnix_agent_gateway/orientation.py`. Regenerate with the `gateway_codegen`
-operation. In ChatGPT, open Settings > Personalization > Custom Instructions,
-paste the block below and save. Account settings require this operator action.
-
-<!-- orientation:start -->
-
-For machine, project and work questions use gateway.catalog, then context.compose for the intent. Discover session queries with mcp.tools (server=polylogue). Follow campaign.progress and events.tail refs as relevant. Verify a harmless direct read before proposing another executor or reconnect. Distinguish agent activity, job state, ownership, delivery and verification.
-
-Distinguish observation time, data dates and index watermarks. Report missing coverage, denial and transport failure distinctly. Follow stale results to their owner. For missing typed tools use gateway.read, gateway.change or gateway.run with the exact action and arguments. Use a local executor only for the missing capability and respect denials.
-
-Status requests authorize reads. Start builds, refreshes, state changes and paid workers only for an authorized task. Skip private orientation for unrelated questions. Verify scheduled ChatGPT access and model routing separately. Keep refs and inspect receipts before retrying effects.
-<!-- orientation:end -->
-
 ## Authority
 
 The gateway is single-user. It serves the operator's ChatGPT with the
@@ -60,15 +44,10 @@ escapes.
 
 ## Actions
 
-Each action lives in `sinnix_agent_gateway/actions/` as an `Action`: input and
-output models, a handler, a verb family, aliases, follow-up actions
-and examples. List them with `gateway.catalog`, or print the full reference with
-every schema and example:
-
-```bash
-sinnix-agent-gateway-generate --reference
-sinnix-agent-gateway catalog <action> --schema     # one action, live
-```
+Each action in `sinnix_agent_gateway/actions/` declares its input and output
+models, handler, verb family and examples. Use named tools from the standard
+MCP `tools/list` response. For a local schema lookup, run
+`sinnix-agent-gateway catalog <action> --schema`.
 
 The family (`status`, `catalog`, `query`, `get`, `context`, `events`, `wait`,
 `change`, `operate`, `run`) sets the MCP annotations and the effect class.
@@ -105,11 +84,10 @@ observation, readable later through `results.get`. A response too large for the
 client budget (`maxResultBytes`) returns an artifact ref instead of truncating;
 `artifacts.read` pages it by `offset`/`next_offset`.
 
-**Discovery.** `gateway.catalog` searches actions, resource kinds and brokered
-MCP tools by plain words. `gateway.describe` returns one action's schemas and
-policy. `gateway.read`, `gateway.change` and `gateway.run` invoke an exact
-action by name when a client has not loaded its typed tool. `gateway.status`
-reports the live and package-generated manifest hashes, the last
+**Older connectors.** Cached clients can still search `gateway.catalog` and
+inspect `gateway.describe`. If a typed tool is missing from the client,
+`gateway.read`, `gateway.change` and `gateway.run` invoke it by exact name.
+`gateway.status` reports the live and packaged manifest hashes, the last
 recorded connector hash, and per-route availability.
 
 **Components.** Composite answers (`context.compose`, `projects.context`)

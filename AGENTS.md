@@ -146,6 +146,6 @@ and name it in the commit or Bead.
 
 `README.md` is the external overview; module headers and `docs/` hold
 architecture; `docs/agentctl.md` holds agentctl verbs and the descriptor
-schema; `docs/agent-gateway.md` and its generated reference hold the gateway
-contract. This file is not an inventory of packages, wrappers, services, or
+schema. `docs/agent-gateway.md` covers the gateway and MCP `tools/list`
+supplies its tool schemas. This file is not an inventory of packages, wrappers, services, or
 incidents; those are discoverable from code and `agentctl`.

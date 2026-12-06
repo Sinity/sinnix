@@ -141,18 +141,22 @@ def test_private_http_transport_serves_operator_tools(
                 session,
             )
             assert status == 200
-            names = {tool["name"] for tool in json.loads(body)["result"]["tools"]}
-            assert names == {action.name for action in action_set.ALL_ACTIONS}
+            listed = {tool["name"]: tool for tool in json.loads(body)["result"]["tools"]}
+            assert set(listed) == {action.name for action in action_set.ALL_ACTIONS}
+            assert listed["projects.list"]["annotations"]["readOnlyHint"] is True
             status, _, body = request(
                 {
                     "jsonrpc": "2.0",
                     "id": 3,
                     "method": "tools/call",
-                    "params": {"name": "gateway.catalog", "arguments": {"limit": 1}},
+                    "params": {"name": "projects.list", "arguments": {}},
                 },
                 session,
             )
-            assert status == 200 and "result" in json.loads(body)
+            assert status == 200
+            response = json.loads(body)["result"]["structuredContent"]
+            assert response["result"]["outcome"] == "ok"
+            assert response["data"]["projects"] == []
             assert stat.S_IMODE(tmp_path.stat().st_mode) & 0o077 == 0
         finally:
             process.terminate()

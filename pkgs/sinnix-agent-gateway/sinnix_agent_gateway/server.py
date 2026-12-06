@@ -23,8 +23,6 @@ from . import calllog
 from .actions import ALL_ACTIONS
 from .config import GatewayConfig
 from .contracts import PRINCIPAL
-from .orientation import ORIENTATION
-from .prompts import PROMPT_SPECS, PromptGenerator
 from .registry import REGISTRY
 from .results import ProtocolError, derive_cursor_key
 from .runtime import RESOURCE_READERS, Runtime, canonical_manifest
@@ -92,12 +90,19 @@ def create_server(config: GatewayConfig, transport: str = "stdio") -> MCPServer:
                 yield {}
                 task_group.cancel_scope.cancel()
 
+    instructions = (
+        "Use the named tools in tools/list. "
+        "mcp.tools lists tools from connected services such as Polylogue and Sinex. "
+        "Wait for jobs with jobs.wait, using the returned target and output offset. "
+        "For an uncertain change, read its receipt with audit.operation before retrying."
+    )
+
     mcp = MCPServer(
         name="sinnix-agent-gateway",
         tools=[build_tool(action, runtime) for action in ALL_ACTIONS],
         title="Sinnix Agent Gateway",
         description="Project, machine, and job control plane.",
-        instructions=ORIENTATION,
+        instructions=instructions,
         version="0.3.0",
         subscriptions=subscription_bus,
         lifespan=gateway_lifespan,
@@ -112,7 +117,7 @@ def create_server(config: GatewayConfig, transport: str = "stdio") -> MCPServer:
 
     @mcp.resource("sinnix://gateway/instructions")
     def gateway_instructions() -> str:
-        return ORIENTATION
+        return instructions
 
     def _catalog_rows() -> dict[str, Any]:
         rows = []
@@ -323,20 +328,5 @@ def create_server(config: GatewayConfig, transport: str = "stdio") -> MCPServer:
     mcp._lowlevel_server.add_request_handler(
         "resources/templates/list", PaginatedRequestParams, list_resource_templates
     )
-
-    prompt_generator = PromptGenerator(catalog=_catalog_rows)
-    for prompt_spec in PROMPT_SPECS:
-
-        def make_prompt(name: str):
-            def generated_prompt(ref: str) -> list[dict[str, Any]]:
-                return prompt_generator.generate(name, {"ref": ref})
-
-            generated_prompt.__name__ = name
-            return generated_prompt
-
-        mcp.prompt(
-            name=prompt_spec.name,
-            description=prompt_spec.description,
-        )(make_prompt(prompt_spec.name))
 
     return mcp
