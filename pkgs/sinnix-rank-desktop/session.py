@@ -231,6 +231,7 @@ class StashSource:
         self.prediction_task = None
         self.prediction_pair = None
         self.files = {}
+        self.tags = {}
         self.passes = None
 
     def call(self, op, **fields):
@@ -258,13 +259,17 @@ class StashSource:
         if "scene_aliases" in data:
             self.scene_aliases = data["scene_aliases"]
         if scenes is None:
+            self.tags = {}
             self.files = {}
             self.rows = data["comparisons"]
             self.passes = data["passes"]
         else:
             self.files = {key: item for key, item in self.files.items() if item.scene_id not in scenes}
+            for scene in scenes:
+                self.tags.pop(scene, None)
         for group in data["groups"]:
             scene = str(group["id"])
+            self.tags[scene] = group.get("tags", [])
             versions = tuple(group["files"])
             for row in versions:
                 key = str(row["id"])
@@ -276,18 +281,44 @@ class StashSource:
                     projection=row.get("projection_settings") or {"projection": row["projection"]},
                 )
 
-    def load(self, scope):
+    def load(self, scope, collection=""):
         if self.passes is None:
             self.reconcile()
         by_scene = {}
         for item in self.files.values():
+            tags = self.tags.get(item.scene_id, [])
+            if collection == "untagged" and tags:
+                continue
+            if collection.startswith("tag:") and not any(
+                f"tag:{tag['id']}" == collection for tag in tags
+            ):
+                continue
             if (scope == "all" or item.projection_kind == scope
                     or (scope == "unknown" and item.identity["projection"] == "unknown")):
                 prior = by_scene.get(item.scene_id)
                 key = (not item.identity.get("primary"), largest_first(item))
                 if prior is None or key < (not prior.identity.get("primary"), largest_first(prior)):
                     by_scene[item.scene_id] = item
-        return list(by_scene.values()), self.passes.get(scope)
+        return list(by_scene.values()), None if collection else self.passes.get(scope)
+
+    def collections(self, scope):
+        rows = {}
+        untagged = 0
+        items, _ = self.load(scope)
+        for item in items:
+            tags = self.tags.get(item.scene_id, [])
+            untagged += not tags
+            for tag in tags:
+                key = f"tag:{tag['id']}"
+                entry = rows.setdefault(key, dict(
+                    id=key, label=tag["name"], count=0, aliases=tag.get("aliases", []),
+                ))
+                entry["count"] += 1
+        return [
+            dict(id="", label="All tags", count=len(items), aliases=[]),
+            dict(id="untagged", label="No tags", count=untagged, aliases=[]),
+            *sorted(rows.values(), key=lambda row: (row["label"].casefold(), row["id"])),
+        ]
 
     def scene(self, scene_id):
         seen = set()
@@ -296,7 +327,9 @@ class StashSource:
             scene_id = self.scene_aliases[scene_id]
         return scene_id
 
-    def selection_evidence(self, items):
+    def selection_evidence(self, items, scope):
+        if scope not in ("flat", "vr"):
+            return [], FitResult({})
         by_scene = {item.scene_id: item.id for item in items.values()}
 
         def file(scene_id):
@@ -304,6 +337,8 @@ class StashSource:
 
         comparisons = []
         for row in self.rows:
+            if row.get("ranking_domain") != scope:
+                continue
             if row.get("kind") == "user4" and row.get("set"):
                 members = list(dict.fromkeys(file(scene_id) for scene_id in row["set"]))
                 members = [member for member in members if member is not None]
@@ -320,13 +355,13 @@ class StashSource:
                 members, kind = [left, right], "pair"
             comparisons.append(Comparison(str(row["id"]), row.get("at", ""), kind, members, winner))
         records = {}
-        for row in self.results()["leaderboard"]:
+        for row in self.results(scope)["leaderboard"]:
             if key := by_scene.get(row["id"]):
                 records[key] = ItemFit(key, row["theta"], row["se"], row["userMatches"], row["component"])
         return comparisons, FitResult(records)
 
-    def results(self):
-        return self.call("results")
+    def results(self, scope, collection=""):
+        return self.call("results", scope=scope, filter=collection)
 
     def prepare_prediction(self, pair, executor):
         if not all(pair) or pair[0].scene_id == pair[1].scene_id:
@@ -395,6 +430,8 @@ class Session:
         self.source = source
         self.order = source.order
         self.scope = source.scope
+        self.collection = ""
+        self.collections = []
         self.title = source.title
         self.can_delete = source.can_delete
         self.can_scope = source.can_scope
@@ -423,6 +460,7 @@ class Session:
             if isinstance(source, StashSource) and source.requested_scope is None:
                 self.scope = self.state.get("scope", self.scope)
             self.order = self.state.get("order", self.order)
+            self.collection = self.state.get("collections", {}).get(self.scope, "")
             self.refresh(reconcile=False)
         except BaseException:
             self.close()
@@ -431,11 +469,15 @@ class Session:
     def close(self):
         self.lock.close()
 
+    def slot_key(self, order):
+        key = f"{self.scope}/{order}"
+        return f"{key}/{self.collection}" if self.collection else key
+
     @property
     def slot(self):
         passes = self.state.setdefault("passes", {})
         return passes.setdefault(
-            f"{self.scope}/{self.order}",
+            self.slot_key(self.order),
             {
                 "current": [None, None],
                 "seen": [],
@@ -457,6 +499,7 @@ class Session:
     def save(self):
         self.state["scope"] = self.scope
         self.state["order"] = self.order
+        self.state.setdefault("collections", {})[self.scope] = self.collection
         if isinstance(self.source, StashSource):
             # Passes still name the exact file to resume. Keep its scene too
             # so a replacement can inherit that place after a copy is removed.
@@ -493,9 +536,13 @@ class Session:
             raise
 
     def load(self):
-        items, imported = self.source.load(self.scope)
+        if isinstance(self.source, StashSource):
+            items, imported = self.source.load(self.scope, self.collection)
+            self.collections = self.source.collections(self.scope)
+        else:
+            items, imported = self.source.load(self.scope)
         self.items = {item.id: item for item in items}
-        key = f"{self.scope}/largest"
+        key = self.slot_key("largest")
         passes = self.state.setdefault("passes", {})
         if imported and key not in passes:
             pair = imported.get("pair") or {}
@@ -534,8 +581,8 @@ class Session:
                     and all(keys) and keys[0] != keys[1]
                 ]
 
-            for key, slot in passes.items():
-                if key.startswith(f"{self.scope}/"):
+            for order in ("largest", "informative"):
+                if slot := passes.get(self.slot_key(order)):
                     migrate(slot)
                     if slot.get("undo"):
                         migrate(slot["undo"])
@@ -578,13 +625,29 @@ class Session:
         if value not in ("vr", "flat", "unknown", "all"):
             raise ValueError("Unknown library filter.")
         if self.can_scope and self.scope != value:
-            previous = self.scope
+            previous = self.scope, self.collection
             self.scope = value
+            self.collection = self.state.get("collections", {}).get(value, "")
             try:
                 self.refresh(reconcile=False)
             except Exception:
-                self.scope = previous
+                self.scope, self.collection = previous
                 raise
+
+    def set_collection(self, value):
+        if not any(row["id"] == value for row in self.collections):
+            raise ValueError("Unknown collection.")
+        if self.collection != value:
+            previous, self.collection = self.collection, value
+            try:
+                self.refresh(reconcile=False)
+            except Exception:
+                self.collection = previous
+                raise
+
+    @property
+    def can_vote(self):
+        return not isinstance(self.source, StashSource) or self.scope in ("vr", "flat")
 
     def advance(self):
         current = [
@@ -622,7 +685,7 @@ class Session:
             ids = list(self.items)
             if len(ids) > 1:
                 if isinstance(self.source, StashSource):
-                    comparisons, scores = self.source.selection_evidence(self.items)
+                    comparisons, scores = self.source.selection_evidence(self.items, self.scope)
                 else:
                     comparisons = []
                     for comparison in self.source.comparisons():
@@ -662,6 +725,8 @@ class Session:
             "failed": self.slot.get("failed", False),
         }
         if not skip:
+            if not self.can_vote:
+                raise ValueError("Select Flat or VR to record a preference.")
             operation_id = str(uuid.uuid4())
             if self.source.record(pair, winner, operation_id):
                 previous["comparison"] = operation_id
@@ -674,8 +739,12 @@ class Session:
             for item in pair
         ]
         self.advance()
-        status = {"skip": "Skipped", "tie": "Recorded a tie"}.get(
-            action, "Preferred " + action.removeprefix("prefer "))
+        if winner is None:
+            status = "Skipped" if skip else "Recorded a tie"
+        elif isinstance(self.source, StashSource):
+            status = f"Preferred {next(item.label for item in pair if item.id == winner)}"
+        else:
+            status = "Preferred " + action.removeprefix("prefer ")
         if winner and self.order == "largest":
             kept = 0 if pair[0].id == winner else 1
             if self.pair[1 - kept]:

@@ -249,3 +249,44 @@ def test_stash_targeted_scene_merge_preserves_survivor(tmp_path, order):
             assert session.slot["pairs"] == [["2", "3"]]
     finally:
         session.close()
+
+
+def test_stash_tag_scopes_resume_independent_passes(tmp_path):
+    from session import StashSource
+
+    source = StashSource(["adapter"])
+    source.files = {
+        str(i): Item(str(i), f"Clip {i}", scene_id=str(i), size=i, projection_kind=kind)
+        for i, kind in enumerate(("flat", "flat", "flat", "flat", "vr"), 1)
+    }
+    source.tags = {str(i): [{"id": 17, "name": "Night", "aliases": ["Dark"]}] for i in (1, 2, 5)}
+    source.passes = {}
+    session = Session(source, state_root=tmp_path)
+    try:
+        session.set_scope("flat")
+        original = displayed(session)
+        assert original == ("4", "3")
+        assert session.collections == [
+            {"id": "", "label": "All tags", "count": 4, "aliases": []},
+            {"id": "untagged", "label": "No tags", "count": 2, "aliases": []},
+            {"id": "tag:17", "label": "Night", "count": 2, "aliases": ["Dark"]},
+        ]
+        session.set_collection("tag:17")
+        assert displayed(session) == ("2", "1")
+        session.skip()
+        assert session.can_undo
+        session.set_collection("")
+        assert displayed(session) == original
+        assert not session.can_undo
+        session.set_collection("tag:17")
+        session.set_scope("vr")
+        assert session.collection == ""
+        session.set_scope("flat")
+        assert session.collection == "tag:17"
+        session.undo()
+        assert displayed(session) == ("2", "1")
+        session.set_scope("all")
+        with pytest.raises(ValueError, match="Select Flat or VR"):
+            session.tie()
+    finally:
+        session.close()

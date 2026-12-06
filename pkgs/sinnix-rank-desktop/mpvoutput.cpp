@@ -340,9 +340,12 @@ void MpvOutput::drainEvents() {
                 setDuration(qRound64(*static_cast<double *>(prop->data) * 1000));
                 applySeek();
             } else if (name == "eof-reached") {
+                const bool reachedEnd = *static_cast<int *>(prop->data) && !m_eof;
                 m_eof = *static_cast<int *>(prop->data);
-                if (m_eof)
+                if (reachedEnd) {
                     setPlaying(false);
+                    emit ended();
+                }
             } else if (name == "hwdec-current") {
                 m_hardwareDecoder = QString::fromUtf8(*static_cast<char **>(prop->data));
                 emit hardwareDecoderChanged();

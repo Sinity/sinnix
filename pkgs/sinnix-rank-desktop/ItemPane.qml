@@ -88,6 +88,8 @@ Rectangle {
         seekRequested(fraction, true);
     }
 
+    function pause() { if (video) video.pause() }
+
     function toggle() {
         if (info.kind !== "video")
             return;

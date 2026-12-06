@@ -56,6 +56,7 @@ signals:
     void positionChanged();
     void durationChanged();
     void playingChanged();
+    void ended();
     void playbackErrorChanged();
     void stretchChanged();
     void renderSizeChanged();

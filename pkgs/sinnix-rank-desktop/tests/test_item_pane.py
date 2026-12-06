@@ -134,6 +134,7 @@ def test_full_window_keeps_playback_and_decision_controls_in_view(app):
     controller._session = SimpleNamespace(
         items={"next": upcoming}, pair=pair, title="Collection", scope="vr",
         order="largest", can_scope=True, can_delete=True, can_undo=True,
+        collection="", collections=[], can_vote=True,
         progress=(12, 100), progress_label="12 of 100 shown", slot={"undo": {"action": "choice"}},
         status="", close=lambda: None,
     )
@@ -166,3 +167,50 @@ def test_full_window_keeps_playback_and_decision_controls_in_view(app):
     finally:
         window.close()
         controller.close()
+
+
+def test_ranked_playback_freezes_current_file_order(app):
+    root = Path(os.environ.get("COMPARE_QML_DIR", Path(__file__).resolve().parents[1]))
+    engine = QQmlEngine()
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(root / "RankingResults.qml")))
+    assert component.isReady(), component.errorString()
+    fixture = QQmlComponent(engine)
+    fixture.setData(b"""
+        import QtQuick
+        QtObject {
+            property string collection: "tag:17"
+            property string collection_label: "Night"
+            property bool busy: false
+            property bool failed: false
+            property var results: ({
+                leaderboard: [
+                    {id: "50", file_id: "80", title: "First", rank: 2, userMatches: 7},
+                    {id: "51", file_id: "81", title: "Second", rank: 12, userMatches: 3}
+                ],
+                history: []
+            })
+            function open_results() {}
+            function result_item(file) { return {label: "Stored file " + file}; }
+        }
+    """, QUrl())
+    controller = fixture.create()
+    assert controller, fixture.errorString()
+    window = QQuickWindow()
+    window.resize(1000, 900)
+    dialog = component.createWithInitialProperties({"rankController": controller})
+    assert dialog, component.errorString()
+    dialog.setProperty("parent", window.contentItem())
+    window.show()
+    try:
+        dialog.open()
+        QTest.qWait(80)
+        dialog.playRanked()
+        assert dialog.property("playbackItem").toVariant() == {"label": "Stored file 80"}
+        controller.setProperty("results", {"leaderboard": [], "history": []})
+        dialog.playAt(1)
+        assert dialog.property("playbackItem").toVariant() == {"label": "Stored file 81"}
+        dialog.stopPlayback()
+        assert not dialog.property("watching")
+    finally:
+        dialog.close()
+        window.close()

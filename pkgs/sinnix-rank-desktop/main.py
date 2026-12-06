@@ -211,6 +211,7 @@ class Controller(QObject):
         # This sitting's work, for the rail: what was decided and freed.
         self._tally = {"compared": 0, "deleted": 0, "freed": 0}
         self._recent = []
+        self._recent_undo = {}
         self._results = {}
         self._pending = None
         self.operation_completed.connect(self._complete)
@@ -318,7 +319,7 @@ class Controller(QObject):
             self._copy_review = None
             self._copy_pair = (None, None)
             self._save_recent(source)
-        if self._session and isinstance(self._session.source, StashSource):
+        if self._session and isinstance(self._session.source, StashSource) and self._session.can_vote:
             self._session.source.prepare_prediction(self._session.pair, self._predictions)
         self._request_media()
         self._publish_items()
@@ -463,7 +464,31 @@ class Controller(QObject):
     @Slot()
     def open_results(self):
         if not self._busy and self._session and isinstance(self._session.source, StashSource):
-            self._schedule(self._session.source.results)
+            session = self._session
+            self._schedule(lambda: session.source.results(session.scope, session.collection))
+
+    @Slot(str, result="QVariantMap")
+    def result_item(self, file_id):
+        if not self._session or not isinstance(self._session.source, StashSource):
+            return {}
+        item = self._session.source.files.get(file_id)
+        return self._describe(item) if item and item.path and Path(item.path).is_file() else {}
+
+    @Slot(str)
+    def set_collection(self, collection):
+        self._apply("set_collection", collection)
+
+    @Property("QVariantList", notify=changed)
+    def collections(self):
+        return self._session.collections if self._session else []
+
+    @Property(str, notify=changed)
+    def collection(self):
+        return self._session.collection if self._session else ""
+
+    @Property(str, notify=changed)
+    def collection_label(self):
+        return next((row["label"] for row in self.collections if row["id"] == self.collection), "Unavailable tag")
 
     @Property("QVariantMap", notify=results_changed)
     def results(self):
@@ -482,20 +507,24 @@ class Controller(QObject):
 
     def _record(self, pending):
         action, pair = pending["action"], pending["pair"]
+        slot = (self._session.path, self._session.slot_key(self._session.order)) if hasattr(self._session, "slot_key") else None
+        entry = None
         if action in ("left", "right") and all(pair):
             kept = pair[action == "right"]
             self._tally["compared"] += 1
-            self._recent.insert(0, {"text": f"Preferred {action} · {readable(kept.label)}", "kind": "choice",
-                                    "prediction": self._prediction_text()})
+            entry = {"text": f"Preferred {action} · {readable(kept.label)}", "kind": "choice",
+                     "prediction": self._prediction_text()}
         elif action == "tie":
             self._tally["compared"] += 1
-            self._recent.insert(0, {"text": "Tie", "kind": "choice", "prediction": self._prediction_text()})
+            entry = {"text": "Tie", "kind": "choice", "prediction": self._prediction_text()}
         elif action == "skip":
-            self._recent.insert(0, {"text": "Skipped the pair", "kind": "skip"})
-        elif action == "undo" and self._recent:
-            undone = self._recent.pop(0)
-            if undone["kind"] == "choice":
-                self._tally["compared"] -= 1
+            entry = {"text": "Skipped the pair", "kind": "skip"}
+        elif action == "undo":
+            undone = self._recent_undo.pop(slot, None)
+            if undone is not None:
+                self._recent[:] = [event for event in self._recent if event is not undone]
+                if undone["kind"] == "choice":
+                    self._tally["compared"] -= 1
         elif action == "delete":
             present = set()
             for item in self._session.items.values():
@@ -506,6 +535,9 @@ class Controller(QObject):
                     self._tally["deleted"] += 1
                     self._tally["freed"] += size
                     self._recent.insert(0, {"text": f"Deleted {readable(label)} · {file_size(size)}", "kind": "delete"})
+        if entry is not None:
+            self._recent_undo[slot] = entry
+            self._recent.insert(0, entry)
         del self._recent[8:]
 
     @Property("QVariantMap", notify=changed)
@@ -675,9 +707,12 @@ class Controller(QObject):
             return
         session = self._session
         files = session.source.files
-        scope = (session.scope, files)
-        if self._preparation_scope is None or self._preparation_scope[0] != scope[0] or self._preparation_scope[1] is not files:
+        scope = (session.scope, session.collection, files, session.items)
+        previous = self._preparation_scope
+        if (previous is None or previous[:2] != scope[:2]
+                or previous[2] is not files or (session.collection and previous[3] is not session.items)):
             self._preparation_items = sorted(
+                session.items.values() if session.collection else
                 (item for item in files.values()
                  if scope[0] == "all" or item.projection_kind == scope[0]
                  or (scope[0] == "unknown" and item.projection.get("projection") == "unknown")),
@@ -943,7 +978,7 @@ class Controller(QObject):
 
     @Property(bool, notify=changed)
     def can_compare(self):
-        return bool(all(self._pair()))
+        return bool(self._session and self._session.can_vote and all(self._pair()))
 
     @Property(bool, notify=changed)
     def can_delete(self):

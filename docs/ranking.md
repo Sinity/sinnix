@@ -141,16 +141,20 @@ Preferring a file records a vote. To permanently remove a file, hold its
 **Delete** button in the pane header until the bar fills; releasing early
 cancels. Undo restores the preceding ranking decision. File removal is permanent.
 
-For Stash collections, each scene has one position in a ranking pass.
-Compare shows the primary file when it belongs to the current filter and
-otherwise shows the largest file for that scene in the filter. Votes still
-record the exact files you saw.
+Stash collections group comparisons by flat or VR video. Open the session
+menu to choose a tag by name or alias, or use **No tags**. A tagged pass
+resumes separately, and its votes feed the overall ranking for that medium.
+Each scene has one position in a pass. Compare shows the primary file if
+it belongs to the current medium, then the largest eligible file if the
+primary is outside it. Votes record the exact files you saw. **All files**
+and **Needs review** are inspection views.
 
-**Results** opens the scene leaderboard and saved comparison history in
-Compare. The leaderboard shows each scene's comparison count alongside its
-fitted rank. After a vote, the sitting log and history show the model's
-estimate from before the vote. The results panel marks predictions based on
-limited evidence and older entries whose predictions were never recorded.
+**Results** shows rankings and history for the current collection. Rankings
+show overall position, position within the selected tag, and how many
+comparisons support the estimate. Open a file to play it, or choose
+**Play ranked** to play the current list in order. **Back to results** keeps
+your place in the list. History can open the files recorded in a comparison
+and shows the estimate from before the vote when one was saved.
 
 The Compare window title identifies the displayed left and right files. For
 Stash it includes both file IDs. Open **Comment…** from a video's **More**

@@ -20,6 +20,8 @@ Item {
     readonly property bool perspective: !original
         && (projection?.projection === "equirect" || projection?.projection === "fisheye")
 
+    signal ended()
+
     function play() { video.play() }
     function pause() { video.pause() }
     function stop() { video.stop() }
@@ -40,6 +42,7 @@ Item {
 
     MpvOutput {
         id: video
+        onEnded: pane.ended()
         anchors.fill: parent
         stretch: pane.perspective
         // Retain detail after cropping to one eye without extending the

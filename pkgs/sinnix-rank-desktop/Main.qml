@@ -70,7 +70,7 @@ ApplicationWindow {
         copyReview.show(preferred)
     }
 
-    readonly property bool dialogsOpen: sources.visible || copyReview.visible || rankingResults.visible
+    readonly property bool dialogsOpen: sources.visible || copyReview.visible || rankingResults.visible || collectionPicker.visible
         || left.dialogOpen || right.dialogOpen || sessionMenu.visible || keysHelp.visible
 
     function pairAction(action, keys, ids) {
@@ -248,6 +248,14 @@ ApplicationWindow {
                     }
                 }
             }
+            CompareButton {
+                u: window.u
+                Layout.fillWidth: true
+                visible: controller.can_scope
+                enabled: !controller.busy
+                text: controller.collection_label + "…"
+                onClicked: { sessionMenu.close(); collectionPicker.open() }
+            }
             Heading { text: "Order" }
             Repeater {
                 model: window.orders
@@ -392,6 +400,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     visible: !!controller.title
                                     text: [controller.can_scope ? window.titleOf(window.scopes, controller.scope) : "",
+                                           (controller.can_scope && controller.collection ? controller.collection_label : ""),
                                            window.titleOf(window.orders, controller.order)].filter(t => t).join(" · ")
                                     color: window.mutedText
                                     font.pixelSize: Math.round(13 * window.u)
@@ -402,10 +411,10 @@ ApplicationWindow {
                             u: window.u
                             objectName: "rankingResultsButton"
                             visible: controller.can_scope
-                            enabled: !controller.busy
+                            enabled: !controller.busy && (controller.scope === "flat" || controller.scope === "vr")
                             flat: true
                             text: "Results"
-                            onClicked: rankingResults.open()
+                            onClicked: { left.pause(); right.pause(); rankingResults.open() }
                         }
                         Rectangle {
                             Layout.fillWidth: true
@@ -642,7 +651,7 @@ ApplicationWindow {
 
     Shortcut { autoRepeat: false; sequences: ["Left", "1"]; enabled: !window.dialogsOpen; onActivated: window.choose("left") }
     Shortcut { autoRepeat: false; sequences: ["Right", "2"]; enabled: !window.dialogsOpen; onActivated: window.choose("right") }
-    Shortcut { autoRepeat: false; sequence: "T"; enabled: !window.dialogsOpen; onActivated: window.pairAction("tie", window.pairKeys()) }
+    Shortcut { autoRepeat: false; sequence: "T"; enabled: !window.dialogsOpen && controller.can_compare; onActivated: window.pairAction("tie", window.pairKeys()) }
     Shortcut { autoRepeat: false; sequence: "S"; enabled: !window.dialogsOpen; onActivated: window.pairAction("skip", window.pairKeys()) }
     Shortcut { autoRepeat: false; sequence: "U"; enabled: !window.dialogsOpen; onActivated: window.pairAction("undo", window.pairKeys()) }
     Shortcut { autoRepeat: false; sequence: "Tab"; enabled: !window.dialogsOpen && !window.focusedSide; onActivated: window.selectSide(window.activeSide === "left" ? "right" : "left") }
@@ -664,6 +673,47 @@ ApplicationWindow {
         }
     }
     Shortcut { autoRepeat: false; sequence: "Ctrl+O"; enabled: !window.dialogsOpen && !controller.busy; onActivated: sources.open() }
+
+    Dialog {
+        id: collectionPicker
+        anchors.centerIn: Overlay.overlay
+        title: "Choose a tag"
+        modal: true
+        standardButtons: Dialog.Cancel
+        width: Math.min(window.width - 32, Math.round(580 * window.u))
+        height: Math.min(window.height - 32, Math.round(600 * window.u))
+        onOpened: { tagSearch.clear(); tagSearch.forceActiveFocus() }
+
+        contentItem: ColumnLayout {
+            TextField {
+                id: tagSearch
+                Layout.fillWidth: true
+                placeholderText: "Search tags and aliases"
+                Accessible.name: placeholderText
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: {
+                    const query = tagSearch.text.trim().toLowerCase()
+                    return controller.collections.filter(row =>
+                        !query || [row.label, ...row.aliases].some(label => label.toLowerCase().includes(query)))
+                }
+                ScrollBar.vertical: ScrollBar {}
+                delegate: ItemDelegate {
+                    required property var modelData
+                    width: ListView.view.width - 12
+                    highlighted: controller.collection === modelData.id
+                    text: modelData.label + " · " + modelData.count + " items"
+                    onClicked: {
+                        controller.set_collection(modelData.id)
+                        collectionPicker.close()
+                    }
+                }
+            }
+        }
+    }
 
     RankingResults {
         id: rankingResults
