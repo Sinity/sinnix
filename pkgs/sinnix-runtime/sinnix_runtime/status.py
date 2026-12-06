@@ -1,9 +1,8 @@
 """`sinnix status` -- one-call system status for agents.
 
 Thin, read-only composition over sources that are already authoritative
-elsewhere: systemd's failed and activating units in both managers, the health
-sweep's believed status per key (/run/sinnix/health-state.json), the runtime
-inventory's acknowledged outages, and this repo's Beads workspace, resolved
+elsewhere: systemd's failed units in both managers, the health sweep's
+state in /run/sinnix/health-state.json, and this repo's Beads workspace, resolved
 from the caller's CWD. No new state -- a source that is unreachable renders as
 one "unavailable" line rather than a traceback.
 """
@@ -17,11 +16,9 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+from sinnix_lib.atomic_json import read_json
 from sinnix_lib.ledger import utc_ts
 
-from sinnix_lib.atomic_json import read_json
-
-from . import inventory as runtime_inventory
 from .health import current_state, delivery_path
 
 SCHEMA = "sinnix-status-v1"
@@ -32,11 +29,10 @@ BD_HEAD_LIMIT = 5
 TITLE_MAX = 88
 
 
-def list_attention_units(
+def list_failed_units(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[dict[str, Any]] | None:
-    """Failed and activating units of both managers, from systemctl's JSON
-    listing. None when neither manager answered."""
+    """Failed units from both managers, or None if neither answered."""
     units: list[dict[str, Any]] = []
     answered = False
     for manager in ("system", "user"):
@@ -44,7 +40,7 @@ def list_attention_units(
         argv += [
             "list-units",
             "--all",
-            "--state=failed,activating",
+            "--state=failed",
             "--output=json",
             "--no-pager",
         ]
@@ -70,13 +66,9 @@ def list_attention_units(
                 "sub_state": row.get("sub"),
             }
             for row in rows
-            if isinstance(row, dict) and row.get("active") in {"failed", "activating"}
+            if isinstance(row, dict) and row.get("active") == "failed"
         )
     return units if answered else None
-
-
-def read_static_inventory(path: Path) -> dict[str, Any] | None:
-    return runtime_inventory.load(path)[0]
 
 
 # Lane statuses that mean something is wrong now, as opposed to "unknown"
@@ -103,16 +95,11 @@ def system_verdict(
 ) -> tuple[str, str]:
     """(status, one-line summary) -- the three-second read."""
     failed = [u for u in units if u.get("active_state") == "failed"]
-    activating = [u for u in units if u.get("active_state") == "activating"]
     problems: list[str] = []
     if failed:
         names = ", ".join(str(u["unit"]) for u in failed[:3])
         problems.append(
             f"{len(failed)} unit{'s' if len(failed) != 1 else ''} failed ({names})"
-        )
-    if activating:
-        problems.append(
-            f"{len(activating)} unit{'s' if len(activating) != 1 else ''} stuck activating"
         )
     if lanes:
         names = ", ".join(str(row["key"]) for row in lanes[:3])
@@ -122,23 +109,6 @@ def system_verdict(
     if problems:
         return "attention", "Needs attention: " + "; ".join(problems) + "."
     return "healthy", "The system is healthy."
-
-
-def acknowledged_outages(inventory: dict[str, Any] | None) -> list[dict[str, Any]]:
-    if not isinstance(inventory, dict):
-        return []
-    units = inventory.get("units")
-    if not isinstance(units, dict):
-        return []
-    rows = []
-    for name, unit in sorted(units.items()):
-        if not isinstance(unit, dict):
-            continue
-        reason = unit.get("expectedDown")
-        if not isinstance(reason, str) or not reason:
-            continue
-        rows.append({"surface": name, "unit": unit.get("unit"), "reason": reason})
-    return rows
 
 
 def capture_freshness(keys: dict[str, Any] | None) -> dict[str, Any]:
@@ -208,16 +178,11 @@ def bd_ready_head(
 
 def compose(
     *,
-    static_inventory_path: Path | None = None,
-    list_units: Callable[[], list[dict[str, Any]] | None] = list_attention_units,
+    list_units: Callable[[], list[dict[str, Any]] | None] = list_failed_units,
     read_health: Callable[[], dict[str, Any]] = current_state,
-    read_static: Callable[[Path], dict[str, Any] | None] = read_static_inventory,
     bd_head: Callable[[], dict[str, Any]] = bd_ready_head,
     read_delivery: Callable[[], dict[str, Any]] = desktop_delivery,
 ) -> dict[str, Any]:
-    if static_inventory_path is None:
-        static_inventory_path = runtime_inventory.default_path()
-    inventory = read_static(static_inventory_path)
     units = list_units()
 
     result: dict[str, Any] = {"schema": SCHEMA, "generated_at": utc_ts()}
@@ -234,9 +199,7 @@ def compose(
             "status": status,
             "summary": summary,
             "failed_units": [u for u in units if u["active_state"] == "failed"],
-            "attention_units": [u for u in units if u["active_state"] == "activating"],
         }
-    result["acknowledged_outages"] = acknowledged_outages(inventory)
     result["capture_freshness"] = freshness
     result["beads"] = bd_head()
     return result
@@ -262,20 +225,6 @@ def render_human(data: dict[str, Any]) -> str:
     lines.append(str(system.get("summary", "system status unknown")))
     for unit in system.get("failed_units") or []:
         lines.append(f"  FAILED      {unit.get('unit')} ({unit.get('manager')})")
-    for unit in system.get("attention_units") or []:
-        lines.append(f"  ACTIVATING  {unit.get('unit')} ({unit.get('manager')})")
-
-    acked = data.get("acknowledged_outages") or []
-    if acked:
-        lines.append("")
-        lines.append(
-            f"Acknowledged outages ({len(acked)}, do not re-report as incidents):"
-        )
-        for row in acked:
-            lines.append(
-                f"  - {row['surface']} ({row.get('unit') or '?'}) — {row['reason']}"
-            )
-
     freshness = data.get("capture_freshness") or {}
     if freshness.get("available"):
         lines.append("")
@@ -313,23 +262,14 @@ def render_attention(data: dict[str, Any]) -> str:
         lines.append(f"- {system.get('summary')}")
     for unit in system.get("failed_units") or []:
         lines.append(f"- unit failed: {unit.get('unit')} ({unit.get('manager')})")
-    for unit in system.get("attention_units") or []:
-        lines.append(f"- unit stuck activating: {unit.get('unit')}")
     for row in failing_lanes(data.get("capture_freshness") or {}):
         lines.append(f"- health lane {row['status']}: {row['key']}")
-    acked = data.get("acknowledged_outages") or []
-    if not lines and not acked:
+    if not lines:
         return ""
-    out = []
-    if lines:
-        out.append("Machine needs attention (`sinnix status` for detail):")
-        out.extend(lines)
-    if acked:
-        out.append(
-            "Known-down on purpose (do not re-report): "
-            + ", ".join(f"{row['surface']} ({row['reason']})" for row in acked)
-        )
-    return "\n".join(out) + "\n"
+    return (
+        "\n".join(["Machine needs attention (`sinnix status` for detail):", *lines])
+        + "\n"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -345,22 +285,16 @@ def main(argv: list[str] | None = None) -> int:
             "context); silent when the machine is healthy."
         ),
     )
-    parser.add_argument(
-        "--inventory", type=Path, default=runtime_inventory.default_path()
-    )
     args = parser.parse_args(argv)
 
     if args.attention:
-        data = compose(
-            static_inventory_path=args.inventory,
-            bd_head=lambda: {"available": False},
-        )
+        data = compose(bd_head=lambda: {"available": False})
         text = render_attention(data)
         if text:
             sys.stdout.write(text)
         return 0
 
-    data = compose(static_inventory_path=args.inventory)
+    data = compose()
     if args.json:
         print(json.dumps(data, sort_keys=True))
     else:

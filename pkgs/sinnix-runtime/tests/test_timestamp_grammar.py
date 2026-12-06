@@ -42,12 +42,10 @@ def test_health_transition_carries_the_utc_grammar(tmp_path: Path) -> None:
     assert UTC_TS.fullmatch(_transition(tmp_path)["ts"])
 
 
-def test_status_stamps_the_same_grammar(tmp_path: Path) -> None:
+def test_status_stamps_the_same_grammar() -> None:
     generated = status.compose(
-        static_inventory_path=tmp_path / "absent.json",
         list_units=lambda: None,
         read_health=lambda: {},
-        read_static=lambda _path: None,
         bd_head=lambda: {"available": False},
     )["generated_at"]
     assert UTC_TS.fullmatch(generated)

@@ -1,13 +1,4 @@
-"""The inventory health sweep: transitions, debounce, and the notify rules.
-
-Ported from an earlier NixOS VM check that drove a standalone bash sweep
-through a fixture inventory with stub `df`/`systemctl`/`sudo` binaries on
-PATH. The fixtures here are function-level instead (the unit prober and the
-mount reader are injected), so every behavioural assertion the VM check made
-survives, plus the ones its shape could not reach: acknowledged outages, the
-notification rules, and the shared state between the OnFailure fast path and
-the sweep.
-"""
+"""Cover health transitions, notifications, and the state shared with systemd hooks."""
 
 from __future__ import annotations
 
@@ -79,12 +70,6 @@ UNIT_FIXTURES: dict[str, dict[str, str]] = {
         "ActiveState": "inactive",
         "Type": "exec",
         "Result": "success",
-        "WantedBy": "multi-user.target",
-    },
-    "acknowledged.service": {
-        "ActiveState": "failed",
-        "Type": "simple",
-        "Result": "exit-code",
         "WantedBy": "multi-user.target",
     },
     "midflight.service": {
@@ -297,12 +282,6 @@ def world(tmp_path: Path, monkeypatch):
                 "unit": "socket-proxy-declared.service",
                 "activationMode": "socket-proxy",
             },
-            {
-                "kind": "service",
-                "manager": "system",
-                "unit": "acknowledged.service",
-                "expectedDown": "fixture outage (sinnix-abc1)",
-            },
             {"kind": "service", "manager": "system", "unit": "midflight.service"},
             {"kind": "service", "manager": "user", "unit": "usersurf.service"},
             {"kind": "socket", "manager": "system", "unit": "proxy-listening.socket"},
@@ -433,10 +412,6 @@ def test_every_lane_and_unit_shape_reaches_the_ledger(world) -> None:
     )
     usersurf = find(events, "service_failure", "usersurf.service")
     assert usersurf["status"] == "unknown" and usersurf["ok"] is False
-
-    acknowledged = find(events, "service_failure", "acknowledged.service")
-    assert acknowledged["status"] == "acknowledged"
-    assert "expected_down=fixture outage (sinnix-abc1)" in acknowledged["evidence"]
 
     # Mid-transition is not a verdict: no event either way.
     assert find(events, "service_failure", "midflight.service") is None
@@ -623,8 +598,6 @@ def test_notification_rules(world, monkeypatch) -> None:
     world["run"]()
     notifications = world["recorder"].notifications
     urgencies = {title: urgency for urgency, title, _ in notifications}
-    # An acknowledged outage is recorded and never paged.
-    assert not any("acknowledged.service" in title for title in urgencies)
     # A first-ever healthy reading is startup, not a recovery.
     assert not any("ed-fresh" in title for title in urgencies)
     assert urgencies["fixture.service stopped working"] == "critical"

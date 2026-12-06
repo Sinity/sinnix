@@ -92,21 +92,6 @@ def render_human(report: dict[str, Any]) -> str:
                 f"bytes={format_number(row.get('bytes'), precision=0)}"
             )
 
-    # Before the unit dump, so anyone reading top-down learns which of the
-    # red lines below are already known about. The whole point is that a
-    # fresh reader does not re-derive an intentional outage as an incident.
-    expected_down = [
-        (name, unit["expectedDown"])
-        for name, unit in sorted(
-            (report.get("runtime_inventory", {}).get("units", {}) or {}).items()
-        )
-        if isinstance(unit, dict) and unit.get("expectedDown")
-    ]
-    if expected_down:
-        section("acknowledged outages (known-down, not incidents)")
-        for name, reason in expected_down:
-            lines.append(f"{name:<28} {reason}")
-
     section("managed workload units")
     for unit in report.get("systemd_units", []):
         policy = unit.get("policy", {})

@@ -102,7 +102,6 @@ let
         kind = lib.last (lib.splitString "." surface.unit);
         resourceClass = "ordinary";
         notifyOnFailure = false;
-        expectedDown = null;
         captures = [ ];
         activation = {
           mode = "direct";
@@ -197,7 +196,6 @@ let
           ;
         workload = surface.workload;
         type = surfaceType surface;
-        inherit (surface) expectedDown;
         activationMode = surface.activation.mode;
       })
       (

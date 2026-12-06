@@ -231,14 +231,6 @@ in
               default = null;
               description = "AI backend classification carried by the owning runtime surface.";
             };
-            # Expected outages stay visible with their reason, without
-            # repeatedly reporting the unit as an unexpected failure.
-            expectedDown = lib.mkOption {
-              type = lib.types.nullOr lib.types.nonEmptyStr;
-              default = null;
-              example = "Stopped while the archive index is rebuilt";
-              description = "Why this unit is expected to be down; null when it should run.";
-            };
             captures = lib.mkOption {
               type = lib.types.listOf captureLaneType;
               default = [ ];

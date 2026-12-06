@@ -33,7 +33,7 @@ Preserved exactly, because they are contracts other things read:
     `socket:<manager>:<unit>`, `capture:<name>`, `payload:<name>`,
     `publisher:<name>`, `mount:<path>`, `pressure:<lane>`;
   * confirm-2 debounce, the prune that only the full sweep may run, and the
-    notification rules (acknowledged silent, recovery only if the outage was
+    notification rules (recovery only if the outage was
     announced, everything else critical, an unresolved failure repeated daily).
 
 The one capability that changes hands is socket recovery: `reset-failed` +
@@ -203,12 +203,6 @@ def describe(
             f"{unit} stopped working",
             f"{body}\nLook: journalctl {scope}-u {unit} -e",
         )
-    if key == "service_failure:acknowledged":
-        return (
-            f"{unit} is down, as expected",
-            "A known outage, declared in the runtime inventory: "
-            + evidence_field(evidence, "expected_down"),
-        )
     if key == "service_failure:unknown":
         return (
             f"Cannot tell whether {unit} is healthy",
@@ -347,9 +341,8 @@ def describe(
 
 
 def _is_quiet(status: str, type_: str) -> bool:
-    """Statuses that never page: healthy, acknowledged, and the calm ones."""
     return (
-        status in ("healthy", "acknowledged")
+        status == "healthy"
         or status in CALM_STATUSES
         or (type_ == "capture_stale" and status == "unknown")
     )
@@ -513,11 +506,6 @@ class Emitter:
             return
         confirmed, status = transition
         title, body = describe(type_, unit, status, evidence, confirmed)
-        if status == "acknowledged":
-            # Recorded in the ledger, never paged: the operator already knows,
-            # and a notification for a known outage is exactly the noise the
-            # acknowledgement exists to remove.
-            return
         if status == "healthy":
             # A recovery is news only when it closes an outage the operator
             # was told about: not startup (empty `confirmed`) and not the end
@@ -1058,8 +1046,6 @@ def sweep_services(
             continue
         manager = str(entry.get("manager") or "system")
         activation_mode = str(entry.get("activationMode") or "direct")
-        expected_down = entry.get("expectedDown")
-        expected_down = expected_down if isinstance(expected_down, str) else ""
         info = properties.get((manager, unit), {})
         active_state = info.get("ActiveState", "")
         unit_type = info.get("Type", "")
@@ -1113,14 +1099,6 @@ def sweep_services(
                 f"manager={manager};active_state={active_state}",
             )
 
-        # An acknowledged outage is expected, so it must not be scored as a
-        # failure -- but it is deliberately NOT silenced: the surface still
-        # emits, carrying its acknowledgement reference, so it appears in the
-        # ledger as known-down rather than disappearing. An ack that outlives
-        # its reason should be embarrassing to look at, not invisible.
-        if expected_down and status == "failed":
-            status = "acknowledged"
-            evidence = f"{evidence};expected_down={expected_down.replace(';', ',')}"
         emitter.emit(key, "service_failure", unit, status, evidence)
 
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from typing import Any
 
 from sinnix_runtime import status
@@ -25,20 +24,6 @@ UNITS: list[dict[str, Any]] = [
     },
 ]
 
-INVENTORY: dict[str, Any] = {
-    "schema": "sinnix-runtime-inventory-v2",
-    "units": {
-        "sinex": {
-            "unit": "sinex.service",
-            "expectedDown": "repair in progress (sinnix-abcd, since 2026-07-10)",
-        },
-        "stt": {
-            "unit": "sinnix-stt.service",
-            "expectedDown": None,
-        },
-    },
-}
-
 HEALTH_MIXED: dict[str, Any] = {
     "capture:mpris": {"status": "stale"},
     "capture:webhistory": {"status": "healthy"},
@@ -50,12 +35,11 @@ def compose(**overrides: Any) -> dict[str, Any]:
     arguments: dict[str, Any] = {
         "list_units": lambda: UNITS,
         "read_health": lambda: HEALTH_MIXED,
-        "read_static": lambda _path: INVENTORY,
         "bd_head": lambda: {"available": False},
         "read_delivery": lambda: {},
     }
     arguments.update(overrides)
-    return status.compose(static_inventory_path=Path("/nonexistent"), **arguments)
+    return status.compose(**arguments)
 
 
 def make_runner(stdout: str, returncode: int = 0):
@@ -76,52 +60,37 @@ def failing_runner(*_args: Any, **_kwargs: Any):
 # --------------------------------------------------------------------------
 
 
-def test_list_attention_units_reads_both_managers() -> None:
+def test_list_failed_units_reads_both_managers() -> None:
     calls = []
 
     def runner(argv, **_kwargs):
         calls.append(argv)
         rows = [
             {"unit": "a.service", "active": "failed", "sub": "failed"},
-            {"unit": "b.service", "active": "active", "sub": "running"},
+            {"unit": "b.service", "active": "activating", "sub": "start"},
         ]
         return subprocess.CompletedProcess(argv, 0, json.dumps(rows), "")
 
-    units = status.list_attention_units(runner)
+    units = status.list_failed_units(runner)
     assert [u["manager"] for u in units] == ["system", "user"]
     assert {u["unit"] for u in units} == {"a.service"}
     assert "--user" in calls[1] and "--user" not in calls[0]
 
 
-def test_list_attention_units_unavailable_when_no_manager_answers() -> None:
-    assert status.list_attention_units(failing_runner) is None
+def test_list_failed_units_unavailable_when_no_manager_answers() -> None:
+    assert status.list_failed_units(failing_runner) is None
 
 
 def test_system_verdict_reports_attention_for_bad_units() -> None:
     state, summary = status.system_verdict(UNITS)
     assert state == "attention"
     assert "1 unit failed" in summary
-    assert "1 unit stuck activating" in summary
+    assert "activating" not in summary
+    assert status.system_verdict(UNITS[1:])[0] == "healthy"
 
 
 def test_system_verdict_healthy_when_nothing_is_wrong() -> None:
     assert status.system_verdict([]) == ("healthy", "The system is healthy.")
-
-
-def test_acknowledged_outages_extracts_only_down_true() -> None:
-    rows = status.acknowledged_outages(INVENTORY)
-    assert rows == [
-        {
-            "surface": "sinex",
-            "unit": "sinex.service",
-            "reason": "repair in progress (sinnix-abcd, since 2026-07-10)",
-        }
-    ]
-
-
-def test_acknowledged_outages_absent_inventory_is_empty() -> None:
-    assert status.acknowledged_outages(None) == []
-    assert status.acknowledged_outages({"units": "not-a-dict"}) == []
 
 
 def test_capture_freshness_counts_and_lists_non_healthy() -> None:
@@ -171,9 +140,7 @@ def test_bd_ready_head_absent_on_missing_binary() -> None:
 
 
 def test_bd_ready_head_absent_on_malformed_json() -> None:
-    assert status.bd_ready_head(runner=make_runner("not json")) == {
-        "available": False
-    }
+    assert status.bd_ready_head(runner=make_runner("not json")) == {"available": False}
 
 
 # --------------------------------------------------------------------------
@@ -191,15 +158,13 @@ def test_compose_with_units_health_and_beads() -> None:
     )
     assert data["schema"] == status.SCHEMA
     assert data["system"]["status"] == "attention"
-    assert data["acknowledged_outages"][0]["surface"] == "sinex"
     assert data["capture_freshness"]["healthy"] == 1
     assert data["beads"]["available"] is True
 
 
-def test_compose_without_systemd_keeps_inventory_and_health() -> None:
+def test_compose_without_systemd_keeps_health() -> None:
     data = compose(list_units=lambda: None)
     assert data["system"]["status"] == "unavailable"
-    assert data["acknowledged_outages"][0]["surface"] == "sinex"
     assert data["capture_freshness"]["total"] == 3
 
 
@@ -219,7 +184,6 @@ def test_render_human_healthy_system_has_no_attention_rows() -> None:
     data = {
         "generated_at": "2026-08-18T00:00:00Z",
         "system": {"status": "healthy", "summary": "The system is healthy."},
-        "acknowledged_outages": [],
         "capture_freshness": {
             "available": True,
             "total": 5,
@@ -231,7 +195,6 @@ def test_render_human_healthy_system_has_no_attention_rows() -> None:
     text = status.render_human(data)
     assert "The system is healthy." in text
     assert "FAILED" not in text
-    assert "Acknowledged outages" not in text
     assert "5/5 healthy" in text
 
 
@@ -245,9 +208,6 @@ def test_render_human_includes_every_populated_section() -> None:
     )
     text = status.render_human(data)
     assert "FAILED      sinnix-capture-kitty-scrollback.service (user)" in text
-    assert "ACTIVATING  sinnix-midflight.service (system)" in text
-    assert "Acknowledged outages (1" in text
-    assert "sinex (sinex.service)" in text
     assert "Capture/health lanes: 1/3 healthy" in text
     assert "Beads ready (1 of 2):" in text
 
@@ -280,7 +240,6 @@ def test_attention_block_lists_problems_and_is_empty_when_healthy() -> None:
     healthy = {
         "system": {"status": "healthy"},
         "capture_freshness": {"available": True, "non_healthy": []},
-        "acknowledged_outages": [],
         "desktop_delivery": {"status": "ok"},
     }
     assert status.render_attention(healthy) == ""
