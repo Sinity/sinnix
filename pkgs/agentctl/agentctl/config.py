@@ -238,7 +238,7 @@ def resolve_project_root(selector: str | None, *, cwd: Path | None = None) -> Pa
 
 def resolve_project(config: Config, selector: str | None) -> ProjectAdapter:
     """The configured project with that id, else the descriptor at that path."""
-    if selector:
+    if selector and selector.isidentifier():
         catalog = config.catalog()
         try:
             return catalog.get(selector)

@@ -239,6 +239,9 @@ def test_config_reads_the_host_file_and_resolves_projects_by_id_or_path(
     assert config.project_roots == (project_root,)
     assert config.jobs_dir == Path("/s/jobs")
     assert resolve_project(config, "fixture").root == project_root
+    monkeypatch.setattr(
+        Config, "catalog", lambda _: pytest.fail("path selection loaded the catalog")
+    )
     assert resolve_project(config, str(project_root)).root == project_root
     nested = project_root / "nested"
     nested.mkdir()
