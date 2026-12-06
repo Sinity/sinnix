@@ -8,7 +8,7 @@
 let
   chromeCacheDir = "/run/sinnix-chrome-cache";
   chromeTmpDir = "/run/sinnix-chrome-tmp";
-  chromeCacheBytes = 128 * 1024 * 1024;
+  chromeCacheBytes = 256 * 1024 * 1024;
 in
 mkFeatureModule {
   path = [
@@ -112,18 +112,14 @@ mkFeatureModule {
     {
       programs.chromium.enable = true;
 
-      # HTTP cache isolation has a reasoned benefit, without a measured
-      # Chrome speedup. Keep regenerable cache IO off both SSDs without
-      # copying the multi-GiB profile into RAM. Chrome targets
-      # 128 MiB; the mount bounds all profiles together to 256 MiB of data
-      # plus metadata (8192 inodes). noswap keeps this out of the full zram
-      # tier. Profile databases, site storage and capture lanes stay durable.
+      # The shared cache exhausted its original 8192 inodes while it still
+      # had free bytes. Bound both resources and keep the cache out of swap.
       fileSystems.${chromeCacheDir} = {
         device = "tmpfs";
         fsType = "tmpfs";
         options = [
-          "size=256M"
-          "nr_inodes=8192"
+          "size=512M"
+          "nr_inodes=16384"
           "noswap"
           "mode=0700"
           "uid=${toString config.users.users.${user}.uid}"

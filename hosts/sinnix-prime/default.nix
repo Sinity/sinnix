@@ -347,12 +347,8 @@
     ForwardToSyslog = lib.mkForce false;
   };
 
-  # /tmp is plain root-backed btrfs on the MX500 (wear-limited). Bounded
-  # tmpfs moves routine /tmp churn (build scratch, compile-server sockets,
-  # short-lived app temp files) into RAM for the common case at zero disk
-  # writes; any evicted pages land on the NVMe swap tier, not the worn root
-  # SSD. Heavy/large scratch belongs on /realm/tmp per policy, not here —
-  # this tmpfs is sized for routine small-file churn, not build output.
+  # Routine temporary files use bounded RAM-backed scratch. Larger build
+  # trees and persistent build outputs use the development SSD.
   boot.tmp.useTmpfs = true;
   boot.tmp.tmpfsSize = "6G";
 }

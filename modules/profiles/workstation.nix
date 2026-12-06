@@ -115,20 +115,8 @@ in
         }
       )
       {
-        # zram is the only swap; overcommit beyond it is killed because disk paging stalls the host.
-        # Telemetry samples zram, PSI and refaults.
-        # The zram store's RAM is a line of the host memory budget
-        # (runtime-defaults.nix, docs/resource-control.md): 16 GiB of swap
-        # space at the measured 3.3:1 is about 5 GiB of RAM. Half of RAM: the
-        # cold anonymous memory it absorbs (background tabs, idle daemons)
-        # leaves that much more page cache, and on 2026-11-24 file re-reads
-        # (3.3 TiB in 13 h) cost the host far more than zram traffic did
-        # (278 GiB in and out, ~1% of a core). Larger would let a hot
-        # working set thrash in zram instead of being killed. The device size is
-        # the only bound. A resident limit (zram mem_limit) below the space
-        # makes swap writes fail while swap still reads as free, so reclaim
-        # loops and no swap-based OOM rule ever fires. Disksize changes apply
-        # to /dev/zram0 only on reboot, not on a live switch.
+        # Zram is the only swap. Its configured size limits logical swap
+        # space. Physical memory use grows with the pages actually stored.
         zramSwap = {
           enable = true;
           algorithm = "zstd";
@@ -180,9 +168,6 @@ in
           # 32 GB host that was swapping.
           "vm.swappiness" = 170;
           "vm.page-cluster" = 0;
-          # Kernel default; do not raise. At 1000 dentries/inodes stay permanently
-          # cold and PID1 alone re-reads hundreds of GiB/day of unit fragments.
-          "vm.vfs_cache_pressure" = 100;
           "vm.min_free_kbytes" = 262144;
           "vm.watermark_scale_factor" = 50;
           # Keep Btrfs writeback from accumulating multi-GiB dirty bursts. The
