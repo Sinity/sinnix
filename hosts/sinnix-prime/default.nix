@@ -20,6 +20,8 @@
   # Discover the phone's authenticated Wireless debugging port on the LAN.
   networking.firewall.interfaces.enp6s0.allowedUDPPorts =
     lib.mkIf config.sinnix.services.phone-logcat.enable [ 5353 ];
+  networking.firewall.interfaces.enp6s0.allowedTCPPorts =
+    lib.mkIf config.sinnix.services.phone-compare.enable [ 8644 ];
 
   # These services still wait for the network. Start them from the background
   # target so network readiness does not hold back graphical.target.
