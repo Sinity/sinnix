@@ -402,9 +402,7 @@ Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
 
 `modules/services/agentctl.nix` renders `/etc/sinnix/agentctl.json`:
 `project_roots`, `event_spool`, `state_dir` and `pools`,
-with each pool as `{parallel}`; `build_output_exempt`
-(`sinnix.services.agentctl.buildOutputExempt`), the worktree names whose build
-output is never examined; and `quota_check`, the command asked before a
+with each pool as `{parallel}`; and `quota_check`, the command asked before a
 discretionary job is queued. It installs `agentctl`, `wt`, `pueue` and
 `gh`, keeps job state (`~/.local/state/agentctl`, a link to
 `/realm/state/agentctl` beside the event spool) off the root disk, and

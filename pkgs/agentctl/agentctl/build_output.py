@@ -6,15 +6,11 @@ enough. Only regenerable output is ever removed: named directories inside the
 checkout that Git ignores and tracks nothing in, and the checkout's own Cargo
 target in the compiler cache. Sources, the Git state and the checkout itself
 stay.
-
-Checkouts whose directory name matches a configured exempt pattern are listed
-by name only: nothing under them is read, sized or removed.
 """
 
 from __future__ import annotations
 
 import fcntl
-import fnmatch
 import hashlib
 import os
 import shutil
@@ -192,19 +188,10 @@ def report(
         for child in root.iterdir()
         if child.is_dir() and not child.is_symlink()
     )
-    exempt = {
-        child
-        for child in checkouts
-        if any(fnmatch.fnmatchcase(child.name, p) for p in config.build_output_exempt)
-    }
-    examined = [child for child in checkouts if child not in exempt]
-    processes = _processes_inside([child.resolve() for child in examined])
+    processes = _processes_inside([child.resolve() for child in checkouts])
     tasks = [task for task in pueue.tasks().values() if not task.terminal]
     rows = []
     for child in checkouts:
-        if child in exempt:
-            rows.append({"path": str(child), "name": child.name, "exempt": True})
-            continue
         resolved = child.resolve()
         outputs = in_tree_outputs(child)
         cache = cargo_cache_entries(child)
@@ -238,7 +225,6 @@ def report(
             {
                 "path": str(child),
                 "name": child.name,
-                "exempt": False,
                 "git": gitcmd.git_directories(child) is not None,
                 "outputs": items,
                 "bytes": sum(size for size in sizes if size is not None)
@@ -253,7 +239,6 @@ def report(
         )
     return {
         "roots": [str(root) for root in roots],
-        "exempt_patterns": list(config.build_output_exempt),
         "worktrees": rows,
     }
 
@@ -294,9 +279,6 @@ def expire(
     listing = report(config, roots=roots, now=now, measure=True)
     selected, kept = [], []
     for row in listing["worktrees"]:
-        if row["exempt"]:
-            kept.append({"name": row["name"], "reason": "exempt by configuration"})
-            continue
         if not row["outputs"]:
             continue
         if row["live"]:
@@ -337,7 +319,6 @@ def expire(
         "removed": removed,
         "bytes": freed,
         "kept": kept,
-        "exempt_patterns": listing["exempt_patterns"],
     }
 
 
@@ -353,9 +334,6 @@ def size_text(value: int | None) -> str:
 def render_report(listing: dict[str, Any]) -> str:
     lines = [f"{'worktree':<40} {'build output':>12} {'last used':<20} state"]
     for row in listing["worktrees"]:
-        if row["exempt"]:
-            lines.append(f"{row['name']:<40} {'-':>12} {'-':<20} exempt, not examined")
-            continue
         state = "live: " + "; ".join(row["live"]) if row["live"] else "idle"
         lines.append(
             f"{row['name']:<40} {size_text(row['bytes']) if row['outputs'] else 'none':>12} "

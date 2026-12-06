@@ -116,8 +116,3 @@ and were last used at least N days ago, and lists it; `--apply` removes it.
 Sources, Git state and the checkout itself are never touched, and the next
 build recreates what was removed. A compiler cache entry is renamed under its
 build lock before deletion, as `sinnix-cargo-target --release` does.
-
-Names matching `sinnix.services.agentctl.buildOutputExempt` (shell patterns)
-are listed as exempt and nothing under them is read, sized or removed. The
-list names the checkouts of a campaign whose owner manages their build output;
-it is emptied when that campaign ends.

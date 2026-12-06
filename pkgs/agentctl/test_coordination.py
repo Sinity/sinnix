@@ -191,13 +191,13 @@ def git(root: Path, *args: str) -> str:
 
 @pytest.fixture
 def worktrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_pueue: FakePueue):
-    """Three checkouts with ignored build output: one old, one fresh, one exempt."""
+    """Three checkouts with ignored build output: two old and one fresh."""
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("SINNIX_CARGO_CACHE_ROOT", str(tmp_path / "cargo"))
     root = tmp_path / "trees"
     old = time.time() - 40 * 86400
-    for name in ("old", "fresh", "campaign-a"):
+    for name in ("old", "fresh", "other-old"):
         tree = root / name
         tree.mkdir(parents=True)
         git(tree, "init", "-q", "-b", "master")
@@ -239,20 +239,14 @@ def cache_entry(tmp_path: Path, checkout: Path, age_days: float) -> Path:
     return entry
 
 
-def test_report_sizes_output_and_does_not_examine_exempt_checkouts(
+def test_report_sizes_ignored_build_output(
     config: Config, worktrees: Path, tmp_path: Path
 ) -> None:
-    config = replace(config, build_output_exempt=("campaign-*",))
     cache_entry(tmp_path, worktrees / "old", 40)
 
     listing = build_output.report(config, roots=[worktrees])
 
     rows = {row["name"]: row for row in listing["worktrees"]}
-    assert rows["campaign-a"] == {
-        "path": str(worktrees / "campaign-a"),
-        "name": "campaign-a",
-        "exempt": True,
-    }
     assert [item["kind"] for item in rows["old"]["outputs"]] == [
         "in-tree",
         "cargo-cache",
@@ -271,15 +265,19 @@ def test_expiry_is_a_dry_run_until_applied_and_removes_only_output(
     config: Config, worktrees: Path, tmp_path: Path
 ) -> None:
     """Breaks if a dry run deletes, if sources or the checkout are removed, or
-    if a fresh or exempt checkout loses its build output."""
-    config = replace(config, build_output_exempt=("campaign-*",))
+    if a fresh checkout loses its build output."""
     entry = cache_entry(tmp_path, worktrees / "old", 40)
 
     planned = build_output.expire(config, idle_days=30, roots=[worktrees])
 
     assert planned["applied"] is False
-    assert {Path(item["path"]).name for item in planned["removed"]} == {"target"}
+    assert {(item["worktree"], item["kind"]) for item in planned["removed"]} == {
+        ("old", "in-tree"),
+        ("old", "cargo-cache"),
+        ("other-old", "in-tree"),
+    }
     assert (worktrees / "old" / "target" / "artifact").exists() and entry.exists()
+    assert (worktrees / "other-old" / "target" / "artifact").exists()
 
     applied = build_output.expire(config, idle_days=30, apply=True, roots=[worktrees])
 
@@ -289,9 +287,8 @@ def test_expiry_is_a_dry_run_until_applied_and_removes_only_output(
     assert (worktrees / "old" / "build" / "tracked.txt").exists()
     assert git(worktrees / "old", "status", "--porcelain") == ""
     assert (worktrees / "fresh" / "target" / "artifact").exists()
-    assert (worktrees / "campaign-a" / "target" / "artifact").exists()
+    assert not (worktrees / "other-old" / "target").exists()
     reasons = {item["name"]: item["reason"] for item in applied["kept"]}
-    assert reasons["campaign-a"] == "exempt by configuration"
     assert "under the 30-day limit" in reasons["fresh"]
 
 
@@ -302,7 +299,7 @@ def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(
     launch.start_operation(
         config, project, project.operation("check"), workspace=worktrees / "old"
     )
-    sleeper = subprocess.Popen(["sleep", "30"], cwd=worktrees / "campaign-a")
+    sleeper = subprocess.Popen(["sleep", "30"], cwd=worktrees / "other-old")
     try:
         applied = build_output.expire(
             config, idle_days=30, apply=True, roots=[worktrees]
@@ -313,7 +310,7 @@ def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(
 
     reasons = {item["name"]: item["reason"] for item in applied["kept"]}
     assert "job #1 fixture:check running" in reasons["old"]
-    assert "process(es) work here" in reasons["campaign-a"]
+    assert "process(es) work here" in reasons["other-old"]
     assert applied["removed"] == []
     assert (worktrees / "old" / "target" / "artifact").exists()
-    assert (worktrees / "campaign-a" / "target" / "artifact").exists()
+    assert (worktrees / "other-old" / "target" / "artifact").exists()
