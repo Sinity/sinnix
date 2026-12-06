@@ -68,8 +68,8 @@ in
             }
             {
               assertion = lib.all (option: lib.elem option mount.options) [
-                "size=256M"
-                "nr_inodes=8192"
+                "size=512M"
+                "nr_inodes=16384"
                 "noswap"
                 "mode=0700"
                 "uid=${toString config.users.users.${config.sinnix.user.name}.uid}"
@@ -108,7 +108,7 @@ in
           from pathlib import Path
           args = Path(os.environ["CHROME_TEST_ARGS"]).read_text().splitlines()
           assert "--disk-cache-dir=${cacheDir}" in args, args
-          assert "--disk-cache-size=134217728" in args, args
+          assert "--disk-cache-size=268435456" in args, args
           assert "--user-data-dir=/home/${evaluated.config.sinnix.user.name}/.config/chrome-ws" in args, args
           assert args[-1] == "https://example.invalid/a?b=c&d=e", args
           assert Path(os.environ["CHROME_TEST_TMPDIR"]).read_text().strip() == "/run/sinnix-chrome-tmp"
