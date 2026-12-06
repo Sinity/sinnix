@@ -615,6 +615,21 @@ assert lib.assertMsg (
         sinnixScriptRegistry.packageSet.sinnix-borg-expire
         sinnixScriptRegistry.packageSet.sinnix-borg-prune-dumps
       ];
+      backupUnitSuite =
+        assert backup.sources.genome.files_cache_suffix == "genome";
+        assert backup.sources.realm.files_cache_suffix == null;
+        pkgs.runCommand "sinnix-backup-unit-suite"
+          {
+            nativeBuildInputs = backupTestInputs;
+            SINNIX_BACKUP_FIXTURE_CONFIG = backupFixtureConfig;
+            TZ = "UTC";
+          }
+          ''
+            cp -r ${../../pkgs/sinnix-backup/tests} tests
+            chmod -R u+w tests
+            python3 -m pytest -q -rs --durations=15 -m "not filesystem_metadata" tests
+            touch "$out"
+          '';
       # Nix filters extended-attribute syscalls in the builder. The guest
       # tests Borg against real xattrs and ACLs without changing that policy.
       backupSuite = pkgs.testers.runNixOSTest {
@@ -629,35 +644,21 @@ assert lib.assertMsg (
         testScript = ''
           machine.start()
           machine.wait_for_unit("multi-user.target")
-          machine.succeed(
+          print(machine.succeed(
               "runuser -l backup-fixture -c "
               "'cp -r ${../../pkgs/sinnix-backup/tests} tests && chmod -R u+w tests && "
               "SINNIX_BACKUP_FIXTURE_CONFIG=${backupFixtureConfig} "
-              "python3 -m pytest -q -rs --durations=15 tests'"
-          )
+              "python3 -m pytest -q -rs --durations=15 -m filesystem_metadata tests'"
+          ))
         '';
       };
     in
     {
       checks = {
+        backup-unit-suite = backupUnitSuite;
         backup-suite = backupSuite // {
           fixtureConfig = backupFixtureConfig;
         };
-        backup-genome-files-cache =
-          assert backup.sources.genome.files_cache_suffix == "genome";
-          assert backup.sources.realm.files_cache_suffix == null;
-          pkgs.runCommand "backup-genome-files-cache-check"
-            {
-              nativeBuildInputs = backupTestInputs;
-              SINNIX_BACKUP_FIXTURE_CONFIG = backupFixtureConfig;
-              TZ = "UTC";
-            }
-            ''
-              cp -r ${../../pkgs/sinnix-backup/tests} tests
-              chmod -R u+w tests
-              python3 -m pytest -q tests/test_files_cache.py
-              touch "$out"
-            '';
         backup-borg-hook-runtime = backupBorgHookRuntime;
         backup-health-lanes-runtime = borgHealthLanesRuntime;
         backup-headless-default =

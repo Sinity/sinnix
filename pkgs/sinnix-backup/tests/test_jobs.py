@@ -310,6 +310,7 @@ def test_sinex_stores_accept_no_warning(
 ROOT_SNAPSHOT = "root.20260913T101010"
 
 
+@pytest.mark.filesystem_metadata
 def test_root_snapshots_archive_then_delete(
     fixture_config, host, backup_root, monkeypatch, capfd
 ):

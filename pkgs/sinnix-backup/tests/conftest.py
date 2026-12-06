@@ -19,6 +19,12 @@ from sinnix_backup.config import BackupConfig, parse_config
 FIXTURE_CONFIG = os.environ.get("SINNIX_BACKUP_FIXTURE_CONFIG")
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers", "filesystem_metadata: requires real filesystem xattrs and ACLs"
+    )
+
+
 def relocate(value: Any, root: Path) -> Any:
     """Move absolute paths (and file:// URLs) under `root`, recursively."""
     if isinstance(value, dict):

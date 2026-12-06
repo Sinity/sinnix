@@ -1,6 +1,5 @@
 """Synthetic real-Borg coverage fixtures: metadata, ACLs, policy identity and content samples."""
 
-import errno
 import hashlib
 import io
 import json
@@ -19,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from sinnix_backup import audit, coverage, create_record, markers, snapshots
 
 os.environ.setdefault("BORG_HOST_ID", "backup-fixture@stable")
@@ -123,6 +123,7 @@ class CoverageMemoryFixture(unittest.TestCase):
 FS_UUID = "22222222-2222-2222-2222-222222222222"
 
 
+@pytest.mark.filesystem_metadata
 class CoverageFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(
@@ -873,27 +874,29 @@ class CoverageFixture(unittest.TestCase):
                 coverage.verify(self.source, "checkpointed", [])
 
     def test_extended_attributes(self):
-        try:
-            os.setxattr(
-                self.source / "same-name", "user.fixture", b"synthetic\x00value"
-            )
-        except OSError as error:
-            if error.errno == errno.ENOTSUP:
-                self.skipTest("fixture filesystem does not support xattrs")
-            raise
+        os.setxattr(self.source / "same-name", "user.fixture", b"synthetic\x00value")
         self.archive()
         coverage.verify(self.source, "snapshot", [])
         os.setxattr(self.source / "same-name", "user.fixture", b"changed")
         with self.assertRaisesRegex(ValueError, "extended metadata"):
             coverage.verify(self.source, "snapshot", [])
 
+    def test_real_named_acl_change_invalidates_coverage(self):
+        path = self.source / "same-name"
+        subprocess.run(["setfacl", "-m", "u:12345:r--", path], check=True)
+        self.archive()
+        coverage.verify(self.source, "snapshot", [])
+
+        subprocess.run(["setfacl", "-m", "u:12346:r--", path], check=True)
+        subprocess.run(["setfacl", "-x", "u:12345", path], check=True)
+        with self.assertRaisesRegex(ValueError, "ACL mismatch"):
+            coverage.verify(self.source, "snapshot", [])
+
     def test_posix_acls_compare_through_borgs_own_fields(self):
         # Borg keeps POSIX ACLs in its own acl_access/acl_default item fields
         # and emits no xattrs entry for them, so a verifier that compares raw
         # listxattr output against the archived xattrs mismatches forever on
-        # any ACL'd path. The Nix build sandbox cannot create an ACL
-        # ("setfacl: Operation not supported"), so the comparison is exercised
-        # directly rather than through a fixture that would silently skip.
+        # any ACL'd path. This also exercises Borg's escaped name encoding.
         acl_markers, ordinary = coverage.partition_acl_xattrs(
             ["system.posix_acl_access", "user.fixture", "system.posix_acl_default"]
         )

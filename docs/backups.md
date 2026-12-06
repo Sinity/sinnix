@@ -39,11 +39,11 @@ reason and the archive queue is still shown.
 `sinnix-backup freshness <label>`, `acquisition-freshness` and
 `audit-status`.
 
-The package's pytest suite (`pkgs/sinnix-backup/tests`, the `backup-suite`
-check) runs in a VM so Borg can read and write real extended attributes and
-ACLs. The tests use the evaluated test-host policy and fake `mount`, `btrfs`
-and `systemctl`.
-`backup-genome-files-cache` runs its files-cache test alone.
+The backup tests use the evaluated test-host policy. The
+`backup-unit-suite` runs in the ordinary Nix builder and covers the files
+cache, retention and other tests that can run with its syscall filter.
+`backup-suite` runs the tests marked `filesystem_metadata` in a VM so
+Borg can read and write real extended attributes and ACLs.
 
 ## Sinex
 

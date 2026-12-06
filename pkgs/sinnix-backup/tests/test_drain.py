@@ -142,6 +142,7 @@ def test_retire_verified_snapshot_before_older_backlog(backup_root, monkeypatch)
     assert (source.snapshot_directory / cuts[-1]).exists()
 
 
+@pytest.mark.filesystem_metadata
 def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capfd):
     root = backup_root
     data = fixture_config_data(root)
