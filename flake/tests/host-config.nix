@@ -15,6 +15,14 @@
       journalSource = host.systemd.services.ensure-journal-source;
     in
     {
+      checks.nix-generation-policy =
+        assert host.nix.gc.options == "";
+        assert !host.nix.settings.keep-outputs && host.nix.settings.keep-derivations;
+        pkgs.runCommand "nix-generation-policy-check" { } ''
+          ${pkgs.python3}/bin/python3 ${./nix-generations.py} ${../../modules/lib/nix-generations.py}
+          touch "$out"
+        '';
+
       # The shared compiler cache server runs as the host's user unit, and a
       # client given only what the host exports reaches it: the unit's own
       # command and environment, with its paths moved into the build

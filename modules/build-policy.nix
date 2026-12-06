@@ -10,6 +10,10 @@
 }:
 let
   username = config.sinnix.user.name;
+  retainGenerations = pkgs.writeScript "retain-system-generations" ''
+    #!${pkgs.python3}/bin/python3
+    ${builtins.readFile ./lib/nix-generations.py}
+  '';
 in
 {
   config = {
@@ -59,7 +63,8 @@ in
         max-jobs = 2;
         cores = 4;
         builders-use-substitutes = true;
-        keep-outputs = true;
+        # Explicit shell and package roots keep their runtime closure.
+        keep-outputs = false;
         keep-derivations = true;
         keep-going = false;
         warn-dirty = false;
@@ -91,9 +96,7 @@ in
         # Away from midnight, when the realm backup, filesystem index and store walk run.
         dates = "Mon 04:30";
         randomizedDelaySec = "30min";
-        # `--delete-generations +N` is a nix-env flag; nix-collect-garbage
-        # rejects it as an unrecognised flag and the whole run silently fails.
-        options = "--delete-older-than 30d";
+        options = "";
       };
 
       # auto-optimise-store hardlinks each path as it is added; a daily full-store pass would contend with GC for I/O.
@@ -104,9 +107,12 @@ in
     # is applied here. No bandwidth caps: store deletion is btrfs metadata
     # churn written back by the filesystem's own threads, and a capped
     # deleter only stretched a weekly run past four hours.
-    systemd.services.nix-gc.serviceConfig = lib.sinnix.mkRuntimeServiceConfig {
-      runtimeInventory = config.sinnix.runtime.inventory;
-      unit = "nix-gc.service";
+    systemd.services.nix-gc = {
+      preStart = "${retainGenerations} --nix-env ${config.nix.package}/bin/nix-env --apply";
+      serviceConfig = lib.sinnix.mkRuntimeServiceConfig {
+        runtimeInventory = config.sinnix.runtime.inventory;
+        unit = "nix-gc.service";
+      };
     };
 
     # RUSTC_WRAPPER stays unset here: a project shell sets it to use the
