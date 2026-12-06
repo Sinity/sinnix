@@ -62,11 +62,6 @@ mkServiceModule {
       # sixteen fit their slice's 3G MemoryHigh.
       codex.parallel = 16;
       pytest.parallel = 1;
-      # Two xdist workers at 2.3 GiB and the collecting process.
-      pytest-heavy.parallel = 1;
-      # Focused jobs run one pytest process (p99 about 550 MiB, max about
-      # 1 GiB), so four fit under the quick slice's 4G MemoryHigh.
-      pytest-quick.parallel = 4;
       # Focused test builds, 2-7 GiB each, from agents in separate
       # checkouts: two run at once, so one agent's build does not queue
       # behind another's. Builds in one checkout share its Cargo target

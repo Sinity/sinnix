@@ -356,8 +356,6 @@ in
           poolSlices = lib.genAttrs [
             "agent-ctl-agent"
             "agent-ctl-pytest"
-            "agent-ctl-pytest-heavy"
-            "agent-ctl-pytest-quick"
             "agent-ctl-bulk"
             "agent-ctl-normal"
             "agent-ctl-interactive"
@@ -436,7 +434,6 @@ in
                 && sliceBytes slice.MemoryHigh < sliceBytes slice.MemoryMax
               )
             ) (lib.attrValues poolSlices)
-            && poolSlices.agent-ctl-pytest-heavy.CPUWeight == 200
             && !(poolSlices.agent-ctl-bulk ? IOReadBandwidthMax)
             # Every pool's swap fits inside the plane's.
             && lib.all (slice: sliceBytes slice.MemorySwapMax <= sliceBytes managedWork.MemorySwapMax) (

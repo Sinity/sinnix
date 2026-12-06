@@ -5,8 +5,7 @@
 # hand-kept second copy of the pool list inside the telemetry module.
 #
 # Provably fails when: a slice declared in runtime-defaults' agent-ctl-* family
-# stops reaching the collector's --cgroups argument (verified by dropping
-# agent-ctl-pytest-heavy from the derived list), when a pool's cgroup path stops
+# stops reaching the collector, or when a pool's cgroup path stops
 # nesting under its parent slice, or when the desktop-reservation slices the
 # agent budget is sized against fall out of the sampled set.
 { inputs, ... }:

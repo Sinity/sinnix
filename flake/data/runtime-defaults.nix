@@ -431,30 +431,11 @@ rec {
         MemoryMax = "4G";
         MemorySwapMax = "1G";
       };
-      # The parent of the pytest-heavy and pytest-quick pools as well, by
-      # slice-name hierarchy.
       agent-ctl-pytest = {
         IOAccounting = true;
-        # Tests are the wave's critical path; agent processes mostly wait on
-        # the API, so the test pools outrank them.
+        # Give standalone tests more weight than background work.
         CPUWeight = 200;
         MemorySwapMax = "2G";
-      };
-      # The corpus gate: one xdist worker peaks at 2.3 GiB, so the plane holds
-      # two workers and the collecting process.
-      agent-ctl-pytest-heavy = {
-        IOAccounting = true;
-        CPUWeight = 200;
-        MemorySwapMax = "2G";
-      };
-      # Short, bounded pytest selections (one file, one worker's focused
-      # check): a separate pool so they never queue behind the corpus.
-      agent-ctl-pytest-quick = {
-        IOAccounting = true;
-        CPUWeight = 200;
-        MemoryHigh = "4G";
-        MemoryMax = "5G";
-        MemorySwapMax = "1G";
       };
       # Bulk work yields to interactive reads.
       agent-ctl-bulk = {

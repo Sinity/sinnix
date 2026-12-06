@@ -99,8 +99,6 @@ POLICY_POOLS = frozenset(
     {
         "agent",
         "pytest",
-        "pytest-heavy",
-        "pytest-quick",
         "bulk",
         "normal",
         "interactive",
@@ -1043,7 +1041,7 @@ def _run(
     peak = (properties or {}).get("MemoryPeak", "")
     if peak.isdigit():
         # Page cache included, as the kernel counts it: what this run's unit
-        # held at most, for sizing the job's memory reservation.
+        # held at most.
         record["memory_peak_mib"] = int(peak) // (1024 * 1024)
     if start_git is not None:
         end_git = git_observation(Path(launch["working_directory"]))
