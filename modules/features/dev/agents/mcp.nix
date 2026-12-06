@@ -72,6 +72,18 @@ mkFeatureModule {
       # Consumers reference it via mkOutOfStoreSymlink rather than string
       # interpolation, or Nix copies the directory into the store.
       desktopControlScripts = dotsRoot + "/_ai/skills/desktop-control/scripts";
+      # Claudia publishes the skill, references and runnable kit in one zip.
+      # Review the downloaded tree and update the hash together on upgrade.
+      claudiaSkillZip = pkgs.fetchurl {
+        url = "https://claudia.gallery/skill/claudia-skill.zip";
+        hash = "sha256-YltMZj3xwm+9M64z6/SMEah6SDI4ZTVW/RNPKYiBwos=";
+      };
+      claudiaSkill = pkgs.runCommand "claudia-skill" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+        unzip -q ${claudiaSkillZip}
+        test -f claudia/SKILL.md
+        test -f claudia/kit/claudia_kit/__main__.py
+        mv claudia "$out"
+      '';
       mcpTools = import ./mcp-tools.nix {
         inherit
           lib
@@ -105,6 +117,7 @@ mkFeatureModule {
       {
         # Codex reads this live system layer before its private overlay.
         environment.etc = {
+          "sinnix/skills/claudia".source = claudiaSkill;
           "codex/config.toml".source = codexSystemConfigFile;
           # Hooks sit beside the system config, not in the Codex home: Codex
           # runs a system layer's hooks as managed policy, while a hook in
