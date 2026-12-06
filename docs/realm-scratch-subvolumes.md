@@ -29,7 +29,7 @@ producers. No persistence bind redirects these roots.
 
 The service requires `realm.mount` and runs before `local-fs.target`, tmpfiles,
 Realm scaffolding, the operator's user manager, and every declared filesystem
-mount below or sourced from a target, including the `/var/cache/sinex` bind.
+mount below or sourced from a target.
 Ordinary system services start after sysinit; user services and Pueue start under the user manager. `DefaultDependencies=no`
 avoids a dependency cycle with the early filesystem phase. It is wanted,
 rather than required, by `local-fs.target`, so failure is recorded in the
@@ -78,7 +78,6 @@ sudo btrfs subvolume show /realm/state/cache
 # Only if the historical path exists:
 if test -e /realm/worktrees; then sudo btrfs subvolume show /realm/worktrees; fi
 sudo btrfs subvolume list -o /realm
-findmnt --mountpoint /var/cache/sinex
 ```
 
 Run `btrfs subvolume show` for each existing additional target from the module

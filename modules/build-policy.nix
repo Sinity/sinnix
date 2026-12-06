@@ -120,7 +120,6 @@ in
 
     systemd.tmpfiles.rules = lib.mkAfter [
       "d /var/cache/nix-build 0755 root root -"
-      "d /var/cache/sinex 0775 ${username} users -"
     ];
 
     systemd.services = {
@@ -139,9 +138,7 @@ in
         };
         script = ''
           install -d -m 0755 -o root -g root /var/cache/nix-build
-          install -d -m 0775 -o ${username} -g users /var/cache/sinex
-
-          chattr +C /var/cache/nix-build /var/cache/sinex || true
+          chattr +C /var/cache/nix-build || true
         '';
       };
 

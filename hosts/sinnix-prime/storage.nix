@@ -271,19 +271,6 @@ in
     "${home}/.cache/uv" = developmentMount "uv-home";
     "${home}/.cache/media-preview-cache" = developmentMount "media-preview";
 
-    # Retained Sinex cache mount. Its retirement belongs to the product's
-    # storage migration. /realm/state/cache is excluded from backups
-    # (regenerable caches, see modules/backup.nix realmExclusions).
-    "/var/cache/sinex" = {
-      device = "/realm/state/cache/sinex";
-      fsType = "none";
-      options = [
-        "bind"
-        "nofail"
-      ];
-      depends = [ "/realm" ];
-    };
-
     "/boot" = {
       device = "/dev/disk/by-uuid/9E84-C199";
       fsType = "vfat";
@@ -491,10 +478,6 @@ in
       "d ${polylogueDbRoot} 0700 ${username} ${primaryGroupName} -"
       "d /home/${username}/.local/share 0700 ${username} ${primaryGroupName} -"
       "d ${polylogueShareMount} 0700 ${username} ${primaryGroupName} -"
-      # Bind-mount source for /var/cache/sinex, under the operator-owned
-      # regenerable-cache root that modules/core.nix declares. Excluded from
-      # btrbk→borg — never persist-grade data.
-      "d ${realmRoot}/state/cache/sinex 0775 ${username} users -"
       # The session producer fsyncs small appends; on CoW each one rewrote whole
       # extents (5.6 GB written for 44 MB of frames). New segments inherit No_COW.
       "d ${config.services.sinex.session.stateDir}/spool 0700 ${username} ${primaryGroupName} -"
