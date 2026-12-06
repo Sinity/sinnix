@@ -1041,6 +1041,9 @@ def main(arguments=None):
         controller.open_stash(args.scope)
 
     engine = QQmlApplicationEngine()
+    installed_imports = Path(__file__).resolve().parents[2] / "lib/qt-6/qml"
+    if installed_imports.is_dir():
+        engine.addImportPath(str(installed_imports))
     engine.rootContext().setContextProperty("controller", controller)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).resolve().with_name("Main.qml"))))
     if not engine.rootObjects():
