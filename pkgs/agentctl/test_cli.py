@@ -334,6 +334,28 @@ def test_project_verbs_read_the_catalog(
     assert "nightly" in capsys.readouterr().out
 
 
+def test_project_selector_keeps_the_selected_checkout(
+    cli_config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    checkout = cli_config.project_roots[0]
+    (checkout / ".git").mkdir(exist_ok=True)
+    subdir = checkout / "subdir"
+    subdir.mkdir()
+    nested = checkout / "nested-repo"
+    nested.mkdir()
+    (nested / ".git").mkdir()
+    monkeypatch.chdir(checkout.parent)
+
+    assert cli.main(["--json", "project", "get", str(subdir)]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["id"] == "fixture"
+    assert cli.main(["project", "get", str(nested)]) == cli.EXIT_REFUSED
+    assert "agentctl project list" in capsys.readouterr().err
+    assert cli.main(["project", "get", "."]) == cli.EXIT_REFUSED
+    assert "agentctl project list" in capsys.readouterr().err
+
+
 def test_worktree_cleanup_refuses_unknown_positional_owner(
     cli_config: Config,
     monkeypatch: pytest.MonkeyPatch,

@@ -22,7 +22,6 @@ from .projects import (
 )
 
 DEFAULT_CONFIG_PATH = Path("/etc/sinnix/agentctl.json")
-DEFAULT_PROJECT_PARENTS = (Path("/realm/project"), Path("/realm/worktree"))
 
 
 class ConfigError(ValueError):
@@ -199,26 +198,18 @@ def load_config(path: Path | None = None) -> Config:
 
 
 def resolve_project_root(selector: str | None, *, cwd: Path | None = None) -> Path:
-    """A project id, a path, or the checkout enclosing ``cwd``."""
+    """Find a descriptor in the selected directory or its enclosing checkout."""
     current = (cwd or Path.cwd()).resolve()
-    candidates: list[Path] = []
-    if selector:
-        selected = Path(selector).expanduser()
-        if selected.is_dir():
-            candidates.append(selected.resolve())
-        candidates.extend(
-            candidate
-            for parent in DEFAULT_PROJECT_PARENTS
-            for candidate in (parent / selector / "repo", parent / selector)
-            if candidate.is_dir()
-        )
-    else:
-        candidates.extend((current, *current.parents))
-    for candidate in candidates:
-        if (candidate / ".agentctl" / "project.toml").is_file():
-            return candidate
+    selected = (current / Path(selector).expanduser()).resolve() if selector else current
+    if selected.is_dir():
+        for candidate in (selected, *selected.parents):
+            if (candidate / ".agentctl" / "project.toml").is_file():
+                return candidate
+            if (candidate / ".git").exists():
+                break
     raise ConfigError(
-        f"could not resolve an AgentCTL project for {selector or current}"
+        f"could not resolve an AgentCTL project for {selector or current}. "
+        "Pass a registered project or a checkout path, or run agentctl project list."
     )
 
 

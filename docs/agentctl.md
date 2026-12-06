@@ -46,7 +46,10 @@ When the waited job ends without success, both print its failure lines (nextest
 verdicts, compiler errors, panics with their message, refusals and the
 `recorded as run N` history pointer) and the log's last lines to stderr.
 The project is `--project`, a leading positional naming a project or checkout
-path, or the checkout around the working directory.
+path, or the checkout around the working directory. Inside a checkout,
+AgentCTL uses its nearest descriptor. For work outside a checkout, pass a
+registered project or the checkout you want. `agentctl project list` shows
+the registered projects.
 
 A named project selects the descriptor in its registered project root.
 `--workspace CHECKOUT` changes only the execution working directory; it does

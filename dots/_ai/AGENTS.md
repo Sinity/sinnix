@@ -51,9 +51,10 @@ Pueue own their state.
 
 ## Filesystem and private data
 
-- Workstation `sinnix-prime` keeps repositories in `/realm/project/<subject>/repo/`
-  and isolated checkouts under `/realm/worktree/`. Read `/realm/INVENTORY.md`
-  for data ownership. Heavy work uses managed development storage.
+- Start coding sessions in the intended Git checkout so the harness loads
+  that branch’s instructions and settings. A project’s material can live
+  outside Git. Use `agentctl project list` for registered checkouts and
+  `/realm/INVENTORY.md` for data ownership.
 - Use a task directory under `$TMPDIR`. Claude Code and AgentCTL own their
   session and job scratch. Retained results stay with their owner. Use
   absolute paths for unattended removal and `git -C <path>` or `env -C <path>`
