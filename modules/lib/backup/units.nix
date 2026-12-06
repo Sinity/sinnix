@@ -98,7 +98,6 @@ in
       ${pkgs.coreutils}/bin/install -d -m 0750 -o root -g users ${borgRepoRoot}
       ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${repositoryPath "persist"}
       ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${repositoryPath "realm"}
-      ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${repositoryPath "root-snapshots"}
       ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${repositoryPath "sinex-blobs"}
       ${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${repositoryPath "polylogue-state"}
     '';
@@ -113,7 +112,6 @@ in
       "d ${persistBind} 0700 root root -"
       "d ${realmBind} 0700 root root -"
       "d ${borgRepoRoot} 0750 root users -"
-      "d ${repositoryPath "root-snapshots"} 0700 root root -"
       "d ${backupConfig.cache_directory} 0700 root root -"
       "d ${stateDirectory} 0750 root users -"
       # Exact record directories, created before the operator's probes run.
