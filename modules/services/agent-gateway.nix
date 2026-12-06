@@ -154,10 +154,6 @@ mkServiceModule {
         inherit mcpBrokerServers;
         packageManifestPath = "${scriptPkgs.sinnix-agent-gateway}/share/sinnix-agent-gateway/manifest.json";
       };
-      manifestCheck = pkgs.writeShellScriptBin "sinnix-agent-gateway-schema" ''
-        set -euo pipefail
-        exec ${gatewayBin} --config ${configFile} manifest
-      '';
       manifestGate = pkgs.writeShellScript "sinnix-agent-gateway-manifest-check" ''
         set -euo pipefail
         exec ${gatewayBin} --config ${configFile} manifest-check
@@ -190,7 +186,6 @@ mkServiceModule {
       environment.systemPackages = [
         scriptPkgs.sinnix-agent-gateway
         tunnelClient
-        manifestCheck
       ];
 
       environment.etc."sinnix/agent-gateway.json".source = configFile;

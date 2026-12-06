@@ -169,10 +169,9 @@ retry is a separate attempt with its own logs and result.
 
 `shell.run` picks a pool: `shell-quick` for reads and short commands,
 or `shell-long` for agent CLIs (`claude`, `codex`, `pi`).
-`pool=auto`, the default,
-detects them past `env`, `nohup`, `timeout` and `sh -c`. A quick-pool command
-still running after 20 s stops counting against the width, so long work never
-blocks the quick pool. `timeout_seconds` is an optional kill ceiling.
+`pool=auto` recognizes agent CLIs inside common command wrappers. Set
+`pool=long` for other long commands. Each job occupies its slot until it
+finishes. `timeout_seconds` sets an optional execution deadline.
 
 With `wait=true`, `shell.run` waits up to `wait_timeout_seconds` (default 5,
 at most 30). It returns `outcome` (`terminal`, `running` or `queued`). The two

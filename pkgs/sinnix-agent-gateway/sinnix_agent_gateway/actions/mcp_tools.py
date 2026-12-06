@@ -294,7 +294,7 @@ ACTIONS: tuple[Action, ...] = (
         name="mcp.tools",
         family=VerbFamily.CATALOG,
         owner="mcp-broker",
-        summary="Catalog of every admitted upstream tool with its namespaced ref, input schema and read/change effect.",
+        summary="List upstream MCP tools with their input schemas, availability and allowed effects.",
         Input=ToolsInput,
         Output=Tools,
         handler=_tools,
@@ -313,7 +313,7 @@ ACTIONS: tuple[Action, ...] = (
         Input=CallInput,
         Output=CallResult,
         handler=_call,
-        documentation="Reads require an owner read-only annotation or an exact match to trusted registry selectors. Other requests require mcp.change. A target using server=sinnix-agent-gateway is routed to the named direct read action, preserving its native content blocks; changes stay direct-only.",
+        documentation="Reads require an owner read-only annotation or an exact match to trusted registry selectors. Other requests require mcp.change. Call typed gateway tools by their own names.",
         examples=(
             Example(
                 title="Call by server and tool",
