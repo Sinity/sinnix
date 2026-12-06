@@ -482,6 +482,14 @@ class Controller(QObject):
     def collections(self):
         return self._session.collections if self._session else []
 
+    @Slot(str, int, result="QVariantMap")
+    def collection_page(self, query, page):
+        query = query.strip().casefold()
+        rows = [row for row in self.collections
+                if any(query in name.casefold() for name in [row["label"], *row["aliases"]])]
+        offset = max(0, page) * 60
+        return {"rows": rows[offset:offset + 60], "more": offset + 60 < len(rows)}
+
     @Property(str, notify=changed)
     def collection(self):
         return self._session.collection if self._session else ""

@@ -54,3 +54,24 @@ def test_sitting_tally_counts_choices_undo_and_freed_space():
     finally:
         controller._session = None
         controller.close()
+
+
+def test_collection_picker_pages_large_tag_lists_and_matches_aliases():
+    from types import SimpleNamespace
+    from main import Controller
+
+    controller = Controller()
+    controller._session = SimpleNamespace(collections=[
+        {"id": f"tag:{i}", "label": f"Tag {i}", "aliases": ["Night"] if i == 123 else [],
+         "count": 2}
+        for i in range(124)
+    ])
+    try:
+        first = controller.collection_page("", 0)
+        assert len(first["rows"]) == 60 and first["more"]
+        last = controller.collection_page("", 2)
+        assert len(last["rows"]) == 4 and not last["more"]
+        assert [row["id"] for row in controller.collection_page("niGht", 0)["rows"]] == ["tag:123"]
+    finally:
+        controller._session = None
+        controller.close()

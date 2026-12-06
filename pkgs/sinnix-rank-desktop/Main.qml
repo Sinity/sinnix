@@ -682,7 +682,13 @@ ApplicationWindow {
         standardButtons: Dialog.Cancel
         width: Math.min(window.width - 32, Math.round(580 * window.u))
         height: Math.min(window.height - 32, Math.round(600 * window.u))
-        onOpened: { tagSearch.clear(); tagSearch.forceActiveFocus() }
+        property int page: 0
+        readonly property var pageData: {
+            // A refreshed collection can change counts or available tags.
+            const epoch = controller.epoch
+            return visible ? controller.collection_page(tagSearch.text, page) : ({ rows: [], more: false })
+        }
+        onOpened: { page = 0; tagSearch.clear(); tagSearch.forceActiveFocus() }
 
         contentItem: ColumnLayout {
             TextField {
@@ -690,16 +696,13 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 placeholderText: "Search tags and aliases"
                 Accessible.name: placeholderText
+                onTextChanged: collectionPicker.page = 0
             }
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: {
-                    const query = tagSearch.text.trim().toLowerCase()
-                    return controller.collections.filter(row =>
-                        !query || [row.label, ...row.aliases].some(label => label.toLowerCase().includes(query)))
-                }
+                model: collectionPicker.pageData.rows
                 ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
                     required property var modelData
@@ -710,6 +713,23 @@ ApplicationWindow {
                         controller.set_collection(modelData.id)
                         collectionPicker.close()
                     }
+                }
+            }
+            Label {
+                text: "No matching tags"
+                visible: collectionPicker.pageData.rows.length === 0
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Button {
+                    text: "Previous"
+                    enabled: collectionPicker.page > 0
+                    onClicked: collectionPicker.page--
+                }
+                Button {
+                    text: "Next"
+                    enabled: collectionPicker.pageData.more
+                    onClicked: collectionPicker.page++
                 }
             }
         }
