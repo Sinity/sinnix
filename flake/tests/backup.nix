@@ -488,17 +488,22 @@ assert lib.assertMsg (
             let
               inherit (archiveOffEval) config;
               enabledTimers = lib.attrNames (lib.filterAttrs (_: timer: timer.enable) config.systemd.timers);
+              monitorsArchive =
+                host:
+                lib.any (mount: mount.path == host.sinnix.paths.outerRealm) host.sinnix.runtime.inventory.mounts;
               borgSurfaces = lib.filterAttrs (
                 name: _: lib.hasPrefix "borgbackup-" name || name == "sinnix-borg-beads-check"
               ) config.sinnix.runtime.units;
             in
             !(lib.any (name: lib.hasInfix "borg" name || lib.hasPrefix "sinex-backup" name) enabledTimers)
+            && monitorsArchive backupRuntimeEval.config
+            && !monitorsArchive config
             && config.systemd.timers.btrbk.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"
             && lib.all (name: config.systemd.services ? ${name}) backupJobNames
             && lib.all (surface: surface.captures == [ ]) (lib.attrValues borgSurfaces)
             && config.sinnix.runtime.units.btrbk.captures != [ ]
           )
-          "With archive backups off, backup jobs stay defined with no archival timer or freshness lane; btrbk keeps its schedule";
+          "With archive backups off, backup jobs stay defined with no archival timer, freshness lane or destination capacity alert. Btrbk keeps its schedule";
         assert lib.assertMsg
           (
             let

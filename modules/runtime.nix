@@ -367,7 +367,6 @@ in
     {
       sinnix.runtime.monitoredMounts = [
         { path = cfg.paths.realmRoot; }
-        { path = cfg.paths.outerRealm; }
         # Allow the bulk media volume to use most of its capacity. A percentage
         # point on this volume is about 130 GB.
         {

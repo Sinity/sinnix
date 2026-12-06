@@ -197,7 +197,7 @@ in
               # systemd.user.services, and only a drop-in merges with both.
               assertion =
                 config.home-manager.users.sinity.xdg.configFile
-                ? "systemd/user/runtime-policy-user.service.d/50-sinnix-unit-failure-notify.conf";
+                  ? "systemd/user/runtime-policy-user.service.d/50-sinnix-unit-failure-notify.conf";
               message = "observed user services must receive the user failure-notify drop-in";
             }
             {
@@ -661,7 +661,7 @@ in
         pkgs.runCommand "runtime-mount-capacity-check"
           {
             nativeBuildInputs = [ pkgs.jq ];
-            mountPath = evaluated.config.sinnix.paths.outerRealm;
+            mountPath = evaluated.config.sinnix.paths.realmRoot;
           }
           ''
             cat > inventory.json <<'EOF_INVENTORY'

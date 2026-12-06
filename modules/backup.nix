@@ -684,7 +684,7 @@ in
         starts the dumps, drains and the Sinex backup pair), the hourly jobs,
         capacity, verification and the Beads restore check. When false every
         unit stays defined and starts by hand, nothing starts Borg on its own,
-        and the archive freshness lanes are dropped. btrbk snapshots and their
+        and archive freshness and destination capacity alerts are paused. btrbk snapshots and their
         deletion by count stay scheduled either way.
       '';
     };
@@ -711,6 +711,10 @@ in
     lib.mkMerge (
       [
         {
+          sinnix.runtime.monitoredMounts = lib.optionals backupCfg.archive.enable [
+            { path = config.sinnix.paths.outerRealm; }
+          ];
+
           assertions = [
             {
               assertion = lib.all (
