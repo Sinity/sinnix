@@ -228,6 +228,7 @@ in
 
     # The producer retries unacknowledged frames without a start limit; its spool preserves them across restarts.
     systemd.user.services.sinex-session = {
+      environment.TMPDIR = "${config.services.sinex.session.stateDir}/tmp";
       unitConfig.StartLimitIntervalSec = lib.mkForce 0;
       serviceConfig =
         lib.sinnix.mkRuntimeServiceConfig {

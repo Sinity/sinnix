@@ -246,6 +246,7 @@
       # Include the handoff window on the new journal spool. Subsequent starts
       # resume from its cursor. Historical windows are staged separately.
       sources."machine.journald".options.since = "-10m";
+      sources."knowledge.documents".options.excluded_roots = [ "${realm}/document/career/education" ];
       sources."machine.file-watch".options = {
         excluded_roots = [
           "${realm}/personal/history"
@@ -270,6 +271,8 @@
         ];
       };
       session.watch = [
+        "${realm}/document"
+        "${realm}/inbox/pile"
         "${realm}/personal"
         "${realm}/project"
         "${realm}/worktree"
@@ -289,6 +292,7 @@
           raw-log = [ "${realm}/personal/journal/raw-log.md" ];
           steering = [ "${realm}/project/steering/repo/steering.sqlite" ];
           documents = [
+            "${realm}/document/career"
             "${realm}/document/finance"
             "${realm}/document/insurance"
           ];

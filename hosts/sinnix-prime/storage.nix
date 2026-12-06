@@ -573,6 +573,8 @@ in
       # extents (5.6 GB written for 44 MB of frames). New segments inherit No_COW.
       "d ${config.services.sinex.session.stateDir}/spool 0700 ${username} ${primaryGroupName} -"
       "H ${config.services.sinex.session.stateDir}/spool - - - - +C"
+      # Prepared frames inherit the store group for the local hard-link handoff.
+      "d ${config.services.sinex.session.stateDir}/tmp 2700 ${username} ${config.services.sinex.group} -"
       # Stash's SQLite database is rewritten in place; new files inherit No_COW.
       "h ${realmRoot}/state/stashbox - - - - +C"
     ];
