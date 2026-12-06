@@ -393,7 +393,8 @@ in
           resourceClass = "background";
           execStart = "${scriptPkgs.sinnix-runtime}/bin/sinnix-health sweep";
           timer = {
-            intervalSec = 60;
+            # Leave minute jobs time to publish their systemd result.
+            onCalendar = "*-*-* *:*:30";
             accuracySec = "5s";
             description = "Minute health sweep";
           };

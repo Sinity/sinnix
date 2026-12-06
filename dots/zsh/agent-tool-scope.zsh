@@ -1,7 +1,6 @@
-# Noninteractive agent tool commands must not share the coordinator's
-# memory.high. Re-enter the same shell with its original argv outside the
-# agent's unit before executing the command. Interactive shells and queued
-# job lanes stay put.
+# Re-enter noninteractive tool shells in the tool slice so they have their
+# own resource boundary. Interactive shells and queued jobs stay in their
+# existing units.
 #
 # Only tool commands move: Claude Code's Bash commands, which begin by sourcing
 # its shell snapshot, and Codex's, which run as login shells. Hooks and status

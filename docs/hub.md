@@ -17,23 +17,15 @@ always-on telemetry receiver on its own tailnet port.
 
 ## Health notifications
 
-`sinnix-health-sweep.timer` runs `sinnix-health sweep` once a minute as the
-operator. It judges every surface in `/etc/sinnix/runtime-inventory.json`:
-capture lanes against their freshness budgets, notified services and sockets,
-mount usage, swap headroom and I/O stalls. A change confirmed by two sweeps is
-appended to `/run/sinnix/health-transitions.jsonl` and announced as a desktop
-and phone notice; an unresolved failure is announced again daily, and a
-recovery only if its outage was announced. `sinnix status` lists every key
-that is not healthy.
+`sinnix-health-sweep.timer` runs at the half-minute, after the usual minute
+jobs start. It checks capture freshness, service and socket state, mount
+usage, and sustained I/O pressure. Confirmed transitions go to
+`/run/sinnix/health-transitions.jsonl` and `sinnix status` shows active issues.
 
-Each unit that declares `notifyOnFailure` runs
-`sinnix-health emit-failure` from its `OnFailure=` and `ExecStopPost=` hooks.
-The failure is a line in that hook's journal, a transition in the same ledger
-and state, and a notice.
-
-Swap at or above 75% while memory full PSI is still below 20 raises a notice:
-past freezes started with swap nearly full while "available memory" still
-looked healthy, so this is the warning that leaves time to act.
+Units with `notifyOnFailure` record failures immediately through systemd's
+`OnFailure=` and `ExecStopPost=` hooks. An announced fault gets a recovery
+notice after 15 minutes of healthy observations. Unresolved faults get a
+daily reminder.
 
 ## Terminal capture
 
