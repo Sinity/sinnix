@@ -233,8 +233,7 @@ in
       neededForBoot = true;
     };
 
-    # The previous PostgreSQL cluster, store and broker remain on P3 for
-    # recovery. The running services use the separate Kingston mount.
+    # Mount the retired layout for its remaining content store and recovery files.
     "/var/lib/sinex" = {
       device = realmFsDevice;
       fsType = "btrfs";
@@ -437,16 +436,13 @@ in
       timerConfig.OnCalendar = "*-*-* 07:00:00";
     };
 
-    # Create the nodatacow subvolume through /realm before mounting it; the
-    # first btrfs mount sets filesystem-wide options.
+    # Mount the retained Sinex data under its historical path.
     services.ensure-sinex-subvol = {
-      description = "Ensure dedicated sinex nodatacow subvolume exists on the /realm NVMe";
+      description = "Provide the mount root for retained Sinex data";
       requires = [ "realm.mount" ];
       requiredBy = [ "var-lib-sinex.mount" ];
       before = [ "var-lib-sinex.mount" ];
-      # Provisioning, needed before the mount, not a service of the running
-      # host: restarting it at switch stops the mount and with it Postgres
-      # and sinexd. An edited script takes effect at the next boot.
+      # Restarting the provisioner at switch would stop the retained store mount.
       restartIfChanged = false;
       after = [
         "local-fs-pre.target"
@@ -470,15 +466,6 @@ in
           btrfs subvolume create "$root"
           chattr +C "$root" || true
         fi
-        # The roots the Sinex units need before their own tmpfiles rules
-        # run (idempotent; ownership matches modules/services/sinex/bridge.nix).
-        install -d -o postgres -g postgres -m 0700 "$root/postgresql"
-        install -d -o sinex -g sinex -m 0750 "$root/daemon"
-        # Postgres rewrites pages in place; under copy-on-write each rewrite
-        # becomes a new extent (a 1 GB relation reached 49k). Files and
-        # directories created inside inherit the attribute; files that exist
-        # before it is set keep copy-on-write until copied.
-        chattr +C "$root/postgresql"
       '';
     };
 
