@@ -26,7 +26,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | Verb                                                                                          | Does                                                                                                                                                                                                                                                                                                 |
 | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project list \| get [p] \| operations [p]`                                                   | the configured descriptors                                                                                                                                                                                                                                                                           |
-| `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--priority N] [--discretionary] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first; `--discretionary` holds the job while the subscription is above the quota threshold |
+| `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--priority N] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first |
 | `owners [--unowned] [--sizes]`                                                                   | each entry under `/realm/tmp/work`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                                                 |
 | `job list [--project p] [--active] [--all]`                                                   | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
 | `job snapshot [--limit N]`                                                                    | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
@@ -88,18 +88,6 @@ records the commit the checkout stands on, and when other announced jobs are
 queued or running it prints one line per job on stderr (label, task, phase,
 since when, the calling session and its commit) and returns them as
 `announced_ahead`. The new job is queued as usual.
-
-### Discretionary jobs
-
-`job start --discretionary` is the starter saying this job can wait. agentctl
-then runs the configured `quota_check` command. When it answers that the
-subscription is above its threshold and names the reset time, the job is added
-held (pueue's delayed enqueue) and pueue releases it by itself a minute after
-that reset. The launch input records `deferred` (`reason`, `until`); the start
-prints it, and `job snapshot` shows why the job waits. A check that is absent,
-fails, or names no reset time defers nothing.
-agentctl never marks a job discretionary by itself: an ordinary `job start`
-does not run the check.
 
 A job has two IDs: pueue's numeric `task_id` and agentctl's string `job_id`.
 Every job verb selects the numeric ID. An optional `--job-id` must match the
@@ -401,8 +389,7 @@ Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
 
 `modules/services/agentctl.nix` renders `/etc/sinnix/agentctl.json`:
 `project_roots`, `event_spool`, `state_dir` and `pools`,
-with each pool as `{parallel}`; and `quota_check`, the command asked before a
-discretionary job is queued. It installs `agentctl`, `wt`, `pueue` and
+with each pool as `{parallel}`. It installs `agentctl`, `wt`, `pueue` and
 `gh`, keeps job state (`~/.local/state/agentctl`, a link to
 `/realm/state/agentctl` beside the event spool) off the root disk, and
 declares these units:

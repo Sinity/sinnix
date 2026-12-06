@@ -539,8 +539,6 @@ def _snapshot_row(task: Task, config: Config | None = None) -> dict[str, Any]:
                 row["announce"] = True
                 if isinstance(document.get("revision"), dict):
                     row["revision"] = document["revision"]
-            if task.status == "Stashed" and isinstance(document.get("deferred"), dict):
-                row["deferred"] = document["deferred"]
             if not row.get("enqueued_at") and document.get("enqueued_at"):
                 # pueue reports no enqueue time for a held task.
                 row["enqueued_at"] = document["enqueued_at"]
@@ -718,8 +716,6 @@ def _job_detail(
     binding = launch_input.get("binding")
     if binding:
         view["binding"] = binding
-    if task.status == "Stashed" and isinstance(launch_input.get("deferred"), dict):
-        view["deferred"] = launch_input["deferred"]
     view.update(artifact_view(config, task, attempt))
     selected_outcome = view["artifacts"].get("outcome")
     outcome_path = Path(selected_outcome).resolve() if selected_outcome else None

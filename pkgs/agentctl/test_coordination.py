@@ -1,14 +1,11 @@
-"""Announced operations, discretionary deferral and build-output expiry."""
+"""Announced operations and build-output expiry."""
 
 from __future__ import annotations
 
 import json
 import os
 import subprocess
-import sys
 import time
-from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -108,76 +105,6 @@ def test_second_caller_of_an_announced_operation_is_told_who_holds_it(
     by_task = {row["task_id"]: row for row in rows}
     assert by_task[1]["announce"] is True and by_task[1]["revision"]["commit"] == head
     assert "announce" not in by_task[2]
-
-
-def quota_check(tmp_path: Path, verdict: dict[str, object]) -> tuple[str, ...]:
-    script = tmp_path / "quota-check"
-    script.write_text(f"import json\nprint(json.dumps({verdict!r}))\n")
-    return (sys.executable, str(script))
-
-
-def test_only_a_job_marked_discretionary_is_held_until_the_reset(
-    fake_pueue: FakePueue, config: Config, project_root: Path, tmp_path: Path
-) -> None:
-    """Breaks if an ordinary job is ever delayed, or a discretionary one starts
-    while the check reports the subscription above its threshold."""
-    reset = datetime.now(UTC) + timedelta(hours=5)
-    config = replace(
-        config,
-        quota_check=quota_check(
-            tmp_path,
-            {
-                "ok": False,
-                "reason": "Claude weekly usage 91% is above 85%",
-                "resets_at": reset.isoformat(timespec="seconds"),
-            },
-        ),
-    )
-    project = load_project_adapter(project_root)
-
-    ordinary = launch.start_operation(config, project, project.operation("check"))
-    held = launch.start_operation(
-        config, project, project.operation("check"), discretionary=True
-    )
-
-    assert fake_pueue.added[0]["delay_seconds"] is None
-    assert ordinary["phase"] == "running" and "deferred" not in ordinary
-    delay = fake_pueue.added[1]["delay_seconds"]
-    assert 5 * 3600 - 60 < delay <= 5 * 3600 + 60
-    assert held["phase"] == "stashed"
-    assert held["deferred"]["reason"] == "Claude weekly usage 91% is above 85%"
-    row = {r["task_id"]: r for r in job_queries.snapshot_jobs(10, config)["jobs"]}[
-        held["task_id"]
-    ]
-    assert row["deferred"]["until"] == held["deferred"]["until"]
-    assert job_queries.get_job(held["task_id"], config)["deferred"] == held["deferred"]
-    assert row["enqueued_at"]
-
-
-@pytest.mark.parametrize(
-    "verdict",
-    [
-        {"ok": True, "reason": "Claude weekly usage 40%"},
-        {"ok": False, "reason": "above", "resets_at": None},
-        {"ok": None, "reason": "usage could not be read"},
-    ],
-)
-def test_discretionary_job_starts_when_the_check_does_not_say_wait(
-    fake_pueue: FakePueue,
-    config: Config,
-    project_root: Path,
-    tmp_path: Path,
-    verdict: dict[str, object],
-) -> None:
-    config = replace(config, quota_check=quota_check(tmp_path, verdict))
-    project = load_project_adapter(project_root)
-
-    started = launch.start_operation(
-        config, project, project.operation("check"), discretionary=True
-    )
-
-    assert fake_pueue.added[0]["delay_seconds"] is None
-    assert started["phase"] == "running"
 
 
 # ---------------------------------------------------------------- build output

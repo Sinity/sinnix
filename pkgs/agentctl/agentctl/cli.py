@@ -232,12 +232,6 @@ def parser() -> argparse.ArgumentParser:
         help="start nothing while the same operation is queued or running "
         "(what a timer runs)",
     )
-    start.add_argument(
-        "--discretionary",
-        action="store_true",
-        help="this job can wait: hold it while the subscription is above the "
-        "quota threshold, until the weekly limit resets",
-    )
     _output_arguments(start)
     listing = job_verbs.add_parser(
         "list", help=f"the newest {DEFAULT_JOB_ROWS} tasks, newest first"
@@ -412,7 +406,6 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             extra_argv=(*rest[1:], *getattr(arguments, "extra", [])),
             fresh=arguments.fresh,
             priority=arguments.priority,
-            discretionary=arguments.discretionary,
         )
         ahead = [row for row in ahead if row["task_id"] != started.get("task_id")]
         if ahead:
@@ -423,11 +416,6 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                     + launch.announcement_line(row),
                     file=sys.stderr,
                 )
-        if deferred := started.get("deferred"):
-            print(
-                f"deferred until {deferred.get('until')}: {deferred.get('reason')}",
-                file=sys.stderr,
-            )
         if arguments.wait:
             started = job_queries.wait(
                 started["task_id"],

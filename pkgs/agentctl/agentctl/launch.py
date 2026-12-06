@@ -308,14 +308,11 @@ def enqueue(
     priority: int = 0,
     announce: bool = False,
     retry_after_reboot: bool = False,
-    deferred: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Write the launch input, add the pueue task, return the job view.
 
     ``announce`` records the checkout's commit, so a later caller of an
-    announced operation can be told what this one activates. ``deferred``
-    (``reason``, ``until``, ``delay_seconds``) adds the task held; pueue
-    releases it by itself at ``until``.
+    announced operation can be told what this one activates.
 
     ``binding`` is what the caller ties the task to (the gateway's call
     identity); it is stored as written and read back on ``job get``. ``scratch`` names
@@ -357,10 +354,6 @@ def enqueue(
             launch["revision"] = revision
     if retry_after_reboot:
         launch["retry_after_reboot"] = True
-    if deferred is not None:
-        launch["deferred"] = {
-            key: deferred[key] for key in ("reason", "until") if deferred.get(key)
-        }
     if idempotency_key is not None:
         launch["idempotency_key"] = idempotency_key
         launch["request_digest"] = request_digest
@@ -388,7 +381,6 @@ def enqueue(
             after=after,
             stashed=stashed,
             priority=priority,
-            delay_seconds=int(deferred["delay_seconds"]) if deferred is not None else None,
         )
     except PueueGroupError:
         if not (idempotency_key is not None and after):
@@ -405,8 +397,6 @@ def enqueue(
         else {"task_id": task_id, "label": label, "job_id": job_id}
     )
     view.update(job_queries.launch_selection(launch))
-    if "deferred" in launch:
-        view["deferred"] = launch["deferred"]
     return view
 
 
@@ -473,44 +463,6 @@ def announcement_line(row: Mapping[str, Any]) -> str:
         f"{row['label']} #{row['task_id']} is {row['phase']} since {row.get('since')}, "
         f"for {who}, {commit}, in {row.get('working_directory')}"
     )
-
-
-QUOTA_CHECK_TIMEOUT_SECONDS = 60
-
-
-def discretionary_deferral(config: Config) -> dict[str, Any] | None:
-    """Why and until when a discretionary job waits, or None when it may start.
-
-    Asks the configured quota check. A check that is absent, fails or names no
-    reset time defers nothing: the job starts and the note says why.
-    """
-    if not config.quota_check:
-        return None
-    try:
-        result = subprocess.run(
-            list(config.quota_check),
-            capture_output=True,
-            text=True,
-            timeout=QUOTA_CHECK_TIMEOUT_SECONDS,
-            check=False,
-            stdin=subprocess.DEVNULL,
-        )
-        verdict = json.loads(result.stdout)
-        if not isinstance(verdict, dict) or verdict.get("ok") is not False:
-            return None
-        until = datetime.fromisoformat(str(verdict["resets_at"]))
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return None
-    delay = int((until - datetime.now(UTC)).total_seconds()) + 60
-    if delay <= 60:
-        return None
-    return {
-        "reason": str(verdict.get("reason") or "subscription usage above threshold")[
-            :240
-        ],
-        "until": until.astimezone(UTC).isoformat(timespec="seconds"),
-        "delay_seconds": delay,
-    }
 
 
 # The harness variables that name the agent session a job was started from.
@@ -641,15 +593,12 @@ def start_operation(
     idempotency_key: str | None = None,
     fresh: bool = False,
     priority: int = 0,
-    discretionary: bool = False,
 ) -> dict[str, Any]:
     """Launch an operation; an idempotency key makes a repeated launch return the same job.
 
     `fresh` runs a cached operation even when a matching job exists; its
     receipts still serve later requests. `priority` is this job's pueue
-    priority: within its pool a higher one starts first. `discretionary` is
-    the starter saying this job can wait: it is held while the quota check
-    reports the subscription above its threshold. Nothing else is ever held.
+    priority: within its pool a higher one starts first.
     """
     if (pool := default_branch_pool(project, operation.name)) is not None:
         operation = replace(operation, pool=pool)
@@ -663,7 +612,6 @@ def start_operation(
             binding=binding,
             fresh=fresh,
             priority=priority,
-            discretionary=discretionary,
         )
     job_id = _idempotent_job_id(idempotency_key)
     config.inputs_dir.mkdir(parents=True, exist_ok=True)
@@ -710,7 +658,6 @@ def start_operation(
             idempotency_key=idempotency_key,
             request_digest=fingerprint,
             priority=priority,
-            discretionary=discretionary,
         )
 
 
@@ -749,7 +696,6 @@ def _start_operation(
     request_digest: str | None = None,
     fresh: bool = False,
     priority: int = 0,
-    discretionary: bool = False,
 ) -> dict[str, Any]:
     working_directory = (workspace or project.root).resolve()
     if operation.arguments == "required" and not any(
@@ -829,7 +775,6 @@ def _start_operation(
         environment_receipt=environment_receipt,
         announce=operation.announce,
         retry_after_reboot=operation.retry_after_reboot,
-        deferred=discretionary_deferral(config) if discretionary else None,
     )
     if tree_receipt is not None:
         started["tree_receipt"] = tree_receipt

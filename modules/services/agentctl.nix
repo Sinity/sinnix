@@ -124,14 +124,6 @@ mkServiceModule {
           event_spool = eventSpool;
           agentctl = "${scriptPkgs.agentctl}/bin/agentctl";
           inherit (cfg) pools;
-          # What `job start --discretionary` asks before it queues a job.
-          quota_check = [
-            "${scriptPkgs.sinnix-quota}/bin/sinnix-quota"
-            "ok"
-            "--for"
-            "discretionary"
-            "--json"
-          ];
         }
       );
     in

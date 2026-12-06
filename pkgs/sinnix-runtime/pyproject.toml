@@ -12,7 +12,6 @@ requires-python = ">=3.12"
 sinnix-observe = "sinnix_runtime.observe.cli:main"
 sinnix-runtime-status = "sinnix_runtime.status:main"
 sinnix-health = "sinnix_runtime.health:main"
-sinnix-runtime-quota = "sinnix_runtime.quota:main"
 
 [tool.setuptools.packages.find]
 include = ["sinnix_runtime*"]
