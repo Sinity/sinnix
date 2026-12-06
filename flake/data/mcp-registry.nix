@@ -29,6 +29,7 @@ let
         "codex"
         "hermes"
         "pi"
+        "antigravity"
       ];
       codex.bearer_token_env_var = "CONTEXT7_API_KEY";
       pi.headers.Authorization = "Bearer \${CONTEXT7_API_KEY}";
@@ -124,6 +125,7 @@ let
         "claude"
         "hermes"
         "pi"
+        "antigravity"
       ];
     };
 
@@ -137,6 +139,7 @@ let
         "claude"
         "hermes"
         "pi"
+        "antigravity"
       ];
     };
   };

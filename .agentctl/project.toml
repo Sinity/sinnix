@@ -339,3 +339,10 @@ exec = ["codex-worker"]
 arguments = "required"
 pool = "codex"
 timeout_seconds = 28800
+
+[operations.agy]
+description = "Run Antigravity with Gemini 4 Neon in this checkout. Pass one prompt as the final argument."
+exec = ["agy", "--model", "gemini-4-neon-high", "--output-format", "stream-json", "--print"]
+arguments = "required"
+pool = "shell-long"
+timeout_seconds = 14400

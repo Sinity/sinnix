@@ -195,6 +195,16 @@ Launch inputs may set `unit_properties`, limited to resource limits
 `CPUWeight`, `IOWeight`, `IOReadBandwidthMax`, `IOWriteBandwidthMax`) and path
 access (`ReadOnlyPaths`, `ReadWritePaths`, `InaccessiblePaths`).
 
+For Antigravity, run `agy` from the intended checkout and sign in with
+Google if prompted. Use `agy models` to see which Neon variants are
+available to that account. To queue a headless Neon run from Sinnix:
+
+```sh
+agentctl job start sinnix agy -- 'Review the last commit in this checkout.'
+```
+
+AgentCTL retains the streamed JSON output and diagnostics with the job.
+
 ### Reboot recovery
 
 Desktop restore records the task ID, job ID and start timestamp of running

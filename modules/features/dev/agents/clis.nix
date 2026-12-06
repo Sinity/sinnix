@@ -82,6 +82,32 @@ mkFeatureModule {
       jsonFormat = pkgs.formats.json { };
       yamlFormat = pkgs.formats.yaml { };
       inherit (helpers.data) mcpRegistry agentProfiles runtimeDefaults;
+      hasAntigravityCli = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+      antigravityCli = pkgs.callPackage ../../../../pkgs/antigravity-cli { };
+      antigravityLauncher = pkgs.writeShellScriptBin "agy" ''
+        set -euo pipefail
+        ${backends.mkAgentScopePrelude {
+          helperInvocations = [
+            "models"
+            "agents"
+            "mcp"
+          ];
+        }}
+        export PATH="${agentRuntimePath}:$PATH"
+        exec ${antigravityCli}/bin/agy "$@"
+      '';
+      antigravityMcpConfig = jsonFormat.generate "antigravity-mcp.json" {
+        mcpServers = lib.mapAttrs (
+          _name: server:
+          if server.transport == "http" then
+            { serverUrl = server.url; }
+          else
+            {
+              command = "/etc/profiles/per-user/${user}/bin/${server.command}";
+              timeoutSeconds = server.callTimeoutSeconds or 60;
+            }
+        ) (mcpRegistry.selectClientServersForProfile "default" "antigravity");
+      };
       hermesMcpServersForProfile =
         mcpProfile:
         lib.mapAttrs mcpRegistry.renderHermesServer (
@@ -438,6 +464,14 @@ mkFeatureModule {
               ) pi.presetLaunchers)
               // {
 
+                ".gemini/config/mcp_config.json" = {
+                  source = antigravityMcpConfig;
+                };
+                ".gemini/config/skills" = {
+                  source = mkDotsFile "/_ai/skills";
+                  force = true;
+                };
+
                 ".local/bin/pi" = pi.wrapper;
 
                 ".config/hermes/skills" = {
@@ -476,7 +510,8 @@ mkFeatureModule {
           # dots/zsh/agent-tool-scope.zsh names it by its system path: the
           # snippet is linked from the checkout, not built with the system.
           scriptPkgs.agent-tool-command
-        ];
+        ]
+        ++ lib.optional hasAntigravityCli antigravityLauncher;
       }
     ];
 } args
