@@ -677,7 +677,7 @@ ApplicationWindow {
     Dialog {
         id: collectionPicker
         anchors.centerIn: Overlay.overlay
-        title: "Choose a tag"
+        title: "Choose a collection"
         modal: true
         standardButtons: Dialog.Cancel
         width: Math.min(window.width - 32, Math.round(580 * window.u))
@@ -688,11 +688,62 @@ ApplicationWindow {
             const epoch = controller.epoch
             return visible ? controller.collection_page(tagSearch.text, page) : ({ rows: [], more: false })
         }
-        onOpened: { page = 0; tagSearch.clear(); tagSearch.forceActiveFocus() }
+        property bool showSaved: false
+        onOpened: { page = 0; showSaved = false; tagSearch.clear(); tagSearch.forceActiveFocus() }
 
         contentItem: ColumnLayout {
+            RowLayout {
+                Button {
+                    text: collectionPicker.showSaved ? "Browse tags" : "Saved views"
+                    enabled: !controller.busy
+                    onClicked: {
+                        collectionPicker.showSaved = !collectionPicker.showSaved
+                        if (collectionPicker.showSaved) controller.refresh_saved_views()
+                    }
+                }
+                TextField {
+                    id: viewName
+                    Layout.fillWidth: true
+                    placeholderText: "Name the current collection"
+                    Accessible.name: placeholderText
+                    visible: collectionPicker.showSaved
+                    maximumLength: 80
+                }
+                Button {
+                    text: "Save current"
+                    visible: collectionPicker.showSaved
+                    enabled: !controller.busy && viewName.text.trim().length > 0 &&
+                             (controller.scope === "vr" || controller.scope === "flat")
+                    onClicked: controller.save_view(viewName.text.trim())
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: collectionPicker.showSaved && controller.failed
+                text: controller.message
+                wrapMode: Text.Wrap
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: collectionPicker.showSaved
+                clip: true
+                model: controller.saved_views
+                delegate: ItemDelegate {
+                    required property var modelData
+                    width: ListView.view.width
+                    enabled: !controller.busy
+                    text: modelData.name + " · " + (modelData.kind === "vr" ? "VR" : "Flat video") +
+                          " · " + (modelData.order === "informative" ? "Informative pairs" : "Largest first")
+                    onClicked: {
+                        controller.open_saved_view(modelData.name)
+                        collectionPicker.close()
+                    }
+                }
+            }
             TextField {
                 id: tagSearch
+                visible: !collectionPicker.showSaved
                 Layout.fillWidth: true
                 placeholderText: "Search tags and aliases"
                 Accessible.name: placeholderText
@@ -702,6 +753,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
+                visible: !collectionPicker.showSaved
                 model: collectionPicker.pageData.rows
                 ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
@@ -717,9 +769,10 @@ ApplicationWindow {
             }
             Label {
                 text: "No matching tags"
-                visible: collectionPicker.pageData.rows.length === 0
+                visible: !collectionPicker.showSaved && collectionPicker.pageData.rows.length === 0
             }
             RowLayout {
+                visible: !collectionPicker.showSaved
                 Layout.alignment: Qt.AlignRight
                 Button {
                     text: "Previous"

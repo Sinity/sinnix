@@ -260,6 +260,13 @@ def test_stash_tag_scopes_resume_independent_passes(tmp_path):
         for i, kind in enumerate(("flat", "flat", "flat", "flat", "vr"), 1)
     }
     source.tags = {str(i): [{"id": 17, "name": "Night", "aliases": ["Dark"]}] for i in (1, 2, 5)}
+    source.facets = {
+        "1": {"tag:17": "Night", "performer:3": "Person"},
+        "2": {"tag:17": "Night", "performer:3": "Person"},
+        "3": {"untagged": "No tags"},
+        "4": {"untagged": "No tags"},
+        "5": {"tag:17": "Night"},
+    }
     source.passes = {}
     session = Session(source, state_root=tmp_path)
     try:
@@ -284,6 +291,12 @@ def test_stash_tag_scopes_resume_independent_passes(tmp_path):
         session.set_scope("flat")
         assert session.collection == "tag:17"
         session.undo()
+        assert displayed(session) == ("2", "1")
+        session.saved_views = [{"name": "Fixture", "kind": "video", "order": "largest",
+                                "filter": "performer:3+tag:17"}]
+        session.set_scope("vr")
+        session.open_view("Fixture")
+        assert session.scope == "flat" and session.collection == "performer:3+tag:17"
         assert displayed(session) == ("2", "1")
         session.set_scope("all")
         with pytest.raises(ValueError, match="Select Flat or VR"):

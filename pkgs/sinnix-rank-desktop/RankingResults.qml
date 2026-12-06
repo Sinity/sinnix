@@ -11,9 +11,12 @@ Dialog {
     required property var rankController
 
     readonly property bool auditScope: rankController.scope === "all" || rankController.scope === "unknown"
-    readonly property bool showHistory: auditScope || tabs.currentIndex === 1
+    readonly property bool showHistory: auditScope || tabs.currentIndex === 2
+    readonly property bool showUnjudged: !auditScope && tabs.currentIndex === 1
     readonly property var snapshot: visible ? rankController.results : ({})
-    readonly property var rows: (showHistory ? snapshot.history : snapshot.leaderboard) || []
+    readonly property var guidance: snapshot.guidance || ({})
+    readonly property var rows: (showHistory ? snapshot.history :
+                                showUnjudged ? snapshot.unjudged : snapshot.leaderboard) || []
     readonly property var filteredRows: {
         const query = search.text.trim().toLowerCase()
         if (!query) return rows
@@ -104,6 +107,7 @@ Dialog {
                     Layout.fillWidth: true
                     visible: !results.auditScope
                     TabButton { text: "Rankings" }
+                    TabButton { text: "Unjudged" }
                     TabButton { text: "History" }
                 }
                 RowLayout {
@@ -116,7 +120,7 @@ Dialog {
                     }
                     Button {
                         text: "Play ranked"
-                        visible: !results.showHistory
+                        visible: !results.showHistory && !results.showUnjudged
                         enabled: !results.rankController.busy && results.filteredRows.some(row => !!row.file_id)
                         onClicked: results.playRanked()
                     }
@@ -124,6 +128,28 @@ Dialog {
                         text: "Refresh"
                         enabled: !results.rankController.busy
                         onClicked: results.rankController.open_results()
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: !results.showHistory && !results.showUnjudged &&
+                             typeof results.guidance.judged === "number"
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            text: results.guidance.judged + " ranked · " + results.guidance.unjudged +
+                                  " unjudged · " + results.guidance.provisional + " provisional"
+                        }
+                        Label {
+                            visible: !!results.guidance.reason
+                            text: results.guidance.reason || ""
+                        }
+                    }
+                    Button {
+                        text: "Inspect suggested pair"
+                        visible: results.guidance.files?.length === 2
+                        onClicked: results.startPlayback(results.guidance.files.map(file =>
+                            [file.id, file.label]), false)
                     }
                 }
                 Label {
@@ -166,9 +192,10 @@ Dialog {
                                 Layout.fillWidth: true
                                 text: results.showHistory ? results.details(modelData) :
                                       [
-                                          results.rankController.collection && modelData.filtered_rank ? "#" + modelData.filtered_rank + " in this tag" : "",
+                                          results.rankController.collection && modelData.filtered_rank ? "#" + modelData.filtered_rank + " in this collection" : "",
                                           modelData.userMatches ? (modelData.userDecisions ?? modelData.userMatches) + " decisions" : "No recorded preferences",
-                                          modelData.provisional ? "Provisional" : ""
+                                          modelData.reasons?.includes("few_comparisons") ? "Few comparisons" : "",
+                                          modelData.reasons?.includes("unconnected") ? "Separate comparison group" : ""
                                       ].filter(Boolean).join(" · ")
                                 textFormat: Text.PlainText
                                 color: "#aebac7"

@@ -232,6 +232,7 @@ class StashSource:
         self.prediction_pair = None
         self.files = {}
         self.tags = {}
+        self.facets = {}
         self.passes = None
 
     def call(self, op, **fields):
@@ -260,6 +261,7 @@ class StashSource:
             self.scene_aliases = data["scene_aliases"]
         if scenes is None:
             self.tags = {}
+            self.facets = {}
             self.files = {}
             self.rows = data["comparisons"]
             self.passes = data["passes"]
@@ -267,9 +269,13 @@ class StashSource:
             self.files = {key: item for key, item in self.files.items() if item.scene_id not in scenes}
             for scene in scenes:
                 self.tags.pop(scene, None)
+                self.facets.pop(scene, None)
         for group in data["groups"]:
             scene = str(group["id"])
-            self.tags[scene] = group.get("tags", [])
+            tags = group.get("tags", [])
+            self.tags[scene] = tags
+            self.facets[scene] = group.get("facets", {f"tag:{tag['id']}": tag["name"] for tag in tags}
+                                           if tags else {"untagged": "No tags"})
             versions = tuple(group["files"])
             for row in versions:
                 key = str(row["id"])
@@ -286,12 +292,8 @@ class StashSource:
             self.reconcile()
         by_scene = {}
         for item in self.files.values():
-            tags = self.tags.get(item.scene_id, [])
-            if collection == "untagged" and tags:
-                continue
-            if collection.startswith("tag:") and not any(
-                f"tag:{tag['id']}" == collection for tag in tags
-            ):
+            facets = self.facets.get(item.scene_id, {})
+            if collection and any(part not in facets for part in collection.split("+")):
                 continue
             if (scope == "all"
                     or (item.projection_kind == scope and item.identity.get("projection") != "unknown")
@@ -320,6 +322,10 @@ class StashSource:
             dict(id="untagged", label="No tags", count=untagged, aliases=[]),
             *sorted(rows.values(), key=lambda row: (row["label"].casefold(), row["id"])),
         ]
+
+    def saved_views(self, request=None):
+        rows = self.call("views", request=request)["views"]
+        return [view for view in rows if view["kind"] in ("video", "vr")]
 
     def scene(self, scene_id):
         seen = set()
@@ -445,6 +451,7 @@ class Session:
         self.scope = source.scope
         self.collection = ""
         self.collections = []
+        self.saved_views = []
         self.title = source.title
         self.can_delete = source.can_delete
         self.can_scope = source.can_scope
@@ -646,6 +653,32 @@ class Session:
             except Exception:
                 self.scope, self.collection = previous
                 raise
+
+    def refresh_saved_views(self):
+        if isinstance(self.source, StashSource):
+            self.saved_views = self.source.saved_views()
+
+    def save_view(self, name):
+        if self.scope not in ("flat", "vr") or not isinstance(self.source, StashSource):
+            raise ValueError("Choose a video collection first.")
+        self.saved_views = self.source.saved_views(dict(
+            action="save", name=name, kind="video" if self.scope == "flat" else self.scope,
+            order=self.order, filter=self.collection,
+        ))
+
+    def open_view(self, name):
+        view = next((row for row in self.saved_views if row["name"] == name), None)
+        if view is None:
+            raise ValueError("That saved view is unavailable.")
+        previous = self.scope, self.collection, self.order
+        self.scope = "flat" if view["kind"] == "video" else view["kind"]
+        self.collection = view["filter"]
+        self.order = view["order"]
+        try:
+            self.refresh(reconcile=False)
+        except Exception:
+            self.scope, self.collection, self.order = previous
+            raise
 
     def set_collection(self, value):
         if not any(row["id"] == value for row in self.collections):

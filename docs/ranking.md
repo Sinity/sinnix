@@ -144,14 +144,20 @@ cancels. Undo restores the preceding ranking decision. File removal is permanent
 Stash collections group comparisons by flat or VR video. Open the session
 menu to choose a tag by name or alias, or use **No tags**. A tagged pass
 resumes separately, and its votes feed the overall ranking for that medium.
+Open **Saved views** in the collection picker to name the current view or open a
+flat or VR view saved on either client. A saved view carries the medium, filters,
+and comparison order.
 Each scene has one position in a pass. Compare shows the primary file if
 it belongs to the current medium, then the largest eligible file if the
 primary is outside it. Votes record the exact files you saw. **All files**
 and **Needs review** are inspection views.
 
-**Results** shows rankings and history for the current collection. Rankings
-show overall position, position within the selected tag, and how many
-comparisons support the estimate. Open a file to play it, or choose
+**Results** shows rankings, unjudged scenes, and history for the current
+collection. Rankings show the overall position within the medium, position
+in the collection, and how many decisions support the estimate. Rows explain
+limited evidence and isolated comparison groups. Inspect the suggested pair
+to connect groups, evaluate an unjudged item, or revisit a close ranking.
+Open a file to play it, or choose
 **Play ranked** to play the current list in order. **Back to results** keeps
 your place in the list. History can open the files recorded in a comparison
 and shows the estimate from before the vote when one was saved.

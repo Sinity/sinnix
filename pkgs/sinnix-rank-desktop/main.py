@@ -478,6 +478,22 @@ class Controller(QObject):
     def set_collection(self, collection):
         self._apply("set_collection", collection)
 
+    @Slot()
+    def refresh_saved_views(self):
+        self._apply("refresh_saved_views")
+
+    @Slot(str)
+    def open_saved_view(self, name):
+        self._apply("open_view", name)
+
+    @Slot(str)
+    def save_view(self, name):
+        self._apply("save_view", name)
+
+    @Property("QVariantList", notify=changed)
+    def saved_views(self):
+        return self._session.saved_views if self._session else []
+
     @Property("QVariantList", notify=changed)
     def collections(self):
         return self._session.collections if self._session else []
@@ -496,7 +512,14 @@ class Controller(QObject):
 
     @Property(str, notify=changed)
     def collection_label(self):
-        return next((row["label"] for row in self.collections if row["id"] == self.collection), "Unavailable tag")
+        if self._session and isinstance(self._session.source, StashSource):
+            kind = "video" if self._session.scope == "flat" else self._session.scope
+            named = next((row["name"] for row in self.saved_views
+                          if row["kind"] == kind and row["filter"] == self.collection), None)
+            if named and self.collection:
+                return named
+        return next((row["label"] for row in self.collections if row["id"] == self.collection),
+                    "Saved filter")
 
     @Property("QVariantMap", notify=results_changed)
     def results(self):
