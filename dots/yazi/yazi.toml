@@ -2,6 +2,7 @@
 dark = "noctalia"
 
 [preview]
+cache_dir = "$XDG_RUNTIME_DIR/yazi"
 image_delay = 0
 
 [plugin]

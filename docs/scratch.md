@@ -11,7 +11,11 @@ The reset's condition (no `/run/user/<uid>` yet) makes an activation on the
 running system skip it.
 Every AgentCTL job runs with a private TMPDIR that agentctl removes when the
 job ends (`docs/agentctl.md`). Producers must honor inherited TMPDIR and keep
-retained output outside it.
+retained output outside it. The Sinnix `test_package` operation puts its Nix
+shell scratch on tmpfs. The test runner uses a short RAM-backed fixture path
+to fit Unix domain sockets. The Gateway spools bounded Git reads in anonymous
+files under `/tmp`. Yazi keeps generated thumbnail previews in the user
+runtime directory.
 
 `sinnix-tmp-sweep` runs every 15 minutes. It recognizes Nix devshell scratch
 and these invocation directories:

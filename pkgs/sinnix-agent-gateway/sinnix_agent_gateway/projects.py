@@ -1133,7 +1133,7 @@ class ProjectService:
         *,
         stdin_bytes: bytes | None = None,
     ) -> Iterator[TextIO]:
-        """Keep owner output on disk until consumers select the requested rows."""
+        """Spool bounded owner output until consumers select the requested rows."""
         if command and command[0] == "git":
             # Read-only views must not execute a repository's monitor hook.
             command = ["git", "-c", "core.fsmonitor=false", *command[1:]]
@@ -1143,28 +1143,20 @@ class ProjectService:
             "PATH": os.environ.get("PATH", "/run/current-system/sw/bin"),
             "GIT_OPTIONAL_LOCKS": "0",
         }
-        captures = self.config.state_dir / "captures"
-        captures.mkdir(mode=0o700, parents=True, exist_ok=True)
-        captures.chmod(0o700)
-        with tempfile.TemporaryDirectory(
-            prefix="sinnix-gateway-project-read-", dir=captures
-        ) as directory:
-            spool = Path(directory) / "stdout"
-            with spool.open("xb") as handle:
-                spool.chmod(0o600)
-                result = OwnerExecution(safe_env).run(
-                    command,
-                    ExecutionProfile(
-                        route=OwnerRoute("project-read"),
-                        cwd=cwd,
-                        stdin_bytes=stdin_bytes,
-                        timeout_seconds=timeout,
-                        max_stdout_bytes=self.config.max_result_bytes,
-                        max_stderr_bytes=self.config.max_result_bytes,
-                        environment={"GIT_OPTIONAL_LOCKS": "0"},
-                    ),
-                    stdout_chunk_callback=handle.write,
-                )
+        with tempfile.TemporaryFile(dir="/tmp") as spool:
+            result = OwnerExecution(safe_env).run(
+                command,
+                ExecutionProfile(
+                    route=OwnerRoute("project-read"),
+                    cwd=cwd,
+                    stdin_bytes=stdin_bytes,
+                    timeout_seconds=timeout,
+                    max_stdout_bytes=self.config.max_result_bytes,
+                    max_stderr_bytes=self.config.max_result_bytes,
+                    environment={"GIT_OPTIONAL_LOCKS": "0"},
+                ),
+                stdout_chunk_callback=spool.write,
+            )
             if result.timed_out:
                 raise ProjectError("project operation timed out")
             if result.output_exceeded:
@@ -1172,7 +1164,10 @@ class ProjectService:
             if result.exit_status not in (0, 1):
                 diagnostic = result.stderr.decode("utf-8", errors="replace").strip()
                 raise ProjectError(diagnostic or "project operation failed")
-            with spool.open(
+            spool.seek(0)
+            with open(
+                spool.fileno(),
+                closefd=False,
                 encoding="utf-8",
                 errors="strict" if "-z" in command else "replace",
                 newline="",

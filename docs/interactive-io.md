@@ -4,7 +4,7 @@ Chrome uses its persistent `~/.config/chrome-ws` profile and two private tmpfs m
 
 | Purpose         | Path                       | File-data limit | Inode limit | Behavior                                                                                                |
 | --------------- | -------------------------- | --------------- | ----------- | ------------------------------------------------------------------------------------------------------- |
-| HTTP cache      | `/run/sinnix-chrome-cache` | 256 MiB         | 8192        | Chrome targets 128 MiB; the filesystem bounds aggregate use across profiles                             |
+| HTTP cache      | `/run/sinnix-chrome-cache` | 512 MiB         | 16384       | Chrome targets 256 MiB; the filesystem bounds aggregate use across profiles                             |
 | Temporary files | `/run/sinnix-chrome-tmp`   | 512 MiB         | 4096        | The package wrapper sets `TMPDIR`, including direct `google-chrome` and `google-chrome-stable` launches |
 
 Both mounts allocate on demand, use `noswap`, and are accessible only to the configured desktop user. Maximum added file-data RAM is 768 MiB (2.4% of 32 GiB), plus kernel metadata bounded by the inode counts. Unused capacity consumes no file-data RAM. `noswap` prevents these files competing for the zram swap tier. See the [kernel tmpfs contract](https://docs.kernel.org/filesystems/tmpfs.html).
@@ -44,7 +44,7 @@ cat /sys/fs/btrfs/43701cf7-7880-4e0c-9725-b6e12d91898a/bdi/max_bytes
 
 Expect `active/exited`, `Result=success`, tmpfs sizes 256 MiB and 512 MiB with `noswap`, mode 700 owned by the desktop UID, and BDI values `25`, `1`, `268435456`. The old raw-device value may persist until reboot; the filesystem BDI is the deciding read.
 
-After a full normal Chrome exit and relaunch through the installed package, use `chrome://version` to check `--disk-cache-dir=/run/sinnix-chrome-cache`, `--disk-cache-size=134217728`, and the original profile path. During normal browsing and the same sort of agent disk load, check open Chrome files and capacity:
+After a full normal Chrome exit and relaunch through the installed package, use `chrome://version` to check `--disk-cache-dir=/run/sinnix-chrome-cache`, `--disk-cache-size=268435456`, and the original profile path. During normal browsing and the same sort of agent disk load, check open Chrome files and capacity:
 
 ```sh
 df -B1 /run/sinnix-chrome-cache /run/sinnix-chrome-tmp
