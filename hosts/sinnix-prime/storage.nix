@@ -635,7 +635,7 @@ in
   # Initrd rollback: on every boot, snapshot current @, then replace with a
   # fresh empty subvolume. All persistent state lives in @persist and is
   # bind-mounted back by impermanence; HM activation recreates config symlinks.
-  # Keep the latest three pre-wipe roots under .snapshots/pre-wipe.
+  # Keep the latest three pre-wipe roots under .snapshots.
   boot.initrd.systemd.storePaths = with pkgs; [
     btrfs-progs
     coreutils
@@ -665,8 +665,8 @@ in
     script = ''
       ${pkgs.coreutils}/bin/mkdir -p /btrfs_tmp
       ${pkgs.util-linux}/bin/mount -o subvol=/,nodiscard /dev/disk/by-uuid/f4782d9f-aabe-408e-b18b-2f2baa9e9a02 /btrfs_tmp
-      snapshot_dir=/btrfs_tmp/.snapshots/pre-wipe
-      if [[ -L /btrfs_tmp/.snapshots || -L "$snapshot_dir" ]]; then
+      snapshot_dir=/btrfs_tmp/.snapshots
+      if [[ -L "$snapshot_dir" ]]; then
         >&2 echo "Refusing a symlink in the pre-wipe snapshot path"
         exit 1
       fi
@@ -704,12 +704,13 @@ in
       # Scaffold: early-boot placeholders derived from sinnix.persistence.initrdScaffold.
       ${scaffoldCmds}
 
-      # Prune only snapshots taken by this policy, once the new root is ready.
+      # Prune timestamped pre-wipe roots once the new root is ready.
       (
         export LC_ALL=C
         snapshots=()
         for snapshot in "$snapshot_dir"/root.*; do
-          if [[ -d "$snapshot" && ! -L "$snapshot" && "''${snapshot##*/}" =~ ^root\.[0-9]{8}T[0-9]{6}$ ]]; then
+          if [[ -d "$snapshot" && ! -L "$snapshot" && "''${snapshot##*/}" =~ ^root\.[0-9]{8}T[0-9]{6}$ ]] \
+            && [[ "$(${pkgs.btrfs-progs}/bin/btrfs property get -ts "$snapshot" ro 2>/dev/null)" == ro=true ]]; then
             snapshots+=("$snapshot")
           fi
         done
@@ -720,7 +721,7 @@ in
         done
       )
 
-      ${pkgs.coreutils}/bin/echo "Rolled back @ (saved to .snapshots/pre-wipe/$snapshot_name)"
+      ${pkgs.coreutils}/bin/echo "Rolled back @ (saved to .snapshots/$snapshot_name)"
 
       ${pkgs.util-linux}/bin/umount /btrfs_tmp
     '';

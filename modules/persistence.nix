@@ -93,6 +93,7 @@ in
         "/var/lib/nixos" # NixOS activation state
         "/var/lib/systemd" # timers, random-seed, rfkill, linger, timesync
         "/root/.config/borg" # Borg repository trust and rollback baselines (root jobs)
+        "/root/.debug" # perf build-ID cache for root profiling
       ];
       files = [
         "/etc/machine-id" # dbus + journal continuity
@@ -143,6 +144,7 @@ in
         mode = "0700";
       } # adb keys — losing them deauthorizes paired devices
       ".pkuseg" # pkuseg NLP model data (downloaded, slow to refetch)
+      ".debug" # perf build-ID cache for user profiling
       ".dolt" # dolt global config/identity
       ".beads" # beads global state
       {
