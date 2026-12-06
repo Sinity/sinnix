@@ -144,6 +144,9 @@ def test_actual_native_timeout_keeps_its_stop_grace_and_terminal_outcome(
 
     monkeypatch.setattr(run, "_service_command", service_command)
     monkeypatch.setattr(run, "_unit_snapshot", snapshot)
+    # Two observations must fit inside the short native stop grace. The
+    # real pidfd wait uses this interval directly, outside the patched sleep.
+    monkeypatch.setattr(run, "UNIT_POLL_MAX_SECONDS", 0.05)
     monkeypatch.setattr(
         run,
         "time",
