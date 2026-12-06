@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# @sinnix-package: skip
+# @sinnix-package
+# description: Toggle a Hyprland scratchpad and launch its application on demand
+# runtimeInputs: coreutils jq uwsm
 set -euo pipefail
 
 CONFIG_DIR=${SCRATCHPAD_CONFIG_DIR:-$HOME/.config/scratchpads}

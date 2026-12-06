@@ -77,7 +77,6 @@ let
   scriptLinks = [
     "audio"
     "rawlog"
-    "toggle-scratch"
     "rawlog-capture"
     "rawlog-loop"
     "weechat-scratchpad"
@@ -360,6 +359,9 @@ in
           # Scratchpad config files + script links
           home.file =
             scratchpadData.confFiles
+            // {
+              ".local/bin/toggle-scratch".source = "${scriptPkgs.toggle-scratch}/bin/toggle-scratch";
+            }
             // lib.listToAttrs (
               map (script: {
                 name = ".local/bin/${script}";

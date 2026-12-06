@@ -175,12 +175,10 @@ in
               bindings.Obsolete = "retired binding"
               hooks["config.reloaded"]()
               assert(bindings.F8 == ${
-                lib.generators.toLua { }
-                  "uwsm app -- ${evaluated.config.sinnix.paths.projectRoot}/scripts/toggle-scratch rawlog"
+                lib.generators.toLua { } "uwsm app -- ${hm.home.file.".local/bin/toggle-scratch".source} rawlog"
               })
               assert(bindings.F6 == ${
-                lib.generators.toLua { }
-                  "uwsm app -- ${evaluated.config.sinnix.paths.projectRoot}/scripts/toggle-scratch weechat"
+                lib.generators.toLua { } "uwsm app -- ${hm.home.file.".local/bin/toggle-scratch".source} weechat"
               })
               assert(bindings.F7 == "sinnix-chrome-control toggle-agent-workspace")
               assert(bindings.Obsolete == nil)
