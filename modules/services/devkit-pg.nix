@@ -12,8 +12,7 @@
 # populations must reduce concurrency or reap databases, not raise the cap
 # casually on this 32 GiB workstation.
 #
-# Clients use the unchanged Unix socket in $XDG_RUNTIME_DIR/devkit/pg. The
-# former /realm/state/cache/devkit-pg is left untouched and never reused.
+# Clients use the Unix socket in $XDG_RUNTIME_DIR/devkit/pg.
 # This service never opens the live database under /realm/state/sinex.
 {
   mkServiceModule,

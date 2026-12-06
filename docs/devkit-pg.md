@@ -23,9 +23,8 @@ soft target, not a storage reservation or hard limit; the tmpfs is the hard
 boundary. Explicit `FILE_COPY` clones still force checkpoints. Both clone
 strategies work with these settings and TimescaleDB in the smoke check.
 
-The old `/realm/state/cache/devkit-pg` remains untouched and is not reused.
-The live Sinex database under `/realm/state/sinex` has separate ownership and
-configuration. Devkit's existing fallback when the service is unavailable
+Production Sinex has separate database ownership and configuration.
+Devkit's fallback when the service is unavailable
 starts per-run clusters; those clusters are controlled by the shared helper,
 not this module's size limit.
 
