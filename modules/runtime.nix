@@ -71,38 +71,6 @@ let
       key: (builtins.length (builtins.filter (candidate: candidate == key) surfaceUnitKeys)) > 1
     ) surfaceUnitKeys
   );
-  mountMonitoring = [
-    {
-      path = cfg.paths.realmRoot;
-      warnPct = 80;
-      failPct = 90;
-    }
-    {
-      # /outer-realm holds the Borg destination. Like /realm, a full
-      # filesystem prevents new durable state from being written, so apply
-      # the existing critical-storage headroom policy rather than the
-      # high-occupancy /neo-outer-realm media policy below.
-      path = cfg.paths.outerRealm;
-      warnPct = 80;
-      failPct = 90;
-    }
-    {
-      # /neo-outer-realm holds bulk media and temporary Sinex backup artifacts.
-      # It holds no live database or snapshot queue, so "nearly full" is its
-      # normal working state rather than
-      # an incident. The /realm thresholds exist because a full /realm stalls
-      # capture lanes and Postgres; neither failure mode exists here, and an
-      # 80/90 pair on a 13T drive pages at 1.3T free. Give it a band that
-      # actually means something: warn where a large addition could still be
-      # refused, fail where writes are genuinely at risk. On 13T each point is
-      # ~130G, so 97/98 is 390G/260G free -- and the warn line sits ABOVE the
-      # 95% the drive already reads, because a warning that is true the moment
-      # it is declared is a permanent page, not a warning.
-      path = cfg.paths.neoOuterRealm;
-      warnPct = 97;
-      failPct = 98;
-    }
-  ];
 
   # Capture outputs share one shape, inline on their owning unit or standalone
   # in sinnix.runtime.captures when their writer is not a systemd unit.
@@ -113,7 +81,7 @@ let
       hostname = config.networking.hostName;
       inherit units;
       captures = config.sinnix.runtime.captures;
-      mounts = mountMonitoring;
+      mounts = cfg.runtime.monitoredMounts;
     }
     // {
       # The archive root is configuration, not a guessed XDG sibling.
@@ -369,6 +337,25 @@ in
     '';
   };
 
+  options.sinnix.runtime.monitoredMounts = lib.mkOption {
+    type = lib.types.listOf (
+      lib.types.submodule {
+        options = {
+          path = lib.mkOption { type = lib.types.str; };
+          warnPct = lib.mkOption {
+            type = lib.types.ints.between 1 100;
+            default = 80;
+          };
+          failPct = lib.mkOption {
+            type = lib.types.ints.between 1 100;
+            default = 90;
+          };
+        };
+      }
+    );
+    description = "Mounted filesystems and the disk usage thresholds for health notifications.";
+  };
+
   options.sinnix.runtime.inventory = lib.mkOption {
     type = lib.types.attrs;
     readOnly = true;
@@ -377,6 +364,19 @@ in
   };
 
   config = lib.mkMerge [
+    {
+      sinnix.runtime.monitoredMounts = [
+        { path = cfg.paths.realmRoot; }
+        { path = cfg.paths.outerRealm; }
+        # Allow the bulk media volume to use most of its capacity. A percentage
+        # point on this volume is about 130 GB.
+        {
+          path = cfg.paths.neoOuterRealm;
+          warnPct = 97;
+          failPct = 98;
+        }
+      ];
+    }
     # The health sweep: once a minute, every inventory surface is judged for
     # staleness, failure and recovery, with desktop and phone notices on a
     # confirmed change (sinnix_runtime.health).
@@ -559,7 +559,8 @@ in
       );
       # The system units' fixed path to the helper; activation updates the
       # link without touching the units.
-      environment.etc.${systemFailureNotifyFile}.source = "${unitFailureNotify}/bin/sinnix-unit-failure-notify";
+      environment.etc.${systemFailureNotifyFile}.source =
+        "${unitFailureNotify}/bin/sinnix-unit-failure-notify";
       home-manager.users.${cfg.user.name} = {
         # A change to the notifier (or its dependencies) must not restart
         # every observed user service. Home Manager compares drop-in contents

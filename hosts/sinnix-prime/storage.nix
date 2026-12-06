@@ -10,19 +10,24 @@ let
     Slice = "background.slice";
     CPUWeight = 5;
   };
-  # Root and Realm are on different devices, so their night passes run side by side.
+  # Separate devices can scrub in the same overnight window.
   scrubTargets = {
     root = {
       mountpoint = "/";
       cycleDays = 30;
     };
     realm = {
-      mountpoint = "/realm";
+      mountpoint = realmRoot;
+      cycleDays = 30;
+    };
+    kingston = {
+      mountpoint = kingstonMount;
       cycleDays = 30;
     };
   };
   mkScrubService = name: fs: {
     description = "Night-window btrfs scrub of ${fs.mountpoint}";
+    unitConfig.RequiresMountsFor = [ fs.mountpoint ];
     path = [
       pkgs.btrfs-progs
       pkgs.coreutils
@@ -123,6 +128,7 @@ let
   );
 in
 {
+  sinnix.runtime.monitoredMounts = [ { path = kingstonMount; } ];
   sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
   sinnix.backup.polylogueArchive = {
     volume = kingstonMount;
@@ -409,6 +415,7 @@ in
     # completion dates live in /var/lib/sinnix-scrub.
     services.sinnix-scrub-root = mkScrubService "root" scrubTargets.root;
     services.sinnix-scrub-realm = mkScrubService "realm" scrubTargets.realm;
+    services.sinnix-scrub-kingston = mkScrubService "kingston" scrubTargets.kingston;
     services.sinnix-scrub-window-end = {
       description = "End the night scrub window";
       serviceConfig.Type = "oneshot";
@@ -418,6 +425,7 @@ in
     };
     timers.sinnix-scrub-root = scrubTimer;
     timers.sinnix-scrub-realm = scrubTimer;
+    timers.sinnix-scrub-kingston = scrubTimer;
     timers.sinnix-scrub-window-end = {
       wantedBy = [ "timers.target" ];
       timerConfig.OnCalendar = "*-*-* 07:00:00";
