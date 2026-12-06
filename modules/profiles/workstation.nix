@@ -156,17 +156,6 @@ in
         '';
 
         boot.kernel.sysctl = {
-          # zram is the first swap tier, so swapping a cold anonymous page costs
-          # a compression, not a disk write. At swappiness 10 the kernel evicted
-          # file cache instead and re-read it: over one 11-day uptime file
-          # refaults reached 16.6 TiB against 1.4 TiB of swap-ins. Above 100 the
-          # kernel treats swapping as cheaper than re-reading a file, which zram
-          # is: decompressing a page costs microseconds, a file refault a disk
-          # read.
-          # The free-page reserve is a small fixed floor against allocation
-          # bursts; a 1 GiB reserve with a 2% watermark gap kept ~2 GB idle on a
-          # 32 GB host that was swapping.
-          "vm.swappiness" = 170;
           "vm.page-cluster" = 0;
           "vm.min_free_kbytes" = 262144;
           "vm.watermark_scale_factor" = 50;
@@ -186,10 +175,6 @@ in
           "fs.inotify.max_user_instances" = 65536;
           "fs.inotify.max_queued_events" = 262144;
 
-          # Preserve crash diagnostics without turning ordinary hung-task reports
-          # into automatic workstation reboots.
-          "kernel.hung_task_panic" = 0;
-          "kernel.hung_task_timeout_secs" = 120;
           "kernel.panic" = 60;
           "kernel.oops_all_cpu_backtrace" = 1;
           "kernel.hardlockup_all_cpu_backtrace" = 1;

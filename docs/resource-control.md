@@ -185,10 +185,9 @@ scores than the desktop and live services.
 
 ### Swap
 
-zram is the only swap. The 16 GiB device holds about 4.75 GiB of RAM at the
-measured 3.3:1 ratio. Swapping to it is far
-cheaper than re-reading files, so `vm.swappiness` is 170: the kernel compresses
-cold anonymous memory before it drops page cache. The device size is the only
+zram is the only swap. Its 16 GiB capacity is logical. Physical memory use
+grows with the compressed pages it holds. Reclaim uses the kernel's default
+swappiness. The device size is the only
 bound. A resident limit below it would make swap writes fail while swap still
 reads as free, so the kernel would keep reclaiming and no swap-based kill rule
 would fire. The tool slice and the job plane
