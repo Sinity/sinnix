@@ -111,6 +111,13 @@ mkFeatureModule {
       chatgptState = "${paths.stateRoot}/chatgpt-app";
     in
     {
+      sinnix.persistence.home.directories = [
+        {
+          directory = ".config/LearnHarness";
+          mode = "0700";
+        }
+      ];
+
       sinnix.features.desktop.common-apps.fileNavigation.places = lib.mkDefault [
         {
           name = "Projects";

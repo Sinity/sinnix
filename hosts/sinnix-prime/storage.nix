@@ -635,7 +635,7 @@ in
   # Initrd rollback: on every boot, snapshot current @, then replace with a
   # fresh empty subvolume. All persistent state lives in @persist and is
   # bind-mounted back by impermanence; HM activation recreates config symlinks.
-  # Safety net: pre-wipe @ saved to .snapshots/root.TIMESTAMP (never auto-pruned).
+  # Keep the latest three pre-wipe roots under .snapshots/pre-wipe.
   boot.initrd.systemd.storePaths = with pkgs; [
     btrfs-progs
     coreutils
@@ -665,7 +665,12 @@ in
     script = ''
       ${pkgs.coreutils}/bin/mkdir -p /btrfs_tmp
       ${pkgs.util-linux}/bin/mount -o subvol=/,nodiscard /dev/disk/by-uuid/f4782d9f-aabe-408e-b18b-2f2baa9e9a02 /btrfs_tmp
-      ${pkgs.coreutils}/bin/mkdir -p /btrfs_tmp/.snapshots
+      snapshot_dir=/btrfs_tmp/.snapshots/pre-wipe
+      if [[ -L /btrfs_tmp/.snapshots || -L "$snapshot_dir" ]]; then
+        >&2 echo "Refusing a symlink in the pre-wipe snapshot path"
+        exit 1
+      fi
+      ${pkgs.coreutils}/bin/mkdir -p "$snapshot_dir"
 
       # Hidden payloads under mountpoint directories are out of scope for the
       # root rollback snapshot. The live mounts for these paths are separate
@@ -681,9 +686,8 @@ in
         fi
       done
 
-      # Save pre-wipe @ — never auto-pruned, manual cleanup only
-      SNAP_NAME="root.$(${pkgs.coreutils}/bin/date +%Y%m%dT%H%M%S)"
-      ${pkgs.btrfs-progs}/bin/btrfs subvolume snapshot -r /btrfs_tmp/@ "/btrfs_tmp/.snapshots/$SNAP_NAME"
+      snapshot_name="root.$(${pkgs.coreutils}/bin/date -u +%Y%m%dT%H%M%S)"
+      ${pkgs.btrfs-progs}/bin/btrfs subvolume snapshot -r /btrfs_tmp/@ "$snapshot_dir/$snapshot_name"
 
       # Delete nested child subvolumes of @ (required before deleting @)
       ${pkgs.btrfs-progs}/bin/btrfs subvolume list -o /btrfs_tmp/@ \
@@ -700,7 +704,23 @@ in
       # Scaffold: early-boot placeholders derived from sinnix.persistence.initrdScaffold.
       ${scaffoldCmds}
 
-      ${pkgs.coreutils}/bin/echo "Rolled back @ (saved to .snapshots/$SNAP_NAME)"
+      # Prune only snapshots taken by this policy, once the new root is ready.
+      (
+        export LC_ALL=C
+        snapshots=()
+        for snapshot in "$snapshot_dir"/root.*; do
+          if [[ -d "$snapshot" && ! -L "$snapshot" && "''${snapshot##*/}" =~ ^root\.[0-9]{8}T[0-9]{6}$ ]]; then
+            snapshots+=("$snapshot")
+          fi
+        done
+        for (( i=0; i < ''${#snapshots[@]} - 3; i++ )); do
+          if ! ${pkgs.btrfs-progs}/bin/btrfs subvolume delete "''${snapshots[i]}"; then
+            >&2 echo "Could not prune pre-wipe root: ''${snapshots[i]}"
+          fi
+        done
+      )
+
+      ${pkgs.coreutils}/bin/echo "Rolled back @ (saved to .snapshots/pre-wipe/$snapshot_name)"
 
       ${pkgs.util-linux}/bin/umount /btrfs_tmp
     '';

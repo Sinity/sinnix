@@ -148,6 +148,13 @@ mkFeatureModule {
     in
     lib.mkMerge [
       (lib.mkIf cfg.vscode.enable {
+        sinnix.persistence.home.directories = [
+          {
+            directory = ".config/Code/User";
+            mode = "0700";
+          }
+        ];
+
         home-manager.users.${user} =
           {
             pkgs,
@@ -203,6 +210,10 @@ mkFeatureModule {
         sinnix.persistence.home.directories = [
           {
             directory = ".config/Antigravity";
+            mode = "0700";
+          }
+          {
+            directory = ".config/Antigravity IDE/User";
             mode = "0700";
           }
         ];

@@ -379,6 +379,12 @@ mkFeatureModule {
             mimeType = chromeDesktopMimeTypes;
           };
         };
-      sinnix.persistence.home.directories = [ ".local/state/sinnix" ];
+      sinnix.persistence.home.directories = [
+        {
+          directory = ".config/chromium";
+          mode = "0700";
+        }
+        ".local/state/sinnix"
+      ];
     };
 } args

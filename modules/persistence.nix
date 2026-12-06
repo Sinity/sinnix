@@ -1,7 +1,7 @@
 # Persistence Mechanism — BTRFS Rollback Impermanence
 #
 # Root subvolume @ is deleted and recreated each boot (initrd in hosts/*/storage.nix).
-# Before wiping, the state is snapshotted as a safety net (never auto-pruned).
+# The initrd keeps the last three pre-wipe roots as a safety net.
 #
 # Modules declare their persistence needs colocated with their configuration;
 # declarations are collected and wired into impermanence automatically.
@@ -112,7 +112,11 @@ in
       {
         directory = ".local/share/pki";
         mode = "0700";
-      } # NSS certificate and key databases
+      } # Current NSS certificate and key databases
+      {
+        directory = ".config/systemd/user";
+        mode = "0700";
+      } # Locally installed units, drop-ins and enablement links
       {
         directory = ".config/gh";
         mode = "0700";
