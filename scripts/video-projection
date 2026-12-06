@@ -201,8 +201,16 @@ def inspect(path, quick=False, vr=False, size=None):
 def inspect_catalog(path, entry, vr, size):
     # Catalog records use absolute library paths and whole-second modification dates.
     # Looking at indexed metadata here lets the library open on a cold mount.
+    def fitted(result, frame_size):
+        normal = assume_from_shape(result, vr, frame_size)
+        if entry.get("include_vr_hint") is True:
+            return {**normal, "with_vr_hint": assume_from_shape(result, True, frame_size)}
+        return normal
+
     override = read_json(override_path(path))
     if override is not None:
+        if entry.get("include_vr_hint") is True:
+            return {**override, "with_vr_hint": override}
         return override
 
     cache = storage_dir("XDG_CACHE_HOME", ".cache") / "v1" / (path_key(path) + ".json")
@@ -218,8 +226,8 @@ def inspect_catalog(path, entry, vr, size):
                 and isinstance(identity[3], int) and catalog_stamp is not None
                 and (identity[2], identity[3] // 10**9) == (entry.get("size"), catalog_stamp)
                 and isinstance(cached.get("result"), dict)):
-            return assume_from_shape(cached["result"], vr, size or cached.get("size"))
-    return assume_from_shape(classify(path, {}), vr, size)
+            return fitted(cached["result"], size or cached.get("size"))
+    return fitted(classify(path, {}), size)
 
 
 def inspect_entry(entry, quick, catalog=False):

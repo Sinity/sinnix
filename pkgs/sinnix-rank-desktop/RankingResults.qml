@@ -167,7 +167,7 @@ Dialog {
                                 text: results.showHistory ? results.details(modelData) :
                                       [
                                           results.rankController.collection && modelData.filtered_rank ? "#" + modelData.filtered_rank + " in this tag" : "",
-                                          modelData.userMatches ? modelData.userMatches + " comparisons" : "No recorded preferences",
+                                          modelData.userMatches ? (modelData.userDecisions ?? modelData.userMatches) + " decisions" : "No recorded preferences",
                                           modelData.provisional ? "Provisional" : ""
                                       ].filter(Boolean).join(" · ")
                                 textFormat: Text.PlainText
