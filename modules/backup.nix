@@ -251,17 +251,14 @@ let
       "project/yt-polisher/repo/.venv"
     ]
     # Polylogue rebuilds these index files from the stored archive and segments.
-    ++ lib.concatMap (
-      archive:
-      map (name: lib.removePrefix "${realmRoot}/" "${archive}/${name}") [
-        "index"
-        "scratch"
-        "index.db"
-        "index.db-wal"
-        "index.db-shm"
-        "index-rebuild"
-      ]
-    ) ([ polylogueArchiveRoot ] ++ config.sinnix.services.polylogue.retainedArchives)
+    ++ map (name: lib.removePrefix "${realmRoot}/" "${polylogueArchiveRoot}/${name}") [
+      "index"
+      "scratch"
+      "index.db"
+      "index.db-wal"
+      "index.db-shm"
+      "index-rebuild"
+    ]
     # Stash's caches and media, the ComfyUI venv and downloaded embedding weights.
     ++ [
       "state/stashbox/analysis-cache"

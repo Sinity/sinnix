@@ -134,13 +134,6 @@
     sinex.enable = true;
     polylogue = {
       enable = true;
-      retainedArchives = [
-        "/realm/state/polylogue-live/data-v24-2dcd9780/polylogue"
-        "/realm/state/polylogue-live/data-20261111/polylogue"
-        "/realm/state/polylogue-live/data-20261123/polylogue"
-        "/realm/state/polylogue-live/data-20261124/polylogue"
-        "/realm/state/polylogue-live/data-20261127-format10/polylogue"
-      ];
       # The Python archive lives on the realm NVMe volume, not in the
       # impermanent home-directory default.
       dataDir = "/realm/state/polylogue";

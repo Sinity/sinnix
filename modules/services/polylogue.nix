@@ -100,16 +100,6 @@ mkServiceModule {
         manual `systemctl --user start polylogue-live` runs it.
       '';
     };
-
-    retainedArchives = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      description = ''
-        Archive directories set aside read-only after a cutover. They stay
-        covered by the realm backup; their derived index.db is excluded like
-        the live archive's.
-      '';
-    };
   };
   configFn =
     {

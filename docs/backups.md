@@ -263,18 +263,11 @@ dump expiry wait for a new archive.
 Genome cuts are not counted: the genome drain deletes each only after its own
 checked archive.
 
-The live Polylogue archive and every directory in
-`sinnix.services.polylogue.retainedArchives` exclude their `index/` and
-`scratch/` directories and the earlier layout's derived index files. Keep
-that list complete when an archive moves because queued snapshots still
-contain its earlier directory. Raw segments, archive databases and purchased
-vectors remain covered.
-
-On sinnix-prime the live `index/` mounts the Kingston's `polylogue-index`
-subvolume. The daemon checks the mount before opening the archive and
-skips startup if the disk is unavailable. Start the unit again after
-restoring the mount. The authoritative `archive/` and capture
-`scratch/` remain on Realm.
+The live Polylogue archive, index and scratch are on Kingston. Btrbk
+snapshots the authoritative `archive/` subvolume, which holds the original
+records and purchased vectors. The index and scratch stay outside its
+snapshot stream. The daemon verifies Kingston storage before opening the
+archive. After restoring the disk, start the unit again.
 
 Snapshot inputs are bind-mounted at stable paths under
 `/run/borgbackup-snapshot-inputs`. Borg keeps `ctime,size,inode` validation;
