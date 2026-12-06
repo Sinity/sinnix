@@ -35,9 +35,15 @@ let
     ];
     serviceConfig = scrubServiceConfig // {
       StateDirectory = "sinnix-scrub";
-      # Stopping the unit cancels the scrub; btrfs keeps its position.
-      ExecStopPost = "-${pkgs.btrfs-progs}/bin/btrfs scrub cancel ${fs.mountpoint}";
     };
+    # A cancelled scrub can resume from Btrfs's own status. A completed
+    # or skipped scrub has nothing to cancel.
+    postStop = ''
+      status=$(btrfs scrub status ${fs.mountpoint} || true)
+      if printf '%s\n' "$status" | grep -qE 'Status:[[:space:]]+running'; then
+        btrfs scrub cancel ${fs.mountpoint}
+      fi
+    '';
     script = ''
       stamp=/var/lib/sinnix-scrub/${name}.completed
       status=$(btrfs scrub status ${fs.mountpoint} || true)
@@ -625,7 +631,10 @@ in
 
   };
 
-  sinnix.persistence.system.directories = [ "/var/lib/sinnix-scrub" ];
+  sinnix.persistence.system.directories = [
+    "/var/lib/btrfs"
+    "/var/lib/sinnix-scrub"
+  ];
   sinnix.persistence.initrdScaffold.directories = lib.mkAfter [
     "/home/${username}/.local/share"
     polylogueShareMount
