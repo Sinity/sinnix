@@ -289,22 +289,15 @@ controller on and a hand-set model, the NVMe ran a sequential agent write at
 random writes at 791 against 1,119 per second (2026-11-30, other work
 running).
 
-### Full-volume backup admission and live archive activation
+### Full-volume backups
 
-The Realm, Persist and genome drains share the existing borgdrain.slice
-(6 GiB resident in total, no swap). Before starting, each waits for at least
-8 GiB available RAM. If the Polylogue user manager is active, Polylogue
-must report that it has caught up as well as installed a current index.
-That leaves the resource-intensive catch-up after a rebuild to finish before
-the drain starts. Waiting takes no Borg lock. Local snapshot acquisition
-and the hourly custody jobs remain independent.
+The Realm, Persist, genome and Polylogue archive drains share
+`borgdrain.slice`, with a 6 GiB memory ceiling and no swap. Drains require
+the backup mount, use the Borg lock, and can resume from snapshots and
+checkpoints. Local snapshot acquisition and hourly archives have separate
+units.
 
-The systemd admission timer checks only running full-volume drains. If a
-live rebuild starts after admission, or memory crosses the emergency
-watermark, it requeues the affected drain through the same admission wait;
-the unacknowledged snapshot and any Borg checkpoint remain recoverable.
-The upper start watermark and lower emergency watermark avoid oscillation.
-This is a sampled guard, not a host-wide atomic memory reservation.
+### Live archive activation
 
 Home Manager uses sd-switch's keep-old policy for Polylogue: switching
 the workstation installs the unit configuration but never restarts its
