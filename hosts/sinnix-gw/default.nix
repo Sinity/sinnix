@@ -296,8 +296,9 @@ in
         type = "mac80211";
         path = "1e140000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0";
         band = "5g";
-        channel = "auto";
-        htmode = "VHT80"; # 802.11ac 80 MHz
+        # Use the lower indoor band to keep the stronger 5 GHz signal.
+        channel = "36";
+        htmode = "VHT40";
         inherit (wifi) country;
         disabled = false;
         legacy_rates = false;
