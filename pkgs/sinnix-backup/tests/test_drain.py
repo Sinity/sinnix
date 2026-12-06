@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -269,9 +269,8 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
     for cut in (old, new):
         entry = next(a for a in inventory if a["name"] == "realm-" + cut.name)
         recorded = datetime.fromisoformat(entry["time"])
-        assert int(
-            recorded.replace(tzinfo=timezone.utc).timestamp()
-        ) == snapshots.snapshot_epoch(cut.name)
+        # Borg displays the archive time in the process's local timezone.
+        assert int(recorded.timestamp()) == snapshots.snapshot_epoch(cut.name)
     selection = subprocess.run(
         [
             "borg",
