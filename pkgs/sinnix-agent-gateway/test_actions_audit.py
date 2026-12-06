@@ -10,6 +10,8 @@ from sinnix_agent_gateway.runtime import Runtime
 from test_actions_machine import call
 
 BY_NAME = {action.name: action for action in audit.ACTIONS}
+
+
 def runtime(tmp_path: Path) -> Runtime:
     return Runtime.create(
         GatewayConfig(
@@ -45,4 +47,3 @@ def test_results_get(tmp_path: Path) -> None:
     rt = runtime(tmp_path)
     missing = call(rt, "results.get", {"result_id": "nope"}, BY_NAME)
     assert missing["error"]["code"] == "not_found"
-

@@ -801,16 +801,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=SnapshotInput,
         Output=DesktopSnapshot,
         handler=_snapshot,
-        resource_kinds=("desktop",),
-        next_actions=("desktop.screenshot", "desktop.operate", "desktop.tree"),
-        aliases=(
-            "windows",
-            "clients",
-            "workspaces",
-            "monitors",
-            "active window",
-            "what is on screen",
-        ),
         examples=(Example(title="Observe the desktop", input={}),),
     ),
     Action(
@@ -821,14 +811,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ScreenshotInput,
         Output=Screenshot,
         handler=_screenshot,
-        resource_kinds=("desktop", "artifact"),
-        next_actions=("desktop.snapshot", "desktop.operate", "artifacts.read"),
-        aliases=(
-            "screen capture",
-            "grab screen",
-            "picture of screen",
-            "capture window",
-        ),
         documentation="full captures the focused output through the HDR-aware screenshot owner; window/rect/monitor targets capture with grim. On HDR outputs a corrected SDR variant is produced and preferred for the image block.",
         examples=(
             Example(title="Focused output", input={}),
@@ -849,9 +831,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=TreeInput,
         Output=AccessibleTree,
         handler=_tree,
-        resource_kinds=("desktop",),
-        next_actions=("desktop.operate", "desktop.screenshot"),
-        aliases=("accessibility tree", "a11y", "widgets", "ui elements"),
         documentation="Walks the AT-SPI tree through pyatspi in the gateway environment; Chromium apps expose a tree only when launched with accessibility forced on.",
         examples=(Example(title="Active window tree", input={"max_depth": 10}),),
         failure_codes=frozenset(
@@ -866,18 +845,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=OperateInput,
         Output=OperateResult,
         handler=_operate,
-        resource_kinds=("desktop",),
-        next_actions=("desktop.snapshot", "desktop.screenshot", "desktop.tree"),
-        aliases=(
-            "focus window",
-            "launch app",
-            "close window",
-            "click",
-            "type text",
-            "press key",
-            "xdg-open",
-            "hyprctl dispatch",
-        ),
         documentation="Pointer clicks, drags and scrolls need a virtual pointer tool (ydotool) on the host and fail unavailable without one; cursor moves always work. Window targets are natural locators; ambiguity returns candidates.",
         examples=(
             Example(

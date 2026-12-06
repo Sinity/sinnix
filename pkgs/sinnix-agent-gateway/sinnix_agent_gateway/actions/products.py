@@ -341,8 +341,6 @@ ACTIONS = (
         Input=CampaignInput,
         Output=CampaignResult,
         handler=_campaign,
-        resource_kinds=("project", "bead"),
-        next_actions=("beads.query", "beads.get", "context.compose"),
         documentation="Task closure, verified delivery and acceptance remain separate. Missing evidence is unknown; bounded closure cannot establish an exact denominator. Historical task state is read at its resolved owner revision.",
         examples=(
             Example(

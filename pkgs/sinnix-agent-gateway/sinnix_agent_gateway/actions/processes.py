@@ -561,14 +561,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ListInput,
         Output=ProcessListing,
         handler=_list,
-        resource_kinds=("process",),
-        next_actions=(
-            "processes.get",
-            "processes.tree",
-            "processes.signal",
-            "machine.units.get",
-        ),
-        aliases=("ps", "pgrep", "what is running", "find process"),
         examples=(
             Example(title="Processes named rg", input={"name": "rg"}),
             Example(
@@ -584,20 +576,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=GetInput,
         Output=ProcessDetail,
         handler=_get,
-        resource_kinds=("process",),
-        next_actions=(
-            "processes.tree",
-            "processes.signal",
-            "processes.wait",
-            "machine.units.get",
-        ),
-        aliases=(
-            "process info",
-            "pid details",
-            "what is pid",
-            "open sockets",
-            "environment",
-        ),
         examples=(Example(title="Inspect pid 1234", input={"target": {"pid": 1234}}),),
     ),
     Action(
@@ -608,9 +586,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=TreeInput,
         Output=ProcessTree,
         handler=_tree,
-        resource_kinds=("process",),
-        next_actions=("processes.get", "processes.signal"),
-        aliases=("pstree", "children", "descendants"),
         examples=(
             Example(
                 title="Subtree of a unit's main process",
@@ -626,9 +601,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=SignalInput,
         Output=SignalResult,
         handler=_signal,
-        resource_kinds=("process",),
-        next_actions=("processes.wait", "processes.get", "audit.receipt"),
-        aliases=("kill", "pkill", "terminate", "sigterm", "sigkill"),
         supports_precondition=True,
         documentation="The signal is receipted by the gateway audit chain.",
         examples=(
@@ -652,9 +624,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=WaitInput,
         Output=WaitResult,
         handler=_wait,
-        resource_kinds=("process",),
-        next_actions=("processes.get", "processes.signal", "processes.list"),
-        aliases=("wait for exit", "await process", "has it finished"),
         examples=(
             Example(
                 title="Wait up to 10 s",

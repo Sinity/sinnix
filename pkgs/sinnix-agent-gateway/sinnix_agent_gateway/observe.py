@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
-import time
-from datetime import datetime
 from typing import Any
 
 from .artifacts import ArtifactService
@@ -51,69 +48,6 @@ class ObserveService:
         self.config = config
         self.artifacts = artifacts or ArtifactService(config)
         self.execution = OwnerExecution()
-
-    def _connector_snapshot(self) -> dict[str, Any] | None:
-        path = self.config.connector_snapshot_path or (
-            self.config.state_dir / "connector-snapshot.json"
-        )
-        try:
-            snapshot = json.loads(path.read_text())
-        except FileNotFoundError:
-            return None
-        except (OSError, json.JSONDecodeError):
-            return None
-        if not isinstance(snapshot, dict):
-            return None
-        if (
-            snapshot.get("schema") != "sinnix.gateway-connector-snapshot.v1"
-            or not isinstance(snapshot.get("principal"), str)
-            or not isinstance(snapshot.get("manifest_sha256"), str)
-        ):
-            return None
-        action_catalog_sha256 = snapshot.get("action_catalog_sha256")
-        if action_catalog_sha256 is not None and not isinstance(
-            action_catalog_sha256, str
-        ):
-            return None
-        observed_at = snapshot.get("observed_at")
-        if observed_at is not None and not isinstance(observed_at, (int, float, str)):
-            observed_at = None
-        return {
-            "principal": snapshot["principal"],
-            "manifest_sha256": snapshot["manifest_sha256"],
-            "action_catalog_sha256": action_catalog_sha256,
-            "observed_at": observed_at,
-        }
-
-    @staticmethod
-    def _comparison(left: str | None, right: str | None) -> str:
-        if left is None or right is None:
-            return "unobserved"
-        return "match" if left == right else "mismatch"
-
-    @staticmethod
-    def _snapshot_freshness(snapshot: dict[str, Any] | None) -> dict[str, Any]:
-        observed = snapshot.get("observed_at") if snapshot else None
-        try:
-            if isinstance(observed, str):
-                parsed = datetime.fromisoformat(observed.replace("Z", "+00:00"))
-                if parsed.tzinfo is None:
-                    raise ValueError("snapshot time requires a timezone")
-                timestamp = parsed.timestamp()
-            elif isinstance(observed, (int, float)) and not isinstance(observed, bool):
-                timestamp = float(observed)
-            else:
-                raise ValueError("snapshot time is missing")
-            age = time.time() - timestamp
-            if not math.isfinite(age) or age < -60:
-                raise ValueError("snapshot time is outside the observed clock")
-            age = max(0, age)
-        except (TypeError, ValueError, OverflowError):
-            return {"age_seconds": None, "freshness": "unknown"}
-        return {
-            "age_seconds": round(age),
-            "freshness": "within_24h" if age <= 86400 else "older_than_24h",
-        }
 
     def _collector_bound(self) -> int:
         return min(max(self.config.max_result_bytes * 8, 1_048_576), 8_388_608)
@@ -313,8 +247,6 @@ class ObserveService:
     def gateway_status(
         self,
         live_manifest_hash: str,
-        action_catalog_hash: str,
-        catalog_revision: str,
         transport: str = "stdio",
     ) -> dict[str, Any]:
         inventory_available = self.config.runtime_inventory.is_file()
@@ -325,75 +257,10 @@ class ObserveService:
                 approved_hash = artifact.get("manifest", {}).get("sha256")
             except (OSError, ValueError):
                 approved_hash = None
-        snapshot = self._connector_snapshot()
-        observed_hash = snapshot["manifest_sha256"] if snapshot is not None else None
-        observed_catalog_hash = (
-            snapshot["action_catalog_sha256"] if snapshot is not None else None
-        )
-        snapshot_metadata = {
-            "source": "last_recorded_client_snapshot",
-            "current_model_visibility": "unknown",
-            **self._snapshot_freshness(snapshot),
-        }
         return {
             "status": "ready",
-            "current_model_visibility": "unknown",
             "tool_manifest_hash": live_manifest_hash,
-            "action_catalog_hash": action_catalog_hash,
-            "catalog": {
-                "revision": catalog_revision,
-                "live_action_catalog": {"sha256": action_catalog_hash},
-                "chatgpt_observed": (
-                    {
-                        **snapshot_metadata,
-                        "sha256": observed_catalog_hash,
-                        **(
-                            {"observed_at": snapshot.get("observed_at")}
-                            if snapshot is not None
-                            and snapshot.get("observed_at") is not None
-                            else {}
-                        ),
-                    }
-                    if observed_catalog_hash is not None
-                    else None
-                ),
-                "comparisons": {
-                    "live_to_chatgpt_observed": self._comparison(
-                        action_catalog_hash, observed_catalog_hash
-                    ),
-                },
-            },
-            "manifests": {
-                "live_server": {"sha256": live_manifest_hash},
-                "package_generated": (
-                    {"sha256": approved_hash} if approved_hash is not None else None
-                ),
-                "chatgpt_observed": (
-                    {
-                        **snapshot_metadata,
-                        "sha256": observed_hash,
-                        **(
-                            {"observed_at": snapshot.get("observed_at")}
-                            if snapshot is not None
-                            and snapshot.get("observed_at") is not None
-                            else {}
-                        ),
-                    }
-                    if observed_hash is not None
-                    else None
-                ),
-                "comparisons": {
-                    "live_to_package_generated": self._comparison(
-                        live_manifest_hash, approved_hash
-                    ),
-                    "live_to_chatgpt_observed": self._comparison(
-                        live_manifest_hash, observed_hash
-                    ),
-                    "package_generated_to_chatgpt_observed": self._comparison(
-                        approved_hash, observed_hash
-                    ),
-                },
-            },
+            "package_manifest_hash": approved_hash,
             "runtime_inventory": "available" if inventory_available else "unavailable",
             "transport": transport,
         }

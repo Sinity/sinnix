@@ -77,9 +77,7 @@ def _failed(result: ExecutionResult, what: str) -> ProtocolError:
 
 
 class QueryInput(RequestControls):
-    operation: SectionOperation = Field(
-        description="One sinnix-observe section."
-    )
+    operation: SectionOperation = Field(description="One sinnix-observe section.")
     cursor: int = Field(
         default=0,
         ge=0,
@@ -643,13 +641,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=SnapshotInput,
         Output=MachineSnapshot,
         handler=_snapshot,
-        resource_kinds=("machine_unit",),
-        next_actions=(
-            "machine.query",
-            "machine.units.list",
-            "processes.list",
-        ),
-        aliases=("overview", "health", "how is the machine", "system status", "top"),
         documentation="Each section carries its own availability and source; GPU and network report unavailable because no owner exposes them.",
         examples=(Example(title="Machine overview", input={}),),
     ),
@@ -661,13 +652,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=QueryInput,
         Output=MachineSection,
         handler=_query,
-        resource_kinds=("machine_unit", "process"),
-        next_actions=(
-            "machine.units.get",
-            "processes.get",
-            "artifacts.read",
-        ),
-        aliases=("observe", "pressure", "storage", "workloads", "slices"),
         examples=(
             Example(
                 title="Units page",
@@ -683,12 +667,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=UnitsListInput,
         Output=UnitsListing,
         handler=_units_list,
-        resource_kinds=("machine_unit",),
-        next_actions=(
-            "machine.units.get",
-            "machine.units.logs",
-        ),
-        aliases=("systemctl list-units", "services", "timers", "failed units"),
         examples=(
             Example(
                 title="Failed user units", input={"scope": "user", "state": "failed"}
@@ -703,9 +681,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=UnitGetInput,
         Output=UnitDetail,
         handler=_units_get,
-        resource_kinds=("machine_unit",),
-        next_actions=("machine.units.logs", "processes.get"),
-        aliases=("systemctl status", "unit status", "service status", "is it running"),
         examples=(
             Example(
                 title="Describe polylogue-live",
@@ -721,9 +696,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=UnitLogsInput,
         Output=UnitLogs,
         handler=_units_logs,
-        resource_kinds=("machine_unit",),
-        next_actions=("machine.units.get",),
-        aliases=("journalctl", "logs", "journal", "why did it fail"),
         examples=(
             Example(
                 title="Last 50 lines",

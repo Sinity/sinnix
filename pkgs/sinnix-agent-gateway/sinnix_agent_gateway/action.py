@@ -2,9 +2,8 @@
 
 An ``Action`` binds a name, a verb family, an ``Input`` model, an ``Output``
 model and a handler. The MCP tool, its input and output JSON schemas, the
-catalog row, the CLI subcommand, the generated documentation and the fixtures
-are all derived from this one object, so a schema seen in ``tools/list`` is
-the schema the handler validates against.
+CLI invocation and fixtures are derived from this object. The handler
+validates requests against the schema published by ``tools/list``.
 """
 
 from __future__ import annotations
@@ -134,9 +133,6 @@ class Action:
     Input: type[RequestControls]
     Output: type[BaseModel]
     handler: Handler = field(compare=False)
-    resource_kinds: tuple[str, ...] = ()
-    next_actions: tuple[str, ...] = ()
-    aliases: tuple[str, ...] = ()
     examples: tuple[Example, ...] = ()
     documentation: str = ""
     supports_precondition: bool = False
@@ -161,8 +157,6 @@ class Action:
             raise ValueError(f"read action {self.name!r} carries mutation controls")
         if self.effect is not EffectMode.READ and not mutating:
             raise ValueError(f"mutating action {self.name!r} needs MutationControls")
-        if len(set(self.resource_kinds)) != len(self.resource_kinds):
-            raise ValueError(f"action {self.name!r} repeats resource kinds")
         if (
             self.failure_codes is not None
             and not self.failure_codes <= KNOWN_TYPED_FAILURES
@@ -223,27 +217,9 @@ class Action:
     def output_schema(self) -> dict[str, Any]:
         return json.loads(_output_schema_text(self.Output))
 
-    def catalog_row(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "family": self.family.value,
-            "owner": self.owner,
-            "effect": self.effect.value,
-            "resource_kinds": list(self.resource_kinds),
-            "next_actions": list(self.next_actions),
-            "aliases": list(self.aliases),
-            "supports_idempotency": self.supports_idempotency,
-            "supports_precondition": self.supports_precondition,
-            "typed_failures": sorted(self.typed_failures),
-            "input_schema": self.input_schema(),
-            "output_schema": self.output_schema(),
-            "examples": [example.model_dump() for example in self.examples],
-            "documentation": self.documentation or self.summary,
-        }
-
 
 # Schemas are pure functions of their model classes, which are fixed at import.
-# Generating them is the expensive part of every catalog, manifest and hash
+# Generating them is the expensive part of building the tool manifest
 # (about a second for the whole action set), so each is built once per
 # process and handed out as a fresh copy.
 @functools.cache
@@ -281,7 +257,7 @@ def strip_titles(schema: Any) -> Any:
 
 
 def validate_actions(
-    actions: Iterable[Action], *, also_known: Iterable[str] = ()
+    actions: Iterable[Action],
 ) -> tuple[Action, ...]:
     """Import-time invariants over the whole action set."""
     ordered = tuple(actions)
@@ -289,11 +265,4 @@ def validate_actions(
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:
         raise ValueError(f"duplicate action names: {duplicates}")
-    known = set(names) | set(also_known)
-    for action in ordered:
-        unknown = sorted(set(action.next_actions) - known)
-        if unknown:
-            raise ValueError(
-                f"action {action.name!r} next_actions name unknown actions: {unknown}"
-            )
     return ordered

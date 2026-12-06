@@ -418,9 +418,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=CapturesInput,
         Output=CapturesResult,
         handler=_captures,
-        resource_kinds=("capture_lane",),
-        next_actions=("activity.query", "captures.query"),
-        aliases=("capture lanes", "lane health", "records since", "sidecar index"),
         examples=(
             Example(title="Visible lanes", input={}),
             Example(
@@ -443,15 +440,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ActivityInput,
         Output=Activity,
         handler=_activity,
-        resource_kinds=("capture_lane",),
-        next_actions=("captures.query", "mcp.tools", "mcp.call"),
-        aliases=(
-            "what was I doing",
-            "recent activity",
-            "clipboard history",
-            "notifications",
-            "now playing",
-        ),
         documentation="Reads sinnix-capture-v1 envelope files under each lane path within the time window; coverage lists which lanes contributed and which have no envelope files.",
         examples=(
             Example(

@@ -141,7 +141,9 @@ def test_private_http_transport_serves_operator_tools(
                 session,
             )
             assert status == 200
-            listed = {tool["name"]: tool for tool in json.loads(body)["result"]["tools"]}
+            listed = {
+                tool["name"]: tool for tool in json.loads(body)["result"]["tools"]
+            }
             assert set(listed) == {action.name for action in action_set.ALL_ACTIONS}
             assert listed["projects.list"]["annotations"]["readOnlyHint"] is True
             status, _, body = request(
@@ -511,20 +513,6 @@ def test_set_flags_merge_json_values_without_conflicts() -> None:
         build_request(inline=json.dumps({"idempotency_key": "a"}), idempotency_key="b")
     with pytest.raises(CliInputError, match="key=value"):
         build_request(assignments=["novalue"])
-
-
-def test_catalog_display_exposes_schema_example_and_completion() -> None:
-    schema = cli_support.catalog_display(action_name="files.patch", schema=True)
-    example = cli_support.catalog_display(action_name="files.patch", example=True)
-    completion = cli_support.catalog_display(complete="files.")
-    assert schema["input_schema"]["type"] == "object"
-    assert "data" in schema["output_schema"]["properties"]
-    assert example["examples"]
-    assert {row["name"] for row in completion["actions"]} >= {
-        "files.read",
-        "files.patch",
-    }
-    assert all(row["name"].startswith("files.") for row in completion["actions"])
 
 
 def test_generated_examples_replay_and_validate(

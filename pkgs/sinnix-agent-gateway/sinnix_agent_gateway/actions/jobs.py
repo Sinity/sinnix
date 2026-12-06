@@ -968,9 +968,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ListInput,
         Output=JobPage,
         handler=_list,
-        resource_kinds=("job",),
-        next_actions=("jobs.get", "jobs.logs", "jobs.wait", "jobs.cancel"),
-        aliases=("queue", "pueue status", "running jobs", "tasks"),
         examples=(
             Example(title="Newest 20 jobs", input={"limit": 20}),
             Example(
@@ -986,9 +983,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=GetInput,
         Output=JobDetail,
         handler=_get,
-        resource_kinds=("job",),
-        next_actions=("jobs.logs", "jobs.wait", "jobs.cancel", "jobs.retry"),
-        aliases=("job status", "job result", "job output", "phase"),
         examples=(
             Example(title="Job summary", input={"target": {"task_id": 41}}),
             Example(
@@ -1005,9 +999,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=LogsInput,
         Output=JobLog,
         handler=_logs,
-        resource_kinds=("job",),
-        next_actions=("jobs.get", "jobs.wait"),
-        aliases=("job log", "tail", "output", "stdout"),
         examples=(
             Example(title="First 64 KB of a log", input={"target": {"task_id": 41}}),
             Example(
@@ -1026,9 +1017,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=JobWaitInput,
         Output=JobWait,
         handler=_wait,
-        resource_kinds=("job",),
-        next_actions=("jobs.get", "jobs.logs", "jobs.queues", "jobs.cancel"),
-        aliases=("wait for job", "block", "until done", "continue"),
         documentation="outcome is terminal, running or queued; running and queued are continuations, never failures, and carry queue: the group's occupancy and the job's place in it. Pass output_offset (the previous output.next_offset) to receive only new log bytes. The wait runs in a worker thread; cancelling the MCP request abandons it without stopping the job. Pass the job_id returned by start alongside the task ID to check that the response names the expected job.",
         examples=(
             Example(
@@ -1066,9 +1054,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=QueuesInput,
         Output=QueuePage,
         handler=_queues,
-        resource_kinds=("job",),
-        next_actions=("jobs.get", "jobs.wait", "jobs.cancel"),
-        aliases=("pools", "occupancy", "queue length", "what is running", "backlog"),
         documentation="shell-quick and shell-long are the shell.run pools. Reads only unfinished tasks, so it stays cheap however long the queue history is.",
         examples=(
             Example(title="Every group", input={}),
@@ -1086,9 +1071,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=CancelInput,
         Output=CancelResult,
         handler=_cancel,
-        resource_kinds=("job",),
-        next_actions=("jobs.get", "jobs.logs", "jobs.retry"),
-        aliases=("kill", "stop job", "abort"),
         supports_precondition=True,
         documentation="Pass expected_phase to refuse when the job already moved on. The owner retains reason with the gateway caller label before stopping the job. The response returns the stopped systemd unit and the resulting job state.",
         examples=(
@@ -1110,9 +1092,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=RetryInput,
         Output=JobView,
         handler=_retry,
-        resource_kinds=("job",),
-        next_actions=("jobs.wait", "jobs.get"),
-        aliases=("restart", "rerun", "requeue"),
         examples=(
             Example(
                 title="Retry job 41",
@@ -1128,9 +1107,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=CleanInput,
         Output=CleanResult,
         handler=_clean,
-        resource_kinds=("job",),
-        next_actions=("jobs.list",),
-        aliases=("remove job", "forget", "delete job", "prune"),
         documentation="Refused while the job is still queued or running; cancel it first.",
         examples=(
             Example(
@@ -1147,9 +1123,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=OperationRunInput,
         Output=JobView,
         handler=_run_operation,
-        resource_kinds=("project", "checkout", "job"),
-        next_actions=("jobs.wait", "jobs.logs", "jobs.get", "jobs.cancel"),
-        aliases=("agentctl job start", "run check", "run lint", "verify", "build"),
         examples=(
             Example(
                 title="Run sinnix check",
@@ -1178,9 +1151,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ShellRunInput,
         Output=ShellRunResult,
         handler=_run_shell,
-        resource_kinds=("project", "checkout", "job"),
-        next_actions=("jobs.wait", "jobs.logs", "jobs.queues", "jobs.cancel"),
-        aliases=("exec", "command", "bash", "run command"),
         documentation="cwd is confined to the checkout. pool=auto sends agent CLI launches (claude, codex, ...) to the long pool and everything else to the quick pool. Default execution is asynchronous. wait=true waits up to wait_timeout_seconds (default 5, maximum 30) and returns output; outcome running or queued is a continuation with queue occupancy, never a failure: pass continuation and output.next_offset to jobs.wait. timeout_seconds is an optional kill ceiling; omitted, the job runs until it finishes.",
         examples=(
             Example(

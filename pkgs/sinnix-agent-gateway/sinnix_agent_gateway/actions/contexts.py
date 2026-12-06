@@ -326,7 +326,7 @@ async def _native_project_context(
         group.start_soon(
             observe,
             "agentctl",
-            "sinnix://gateway/actions/jobs.list",
+            ref,
             lambda: runtime._job("job.list", {"project_id": project, "limit": 20}),
         )
     for name, tool in (("sinex", "sinex_status"), ("polylogue", "status")):
@@ -513,23 +513,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ComposeInput,
         Output=ComposedContext,
         handler=_compose,
-        resource_kinds=("project", "checkout", "job", "context_snapshot"),
-        next_actions=(
-            "jobs.list",
-            "jobs.logs",
-            "operations.run",
-            "events.tail",
-            "wait.for",
-        ),
-        aliases=(
-            "orient",
-            "overview",
-            "situation",
-            "what is going on",
-            "triage",
-            "review job",
-            "incident",
-        ),
         documentation="Native owners supply bounded task closure, current project state and retained job receipts. Delivery, acceptance and historical comparisons remain unknown without independent evidence. snapshot_ref retains the exact observation. availability and component presentation report usability independently of transport success; omitted data is unavailable.",
         examples=(
             Example(

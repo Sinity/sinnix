@@ -466,9 +466,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=StatInput,
         Output=FileStat,
         handler=_stat,
-        resource_kinds=("host_file",),
-        next_actions=("files.read", "files.list", "files.change"),
-        aliases=("file info", "metadata", "size", "permissions"),
         examples=(
             Example(title="Stat a file", input={"target": {"path": "/etc/os-release"}}),
         ),
@@ -481,9 +478,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ListInput,
         Output=DirectoryListing,
         handler=_list,
-        resource_kinds=("host_file",),
-        next_actions=("files.stat", "files.read", "files.search"),
-        aliases=("ls", "directory", "folder", "browse"),
         examples=(
             Example(title="List /realm/tmp", input={"target": {"path": "/realm/tmp"}}),
         ),
@@ -496,9 +490,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ReadInput,
         Output=FileContent,
         handler=_read,
-        resource_kinds=("host_file",),
-        next_actions=("files.patch", "files.change", "files.stat"),
-        aliases=("cat", "open", "view", "image", "picture", "screenshot file"),
         examples=(
             Example(
                 title="Read /etc/os-release",
@@ -1453,9 +1444,6 @@ ACTIONS = ACTIONS + (
         Input=SearchInput,
         Output=SearchResult,
         handler=_search,
-        resource_kinds=("host_file",),
-        next_actions=("files.read", "files.stat", "files.list"),
-        aliases=("find", "grep", "locate", "rg", "fd", "search files", "recent files"),
         documentation="Without content_regex the search is over paths (fd); with it, matching lines are returned (ripgrep --json). Content search retains complete records within 16 MiB per record, 64 MiB of ripgrep output, and 64 MiB of overflow. Reaching a bound stops the search and returns truncated=true with a warning. File count and timeout limits also apply.",
         examples=(
             Example(
@@ -1487,9 +1475,6 @@ ACTIONS = ACTIONS + (
         Input=PatchInput,
         Output=PatchResult,
         handler=_patch,
-        resource_kinds=("host_file",),
-        next_actions=("files.read", "files.stat"),
-        aliases=("edit", "apply diff", "modify text", "sed"),
         supports_precondition=True,
         documentation="Pass expected_sha256 from the prior read so a concurrent change is refused instead of overwritten. Unified hunks are applied individually; rejected hunks are reported.",
         examples=(
@@ -1528,9 +1513,6 @@ ACTIONS = ACTIONS + (
         Input=ChangeInput,
         Output=ChangeResult,
         handler=_change,
-        resource_kinds=("host_file",),
-        next_actions=("files.stat", "files.read", "files.list"),
-        aliases=("write", "save", "rename", "delete", "mkdir", "touch"),
         supports_precondition=True,
         documentation="Copy and move never overwrite an existing destination. Remove supports regular files only.",
         examples=(

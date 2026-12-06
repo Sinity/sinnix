@@ -84,11 +84,9 @@ observation, readable later through `results.get`. A response too large for the
 client budget (`maxResultBytes`) returns an artifact ref instead of truncating;
 `artifacts.read` pages it by `offset`/`next_offset`.
 
-**Older connectors.** Cached clients can still search `gateway.catalog` and
-inspect `gateway.describe`. If a typed tool is missing from the client,
-`gateway.read`, `gateway.change` and `gateway.run` invoke it by exact name.
-`gateway.status` reports the live and packaged manifest hashes, the last
-recorded connector hash, and per-route availability.
+**Tool discovery.** MCP clients receive names and input schemas from
+`tools/list`. `gateway.status` reports the live and packaged manifest hashes,
+and per-route availability.
 
 **Components.** Composite answers (`context.compose`, `projects.context`)
 report each part's own status: `available`, `degraded` (answered with named
@@ -103,7 +101,7 @@ sinnix-agent-gateway call files.read \
   --input '{"target":{"path":"/etc/os-release"}}'
 sinnix-agent-gateway call files.read \
   --set target='{"path":"/etc/os-release"}'
-sinnix-agent-gateway catalog files.patch --schema
+sinnix-agent-gateway manifest --tool files.patch
 sinnix-agent-gateway manifest
 sinnix-agent-gateway manifest-check
 ```
@@ -169,8 +167,8 @@ job. A job has a numeric `task_id` (pueue's queue position) and a stable string 
 that survives queue reordering; each
 retry is a separate attempt with its own logs and result.
 
-`shell.run` picks a pool: `shell-quick` (width 8) for reads and short commands,
-or `shell-long` (width 4) for agent CLIs (`claude`, `codex`, `pi`).
+`shell.run` picks a pool: `shell-quick` for reads and short commands,
+or `shell-long` for agent CLIs (`claude`, `codex`, `pi`).
 `pool=auto`, the default,
 detects them past `env`, `nohup`, `timeout` and `sh -c`. A quick-pool command
 still running after 20 s stops counting against the width, so long work never
@@ -322,10 +320,8 @@ the package-generated manifest. `manifest-check` runs the same comparison.
    string `job_id`. If the client still requires numeric `job_id`, its cached
    schema is stale; refresh or reconnect that client before using job controls.
 4. Run `gateway.status` and compare the live and package manifest hashes.
-   Record the client-observed hash in `connector-snapshot.json` only after
-   checking the client contract. The snapshot is historical evidence;
-   `current_model_visibility=unknown` means the gateway cannot inspect the
-   client's loaded tools. A local manifest check cannot verify a remote refresh.
+   Verify the current typed calls in a fresh ChatGPT conversation. The live
+   and packaged hashes describe the server.
 
 To stop per-call approval prompts, enable the app's **Allow all actions**
 permission in ChatGPT settings. That setting is client-side and changes nothing

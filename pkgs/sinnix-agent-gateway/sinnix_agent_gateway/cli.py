@@ -14,7 +14,6 @@ from .app import canonical_manifest, create_server
 from .cli_support import (
     CliInputError,
     build_request,
-    catalog_display,
     invoke,
 )
 from .config import GatewayConfig
@@ -48,10 +47,7 @@ def verify_manifest(config: GatewayConfig) -> dict[str, object]:
     live = anyio.run(build_manifest, config)["sha256"]
     if live != expected:
         raise ValueError(f"tool manifest drift: expected {expected}, got {live}")
-    return {
-        "tool_manifest_hash": live,
-        "action_catalog_hash": action_set.catalog_hash(),
-    }
+    return {"tool_manifest_hash": live}
 
 
 async def self_test(config: GatewayConfig) -> dict[str, object]:
@@ -78,8 +74,6 @@ def parser() -> argparse.ArgumentParser:
     subcommands = result.add_subparsers(dest="command")
     for name in (
         "serve",
-        "manifest",
-        "catalog-hash",
         "manifest-check",
         "self-test",
         "info",
@@ -113,13 +107,8 @@ def parser() -> argparse.ArgumentParser:
     call.add_argument("--idempotency-key")
     call.add_argument("--deadline-at", type=float)
 
-    catalog = subcommands.add_parser("catalog", help="describe actions")
-    catalog.add_argument("action", nargs="?", help="action name to describe")
-    catalog.add_argument(
-        "--schema", action="store_true", help="print input/output schemas"
-    )
-    catalog.add_argument("--example", action="store_true", help="print examples")
-    catalog.add_argument("--complete", nargs="?", const="", metavar="PREFIX")
+    manifest = subcommands.add_parser("manifest", help="show the MCP tool schemas")
+    manifest.add_argument("--tool", help="show only the named tool")
     return result
 
 
@@ -150,17 +139,14 @@ def main() -> None:
         finally:
             os.umask(original_umask)
     elif command == "manifest":
-        print(json.dumps(anyio.run(build_manifest, config), indent=2))
-    elif command == "catalog-hash":
-        print(
-            json.dumps(
-                {
-                    "revision": action_set.REVISION,
-                    "sha256": action_set.catalog_hash(),
-                },
-                indent=2,
-            )
-        )
+        manifest = anyio.run(build_manifest, config)
+        if arguments.tool is not None:
+            for tool in manifest["tools"]:
+                if tool["name"] == arguments.tool:
+                    print(json.dumps(tool, indent=2))
+                    return
+            raise SystemExit(f"unknown tool: {arguments.tool}")
+        print(json.dumps(manifest, indent=2))
     elif command == "manifest-check":
         try:
             print(json.dumps(verify_manifest(config), indent=2))
@@ -183,17 +169,6 @@ def main() -> None:
                 indent=2,
             )
         )
-    elif command == "catalog":
-        try:
-            payload = catalog_display(
-                action_name=arguments.action,
-                schema=arguments.schema,
-                example=arguments.example,
-                complete=arguments.complete,
-            )
-        except CliInputError as error:
-            raise SystemExit(str(error)) from error
-        print(json.dumps(payload, indent=2, sort_keys=True))
     elif command == "call":
         try:
             payload = build_request(

@@ -7,7 +7,7 @@ description: Use Sinnix Agent Gateway to read projects and files, inspect the wo
 
 Use the named MCP tools. The client gets their schemas from `tools/list`.
 Locally, run `sinnix-agent-gateway call <action> --input '<json>'` or
-`sinnix-agent-gateway catalog <action> --schema`.
+`sinnix-agent-gateway manifest --tool <action>`.
 
 - Use `projects.context` for current Git, Beads and job evidence about one
   project. Use `projects.diff` for its changes and `projects.read_many` for
@@ -26,6 +26,4 @@ Locally, run `sinnix-agent-gateway call <action> --input '<json>'` or
   retrying. For file changes, pass the observed revision or content hash as
   the precondition.
 
-If a cached client lacks a typed tool, `gateway.read`, `gateway.change` and
-`gateway.run` accept the exact action and its arguments. See
-`docs/agent-gateway.md` in Sinnix for deployment and client refresh checks.
+See `docs/agent-gateway.md` in Sinnix for deployment and client verification.

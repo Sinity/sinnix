@@ -165,9 +165,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=VerifyInput,
         Output=Verification,
         handler=_verify,
-        resource_kinds=("receipt",),
-        next_actions=("audit.receipt", "events.tail"),
-        aliases=("audit chain", "integrity", "tamper check"),
         examples=(Example(title="Verify", input={}),),
     ),
     Action(
@@ -178,9 +175,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ReceiptInput,
         Output=Receipt,
         handler=_receipt,
-        resource_kinds=("receipt",),
-        next_actions=("audit.verify", "events.tail"),
-        aliases=("receipt", "what happened in that call"),
         examples=(
             Example(
                 title="By ref",
@@ -205,9 +199,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=OperationInput,
         Output=Operation,
         handler=_operation,
-        resource_kinds=("receipt",),
-        next_actions=("audit.receipt",),
-        aliases=("lost response", "did my write commit", "operation status"),
         examples=(
             Example(
                 title="After a lost response",
@@ -226,9 +217,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ResultInput,
         Output=ResultSnapshot,
         handler=_result,
-        resource_kinds=("result", "context_snapshot"),
-        next_actions=("audit.receipt",),
-        aliases=("result snapshot", "replay response"),
         examples=(Example(title="By id", input={"result_id": "example-result"}),),
     ),
 )

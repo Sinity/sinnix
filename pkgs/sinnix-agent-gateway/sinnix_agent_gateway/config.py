@@ -61,7 +61,6 @@ class GatewayConfig:
     observe_command: str = "sinnix-observe"
     max_result_bytes: int = 262_144
     package_manifest_path: Path | None = None
-    connector_snapshot_path: Path | None = None
     systemd_run_command: str = "systemd-run"
     systemctl_command: str = "systemctl"
     journalctl_command: str = "journalctl"
@@ -285,9 +284,6 @@ class GatewayConfig:
             max_result_bytes=int(raw.get("maxResultBytes", 262_144)),
             package_manifest_path=Path(raw["packageManifestPath"])
             if raw.get("packageManifestPath")
-            else None,
-            connector_snapshot_path=Path(raw["connectorSnapshotPath"])
-            if "connectorSnapshotPath" in raw
             else None,
             systemd_run_command=raw.get("systemdRunCommand", "systemd-run"),
             systemctl_command=raw.get("systemctlCommand", "systemctl"),

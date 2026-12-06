@@ -92,11 +92,11 @@ def test_large_metadata_has_retrievable_continuation(tmp_path) -> None:
 def test_result_snapshot_preserves_owner_page_and_receipt(tmp_path) -> None:
     cfg = config(tmp_path)
     audit = AuditService(cfg)
-    receipt = audit.append("gateway.catalog", "ok", {"count": 2})
+    receipt = audit.append("gateway.status", "ok", {"count": 2})
     results = ResultService(cfg)
 
     snapshot = results.record(
-        action="gateway.catalog",
+        action="gateway.status",
         owner="registry",
         route="registry.search",
         outcome="ok",
@@ -124,7 +124,7 @@ def test_result_snapshot_preserves_owner_page_and_receipt(tmp_path) -> None:
 
 def test_runtime_envelopes_success_and_public_error(tmp_path) -> None:
     runtime = Runtime.create(config(tmp_path))
-    action = ACTIONS["gateway.catalog"]
+    action = ACTIONS["gateway.status"]
 
     success = _execute(
         runtime,
@@ -176,7 +176,7 @@ def test_runtime_replaces_an_oversized_owner_payload_with_an_artifact(
     tmp_path,
 ) -> None:
     runtime = Runtime.create(config(tmp_path, max_result_bytes=1_024))
-    action = ACTIONS["gateway.catalog"]
+    action = ACTIONS["gateway.status"]
 
     response = _execute(
         runtime, action, lambda: {"rows": ["x" * 2_000]}, {"text": "large"}
@@ -215,7 +215,7 @@ def test_large_snapshot_row_survives_paging_and_artifact_transport(tmp_path) -> 
     assert page["rows"] == [row]
     assert page["next_cursor"] is not None
     response = _execute(
-        runtime, ACTIONS["gateway.catalog"], lambda: page, {"text": "large-row"}
+        runtime, ACTIONS["gateway.status"], lambda: page, {"text": "large-row"}
     )
     assert response["result"]["outcome"] == "ok"
     artifact = response["data"]["artifact"]
@@ -395,7 +395,7 @@ def test_rejects_ignored_preconditions(tmp_path) -> None:
 
     response = _execute(
         runtime,
-        ACTIONS["gateway.catalog"],
+        ACTIONS["gateway.status"],
         lambda: {"rows": []},
         {"preconditions": {"unexpected": "state"}},
     )

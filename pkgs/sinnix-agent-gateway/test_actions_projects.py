@@ -17,7 +17,7 @@ import pytest
 from conftest import call, error, ok
 from sinnix_agent_gateway import projects as projects_module
 from sinnix_agent_gateway import server as server_module
-from sinnix_agent_gateway.action import MutationControls, validate_actions
+from sinnix_agent_gateway.action import MutationControls
 from sinnix_agent_gateway.actions import files, projects
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig, ProjectConfig
@@ -26,22 +26,13 @@ from sinnix_agent_gateway.locators import BeadLocator, CheckoutLocator, ProjectL
 from sinnix_agent_gateway.projects import ProjectError, ProjectPreconditionError
 from sinnix_agent_gateway.tooling import build_tool
 
-ACTIONS = validate_actions(
-    (*files.ACTIONS, *projects.ACTIONS),
-    also_known=(
-        "beads.query",
-        "beads.get",
-        "beads.changeset",
-    ),
-)
-
 
 @pytest.fixture(autouse=True)
 def serve_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         server_module,
         "ALL_ACTIONS",
-        ACTIONS,
+        (*files.ACTIONS, *projects.ACTIONS),
     )
 
 
@@ -330,7 +321,7 @@ def test_actions_publish_honest_schemas(tmp_path: Path) -> None:
             action.Input.model_fields
         ), action.name
         assert tool.parameters.get("additionalProperties") is False
-        assert action.examples and action.aliases and action.next_actions
+        assert action.examples
         mutating = action.family in {VerbFamily.CHANGE, VerbFamily.OPERATE}
         assert issubclass(action.Input, MutationControls) is mutating
 

@@ -413,5 +413,3 @@ def test_error_after_mutation_exposes_uncertainty_and_never_repeats(tmp_path):
     second = anyio.run(invoke)
     assert second["error"]["code"] == "indeterminate"
     assert effects == ["accepted"]
-
-

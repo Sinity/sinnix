@@ -199,8 +199,6 @@ class Runtime:
     async def gateway_status(
         self,
         manifest_hash: str,
-        action_catalog_hash: str,
-        catalog_revision: str,
     ) -> dict[str, Any]:
         # Both run owner subprocesses (seconds in total); on the event loop
         # they would stall every concurrent call for as long.
@@ -208,8 +206,6 @@ class Runtime:
             functools.partial(
                 self.observe.gateway_status,
                 manifest_hash,
-                action_catalog_hash,
-                catalog_revision,
                 transport=self.transport,
             )
         )

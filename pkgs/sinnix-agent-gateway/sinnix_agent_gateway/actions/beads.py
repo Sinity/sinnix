@@ -28,7 +28,6 @@ OrderField = Literal[
     "type",
     "assignee",
 ]
-_KINDS = ("project", "bead", "task_authority")
 _DATED = frozenset({"created", "updated", "closed"})
 _VIEWS = (
     "Views are stock Beads' lists, the same ones `bd` shows coding agents: "
@@ -344,8 +343,6 @@ def _write_action(name: str) -> Action:
         Input=WriteInput,
         Output=NativeResult,
         handler=handler,
-        resource_kinds=_KINDS,
-        next_actions=("beads.get", "beads.query"),
         documentation=documentation,
         examples=(
             Example(
@@ -369,17 +366,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=QueryInput,
         Output=BeadQuery,
         handler=_query,
-        resource_kinds=_KINDS,
-        next_actions=("beads.get", "beads.changeset", "projects.context"),
-        aliases=(
-            "tasks",
-            "issues",
-            "todo",
-            "ready work",
-            "bd list",
-            "bd ready",
-            "backlog",
-        ),
         documentation=_VIEWS
         + " A query that stock refuses returns its error; it is never an empty list.",
         examples=(
@@ -411,9 +397,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=GetInput,
         Output=Bead,
         handler=_get,
-        resource_kinds=("bead",),
-        next_actions=("beads.changeset", "beads.query"),
-        aliases=("show task", "bd show", "issue details", "task notes"),
         examples=(
             Example(
                 title="By id",
@@ -442,8 +425,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ReadInput,
         Output=NativeResult,
         handler=_read,
-        resource_kinds=_KINDS,
-        next_actions=("beads.get", "beads.query"),
         documentation=_VIEWS,
         examples=(
             Example(

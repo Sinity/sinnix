@@ -130,4 +130,3 @@ def test_signal_is_operator_only_and_never_self(tmp_path: Path) -> None:
         BY_NAME,
     )
     assert refused["error"]["code"] == "policy_denied"
-

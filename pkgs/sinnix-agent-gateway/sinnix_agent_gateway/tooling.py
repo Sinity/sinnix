@@ -13,7 +13,6 @@ from pydantic import ConfigDict, ValidationError, create_model
 
 from . import calllog
 from .action import Action, ActionResult, RequestControls
-from .actions import BY_NAME
 from .contracts import EffectMode
 from .results import ProtocolError
 
@@ -105,8 +104,6 @@ def build_tool(action: Action, runtime: Runtime) -> Tool:
     )
 
     async def invoke(sinnix_context: Any = None, **kwargs: Any) -> Any:
-        if action.name in {"gateway.read", "gateway.change", "gateway.run"}:
-            return await _dispatch_core(action, runtime, kwargs, sinnix_context)
         remote = runtime.transport == REMOTE_TRANSPORT
         record = calllog.CallRecord(
             action=action.name,
@@ -238,69 +235,9 @@ def build_tool(action: Action, runtime: Runtime) -> Tool:
         meta={
             "sinnix.family": action.family.value,
             "sinnix.owner": action.owner,
-            "sinnix.next_actions": list(action.next_actions),
         },
     )
     return tool
-
-
-async def _dispatch_core(
-    core: Action, runtime: Runtime, arguments: dict[str, Any], context: Any
-) -> CallToolResult:
-    """Select a leaf, then enter its ordinary tool path exactly once."""
-    try:
-        try:
-            request = core.Input.model_validate(arguments)
-        except ValidationError as exc:
-            raise _validation_error(exc, core) from exc
-        leaf = BY_NAME.get(request.action)
-        if leaf is None:
-            raise ProtocolError("not_found", "action is not declared")
-        if leaf.name in {"gateway.read", "gateway.change", "gateway.run"}:
-            raise ProtocolError("invalid_request", "recursive core dispatch is refused")
-        admitted = (
-            leaf.effect is EffectMode.READ
-            if core.name == "gateway.read"
-            else (
-                leaf.effect in {EffectMode.CHANGE, EffectMode.OPERATE}
-                if core.name == "gateway.change"
-                else leaf.effect is EffectMode.RUN
-            )
-        )
-        if not admitted:
-            raise ProtocolError(
-                "policy_denied", "action effect does not match core route"
-            )
-        controls = {
-            key: value
-            for key, value in request.model_dump(mode="json").items()
-            if key not in {"action", "arguments"} and value is not None
-        }
-        if set(request.arguments) & (
-            set(core.Input.model_fields) - {"action", "arguments"}
-        ):
-            raise ProtocolError(
-                "invalid_request", "request controls must be top level only"
-            )
-        # The selected wrapper performs its own Input/Output checks, runtime
-        # admission, idempotency, auditing and native content projection.
-        return await build_tool(leaf, runtime).fn(
-            sinnix_context=context, **{**request.arguments, **controls}
-        )
-    except ProtocolError as failure:
-
-        async def failing(error=failure) -> Any:
-            raise error
-
-        envelope = await runtime.execute_async(
-            core,
-            failing,
-            _safe_failure_controls(arguments),
-            validation_failure=failure,
-        )
-        return CallToolResult(
-            content=[_text_block(envelope)], structured_content=envelope, is_error=True
-        )
 
 
 # The states in which a call answered with a continuation rather than a result.
@@ -361,6 +298,4 @@ def _description(action: Action) -> str:
             f"Example ({example.title}): "
             + json.dumps(example.input, sort_keys=True, separators=(",", ":"))
         )
-    if action.next_actions:
-        lines.append("Follow-up actions: " + ", ".join(action.next_actions))
     return "\n".join(lines)

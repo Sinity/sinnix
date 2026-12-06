@@ -416,8 +416,8 @@ main()
             assert time.monotonic() < deadline, "fixture did not reach expected phase"
             time.sleep(0.01)
 
-    def catalog(rid):
-        connection = request(rid, "gateway.catalog", {"limit": 1})
+    def list_projects(rid):
+        connection = request(rid, "projects.list", {})
         try:
             response = connection.getresponse()
             body = response.read()
@@ -428,8 +428,7 @@ main()
                 result
             )
             data = result["result"]["structuredContent"]["data"]
-            assert len(data["actions"]) == 1
-            assert len(data["catalog_sha256"]) == 64
+            assert isinstance(data["projects"], list)
         finally:
             connection.close()
 
@@ -468,7 +467,7 @@ main()
             await_fact(entered.exists, process)  # Proves real work was in flight.
             assert entered.read_text() == str(process.pid)
             abandoned.close()
-            catalog(102)
+            list_projects(102)
             assert not completed.exists(), "concurrent call did not precede late work"
             # Let the original call's response budget expire before its owner
             # completes. This thread cannot satisfy a later HTTP request.
@@ -478,7 +477,7 @@ main()
             release.write_text("release")
             await_fact(completed.exists, process)
             assert completed.read_text() == str(process.pid)
-            catalog(103)
+            list_projects(103)
             assert process.poll() is None
         finally:
             release.write_text("release")
@@ -508,7 +507,7 @@ main()
     assert abandoned_call["duration_ms"] >= 1000
     assert abandoned_call["action"] == "wait.for"
     assert all(
-        row["action"] == "gateway.catalog" for row in calls if row is not abandoned_call
+        row["action"] == "projects.list" for row in calls if row is not abandoned_call
     )
 
 
@@ -584,7 +583,7 @@ def test_serve_http_logs_the_tunnel_request_id_and_drains_on_sigterm(
                 assert time.monotonic() < deadline, "MCP socket did not appear"
                 time.sleep(0.05)
             status, body = tool_call(
-                1, "gateway.catalog", {"limit": 1}, request_id="wfr_fixture/abcd"
+                1, "projects.list", {}, request_id="wfr_fixture/abcd"
             )
             assert status == 200 and '"outcome":"ok"' in body.decode(), body
 
@@ -624,7 +623,7 @@ def test_serve_http_logs_the_tunnel_request_id_and_drains_on_sigterm(
     catalog = next(
         event
         for event in events
-        if event.get("event") == "gateway.call" and event["action"] == "gateway.catalog"
+        if event.get("event") == "gateway.call" and event["action"] == "projects.list"
     )
     assert catalog["request_id"] == "wfr_fixture/abcd"
     assert isinstance(catalog["queue_ms"], int)
@@ -723,70 +722,9 @@ def test_a_remote_shell_still_running_is_logged_as_running(
     assert done["outcome"] == "ok" and done["task_id"] == 54
 
 
-def test_a_catalog_call_does_not_stall_the_event_loop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Red if the catalog builds or hashes every action schema on the event loop.
-
-    That held the loop for about a second per `gateway.catalog`, and every
-    concurrent call waited as long (the `gateway.loop_stall` lines of
-    2026-09-29).
-
-    The measure is CPU time the loop thread spends between two 20 ms ticks,
-    not wall-clock lag: the check runs in the low-priority build slice, and
-    on a loaded host a process that is simply not scheduled for 400 ms read
-    as a 400 ms stall (2026-10-19, load 50). Work on the loop consumes the
-    loop thread's CPU; waiting for a core does not.
-    """
-    from sinnix_agent_gateway.app import create_server
-
-    server = create_server(GatewayConfig(state_dir=tmp_path / "state", projects={}))
-    stalls: list[float] = []
-
-    async def watch_loop_cpu() -> None:
-        while True:
-            started = time.thread_time()
-            await anyio.sleep(0.02)
-            spent = time.thread_time() - started
-            if spent > 0.25:
-                stalls.append(round(spent, 3))
-
-    async def scenario() -> None:
-        async with anyio.create_task_group() as group:
-            group.start_soon(watch_loop_cpu)
-            await anyio.sleep(0.05)
-            for query in ("shell", "jobs", "files"):
-                result = await server.call_tool(
-                    "gateway.catalog",
-                    {
-                        "query": query,
-                        "include_schemas": True,
-                        "include_mcp_tools": False,
-                    },
-                )
-                assert result.structured_content["result"]["outcome"] == "ok"
-            await anyio.sleep(0.05)
-            group.cancel_scope.cancel()
-
-    anyio.run(scenario)
-    assert stalls == []
-
-
-@pytest.mark.parametrize("core", [False, True])
-def test_tool_dispatch_scopes_http_run_identity(tmp_path, monkeypatch, core):
+def test_tool_dispatch_scopes_http_run_identity(tmp_path, monkeypatch):
     server, runtime, jobs = make_server(tmp_path, monkeypatch)
     jobs.responses["job.list"] = EMPTY_PAGE
-    if core:
-        from sinnix_agent_gateway import server as server_module
-        from sinnix_agent_gateway.actions import BY_NAME
-        from sinnix_agent_gateway.app import create_server
-
-        monkeypatch.setattr(
-            server_module,
-            "ALL_ACTIONS",
-            (*server_module.ALL_ACTIONS, BY_NAME["gateway.read"]),
-        )
-        server = create_server(runtime.config)
     seen = []
     original = calllog.run_id
 
@@ -801,12 +739,7 @@ def test_tool_dispatch_scopes_http_run_identity(tmp_path, monkeypatch, core):
         return original_method(**arguments)
 
     jobs.list = capture
-    if core:
-        response = call(
-            server, "gateway.read", {"action": "jobs.list", "arguments": {}}
-        )
-    else:
-        response = call(server, "jobs.list", {})
+    response = call(server, "jobs.list", {})
     assert response["result"]["outcome"] == "ok"
     assert seen == ["sinnix-gateway:operator:wfr_dispatch"]
     assert calllog.run_actor() == "sinnix-gateway:operator"

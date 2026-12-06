@@ -15,7 +15,7 @@ import anyio
 import pytest
 from mcp.types import CallToolResult, ImageContent, ResourceLink
 from sinnix_agent_gateway.action import Action, MutationControls, RequestControls
-from sinnix_agent_gateway.actions import ALL_ACTIONS, BY_NAME, files
+from sinnix_agent_gateway.actions import ALL_ACTIONS, files
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig, ProjectConfig
 from sinnix_agent_gateway.contracts import VerbFamily
@@ -68,156 +68,6 @@ def tiny_png() -> bytes:
         + chunk(b"IDAT", zlib.compress(raw))
         + chunk(b"IEND", b"")
     )
-
-
-def test_core_dispatch_uses_leaf_execution_and_refuses_wrong_routes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    server = create_server(config(tmp_path))
-    runtime = server._sinnix_revision_publisher.runtime
-    calls: list[tuple[str, str | None]] = []
-
-    class Input(MutationControls):
-        value: str
-
-    class Output(GatewayModel):
-        value: str
-
-    def handler(_runtime, inp: Input) -> Output:
-        calls.append((inp.value, inp.reason))
-        return Output(value=inp.value)
-
-    for name, family in (
-        ("fixture.change", VerbFamily.CHANGE),
-        ("fixture.run", VerbFamily.RUN),
-    ):
-        monkeypatch.setitem(
-            BY_NAME,
-            name,
-            Action(
-                name=name,
-                family=family,
-                owner="fixture",
-                summary="Fixture effect.",
-                Input=Input,
-                Output=Output,
-                handler=handler,
-            ),
-        )
-
-    read = structured(call(server, "projects.list", {}))
-    core_read = structured(call(server, "gateway.read", {"action": "projects.list"}))
-    assert core_read["data"] == read["data"]
-    assert core_read["result"]["outcome"] == "ok"
-    description = structured(
-        call(server, "gateway.describe", {"action": "projects.list"})
-    )["data"]
-    assert description["action"]["name"] == "projects.list"
-    assert description["action"]["effect"] == "read"
-    assert len(description["structural_sha256"]) == 64
-    assert (
-        description
-        == structured(call(server, "gateway.describe", {"action": "projects.list"}))[
-            "data"
-        ]
-    )
-
-    change_args = {
-        "target": {"path": str(tmp_path / "core.txt")},
-        "change": {"operation": "create", "content": "core\n"},
-    }
-    direct_change = structured(
-        call(
-            server,
-            "files.change",
-            {
-                **change_args,
-                "idempotency_key": "core-real-change",
-                "reason": "test reason",
-            },
-        )
-    )
-    core_change = structured(
-        call(
-            server,
-            "gateway.change",
-            {
-                "action": "files.change",
-                "arguments": change_args,
-                "idempotency_key": "core-real-change",
-                "reason": "test reason",
-            },
-        )
-    )
-    assert direct_change == core_change
-    assert (tmp_path / "core.txt").read_text() == "core\n"
-
-    for core, leaf in (
-        ("gateway.change", "fixture.change"),
-        ("gateway.run", "fixture.run"),
-    ):
-        args = {"value": leaf, "idempotency_key": leaf, "reason": "test reason"}
-
-        async def invoke_direct(leaf=leaf, args=args):
-            return await build_tool(BY_NAME[leaf], runtime).fn(**args)
-
-        direct = structured(anyio.run(invoke_direct))
-        first = structured(
-            call(
-                server,
-                core,
-                {
-                    "action": leaf,
-                    "arguments": {"value": leaf},
-                    "idempotency_key": leaf,
-                    "reason": "test reason",
-                },
-            )
-        )
-        assert first["result"]["outcome"] == "ok"
-        assert first["data"] == {"value": leaf}
-        assert calls.count((leaf, "test reason")) == 1
-        assert first == direct
-
-    for route, leaf, expected in (
-        ("gateway.read", "fixture.change", "policy_denied"),
-        ("gateway.change", "fixture.run", "policy_denied"),
-        ("gateway.run", "fixture.change", "policy_denied"),
-        ("gateway.read", "missing.action", "not_found"),
-        ("gateway.read", "gateway.read", "invalid_request"),
-    ):
-        request = {"action": leaf, "arguments": {}}
-        if route != "gateway.read":
-            request["idempotency_key"] = f"refusal-{route}-{leaf}"
-        refused = structured(call(server, route, request))
-        assert refused["error"]["code"] == expected
-    duplicate = structured(
-        call(
-            server,
-            "gateway.change",
-            {
-                "action": "fixture.change",
-                "arguments": {"value": "bad", "reason": "hidden"},
-                "reason": "visible",
-                "idempotency_key": "duplicate-controls",
-            },
-        )
-    )
-    assert duplicate["error"]["code"] == "invalid_request"
-    expired = structured(
-        call(
-            server,
-            "gateway.run",
-            {
-                "action": "fixture.run",
-                "arguments": {"value": "late"},
-                "deadline_at": 1,
-                "idempotency_key": "expired-core",
-            },
-        )
-    )
-    assert expired["error"]["code"] == "deadline"
-    assert len(calls) == 2
 
 
 def test_every_action_publishes_its_model_schema(tmp_path: Path) -> None:
@@ -545,10 +395,8 @@ def test_unknown_input_field_is_typed_before_file_mutation(tmp_path: Path) -> No
     assert target.read_text() == "before\n"
 
 
-@pytest.mark.parametrize("via_core", [False, True])
 def test_mcp_adapter_distinguishes_omitted_fields_from_explicit_null(
     tmp_path: Path,
-    via_core: bool,
 ) -> None:
     server = create_server(config(tmp_path))
     target = tmp_path / "sample.txt"
@@ -556,15 +404,7 @@ def test_mcp_adapter_distinguishes_omitted_fields_from_explicit_null(
     request = {"target": {"path": str(target)}}
 
     def read(arguments):
-        return structured(
-            call(
-                server,
-                "gateway.read" if via_core else "files.read",
-                {"action": "files.read", "arguments": arguments}
-                if via_core
-                else arguments,
-            )
-        )
+        return structured(call(server, "files.read", arguments))
 
     omitted = read(request)
     nullable = read({**request, "line_start": None})
@@ -576,43 +416,6 @@ def test_mcp_adapter_distinguishes_omitted_fields_from_explicit_null(
     assert "offset" in {
         problem["field"] for problem in nonnullable["error"]["details"]["problems"]
     }
-
-
-def test_core_rejects_explicit_null_arguments_without_claiming_key(
-    tmp_path: Path,
-) -> None:
-    server = create_server(config(tmp_path))
-    invalid = structured(
-        call(
-            server,
-            "gateway.change",
-            {
-                "action": "files.change",
-                "arguments": None,
-                "idempotency_key": "core-null",
-                "request_id": "core-correlation",
-            },
-        )
-    )
-    assert invalid["error"]["code"] == "invalid_request"
-    assert invalid["result"]["request_id"] == "core-correlation"
-    target = tmp_path / "after-invalid.txt"
-    valid = structured(
-        call(
-            server,
-            "gateway.change",
-            {
-                "action": "files.change",
-                "arguments": {
-                    "target": {"path": str(target)},
-                    "change": {"operation": "create", "content": "valid\n"},
-                },
-                "idempotency_key": "core-null",
-            },
-        )
-    )
-    assert valid["result"]["outcome"] == "ok"
-    assert target.read_text() == "valid\n"
 
 
 def test_validation_failure_keeps_only_valid_request_controls(
@@ -1162,184 +965,12 @@ def test_files_change_create_preserves_writer_after_preflight(tmp_path: Path) ->
     assert target.read_bytes() == b"concurrent owner content"
 
 
-def test_gateway_status_and_catalog_are_typed(tmp_path: Path) -> None:
+def test_gateway_status_is_typed(tmp_path: Path) -> None:
     server = create_server(config(tmp_path))
     status = structured(call(server, "gateway.status", {}))
     assert status["result"]["outcome"] == "ok", status
     assert status["data"]["tool_count"] > 10
     assert status["data"]["route_preflight"]["status"] in {"ready", "degraded"}
-
-    catalog = structured(call(server, "gateway.catalog", {"query": "screenshot"}))
-    assert catalog["result"]["outcome"] == "ok", catalog
-    names = [row["name"] for row in catalog["data"]["actions"]]
-    assert "files.read" in names  # alias "screenshot file"
-    assert catalog["data"]["catalog_sha256"] == status["data"]["action_catalog_hash"]
-
-    everything = structured(call(server, "gateway.catalog", {"include_schemas": True}))
-    rows = {row["name"]: row for row in everything["data"]["actions"]}
-    assert rows["files.read"]["input_schema"]["properties"]["target"]
-    assert "host_file" in {r["kind"] for r in everything["data"]["resources"]}
-    host_file = next(
-        r for r in everything["data"]["resources"] if r["kind"] == "host_file"
-    )
-    assert "files.read" in host_file["actions"]
-
-    by_family = structured(call(server, "gateway.catalog", {"family": "change"}))
-    assert {row["family"] for row in by_family["data"]["actions"]} == {"change"}
-
-
-@pytest.mark.parametrize("arguments", [{}, {"query": ""}, {"query": " \t\n"}])
-def test_catalog_without_search_terms_does_not_probe_upstreams(
-    tmp_path: Path, monkeypatch, arguments: dict
-) -> None:
-    server = create_server(
-        replace(config(tmp_path), mcp_broker_servers={"first": {}, "second": {}})
-    )
-    broker = server._sinnix_revision_publisher.runtime.mcp_broker
-    probes = []
-
-    async def probe(name, _configuration):
-        probes.append(name)
-        return {
-            "name": name,
-            "availability": "available",
-            "tools": [{"name": "upstream", "effect": "read"}],
-        }
-
-    monkeypatch.setattr(broker, "_catalog_server", probe)
-    response = structured(call(server, "gateway.catalog", arguments))
-
-    assert response["result"]["outcome"] == "ok"
-    assert response["data"]["actions"] and response["data"]["resources"]
-    assert response["data"]["mcp_tools"] == []
-    assert response["data"]["mcp_unavailable"] == []
-    assert probes == []
-
-
-def test_catalog_search_probes_brokers_and_preserves_filtering_and_effects(
-    tmp_path: Path, monkeypatch
-) -> None:
-    server = create_server(
-        replace(config(tmp_path), mcp_broker_servers={"fixture": {}, "offline": {}})
-    )
-    broker = server._sinnix_revision_publisher.runtime.mcp_broker
-    probes = []
-
-    async def probe(name, _configuration):
-        probes.append(name)
-        if name == "offline":
-            return {"name": name, "availability": "unavailable"}
-        return {
-            "name": name,
-            "availability": "available",
-            "tools": [
-                {"name": "lookup", "description": "Read evidence", "effect": "read"},
-                {"name": "record", "description": "Save evidence", "effect": "change"},
-                {"name": "unrelated", "description": "Other", "effect": "read"},
-            ],
-        }
-
-    monkeypatch.setattr(broker, "_catalog_server", probe)
-    response = structured(call(server, "gateway.catalog", {"query": " EVIDENCE "}))
-
-    assert response["result"]["outcome"] == "ok"
-    assert probes == ["fixture", "offline"]
-    assert {row["name"]: row["invoke"] for row in response["data"]["mcp_tools"]} == {
-        "lookup": "mcp.call",
-        "record": "mcp.change",
-    }
-    assert response["data"]["mcp_unavailable"] == ["mcp.offline"]
-
-    probes.clear()
-    without_broker = structured(
-        call(
-            server,
-            "gateway.catalog",
-            {
-                "query": "evidence",
-                "include_mcp_tools": False,
-            },
-        )
-    )
-    assert without_broker["data"]["mcp_tools"] == []
-    assert probes == []
-
-
-def test_catalog_search_finds_tool_beyond_broker_inline_crop(
-    tmp_path: Path, monkeypatch
-) -> None:
-    server = create_server(
-        replace(
-            config(tmp_path),
-            max_result_bytes=4_096,
-            mcp_broker_servers={"fixture": {}},
-        )
-    )
-    broker = server._sinnix_revision_publisher.runtime.mcp_broker
-
-    async def probe(name, _configuration):
-        return {
-            "name": name,
-            "availability": "available",
-            "coverage_complete": True,
-            "tools": [
-                {
-                    "name": f"ordinary_{index}",
-                    "description": "ordinary tool " + "x" * 100,
-                    "effect": "read",
-                }
-                for index in range(80)
-            ]
-            + [{"name": "unique_tail_match", "effect": "read"}],
-        }
-
-    monkeypatch.setattr(broker, "_catalog_server", probe)
-    bounded = anyio.run(broker.catalog)
-    assert bounded["truncated"] is True
-    assert bounded["catalog_artifact"]["ref"].startswith("sinnix://artifacts/")
-    assert all(
-        tool["name"] != "unique_tail_match" for tool in bounded["servers"][0]["tools"]
-    )
-
-    response = structured(
-        call(server, "gateway.catalog", {"query": "unique_tail_match"})
-    )
-    assert [tool["name"] for tool in response["data"]["mcp_tools"]] == [
-        "unique_tail_match"
-    ]
-    assert response["data"]["mcp_catalog_artifact"]["ref"].startswith(
-        "sinnix://artifacts/"
-    )
-    assert response["data"]["mcp_catalog_truncated"] is True
-    assert response["data"]["truncated"] is False
-
-
-def test_catalog_search_reports_incomplete_upstream_without_matches(
-    tmp_path: Path, monkeypatch
-) -> None:
-    server = create_server(
-        replace(config(tmp_path), mcp_broker_servers={"fixture": {}})
-    )
-    broker = server._sinnix_revision_publisher.runtime.mcp_broker
-
-    async def probe(name, _configuration):
-        return {
-            "name": name,
-            "availability": "available",
-            "coverage_complete": False,
-            "reason": "repeated tools/list cursor",
-            "tools": [{"name": "other", "effect": "read"}],
-        }
-
-    monkeypatch.setattr(broker, "_catalog_server", probe)
-    response = structured(call(server, "gateway.catalog", {"query": "missing_tool"}))
-
-    assert response["data"]["mcp_tools"] == []
-    assert response["data"]["mcp_coverage_incomplete"] == {
-        "fixture": "repeated tools/list cursor"
-    }
-    assert response["data"]["mcp_catalog_truncated"] is True
-    assert response["data"]["truncated"] is True
 
 
 def test_files_search_keeps_a_bounded_page_of_one_huge_file_and_spills_the_rest(
@@ -1510,90 +1141,6 @@ def test_line_excerpt_refuses_nonprogressing_utf8_budget(tmp_path):
     )
     assert result.is_error
     assert "UTF-8" in str(structured(result))
-
-
-def test_catalog_retains_complete_filtered_matches(tmp_path, monkeypatch):
-    from sinnix_agent_gateway.actions import gateway
-
-    server = create_server(config(tmp_path))
-    runtime = server._sinnix_revision_publisher.runtime
-    rows = [
-        {
-            "name": f"fixture.{i}",
-            "family": "query",
-            "domain": "fixture",
-            "owner": "fixture",
-            "summary": "界" * 50,
-            "documentation": "",
-            "aliases": [],
-            "next_actions": [],
-            "resource_kinds": [],
-            "effect": "read",
-        }
-        for i in range(120)
-    ]
-    monkeypatch.setattr(
-        gateway, "_action_matches", lambda *_: (rows, [], "fixture-hash")
-    )
-    result = anyio.run(gateway._catalog, runtime, gateway.CatalogInput(limit=2))
-    assert result.matched_counts == {"actions": 120, "resources": 0, "mcp_tools": 0}
-    assert result.returned_counts == {"actions": 2, "resources": 0, "mcp_tools": 0}
-    assert result.truncated and len(result.actions) == 2
-    artifact = result.matches_artifact
-    assert artifact is not None
-    rows.clear()  # The observation remains immutable after its owner changes.
-    content = bytearray()
-    offset = 0
-    while True:
-        page = runtime.artifacts.read(
-            artifact["artifact_id"], offset=offset, max_bytes=257
-        )
-        content.extend(base64.b64decode(page["base64"]))
-        if page["next_offset"] is None:
-            break
-        offset = page["next_offset"]
-    retained = json.loads(content)
-    assert len(content) == artifact["bytes"]
-    assert [row["name"] for row in retained["actions"]] == [
-        f"fixture.{i}" for i in range(120)
-    ]
-    assert retained["actions"][-1]["summary"] == "界" * 50
-    assert retained["matched_counts"] == result.matched_counts
-
-
-def test_catalog_combined_count_does_not_imply_cropping(tmp_path, monkeypatch):
-    from sinnix_agent_gateway.actions import gateway
-
-    server = create_server(config(tmp_path))
-    runtime = server._sinnix_revision_publisher.runtime
-    resource = {
-        "kind": "fixture",
-        "owner": "fixture",
-        "ref_template": "fixture://x",
-        "actions": [],
-    }
-    monkeypatch.setattr(
-        gateway, "_action_matches", lambda *_: ([], [resource], "fixture-hash")
-    )
-
-    async def inventory(**_):
-        return {
-            "servers": [
-                {
-                    "name": "fixture",
-                    "availability": "available",
-                    "tools": [{"name": "fixture", "effect": "read"}],
-                }
-            ]
-        }
-
-    monkeypatch.setattr(runtime.mcp_broker, "catalog", inventory)
-    result = anyio.run(
-        gateway._catalog, runtime, gateway.CatalogInput(query="fixture", limit=1)
-    )
-    assert len(result.resources) == len(result.mcp_tools) == 1
-    assert result.truncated is False and result.matches_artifact is None
-    assert result.matched_counts == result.returned_counts
 
 
 @pytest.mark.parametrize("budget", [1_000_000, 10**100])

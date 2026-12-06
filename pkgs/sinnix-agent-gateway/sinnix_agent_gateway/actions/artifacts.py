@@ -271,9 +271,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ListInput,
         Output=Listing,
         handler=_list,
-        resource_kinds=("artifact",),
-        next_actions=("artifacts.get", "artifacts.read"),
-        aliases=("captures", "diagnostics", "stored responses", "large results"),
         examples=(
             Example(
                 title="Recent MCP stderr captures",
@@ -289,9 +286,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=GetInput,
         Output=Metadata,
         handler=_get,
-        resource_kinds=("artifact",),
-        next_actions=("artifacts.read", "artifacts.list"),
-        aliases=("artifact info", "artifact metadata"),
         examples=(
             Example(
                 title="By ref",
@@ -311,14 +305,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ReadInput,
         Output=Content,
         handler=_read,
-        resource_kinds=("artifact",),
-        next_actions=("artifacts.get", "artifacts.list"),
-        aliases=(
-            "open artifact",
-            "diagnostic log",
-            "truncated response",
-            "view capture",
-        ),
         examples=(
             Example(
                 title="First 64 KB of a stored response",

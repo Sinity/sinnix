@@ -389,17 +389,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=WaitInput,
         Output=WaitResult,
         handler=_wait_for,
-        resource_kinds=(
-            "job",
-            "bead",
-            "machine_unit",
-            "host_file",
-            "capture_lane",
-            "receipt",
-            "terminal",
-        ),
-        next_actions=("jobs.get", "jobs.logs", "jobs.cancel", "events.tail"),
-        aliases=("wait until", "block until", "poll", "watch for"),
         documentation="Conditions: job_terminal, bead_status, bead_revision, unit_state, file_hash, file_exists, capture_freshness, receipt_appearance, terminal_output. A timeout returns the current evidence and a continuation token.",
         examples=(
             Example(
@@ -449,9 +438,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=EventsInput,
         Output=EventPage,
         handler=_events,
-        resource_kinds=("receipt", "project", "job"),
-        next_actions=("wait.for", "jobs.get", "events.tail"),
-        aliases=("what happened", "recent activity", "audit log", "changes since"),
         documentation="Pass next_cursor back to continue; a cursor from another project scope fails stale_cursor.",
         examples=(
             Example(title="Latest events", input={"limit": 50}),

@@ -740,9 +740,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ListInput,
         Output=ProjectList,
         handler=_list,
-        resource_kinds=("project",),
-        next_actions=("projects.get", "projects.context", "beads.query"),
-        aliases=("repos", "repositories", "workspaces", "which projects"),
         examples=(Example(title="List projects", input={}),),
     ),
     Action(
@@ -753,14 +750,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=GetInput,
         Output=ProjectView,
         handler=_get,
-        resource_kinds=_KINDS,
-        next_actions=(
-            "projects.tree",
-            "projects.diff",
-            "projects.change",
-            "projects.context",
-        ),
-        aliases=("git status", "branch", "worktrees", "checkouts", "head", "dirty"),
         documentation="The checkout row carries head and dirty_sha256, the preconditions projects.change requires.",
         examples=(
             Example(title="Summary by project id", input=_EXAMPLE),
@@ -785,9 +774,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=TreeInput,
         Output=Tree,
         handler=_tree,
-        resource_kinds=_KINDS,
-        next_actions=("projects.read", "projects.search"),
-        aliases=("ls", "file list", "directory", "layout"),
         documentation="Lists project files without following symlinks. When truncated, pass next_start_after as start_after to list the next page of the same directory.",
         examples=(
             Example(
@@ -804,9 +790,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ReadInput,
         Output=ProjectFile,
         handler=_read,
-        resource_kinds=_KINDS,
-        next_actions=("projects.change", "projects.search", "projects.diff"),
-        aliases=("cat", "open", "view file", "source"),
         examples=(
             Example(
                 title="Read CLAUDE.md",
@@ -822,9 +805,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ReadManyInput,
         Output=ReadMany,
         handler=_read_many,
-        resource_kinds=_KINDS,
-        next_actions=("projects.read", "projects.change", "projects.diff"),
-        aliases=("bulk read", "read files", "batch files"),
         examples=(
             Example(
                 title="Read two files",
@@ -846,9 +826,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ExportInput,
         Output=ProjectExport,
         handler=_export,
-        resource_kinds=_KINDS,
-        next_actions=("projects.get", "projects.read"),
-        aliases=("snapshot", "bundle", "download project", "portable export"),
         documentation="A deterministic ZIP contains HEAD.zip, working-tree.patch, optional extras.zip and MANIFEST.json. tracked is the default; tracked+untracked includes nonignored extras; full includes ignored extras too. extra_paths and exclude_paths select extras only. No sensitive-file classifier filters export. Git administration is omitted and submodules are refused. File/byte bounds refuse the complete export with measured sizes; they never truncate. Fetch through the artifact ref.",
         examples=(
             Example(
@@ -865,9 +842,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=DiffInput,
         Output=Diff,
         handler=_diff,
-        resource_kinds=_KINDS,
-        next_actions=("projects.read", "projects.get"),
-        aliases=("git diff", "changes", "what changed", "working tree"),
         examples=(
             Example(
                 title="Working tree vs HEAD", input={**_EXAMPLE, "git_ref": "HEAD"}
@@ -883,9 +857,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=SearchInput,
         Output=SearchResult,
         handler=_search,
-        resource_kinds=_KINDS,
-        next_actions=("projects.read", "projects.tree"),
-        aliases=("grep", "rg", "find in files", "where is"),
         examples=(
             Example(
                 title="Find a symbol",
@@ -901,9 +872,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ChangeInput,
         Output=ChangeResult,
         handler=_change,
-        resource_kinds=_KINDS,
-        next_actions=("projects.diff", "projects.read", "projects.get"),
-        aliases=("write file", "edit", "apply patch", "save"),
         supports_precondition=True,
         documentation="Paths stay project-relative and policy-excluded paths (.git, secrets, local-only agent state) are refused. Take expected_dirty_sha256 or expected_head from projects.get, or expected_file_sha256 from projects.read. Supply inline content/patch or a source artifact locator; artifact bytes are verified and streamed without a file-size ceiling from the response budget. apply_patch may include verification with a declared operation and operation_args; its job identity is returned separately from the applied checkout and diff. A verification_error means the patch remains applied; do not replay it.",
         examples=(
@@ -942,9 +910,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ContextInput,
         Output=ProjectContext,
         handler=_context,
-        resource_kinds=("project",),
-        next_actions=("projects.get", "beads.query", "projects.diff", "projects.tree"),
-        aliases=("orient", "overview", "where are we", "triage", "what is ready"),
         documentation="Project-scoped view of context.compose with the same owner coverage, compact presentation and snapshot retrieval, plus project navigation next_actions.",
         examples=(
             Example(title="Orientation", input=_EXAMPLE),

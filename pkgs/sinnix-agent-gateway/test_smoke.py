@@ -259,114 +259,13 @@ def test_events_are_receipted(tmp_path: Path) -> None:
     assert response["receipt"]["ref"].startswith("sinnix://receipts/")
 
 
-def test_gateway_status_reports_distinct_manifest_provenance(tmp_path: Path) -> None:
-    cfg = config(tmp_path)
-    runtime = Runtime.create(cfg)
-    status = runtime.observe.gateway_status(
-        "approved-fixture-hash",
-        "catalog-hash",
-        "v2-test",
-    )
-    assert status["current_model_visibility"] == "unknown"
-    assert status["transport"] == "stdio"
-    assert (
-        runtime.observe.gateway_status(
-            "approved-fixture-hash",
-            "catalog-hash",
-            "v2-test",
-            transport="streamable_http_unix",
-        )["transport"]
-        == "streamable_http_unix"
-    )
-    assert status["tool_manifest_hash"] == "approved-fixture-hash"
-    assert status["action_catalog_hash"] == "catalog-hash"
-    assert status["catalog"] == {
-        "revision": "v2-test",
-        "live_action_catalog": {"sha256": "catalog-hash"},
-        "chatgpt_observed": None,
-        "comparisons": {
-            "live_to_chatgpt_observed": "unobserved",
-        },
-    }
-    assert status["manifests"]["comparisons"] == {
-        "live_to_package_generated": "match",
-        "live_to_chatgpt_observed": "unobserved",
-        "package_generated_to_chatgpt_observed": "unobserved",
-    }
+def test_gateway_status_reports_live_and_package_hashes(tmp_path: Path) -> None:
+    observe = Runtime.create(config(tmp_path)).observe
+    status = observe.gateway_status("running-hash", transport="streamable_http_unix")
 
-    snapshot = cfg.state_dir / "connector-snapshot.json"
-    snapshot.write_text(
-        json.dumps(
-            {
-                "schema": "sinnix.gateway-connector-snapshot.v1",
-                "principal": "operator",
-                "manifest_sha256": "approved-fixture-hash",
-                "action_catalog_sha256": "catalog-hash",
-                "observed_at": 1788828936.1,
-            }
-        )
-    )
-    status = runtime.observe.gateway_status(
-        "approved-fixture-hash",
-        "catalog-hash",
-        "v2-test",
-    )
-    assert set(status["manifests"]["comparisons"].values()) == {"match"}
-    recorded = status["catalog"]["chatgpt_observed"]
-    assert recorded["sha256"] == "catalog-hash"
-    assert recorded["observed_at"] == 1788828936.1
-    assert recorded["source"] == "last_recorded_client_snapshot"
-    assert recorded["current_model_visibility"] == "unknown"
-    assert recorded["age_seconds"] >= 0
-    assert recorded["freshness"] == "older_than_24h"
-    assert status["manifests"]["chatgpt_observed"]["observed_at"] == 1788828936.1
-    assert (
-        status["manifests"]["chatgpt_observed"]["current_model_visibility"] == "unknown"
-    )
-    assert set(status["catalog"]["comparisons"].values()) == {"match"}
-
-    snapshot.write_text(
-        json.dumps(
-            {
-                "schema": "sinnix.gateway-connector-snapshot.v1",
-                "principal": "operator",
-                "manifest_sha256": "stale-hash",
-            }
-        )
-    )
-    status = runtime.observe.gateway_status(
-        "approved-fixture-hash",
-        "catalog-hash",
-        "v2-test",
-    )
-    assert status["manifests"]["comparisons"] == {
-        "live_to_package_generated": "match",
-        "live_to_chatgpt_observed": "mismatch",
-        "package_generated_to_chatgpt_observed": "mismatch",
-    }
-    assert status["manifests"]["chatgpt_observed"]["freshness"] == "unknown"
-
-
-@pytest.mark.parametrize("malformed", ([], "snapshot", None))
-def test_gateway_status_keeps_local_evidence_when_connector_snapshot_is_not_an_object(
-    tmp_path: Path, malformed: object
-) -> None:
-    cfg = config(tmp_path)
-    cfg.state_dir.mkdir(parents=True, exist_ok=True)
-    (cfg.state_dir / "connector-snapshot.json").write_text(json.dumps(malformed))
-    runtime = Runtime.create(cfg)
-
-    status = runtime.observe.gateway_status(
-        "live-manifest-hash",
-        "catalog-hash",
-        "v2-test",
-    )
-
-    assert status["status"] == "ready"
-    assert status["manifests"]["live_server"]["sha256"] == "live-manifest-hash"
-    assert (
-        status["manifests"]["comparisons"]["live_to_chatgpt_observed"] == "unobserved"
-    )
+    assert status["transport"] == "streamable_http_unix"
+    assert status["tool_manifest_hash"] == "running-hash"
+    assert status["package_manifest_hash"] == "approved-fixture-hash"
 
 
 def test_gateway_status_reports_broker_route_evidence(
@@ -409,8 +308,6 @@ def test_gateway_status_reports_broker_route_evidence(
     status = anyio.run(
         runtime.gateway_status,
         "approved-fixture-hash",
-        "catalog-hash",
-        "v2-test",
     )
 
     assert status["route_preflight"] == {
@@ -440,18 +337,9 @@ def test_gateway_status_keeps_unapproved_manifest_unobserved(tmp_path: Path) -> 
 
     status = runtime.observe.gateway_status(
         "control-live-hash",
-        "catalog-hash",
-        "v2-test",
     )
 
-    assert status["manifests"]["package_generated"] is None
-    assert status["catalog"]["chatgpt_observed"] is None
-    assert set(status["catalog"]["comparisons"].values()) == {"unobserved"}
-    assert status["manifests"]["comparisons"] == {
-        "live_to_package_generated": "unobserved",
-        "live_to_chatgpt_observed": "unobserved",
-        "package_generated_to_chatgpt_observed": "unobserved",
-    }
+    assert status["package_manifest_hash"] is None
 
 
 def test_state_is_private_and_artifact_ids_are_opaque(tmp_path: Path) -> None:
@@ -487,7 +375,6 @@ def test_manifest_check_requires_the_current_package_manifest(tmp_path: Path) ->
 
     assert verify_manifest(cfg) == {
         "tool_manifest_hash": live,
-        "action_catalog_hash": action_set.catalog_hash(),
     }
 
     cfg.package_manifest_path.write_text(json.dumps({"manifest": {"sha256": "stale"}}))
@@ -495,7 +382,7 @@ def test_manifest_check_requires_the_current_package_manifest(tmp_path: Path) ->
         verify_manifest(cfg)
 
 
-def test_semantic_canary_exercises_catalog_and_project_list_envelopes(
+def test_semantic_canary_exercises_standard_discovery_and_project_list(
     tmp_path: Path,
 ) -> None:
     result = anyio.run(self_test, config(tmp_path))
@@ -1017,7 +904,11 @@ def test_stdio_transport_negotiates_typed_tools(tmp_path: Path) -> None:
                 assert "files.change" in tools
                 assert tools["files.read"].input_schema["properties"]["target"]
                 templates = await session.list_resource_templates()
-                assert templates.next_cursor
+                names = {
+                    template.uri_template for template in templates.resource_templates
+                }
+                assert "sinnix://projects/{project_id}" in names
+                assert "sinnix://results/{result_id}" in names
                 status = await session.call_tool("gateway.status", {})
                 assert status.structured_content is not None
                 assert status.structured_content["result"]["outcome"] == "ok"

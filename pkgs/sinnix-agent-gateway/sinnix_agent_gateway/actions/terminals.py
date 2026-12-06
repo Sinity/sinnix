@@ -674,14 +674,6 @@ def _open(runtime: Runtime, inp: OpenInput) -> OpenResult:
     )
 
 
-_READ = {
-    "owner": "terminals",
-    "resource_kinds": ("terminal",),
-}
-_WRITE = {
-    "owner": "terminals",
-    "resource_kinds": ("terminal",),
-}
 _TARGET = {"target": {"title_contains": "Codex"}}
 
 ACTIONS: tuple[Action, ...] = (
@@ -692,15 +684,8 @@ ACTIONS: tuple[Action, ...] = (
         Input=ListInput,
         Output=TerminalListing,
         handler=_list,
-        next_actions=(
-            "terminals.get",
-            "terminals.screen",
-            "terminals.send",
-            "terminals.open",
-        ),
-        aliases=("kitty windows", "terminal inventory", "shells"),
         examples=(Example(title="List terminals", input={}),),
-        **_READ,
+        owner="terminals",
     ),
     Action(
         name="terminals.get",
@@ -709,12 +694,10 @@ ACTIONS: tuple[Action, ...] = (
         Input=GetInput,
         Output=Terminal,
         handler=_get,
-        next_actions=("terminals.screen", "terminals.send", "terminals.run"),
-        aliases=("find terminal", "which terminal", "focused terminal"),
         examples=(
             Example(title="The focused terminal", input={"target": {"focused": True}}),
         ),
-        **_READ,
+        owner="terminals",
     ),
     Action(
         name="terminals.screen",
@@ -723,10 +706,8 @@ ACTIONS: tuple[Action, ...] = (
         Input=ScreenInput,
         Output=TerminalText,
         handler=_screen,
-        next_actions=("terminals.scrollback", "terminals.send", "terminals.wait"),
-        aliases=("what does the terminal show", "terminal contents", "screen text"),
         examples=(Example(title="Screen of a titled terminal", input=_TARGET),),
-        **_READ,
+        owner="terminals",
     ),
     Action(
         name="terminals.scrollback",
@@ -735,8 +716,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=ScrollbackInput,
         Output=TerminalText,
         handler=_scrollback,
-        next_actions=("terminals.screen", "terminals.send", "terminals.wait"),
-        aliases=("history", "last output", "scroll back", "command output"),
         examples=(
             Example(title="Last 200 lines of history", input={**_TARGET, "lines": 200}),
             Example(
@@ -744,7 +723,7 @@ ACTIONS: tuple[Action, ...] = (
                 input={**_TARGET, "source": "last_command"},
             ),
         ),
-        **_READ,
+        owner="terminals",
     ),
     Action(
         name="terminals.processes",
@@ -753,10 +732,8 @@ ACTIONS: tuple[Action, ...] = (
         Input=ProcessesInput,
         Output=TerminalProcesses,
         handler=_processes,
-        next_actions=("terminals.wait", "terminals.send"),
-        aliases=("what is running", "is it busy", "terminal processes"),
         examples=(Example(title="Processes in a terminal", input=_TARGET),),
-        **_READ,
+        owner="terminals",
     ),
     Action(
         name="terminals.send",
@@ -765,8 +742,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=SendInput,
         Output=SendResult,
         handler=_send,
-        next_actions=("terminals.wait", "terminals.screen", "terminals.scrollback"),
-        aliases=("type into terminal", "press keys", "ctrl+c", "send text"),
         examples=(
             Example(
                 title="Send a line",
@@ -785,7 +760,7 @@ ACTIONS: tuple[Action, ...] = (
                 },
             ),
         ),
-        **_WRITE,
+        owner="terminals",
     ),
     Action(
         name="terminals.run",
@@ -794,8 +769,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=RunInput,
         Output=RunResult,
         handler=_run,
-        next_actions=("terminals.scrollback", "terminals.wait", "terminals.send"),
-        aliases=("execute in terminal", "shell command in kitty"),
         documentation="wait=true appends a visible completion sentinel and waits for it (or for at_prompt when kitty reports it). Captured shells disable prompt marks, so the sentinel is the reliable completion signal. exit_status is parsed from that sentinel.",
         examples=(
             Example(
@@ -817,7 +790,7 @@ ACTIONS: tuple[Action, ...] = (
                 },
             ),
         ),
-        **_WRITE,
+        owner="terminals",
     ),
     Action(
         name="terminals.wait",
@@ -827,8 +800,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=WaitInput,
         Output=WaitResult,
         handler=_wait,
-        next_actions=("terminals.screen", "terminals.scrollback", "terminals.send"),
-        aliases=("wait for prompt", "wait for output", "wait until done"),
         examples=(
             Example(
                 title="Wait for the prompt",
@@ -843,7 +814,7 @@ ACTIONS: tuple[Action, ...] = (
                 },
             ),
         ),
-        **_READ,
+        owner="terminals",
     ),
     Action(
         name="terminals.focus",
@@ -852,14 +823,12 @@ ACTIONS: tuple[Action, ...] = (
         Input=FocusInput,
         Output=FocusResult,
         handler=_focus,
-        next_actions=("terminals.send", "terminals.screen"),
-        aliases=("switch to terminal", "bring terminal to front"),
         examples=(
             Example(
                 title="Focus by title", input={**_TARGET, "idempotency_key": "focus-1"}
             ),
         ),
-        **_WRITE,
+        owner="terminals",
     ),
     Action(
         name="terminals.open",
@@ -868,13 +837,6 @@ ACTIONS: tuple[Action, ...] = (
         Input=OpenInput,
         Output=OpenResult,
         handler=_open,
-        next_actions=(
-            "terminals.send",
-            "terminals.run",
-            "terminals.screen",
-            "terminals.focus",
-        ),
-        aliases=("new terminal", "open kitty"),
         examples=(
             Example(
                 title="New window in a project",
@@ -892,6 +854,6 @@ ACTIONS: tuple[Action, ...] = (
                 },
             ),
         ),
-        **_WRITE,
+        owner="terminals",
     ),
 )
