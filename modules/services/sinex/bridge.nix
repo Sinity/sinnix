@@ -7,7 +7,6 @@
 # the host's canonical roots under `services.sinex.discovery`.
 #
 # Current state is on /var/lib/sinex-current, on the Kingston subvolume.
-# The earlier database and its store remain together at /var/lib/sinex.
 #   daemon/      API tokens, NATS JetStream, capture spools, and the content
 #                store (daemon/store)
 #   postgresql/  the PostgreSQL cluster, No_COW (hosts/sinnix-prime/storage.nix
@@ -15,8 +14,7 @@
 #
 # Sinex's own sinex-backup.service prepares its backup and archives it into
 # two Borg repositories (content, keys). The nightly coordinator starts it and
-# reuses its completed pair on boot catch-up. Stopped earlier deployments are
-# archived separately, whole, until their import has been compared.
+# reuses its completed pair on boot catch-up.
 #
 # Sinex's module sets restartIfChanged on sinexd and sinex-nats, so an
 # activation that changes either unit (a Sinex bump changes sinexd's start

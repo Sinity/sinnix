@@ -233,19 +233,6 @@ in
       neededForBoot = true;
     };
 
-    # Mount the retired layout for its remaining content store and recovery files.
-    "/var/lib/sinex" = {
-      device = realmFsDevice;
-      fsType = "btrfs";
-      options = [
-        "subvol=/state/sinex"
-        "compress=zstd:3"
-        "noatime"
-        realmDiscard
-        "nofail"
-      ];
-    };
-
     "/var/lib/sinex-current" = {
       device = "/dev/disk/by-uuid/${kingstonFsUuid}";
       fsType = "btrfs";
@@ -434,39 +421,6 @@ in
     timers.sinnix-scrub-window-end = {
       wantedBy = [ "timers.target" ];
       timerConfig.OnCalendar = "*-*-* 07:00:00";
-    };
-
-    # Mount the retained Sinex data under its historical path.
-    services.ensure-sinex-subvol = {
-      description = "Provide the mount root for retained Sinex data";
-      requires = [ "realm.mount" ];
-      requiredBy = [ "var-lib-sinex.mount" ];
-      before = [ "var-lib-sinex.mount" ];
-      # Restarting the provisioner at switch would stop the retained store mount.
-      restartIfChanged = false;
-      after = [
-        "local-fs-pre.target"
-        "realm.mount"
-      ];
-      unitConfig.DefaultDependencies = false;
-      path = [
-        pkgs.btrfs-progs
-        pkgs.util-linux
-        pkgs.e2fsprogs
-        pkgs.coreutils
-      ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        install -d ${realmRoot}/state
-        root=${realmRoot}/state/sinex
-        if ! btrfs subvolume show "$root" >/dev/null 2>&1; then
-          btrfs subvolume create "$root"
-          chattr +C "$root" || true
-        fi
-      '';
     };
 
     services.ensure-journal-source = {

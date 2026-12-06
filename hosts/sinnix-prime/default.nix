@@ -131,11 +131,7 @@
       # subtree as machine-telemetry and activitywatch captures.
       storeDir = "/realm/state/below";
     };
-    sinex = {
-      enable = true;
-      # Archive the remaining October database and its recovery metadata.
-      retainedStores = [ "/var/lib/sinex/old-2026-10-26" ];
-    };
+    sinex.enable = true;
     polylogue = {
       enable = true;
       retainedArchives = [
