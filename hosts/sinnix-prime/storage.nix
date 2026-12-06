@@ -558,11 +558,24 @@ in
         type = "btrfs";
         options = "nofail,compress=zstd,x-systemd.device-timeout=5s";
       }
+      {
+        what = "/dev/disk/by-uuid/4b8238d7-b13b-4306-98ca-b16b3e2aeed6";
+        where = "/mnt/pendrv-media";
+        type = "ext4";
+        options = "nofail,x-systemd.device-timeout=5s";
+      }
     ];
 
     automounts = [
       {
         where = "/mnt/pendrv";
+        wantedBy = [ "multi-user.target" ];
+        automountConfig = {
+          TimeoutIdleSec = "600s";
+        };
+      }
+      {
+        where = "/mnt/pendrv-media";
         wantedBy = [ "multi-user.target" ];
         automountConfig = {
           TimeoutIdleSec = "600s";
