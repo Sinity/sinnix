@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 from sinnix_agent_gateway.actions import mcp_tools
@@ -101,15 +104,39 @@ for line in sys.stdin:
 
 
 def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
-    import os
-    import subprocess
-    import time
-
     import pytest
 
     executable = os.environ.get("SINNIX_POLYLOGUE_TEST_EXECUTABLE")
     if executable is None:
         pytest.skip("the package check supplies the rewrite executable")
+    # Run the entire fixture in one namespace so Polylogue can inspect its
+    # callers through /proc. The Nix sandbox has no /etc/machine-id.
+    run = subprocess.run(
+        [
+            "unshare",
+            "--user",
+            "--map-root-user",
+            "--mount",
+            "sh",
+            "-ec",
+            "mount -t tmpfs none /etc; "
+            "echo 00000000000000000000000000000001 >/etc/machine-id; "
+            'exec "$@"',
+            "polylogue-fixture",
+            sys.executable,
+            __file__,
+            str(tmp_path),
+            executable,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def exercise_packaged_polylogue(tmp_path: Path, executable: str) -> None:
     home = tmp_path / "home"
     project = home / ".claude/projects/-fixture"
     project.mkdir(parents=True)
@@ -136,7 +163,9 @@ def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
         "XDG_DATA_HOME": str(tmp_path / "data"),
         "XDG_STATE_HOME": str(tmp_path / "state"),
         "XDG_CACHE_HOME": str(tmp_path / "cache"),
-        "XDG_RUNTIME_DIR": str(tmp_path / "runtime"),
+        "XDG_RUNTIME_DIR": str(tmp_path / "r"),
+        "POLYLOGUE_LISTEN": "127.0.0.1:0",
+        "TZ": "Etc/UTC",
     }
     for key in ("XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"):
         Path(environment[key]).mkdir()
@@ -153,7 +182,7 @@ def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
             deadline = time.monotonic() + 30
             while True:
                 probe = subprocess.run(
-                    [executable, "status", "--json"],
+                    [executable, "--json", "status"],
                     env=daemon_env,
                     capture_output=True,
                     text=True,
@@ -164,10 +193,10 @@ def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
                     break
                 if daemon.poll() is not None or time.monotonic() > deadline:
                     errors.seek(0)
-                    pytest.fail("synthetic daemon did not start: " + errors.read())
+                    raise AssertionError(probe.stdout + probe.stderr + errors.read())
                 time.sleep(0.05)
             imported = subprocess.run(
-                [executable, "import", str(source), "--json"],
+                [executable, "--json", "import", str(source)],
                 env=daemon_env,
                 capture_output=True,
                 text=True,
@@ -192,41 +221,54 @@ def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
                     },
                 )
             )
-            catalog = call(
-                runtime, "mcp.tools", {"server": "polylogue", "effect": "read"}, ACTIONS
-            )
+            catalog = call(runtime, "mcp.tools", {"server": "polylogue"}, ACTIONS)
             tools = {tool["name"]: tool for tool in catalog["data"]["tools"]}
-            assert {"query", "read", "status"} <= set(tools)
-            assert "note_add" not in tools
+            assert {
+                "polylogue_read",
+                "polylogue_write",
+                "polylogue_act",
+            } <= tools.keys()
+            assert tools["polylogue_read"]["effect"] == "read"
+            assert tools["polylogue_write"]["effect"] == "change"
+            assert tools["polylogue_act"]["effect"] == "change"
 
-            def request(tool, arguments):
+            def request(operation, arguments):
                 result = call(
                     runtime,
                     "mcp.call",
-                    {"target": {"ref": tools[tool]["ref"]}, "arguments": arguments},
+                    {
+                        "target": {"ref": tools["polylogue_read"]["ref"]},
+                        "arguments": {"operation": operation, "arguments": arguments},
+                    },
                     ACTIONS,
                 )
                 assert result["result"]["outcome"] == "ok", result
                 response = result["data"]["response"]
-                assert not response.get("isError"), response
-                return json.loads(response["content"][0]["text"])
+                assert not response["isError"], response
+                return (
+                    response["structuredContent"]["value"],
+                    response["content"][0]["text"],
+                )
 
-            status = request("status", {})
+            status, _ = request("status", {})
             assert status["archive"] == str(tmp_path / "data/polylogue")
-            page = request("query", {"query": "messages where written_by:human hydrus"})
-            (hit,) = page["rows"]
-            message = request(
-                "read", {"session": hit["session"], "message": hit["id"], "budget": 100}
+            page, _ = request(
+                "rows", {"selection": "messages where written_by:human hydrus"}
             )
-            assert "Synthetic hydrus prompt" in message["text"]
+            (hit,) = page["reply"]["references"]
+            _, message = request(
+                "rows",
+                {"selection": hit, "steps": [{"verb": "read", "budget": 100}]},
+            )
+            assert "Synthetic hydrus prompt" in message
+            sessions, _ = request("rows", {"selection": "sessions"})
+            (session,) = sessions["reply"]["references"]
             tagged = subprocess.run(
                 [
                     executable,
                     "--json",
-                    "note",
+                    session,
                     "tag",
-                    f"session:{hit['session']}",
-                    "--tag",
                     "synthetic-tag",
                 ],
                 env=daemon_env,
@@ -237,16 +279,16 @@ def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
             )
             assert tagged.returncode == 0, tagged.stderr
             queries = [
-                'messages where written_by:human since:9999d ("no wait" or actually or "that.s wrong" or "you are wrong" or incorrect)',
-                "sessions since:9999d | group by origin | count",
-                "sessions since:9999d | group by repo | count",
-                "notes where kind:tag current:true withdrawn:false since:9999d | group by key | count",
+                'messages where written_by:human since:9999d ("no wait" OR actually OR "that.s wrong" OR "you are wrong" OR incorrect)',
+                "sessions where since:9999d | group by origin | count",
+                "sessions where since:9999d | group by repo | count",
+                "annotations where kind:tag current:true withdrawn:false since:9999d | group by key | count",
             ]
             for query in queries:
-                result = request("query", {"query": query})
-                assert isinstance(result["rows"], list)
-                if query.startswith("notes "):
-                    (tag,) = result["rows"]
+                result, _ = request("rows", {"selection": query})
+                assert isinstance(result["reply"]["rows"], list)
+                if query.startswith("annotations "):
+                    (tag,) = result["reply"]["rows"]
                     assert tag["key"] == "synthetic-tag"
         finally:
             daemon.terminate()
@@ -255,3 +297,7 @@ def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
             except subprocess.TimeoutExpired:
                 daemon.kill()
                 daemon.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    exercise_packaged_polylogue(Path(sys.argv[1]), sys.argv[2])

@@ -125,6 +125,7 @@
             pkgs.file
             pkgs.git
             pkgs.ripgrep
+            pkgs.util-linux
             sinnixScriptRegistry.packageSet.beads
           ];
           testEnvironment = ''
