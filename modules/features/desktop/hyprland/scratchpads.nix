@@ -10,15 +10,12 @@
   journalRoot,
 }:
 let
-  # Common scratchpad spec:
-  # {
-  #   class = "class-name";          # Window class to match
-  #   workspace = "scratch_name";    # Workspace name (without special: prefix)
-  #   size = { w = 0.75; h = 0.55; };# Size as ratios
-  #   command = [ "cmd" "args" ];    # Command to launch
-  #   classPattern = null;           # Optional regex pattern for class matching
-  #   waitTries = null;              # Optional wait tries for slow apps
-  # }
+  # Hyprland sets the size of each scratchpad when it maps the window.
+  kitty = [
+    "${pkgs.kitty}/bin/kitty"
+    "--override"
+    "remember_window_size=no"
+  ];
 
   scratchpads = {
     term = {
@@ -28,11 +25,7 @@ let
         w = 0.75;
         h = 0.55;
       };
-      command = [
-        "${pkgs.kitty}/bin/kitty"
-        "--class"
-        "scratchpad-terminal"
-      ];
+      args = [ ];
     };
 
     notes = {
@@ -42,10 +35,7 @@ let
         w = 0.70;
         h = 0.50;
       };
-      command = [
-        "${pkgs.kitty}/bin/kitty"
-        "--class"
-        "notes-scratch"
+      args = [
         "-d"
         journalRoot
         "${pkgs.neovim}/bin/nvim"
@@ -60,18 +50,12 @@ let
         w = 0.72;
         h = 0.48;
       };
-      command = [
-        "${pkgs.kitty}/bin/kitty"
-        "--class"
-        "rawlog-capture"
+      args = [
         "--instance-group"
         "rawlog"
         "--single-instance"
         "--override"
         "font_size=22"
-        # Use the scratchpad geometry instead of Kitty's last window state.
-        "--override"
-        "remember_window_size=no"
         "--override"
         "scrollback_lines=200"
         "--override"
@@ -90,10 +74,7 @@ let
         w = 0.75;
         h = 0.75;
       };
-      command = [
-        "${pkgs.kitty}/bin/kitty"
-        "--class"
-        "scratchpad-weechat"
+      args = [
         "--title"
         "WeeChat"
         "$HOME/.local/bin/weechat-scratchpad"
@@ -107,10 +88,7 @@ let
         w = 0.85;
         h = 0.85;
       };
-      command = [
-        "${pkgs.kitty}/bin/kitty"
-        "--class"
-        "scratchpad-claude"
+      args = [
         "--title"
         "Claude"
         "claude"
@@ -120,23 +98,21 @@ let
 
   # Generate .conf file content for toggle-scratch script
   mkConfContent =
-    _name: spec:
+    spec:
     let
+      command =
+        kitty
+        ++ [
+          "--class"
+          spec.class
+        ]
+        ++ spec.args;
       lines = [
-        "COMMAND=(${lib.concatStringsSep " " spec.command})"
+        "COMMAND=(${lib.concatStringsSep " " command})"
         ''CLASS="${spec.class}"''
         ''WORKSPACE="${spec.workspace}"''
       ]
-      ++ lib.optional (
-        spec ? classPattern && spec.classPattern != null
-      ) ''CLASS_PATTERN="${spec.classPattern}"''
-      ++ lib.optional (
-        spec ? waitTries && spec.waitTries != null
-      ) "WAIT_FOR_WINDOW_TRIES=${toString spec.waitTries}"
-      ++ [
-        "WIDTH_RATIO=${toString spec.size.w}"
-        "HEIGHT_RATIO=${toString spec.size.h}"
-      ];
+      ++ lib.optional (spec ? waitTries) "WAIT_FOR_WINDOW_TRIES=${toString spec.waitTries}";
     in
     lib.concatStringsSep "\n" lines + "\n";
 
@@ -144,7 +120,7 @@ let
   confFiles = lib.mapAttrs' (name: spec: {
     name = ".config/scratchpads/${name}.conf";
     value = {
-      text = mkConfContent name spec;
+      text = mkConfContent spec;
     };
   }) scratchpads;
 
@@ -159,5 +135,5 @@ let
 
 in
 {
-  inherit scratchpads confFiles ruleSpecs;
+  inherit confFiles ruleSpecs;
 }

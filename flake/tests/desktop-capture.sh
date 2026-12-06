@@ -43,10 +43,7 @@ case "$*" in
       printf '[]\n'
       exit 0
     fi
-    printf '%s\n' '[{"address":"0xabc","class":"rawlog-capture","at":[100,100],"size":[900,500]}]'
-    ;;
-  "eval hl.dispatch(hl.dsp.workspace.toggle_special(\"scratch_term\"))")
-    printf 'hidden scratch_term\n' >> "$HYPR_ACTIONS"
+    printf '%s\n' '[{"address":"0xabc","class":"rawlog-capture","workspace":{"name":"special:scratch_rawlog"},"at":[100,100],"size":[900,500]}]'
     ;;
   "eval hl.dispatch(hl.dsp.workspace.toggle_special(\"scratch_rawlog\"))")
     if [ "$(cat "$HYPR_SPECIAL_STATE" 2>/dev/null || true)" = "special:scratch_rawlog" ]; then
@@ -55,7 +52,7 @@ case "$*" in
       printf 'special:scratch_rawlog' > "$HYPR_SPECIAL_STATE"
     fi
     ;;
-  "eval "*) ;;
+  "eval "*) printf '%s\n' "$2" >> "$HYPR_ACTIONS" ;;
   *) echo "unexpected hyprctl call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -89,14 +86,16 @@ cat >"$config_dir/rawlog.conf" <<'EOF'
 COMMAND=(false)
 CLASS="rawlog-capture"
 WORKSPACE="scratch_rawlog"
-WIDTH_RATIO=0.72
-HEIGHT_RATIO=0.48
 EOF
 : >"$HYPR_SPECIAL_STATE"
 SCRATCHPAD_CONFIG_DIR="$config_dir" PATH="$fixture_bin:$PATH" "$toggle_helper" rawlog
 [ "$(cat "$HYPR_SPECIAL_STATE")" = "special:scratch_rawlog" ]
+readarray -t actions < "$HYPR_ACTIONS"
+[ "${actions[0]}" = 'hl.dispatch(hl.dsp.focus({ window = "address:0xabc" }))' ]
+[ "${actions[1]}" = 'hl.dispatch(hl.dsp.cursor.move({ x = 550, y = 350 }))' ]
 SCRATCHPAD_CONFIG_DIR="$config_dir" PATH="$fixture_bin:$PATH" "$toggle_helper" rawlog
 [ ! -s "$HYPR_SPECIAL_STATE" ]
+[ "$(wc -l < "$HYPR_ACTIONS")" -eq 2 ]
 
 # A cold launch must outlive the ephemeral toggle controller's scope.
 cat >"$fixture_bin/uwsm" <<'EOF'
