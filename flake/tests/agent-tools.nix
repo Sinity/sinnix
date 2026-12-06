@@ -412,15 +412,13 @@ in
               "agent-ctl"
             ]
             && budget.CPUWeight < userSlices.app.CPUWeight
-            && budget ? CPUQuota
             && !(budget ? MemoryMax)
             && !(budget ? MemoryHigh)
             && !(budget ? MemorySwapMax)
             && budget ? TasksMax
             &&
               lib.max (sliceBytes managedWork.MemoryMax) (sliceBytes userSlices.agent-tool.MemoryMax)
-              + (hostBudget.kernel + hostBudget.protected) * 1024 * 1024
-              <= hostBudget.ram * 1024 * 1024
+              + (hostBudget.kernel + hostBudget.protected) * 1024 * 1024 <= hostBudget.ram * 1024 * 1024
             && hostBudget.desktop * 1024 * 1024 == sliceBytes runtimeDefaults.slices.system.user.MemoryMin
             # The desktop's guarantee is hard, and every ancestor carries it.
             && userSlices.desktop.MemoryMin == userSlices.desktop-shell.MemoryMin

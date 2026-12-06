@@ -319,12 +319,9 @@ rec {
       # processes at once.
       agent = {
         IOAccounting = true;
-        # Below app and session (100) and the shell (400). The quota equals
-        # all 16 threads, so only the weights hold agents back from the
-        # desktop.
+        # Yield under contention to desktop apps and sessions (100) and
+        # the shell (400).
         CPUWeight = 60;
-        CPUQuota = "1600%";
-        # IOCost lends idle shares while favoring the desktop under contention.
         TasksMax = 16384;
       };
       # Interactive agents run here; their tools and declared jobs use sibling slices.

@@ -9,6 +9,12 @@ the host has free at that moment covers the job's reservation
 ([memory admission](agentctl.md#memory-admission)); pool widths only say how
 many jobs of a kind share the CPU and the disk usefully.
 
+## CPU
+
+The agent slice has a lower CPU weight than the desktop slices. Its work
+can use idle cores. The workstation's Intel package power limits apply
+independently of CPU scheduling.
+
 ## Memory
 
 Every consumer outside agent work has a protection: memory the kernel keeps
