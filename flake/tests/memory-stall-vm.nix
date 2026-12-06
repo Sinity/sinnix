@@ -36,11 +36,13 @@ pkgs.testers.runNixOSTest {
       # The kernel's thrash guard, as on the host. Its kill must not panic
       # the guest (the test framework sets panic_on_oom): it is a result.
       systemd.tmpfiles.rules = [ "w /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000" ];
-      boot.kernel.sysctl = lib.filterAttrs (name: _: lib.hasPrefix "vm." name) host.boot.kernel.sysctl // {
-        # The host's reserve, scaled from 32 GiB to the guest's 3 GiB.
-        "vm.min_free_kbytes" = 24576;
-        "vm.panic_on_oom" = lib.mkForce 0;
-      };
+      boot.kernel.sysctl =
+        lib.filterAttrs (name: _: lib.hasPrefix "vm." name) host.boot.kernel.sysctl
+        // {
+          # The host's reserve, scaled from 32 GiB to the guest's 3 GiB.
+          "vm.min_free_kbytes" = 24576;
+          "vm.panic_on_oom" = lib.mkForce 0;
+        };
 
       systemd.oomd.enable = host.systemd.oomd.enable;
 
@@ -110,7 +112,7 @@ pkgs.testers.runNixOSTest {
             machine.execute(f"{user} systemctl --user reset-failed {u}")
         for u in system_units:
             machine.execute(f"systemctl stop {u}; systemctl reset-failed {u}")
-        machine.execute("rm -f /run/memory-stall/*.ready /mnt/io/io-* /mnt/io/reread-*")
+        machine.execute("rm -f /run/memory-stall/*.ready /mnt/io/io-*")
         machine.execute("sync; echo 3 > /proc/sys/vm/drop_caches")
         # Let the ten-second pressure average fall back before the next case.
         machine.wait_until_succeeds(
@@ -238,33 +240,6 @@ pkgs.testers.runNixOSTest {
     summarize("g_healthy_with_swap_full", start, time.time(), ["healthy-swapfull"], ["cold"])
     reset(["healthy-swapfull"])
 
-    # An attempt at the freeze shape (recorded, not asserted; see the end):
-    # swap full, hot anonymous memory leaving little page
-    # cache, and a job re-reading 1.5 GiB of files from a disk limited to
-    # 200 MB/s. File pages are evicted and read back; memory pressure is
-    # expected to stay low while I/O pressure and refaults climb.
-    # Hot anonymous memory up to about 600 MiB of what is available, so
-    # little page cache is left.
-    # The kernel's thrash guard is off for this case: in a 3 GiB guest the
-    # cache cycles in under a second and the guard ends the shape before it
-    # forms, while on the host (1-5 GiB of cache at 80-500 MB/s) the cycle
-    # takes 2-60 s and the guard never fired in the recorded freezes.
-    machine.succeed("echo 0 > /sys/kernel/mm/lru_gen/min_ttl_ms")
-    avail = int(machine.succeed("awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo"))
-    filler = max(100, avail - 900)
-    machine.succeed(f"systemd-run --collect --unit=filler --slice=system-critical.slice ${py} hog filler {filler} 30 --touch")
-    machine.wait_until_succeeds("test -s /run/memory-stall/filler.ready", timeout=120)
-    time.sleep(filler / 30 + 10)
-    start = time.time()
-    job("rereader", 300, 0, "--touch --reread /mnt/io 1.5", props="-p 'IOReadBandwidthMax=/dev/vdb 200M'")
-    wait_for_kill(start, 240)
-    time.sleep(20)
-    summarize("thrash_rereading_files_with_swap_full", start, time.time(), ["rereader"], ["filler", "cold"])
-    machine.succeed("echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms")
-    reset(["rereader"], ["filler"])
-
-    if not alive("cold", system=True):
-        prefill_swap()
     # Replay of 30 November: swap nearly full of cold pages, a build grows
     # by 2.5 GiB in about 30 s.
     start = time.time()
@@ -302,10 +277,6 @@ pkgs.testers.runNixOSTest {
     jk = by("j_fallback_largest_unprotected", "stall-killer")
     assert jk and "browser" in jk[0]["what"] and "largest outside agent work" in jk[0]["why"], j
     assert j["alive"]["protected-big"] and not any("protected-big" in k["what"] for k in j["kills"]), j
-    # The thrash case is recorded, not asserted: the guest has not yet
-    # reproduced the host's shape (it either runs out of memory outright
-    # or shows no I/O pressure), so the thrash trigger's thresholds rest
-    # on the host's recorded telemetry (docs/resource-control.md).
     r = results["replay_build_growing_with_swap_full"]
     assert all("builder" in k["what"] for k in by("replay_build_growing_with_swap_full", "stall-killer")), r
   '';

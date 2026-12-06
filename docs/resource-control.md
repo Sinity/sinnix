@@ -164,21 +164,8 @@ an arena per finished decoder thread.
 
 When the whole machine stalls for want of memory, `memory-stall-killer`
 (`modules/services/memory-stall-killer.nix`, one C file in
-`pkgs/memory-stall-killer/`) ends the newest unit of agent work. It fires on
-three conditions:
+`pkgs/memory-stall-killer/`) ends the newest unit of agent work. It responds to memory shortages:
 
-- Thrash, the shape of this host's freezes: swap nearly full, so reclaim
-  drops file pages, which are read straight back from disk. Memory pressure
-  stays at 1-12% and `MemAvailable` stays high (file cache counts as
-  available); what shows is the file working-set refault rate
-  (`workingset_refault_file`), I/O pressure and tasks blocked in
-  uninterruptible sleep. Over below's per-second record of November no one
-  figure separates the freezes from healthy heavy days, so it acts only on
-  the conjunction, judged over each 60 s: refaults at least 40,000 pages/s,
-  every task stalled on I/O at least 60% of the time, free swap never above
-  25% and at least 20 tasks blocked on average, held for 7 min on end. That
-  held for 11.7-59 min in each freeze and at most 4.2 min on any other day
-  of the month.
 - A fast memory stall: every non-idle task stalled on memory for 300 ms
   within 2 s (a pressure-stall trigger on `/proc/pressure/memory`) while at
   most 10% of RAM is available. A group throttled at its own ceiling, or
@@ -213,26 +200,9 @@ the usual culprit, and ending its unit is what a person would do. The
 interactive agent sessions are never chosen as agent work, but they can be
 the largest group outside it.
 
-systemd-oomd is off. Its pressure rule reads the monitored group's own
-`memory.pressure` "full" ten-second average and its swap rule reads swap
-fullness, so it was blind to the thrash (memory pressure 1-12%; on 15
-November it considered agent groups 751 times in ten minutes and killed
-nothing) and killed healthy work: Nix evaluation throttled at a 3 GiB
-`MemoryHigh` with memory to spare (June), lanes in their verification phase
-at 10%/5 s (August), an ordinary build and a check with 6.6 GiB available at
-an 80% swap line (November). In the VM check at 10%/2 s it killed a job
-brushing its `MemoryHigh` about 5 s after it started, with 1.9 of 3 GiB
-available, and never acted on a job growing past the machine's memory.
-
-The same scores apply if the kernel's own killer has to act (the thrash
-guard `lru_gen/min_ttl_ms` 1000, or a true out-of-memory): job units and
-tool commands rank above Chrome's renderers (200-300) and everything else.
-The thrash guard acts only from kswapd, never in a group's own reclaim at
-its ceiling, and only when every group's oldest evictable generation is
-younger than a second; a refault cycle through 1-5 GiB of cache at
-80-500 MB/s takes 2-60 s, so the thrash above does not reach it.
-Nothing else in user space kills for memory: earlyoom and systemd-oomd are
-gone.
+The kernel's own OOM handling remains active, including the multi-generation
+LRU's 1-second minimum time to live. Job and tool processes have higher OOM
+scores than the desktop and live services.
 
 ### Swap
 

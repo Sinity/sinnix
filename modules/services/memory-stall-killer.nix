@@ -5,12 +5,9 @@
 # (pkgs/memory-stall-killer/memory-stall-killer.c holds the mechanism). The
 # kernel's own out-of-memory killer remains underneath.
 #
-# It fires on the machine-wide thrash of file pages that this host's
-# freezes showed (refaults and I/O pressure with zram full), and on a fast
-# machine-wide memory stall with little memory available. Neither a group
-# throttled at its own ceiling nor heavy streaming disk work nor zram full
-# of cold pages alone fires it. docs/resource-control.md has the history
-# and flake/tests/memory-stall-vm.nix measures it.
+# A machine-wide pressure stall with little available memory, or a critical
+# shortage on its own, triggers it. A group throttled at its own ceiling
+# has its own containment. See docs/resource-control.md.
 {
   mkServiceModule,
   lib,
@@ -87,13 +84,11 @@ mkServiceModule {
         # The terminals the owner types in.
         "${userManager}/app.slice/app-graphical.slice/*kitty*"
       ];
-      parents =
-        map (pool: "${agentSlice}/agent-ctl.slice/${pool}") jobPools
-        ++ [
-          "${agentSlice}/agent-tool.slice/agent-tool-*.service"
-          "${agentSlice}/agent-tool.slice/run-*.scope"
-          "/nix.slice/nix-build.slice"
-        ];
+      parents = map (pool: "${agentSlice}/agent-ctl.slice/${pool}") jobPools ++ [
+        "${agentSlice}/agent-tool.slice/agent-tool-*.service"
+        "${agentSlice}/agent-tool.slice/run-*.scope"
+        "/nix.slice/nix-build.slice"
+      ];
       arguments =
         lib.concatMap (parent: [
           "--parent"
@@ -104,30 +99,6 @@ mkServiceModule {
           path
         ]) protected
         ++ [
-          # The thrash this host froze in (11-15, 11-16, 11-23 16:12):
-          # file pages re-read from disk with swap nearly full. Replayed
-          # over below's per-second record of 1-30 November (60 s windows),
-          # no single figure separates those freezes from healthy heavy
-          # days: in the freezes refaults ran 22,000-94,000 pages/s (10th
-          # percentile) against up to 183,000 (99th) on days without any
-          # firing; I/O full, free swap and blocked tasks overlap as well.
-          # The conjunction below held for 11.7-59 min on end in each
-          # freeze and for at most 4.2 min on any other day (11-06; 3.6 on
-          # 11-24, 3.5 on 11-09, 1.1 the night of 11-29), so it must hold for
-          # 7 min: 1.7 times the longest healthy run and 1/1.7 of the
-          # shortest freeze run.
-          "--thrash-seconds"
-          "60"
-          "--thrash-refaults"
-          "40000"
-          "--thrash-io-percent"
-          "60"
-          "--thrash-swap-free-percent"
-          "25"
-          "--thrash-blocked"
-          "20"
-          "--thrash-hold"
-          "420"
           # A fast memory stall: every task stalled for 300 ms within 2 s.
           # In the minute before the 30 November kill, windows held at most
           # about 80 ms of full stall until 00:17:14, then 160-600 ms up to

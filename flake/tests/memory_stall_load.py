@@ -7,9 +7,6 @@ hog NAME MIB RATE [--touch] [--io DIR GIB]
     --io streams GIB GiB of files through DIR: writes a file, reads the
     previous one once, deletes the one before (a build's traffic, which
     never re-reads what the kernel has evicted).
-    --reread DIR GIB writes GIB GiB of files once, then reads them all
-    again in a loop: once they no longer fit in page cache every read is
-    a refault, the thrash this host froze in.
 push SWAP_FREE_PERCENT
     Grow hot memory until free swap falls to SWAP_FREE_PERCENT, then exit:
     whatever idle memory exists is pushed into swap and stays there.
@@ -74,23 +71,6 @@ def io_loop(directory: str, gib: float) -> None:
         n += 1
 
 
-def reread_loop(directory: str, gib: float) -> None:
-    block = os.urandom(8 * MIB)
-    paths = []
-    for n in range(int(gib * 1024 / 64)):
-        path = Path(directory) / f"reread-{os.getpid()}-{n}"
-        with open(path, "wb") as f:
-            for _ in range(8):
-                f.write(block)
-        paths.append(path)
-    os.sync()
-    while True:
-        for path in paths:
-            with open(path, "rb") as f:
-                while f.read(8 * MIB):
-                    pass
-
-
 def meminfo() -> dict[str, int]:
     values = {}
     for line in Path("/proc/meminfo").read_text().splitlines():
@@ -104,10 +84,9 @@ def main() -> None:
     if mode == "hog":
         name, mib, rate = args[0], int(args[1]), float(args[2])
         hot = "--touch" in args
-        for flag, target in (("--io", io_loop), ("--reread", reread_loop)):
-            if flag in args:
-                i = args.index(flag)
-                threading.Thread(target=target, args=(args[i + 1], float(args[i + 2])), daemon=True).start()
+        if "--io" in args:
+            i = args.index("--io")
+            threading.Thread(target=io_loop, args=(args[i + 1], float(args[i + 2])), daemon=True).start()
         chunks: list[bytearray] = []
         started = time.monotonic()
         Path(f"/run/memory-stall/{name}.ready").write_text(str(os.getpid()))
