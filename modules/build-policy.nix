@@ -76,6 +76,7 @@ in
         narinfo-cache-positive-ttl = 86400;
         narinfo-cache-negative-ttl = 60;
 
+        build-dir = "/var/cache/nix-build";
         min-free = 5368709120;
         max-free = 53687091200;
       };
@@ -86,10 +87,6 @@ in
       # Batch CPU keeps it behind interactive work; the build slice supplies
       # CPU weight and memory ceilings.
       daemonCPUSchedPolicy = "batch";
-
-      extraOptions = ''
-        build-dir = /var/cache/nix-build
-      '';
 
       gc = {
         automatic = true;
@@ -119,35 +116,15 @@ in
     # shared compiler cache server (features/dev/languages.nix).
 
     systemd.tmpfiles.rules = lib.mkAfter [
-      "d /var/cache/nix-build 0755 root root -"
+      "d ${config.nix.settings.build-dir} 0755 root root -"
     ];
 
     systemd.services = {
-      sinnix-root-cache-attrs = {
-        description = "Prepare root cache directories for write-heavy scratch";
-        unitConfig.WantsMountsFor = [ "/var/cache/nix-build" ];
-        before = [ "nix-daemon.service" ];
-        wantedBy = [ "multi-user.target" ];
-        path = [
-          pkgs.coreutils
-          pkgs.e2fsprogs
-        ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-        };
-        script = ''
-          install -d -m 0755 -o root -g root /var/cache/nix-build
-          chattr +C /var/cache/nix-build || true
-        '';
-      };
-
       nix-daemon = {
-        requires = [ "sinnix-root-cache-attrs.service" ];
-        after = [ "sinnix-root-cache-attrs.service" ];
+        after = [ "systemd-tmpfiles-setup.service" ];
         # The host mounts build scratch here independently of the Nix store.
         # The daemon can still answer store requests if the scratch drive fails.
-        unitConfig.WantsMountsFor = [ "/var/cache/nix-build" ];
+        unitConfig.WantsMountsFor = [ config.nix.settings.build-dir ];
         serviceConfig = {
           # Places the daemon — and every build process it spawns — under the
           # slice's resource policy. flake/data/runtime-defaults.nix is the

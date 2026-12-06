@@ -22,7 +22,7 @@ exec nix develop "$root#pkg-test-$package" --command bash -euo pipefail -c '
   # Short like the build sandbox'"'"'s /build: tests bind Unix sockets under
   # their temporary directories, and a long TMPDIR passes the socket path
   # limit.
-  TMPDIR="$(mktemp -d -p "${XDG_RUNTIME_DIR:-/tmp}" pt.XXXXXX)"
+  TMPDIR="$(mktemp -d /tmp/pt.XXXXXX)"
   export TMPDIR
   trap '"'"'rm -rf "$TMPDIR"'"'"' EXIT
   cd "$root/pkgs/$package"

@@ -475,6 +475,7 @@ in
 
     tmpfiles.rules = lib.mkAfter [
       "d /swap 0750 root root -"
+      "h ${config.nix.settings.build-dir} - - - - +C"
       "d ${polylogueDbRoot} 0700 ${username} ${primaryGroupName} -"
       "d /home/${username}/.local/share 0700 ${username} ${primaryGroupName} -"
       "d ${polylogueShareMount} 0700 ${username} ${primaryGroupName} -"
