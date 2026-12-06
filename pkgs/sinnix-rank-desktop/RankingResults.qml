@@ -72,8 +72,9 @@ Dialog {
 
     function outcome(row) {
         if (row.set?.length) {
-            const index = row.set.indexOf(row.winner)
-            return index >= 0 ? "Preferred " + row.titles[index] : "Skipped"
+            const least = row.kind === "set-bottom"
+            const index = row.set.indexOf(least ? row.loser : row.winner)
+            return index >= 0 ? (least ? "Least preferred " : "Preferred ") + row.titles[index] : "Skipped"
         }
         if (row.outcome === 0.5) return "Tie"
         if (row.outcome === 1 || row.outcome === 0) return "Preferred " + row.titles[row.outcome === 1 ? 0 : 1]

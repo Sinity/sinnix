@@ -340,6 +340,18 @@ class StashSource:
         for row in self.rows:
             if row.get("ranking_domain") != scope:
                 continue
+            if row.get("kind") == "set-bottom":
+                members = list(dict.fromkeys(self.scene(str(scene_id)) for scene_id in row.get("set", ())))
+                loser = self.scene(str(row.get("loser")))
+                if loser in members and len(members) > 1 and (low := file(loser)):
+                    weight = 1 / (len(members) - 1)
+                    for member in members:
+                        if member != loser and (high := file(member)) and high != low:
+                            comparisons.append(Comparison(
+                                f"{row['id']}:{member}", row.get("at", ""), "pair",
+                                [high, low], high, weight,
+                            ))
+                continue
             if row.get("kind") == "user4" and row.get("set"):
                 members = list(dict.fromkeys(file(scene_id) for scene_id in row["set"]))
                 members = [member for member in members if member is not None]
