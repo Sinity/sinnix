@@ -143,7 +143,6 @@ mkServiceModule {
       systemd.tmpfiles.rules = [
         "d ${cfg.dataDir} 0700 ${userName} ${config.users.users.${userName}.group} -"
         "d ${cfg.dataDir}/inbox 0700 ${userName} users -"
-        "d ${cfg.liveRoot} 0700 ${userName} ${config.users.users.${userName}.group} -"
       ];
 
       home-manager.users.${userName} =

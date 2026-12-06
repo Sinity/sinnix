@@ -263,7 +263,8 @@ dump expiry wait for a new archive.
 Genome cuts are not counted: the genome drain deletes each only after its own
 checked archive.
 
-The live Polylogue archive, index and scratch are on Kingston. Btrbk
+On sinnix-prime the archive, index and staging scratch live under
+`/mnt/nvme-1tb/state/polylogue/data/polylogue`. Btrbk
 snapshots the authoritative `archive/` subvolume, which holds the original
 records and purchased vectors. The index and scratch stay outside its
 snapshot stream. The daemon verifies Kingston storage before opening the

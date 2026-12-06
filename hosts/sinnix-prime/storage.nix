@@ -97,12 +97,12 @@ let
       "x-systemd.before=systemd-tmpfiles-setup.service"
     ];
   };
+  polylogueRoot = "${kingstonMount}/state/polylogue";
   polylogueScratch = "${kingstonMount}/polylogue-scratch";
   polylogueHome = "${config.sinnix.services.polylogue.dataHome}/polylogue";
   polylogueIndex = "${polylogueHome}/index";
   polylogueArchive = "${polylogueHome}/archive";
   polylogueStaging = "${polylogueHome}/scratch";
-  polylogueArchiveSubvolume = "polylogue-archive";
   checkKingston = pkgs.writeShellScript "check-kingston-mount" ''
     # Resolving /. starts the automount, if it has not been used yet.
     test -d "$1/." || exit 1
@@ -113,7 +113,6 @@ let
     fi
   '';
   checkPolylogueStorage = pkgs.writeShellScript "check-polylogue-storage" ''
-    # Resolving /. starts the automount, if it has not been used yet.
     for dir in ${
       lib.escapeShellArgs [
         polylogueIndex
@@ -135,10 +134,11 @@ let
 in
 {
   sinnix.runtime.monitoredMounts = [ { path = kingstonMount; } ];
+  sinnix.services.polylogue.liveRoot = polylogueRoot;
   sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
   sinnix.backup.polylogueArchive = {
     volume = kingstonMount;
-    subvolume = "development/${polylogueArchiveSubvolume}";
+    subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
   };
   # 2026-11-23: the operator turned archive backups off for now. Borg units
   # stay defined for manual starts; btrbk snapshots keep their schedule.
@@ -302,26 +302,6 @@ in
         "noatime"
         "discard=async"
         "nofail"
-      ];
-    };
-
-    # Keep the archive, rebuildable index and transient encodings on Kingston
-    # as separate volumes so only the authority enters the backup stream.
-    "${polylogueArchive}" = developmentMount polylogueArchiveSubvolume;
-    "${polylogueStaging}" = developmentMount "polylogue-staging";
-
-    "${polylogueIndex}" = {
-      device = "/dev/disk/by-uuid/${kingstonFsUuid}";
-      fsType = "btrfs";
-      depends = [
-        realmRoot
-        kingstonMount
-      ];
-      options = [
-        "subvol=/polylogue-index"
-        "noatime"
-        "nofail"
-        "x-systemd.automount"
       ];
     };
 
