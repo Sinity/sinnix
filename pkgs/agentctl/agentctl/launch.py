@@ -9,10 +9,12 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import pwd
 import re
 import subprocess
+import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -369,9 +371,12 @@ def enqueue(
     if result_kind != "exit":
         launch["result_path"] = str(config.jobs_dir / f"{job_id}.result")
     input_path = config.inputs_dir / f"{job_id}.json"
+    prepare_started = time.monotonic()
     write_input(input_path, launch)
+    prepared = time.monotonic()
     if before_enqueue is not None:
         before_enqueue(job_id)
+    queue_started = time.monotonic()
     try:
         task_id = pueue.add(
             group=group,
@@ -388,8 +393,19 @@ def enqueue(
         raise
     except PueueError as error:
         raise EnqueueUncertain(job_id, error) from error
+    queued = time.monotonic()
     launch["queue_task_id"] = task_id
     write_input(input_path, launch)
+    acknowledged = time.monotonic()
+    if acknowledged - prepare_started >= 5:
+        logging.getLogger(__name__).warning(
+            "Slow launch %s: input %.2fs, preparation %.2fs, queue %.2fs, acknowledgement %.2fs",
+            job_id,
+            prepared - prepare_started,
+            queue_started - prepared,
+            queued - queue_started,
+            acknowledged - queued,
+        )
     task = pueue.task(task_id)
     view = (
         job_queries.job_view(task)

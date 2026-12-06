@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
@@ -155,14 +156,20 @@ def scratch_path(kind: str, job_id: str) -> Path:
     return root / job_id
 
 
+def _private_directory(path: Path) -> None:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # chmod updates metadata even when the directory already has this mode.
+    if stat.S_IMODE(path.stat().st_mode) != 0o700:
+        path.chmod(0o700)
+
+
 def write_input(path: Path, document: Mapping[str, Any]) -> None:
     """Atomically publish a private input so acknowledgement cannot tear it.
 
     A launch environment's secret-named values never reach this file: they go
     to the runtime directory and the input records their names.
     """
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.parent.chmod(0o700)
+    _private_directory(path.parent)
     environment = document.get("environment")
     if isinstance(environment, Mapping):
         # An empty value holds nothing and records intent (a worker's blanked
@@ -174,8 +181,7 @@ def write_input(path: Path, document: Mapping[str, Any]) -> None:
         }
         if secrets:
             sidecar = _secret_environment_path(path, document)
-            sidecar.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            sidecar.parent.chmod(0o700)
+            _private_directory(sidecar.parent)
             held = {}
             try:
                 held = json.loads(sidecar.read_text(encoding="utf-8"))
