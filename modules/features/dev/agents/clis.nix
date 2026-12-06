@@ -96,6 +96,19 @@ mkFeatureModule {
         export PATH="${agentRuntimePath}:$PATH"
         exec ${antigravityCli}/bin/agy "$@"
       '';
+      antigravityHooks = jsonFormat.generate "antigravity-hooks.json" {
+        shell-guard.PreToolUse = [
+          {
+            matcher = "^run_command$";
+            hooks = [
+              {
+                command = "${pkgs.python3}/bin/python3 -I ${lib.escapeShellArg "${sinnixCfg.paths.dotsRoot}/claude/hooks/pretooluse-bash.py"} antigravity";
+                timeout = 3;
+              }
+            ];
+          }
+        ];
+      };
       antigravityMcpConfig = jsonFormat.generate "antigravity-mcp.json" {
         mcpServers = lib.mapAttrs (
           _name: server:
@@ -467,6 +480,7 @@ mkFeatureModule {
                 ".gemini/config/mcp_config.json" = {
                   source = antigravityMcpConfig;
                 };
+                ".gemini/config/hooks.json".source = antigravityHooks;
                 ".gemini/config/skills" = {
                   source = mkDotsFile "/_ai/skills";
                   force = true;

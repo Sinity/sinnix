@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""PreToolUse hook for shell commands, shared by Claude Code, Codex and pi.
+"""PreToolUse hook for shell commands in Claude Code, Codex, pi and Antigravity.
 
 Blocks dangerous patterns only. Build/test/resource placement is provided by
 project dev environments, not by this hook.
@@ -8,9 +8,8 @@ Claude Code and Codex send the command as `tool_input.command` with the
 session `cwd` and accept the same deny answer
 (`hookSpecificOutput.permissionDecision`); pi's extension
 (dots/pi/extensions/guard.ts) builds the same payload for its `bash` tool and
-reads the same answer, so one script serves all three. The harness name is the
-first argument (`codex` or `pi`; Claude Code when absent). It selects only
-wording: the advice in a denial names tools the calling harness has. Codex and
+reads the same answer. Antigravity uses `toolCall.args.CommandLine` and a
+top-level `decision`. The first argument selects the protocol and wording. Codex and
 pi report the session directory as `cwd`, never a per-call working directory,
 so the worktree rules see only the directory the session started in.
 
@@ -189,6 +188,7 @@ POLL_ADVICE = {
     "claude-code": "Run 'agentctl job wait <task> --job-id <job_id>' (or the command you are waiting on) with run_in_background, or use Monitor, and do other work or end the turn until the notification arrives.",
     "codex": "Run the blocking command itself, such as 'agentctl job wait <task> --job-id <job_id>': it returns when the work completes, and a command that outlives the tool call stays readable through its exec session.",
     "pi": "Run the blocking command itself, such as 'agentctl job wait <task> --job-id <job_id>': it returns when the work completes.",
+    "antigravity": "Use AgentCTL for long jobs and wait once with 'agentctl job wait <task> --job-id <job_id>'.",
 }
 
 
@@ -283,14 +283,23 @@ def main():
         return
     if not isinstance(payload, dict):
         return
-    tool_input = payload.get("tool_input")
-    if not isinstance(tool_input, dict):
-        tool_input = {}
-    command = tool_input.get("command") or ""
-    cwd = payload.get("cwd") or tool_input.get("cwd") or ""
-    background = tool_input.get("run_in_background") in (True, "true")
+    harness = sys.argv[1] if sys.argv[1:2] and sys.argv[1] in POLL_ADVICE else "claude-code"
+    if harness == "antigravity":
+        call = payload.get("toolCall")
+        args = call.get("args") if isinstance(call, dict) else None
+        args = args if isinstance(args, dict) else {}
+        command = args.get("CommandLine") or ""
+        cwd = args.get("Cwd") or payload.get("cwd") or ""
+        background = args.get("IsDaemon") is True or args.get("RunPersistent") is True
+    else:
+        tool_input = payload.get("tool_input")
+        if not isinstance(tool_input, dict):
+            tool_input = {}
+        command = tool_input.get("command") or ""
+        cwd = payload.get("cwd") or tool_input.get("cwd") or ""
+        background = tool_input.get("run_in_background") in (True, "true")
     context = {
-        "harness": sys.argv[1] if sys.argv[1:2] and sys.argv[1] in POLL_ADVICE else "claude-code",
+        "harness": harness,
         "command": command,
         "cwd": cwd,
         "stripped": strip_heredoc_bodies(command),
@@ -299,6 +308,9 @@ def main():
     for guard in GUARDS:
         reason = guard(**context)
         if reason:
+            if harness == "antigravity":
+                print(json.dumps({"decision": "deny", "reason": reason}))
+                return
             print(json.dumps({
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
@@ -307,6 +319,8 @@ def main():
                 }
             }))
             return
+    if harness == "antigravity":
+        print(json.dumps({"decision": "allow"}))
 
 
 main()

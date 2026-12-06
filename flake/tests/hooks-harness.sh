@@ -38,6 +38,12 @@ printf '%s' "$bash_deny" | jq -e '.hookSpecificOutput.permissionDecision == "den
 test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" '{"tool_input":{"command":"printf \"safe\""}}')"
 test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" 'not-json' 2>/dev/null)"
 
+agy_hook="$hooks_dir/pretooluse-bash.py antigravity"
+run_hook "$agy_hook" '{"toolCall":{"name":"run_command","args":{"CommandLine":"git push --force origin master"}}}' |
+  jq -e '.decision == "deny" and (.reason | length > 0)' >/dev/null
+run_hook "$agy_hook" '{"toolCall":{"name":"run_command","args":{"CommandLine":"pwd"}}}' |
+  jq -e '.decision == "allow"' >/dev/null
+
 # Inspect every update in a compound command, including after a safe update.
 for denied in 'bd update x --append-notes safe; bd update y --notes replace' 'bd update x --append-notes safe && bd update y --description replace'; do
   payload=$(jq -cn --arg command "$denied" '{tool_input: {command: $command}}')
