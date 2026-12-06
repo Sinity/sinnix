@@ -69,6 +69,9 @@ let
         "--single-instance"
         "--override"
         "font_size=22"
+        # Use the scratchpad geometry instead of Kitty's last window state.
+        "--override"
+        "remember_window_size=no"
         "--override"
         "scrollback_lines=200"
         "--override"
