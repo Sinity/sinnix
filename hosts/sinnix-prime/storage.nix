@@ -246,6 +246,17 @@ in
       ];
     };
 
+    # systemd-journal-flush orders itself after the standard journal mount.
+    "/var/log/journal" = {
+      device = "${kingstonMount}/state/journal";
+      fsType = "none";
+      options = [
+        "bind"
+        "nofail"
+      ];
+      depends = [ kingstonMount ];
+    };
+
     # Keep checkout identities and tool paths stable across the drive move.
     "${realmRoot}/worktree" = developmentMount "worktree";
     "${realmRoot}/tmp/work" = developmentMount "scratch";
@@ -421,46 +432,6 @@ in
     timers.sinnix-scrub-window-end = {
       wantedBy = [ "timers.target" ];
       timerConfig.OnCalendar = "*-*-* 07:00:00";
-    };
-
-    services.ensure-journal-source = {
-      description = "Provision the persistent journal bind source when absent";
-      requires = [ "realm.mount" ];
-      after = [ "realm.mount" ];
-      requiredBy = [ "var-log-journal.mount" ];
-      before = [ "var-log-journal.mount" ];
-      unitConfig.DefaultDependencies = false;
-      path = [
-        pkgs.btrfs-progs
-        pkgs.coreutils
-      ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        root=/realm/state/journal
-        parent=/realm/state
-        # Existing native stores retain their bytes and metadata. Converting
-        # an ordinary directory to a subvolume needs a separate migration.
-        if [ -L "$parent" ] || { [ -e "$parent" ] && [ ! -d "$parent" ]; }; then
-          echo "Journal source parent is not a directory" >&2
-          exit 1
-        fi
-        if [ -L "$root" ] || { [ -e "$root" ] && [ ! -d "$root" ]; }; then
-          echo "Journal source is not a directory" >&2
-          exit 1
-        fi
-        if [ -d "$root" ]; then
-          exit 0
-        fi
-        if [ ! -d "$parent" ]; then
-          install -d -o ${lib.escapeShellArg username} -g ${lib.escapeShellArg primaryGroupName} -m 0755 "$parent"
-        fi
-        btrfs subvolume create "$root"
-        chown root:systemd-journal "$root"
-        chmod 2755 "$root"
-      '';
     };
 
     services.realm-scaffold = {

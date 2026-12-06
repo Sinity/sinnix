@@ -298,33 +298,7 @@
   systemd.services.systemd-tpm2-setup.enable = lib.mkForce false;
   systemd.services.systemd-tpm2-setup-early.enable = lib.mkForce false;
 
-  # Long-term journal on the /realm NVMe rather than the wear-limited MX500
-  # root, so retention can be generous (100G size cap, 365-day time cap). The
-  # source is provisioned before the bind mount by ensure-journal-source.
-  # New sources are nested subvolumes, excluding their churn from /realm
-  # snapshots. Existing ordinary directories are preserved until explicitly
-  # migrated. Sinex's syslog capture is the durable archive; this is the
-  # queryable window.
-  fileSystems."/var/log/journal" = {
-    device = "/realm/state/journal";
-    fsType = "none";
-    options = [
-      "bind"
-      "nofail"
-    ];
-    depends = [ "/realm" ];
-  };
-  # The persistent journal supplies the out-of-memory kill-event capture.
-  # Retention: keep everything. No deletion by age (MaxRetentionSec=0), a
-  # count that never binds, and a size cap far above the expected volume:
-  # ~165 MB a day once the noisy units are quieted (log-hygiene.nix), about
-  # 60 GB a year, so the 1T cap is ~16 years away; journald then removes the
-  # oldest archived files, never new entries. SystemKeepFree only acts when
-  # /realm is within 1 GiB of full, where the whole host is failing anyway;
-  # a value of 0 would make journald drop new entries on a full disk instead.
-  # Every key is forced so no imported module's default can lower it (Sinex's
-  # SystemMaxFiles = 10 once did); flake/tests/host-config.nix checks the
-  # rendered journald.conf.
+  # The local journal is a queryable window. Sinex captures syslog separately.
   services.journald.settings.Journal = {
     Storage = lib.mkForce "persistent";
     RateLimitIntervalSec = lib.mkForce "30s";
@@ -332,8 +306,8 @@
     Compress = lib.mkForce true;
     SyncIntervalSec = lib.mkForce "2min";
     MaxRetentionSec = lib.mkForce 0;
-    SystemMaxUse = lib.mkForce "1T";
-    SystemKeepFree = lib.mkForce "1G";
+    SystemMaxUse = lib.mkForce "24G";
+    SystemKeepFree = lib.mkForce "64G";
     SystemMaxFiles = lib.mkForce 100000;
     SystemMaxFileSize = lib.mkForce "128M";
     MaxFileSec = lib.mkForce "1week";

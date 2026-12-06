@@ -12,7 +12,6 @@
     let
       host = inputs.self.nixosConfigurations.sinnix-prime.config;
       failures = builtins.filter (entry: !entry.assertion) host.assertions;
-      journalSource = host.systemd.services.ensure-journal-source;
     in
     {
       checks.nix-generation-policy =
@@ -142,12 +141,9 @@
           '';
 
       checks.journal-source =
-        assert builtins.elem "realm.mount" journalSource.requires;
-        assert builtins.elem "realm.mount" journalSource.after;
-        assert builtins.elem "var-log-journal.mount" journalSource.requiredBy;
-        assert builtins.elem "var-log-journal.mount" journalSource.before;
-        assert journalSource.unitConfig.DefaultDependencies == false;
-        assert host.fileSystems."/var/log/journal".device == "/realm/state/journal";
+        assert host.fileSystems."/var/log/journal".device == "/mnt/nvme-1tb/state/journal";
+        assert builtins.elem "/mnt/nvme-1tb" host.fileSystems."/var/log/journal".depends;
+        assert builtins.elem "bind" host.fileSystems."/var/log/journal".options;
         # The rendered file is what journald reads: check the retention keys
         # there, and that no module adds a journald.conf.d drop-in that could
         # override them.
@@ -158,26 +154,15 @@
             has = line: builtins.elem line lines;
           in
           has "MaxRetentionSec=0"
-          && has "SystemMaxUse=1T"
-          && has "SystemKeepFree=1G"
+          && has "SystemMaxUse=24G"
+          && has "SystemKeepFree=64G"
           && has "SystemMaxFiles=100000"
           && has "SystemMaxFileSize=128M";
         assert
           builtins.filter (name: inputs.nixpkgs.lib.hasPrefix "systemd/journald.conf.d/" name) (
             builtins.attrNames host.environment.etc
           ) == [ ];
-        pkgs.runCommand "journal-source-check"
-          {
-            nativeBuildInputs = [
-              pkgs.python3
-              pkgs.bash
-            ];
-            sourceScript = pkgs.writeText "journal-source-script" journalSource.script;
-          }
-          ''
-            python ${./journal_source.py} "$sourceScript"
-            touch "$out"
-          '';
+        pkgs.runCommand "journal-source-check" { } "touch $out";
 
       checks.ai-control-cli =
         pkgs.runCommand "ai-control-cli"
