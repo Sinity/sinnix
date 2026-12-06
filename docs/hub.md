@@ -22,8 +22,8 @@ jobs start. It checks capture freshness, service and socket state, mount
 usage, and sustained I/O pressure. Confirmed transitions go to
 `/run/sinnix/health-transitions.jsonl` and `sinnix status` shows active issues.
 
-Units with `notifyOnFailure` record failures immediately through systemd's
-`OnFailure=` and `ExecStopPost=` hooks. An announced fault gets a recovery
+Systemd's `OnFailure=` and `ExecStopPost=` hooks report the failed
+invocation's result directly. An announced fault gets a recovery
 notice after 15 minutes of healthy observations. Unresolved faults get a
 daily reminder.
 

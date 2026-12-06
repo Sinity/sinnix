@@ -19,30 +19,25 @@ let
   # ledger, and a desktop and phone notice (sinnix-health emit-failure); the
   # health sweep shares the same per-unit state, so root and user templates
   # share group users and umask 0002.
-  # Two hooks run it: OnFailure= (the unit entered failed) and ExecStopPost=
-  # (any end of the main process, with SERVICE_RESULT set). A unit that
-  # Restart= brings back never enters failed, so only ExecStopPost sees its
-  # crash; when both run for one failure, the shared state records it once.
+  # ExecStopPost receives SERVICE_RESULT even if Restart= prevents the
+  # service from entering failed. OnFailure receives the triggering
+  # invocation's MONITOR_SERVICE_RESULT, even if the service has run again.
   unitFailureNotify = pkgs.writeShellApplication {
     name = "sinnix-unit-failure-notify";
-    runtimeInputs = [
-      pkgs.systemd
-      scriptPkgs.sinnix-runtime
-    ];
+    runtimeInputs = [ scriptPkgs.sinnix-runtime ];
     text = ''
       umask 0002
       unit="$1"
-      if [ "''${SERVICE_RESULT:-}" = success ]; then
+      result="''${SERVICE_RESULT:-''${MONITOR_SERVICE_RESULT:-unknown}}"
+      if [ "$result" = success ]; then
         exit 0
       fi
       if [ "''${2:-}" = "--user" ]; then
         manager=user
-        result="''${SERVICE_RESULT:-$(systemctl --user show "$unit" -p Result --value 2>/dev/null || true)}"
       else
         manager=system
-        result="''${SERVICE_RESULT:-$(systemctl show "$unit" -p Result --value 2>/dev/null || true)}"
       fi
-      sinnix-health emit-failure --unit "$unit" --result "''${result:-unknown}" --manager "$manager"
+      sinnix-health emit-failure --unit "$unit" --result "$result" --manager "$manager"
     '';
   };
   # Units reach the helper through a fixed path, the system one under /etc
