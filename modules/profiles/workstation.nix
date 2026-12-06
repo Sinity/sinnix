@@ -315,9 +315,7 @@ in
         # Per-unit TimeoutStopSec overrides this default; the system manager keeps its own timeout for services that flush data.
         systemd.user.settings.Manager = {
           DefaultTimeoutStopSec = "15s";
-          # Per-unit I/O figures for user units (agent jobs, the Polylogue
-          # daemon), as system units already have; the health sweep's I/O
-          # stall lane names the top readers from these.
+          # Account I/O per user unit for systemd and machine telemetry.
           DefaultIOAccounting = true;
         };
       }

@@ -61,10 +61,10 @@ from sinnix_lib.atomic_json import modify_json, read_json
 from sinnix_lib.ledger import append_jsonl, utc_ts
 from sinnix_lib.notify import notify_desktop, notify_phone
 from sinnix_lib.paths import runtime_dir
+from sinnix_lib.procfs import parse_psi
 from sinnix_lib.systemd import show_units
 
 from . import inventory as runtime_inventory
-from . import pressure
 
 SCHEMA = "sinnix-health-transition-v1"
 APP_NAME = "sinnix-health"
@@ -311,26 +311,12 @@ def describe(
             f"{evidence_field(evidence, 'probe_exit') or '?'}), so this says "
             "nothing about the lane. Fix the probe before reading anything into it.",
         )
-    if key == "swap_headroom:pre-freeze":
-        percent = evidence_field(evidence, "swap_percent")
+    if type_ == "io_stall" and status == "degraded":
+        percent = evidence_field(evidence, "io_psi_full_avg300")
         return (
-            f"Swap is {percent}% consumed and nothing is stalling yet",
-            "This is the state that preceded every multi-hour freeze on this "
-            "machine by about ten minutes, and available memory reads fine "
-            "throughout it, so nothing else will warn you.\nDecide which lane "
-            "is expendable while the machine still responds, ranking "
-            "processes by swap rather than RSS.",
+            "Sustained disk I/O pressure",
+            f"Full I/O pressure was {percent}% over the last five minutes.",
         )
-    if key == "swap_headroom:stalled":
-        return (
-            "Swap is full and tasks are stalling",
-            "The warning window has closed: this is the freeze, not the lead-up "
-            "to it. memory-stall-killer should end the newest agent work within "
-            "seconds; its journal says what it killed or why nothing qualified.",
-        )
-    if key == "swap_headroom:healthy":
-        percent = evidence_field(evidence, "swap_percent")
-        return "Swap headroom is back", f"Now at {percent}% consumed."
     if type_ == "mount_capacity":
         if status == "unknown":
             return (
@@ -1228,20 +1214,31 @@ def mounts_of(inventory: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
+def sweep_io_pressure(emitter: Emitter, path: Path = Path("/proc/pressure/io")) -> None:
+    key = "pressure:io-stall"
+    try:
+        full = parse_psi(path.read_text()).get("full", {}).get("avg300")
+    except OSError:
+        full = None
+    if full is None:
+        emitter.observe(key)
+        return
+    emitter.emit(
+        key,
+        "io_stall",
+        "disk I/O",
+        "degraded" if full >= 50 else "healthy",
+        f"io_psi_full_avg300={full}",
+    )
+
+
 def sweep(
     inventory: dict[str, Any],
     emitter: Emitter,
     now: float | None = None,
     prober: Callable[[Sequence[str], bool], dict[str, dict[str, str]]] | None = None,
-    pressure_sample: pressure.Sample | None = None,
 ) -> Emitter:
-    """Every lane, one emitter, one prune.
-
-    The swap-headroom lane rides here rather than beside here for a structural
-    reason: `prune` deletes every state key this sweep did not emit, so a lane
-    emitted through a second emitter would have its memory wiped on the next
-    tick and would re-announce the same pre-freeze every couple of minutes.
-    """
+    """Check current inventory and record confirmed health transitions."""
     captures = captures_of(inventory)
     services = [
         *observed(inventory, "service"),
@@ -1255,9 +1252,7 @@ def sweep(
     sweep_mounts(mounts_of(inventory), emitter)
     sweep_services(services, properties, emitter)
     sweep_sockets(sockets, properties, emitter)
-    reading = pressure.sample() if pressure_sample is None else pressure_sample
-    pressure.sweep_swap_headroom(reading, emitter)
-    pressure.sweep_io_stall(reading, emitter, runtime_dir() / "io-read-sample.json")
+    sweep_io_pressure(emitter)
     emitter.prune()
     return emitter
 

@@ -14,10 +14,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from sinnix_lib.atomic_json import write_json_atomic
-from sinnix_runtime import health, pressure
+from sinnix_runtime import health
 
 
 @pytest.mark.parametrize("ending", ["", "\n", "\n\n"])
@@ -34,17 +35,6 @@ def test_payload_sample_across_blocks(tmp_path: Path, ending: str) -> None:
     expected = contents.splitlines()[-health.PAYLOAD_SAMPLE_SIZE :]
     assert health._payload_sample(path) == expected
 
-
-# Swap with headroom and nothing stalling: the swap lane's healthy path, held
-# fixed so these tests judge the inventory sweeps alone. The lane's own
-# behaviour is asserted in test_pressure.py.
-CALM_PRESSURE = pressure.Sample(
-    swap_used_mb=2000,
-    swap_total_mb=20480,
-    mem_avail_mb=12000,
-    memory_psi_full=0.2,
-    io_psi_full=1.0,
-)
 
 # The resting-state shapes, one fixture unit each -- the sweep derives its
 # verdict from ActiveState/Type/Result/WantedBy and never from a unit list.
@@ -322,15 +312,14 @@ def world(tmp_path: Path, monkeypatch):
     state = tmp_path / "state.json"
     ledger = tmp_path / "events.jsonl"
 
+    # Inventory fixture verdicts are independent of the build host's PSI.
+    monkeypatch.setattr(health, "sweep_io_pressure", lambda emitter: None)
+
     def run() -> list[dict[str, Any]]:
         health.sweep(
             inventory,
             health.Emitter(state, ledger, recorder),
             prober=prober,
-            # The swap-headroom lane rides this same sweep; pinning its reading
-            # keeps these assertions about the inventory lanes rather than
-            # about whatever the build host's swap happens to be doing.
-            pressure_sample=CALM_PRESSURE,
         )
         return (
             [json.loads(line) for line in ledger.read_text().splitlines()]
@@ -1137,20 +1126,34 @@ def test_reported_failure_outside_inventory_is_kept_until_it_recovers(tmp_path):
     assert found == [{"unit": "outside.service", "manager": "user"}]
 
 
-def test_io_stall_lane_degrades_and_names_top_readers():
-    from sinnix_runtime import pressure
-
-    reading = pressure.Sample(io_psi_full_300=72.0)
-    readers = pressure.top_readers(
-        {"system.slice/postgresql.service": 0, "user.slice/a.scope": 10},
-        {"system.slice/postgresql.service": 3 * 1048576, "user.slice/a.scope": 10},
+def test_io_stall_lane_reads_five_minute_full_pressure(tmp_path):
+    path = tmp_path / "io"
+    emitter = Mock()
+    path.write_text("some avg300=98.0\nfull avg10=4.0 avg300=72.0\n")
+    health.sweep_io_pressure(emitter, path)
+    emitter.emit.assert_called_once_with(
+        "pressure:io-stall",
+        "io_stall",
+        "disk I/O",
+        "degraded",
+        "io_psi_full_avg300=72.0",
     )
-    status, evidence = pressure.io_lane_status(reading, readers)
-    assert status == "degraded"
-    assert "postgresql.service:3MiB" in evidence
-    calm = pressure.io_lane_status(pressure.Sample(io_psi_full_300=4.0), [])
-    assert calm[0] == "healthy"
-    assert pressure.io_lane_status(pressure.Sample(), []) is None
+
+    emitter.reset_mock()
+    path.write_text("full avg10=72.0 avg300=4.0\n")
+    health.sweep_io_pressure(emitter, path)
+    emitter.emit.assert_called_once_with(
+        "pressure:io-stall",
+        "io_stall",
+        "disk I/O",
+        "healthy",
+        "io_psi_full_avg300=4.0",
+    )
+
+    emitter.reset_mock()
+    health.sweep_io_pressure(emitter, tmp_path / "absent")
+    emitter.observe.assert_called_once_with("pressure:io-stall")
+    emitter.emit.assert_not_called()
 
 
 def _flapping_emitter(tmp_path: Path, monkeypatch):
