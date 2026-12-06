@@ -104,3 +104,19 @@ def test_fit_decay_reduces_influence_of_old_comparisons():
     now_epoch = 1755561600.0  # 2025-08-19 (arbitrary "now" fixture)
     result = fit(["A", "B"], old + recent, half_life_days=7, now_epoch=now_epoch)
     assert result.records["B"].theta > result.records["A"].theta
+
+
+def test_external_anchors_keep_isolated_scores_and_position_of_partial_fits():
+    import math
+
+    anchors = {"A": 2.0, "B": -1.0, "isolated": 0.5}
+    comparisons = [make_pair("c0", "A", "B", "A")]
+    full = fit(list(anchors), comparisons, anchor_theta=anchors, center=False)
+    part = fit(["A", "B"], comparisons, anchor_theta=anchors, center=False)
+    assert full.records["isolated"].theta == 0.5
+    assert full.records["isolated"].se == 2.0
+    assert full.records["A"] == part.records["A"]
+    assert full.records["B"] == part.records["B"]
+    assert full.records["A"].theta > anchors["A"]
+    assert full.records["B"].theta < anchors["B"]
+    assert math.isfinite(full.records["A"].se)

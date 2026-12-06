@@ -112,13 +112,19 @@ def fit(
     max_iter: int = 2000,
     half_life_days: float | None = None,
     now_epoch: float | None = None,
+    *,
+    anchor_theta: dict[str, float] | None = None,
+    initial_theta: dict[str, float] | None = None,
+    center: bool = True,
 ) -> FitResult:
     """Fit a Plackett-Luce top-1 model over choice-set comparisons.
 
     `item_ids` seeds every registered item into the fit even with zero
     comparisons (theta=0, infinite-ish se), so freshly-added items show up in
     `status`/selection immediately instead of being invisible until their
-    first comparison.
+    first comparison. `anchor_theta` sets each item's virtual opponent;
+    `initial_theta` only chooses the starting point. Use `center=False`
+    to retain the scale of externally supplied anchors or of a partial fit.
     """
     records = _effective_records(comparisons, half_life_days, now_epoch)
     ids = sorted(
@@ -129,53 +135,62 @@ def fit(
     if n == 0:
         return FitResult(records={}, tau=tau)
 
-    choice_sets = [
-        {
-            "members": [index[m] for m in members],
-            "winner": index[winner],
-            "weight": weight,
-        }
-        for members, winner, weight in records
-    ]
+    weights: dict[tuple[int, ...], float] = {}
+    won = [tau * 0.5] * n
+    for members, winner, weight in records:
+        key = tuple(sorted(index[m] for m in members))
+        weights[key] = weights.get(key, 0.0) + weight
+        won[index[winner]] += weight
+    choice_sets = list(weights.items())
     by_item: list[list[int]] = [[] for _ in range(n)]
-    for si, cs in enumerate(choice_sets):
-        for m in cs["members"]:
-            by_item[m].append(si)
+    for si, (members, _) in enumerate(choice_sets):
+        for member in members:
+            by_item[member].append(si)
 
-    ability = [0.0] * n
-    alpha = [1.0] * n
+    anchors = [anchor_theta.get(sid, 0.0) if anchor_theta else 0.0 for sid in ids]
+    anchor_alpha = [math.exp(value) for value in anchors]
+    ability = [
+        initial_theta.get(sid, anchors[i]) if initial_theta and by_item[i] else anchors[i]
+        for i, sid in enumerate(ids)
+    ]
+    alpha = [math.exp(value) for value in ability]
+    updated = alpha.copy()
+    active = [i for i in range(n) if by_item[i]]
+    low, high = math.exp(-tol), math.exp(tol)
     for _ in range(max_iter):
-        max_delta = 0.0
-        set_alpha_sum = [sum(alpha[m] for m in cs["members"]) for cs in choice_sets]
-        for i in range(n):
-            w = 0.5 * tau  # virtual tie anchor (ability=0, weight tau/2)
-            denom = tau / (alpha[i] + 1.0)
+        converged = True
+        exposures = [
+            weight / max(sum(alpha[m] for m in members), BT_EPS)
+            for members, weight in choice_sets
+        ]
+        for i in active:
+            current = alpha[i]
+            exposure = tau / (current + anchor_alpha[i])
             for si in by_item[i]:
-                cs = choice_sets[si]
-                denom += cs["weight"] / max(set_alpha_sum[si], BT_EPS)
-                if cs["winner"] == i:
-                    w += cs["weight"]
-            nxt = math.log(max(w / max(denom, BT_EPS), BT_EPS))
-            max_delta = max(max_delta, abs(nxt - ability[i]))
-            ability[i] = nxt
-        alpha = [math.exp(a) for a in ability]
-        if max_delta < tol:
+                exposure += exposures[si]
+            nxt = max(won[i] / max(exposure, BT_EPS), BT_EPS)
+            updated[i] = nxt
+            if not current * low < nxt < current * high:
+                converged = False
+        alpha, updated = updated, alpha
+        if converged:
             break
-
-    _center(ability)
-    alpha = [math.exp(a) for a in ability]
-
+    for i in active:
+        ability[i] = math.log(alpha[i])
+    if center:
+        _center(ability)
+    # Likelihood within a choice set is invariant to centering.
     matches = [0.0] * n
     info = [0.0] * n
     for i in range(n):
-        p_anchor = _logistic(ability[i])
+        p_anchor = _logistic(ability[i] - anchors[i])
         info[i] += tau * p_anchor * (1 - p_anchor)
-    for cs in choice_sets:
-        sum_alpha = sum(alpha[m] for m in cs["members"])
-        for m in cs["members"]:
-            p = alpha[m] / max(sum_alpha, BT_EPS)
-            info[m] += cs["weight"] * p * (1 - p)
-            matches[m] += cs["weight"]
+    for members, weight in choice_sets:
+        sum_alpha = sum(alpha[m] for m in members)
+        for member in members:
+            p = alpha[member] / max(sum_alpha, BT_EPS)
+            info[member] += weight * p * (1 - p)
+            matches[member] += weight
 
     result_records = {
         ids[i]: ItemFit(
@@ -188,12 +203,7 @@ def fit(
     }
     _assign_components(
         result_records,
-        [
-            (ids[cs["winner"]], ids[m])
-            for cs in choice_sets
-            for m in cs["members"]
-            if m != cs["winner"]
-        ],
+        [(ids[members[0]], ids[m]) for members, _ in choice_sets for m in members[1:]],
     )
     return FitResult(records=result_records, tau=tau)
 
