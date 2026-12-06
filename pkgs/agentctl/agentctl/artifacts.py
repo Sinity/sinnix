@@ -100,7 +100,7 @@ def begin(launch: Mapping[str, Any], launch_input: str) -> dict[str, Any]:
     """Allocate an invocation and point the compatibility names at it.
 
     The short allocation lock protects the numbering only. Pueue and the
-    wrapper's unit remain the owners of execution and admission.
+    wrapper's unit remain the owners of execution.
     """
     paths = paths_for(launch)
     root = root_for(paths["log"])

@@ -52,57 +52,29 @@ mkServiceModule {
             type = lib.types.ints.positive;
             description = "How many tasks this pueue group admits at once.";
           };
-          memory_mib = lib.mkOption {
-            type = lib.types.ints.unsigned;
-            default = 0;
-            description = "MiB a job of this pool reserves when its operation declares no `admission`; agentctl holds the job until the host's free memory covers it. 0 admits by slots alone.";
-          };
         };
       }
     );
-    # Memory decides how many jobs run: across pools a job waits until the
-    # host's free memory covers its reservation (docs/agentctl.md, memory
-    # admission). A width says how many jobs of a kind share the CPU and the
-    # disk usefully at once. `memory_mib` is what a job reserves when its
-    # operation declares no `admission`. Pools whose jobs
-    # are agents waiting on other jobs reserve nothing (their live usage
-    # still counts), or an agent would hold the memory its own build waits
-    # for.
     default = {
       # Claude workers running focused tests reach 2-3 GiB each.
       agent.parallel = 2;
       # Codex workers, ~136 MB each, mostly wait on builds in other pools;
       # sixteen fit their slice's 3G MemoryHigh.
       codex.parallel = 16;
-      pytest = {
-        parallel = 1;
-        memory_mib = 2048;
-      };
+      pytest.parallel = 1;
       # Two xdist workers at 2.3 GiB and the collecting process.
-      pytest-heavy = {
-        parallel = 1;
-        memory_mib = 5120;
-      };
+      pytest-heavy.parallel = 1;
       # Focused jobs run one pytest process (p99 about 550 MiB, max about
       # 1 GiB), so four fit under the quick slice's 4G MemoryHigh.
-      pytest-quick = {
-        parallel = 4;
-        memory_mib = 1024;
-      };
+      pytest-quick.parallel = 4;
       # Focused test builds, 2-7 GiB each, from agents in separate
       # checkouts: two run at once, so one agent's build does not queue
       # behind another's. Builds in one checkout share its Cargo target
       # directory and serialise on its lock whatever the width.
-      normal = {
-        parallel = 2;
-        memory_mib = 4096;
-      };
+      normal.parallel = 2;
       # Full checks and arbitrary commands, the longest builds: one at a time.
       # Sinnix's check peaks at 6.1-6.4 GiB.
-      bulk = {
-        parallel = 1;
-        memory_mib = 6144;
-      };
+      bulk.parallel = 1;
       # Long-lived development dependencies must not occupy short-job capacity.
       service.parallel = 2;
       interactive.parallel = 2;
@@ -115,30 +87,18 @@ mkServiceModule {
       # yield the disk to builds and interactive work; its slice carries the
       # lowest I/O weight in the job plane.
       # Most of these jobs stay under 500 MiB.
-      background = {
-        parallel = 2;
-        memory_mib = 512;
-      };
+      background.parallel = 2;
       # Measurements and full system builds each get a slot outside bulk, so
       # checks can run beside them; prebuilt benchmarks use `measure_run`.
-      measure = {
-        parallel = 1;
-        memory_mib = 3072;
-      };
+      measure.parallel = 1;
       # The build itself runs in nix-daemon, outside the plane; this is the
       # evaluation.
-      system-build = {
-        parallel = 1;
-        memory_mib = 4096;
-      };
+      system-build.parallel = 1;
       # Rust type and lint checks (3-4 GiB each) have their own pool, so they
       # never wait behind test builds.
-      compile = {
-        parallel = 1;
-        memory_mib = 3072;
-      };
+      compile.parallel = 1;
     };
-    description = "Each pueue group's width and cross-pool admission policy.";
+    description = "Each pueue group's concurrency limit.";
   };
 
   extraOptions.buildOutputExempt = lib.mkOption {
@@ -186,7 +146,7 @@ mkServiceModule {
           private_project_catalog = config.sinnix.projects.privateCatalogFile;
           event_spool = eventSpool;
           agentctl = "${scriptPkgs.agentctl}/bin/agentctl";
-          pools = lib.mapAttrs (_name: pool: { inherit (pool) parallel memory_mib; }) cfg.pools;
+          inherit (cfg) pools;
           build_output_exempt = cfg.buildOutputExempt;
           # What `job start --discretionary` asks before it queues a job.
           quota_check = [
@@ -219,37 +179,6 @@ mkServiceModule {
             onCalendar = "hourly";
             persistent = true;
             description = "Hourly cleanup of queue tasks finished over 24 hours ago";
-          };
-        }
-      )
-      # Admission passes run when a job is added, retried, cancelled or
-      # finishes. This one covers what no job event announces: a deferral
-      # running out, a paused pool resumed by hand, a wrapper killed before
-      # its own pass.
-      (lib.sinnix.mkScheduledJob
-        {
-          inherit config;
-          unitName = "agentctl-admit";
-          description = "Release held jobs the job plane has room for";
-        }
-        {
-          manager = "user";
-          resourceClass = "background";
-          path = [ pkgs.pueue ];
-          execStart = "${scriptPkgs.agentctl}/bin/agentctl job admit";
-          serviceConfig = {
-            TimeoutStartSec = "60s";
-            # Once a minute the pass printed its table and JSON document and
-            # the manager logged Starting/Finished: about 5,800 entries a day
-            # that nothing reads (the queue state is pueue's). In a user unit
-            # LogLevelMax only filters the manager's lines, so stdout is
-            # dropped here; errors on stderr still reach the journal.
-            LogLevelMax = "notice";
-            StandardOutput = "null";
-          };
-          timer = {
-            intervalSec = 60;
-            description = "Admission pass for jobs held until the job plane has room";
           };
         }
       )

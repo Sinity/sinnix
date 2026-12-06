@@ -1,9 +1,7 @@
 """The pueue adapter: the queue, its groups, and one task's observable state.
 
-agentctl does not queue, throttle, retry, or reap. pueued does, and its own
-state is the record; agentctl's one addition is releasing jobs it added held
-until the job plane has memory for them (`admission`). This module is the
-only place that shells out to pueue.
+Pueued owns the queue and schedules ready tasks. This module is the only
+place that shells out to pueue.
 """
 
 from __future__ import annotations
@@ -361,7 +359,7 @@ def set_parallel(group: str, parallel: int) -> None:
 
 
 def groups() -> dict[str, int]:
-    """Every group's configured parallelism: the whole of the admission policy."""
+    """Every group's configured parallelism: the daemon's concurrency limits."""
     document = _decode(_run(["group", "--json"]), "group")
     if not isinstance(document, Mapping):
         raise PueueError("pueue group did not print an object")
@@ -410,9 +408,9 @@ def kill(task_id: int) -> None:
     _run(["kill", str(task_id)])
 
 
-def restart(task_id: int, *, stashed: bool = False) -> None:
+def restart(task_id: int) -> None:
     """Re-run a terminal task in place: pueue's retry, so agentctl keeps none."""
-    _run(["restart", "--in-place", *(["--stashed"] if stashed else []), str(task_id)])
+    _run(["restart", "--in-place", str(task_id)])
 
 
 def remove(task_ids: Sequence[int]) -> None:

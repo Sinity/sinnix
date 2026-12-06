@@ -31,7 +31,6 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `job list [--project p] [--active] [--all]`                                                   | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
 | `job snapshot [--limit N]`                                                                    | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                   | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
-| `job admit`                                                                                   | release held jobs the host's free memory now covers ([memory admission](#memory-admission)); the `agentctl-admit` timer runs it every minute                                                                                                    |
 | `job clean <id> \| --all-terminal`                                                            | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; inputs and output stay                                                                                                                                                                                  |
 | `worktree clean [p] [--path P]`                                                               | retire completed checkouts whose work is published, keeping any with unpublished or uncommitted work                                                                                                                                                                                                 |
 | `worktree build-output [--root D] [--expire-idle-days N [--apply]]` | what each checkout's build output occupies and when it was last used; with `--expire-idle-days`, remove that output for idle checkouts (a dry run without `--apply`) |
@@ -97,8 +96,8 @@ then runs the configured `quota_check` command. When it answers that the
 subscription is above its threshold and names the reset time, the job is added
 held (pueue's delayed enqueue) and pueue releases it by itself a minute after
 that reset. The launch input records `deferred` (`reason`, `until`); the start
-prints it, and `job snapshot` shows why the job waits. Admission holds jobs
-with a memory reservation and releases them no earlier than `until`. A check that is absent, fails, or names no reset time defers nothing.
+prints it, and `job snapshot` shows why the job waits. A check that is absent,
+fails, or names no reset time defers nothing.
 agentctl never marks a job discretionary by itself: an ordinary `job start`
 does not run the check.
 
@@ -128,17 +127,7 @@ launching process can say, who started it: `caller.harness` and
 `caller.principal`. Both ride on the job's `queue-task` events. `job snapshot`
 shows them on unfinished rows with the command and checkout, and gives each
 queued row a `wait` reason: `group-paused`, `dependencies`, `pool-full` (with
-the jobs holding the pool), `priority-order` or `ready`. A job held by
-[memory admission](#memory-admission) has phase `waiting-memory` and reason
-`memory` (its `memory_mib`, the `free_mib` it was compared with, `bound`
-saying whether host memory, host memory with zram nearly full (`swap`) or
-the job plane's ceiling set that, `running` with each running job and the
-memory it holds and `builders_mib` for the Nix builders, which are what the
-wait is for, and `behind`
-when an older held job may not be passed), or phase `queued` with reason
-`pool-full`, `group-paused` or `deferred`. `job get` reports the same reason,
-`job list` the same phase, and `job start` and `job wait` print the line on
-stderr, e.g. `waiting for memory: needs 6144 MiB, 3284 MiB free; held by polylogue:exec 2240 MiB`.
+the jobs holding the pool), `priority-order` or `ready`.
 `job start --idempotency-key` binds a caller's request to one launch:
 a replay reuses the accepted launch, and an unprovable submission raises
 instead of resubmitting.
@@ -185,7 +174,7 @@ Use the kernel and `memory-stall-killer.service` journals to distinguish a
 unit or slice ceiling from a stall of the whole machine ([resource control](resource-control.md)). Job units carry
 `OOMPolicy=kill`, so the whole unit ends with the killed process. Compare the
 outcomes' `memory_peak_mib` (the unit's peak, page cache included) with the
-operation's `admission` and the applicable memory limits when diagnosing it.
+applicable cgroup limits.
 
 Terminal outcomes publish retained records and finish events for the event feed. They do not send phone notifications. Producers that require
 operator action use explicit alarm paths.
@@ -258,71 +247,9 @@ slice sits under `agent-ctl.slice`, inside the host's agent budget
 
 A pool declares one fixed `parallel` width. Pueue enforces it. Applying pool
 settings changes widths without restarting the daemon or its running jobs.
-Memory decides how many jobs run in all; a width says how many jobs of one
-kind share the CPU and the disk usefully. Test builds (`normal`) run two at
-once, each in its own checkout; builds in one checkout serialise on its Cargo
+Each group starts ready jobs up to its configured width. The `normal` group
+runs two test builds at once. Builds in one checkout serialise on its Cargo
 target directory's lock whatever the width.
-
-### Memory admission
-
-Each pueue group admits on its own, so groups alone would start a build in
-every pool at once and overrun the memory the host has free. A job therefore
-reserves memory: its operation's `admission.memory_mib`, else its pool's
-`memory_mib`. A job with a reservation is added to pueue stashed (the launch
-input records `admission.held`) and released into its group when
-
-- the group is running and has a free slot, so the job starts at once, and
-- the memory free at that moment covers the reservation.
-
-Free memory is the host's `MemAvailable` (`/proc/meminfo`), less a 3.5 GiB
-margin for the desktop and the live services to grow into while a new job
-climbs to its peak, less the growth still expected from jobs already
-admitted: the part of each running reservation its job does not hold yet
-(non-reclaimable memory, `memory.current` less clean page cache) and the
-whole reservation of each released job that has not started. zram swap is
-held in RAM, and with it more than 90% used there is no room left to
-compress cold pages into, so further growth stalls the machine, where
-memory-stall-killer ends the newest job. So when swap cannot take that
-growth without passing 90%, free memory must also stay above 10% of
-`MemTotal` (3.1 GiB), and the wait line then says `above the out-of-memory
-line (swap nearly full)`. A running job
-is charged that difference only for its first five minutes, the time by
-which 95% of jobs reach 90% of their peak; after that it is charged what it
-holds, which `MemAvailable` already shows, and a job that grows later is met
-by the margin, swap and the out-of-memory killer acting on agent work. The job plane's room
-under its `MemoryMax` (the ceiling less what the plane holds, less the same
-growth) bounds free memory too; it binds only when the host has more free
-than the backstop allows ([resource control](resource-control.md#memory)).
-The margin is the 99th percentile of how much memory outside agent work rose
-over five minutes, measured over two days of `below` samples in November
-2026. A held job larger than free memory starts anyway when waiting cannot
-help: when what every running job holds (any pool, reserved or not, by its
-unit's current memory), the growth still expected from admitted jobs and
-what the Nix daemon's builders hold come to less than 256 MiB. Builders a
-job started run outside its unit, so they are counted on their own. The
-line sits between what watcher jobs hold (the landing queue and archive
-waits peaked at 14 MiB over 30 days of records) and what the smallest real
-builds and tests reach (280 to 350 MiB), so a watcher running for days does
-not keep a large job waiting, and a running build does. Pools whose jobs are agents
-(`agent`, `codex`, the shell pools) reserve nothing: an agent waits on builds
-of its own, and a reservation it held would keep them out. Their usage still
-counts, in `MemAvailable`.
-
-Held jobs are released in pueue's order (priority, then task ID) across all
-pools. A smaller job may pass a held one that does not fit until that one has
-waited ten minutes; from then on nothing passes it. A job added stashed by
-its caller, or stashed by hand, is never released by admission.
-
-There is no daemon. A pass runs under one lock (`<state_dir>/admission.lock`)
-when a job is added or retried, when a job's wrapper finishes (after its unit
-has ended, counting its own slot as free), when a job is cancelled, and every
-minute from `agentctl-admit.timer`, which covers deferrals running out, pools
-resumed by hand, wrappers killed before their own pass and memory freed by
-anything else. Each pass reads pueue's state, the launch inputs,
-`/proc/meminfo` and the plane's cgroup afresh, and records each release as an
-`admission` event with the free memory left after it. `agentctl job admit`
-runs one pass and prints what it released, why the rest wait, and how much
-memory is free.
 
 **Pausing work.** `pueue pause --group <pool> --wait` stops new jobs in a
 group while its running jobs finish. `pueue start --group <pool>` resumes it.
@@ -439,7 +366,6 @@ generation; reboot remains a separate action.
 | `arguments`           | `none`, or `required` when the caller must pass a selector after `--`                                                                                                                                                                                                                                                                             |
 | `cache`               | `none` (default), or `tree+environment` to answer a request from an active or successful job with the same clean content tree, environment and arguments, in any checkout of the project and at any commit; after the queue entry is cleaned, its retained outcome still answers (`<state_dir>/results/` maps each request key to its newest job) |
 | `scratch`             | `nvme` (default) or `tmpfs`                                                                                                                                                                                                                                                                                                                       |
-| `admission`           | `{ memory_mib }`: the memory the job reserves ([memory admission](#memory-admission)), overriding its pool's default; exported as `AGENTCTL_ADMISSION_MEMORY_MIB`. It is not a unit limit                                                                                                                                                         |
 | `unit_properties`     | resource limits for the unit, e.g. `["MemoryMax=3G", "IOReadBandwidthMax=/realm 20M"]`                                                                                                                                                                                                                                                            |
 | `announce`            | `true` for an operation that changes the live machine: its caller is told which other announced jobs are queued or running |
 | `retry_after_reboot` | `true` permits automatic retry of a captured attempt killed by reboot. The default is false. |
@@ -476,7 +402,7 @@ Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
 
 `modules/services/agentctl.nix` renders `/etc/sinnix/agentctl.json`:
 `project_roots`, `event_spool`, `state_dir` and `pools`,
-with each pool as `{parallel, memory_mib}`; `build_output_exempt`
+with each pool as `{parallel}`; `build_output_exempt`
 (`sinnix.services.agentctl.buildOutputExempt`), the worktree names whose build
 output is never examined; and `quota_check`, the command asked before a
 discretionary job is queued. It installs `agentctl`, `wt`, `pueue` and
@@ -487,8 +413,6 @@ declares these units:
 - `agentctl-clean-queue` (hourly: removes tasks finished over 24 hours ago).
 - `agentctl-pools`, which reapplies pool widths whenever pueued starts or the
   configuration changes.
-- `agentctl-admit` (every minute: one [memory admission](#memory-admission)
-  pass).
 
 pueued and the pool slices come from `modules/features/cli/core.nix` and
 `flake/data/runtime-defaults.nix`. The package's test suite drives a private

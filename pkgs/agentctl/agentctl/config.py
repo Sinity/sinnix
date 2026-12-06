@@ -30,28 +30,13 @@ class ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
-class PoolPolicy:
-    """One pueue group's declared parallelism and default memory reservation.
-
-    ``memory_mib`` is what a job of this pool reserves in the job plane when
-    its operation declares no ``admission``; zero admits by slots alone.
-    """
-
-    parallel: int
-    memory_mib: int = 0
-
-
-@dataclass(frozen=True)
 class Config:
     project_roots: tuple[Path, ...]
     event_spool: Path
     state_dir: Path
     agentctl_executable: str
     private_project_catalog: Path | None = None
-    # Each pueue group's declared width and default memory reservation.
-    # `pools apply` writes the widths into the running daemon, which
-    # schedules the tasks; reservations decide when a held job is released.
-    pools: Mapping[str, PoolPolicy] = field(default_factory=dict)
+    pools: Mapping[str, int] = field(default_factory=dict)
     # The file this configuration was read from. Every task agentctl queues
     # carries it as AGENTCTL_CONFIG, so the agentctl calls inside a task read
     # the same projects, state directory and event spool as the one that
@@ -108,29 +93,24 @@ def _parallel(name: str, value: Any) -> int:
     return value
 
 
-def _pools(value: Any) -> dict[str, PoolPolicy]:
+def _pools(value: Any) -> dict[str, int]:
     """The declared groups and their widths."""
     if value is None:
         return {}
     if not isinstance(value, Mapping):
         raise ConfigError("pools must map a pueue group name to its parallelism")
-    parsed: dict[str, PoolPolicy] = {}
+    parsed: dict[str, int] = {}
     for name, declaration in value.items():
         if not isinstance(name, str) or POOL_NAME.fullmatch(name) is None:
             raise ConfigError(f"pools has an invalid pueue group name: {name!r}")
         if not isinstance(declaration, Mapping):
             raise ConfigError(f"pools.{name} must be an object with `parallel`")
-        unknown = set(declaration) - {"parallel", "memory_mib"}
+        unknown = set(declaration) - {"parallel"}
         if unknown:
             raise ConfigError(
                 f"pools.{name} declares unknown field(s): " + ", ".join(sorted(unknown))
             )
-        memory = declaration.get("memory_mib", 0)
-        if not isinstance(memory, int) or isinstance(memory, bool) or memory < 0:
-            raise ConfigError(f"pools.{name}.memory_mib must be a nonnegative integer")
-        parsed[name] = PoolPolicy(
-            parallel=_parallel(name, declaration.get("parallel")), memory_mib=memory
-        )
+        parsed[name] = _parallel(name, declaration.get("parallel"))
     return parsed
 
 

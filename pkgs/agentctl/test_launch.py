@@ -1668,32 +1668,6 @@ def test_every_queued_task_carries_the_config_the_launch_was_started_with(
     assert written["environment"]["AGENTCTL_CONFIG"] == str(location)
 
 
-def test_a_declared_admission_envelope_reaches_the_job_and_its_command(
-    fake_pueue: FakePueue, config: Config, project_root: Path
-) -> None:
-    """The declared side of the comparison a sizing receipt already measures.
-    Breaks if the envelope stops being carried: the workload has no declared
-    number to read, and the job record says nothing about what was expected."""
-    descriptor = project_root / ".agentctl" / "project.toml"
-    descriptor.write_text(
-        descriptor.read_text()
-        + '\n[operations.corpus]\ndescription = "Fixture corpus"\n'
-        + 'exec = ["fixture-corpus"]\npool = "bulk"\n'
-        + "admission = { memory_mib = 12288 }\n"
-    )
-    project = load_project_adapter(project_root)
-
-    started = launch.start_operation(config, project, project.operation("corpus"))
-
-    written = read_launch(config, fake_pueue.task(started["task_id"]))
-    assert written["admission"] == {"memory_mib": 12288, "source": "operation"}
-    assert written["environment"]["AGENTCTL_ADMISSION_MEMORY_MIB"] == "12288"
-    # A reservation, not a limit: it must not become a unit memory bound.
-    assert not any(
-        item.startswith("Memory") for item in written.get("unit_properties", [])
-    )
-
-
 def test_wait_rechecks_terminal_state_at_observer_timeout(
     fake_pueue: FakePueue,
     config: Config,

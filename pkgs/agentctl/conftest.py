@@ -174,12 +174,12 @@ class FakePueue:
                 task, status="Done", result="Killed", exit_code=None
             )
 
-    def restart(self, task_id: int, *, stashed: bool = False) -> None:
+    def restart(self, task_id: int) -> None:
         self.restarted.append(task_id)
         task = self._tasks[task_id]
         self._tasks[task_id] = replace(
             task,
-            status="Stashed" if stashed else "Queued",
+            status="Queued",
             result=None,
             exit_code=None,
             started_at=None,
@@ -413,32 +413,6 @@ def scratch_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
     monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(roots["tmpfs"]))
     monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(roots["nvme"]))
     return roots
-
-
-@pytest.fixture(autouse=True)
-def plane(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """The memory admission reads; never the host's meminfo or agent-ctl.slice.
-
-    Without a call there is no reading, so held jobs start as their pools
-    allow. A test sets the plane's ceiling, current usage and per-unit usage,
-    and the host's available memory.
-    """
-    from agentctl import admission
-
-    state: dict[str, Any] = {"plane": None}
-    monkeypatch.setattr(admission, "read_plane", lambda: state["plane"])
-
-    def set_plane(
-        ceiling_mib: int | None,
-        used_mib: int = 0,
-        units: dict[str, int] | None = None,
-        available_mib: int | None = None,
-    ) -> None:
-        state["plane"] = admission.Plane(
-            ceiling_mib, used_mib, dict(units or {}), available_mib
-        )
-
-    return set_plane
 
 
 @pytest.fixture(autouse=True)

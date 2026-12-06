@@ -25,11 +25,6 @@ exec = ["check"]
 pool = "bulk"
 cache = "tree+environment"
 timeout_seconds = 7200
-# Four evaluation workers, each replaced past 512 MiB, so the peak is about
-# four times that threshold plus the largest single check (about 1 GiB); a
-# measured run peaked at 3.6 GiB. Admission reserves that with margin so a
-# check never lands on an exhausted host.
-admission = { memory_mib = 4608 }
 
 [operations.check_focused]
 retry_after_reboot = true
@@ -44,7 +39,6 @@ description = "Measure who is killed in a memory shortage, how soon, and that he
 exec = ["nix", "build", "--no-link", "--print-out-paths", "--max-jobs", "1", "--cores", "2", ".#heavyChecks.x86_64-linux.memory-stall-vm"]
 pool = "bulk"
 timeout_seconds = 3600
-admission = { memory_mib = 4608 }
 
 [operations.verify_snapshot_restore]
 description = "Restore one small file from an exact scoped Realm or Persist archive and verify its complete digest"
@@ -53,7 +47,6 @@ arguments = "required"
 pool = "bulk"
 result = "json"
 timeout_seconds = 600
-admission = { memory_mib = 2048 }
 
 [operations.compare_preserved_tree]
 description = "Compare explicit source and preserved trees read-only, including content and metadata"
@@ -97,7 +90,6 @@ exec = ["sinnix-sqlite-backup", "--immutable-source", "--verify-only", "--compre
 arguments = "required"
 pool = "bulk"
 timeout_seconds = 28800
-admission = { memory_mib = 4096 }
 unit_properties = ["MemoryHigh=4G", "MemoryMax=5G"]
 
 [operations.verify_job_limits]
@@ -107,7 +99,6 @@ exec = ["python3", "flake/tests/job_limits_native.py"]
 pool = "bulk"
 result = "json"
 timeout_seconds = 120
-admission = { memory_mib = 128 }
 unit_properties = ["MemoryHigh=1G", "MemoryMax=1536M", "MemorySwapMax=0", "IOReadBandwidthMax=/realm 20M", "IOWriteBandwidthMax=/realm 20M"]
 
 [operations.verify_agent_recovery]
@@ -116,7 +107,6 @@ exec = ["python3", "scripts/tests/verify_agent_recovery.py"]
 arguments = "required"
 pool = "bulk"
 timeout_seconds = 1800
-admission = { memory_mib = 2048 }
 
 [operations.gateway_codegen]
 description = "Render the generated gateway catalog and skill from their source"
@@ -242,9 +232,6 @@ exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index", "--retai
 arguments = "required"
 pool = "bulk"
 timeout_seconds = 7200
-# A 3 GiB envelope: the 1 GiB DuckDB buffer allowance leaves headroom for
-# allocations outside the buffer manager.
-admission = { memory_mib = 3072 }
 unit_properties = ["MemoryMax=3G", "MemorySwapMax=0"]
 
 [operations.fs_index_scan]
@@ -252,7 +239,6 @@ description = "Scan managed filesystems and publish one coherent index generatio
 exec = ["sinnix-fs", "scan", "--out-dir", "/realm/state/fs-index"]
 pool = "bulk"
 timeout_seconds = 21600
-admission = { memory_mib = 3072 }
 unit_properties = ["MemoryMax=3G", "MemorySwapMax=0"]
 
 [operations.verify_report_navigation]
@@ -273,7 +259,6 @@ description = "Recover the last 35 days of Xiaomi vendor history through the nor
 exec = ["flock", "--exclusive", "/realm/state/xiaomi-witness/sync.lock", "env", "XIAOMI_CLOUD_WINDOW_DAYS=35", "sinnix", "capture-xiaomi-cloud"]
 pool = "normal"
 timeout_seconds = 1800
-admission = { memory_mib = 1024 }
 
 [operations.filesystem_maintenance]
 description = "Apply a digest-bound filesystem maintenance plan through native owners"
@@ -338,7 +323,6 @@ exec = ["python3", "flake/tests/backup_archive_inventory.py"]
 arguments = "required"
 pool = "bulk"
 timeout_seconds = 1800
-admission = { memory_mib = 4096 }
 
 [operations.backup_snapshot]
 description = "Take native btrbk source snapshots for backup verification"

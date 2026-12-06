@@ -75,7 +75,6 @@ _OPERATION_FIELDS = frozenset(
         "cache",
         "scratch",
         "arguments",
-        "admission",
         "unit_properties",
         "environment",
         "announce",
@@ -84,10 +83,8 @@ _OPERATION_FIELDS = frozenset(
 )
 #: An operation's declared memory envelope, in MiB. One key today; the table
 #: exists so a second dimension does not become a second top-level key.
-ADMISSION_FIELDS = frozenset({"memory_mib"})
 #: A declared envelope larger than this is a typo, not a workload: no pool
 #: slice on this workstation is declared anywhere near it.
-MAX_ADMISSION_MEMORY_MIB = 64 * 1024
 
 
 class ProjectEnvironmentError(ProjectConfigError):
@@ -175,29 +172,6 @@ class WorkspacePolicy:
 
 
 @dataclass(frozen=True)
-class AdmissionEnvelope:
-    """What an operation says it expects to need, to compare a measurement to.
-
-    The measured side already exists wherever a workload sizes itself -- a
-    Polylogue sizing receipt carries a predicted charge, a budget, and its
-    margin. The declared side did not, so there was nothing on this side of
-    the boundary to compare those numbers against, and a workload wanting the
-    pool's ceiling could only mirror the number by hand from Sinnix's slice
-    definition.
-
-    This is a declaration, not a limit. agentctl records it on the job and
-    exports it to the command; it does not impose a unit `MemoryMax` from it,
-    because silently throttling an operation at a number someone wrote in a
-    descriptor is a different decision from letting it state what it expects.
-    """
-
-    memory_mib: int
-
-    def catalog_row(self) -> dict[str, Any]:
-        return {"memory_mib": self.memory_mib}
-
-
-@dataclass(frozen=True)
 class ProjectOperation:
     name: str
     description: str
@@ -208,7 +182,6 @@ class ProjectOperation:
     cache: str = "none"
     scratch: str = "nvme"
     arguments: str = "none"
-    admission: AdmissionEnvelope | None = None
     unit_properties: tuple[str, ...] = ()
     environment: tuple[tuple[str, str], ...] = ()
     # An operation that changes the live machine. `job start` tells its caller
@@ -227,7 +200,6 @@ class ProjectOperation:
             "cache": self.cache,
             "scratch": self.scratch,
             "arguments": self.arguments,
-            "admission": self.admission.catalog_row() if self.admission else None,
             "unit_properties": list(self.unit_properties),
             "announce": self.announce,
             "retry_after_reboot": self.retry_after_reboot,
@@ -366,27 +338,6 @@ def _workspace(raw: Mapping[str, Any], descriptor: Path) -> WorkspacePolicy | No
     return WorkspacePolicy(root=Path(root), default_base=default_base)
 
 
-def _admission(name: str, definition: Any, descriptor: Path) -> AdmissionEnvelope:
-    if not isinstance(definition, Mapping):
-        raise ProjectConfigError(f"operations.{name}.admission must be a table")
-    _warn_unknown(
-        descriptor,
-        f"operation {name} admission",
-        set(definition) - ADMISSION_FIELDS,
-    )
-    memory_mib = definition.get("memory_mib")
-    if (
-        not isinstance(memory_mib, int)
-        or isinstance(memory_mib, bool)
-        or not 1 <= memory_mib <= MAX_ADMISSION_MEMORY_MIB
-    ):
-        raise ProjectConfigError(
-            f"operations.{name}.admission.memory_mib must be an integer between "
-            f"1 and {MAX_ADMISSION_MEMORY_MIB}"
-        )
-    return AdmissionEnvelope(memory_mib=memory_mib)
-
-
 def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation:
     if not name.isidentifier() or not isinstance(definition, Mapping):
         raise ProjectConfigError(
@@ -419,8 +370,6 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
                 f"{MAX_DECLARED_OPERATION_TIMEOUT_SECONDS}"
             )
         fields["timeout_seconds"] = timeout_seconds
-    if "admission" in definition:
-        fields["admission"] = _admission(name, definition["admission"], descriptor)
     properties = _optional_string_list(
         definition.get("unit_properties"), f"operations.{name}.unit_properties"
     )

@@ -4,10 +4,8 @@ Agent work on sinnix-prime can slow itself down or lose its own jobs; it
 cannot take the desktop, the live services or the host with it. Memory is
 held to that by protections: the kernel keeps for the desktop and each live
 service the memory it needs, and reclaims and kills agent work before them.
-Nothing divides the disk between them (see Disk). agentctl starts a job when the memory
-the host has free at that moment covers the job's reservation
-([memory admission](agentctl.md#memory-admission)); pool widths only say how
-many jobs of a kind share the CPU and the disk usefully.
+Pueue starts ready jobs when a slot opens in their group. The cgroup
+limits apply to running jobs, including those started outside the queue.
 
 ## CPU
 
@@ -20,8 +18,8 @@ independently of CPU scheduling.
 Every consumer outside agent work has a protection: memory the kernel keeps
 for it under reclaim (`MemoryMin`, or `MemoryLow` sized to its measured
 working set). A protection costs nothing while its owner does not use it:
-the memory is free, admission counts it as free, and jobs may use it. When
-the owner grows back into its guarantee, the kernel reclaims unprotected
+jobs can use that memory. When the owner grows back into its guarantee, the
+kernel reclaims unprotected
 memory to make room, and agent work is almost all of that. The numbers live
 in `hostMemory` and `agentMemory` in `flake/data/runtime-defaults.nix`.
 
@@ -44,9 +42,8 @@ in `hostMemory` and `agentMemory` in `flake/data/runtime-defaults.nix`.
 Inside agent work: interactive CLIs (`agent-cli.slice`) keep 3 GiB protected
 and have no ceiling; tool commands and MCP servers (`agent-tool.slice`) stop
 at 5. The job plane (`agent-ctl.slice`) stops at what the protections leave,
-14.9 GiB. That ceiling is a backstop, not the admission limit: it ends one
-job that outgrows its reservation before the plane alone can push the
-desktop or a service under its guarantee. A pool slice sets its own limit
+14.9 GiB. The kernel reclaims and, if needed, kills work inside that slice
+when it exceeds the ceiling. A pool slice sets its own limit
 only where it is tighter than the plane's.
 
 The zram store has no line. Its RAM comes from the pages it holds; a full
@@ -55,8 +52,7 @@ overrun, by reclaiming and then killing agent work.
 
 ### When the desktop grows while jobs run
 
-Jobs are admitted into free memory, which includes the unused part of every
-guarantee. When the desktop or a service then grows:
+Jobs can use memory left idle by the desktop and services. When those owners grow:
 
 1. The kernel reclaims unprotected memory first: page cache everywhere, then
    the anonymous memory of agent work, which it compresses into zram (jobs
@@ -70,12 +66,6 @@ guarantee. When the desktop or a service then grows:
 3. If memory still runs out, the kernel kills by OOM score: job units first
    (900), then rebuilds, tool commands, the CLIs; the desktop and services
    rank below all of them (see below).
-
-Admission stops starting new jobs as soon as free memory falls, so this
-happens only to jobs already running. Step 1 needs room in swap: when zram
-is nearly full (past 90%), admission also keeps free memory above 10% of
-`MemTotal`, so that the desktop's growth does not carry the host straight
-into step 2 or 3.
 
 An agent's tool commands and MCP servers share one unit,
 `agent-tool-<agent unit>.service`, which `agent-tool-command` starts with the
@@ -129,8 +119,7 @@ backups) competes with agent work under reclaim, and agent work is the
 largest unprotected consumer.
 
 The Nix daemon's builders run in the system `nix-build.slice`, outside the
-unit of the job or rebuild that asked for them, so admission neither sees
-their memory in advance nor charges it to that job. Their slice stops at
+unit of the job or rebuild that asked for them. Their slice stops at
 6 GiB with no swap: there the kernel ends the largest builder, the daemon
 keeps running and that build fails as out of memory. On 30 November two
 four-core C++ builds grew from 0.2 to 9.9 GiB in 32 s, with the host at

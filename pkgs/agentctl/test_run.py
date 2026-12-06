@@ -988,7 +988,7 @@ def test_cancel_during_preparation_prevents_service_creation(
 def test_property_failures_do_not_hold_the_cancellation_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Unknown unit state after admission does not block cancellation.
+    """Unknown unit state after launch does not block cancellation.
 
     systemd-run's default service mode waits for startup, and Type=exec makes
     its successful return an exec acknowledgement. Property reads happen after

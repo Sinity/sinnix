@@ -1078,32 +1078,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     # The input stays for `pueue restart`: a retry re-executes this same
     # command line. The path travels on as written: a canceller reads that
     # same string out of the task's command to name the unit this run creates.
-    status = run(launch, launch_input=parsed.launch_input)
-    _admit_after(launch)
-    return status
-
-
-def _admit_after(launch: Mapping[str, Any]) -> None:
-    """Release held jobs this one's ended unit made room for.
-
-    Runs only as a pueue task: this task still holds its slot until it exits,
-    so the pass counts it as gone. A failure leaves held jobs for the next
-    pass and never changes this job's outcome.
-    """
-    task_id = os.environ.get("PUEUE_ID", "")
-    if not task_id.isdecimal():
-        return
-    from .admission import admit
-    from .config import load_config
-
-    configured = (launch.get("environment") or {}).get("AGENTCTL_CONFIG")
-    try:
-        admit(
-            load_config(Path(configured) if configured else None),
-            exclude=int(task_id),
-        )
-    except Exception as error:  # noqa: BLE001 - reported, never the job's outcome
-        print(f"agentctl: admission pass failed: {error}", file=sys.stderr)
+    return run(launch, launch_input=parsed.launch_input)
 
 
 if __name__ == "__main__":  # pragma: no cover - console entry point

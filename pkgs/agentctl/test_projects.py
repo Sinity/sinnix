@@ -323,60 +323,6 @@ def test_config_rejects_duplicate_private_project_roots(
         load_config()
 
 
-# ----------------------------------------------- admission keys
-
-
-def test_an_operation_may_declare_its_admission_envelope(tmp_path: Path) -> None:
-    """The measured side already exists on every sizing receipt; without this
-    key there is no declared number to compare it against, and a workload can
-    only mirror a pool ceiling by hand. Breaks if `admission` stops being
-    parsed: the declaration is dropped with a warning and the catalog says
-    nothing about what the operation expects."""
-    root = write_project(tmp_path / "p")
-    descriptor = root / ".agentctl" / "project.toml"
-    base = descriptor.read_text()
-    descriptor.write_text(
-        base
-        + '\n[operations.corpus]\ndescription = "Corpus"\nexec = ["c"]\n'
-        + "admission = { memory_mib = 12288 }\n"
-    )
-
-    operation = load_project_adapter(root).operation("corpus")
-
-    assert operation.admission is not None
-    assert operation.admission.memory_mib == 12288
-    assert operation.catalog_row()["admission"] == {"memory_mib": 12288}
-
-
-@pytest.mark.parametrize(
-    "value",
-    ["0", "-1", "65537", '"12288"', "12288.5", "true"],
-)
-def test_an_unusable_admission_envelope_is_refused(tmp_path: Path, value: str) -> None:
-    """Breaks if the bound is dropped: a typo becomes a declaration nothing
-    can satisfy, and the number a receipt compares against is nonsense."""
-    root = write_project(tmp_path / "p")
-    descriptor = root / ".agentctl" / "project.toml"
-    descriptor.write_text(
-        descriptor.read_text()
-        + '\n[operations.corpus]\ndescription = "Corpus"\nexec = ["c"]\n'
-        + f"admission = {{ memory_mib = {value} }}\n"
-    )
-    with pytest.raises(ProjectConfigError, match="admission.memory_mib"):
-        load_project_adapter(root)
-
-
-def test_every_existing_declaration_keeps_working_without_the_new_keys(
-    project_root: Path,
-) -> None:
-    """The fixture descriptor declares no admission envelope. Breaks if it
-    becomes required."""
-    project = load_project_adapter(project_root)
-
-    assert project.operation("check").admission is None
-    assert project.operation("check").catalog_row()["admission"] is None
-
-
 def test_nix_develop_cache_inputs_route_jobs_through_the_cached_realization(
     tmp_path: Path,
 ) -> None:

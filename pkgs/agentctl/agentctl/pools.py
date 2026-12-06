@@ -6,7 +6,6 @@ import time
 from typing import Any, Mapping
 
 from . import pueue
-from .config import PoolPolicy
 from .pueue import PueueError
 
 # This runs as pueued starts, and the daemon answers only once its socket is
@@ -27,7 +26,7 @@ def _live(wait_seconds: float) -> dict[str, int]:
 
 
 def apply(
-    declared: Mapping[str, PoolPolicy], *, wait_seconds: float = DAEMON_WAIT_SECONDS
+    declared: Mapping[str, int], *, wait_seconds: float = DAEMON_WAIT_SECONDS
 ) -> dict[str, Any]:
     """Bring every declared group to its declared parallelism."""
     live = _live(wait_seconds)
@@ -35,8 +34,7 @@ def apply(
     resized: list[dict[str, Any]] = []
     unchanged: list[str] = []
     for group in sorted(declared):
-        policy = declared[group]
-        slots = policy.parallel
+        slots = declared[group]
         if group not in live:
             pueue.group_add(group, slots)
             created.append({"group": group, "parallel": slots})

@@ -434,9 +434,7 @@ class LocalJobs:
         limit = int(arguments.get("limit") or 50)
         project_id = arguments.get("project_id")
         rows = sorted(
-            job_queries.list_jobs(
-                project_id if isinstance(project_id, str) else None, self.config
-            ),
+            job_queries.list_jobs(project_id if isinstance(project_id, str) else None),
             key=_sort_key,
             reverse=True,
         )

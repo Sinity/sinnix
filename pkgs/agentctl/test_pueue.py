@@ -284,7 +284,7 @@ def test_the_client_environment_carries_no_inherited_secret(
     assert not published & inherited
 
 
-def test_groups_publish_the_whole_admission_policy(stub_pueue: Path) -> None:
+def test_groups_report_current_widths(stub_pueue: Path) -> None:
     assert pueue.groups() == {"agent": 6, "bulk": 1, "default": 1, "pytest": 1}
 
 
@@ -309,11 +309,9 @@ def test_pause_drains_running_tasks_and_resume_names_the_group(
 
 def test_restart_is_the_only_retry(stub_pueue: Path) -> None:
     pueue.restart(4)
-    pueue.restart(5, stashed=True)
 
     assert _calls(stub_pueue) == [
         ["restart", "--in-place", "4"],
-        ["restart", "--in-place", "--stashed", "5"],
     ]
 
 

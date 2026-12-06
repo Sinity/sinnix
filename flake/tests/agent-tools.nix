@@ -390,16 +390,6 @@ in
         assert lib.assertMsg (
           declaredPools ? compile && poolSlices ? agent-ctl-compile
         ) "type and lint checks have a pool and slice of their own";
-        # An agent never holds a reservation that would keep out the builds
-        # it waits on.
-        assert lib.assertMsg (lib.all (name: declaredPools.${name}.memory_mib == 0) [
-          "agent"
-          "codex"
-          "shell-quick"
-          "shell-long"
-          "interactive"
-          "service"
-        ]) "pools whose jobs are agents reserve no memory";
         assert lib.assertMsg
           (
             # Agent work's runaway-prone slices each fit, with the kernel
@@ -809,10 +799,8 @@ in
 
             # Every outer agent wrapper must enter agent-cli.slice before its
             # bootstrap runs. A missing scope launch leaves npm/bootstrap work
-            # in the terminal session and makes the cgroup regression invisible
-            # to admission. The containment pattern is asserted verbatim so
-            # the shipped wrapper and the guard exercised by the
-            # agent-scope-guard fixture cannot diverge.
+            # in the terminal session. Check the shipped wrapper and the
+            # agent-scope-guard fixture use the same containment pattern.
             for wrapper in \
               "$HOME/.local/bin/claude" \
               "$HOME/.local/bin/codex"; do

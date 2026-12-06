@@ -22,13 +22,11 @@ from typing import Any, Callable, Mapping, Sequence
 import tomllib
 from sinnix_lib.atomic import atomic_publish
 
-from . import admission as admission_module
 from . import artifacts, gitcmd, job_queries, pueue
 from .config import Config
 from .launch_input import scratch_path, write_input
 from .limits import CALL_TIMEOUT_SECONDS, SHORT_ID, SYSTEMCTL_TIMEOUT_SECONDS
 from .projects import (
-    AdmissionEnvelope,
     ProjectAdapter,
     ProjectConfigError,
     ProjectOperation,
@@ -297,7 +295,6 @@ def enqueue(
     environment: Mapping[str, str],
     kind: str = "declared-operation",
     scratch: str = "nvme",
-    admission: AdmissionEnvelope | None = None,
     after: Sequence[int] = (),
     stashed: bool = False,
     unit_properties: Sequence[str] = (),
@@ -369,22 +366,6 @@ def enqueue(
         launch["request_digest"] = request_digest
     if unit_properties:
         launch["unit_properties"] = list(unit_properties)
-    # The memory this job reserves in the job plane: its operation's
-    # declaration, else its pool's default. A reserved job is added held and
-    # released by admission once the plane can hold it; the number is also
-    # exported, so a workload's own sizing can compare against it.
-    reserved, source = (
-        (admission.memory_mib, "operation")
-        if admission is not None
-        else (config.pools[group].memory_mib if group in config.pools else 0, "pool")
-    )
-    held = bool(reserved) and not stashed and not after
-    if reserved:
-        launch["admission"] = {"memory_mib": reserved, "source": source}
-        environment["AGENTCTL_ADMISSION_MEMORY_MIB"] = str(reserved)
-        launch["environment"] = environment
-        if held:
-            launch = admission_module.hold(launch)
     if tree_receipt is not None:
         launch["tree_receipt"] = dict(tree_receipt)
     if environment_receipt is not None:
@@ -405,15 +386,9 @@ def enqueue(
             command=(job_queries.QUEUE_RUN_EXECUTABLE, str(input_path)),
             working_directory=working_directory,
             after=after,
-            stashed=stashed or held,
+            stashed=stashed,
             priority=priority,
-            # A held job's deferral is kept by admission, which releases it
-            # only after `deferred.until`; pueue's own delay would bypass it.
-            **(
-                {"delay_seconds": int(deferred["delay_seconds"])}
-                if deferred is not None and not held
-                else {}
-            ),
+            delay_seconds=int(deferred["delay_seconds"]) if deferred is not None else None,
         )
     except PueueGroupError:
         if not (idempotency_key is not None and after):
@@ -423,21 +398,6 @@ def enqueue(
         raise EnqueueUncertain(job_id, error) from error
     launch["queue_task_id"] = task_id
     write_input(input_path, launch)
-    waiting = None
-    if held:
-        try:
-            waiting = next(
-                (
-                    {key: value for key, value in row.items() if key != "task_id"}
-                    for row in admission_module.admit(config)["waiting"]
-                    if row["task_id"] == task_id
-                ),
-                None,
-            )
-        except PueueError:
-            # The job is queued and held; the next pass (a finishing job or
-            # the admission timer) releases it.
-            pass
     task = pueue.task(task_id)
     view = (
         job_queries.job_view(task)
@@ -447,9 +407,6 @@ def enqueue(
     view.update(job_queries.launch_selection(launch))
     if "deferred" in launch:
         view["deferred"] = launch["deferred"]
-    if waiting is not None:
-        view["wait"] = waiting
-        view["phase"] = job_queries.held_phase(waiting)
     return view
 
 
@@ -865,7 +822,6 @@ def _start_operation(
         result_kind=operation.result,
         environment=environment,
         scratch=operation.scratch,
-        admission=operation.admission,
         unit_properties=operation.unit_properties,
         priority=priority,
         job_id=job_id,
@@ -1072,9 +1028,6 @@ def cancel(
                         removed = True
                     else:
                         pueue.kill(task_id)
-    # A cancelled job frees its reservation or its place at the head of the
-    # held jobs.
-    _admit_quietly(config)
     return {
         **job_queries.get_job(task_id, config, job_id),
         "state": "removed" if removed else "stopped",
@@ -1211,26 +1164,9 @@ def retry(
             if interrupted_start is not None:
                 _check_reboot_retry(task, document, interrupted_start)
             artifacts.cancellation_path(Path(log), 0).unlink(missing_ok=True)
-            held = admission_module.reservation(document) > 0
-            if held:
-                path = job_queries.launch_input_path(task)
-                if path is not None:
-                    write_input(path, admission_module.hold(document))
-            pueue.restart(task_id, stashed=held)
-        if held:
-            _admit_quietly(config)
+            pueue.restart(task_id)
     else:
         if not task.terminal:
             raise job_queries.JobError(f"task {task_id} is still {task.status.lower()}")
         pueue.restart(task_id)
     return job_queries.get_job(task_id, config, job_id)
-
-
-def _admit_quietly(config: Config) -> None:
-    """Run an admission pass whose failure the caller's result does not depend
-    on: held jobs stay held, and the next pass (a finishing job or the
-    admission timer) releases them."""
-    try:
-        admission_module.admit(config)
-    except (PueueError, OSError):
-        pass

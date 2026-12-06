@@ -14,9 +14,8 @@ let
     MemorySwapMax = "4G";
   };
   # The Nix daemon and its builders, started on behalf of agent jobs and
-  # rebuilds but outside their units, so admission neither sees nor charges
-  # them. At 00:17 on 30 November two four-core C++ builds grew from 0.2 to
-  # 9.9 GiB in 32 s while the host had 10 GiB available; the old 10G high and
+  # rebuilds but outside their units. On 30 November two four-core C++ builds
+  # grew from 0.2 to 9.9 GiB in 32 s while the host had 10 GiB available; the old 10G high and
   # 12G max sat above that, so nothing fired inside the slice and the
   # emergency killer then in use took four processes host-wide, two of
   # them bystanders. Over the two
@@ -80,11 +79,9 @@ let
     captureProducers = 512;
     protected = desktop + systemLive + userLive + systemServices + systemCritical + captureProducers;
     # The most agent work can hold without pushing the desktop or a service
-    # under its guarantee. It is the job plane's ceiling, a backstop that
-    # ends one runaway job at once; admission, not this, decides how much
-    # memory jobs use. The zram store is no line: its RAM comes from the
-    # pages it holds, and a full store, like any other overrun, is paid for
-    # by reclaiming and killing unprotected agent work.
+    # under its guarantee. The job plane's ceiling contains runaway work.
+    # Zram uses RAM only to hold swapped pages. When it fills, the kernel
+    # reclaims or kills unprotected work.
     agents = ram - kernel - protected;
   };
   agentMemory = {
@@ -403,12 +400,8 @@ rec {
         MemoryMax = "3G";
       };
       # The agentctl job plane: pueued (agent-ctl-work.slice) and every pool
-      # slice below it. agentctl starts a job only when the host's free
-      # memory covers the job's reservation (docs/agentctl.md, memory
-      # admission). The ceiling is the backstop for one job that outgrows
-      # its reservation: the kernel ends the largest job and its owner sees
-      # "out of memory" before the plane can push the desktop or a service
-      # under its guarantee.
+      # slice below it. Pueue group limits control concurrency. The memory
+      # ceiling contains work that exhausts the slice.
       agent-ctl = {
         IOAccounting = true;
         # Give queued work enough CPU to make progress alongside the desktop.
