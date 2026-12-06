@@ -329,7 +329,8 @@ async def _native_project_context(
             ref,
             lambda: runtime._job("job.list", {"project_id": project, "limit": 20}),
         )
-    for name, tool in (("sinex", "sinex_status"), ("polylogue", "status")):
+    for name in ("sinex", "polylogue"):
+        tool = f"{name}_read"
         requested = name in inp.evidence
         component: dict[str, Any] = {
             "name": name,
@@ -344,7 +345,11 @@ async def _native_project_context(
         }
         if requested:
             product = await owner_product(
-                runtime, name, tool, {}, deadline_at=inp.deadline_at
+                runtime,
+                name,
+                tool,
+                {"operation": "status", "format": "json", "arguments": {}},
+                deadline_at=inp.deadline_at,
             )
             component.update(
                 observed_at=datetime.now(timezone.utc).isoformat(),
@@ -354,7 +359,12 @@ async def _native_project_context(
                 component_failures=product.component_failures,
             )
             if product.data is not None:
-                position = product.data.get("commit_seq") if name == "sinex" else None
+                value = product.data.get("value")
+                position = (
+                    value.get("commit_seq")
+                    if name == "sinex" and isinstance(value, dict)
+                    else None
+                )
                 component.update(
                     source_revision=(
                         str(position)

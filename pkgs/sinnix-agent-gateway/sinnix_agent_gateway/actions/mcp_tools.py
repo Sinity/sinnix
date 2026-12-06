@@ -318,8 +318,11 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="Call by server and tool",
                 input={
-                    "target": {"server": "polylogue", "tool": "query"},
-                    "arguments": {"query": "gateway"},
+                    "target": {"server": "polylogue", "tool": "polylogue_read"},
+                    "arguments": {
+                        "operation": "rows",
+                        "arguments": {"selection": "sessions where since:1d | limit 2"},
+                    },
                 },
             ),
         ),

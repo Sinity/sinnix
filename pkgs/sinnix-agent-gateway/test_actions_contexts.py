@@ -398,7 +398,7 @@ def test_optional_status_keeps_native_position_and_global_coverage(
     )
     jobs.responses["job.list"] = {"jobs": [], "truncated": False}
     runtime.mcp_broker = Broker(
-        {"commit_seq": 42, "search_index": {"position": 40, "behind": 2}},
+        {"outcome": "ok", "value": {"commit_seq": 42, "schema_version": 5}},
         failure=failure,
     )
     response = call(
@@ -421,8 +421,12 @@ def test_optional_status_keeps_native_position_and_global_coverage(
     assert part["source_revision"] == "42"
     assert part["revision_kind"] == "owner"
     assert "global" in part["coverage"]["scope"]
-    assert part["data"]["data"]["search_index"]["behind"] == 2
+    assert part["data"]["data"]["value"]["schema_version"] == 5
     assert part["observed_at"]
-    assert [call[:2] for call in runtime.mcp_broker.calls] == [
-        ("sinex", "sinex_status")
+    assert [call[:3] for call in runtime.mcp_broker.calls] == [
+        (
+            "sinex",
+            "sinex_read",
+            {"operation": "status", "format": "json", "arguments": {}},
+        )
     ]
