@@ -1,7 +1,4 @@
-# agent-tool-command against a real user manager: an agent's tool commands
-# share one unit under agent-tool.slice, each in its own leaf cgroup, and the
-# unit ends with the agent. The cgroup moves and the unit's lifetime are what
-# is under test, so this needs a booted systemd, not a sandbox.
+# Scope lifetime and signal delivery need a booted user manager.
 { inputs, ... }:
 {
   perSystem =
@@ -21,7 +18,7 @@
         mkdir -p "$out"
         cd "$out"
         run=agent-tool-command
-        # Two first commands race to start the unit.
+        # Concurrent commands each get their own scope.
         $run 'cat /proc/self/cgroup > race1' &
         $run 'cat /proc/self/cgroup > race2' &
         wait
@@ -35,21 +32,33 @@
         $run 'polylogue internal hook PreToolUse' > hook-command
         $run '/etc/fixture/dots/claude/hooks/probe' > hook-file
         $run 'cat /proc/self/oom_score_adj > oom; echo "$AGENT_TOOL_COMMAND_PID $$" > marker'
-        $run 'echo $$ > long.pid; exec sleep 600' &
+        export SCOPE_FIXTURE='literal $value'
+        export CLAUDE_CODE_SESSION_ID=11111111-1111-4111-8111-111111111111
+        export CLAUDE_CODE_TMPDIR="$out/scratch"
+        $run 'printf "%s\n" "$PWD" "$SCOPE_FIXTURE" "$TMPDIR" > environment'
+        $run 'trap "exit 43" TERM; touch signal-ready; while :; do sleep 0.1; done' &
+        command_pid=$!
+        until test -e signal-ready; do sleep 0.05; done
+        kill -TERM "$command_pid"
+        wait "$command_pid"
+        echo $? > signal-status
+        $run -- setsid ${pkgs.bash}/bin/bash -c 'echo $$ > long.pid; exec sleep 600' &
+        $run 'setsid sh -c "echo \$\$ > detached.pid; exec sleep 600" </dev/null >/dev/null 2>&1 &'
         ZDOTDIR=/etc/fixture-zsh ${pkgs.zsh}/bin/zsh -lc 'cat /proc/self/cgroup > zsh-login'
         touch ready
         exec sleep infinity
       '';
-      # An agent whose commands cannot reach the user manager.
+      # A command cannot run uncontained if the user manager is unreachable.
       agentWithoutManager = pkgs.writeShellScript "fixture-agent-without-manager" ''
         set -u
         export PATH=/run/current-system/sw/bin:$PATH SHELL=${pkgs.bash}/bin/bash
         out="$XDG_RUNTIME_DIR/atc-without-manager"
         mkdir -p "$out/runtime"
         cd "$out"
-        XDG_RUNTIME_DIR="$out/runtime" agent-tool-command 'cat /proc/self/cgroup > command; exit 5'
+        export XDG_RUNTIME_DIR="$out/runtime"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$out/runtime/bus"
+        agent-tool-command 'touch command' 2> error
         echo $? > status
-        XDG_RUNTIME_DIR="$out/runtime" ZDOTDIR=/etc/fixture-zsh ${pkgs.zsh}/bin/zsh -lc 'cat /proc/self/cgroup > zsh-login'
         touch ready
       '';
     in
@@ -67,6 +76,7 @@
           environment.systemPackages = [
             agentToolCommand
             pkgs.zsh
+            pkgs.util-linux
             (pkgs.writeShellScriptBin "polylogue" ''
               exec ${cgroupProbe}
             '')
@@ -86,9 +96,8 @@
           user = f"{as_user} systemctl --user"
           out = "/run/user/1000/atc"
           root = "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service"
-          unit = "agent-tool-fixture-agent.service"
-          unit_cgroup = f"{root}/agent.slice/agent-tool.slice/{unit}"
-          leaf = re.compile(rf"^0::/user\.slice/user-1000\.slice/user@1000\.service/agent\.slice/agent-tool\.slice/{re.escape(unit)}/cmd-\d+$")
+          tool_slice = f"{root}/agent.slice/agent-tool.slice"
+          leaf = re.compile(r"^0::/user\.slice/user-1000\.slice/user@1000\.service/agent\.slice/agent-tool\.slice/run-[^/]+\.scope$")
 
           def read(path):
               return machine.succeed(f"cat {path}").strip()
@@ -107,23 +116,24 @@
               assert "/agent-tool.slice/" not in here, here
               assert machine.succeed(f"{user} list-units --no-legend 'agent-tool-*'").strip() == ""
 
-          with subtest("an agent's commands share one unit, one leaf cgroup each"):
+          with subtest("each of an agent's commands has its own scope"):
               launch("fixture-agent", "${agent}")
               machine.wait_until_succeeds(f"test -e {out}/ready", timeout=60)
-              for name in ("race1", "race2", "seq1", "seq2", "seq3", "argv", "zsh-login"):
-                  assert leaf.match(read(f"{out}/{name}")), (name, read(f"{out}/{name}"))
-              leaves = {read(f"{out}/{name}") for name in ("race1", "race2", "seq1", "seq2", "seq3", "argv")}
-              assert len(leaves) == 6, leaves
-              units = machine.succeed(f"{user} list-units --no-legend --plain 'agent-tool-*'").split()
-              assert units[0] == unit and units.count(unit) == 1, units
-              assert machine.succeed(f"{user} list-units --no-legend --plain 'run-*.scope'").strip() == ""
-              journal = machine.succeed("journalctl _UID=1000 -o cat --no-pager")
-              assert journal.count("Started Agent tool commands.") == 1, journal
-              assert "Started Agent tool command." not in journal, journal
+              names = ("race1", "race2", "seq1", "seq2", "seq3", "argv", "zsh-login")
+              scopes = {read(f"{out}/{name}") for name in names}
+              assert len(scopes) == len(names), scopes
+              for scope in scopes:
+                  assert leaf.match(scope), scope
 
           with subtest("a command keeps its PID, status, OOM rank and mark"):
               assert read(f"{out}/pid.outer") == read(f"{out}/pid.inner")
               assert read(f"{out}/status") == "7"
+              assert read(f"{out}/signal-status") == "43"
+              assert read(f"{out}/environment").splitlines() == [
+                  out,
+                  "literal $value",
+                  f"{out}/scratch/claude-1000/session-tmp/11111111-1111-4111-8111-111111111111",
+              ]
               assert read(f"{out}/oom") == "800"
               mark, pid = read(f"{out}/marker").split()
               assert mark == pid, (mark, pid)
@@ -132,30 +142,33 @@
               for name in ("hook-command", "hook-file"):
                   assert read(f"{out}/{name}").endswith("/agent-cli.slice/fixture-agent.scope"), read(f"{out}/{name}")
 
-          with subtest("each leaf has the memory controller and finished ones are removed"):
-              long_pid = read(f"{out}/long.pid")
-              machine.succeed(f"test -e {unit_cgroup}/cmd-{long_pid}/memory.oom.group")
-              assert read(f"{unit_cgroup}/cgroup.procs") == ""
-              machine.wait_until_succeeds(
-                  f"test \"$(ls -d {unit_cgroup}/cmd-* | tr '\\n' ' ')\" = '{unit_cgroup}/cmd-{long_pid} '",
-                  timeout=90,
-              )
+          with subtest("systemd collects finished scopes and binds live scopes to the agent"):
+              machine.wait_until_succeeds(f"test -s {out}/long.pid && test -s {out}/detached.pid")
+              live_pids = [read(f"{out}/long.pid"), read(f"{out}/detached.pid")]
+              live_scopes = []
+              for pid in live_pids:
+                  cgroup = read(f"/proc/{pid}/cgroup")
+                  assert leaf.match(cgroup), cgroup
+                  scope = cgroup.rsplit("/", 1)[1]
+                  props = machine.succeed(f"{user} show {scope} -p BindsTo --value").strip()
+                  assert props == "fixture-agent.scope", props
+                  machine.succeed(f"test -e {tool_slice}/{scope}/memory.oom.group")
+                  live_scopes.append(scope)
+              for scope in scopes:
+                  finished = scope.rsplit("/", 1)[1]
+                  machine.wait_until_fails(f"test -e {tool_slice}/{finished}")
 
-          with subtest("the unit and its commands end with the agent"):
-              machine.succeed(f"kill -0 {long_pid}")
               machine.succeed(f"{user} kill --kill-whom=all fixture-agent.scope")
-              machine.wait_until_fails(f"{user} is-active --quiet {unit}", timeout=30)
-              machine.wait_until_fails(f"kill -0 {long_pid}", timeout=30)
-              machine.wait_until_fails(f"test -e {unit_cgroup}", timeout=30)
+              for scope, pid in zip(live_scopes, live_pids):
+                  machine.wait_until_fails(f"test -e {tool_slice}/{scope}", timeout=30)
+                  machine.wait_until_fails(f"test -e /proc/{pid}/cgroup", timeout=30)
 
-          with subtest("without the user manager a command runs where it stands"):
+          with subtest("a command under an agent fails if its scope cannot be created"):
               launch("fixture-agent-without-manager", "${agentWithoutManager}")
               lone = "/run/user/1000/atc-without-manager"
               machine.wait_until_succeeds(f"test -e {lone}/ready", timeout=60)
-              assert read(f"{lone}/status") == "5"
-              for name in ("command", "zsh-login"):
-                  assert read(f"{lone}/{name}").endswith("/agent-cli.slice/fixture-agent-without-manager.scope"), read(f"{lone}/{name}")
-              assert machine.succeed(f"{user} list-units --no-legend 'agent-tool-*'").strip() == ""
+              assert read(f"{lone}/status") != "0"
+              machine.succeed(f"test ! -e {lone}/command && test -s {lone}/error")
         '';
       };
     };

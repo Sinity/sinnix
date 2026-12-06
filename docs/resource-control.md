@@ -67,16 +67,14 @@ Jobs can use memory left idle by the desktop and services. When those owners gro
    (900), then rebuilds, tool commands, the CLIs; the desktop and services
    rank below all of them (see below).
 
-An agent's tool commands and MCP servers share one unit,
-`agent-tool-<agent unit>.service`, which `agent-tool-command` starts with the
-agent's first command and which stops when the agent's own unit does. Each
-command runs in its own leaf cgroup of that unit (`cmd-<pid>`) with the memory
-controller enabled, so the kernel and memory-stall-killer act on one command;
-the unit's own process removes the leaves of finished commands. A unit per
-command would be a journal line per command, with no end recorded for a scope.
-A helper launch of an agent CLI that is not a session (a version or help
-query, Codex's `app-server proxy`) stays where it was started and gets no
-unit.
+Each agent tool command or stdio MCP server started from the agent slice
+runs in a transient scope under `agent-tool.slice`. Systemd stops the scope
+and all its processes when the agent's unit ends. The command keeps its
+environment, working directory, PID, signals, and terminal. Scope creation
+requires the user manager and logs one start at a fixed description. Short
+hooks and the status line stay in the agent's unit. Commands in queued jobs
+stay in the job's unit. Agent CLI version and help queries and Codex's
+`app-server proxy` run in the caller's unit.
 
 Each live service also has a ceiling that ends a leak inside its own unit:
 
