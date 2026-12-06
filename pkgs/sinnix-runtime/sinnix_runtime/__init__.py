@@ -1,1 +1,1 @@
-"""Native machine observations, health notifications and operator state."""
+"""Native machine observations, health notifications and subscription usage."""

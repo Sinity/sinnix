@@ -45,15 +45,7 @@
       );
       actual = evaluated.config.systemd.user;
       pythonWith =
-        extras:
-        pkgs.python3.withPackages (
-          _:
-          extras
-          ++ [
-            sinnixScriptRegistry.packageSet.sinnix-lib
-            sinnixScriptRegistry.packageSet.sinnix-runtime
-          ]
-        );
+        extras: pkgs.python3.withPackages (_: extras ++ [ sinnixScriptRegistry.packageSet.sinnix-lib ]);
       fixtureHyprctl = pkgs.writeShellScriptBin "hyprctl" "echo '[]'";
       fixtureAgentctl = pkgs.writeShellScriptBin "agentctl" "echo '[]'";
       dispatcher = import ../cli-dispatcher.nix {

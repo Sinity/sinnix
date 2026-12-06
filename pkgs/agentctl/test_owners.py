@@ -12,7 +12,6 @@ import pytest
 from agentctl import owners
 
 RUNNING = "11111111-2222-4333-8444-555555555555"
-PARKED = "22222222-2222-4333-8444-555555555555"
 ENDED = "33333333-2222-4333-8444-555555555555"
 STOPPED = "44444444-2222-4333-8444-555555555555"
 
@@ -25,7 +24,6 @@ def layout(tmp_path, monkeypatch, fake_pueue, config, scratch_roots):
     for directory in (root, worktrees, cache / str(os.getuid())):
         directory.mkdir(parents=True)
     monkeypatch.setattr(owners, "TEMPORARY_ROOT", root)
-    monkeypatch.setattr(owners, "PARKING", tmp_path / "parking")
     monkeypatch.setattr(owners.build_output, "worktree_roots", lambda _: [worktrees])
     monkeypatch.setenv("SINNIX_CARGO_CACHE_ROOT", str(cache))
     monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(root / "agentctl"))
@@ -70,15 +68,13 @@ def test_session_trees_name_their_session_and_loose_names_are_unowned(
 ):
     root, _, _, _ = layout
     base = root / f"claude-{os.getuid()}"
-    for session in (RUNNING, PARKED, ENDED, STOPPED):
+    for session in (RUNNING, ENDED, STOPPED):
         (base / "-realm-project-x" / session).mkdir(parents=True)
     (base / "session-tmp" / ENDED).mkdir(parents=True)
     (base / "corpus").mkdir()
     (base / "notes.log").write_text("synthetic")
     (base / ".ended").mkdir()
     (base / ".ended" / ENDED).touch()
-    (owners.PARKING).mkdir()
-    (owners.PARKING / PARKED).touch()
     holder = subprocess.Popen(
         ["sleep", "30"], env={**os.environ, "CLAUDE_CODE_SESSION_ID": RUNNING}
     )
@@ -89,10 +85,9 @@ def test_session_trees_name_their_session_and_loose_names_are_unowned(
         holder.wait()
     project = base / "-realm-project-x"
     assert rows[str(project / RUNNING)]["state"] == "session is open"
-    assert "parked" in rows[str(project / PARKED)]["state"]
     assert "removal pending" in rows[str(project / ENDED)]["state"]
     assert "until resumed" in rows[str(project / STOPPED)]["state"]
-    for session in (RUNNING, PARKED, ENDED, STOPPED):
+    for session in (RUNNING, ENDED, STOPPED):
         assert rows[str(project / session)]["owner"] == f"session {session}"
     assert rows[str(base / "corpus")]["owner"] is None
     assert rows[str(base / "notes.log")]["owner"] is None

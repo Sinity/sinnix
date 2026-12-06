@@ -27,7 +27,6 @@ class SessionScratch(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         self.base = self.root / f"claude-{os.getuid()}"
-        hook.PARKING = self.root / "parking"
         self.trees = {}
         for session in (ENDED, OTHER):
             for group in ("-realm-project-x", "session-tmp"):
@@ -56,18 +55,6 @@ class SessionScratch(unittest.TestCase):
         hook.remove_ended(self.base, wait=0)
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
         self.assertEqual(list((self.base / ".released").iterdir()), [])
-
-    def test_a_parked_session_keeps_its_trees_once(self):
-        hook.PARKING.mkdir()
-        (hook.PARKING / ENDED).touch()
-        self.assertFalse(self.end())
-        hook.remove_ended(self.base, wait=0)
-        self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
-        self.assertFalse((hook.PARKING / ENDED).exists())
-        # Resumed and ended again without parking, it goes.
-        self.assertTrue(self.end())
-        hook.remove_ended(self.base, wait=0)
-        self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
 
     def test_a_process_still_in_the_session_keeps_it_until_the_next_end(self):
         for holder in (
@@ -102,7 +89,6 @@ class SessionScratch(unittest.TestCase):
     def test_the_hook_returns_at_once_and_its_remover_finishes(self):
         environment = {**os.environ, "CLAUDE_CODE_TMPDIR": str(self.root)}
         environment.pop("CLAUDE_CODE_SESSION_ID", None)
-        environment["SINNIX_PARKING_DIR"] = str(self.root / "parking")
         started = time.monotonic()
         subprocess.run(
             [sys.executable, str(HOOK)],

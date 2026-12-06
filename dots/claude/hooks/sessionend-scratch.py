@@ -8,11 +8,8 @@ gives its tool commands. When the session ends this hook records the end in
 ``.ended/<session-id>`` and starts a detached remover, so the harness never
 waits on a large deletion.
 
-A session being parked (``sinnix sessions park``) is meant to be resumed: the
-parking tool leaves ``/realm/state/hub/parking/<session-id>`` before it ends
-the process, and this hook consumes that marker and keeps the scratch. A
-session that never reaches SessionEnd (killed, crashed) is resumable too and
-keeps its scratch; resuming it and ending it later removes it.
+A session that never reaches SessionEnd (killed, crashed) remains resumable
+and keeps its scratch. Resuming it and ending it later removes the trees.
 
 The remover waits while any process still carries the session id or works
 inside its directories (a tool command finishing after the session), up to
@@ -36,7 +33,6 @@ import time
 from pathlib import Path
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-PARKING = Path(os.environ.get("SINNIX_PARKING_DIR", "/realm/state/hub/parking"))
 WAIT_SECONDS = 600
 POLL_SECONDS = 5
 
@@ -130,10 +126,6 @@ def on_session_end(payload: dict, base: Path) -> bool:
     """Record the end; True when a remover should run."""
     session = payload.get("session_id")
     if not isinstance(session, str) or not SESSION_ID.fullmatch(session):
-        return False
-    marker = PARKING / session
-    if marker.exists():
-        marker.unlink(missing_ok=True)
         return False
     if not session_trees(base, session):
         return False

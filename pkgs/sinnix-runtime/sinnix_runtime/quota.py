@@ -14,9 +14,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Mapping
 
-from . import sources
+from sinnix_lib.process import run
 
 DEFAULT_THRESHOLD_PERCENT = 85.0
 WEEK_MINUTES = 7 * 24 * 60
@@ -96,13 +98,80 @@ def verdict(
     }
 
 
+def utc(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
+
+
+def claude_usage() -> dict[str, Any]:
+    """Claude subscription usage from the existing ``claude-quota`` tool."""
+    result = run(["claude-quota", "status", "--json"], timeout=30)
+    if not result.ok:
+        detail = result.error or result.stderr.strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"claude-quota: {detail[:200]}")
+    value = json.loads(result.stdout)
+    return {
+        "seven_day_percent": value.get("seven_day"),
+        "seven_day_resets_at": (
+            utc(value["seven_day_resets_at"])
+            if value.get("seven_day_resets_at")
+            else None
+        ),
+    }
+
+
+def codex_usage(sessions: Path | None = None) -> dict[str, Any]:
+    """The rate limits the newest Codex session last reported.
+
+    Reads the tail of one session file; Codex writes its limits there after
+    each turn.
+    """
+    sessions = sessions or Path.home() / ".codex" / "sessions"
+    newest: Path | None = None
+
+    def newest_directory(parent: Path) -> list[Path]:
+        return sorted(
+            (entry for entry in parent.iterdir() if entry.is_dir()), reverse=True
+        )
+
+    for year in newest_directory(sessions)[:1]:
+        for month in newest_directory(year)[:1]:
+            for day in newest_directory(month)[:2]:
+                files = sorted(day.glob("rollout-*.jsonl"), reverse=True)
+                if files:
+                    newest = files[0]
+                    break
+    if newest is None:
+        raise RuntimeError("no Codex session file found")
+    with open(newest, "rb") as handle:
+        handle.seek(max(0, newest.stat().st_size - 400_000))
+        tail = handle.read().decode("utf-8", "replace")
+    position = tail.rfind('"rate_limits":')
+    if position < 0:
+        raise RuntimeError("the newest Codex session reports no limits yet")
+    limits, _ = json.JSONDecoder().raw_decode(tail, position + len('"rate_limits":'))
+    windows = []
+    for name in ("primary", "secondary"):
+        window = limits.get(name)
+        if isinstance(window, dict):
+            windows.append(
+                {
+                    "window_minutes": window.get("window_minutes"),
+                    "used_percent": window.get("used_percent"),
+                    "resets_at": (
+                        utc(window["resets_at"]) if window.get("resets_at") else None
+                    ),
+                }
+            )
+    return {"windows": windows}
+
+
 def read_limits() -> dict[str, Any]:
     """Current usage from the owners: ``claude-quota`` and the newest Codex
     session file. A provider that cannot be read carries its error."""
     limits: dict[str, Any] = {}
     for name, collect in (
-        ("claude", sources.claude_usage),
-        ("codex", sources.codex_usage),
+        ("claude", claude_usage),
+        ("codex", codex_usage),
     ):
         try:
             limits[name] = collect()

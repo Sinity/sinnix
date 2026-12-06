@@ -15,7 +15,8 @@ let
   username = config.sinnix.user.name;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   scrollbackDir = "${config.sinnix.paths.capturePaths.kitty-scrollback}";
-  progressDir = "${config.sinnix.paths.stateRoot}/hub/capture-progress";
+  progressRoot = "${config.sinnix.paths.stateRoot}/hub";
+  progressDir = "${progressRoot}/capture-progress";
   progressPath = "${progressDir}/kitty-scrollback";
   cfg = config.sinnix.services.capture-kitty-scrollback;
 in
@@ -65,7 +66,10 @@ mkServiceModule {
         };
       }
       {
-        systemd.tmpfiles.rules = [ "d ${progressDir} 0700 ${username} users -" ];
+        systemd.tmpfiles.rules = [
+          "d ${progressRoot} 0700 ${username} users -"
+          "d ${progressDir} 0700 ${username} users -"
+        ];
       }
     ];
 } args

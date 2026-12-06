@@ -2,7 +2,7 @@
 # @sinnix-package
 # description: Save and restore the desktop's working session across boots
 # runtimeInputs: hyprland kitty libnotify systemd @agentctl
-# pythonPackages: @sinnix-lib @sinnix-runtime
+# pythonPackages: @sinnix-lib
 """Snapshot only the data needed to reopen windows, conversations and jobs."""
 
 import argparse
@@ -14,24 +14,31 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 from sinnix_lib.atomic import atomic_publish
-from sinnix_runtime.operator_state.sessions import (
-    CODEX_NOT_INTERACTIVE,
-    _agent_name,
-    _argv,
-    _stat_fields,
-    claude_config_dir,
-    claude_processes,
-    codex_transcript,
-)
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 BOOT_ID = re.compile(r"[0-9a-f]{32}")
 RESUME = {"claude": ("claude", "--resume"), "codex": ("codex", "resume")}
 TOOL_TIMEOUT = 5
 SNAPSHOTS_TO_KEEP = 3
+CODEX_NOT_INTERACTIVE = frozenset(
+    {
+        "exec",
+        "app-server",
+        "mcp",
+        "mcp-server",
+        "login",
+        "logout",
+        "completion",
+        "apply",
+        "cloud",
+        "sandbox",
+        "debug",
+    }
+)
 
 
 def call(*argv):
@@ -91,6 +98,65 @@ def previous_boot():
     return boot if BOOT_ID.fullmatch(boot) else None
 
 
+def claude_config_dir() -> Path:
+    if root := os.environ.get("CLAUDE_CONFIG_DIR"):
+        return Path(root)
+    managed = Path.home() / ".config" / "claude"
+    return managed if (managed / "sessions").is_dir() else Path.home() / ".claude"
+
+
+def stat_fields(proc: Path, pid: int) -> list[str] | None:
+    """``/proc/<pid>/stat`` after the command name: state is index 0."""
+    try:
+        text = (proc / str(pid) / "stat").read_text()
+    except OSError:
+        return None
+    return text.rsplit(")", 1)[-1].split()
+
+
+def process_arguments(proc: Path, pid: int) -> list[str]:
+    try:
+        raw = (proc / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return []
+    return [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+
+
+def claude_processes(config_dir: Path, proc: Path) -> Iterator[tuple[int, str, str]]:
+    """Live interactive registry entries checked against the process start time."""
+    for entry in sorted((config_dir / "sessions").glob("*.json")):
+        try:
+            record = json.loads(entry.read_text())
+            pid, session = int(record["pid"]), str(record["sessionId"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        fields = stat_fields(proc, pid)
+        # A reused process id is another process: its start time differs.
+        if (
+            not fields
+            or len(fields) <= 19
+            or str(record.get("procStart")) != fields[19]
+        ):
+            continue
+        if record.get("kind") != "interactive":
+            continue
+        yield pid, session, record.get("cwd") or ""
+
+
+def codex_transcript(process: Path) -> Path | None:
+    try:
+        for link in (process / "fd").iterdir():
+            try:
+                target = os.readlink(link)
+            except OSError:
+                continue
+            if "/rollout-" in target and target.endswith(".jsonl"):
+                return Path(target)
+    except OSError:
+        pass
+    return None
+
+
 def proc_rows(proc):
     """Return same-user processes with a stable parent and terminal view."""
     rows = {}
@@ -103,7 +169,7 @@ def proc_rows(proc):
         except OSError:
             continue
         pid = int(entry.name)
-        fields = _stat_fields(proc, pid)
+        fields = stat_fields(proc, pid)
         if fields and len(fields) > 19:
             rows[pid] = fields
     return rows
@@ -139,8 +205,12 @@ def terminal_details(window, rows, claude, proc):
             session, cwd = claude[pid]
             harness = "claude"
         else:
-            argv = _argv(proc, pid)
-            if _agent_name(argv) != "codex" or CODEX_NOT_INTERACTIVE & set(argv[1:]):
+            argv = process_arguments(proc, pid)
+            if (
+                not argv
+                or Path(argv[0]).name != "codex"
+                or CODEX_NOT_INTERACTIVE & set(argv[1:])
+            ):
                 continue
             transcript = codex_transcript(proc / str(pid))
             session = transcript.stem[-36:] if transcript else ""
@@ -226,8 +296,8 @@ def snapshot(root, boot, proc, runtime):
     clients = json.loads(call("hyprctl", "-j", "clients"))
     rows = proc_rows(proc)
     claude = {
-        pid: (session, record.get("cwd") or "")
-        for pid, session, record, _ in claude_processes(claude_config_dir(), proc)
+        pid: (session, cwd)
+        for pid, session, cwd in claude_processes(claude_config_dir(), proc)
     }
     kitty = kitty_windows(kitty_inventory(runtime), clients, rows, claude, proc)
     chrome = any(
@@ -236,7 +306,7 @@ def snapshot(root, boot, proc, runtime):
     )
     if not chrome:
         for pid in rows:
-            argv = _argv(proc, pid)
+            argv = process_arguments(proc, pid)
             if (
                 argv
                 and Path(argv[0]).name == "chrome"

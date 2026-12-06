@@ -38,11 +38,8 @@ up to ten minutes while a process still carries the session's
 tree into `claude-<uid>/.released/` and deletes it. A tree still held after
 that stays recorded as ended and goes at the next session's end.
 
-A session that is meant to come back keeps its scratch. `sinnix sessions park`
-leaves `/realm/state/hub/parking/<session-id>` before it ends the process; the
-hook consumes that marker and removes nothing, so the resumed session finds
-its scratchpad. A session that never reaches its end hook (killed, crashed)
-is resumable and keeps its scratch too; once resumed and ended, it goes.
+A session that never reaches its end hook (killed, crashed) remains resumable
+and keeps its scratch. Once it resumes and ends, the hook removes the trees.
 Other names under `claude-<uid>/` and other top-level `claude-*` folders have
 no recorded owner; whoever names a folder removes it.
 

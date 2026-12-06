@@ -105,7 +105,7 @@ in
       };
 
       # A Claude Code session's scratch goes with the session's end, stays for
-      # a parked session and while a process still works in it.
+      # a stopped session and while a process still works in it.
       checks.claude-session-scratch = mkRuntimeCheck system {
         name = "claude-session-scratch";
         nativeBuildInputs = [ inputs.nixpkgs.legacyPackages.${system}.python3 ];

@@ -88,8 +88,7 @@ time; the declaration adds visibility at the moment of asking. `job start`
 records the commit the checkout stands on, and when other announced jobs are
 queued or running it prints one line per job on stderr (label, task, phase,
 since when, the calling session and its commit) and returns them as
-`announced_ahead`. The new job is queued as usual. `sinnix state` lists them
-under Activations.
+`announced_ahead`. The new job is queued as usual.
 
 ### Discretionary jobs
 
@@ -98,10 +97,8 @@ then runs the configured `quota_check` command. When it answers that the
 subscription is above its threshold and names the reset time, the job is added
 held (pueue's delayed enqueue) and pueue releases it by itself a minute after
 that reset. The launch input records `deferred` (`reason`, `until`); the start
-prints it, and `job snapshot` and `sinnix state` show it as the reason the job
-waits. A job with a memory reservation is instead held by admission, which
-releases it no earlier than `until`; pueue's delay would put it in its pool
-unadmitted. A check that is absent, fails, or names no reset time defers nothing.
+prints it, and `job snapshot` shows why the job waits. Admission holds jobs
+with a memory reservation and releases them no earlier than `until`. A check that is absent, fails, or names no reset time defers nothing.
 agentctl never marks a job discretionary by itself: an ordinary `job start`
 does not run the check.
 

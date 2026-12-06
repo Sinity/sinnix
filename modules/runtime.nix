@@ -406,9 +406,6 @@ in
         resourceClass = "background";
         notifyOnFailure = true;
       };
-      # Path claims, parked sessions and the operator-state memory
-      # (sinnix_runtime.operator_state).
-      systemd.tmpfiles.rules = [ "d /realm/state/hub 0700 ${cfg.user.name} users -" ];
     })
     {
       assertions =

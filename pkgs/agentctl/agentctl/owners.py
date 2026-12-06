@@ -25,7 +25,6 @@ from .job_queries import job_id_of
 from .launch_input import scratch_root
 
 TEMPORARY_ROOT = Path(os.environ.get("SINNIX_TEMPORARY_ROOT", "/realm/tmp/work"))
-PARKING = Path("/realm/state/hub/parking")
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 DEVSHELL = re.compile(r"nix-shell\..+|nix-develop-.+")
 # Producers that name their scratch after their own PID (docs/scratch.md).
@@ -122,8 +121,6 @@ def _session_rows(base: Path, live: set[str], carried: set[str]) -> list[dict[st
             owner = f"session {session}"
             if session in live or session in carried:
                 rows.append(_row(tree, owner, "session is open"))
-            elif (PARKING / session).exists():
-                rows.append(_row(tree, owner, "session parked; kept for its resume"))
             elif session in ended:
                 rows.append(_row(tree, owner, "session ended; removal pending"))
             else:
