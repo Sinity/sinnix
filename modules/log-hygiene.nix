@@ -41,7 +41,8 @@
         StandardError = lib.mkDefault "journal";
       };
 
-      # udevmon logs JSON stats constantly (thousands of messages an hour).
+      # udevmon's stdout is dropped; the jobs' stderr (grab-when-released,
+      # intercept-bounce's bounces and statistics) reaches the journal.
       interception-tools.serviceConfig = {
         # mkForce: the keyboard/intercept-bounce stack re-enables journal
         # output via mkDefault.

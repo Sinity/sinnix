@@ -22,14 +22,14 @@ let
     "${interceptBouncePkg}/bin/intercept-bounce"
     "--debounce-time"
     "40ms"
-    # Each periodic report is ~830 lines of pretty JSON per keyboard device
-    # (three device nodes), 10,000 journal entries a day at 6h. A daily
-    # report keeps the chatter statistics; individual bounces are still
-    # logged by --log-bounces.
+    # Statistics go to stderr daily and at exit, in the plain-text form: the
+    # JSON form is ~830 lines per device node, and the exit dump of a stop
+    # exhausted journald's per-unit rate limit (7,016 lines suppressed on
+    # 2026-12-07), which would also drop the next start's grab-when-released
+    # line. Individual bounces are still logged by --log-bounces.
     "--log-interval"
     "24h"
     "--log-bounces"
-    "--stats-json"
   ];
   # scribe-tap does no window/app attribution: root-privileged compositor
   # polling does not work against this host's Hyprland runtime layout, so
