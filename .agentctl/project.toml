@@ -102,6 +102,13 @@ result = "json"
 timeout_seconds = 120
 unit_properties = ["MemoryHigh=1G", "MemoryMax=1536M", "MemorySwapMax=0", "IOReadBandwidthMax=/realm 20M", "IOWriteBandwidthMax=/realm 20M"]
 
+[operations.verify_agent_assignments]
+description = "Live check: a Claude Code supervisor's workflow agents record declared assignments; an injected early exit is reconciled and retried (scripts/tests/verify_agent_assignments.sh)"
+exec = ["bash", "scripts/tests/verify_agent_assignments.sh"]
+arguments = "required"
+pool = "shell-long"
+timeout_seconds = 1800
+
 [operations.verify_agent_recovery]
 description = "Verify pinned CLI recovery and native versions in an isolated HOME"
 exec = ["python3", "scripts/tests/verify_agent_recovery.py"]
