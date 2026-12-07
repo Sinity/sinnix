@@ -28,7 +28,7 @@ mkServiceModule {
     intervalSec = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1800;
-      description = "Seconds between capture attempts. The run fails if the enrolled phone cannot be reached over adb.";
+      description = "Seconds between capture attempts. A run that cannot reach the enrolled phone over adb ends successfully without pulling.";
     };
   };
   surface = {
@@ -77,6 +77,9 @@ mkServiceModule {
       description = "Pull the phone's system log and preserve BCR calls";
       manager = "user";
       execStart = "${scriptPkgs.sinnix-phone}/bin/sinnix-phone logcat";
+      # 75: no adb transport to the phone, the expected state while it is
+      # away; the phone-logcat capture's staleness check covers a long absence.
+      serviceConfig.SuccessExitStatus = 75;
       timer = {
         onBootSec = "5min";
         intervalSec = cfg.intervalSec;

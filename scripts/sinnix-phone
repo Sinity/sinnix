@@ -1912,9 +1912,11 @@ logcat)
   # separate privileged app whose staging file is more authoritative than its
   # document-provider export.
   if ! adb_any get-state >/dev/null 2>&1; then
-    echo "logcat: no authenticated ADB transport to the enrolled phone" >&2
-    echo "        check Wireless debugging and LAN discovery, or use authorized USB" >&2
-    exit 1
+    # The phone is away or Wireless debugging is off: nothing to pull. Exit 75
+    # (EX_TEMPFAIL), which the scheduled unit counts as success; the capture's
+    # staleness check reports a phone that stays away.
+    echo "logcat: no authenticated ADB transport to the enrolled phone (Wireless debugging, LAN discovery or authorized USB)" >&2
+    exit 75
   fi
   ensure_device_capture_settings
   # Android can leave its always-on VPN service registered with no process
