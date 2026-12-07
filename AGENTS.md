@@ -97,6 +97,12 @@ reads). `dots/_ai/skills/` supplies shared procedures; `dots/claude/` holds
 agent definitions, settings, and hooks; `dots/pi/` is pi's extension package
 (`modules/features/dev/agents/pi.nix` declares the rest of pi). Capture hooks,
 the destructive-command guard, and agentctl own their respective behavior.
+Claude Code's managed settings (`dots/claude/managed-settings.json`) set
+`crossSessionInbound` to `accept`, so a session accepts a message written to
+its messaging socket and starts a turn while idle, whatever mode the sender
+states: agents here are reached while idle. Any local process of the operator
+can therefore start a turn in his sessions, as a sender stating a mode already
+could. Running sessions read the setting at start.
 Instruction and skill text is live through symlinks; Codex's per-skill links
 change at activation when a skill is added, renamed, or removed.
 

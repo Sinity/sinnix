@@ -734,6 +734,7 @@ in
 
             jq -e '
               (has("mcpServers") | not) and
+              .crossSessionInbound == "accept" and
               ([.hooks.SessionStart[].hooks[].command]
                 | any(contains("sessionstart-context.sh"))) and
               ([.hooks.Stop[].hooks[].command]
