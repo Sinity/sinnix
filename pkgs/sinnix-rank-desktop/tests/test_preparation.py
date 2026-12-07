@@ -92,3 +92,46 @@ for pct in sys.argv[5:]:
             if worker.poll() is None:
                 worker.terminate()
                 worker.wait(timeout=5)
+
+
+def test_visible_videos_prepare_together_ahead_of_the_bulk_fill(tmp_path, monkeypatch):
+    log = tmp_path / "log"
+    script = tmp_path / "media-preview-cache"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        + """
+import pathlib, sys, time
+target = pathlib.Path(sys.argv[sys.argv.index('--publish-dir') + 1])
+target.mkdir(parents=True, exist_ok=True)
+with open(%r, 'a') as log:
+    log.write(f'start {target.name}\\n')
+time.sleep(0.6)
+for pct in sys.argv[sys.argv.index('--publish-dir') + 3:]:
+    (target / f'{pct}.jpg').write_bytes(b'new')
+""" % str(log)
+    )
+    script.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("SINNIX_RANK_PREVIEW_ROOT", str(tmp_path))
+    cache = CollectionPreviews("/fixture/plugins/ranker/desktop_adapter.py")
+    workers = []
+    monkeypatch.setattr(cache, "start", lambda: workers.append(subprocess.Popen(
+        [sys.executable, prepare_previews.__file__, str(tmp_path)])))
+    items = [video(str(index)) for index in range(8)]
+    left, right = items[6], items[7]
+    cache.set_collection("flat", [left, right], items)
+    try:
+        deadline = time.monotonic() + 8
+        while cache.status().get("ready") != len(items) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert cache.status().get("ready") == len(items)
+        started = log.read_text().split("\n")
+        # Both visible videos start in the first wave, alongside a bounded bulk fill.
+        wave = {line.split()[1] for line in started[:5]}
+        assert {catalog_entry(left)["key"], catalog_entry(right)["key"]} <= wave
+        assert len(wave) == 5
+    finally:
+        for worker in workers:
+            if worker.poll() is None:
+                worker.terminate()
+                worker.wait(timeout=5)

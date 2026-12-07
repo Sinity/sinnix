@@ -180,23 +180,42 @@ main() {
       elif [[ "$cmd" == batch ]]; then
         shift 2
         (( $# )) || return 2
-        local pct path batch_duration=""
+        local pct path index batch_duration="" results pids=() paths=() pcts=()
         for pct in "$@"; do
           [[ "$pct" =~ ^[0-9]{1,2}$|^100$ ]] || return 2
           path="$(thumb_path "$resolved" "$pct" "$filter")" || return
+          if [[ -z "$publish_dir" && ! -s "$path" ]] && "$cached_only"; then continue; fi
+          pcts+=("$pct")
+          paths+=("$path")
+        done
+        if [[ -n "$filter" ]]; then
+          for index in "${!pcts[@]}"; do
+            if [[ ! -s "${paths[index]}" ]]; then
+              batch_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$resolved")" || return
+              break
+            fi
+          done
+        fi
+        # The frames of one video decode independently; start them together
+        # and report each in order as it finishes.
+        results="$(mktemp -d)"
+        trap 'rm -rf -- "$results"' EXIT
+        for index in "${!pcts[@]}"; do
+          pct="${pcts[index]}"
           if [[ -n "$publish_dir" ]]; then
-            if [[ ! -s "$path" && -n "$filter" && -z "$batch_duration" ]]; then
-              batch_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$resolved")" || return
-            fi
-            path="$(ensure_thumb "$resolved" "$pct" "$filter" "$publish_dir/$pct.jpg" "$path")" || path=""
-          elif [[ ! -s "$path" ]]; then
-            if "$cached_only"; then continue; fi
-            if [[ -n "$filter" && -z "$batch_duration" ]]; then
-              batch_duration="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$resolved")" || return
-            fi
-            path="$(ensure_thumb "$resolved" "$pct" "$filter")" || path=""
+            (ensure_thumb "$resolved" "$pct" "$filter" "$publish_dir/$pct.jpg" "${paths[index]}" >"$results/$index" || : >"$results/$index") &
+          elif [[ ! -s "${paths[index]}" ]]; then
+            (ensure_thumb "$resolved" "$pct" "$filter" >"$results/$index" || : >"$results/$index") &
+          else
+            printf '%s\n' "${paths[index]}" >"$results/$index"
+            pids+=("")
+            continue
           fi
-          printf '%s\t%s\n' "$pct" "$path"
+          pids+=($!)
+        done
+        for index in "${!pcts[@]}"; do
+          [[ -z "${pids[index]}" ]] || wait "${pids[index]}" 2>/dev/null || :
+          printf '%s\t%s\n' "${pcts[index]}" "$(<"$results/$index")"
         done
       else
         ensure_thumb "$resolved" "${3:-$default_percent}" "$filter"

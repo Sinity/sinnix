@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -104,8 +105,7 @@ class CollectionPreviews:
         command = [
             "systemd-run", "--user", "--collect", "--quiet",
             f"--unit=compare-previews-{unit}-{time.time_ns()}",
-            "--property=Nice=10", "--property=IOSchedulingClass=best-effort",
-            "--property=IOSchedulingPriority=7", "--property=UMask=0077",
+            "--property=UMask=0077",
         ]
         for name in ("PATH", "HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
             if name in os.environ:
@@ -143,6 +143,10 @@ def prepare(root):
         run_preparation(root, request, status, lock, plan_lock)
 
 
+BACKGROUND_JOBS = 3
+STALL_SECONDS = 120
+
+
 def run_preparation(root, request, status, worker_lock, plan_lock):
     signature = None
     old_status = read_json(status)
@@ -150,13 +154,10 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
     plan = {"scope": old_status.get("scope"), "retry": old_status.get("retry")}
     collection_signature = None
     progress = None
-    job = None
-    active = None
-    deadline = 0
-    active_count = 0
+    jobs = {}
     ready = set()
 
-    def stop_job():
+    def stop_job(job):
         if job.poll() is None:
             os.killpg(job.pid, signal.SIGTERM)
             try:
@@ -164,6 +165,31 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
             except subprocess.TimeoutExpired:
                 os.killpg(job.pid, signal.SIGKILL)
                 job.wait()
+
+    def wanted():
+        """Entries to run now: every unprepared visible one, then a few of the rest."""
+        chosen = []
+        for entry in plan["visible"]:
+            if entry["key"] in ready or entry["key"] in failures or entry in chosen:
+                continue
+            if len(available_frames(root, entry["key"])) == len(PERCENTAGES):
+                ready.add(entry["key"])
+            else:
+                chosen.append(entry)
+        urgent = {entry["key"] for entry in chosen}
+        background = 0
+        for entry in ([] if plan["paused"] else plan["next"] + collection):
+            if background == BACKGROUND_JOBS:
+                break
+            key = entry["key"]
+            if key in ready or key in failures or key in urgent:
+                continue
+            if len(available_frames(root, key)) == len(PERCENTAGES):
+                ready.add(key)
+                continue
+            chosen.append(entry)
+            background += 1
+        return chosen, urgent
 
     try:
         while True:
@@ -188,42 +214,47 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
                 if updated["scope"] != plan.get("scope") or updated["retry"] != plan.get("retry"):
                     failures.clear()
                 plan = updated
-                work = plan["visible"] + ([] if plan["paused"] else plan["next"] + collection)
-            if job is not None:
-                prepared_count = len(available_frames(root, active["key"]))
-                if prepared_count > active_count:
-                    active_count = prepared_count
-                    deadline = time.monotonic() + 120
-                if job.poll() is not None or time.monotonic() >= deadline:
-                    stop_job()
-                    if len(available_frames(root, active["key"])) == len(PERCENTAGES):
-                        ready.add(active["key"])
+            now = time.monotonic()
+            for key, run in list(jobs.items()):
+                count = len(available_frames(root, key))
+                if count > run["count"]:
+                    run["count"] = count
+                    run["deadline"] = now + STALL_SECONDS
+                if run["process"].poll() is not None or now >= run["deadline"]:
+                    stop_job(run["process"])
+                    del jobs[key]
+                    if len(available_frames(root, key)) == len(PERCENTAGES):
+                        ready.add(key)
                     else:
-                        failures.add(active["key"])
-                    job = None
-            following = next((entry for entry in work if entry["key"] not in ready and entry["key"] not in failures), None)
-            if job is not None and following != active:
-                stop_job()
-                job = None
-            if following is not None and job is None:
-                active = following
-                key = active["key"]
-                missing = sorted(set(PERCENTAGES) - available_frames(root, key).keys())
-                if not missing:
-                    ready.add(key)
+                        failures.add(key)
+            entries, urgent = wanted()
+            wanted_keys = {entry["key"] for entry in entries}
+            for key in list(jobs):
+                if key not in wanted_keys:
+                    stop_job(jobs.pop(key)["process"])
+            for entry in entries:
+                key = entry["key"]
+                if key in jobs:
                     continue
                 directory = root / "frames" / key
-                environment = dict(os.environ, MEDIA_PREVIEW_EXPECTED_FILE=active["stamp"])
-                if active["projection"]:
-                    environment["MEDIA_PREVIEW_PROJECTION"] = json.dumps(active["projection"])
-                job = subprocess.Popen(
-                    ["media-preview-cache", "batch", "--publish-dir", str(directory),
-                     active["path"], *map(str, missing)],
-                    env=environment, start_new_session=True,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-                active_count = len(PERCENTAGES) - len(missing)
-                deadline = time.monotonic() + 120
+                missing = sorted(set(PERCENTAGES) - available_frames(root, key).keys())
+                environment = dict(os.environ, MEDIA_PREVIEW_EXPECTED_FILE=entry["stamp"])
+                if entry["projection"]:
+                    environment["MEDIA_PREVIEW_PROJECTION"] = json.dumps(entry["projection"])
+                command = ["media-preview-cache", "batch", "--publish-dir", str(directory),
+                           entry["path"], *map(str, missing)]
+                if key not in urgent:
+                    # What the operator is looking at outranks the bulk fill.
+                    for wrapper in (["ionice", "-c", "2", "-n", "7"], ["nice", "-n", "10"]):
+                        if shutil.which(wrapper[0]):
+                            command = [*wrapper, *command]
+                jobs[key] = {
+                    "process": subprocess.Popen(
+                        command, env=environment, start_new_session=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+                    "count": len(PERCENTAGES) - len(missing),
+                    "deadline": time.monotonic() + STALL_SECONDS,
+                }
             current = {
                 "scope": plan["scope"],
                 "total": len(keys),
@@ -236,7 +267,7 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
             if current != progress:
                 publish(status, current)
                 progress = current
-            if job is None and following is None:
+            if not jobs and not entries:
                 with plan_lock.open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     if request.stat().st_mtime_ns == signature:
@@ -244,8 +275,8 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
                         return
             time.sleep(0.25)
     finally:
-        if job is not None:
-            stop_job()
+        for run in jobs.values():
+            stop_job(run["process"])
 
 
 if __name__ == "__main__":
