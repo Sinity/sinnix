@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import json
-import os
 import sys
 import time
 
-import pytest
 from fakes import FakeHost
 from sinnix_backup import cli, markers, nightly
 
@@ -20,7 +17,6 @@ COORDINATOR_STEPS = [
     "borgbackup-job-realm.service",
     "borgbackup-job-genome.service",
     "borgbackup-job-persist.service",
-    "sinex-backup.service",
     "borgbackup-maintenance.service",
     "borgbackup-coverage-audit-realm.service",
     "borgbackup-local-dumps.service",
@@ -151,71 +147,3 @@ def test_daily_marker_skips_only_with_current_policy(
     assert ["start", unit] in calls
 
 
-@pytest.mark.parametrize(
-    "condition",
-    [
-        "fresh",
-        "missing",
-        "stale",
-        "future",
-        "partial",
-        "other-hold",
-        "bad-id",
-        "invalid",
-    ],
-)
-def test_sinex_boot_retry_uses_completed_pair(
-    backup_root, fixture_config, monkeypatch, capfd, condition
-):
-    fixture = Fixture(backup_root, fixture_config, monkeypatch, capfd)
-    receipt = fixture.config.nightly.sinex_completion
-    assert receipt is not None
-    receipt.parent.mkdir(parents=True, exist_ok=True)
-    hold = "00000000-0000-0000-0000-000000000001"
-    pair = {
-        "hold": hold,
-        "producers_complete": True,
-        "main": {"name": f"sinex-core-{hold}", "id": "1" * 64},
-        "keys": {"name": f"sinex-core-{hold}", "id": "2" * 64},
-    }
-    if condition == "partial":
-        pair["producers_complete"] = False
-    elif condition == "other-hold":
-        pair["keys"]["name"] = "sinex-core-00000000-0000-0000-0000-000000000002"
-    elif condition == "bad-id":
-        pair["main"]["id"] = ""
-    receipt.write_text("{" if condition == "invalid" else json.dumps(pair))
-    now = int(time.time())
-    completed = now - markers.DAILY_MARKER_SECONDS if condition == "stale" else now - 60
-    if condition == "future":
-        completed = now + 1
-    os.utime(receipt, (completed, completed))
-    if condition == "missing":
-        receipt.unlink()
-    monkeypatch.setattr(nightly, "_now", lambda: now)
-    code, captured, calls = fixture.run()
-    assert code == 0, captured.out + captured.err
-    assert (["start", "sinex-backup.service"] not in calls) == (condition == "fresh")
-    # No success marker replaces the native paired-archive receipt.
-    assert not (fixture.config.state_directory / "sinex-backup.last-success").exists()
-
-
-@pytest.mark.parametrize(
-    "completed, fresh", [(1700000000.5, True), (1700000000.9, False)]
-)
-def test_native_completion_uses_the_precise_clock(tmp_path, monkeypatch, completed, fresh):
-    receipt = tmp_path / "complete.json"
-    hold = "00000000-0000-0000-0000-000000000001"
-    receipt.write_text(
-        json.dumps(
-            {
-                "hold": hold,
-                "producers_complete": True,
-                "main": {"name": f"sinex-core-{hold}", "id": "1" * 64},
-                "keys": {"name": f"sinex-core-{hold}", "id": "2" * 64},
-            }
-        )
-    )
-    os.utime(receipt, (completed, completed))
-    monkeypatch.setattr(nightly.time, "time", lambda: 1700000000.75)
-    assert nightly._sinex_backup_fresh(receipt, nightly._now()) is fresh

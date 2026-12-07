@@ -220,7 +220,7 @@ def test_integrity_check_records_completion_then_releases_the_lock(integrity):
 
 def test_integrity_check_failure_records_failed_and_skips_partial_check(integrity):
     config_path, config, host, check_log = integrity
-    (config.repository("sinex-keys").path / "config").unlink()
+    (config.repository("sinex-blobs").path / "config").unlink()
     assert cli.main(["check-repositories", "--config", str(config_path)]) == 1
     record = json.loads(Path(config.jobs["integrity"]["record"]).read_text())
     assert record["state"] == "failed"

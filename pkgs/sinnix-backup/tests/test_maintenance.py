@@ -15,8 +15,8 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
     config_path, config = fixture_config
     host = FakeHost(backup_root, config.lock_path)
     host.apply(monkeypatch)
-    # The fixture creates Realm and both Sinex repositories; other
-    # repositories stay uninitialized.
+    # The fixture creates Realm and the retained Sinex stores' repository;
+    # other repositories stay uninitialized.
     repo = config.repository("realm").path
     repo.parent.mkdir(parents=True, exist_ok=True)
     host.borg("init", "--encryption=none", str(repo))
@@ -56,7 +56,7 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
             cwd=backup_root,
         )
     sinex_repositories = []
-    for name in ("sinex-core", "sinex-keys"):
+    for name in ("sinex-blobs",):
         sinex = config.repository(name).path
         host.borg("init", "--encryption=none", str(sinex))
         for suffix, age in (("current", 0), ("old", 400), ("day-a", 30), ("day-b", 30)):
@@ -69,7 +69,7 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
                 "create",
                 "--timestamp",
                 moment.strftime("%Y-%m-%dT%H:%M:%S"),
-                f"{sinex}::sinex-core-{suffix}",
+                f"{sinex}::sinex-blobs-{suffix}",
                 "payload",
                 cwd=backup_root,
             )
@@ -118,12 +118,12 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
     assert retained == cold_payload.read_text()
     for sinex in sinex_repositories:
         assert archives(sinex) == {
-            "sinex-core-current",
-            "sinex-core-old",
-            "sinex-core-day-b",
+            "sinex-blobs-current",
+            "sinex-blobs-old",
+            "sinex-blobs-day-b",
         }, archives(sinex)
         restored = host.borg(
-            "extract", "--stdout", f"{sinex}::sinex-core-current", "payload"
+            "extract", "--stdout", f"{sinex}::sinex-blobs-current", "payload"
         ).stdout
         assert restored == payload.read_text()
     marker = Path(config.jobs["maintenance"]["marker"])
@@ -134,10 +134,8 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
     assert sorted(path.name for path in runs[-1].iterdir()) == [
         "borg-realm-v2.after.json",
         "borg-realm-v2.before.json",
-        "borg-sinex-core-v1.after.json",
-        "borg-sinex-core-v1.before.json",
-        "borg-sinex-keys-v1.after.json",
-        "borg-sinex-keys-v1.before.json",
+        "borg-sinex-blobs-v1.after.json",
+        "borg-sinex-blobs-v1.before.json",
     ]
     maintain()
     assert marker.read_bytes() == stamp, (

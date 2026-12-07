@@ -293,6 +293,30 @@ exec = ["sudo", "-n", "systemctl", "start", "borgbackup-retention-plan.service"]
 pool = "background"
 timeout_seconds = 28800
 
+[operations.backup_kopia_polylogue]
+description = "Back up Polylogue's archive from its newest btrbk cut into Kopia now (skips a cut already backed up)"
+exec = ["sudo", "-n", "systemctl", "start", "polylogue-kopia-backup.service"]
+pool = "bulk"
+timeout_seconds = 14400
+
+[operations.backup_kopia_sinex]
+description = "Run Sinex's backup now: prepare at a new hold, snapshot main and keys into Kopia, verify, release"
+exec = ["sudo", "-n", "systemctl", "start", "sinex-backup.service"]
+pool = "bulk"
+timeout_seconds = 14400
+
+[operations.backup_restore_check_polylogue]
+description = "Restore Polylogue's newest Kopia snapshot to scratch and compare it with its btrbk cut: bytes, archive identity, commit numbers, segment lengths, quick_check"
+exec = ["sudo", "-n", "systemctl", "start", "polylogue-kopia-restore-check.service"]
+pool = "bulk"
+timeout_seconds = 14400
+
+[operations.backup_restore_check_sinex]
+description = "Restore Sinex's newest Kopia snapshot pair to scratch and verify every file against the backup's manifest"
+exec = ["sudo", "-n", "systemctl", "start", "sinex-backup-restore-check.service"]
+pool = "bulk"
+timeout_seconds = 7200
+
 [operations.backup_maintenance]
 description = "Run due installed Borg pruning and compaction"
 exec = ["sudo", "-n", "systemctl", "start", "borgbackup-maintenance.service"]

@@ -1,7 +1,9 @@
 # Backups
 
-Backups are Borg repositories on the HDD at `/outer-realm/backup/`. Nothing
-is stored off-site.
+The data products, Sinex and Polylogue, are backed up daily with Kopia into
+repositories on Realm's drive (see "Kopia: Sinex and Polylogue"). Everything
+else is in Borg repositories on the HDD at `/outer-realm/backup/`, whose
+archive jobs are paused. Nothing is stored off-site.
 
 ## How the jobs run
 
@@ -21,8 +23,8 @@ unit stays defined and starts by hand (`systemctl start <unit>`), but no
 timer starts the drain coordinator, the hourly jobs, capacity, verification
 or the Beads restore check, and the Borg freshness lanes leave the health
 sweep. `btrbk.timer` keeps taking snapshots and deleting them by count. The
-nightly dumps (Polylogue, telemetry) and the Sinex backup pair are started
-only by the coordinator, so they pause too.
+nightly dumps (Polylogue, telemetry) are started only by the coordinator, so
+they pause too. The Kopia backups have their own timers and do not pause.
 
 On sinnix-prime, the HGST at `/outer-realm` is mounted read-only for
 recovery. Use `borg --bypass-lock` for read operations against its existing
@@ -45,25 +47,115 @@ cache, retention and other tests that can run with its syscall filter.
 `backup-suite` runs the tests marked `filesystem_metadata` in a VM so
 Borg can read and write real extended attributes and ACLs.
 
-## Sinex
+## Kopia: Sinex and Polylogue
 
-The running Sinex store (`/var/lib/sinex`, the `state/sinex` subvolume on
-`/realm`, which the `/realm` snapshots do not include) is archived nightly.
-The coordinator starts `sinex-backup.service` after the Persist archive.
-Each start prepares a new run under
-`/var/lib/sinex/daemon/backups/<run>`. The database and key dumps, committed
-segment prefixes and producer state come from one held boundary. Staging
-shares the segment's filesystem so Sinex can clone its extents without
-writing a second copy of the segment. Sinex still hashes the staged prefixes
-and verifies the held extents.
+Both products keep their live stores on the Kingston drive
+(`/mnt/nvme-1tb`). Their backups go to Kopia repositories on Realm's drive,
+under `/realm/backup/kopia/`, a nested Btrfs subvolume that Realm's snapshots
+leave out. `modules/backup-kopia.nix` declares the directory, the Polylogue
+job and its restore check; `modules/services/sinex/bridge.nix` points Sinex's
+own backup service at its repositories.
 
-Two Borg jobs archive the main data into `borg-sinex-core-v1` and the keys
-into `borg-sinex-keys-v1`. Both repositories must be initialized by hand
-before the first run. The service releases the boundary only after reading
-back both archives by name. If archival fails, the unit retains the staging
-directory and hold for diagnosis. A retry prepares a fresh run.
-`latest-complete.json` in the staging root points to the last pair completed
-there. For earlier pairs, use the `complete.json` kept with each run.
+| Repository | Holds | Written by |
+| --- | --- | --- |
+| `/realm/backup/kopia/sinex` | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest | `sinex-backup` as the `sinex` user, daily at 04:30 |
+| `/realm/backup/kopia/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest | the same run |
+| `/realm/backup/kopia/polylogue` | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-kopia-backup` as root, daily at 06:30 |
+
+All three use one password, the agenix secret `kopia-password`; Polylogue's
+job and Sinex's units receive it as a systemd credential. Both timers are
+persistent, so a run missed while the machine was off starts at boot. Both
+run at idle I/O and CPU priority.
+
+**Sinex.** `sinex-backup` takes a new hold through `sinexctl backup
+prepare`, snapshots the `main` and `keys` parts into their two repositories,
+reads each snapshot back by its `hold:` tag, verifies every file's contents,
+and only then releases the hold. A failed run keeps its staging directory and
+hold under `/var/lib/sinex-current/daemon/backups/<run>`; `latest-attempt`
+names the last run and `latest-complete.json` the last completed pair. Sinex's
+`docs/operations.md` ("The deployed archive pair") is the full contract.
+
+**Polylogue.** The job takes the newest btrbk cut of the archive subvolume
+(`/mnt/nvme-1tb/.btrfs/polylogue-archive/`; btrbk cuts it at 00, 06, 12 and
+18 when it changed), holds a shared lock on it so the count-based deletion
+passes it over, and snapshots it into Kopia, recorded under the live archive
+path so that all cuts are one series. A cut already backed up is skipped. The
+index and staging scratch are siblings of `archive/`, outside the cut, and are
+rebuilt from it. The job applies its policies on every run: the SQLite files
+use 128 KiB content-defined chunks with zstd, since a day's changes touch a
+few pages and 4 MiB chunks would store most of each file again; segments use
+4 MiB chunks without compression, since they only grow and are already
+compressed or sealed; `-shm` files are skipped. Its receipt is
+`/realm/backup/kopia/polylogue-backup.json`: the snapshot, the cut, Kopia's
+counts of files hashed and reused, the number of snapshots and the repository
+size.
+
+**Retention.** Every snapshot is pinned, so Kopia's retention policy never
+expires one; nothing deletes a recovery point by age. Unchanged chunks are
+stored once, so the repositories grow by what changed: the bytes appended to
+segments, the changed database pages and each day's Sinex dump. Kopia's own
+maintenance runs after snapshots and only removes data no snapshot names.
+Removing old recovery points is a deliberate act: `kopia snapshot pin
+--remove=keep <id>` followed by `kopia snapshot delete <id>`.
+
+**First run** after an activation that adds these units:
+
+```sh
+sudo systemctl start sinex-backup-init.service polylogue-kopia-init.service
+agentctl job start sinnix backup_kopia_sinex
+agentctl job start sinnix backup_kopia_polylogue
+agentctl job start sinnix backup_restore_check_sinex
+agentctl job start sinnix backup_restore_check_polylogue
+```
+
+The two init units create the repositories once and do nothing when they
+exist; nothing else creates a repository, so a missing mount or a wrong path
+fails the backup instead of starting an empty series elsewhere.
+
+**Restore checks.** Each is one declared operation and writes a receipt.
+
+- `backup_restore_check_sinex` (`sinex-backup-restore-check.service`)
+  restores the newest pair (the newest main snapshot whose hold has exactly
+  one keys snapshot) into `/var/lib/sinex-current/daemon/backup-restore-check/`,
+  requires both manifests to be identical and name that hold, and checks every
+  manifest file by length and BLAKE3. Receipt:
+  `/var/lib/sinex-current/daemon/backups/latest-restore-check.json`.
+- `backup_restore_check_polylogue` (`polylogue-kopia-restore-check.service`)
+  restores the newest snapshot into `/realm/tmp/kopia-restore-check/` and
+  compares it with the btrbk cut it was taken from: the same files with the
+  same BLAKE3 hashes; every database naming the archive identity in
+  `archive.json` and passing `quick_check`; each segment at least as long as
+  the committed length `inputs.db` records. It reports each database's commit
+  number. Receipt: `/realm/backup/kopia/polylogue-restore-check.json`. The cut
+  must still exist (btrbk keeps eight, two days); otherwise run the backup
+  first.
+
+Both checks connect with a fresh Kopia cache, so they read the repository
+rather than bytes a backup run left in its cache, and both remove their
+scratch copy.
+
+**Restoring by hand.** As root (or as `sinex` for Sinex's repositories):
+
+```sh
+export KOPIA_PASSWORD="$(cat /run/agenix/kopia-password)"
+kopia --config-file=/tmp/kopia-restore.config repository connect filesystem \
+  --path=/realm/backup/kopia/polylogue
+kopia --config-file=/tmp/kopia-restore.config snapshot list --all
+kopia --config-file=/tmp/kopia-restore.config snapshot restore <id> /realm/tmp/restore/archive
+```
+
+A Polylogue restore is putting `archive/` back and starting the daemon
+(Polylogue's `docs/installing.md`, "Backup and restore"). A Sinex restore
+takes the main and keys snapshots of one hold and follows Sinex's
+`docs/operations.md` ("Restore"). `docs/key-recovery.md` covers recovering the
+password without this machine.
+
+**Off-site.** None yet. Adding a destination means a second repository there
+and `kopia repository sync-to` from each local repository after its snapshot,
+or a Kopia repository created directly on an S3, B2 or SFTP backend; the
+contents and file names are encrypted before they leave.
+
+### Retained Sinex deployments
 
 Stopped Sinex deployments listed in `sinnix.services.sinex.retainedStores`
 (today `/var/lib/sinex/old-2026-10-26`) are archived whole by the
@@ -141,7 +233,8 @@ paths. Neither measurement establishes that a directory is disposable.
 | `/realm`                                      | btrbk read-only snapshot, archived by the Borg job                                                                                                                                       | snapshots 00/06/12/18:00, drain nightly 03:05    | `borg-realm-v2`                             |
 | `/persist`                                    | btrbk read-only snapshot, archived by the Borg job                                                                                                                                       | same as `/realm`                                 | `borg-persist-v1`                           |
 | HDD genome workspace                          | dedicated btrbk cut, archived independently of `/realm`                                                                                                                                  | six-hour cuts only when changed, drained nightly | `borg-realm-v2`, `genome-*` series          |
-| Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), archived by two Borg jobs (see "Sinex" above)                                   | nightly coordinator                              | `borg-sinex-core-v1`, `borg-sinex-keys-v1`  |
+| Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), snapshotted into two Kopia repositories (see "Kopia" above)                 | daily 04:30                                      | Kopia `sinex`, `sinex-keys` on `/realm`     |
+| Polylogue archive, Kopia                      | the newest btrbk cut of `archive/`, snapshotted into Kopia (see "Kopia" above)                                                                                                         | daily 06:30                                      | Kopia `polylogue` on `/realm`               |
 | Retained Sinex deployments                    | the whole stopped deployment read in place, its PostgreSQL cluster included                                                                                                              | nightly coordinator                              | `borg-sinex-blobs-v1`                       |
 | Polylogue state                               | hooks archived directly from a read-only snapshot of its subvolume                                                                                                                       | nightly coordinator                              | `borg-polylogue-state-v1`                   |
 | Purchased embedding vectors                   | the purchased stores on `/neo-outer-realm/archive/polylogue/embeddings`, in the same archive as Polylogue state; they never change, so Borg stores them once                             | nightly coordinator                              | `borg-polylogue-state-v1`                   |
@@ -174,18 +267,13 @@ avoid repeating dumps and extra cuts when the boot and calendar wakes follow
 each other. An interrupted archive phase reuses that acquisition while the
 per-snapshot receipts decide its remaining queue. Changed policy,
 missing/invalid receipts or a stale acquisition make dumps and acquisition due.
-The running Sinex backup reuses its own `latest-complete.json` for 20 hours:
-both archive names and IDs must form the completed hold's pair, with every
-producer copied. Freshness comes from that receipt's write time. Missing,
-invalid, incomplete, future-dated or stale receipts leave the backup due.
-This avoids repeating its dump and segment copy on boot catch-up.
 Direct Polylogue/Sinex archive calls and local dump expiry likewise reuse their
 existing success markers only within 20 hours and with matching input policy.
 Starting a unit by hand skips these checks.
 
 The sequence first archives daily Polylogue state and the retained Sinex
 deployments, then runs Realm, optional
-genome, Persist, the running Sinex backup and root snapshot archival, followed
+genome, Persist and root snapshot archival, followed
 by retention maintenance, the due Realm coverage audit and verified local dump expiry. These jobs have
 no independent timers on backup hosts. Telemetry-only hosts retain their dump
 timer. Each job keeps its own resources, proof, due checks and deadline.
@@ -545,7 +633,8 @@ stays in memory and shares the Borg lock. For a compressed telemetry dump, `agen
 
 ## Known gaps
 
-- **No off-site copy.** A failed HDD loses every backup.
+- **No off-site copy.** A failed HDD loses every Borg backup; the Kopia
+  repositories share the machine with the live stores, on another drive.
 - **The HDD also holds `/outer-realm/archive`**, primary data with no other
   copy. When the disk fills, new archives fail and snapshots accumulate on
   `/realm`.

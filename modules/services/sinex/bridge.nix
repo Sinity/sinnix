@@ -13,8 +13,8 @@
 #                sets the attribute so every file the cluster creates inherits it)
 #
 # Sinex's own sinex-backup.service prepares its backup and archives it into
-# two Borg repositories (content, keys). The nightly coordinator starts it and
-# reuses its completed pair on boot catch-up.
+# two Kopia repositories (main, keys) under sinnix.backup.kopia.root, daily at
+# idle priority. modules/backup-kopia.nix owns that directory.
 #
 # Sinex's module sets restartIfChanged on sinexd and sinex-nats, so an
 # activation that changes either unit (a Sinex bump changes sinexd's start
@@ -38,10 +38,12 @@ let
   operator = config.sinnix.user.name;
   secrets = config.sinnix.secrets.paths;
   root = "/var/lib/sinex-current";
-  backupRoot = "${config.sinnix.paths.outerRealm}/backup";
-  backupArchiveUnits = [
-    "borgbackup-job-sinex"
-    "borgbackup-job-sinex-keys"
+  kopia = config.sinnix.backup.kopia;
+  # Sinex's module declares these only when a backup repository is set.
+  backupUnits = lib.optionals kopia.enable [
+    "sinex-backup"
+    "sinex-backup-init"
+    "sinex-backup-restore-check"
   ];
   # SQLite opens a WAL-mode database's -shm index and -wal log writable even
   # for a read-only connection, which never writes the database; readAnyFile
@@ -108,12 +110,11 @@ in
         stateDir = "${root}/session";
         passwordFile = secrets.sinex-nats-session;
       };
-      backup = {
-        repo = "${backupRoot}/borg-sinex-core-v1";
-        keysRepo = "${backupRoot}/borg-sinex-keys-v1";
-        passCommand = "${pkgs.coreutils}/bin/cat ${secrets.borg-passphrase}";
-        # The nightly backup coordinator starts it.
-        startAt = [ ];
+      backup = lib.mkIf kopia.enable {
+        repository = "${kopia.root}/sinex";
+        keysRepository = "${kopia.root}/sinex-keys";
+        passwordFile = secrets.kopia-password;
+        startAt = "*-*-* 04:30:00";
       };
     };
 
@@ -136,7 +137,18 @@ in
       client_connection_check_interval = "1s";
     };
 
-    systemd.tmpfiles.rules = sqliteIndexRules;
+    systemd.tmpfiles.rules =
+      sqliteIndexRules
+      ++ lib.optionals kopia.enable [
+        # The daemon user owns its two repositories and runs every snapshot.
+        "d ${kopia.root}/sinex 0700 ${config.services.sinex.user} ${config.services.sinex.group} -"
+        "d ${kopia.root}/sinex-keys 0700 ${config.services.sinex.user} ${config.services.sinex.group} -"
+      ]
+      # Realm's root is private to the operator; the daemon user may only
+      # pass through it to reach the repositories. The mask is set so that
+      # core.nix's mode on the same directory cannot cut the entry.
+      ++ lib.optional (kopia.enable && lib.hasPrefix "${config.sinnix.paths.realmRoot}/" kopia.root)
+        "a+ ${config.sinnix.paths.realmRoot} - - - - u:${config.services.sinex.user}:--x,m::--x";
     sinnix.persistence.home.directories = lib.optional (lib.hasPrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir) (
       lib.removePrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir
     );
@@ -204,13 +216,8 @@ in
         resources.MemoryLow = mib protection.sessionProducer;
         notifyOnFailure = true;
       };
-      sinex-backup = {
-        unit = "sinex-backup.service";
-        resourceClass = "backup";
-        notifyOnFailure = true;
-      };
     }
-    // lib.genAttrs backupArchiveUnits (name: {
+    // lib.genAttrs backupUnits (name: {
       unit = "${name}.service";
       resourceClass = "backup";
       notifyOnFailure = true;
@@ -273,17 +280,19 @@ in
         unitConfig.RequiresMountsFor = [ root ];
         serviceConfig = runtimeServiceConfig "sinex-capture-journald.service";
       };
-      sinex-backup = {
-        unitConfig.RequiresMountsFor = [
-          root
-          backupRoot
-          config.services.sinex.backup.artifactDir
-        ];
-        serviceConfig = runtimeServiceConfig "sinex-backup.service";
-      };
     }
-    // lib.genAttrs backupArchiveUnits (name: {
-      serviceConfig = runtimeServiceConfig "${name}.service";
+    // lib.genAttrs backupUnits (name: {
+      unitConfig.RequiresMountsFor = [
+        root
+        config.services.sinex.backup.artifactDir
+      ];
+      # Idle I/O and CPU priority: a backup yields the disks to everything else.
+      serviceConfig = runtimeServiceConfig "${name}.service" // {
+        IOSchedulingClass = "idle";
+        Nice = 19;
+      };
     });
+    # A run missed while the machine was off starts at the next boot.
+    systemd.timers = lib.mkIf kopia.enable { sinex-backup.timerConfig.Persistent = true; };
   };
 }

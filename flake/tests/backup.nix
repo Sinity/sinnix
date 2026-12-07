@@ -88,6 +88,7 @@ assert lib.assertMsg (
           (_: {
             networking.hostName = "backup-runtime";
             sinnix.backup.enable = true;
+            sinnix.backup.kopia.enable = true;
             sinnix.backup.genomeRoot = "/neo-outer-realm/content/genome";
             sinnix.services = {
               "machine-telemetry".enable = true;
@@ -128,23 +129,25 @@ assert lib.assertMsg (
             }
             {
               assertion =
-                config.services.sinex.backup.repo != config.services.sinex.backup.keysRepo
-                && config.services.sinex.backup.startAt == [ ]
-                &&
-                  config.systemd.services.sinex-backup.unitConfig.PropagatesStopTo == [
-                    "borgbackup-job-sinex.service"
-                    "borgbackup-job-sinex-keys.service"
-                  ]
-                && builtins.elem "sinex-backup.service" backup.nightly.archive_units
-                &&
-                  backup.nightly.sinex_completion
-                  == "${config.services.sinex.backup.artifactDir}/latest-complete.json"
-                && lib.all (name: config.systemd.services.${name}.serviceConfig.Slice == "background.slice") [
+                let
+                  inherit (config.sinnix.backup.kopia) root;
+                in
+                config.services.sinex.backup.repository == "${root}/sinex"
+                && config.services.sinex.backup.keysRepository == "${root}/sinex-keys"
+                && config.services.sinex.backup.passwordFile == config.sinnix.secrets.paths.kopia-password
+                && config.systemd.timers.sinex-backup.timerConfig.Persistent
+                && !(builtins.elem "sinex-backup.service" backup.nightly.archive_units)
+                && !(backup.repositories ? sinex-core)
+                && lib.all (
+                  name:
+                  services.${name}.serviceConfig.Slice == "background.slice"
+                  && services.${name}.serviceConfig.IOSchedulingClass == "idle"
+                ) [
                   "sinex-backup"
-                  "borgbackup-job-sinex"
-                  "borgbackup-job-sinex-keys"
-                ];
-              message = "The nightly sequence runs the paired Sinex backup in its declared background slice.";
+                  "sinex-backup-restore-check"
+                ]
+                && builtins.elem "a+ /realm - - - - u:sinex:--x,m::--x" config.systemd.tmpfiles.rules;
+              message = "Sinex's backup pair goes to its Kopia repositories on its own daily timer, at idle priority in the background slice, outside the Borg sequence.";
             }
             {
               # Each backup unit runs one sinnix-backup command; the capacity
@@ -211,15 +214,6 @@ assert lib.assertMsg (
                   lib.all (lane: contains lane.path (writerText name) || stateMarker lane.path) jobs.${name}.captures
                 ) (lib.attrNames jobs);
               message = "Every Borg job's capture lane must point at a path its unit -- or a packaged script that unit runs -- actually writes";
-            }
-            {
-              assertion =
-                lib.all (name: lib.hasInfix "export BORG_HOST_ID=" config.services.borgbackup.jobs.${name}.preHook)
-                  [
-                    "sinex"
-                    "sinex-keys"
-                  ];
-              message = "Both upstream Sinex Borg jobs must use the stable local host identity";
             }
             {
               # A liveness probe that cannot run is worse than none: the lane
@@ -301,6 +295,11 @@ assert lib.assertMsg (
           (_: {
             sinnix.backup.enable = true;
             sinnix.backup.archive.enable = false;
+            sinnix.backup.kopia.enable = true;
+            sinnix.backup.polylogueArchive = {
+              volume = "/mnt/kingston";
+              subvolume = "state/polylogue/archive";
+            };
             sinnix.backup.genomeRoot = "/neo-outer-realm/content/genome";
             sinnix.services = {
               "machine-telemetry".enable = true;
@@ -426,7 +425,6 @@ assert lib.assertMsg (
               "borgbackup-job-realm.service"
               "borgbackup-job-genome.service"
               "borgbackup-job-persist.service"
-              "sinex-backup.service"
               "borgbackup-maintenance.service"
               "borgbackup-coverage-audit-realm.service"
               "borgbackup-local-dumps.service"
@@ -491,7 +489,16 @@ assert lib.assertMsg (
                 name: _: lib.hasPrefix "borgbackup-" name || name == "sinnix-borg-beads-check"
               ) config.sinnix.runtime.units;
             in
-            !(lib.any (name: lib.hasInfix "borg" name || lib.hasPrefix "sinex-backup" name) enabledTimers)
+            !(lib.any (name: lib.hasInfix "borg" name) enabledTimers)
+            # Kopia backups do not belong to the paused Borg sequence.
+            && lib.all (name: builtins.elem name enabledTimers) [
+              "sinex-backup"
+              "polylogue-kopia-backup"
+            ]
+            && !(config.systemd.timers ? polylogue-kopia-restore-check)
+            && config.systemd.services.polylogue-kopia-backup.environment.SNAPSHOT_DIRECTORY
+              == "/mnt/kingston/.btrfs/polylogue-archive"
+            && config.systemd.services.polylogue-kopia-backup.serviceConfig.IOSchedulingClass == "idle"
             && monitorsArchive backupRuntimeEval.config
             && !monitorsArchive config
             && config.systemd.timers.btrbk.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"

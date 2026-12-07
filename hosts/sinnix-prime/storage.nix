@@ -143,6 +143,9 @@ in
   # 2026-11-23: the operator turned archive backups off for now. Borg units
   # stay defined for manual starts; btrbk snapshots keep their schedule.
   sinnix.backup.archive.enable = false;
+  # Kopia repositories on this drive back up Sinex and Polylogue, whose live
+  # stores are on the Kingston drive (modules/backup-kopia.nix).
+  sinnix.backup.kopia.enable = true;
 
   services = {
     # The 12 TB genome HDD is idle apart from snapshot cuts and the nightly

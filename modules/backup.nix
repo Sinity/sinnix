@@ -12,15 +12,9 @@
 let
   inherit (config.sinnix.paths) realmRoot neoOuterRealm;
   sinexEnabled = options.services ? sinex && config.services.sinex.enable;
-  # Stopped Sinex deployments; the running one has its own sinex-backup.service.
+  # Stopped Sinex deployments; the running one has its own Kopia backup
+  # (modules/backup-kopia.nix).
   sinexStorePaths = lib.optionals sinexEnabled config.sinnix.services.sinex.retainedStores;
-  sinexRepositories = lib.filterAttrs (_: url: url != null) (
-    lib.optionalAttrs sinexEnabled {
-      sinex-core = config.services.sinex.backup.repo;
-      sinex-keys = config.services.sinex.backup.keysRepo;
-    }
-  );
-  sinexRepositoryNames = lib.attrNames sinexRepositories;
   borgRepoRoot = "${config.sinnix.paths.outerRealm}/backup";
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   username = config.sinnix.user.name;
@@ -314,7 +308,6 @@ let
       "borgbackup-job-polylogue-archive"
       "borgbackup-job-genome"
       "borgbackup-job-persist"
-      "sinex-backup"
     ]
   );
   finalUnits = configuredUnits [
@@ -363,7 +356,7 @@ let
     passphrase_path = config.sinnix.secrets.paths."borg-passphrase";
     scratch_directory = "${realmRoot}/tmp/work";
     lock_wait_seconds = 60;
-    repositories = lib.mapAttrs repository (repositoryUrls // sinexRepositories);
+    repositories = lib.mapAttrs repository repositoryUrls;
     sources = {
       persist = {
         repository = "persist";
@@ -431,8 +424,6 @@ let
       ++ lib.optional (backupCfg.genomeRoot != null) "genome";
       verify_unit = "borgbackup-verify.service";
       acquisition_policy = acquisitionPolicy;
-      sinex_completion =
-        if sinexEnabled then "${config.services.sinex.backup.artifactDir}/latest-complete.json" else null;
       daily_markers = {
         "borgbackup-job-polylogue-state.service" = dailyMarker "polylogue-state" "polylogue";
         "borgbackup-job-sinex-blobs.service" = dailyMarker "sinex-blobs" "sinex";
@@ -507,9 +498,6 @@ let
             "sinnix-prime-realm-* machine-telemetry-dumps-*"
           )
           (keep "sinex-blobs" "sinex-blobs-*" "")
-        ]
-        ++ map (repository: keep repository "sinex-core-*" "") sinexRepositoryNames
-        ++ [
           (keep "polylogue-state" "polylogue-state-*" "")
           (keep "live-small" (
             "live-small-* polylogue-archive-* "
@@ -524,33 +512,16 @@ let
           (checkFor "persist" 1800)
           (checkFor "realm" 7200)
           (checkFor "sinex-blobs" 1800)
-        ]
-        ++ map (repository: checkFor repository 900) sinexRepositoryNames;
+        ];
         expected_jobs = [
           "persist"
           "realm"
           "sinex-blobs"
         ]
-        ++ lib.optional (polylogueArchive != null) "polylogue-archive"
-        ++ lib.optionals (sinexRepositoryNames != [ ]) [
-          "sinex"
-          "sinex-keys"
-        ];
+        ++ lib.optional (polylogueArchive != null) "polylogue-archive";
       };
     };
   };
-
-  # A stable Borg host identity, so Borg recognizes its own abandoned locks.
-  borgHostIdentity = ''
-    if [ -z "''${BORG_HOST_ID:-}" ]; then
-      borg_machine_id="$(cat /etc/machine-id)"
-      if [[ ! "$borg_machine_id" =~ ^[0-9a-f]{32}$ ]]; then
-        echo "Invalid machine identity; refusing to start Borg" >&2
-        exit 1
-      fi
-      export BORG_HOST_ID="$(uname -n)@$borg_machine_id"
-    fi
-  '';
 
   btrbkConfig = ''
     # === Global settings ===
@@ -644,7 +615,7 @@ in
       default = true;
       description = ''
         Schedule the Borg archive units: the nightly drain coordinator (which
-        starts the dumps, drains and the Sinex backup pair), the hourly jobs,
+        starts the dumps and drains), the hourly jobs,
         capacity, verification and the Beads restore check. When false every
         unit stays defined and starts by hand, nothing starts Borg on its own,
         and archive freshness and destination capacity alerts are paused. btrbk snapshots and their
@@ -695,15 +666,6 @@ in
                 backupCfg.genomeRoot == null || lib.hasPrefix "${neoOuterRealm}/" (toString backupCfg.genomeRoot);
               message = "The genome backup source must be a subvolume on neo-outer-realm.";
             }
-          ];
-
-          services.borgbackup.jobs = lib.mkMerge [
-            (lib.mkIf (sinexEnabled && config.services.sinex.backup.repo != null) {
-              sinex.preHook = lib.mkBefore borgHostIdentity;
-            })
-            (lib.mkIf (sinexEnabled && config.services.sinex.backup.keysRepo != null) {
-              sinex-keys.preHook = lib.mkBefore borgHostIdentity;
-            })
           ];
 
           # Memory headroom for the low-I/O-priority drains alone.

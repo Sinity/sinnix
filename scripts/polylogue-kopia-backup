@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# @sinnix-package
+# description: Snapshot Polylogue's archive from its newest btrbk cut into Kopia, or restore and verify the newest snapshot
+# runtimeInputs: coreutils findutils gnugrep jq kopia b3sum sqlite btrfs-progs util-linux diffutils
+#
+# polylogue-kopia-backup snapshot        back up the newest cut, once per cut
+# polylogue-kopia-backup restore-check   restore the newest snapshot to scratch
+#                                        and compare it with the cut it came from
+#
+# modules/backup-kopia.nix runs both as root units and sets:
+#   KOPIA_REPOSITORY    the Kopia filesystem repository
+#   KOPIA_CACHE         Kopia's cache directory
+#   ARCHIVE_ROOT        the live archive directory; every snapshot is recorded
+#                       under this path, so all cuts form one series
+#   SNAPSHOT_DIRECTORY  btrbk's read-only cuts of that archive
+#   RECEIPT_DIRECTORY   where each command publishes its JSON receipt
+#   RESTORE_SCRATCH     where restore-check restores (restore-check only)
+# The password comes from the unit's `kopia-password` credential; the
+# connection file lives in the unit's runtime directory.
+set -euo pipefail
+
+password=$(<"$CREDENTIALS_DIRECTORY/kopia-password")
+kopia() {
+  KOPIA_PASSWORD=$password KOPIA_CHECK_FOR_UPDATES=false KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=false \
+    command kopia --config-file="$RUNTIME_DIRECTORY/repository.config" --disable-file-logging --no-progress "$@"
+}
+
+publish() {
+  local target=$1
+  cat >"$target.tmp"
+  sync -f "$target.tmp"
+  mv -- "$target.tmp" "$target"
+}
+
+# A shared lock on a cut: the count-based snapshot deletion in sinnix-backup
+# passes over a cut that someone holds this way.
+pin_cut() {
+  local cut=$1
+  [[ "$(btrfs property get -ts "$cut" ro)" == "ro=true" ]] || {
+    echo "$cut is not a read-only snapshot" >&2
+    exit 1
+  }
+  exec {pin}<"$cut"
+  flock -s "$pin"
+}
+
+connect() {
+  kopia repository connect filesystem --path="$KOPIA_REPOSITORY" --cache-directory="$1" >&2
+}
+
+case "${1:-}" in
+snapshot)
+  connect "$KOPIA_CACHE"
+  # Policies are declared here and applied on every run, so the repository
+  # always holds the current ones. SQLite files change a few pages at a
+  # time: small content-defined chunks and zstd store those pages, where
+  # 4 MiB chunks store most of the file again. Segments only grow and are
+  # already zstd frames or ciphertext. A -shm file is rebuilt by SQLite.
+  kopia policy set "$ARCHIVE_ROOT" --splitter=DYNAMIC-128K-BUZHASH --compression=zstd --add-ignore='*.db-shm' >&2
+  kopia policy set "$ARCHIVE_ROOT/segments" --splitter=DYNAMIC-4M-BUZHASH --compression=none >&2
+
+  cut=$(find "$SNAPSHOT_DIRECTORY" -mindepth 1 -maxdepth 1 -type d -name 'polylogue-archive.*' | sort | tail -n 1)
+  [[ -n "$cut" ]] || {
+    echo "no cut of the archive in $SNAPSHOT_DIRECTORY" >&2
+    exit 1
+  }
+  name=$(basename -- "$cut")
+  if kopia snapshot list "$ARCHIVE_ROOT" --json | jq -e --arg cut "$name" 'any(.[]; .tags["tag:cut"] == $cut)' >/dev/null; then
+    echo "$name is already backed up" >&2
+    exit 0
+  fi
+  pin_cut "$cut"
+  kopia snapshot create "$cut" --override-source="$ARCHIVE_ROOT" \
+    --pin=keep --tags="cut:$name" --description="Polylogue archive from $name" \
+    --json >"$RUNTIME_DIRECTORY/snapshot.json"
+  jq -e '(.incompleteReason // "") == "" and .rootEntry.summ.numFailed == 0' "$RUNTIME_DIRECTORY/snapshot.json" >/dev/null
+  id=$(jq -er '.id | strings | select(length > 0)' "$RUNTIME_DIRECTORY/snapshot.json")
+  # Read back from the repository: one snapshot carries this cut, and it is
+  # the one just created; every object it names is present.
+  kopia snapshot list "$ARCHIVE_ROOT" --json >"$RUNTIME_DIRECTORY/list.json"
+  jq -e --arg cut "$name" --arg id "$id" \
+    '[.[] | select(.tags["tag:cut"] == $cut)] | length == 1 and .[0].id == $id' "$RUNTIME_DIRECTORY/list.json" >/dev/null
+  kopia snapshot verify "$id" >&2
+  repository_bytes=$(du -sb -- "$KOPIA_REPOSITORY" | cut -f1)
+  jq --arg id "$id" --arg cut "$name" --argjson repository_bytes "$repository_bytes" \
+    '(map(select(.id == $id))[0]) as $snapshot
+     | {snapshot: $id, cut: $cut, start: $snapshot.startTime, end: $snapshot.endTime,
+        stats: $snapshot.stats, snapshots: length, repository_bytes: $repository_bytes}' \
+    "$RUNTIME_DIRECTORY/list.json" \
+    | publish "$RECEIPT_DIRECTORY/polylogue-backup.json"
+  cat "$RECEIPT_DIRECTORY/polylogue-backup.json"
+  ;;
+
+restore-check)
+  check="$RESTORE_SCRATCH/$(date -u +%Y%m%dT%H%M%SZ)"
+  trap 'rm -rf -- "$check" "$check.work"' EXIT
+  mkdir -p -- "$check.work"
+  # A cache of its own: contents cached by earlier runs would be read
+  # instead of the repository this check is meant to read.
+  connect "$check.work/cache"
+  newest=$(kopia snapshot list "$ARCHIVE_ROOT" --json | jq -c 'max_by(.startTime) // error("no snapshot of the archive")')
+  id=$(jq -er .id <<<"$newest")
+  name=$(jq -er '.tags["tag:cut"]' <<<"$newest")
+  cut="$SNAPSHOT_DIRECTORY/$name"
+  [[ -d "$cut" ]] || {
+    echo "the cut $name behind snapshot $id is no longer kept; run the backup again, then this check" >&2
+    exit 1
+  }
+  pin_cut "$cut"
+  kopia snapshot restore "$id" "$check" --write-sparse-files >&2
+
+  # Every file of the cut, -shm aside, restores with the same bytes, and the
+  # restore holds no other file.
+  hashes() { (cd "$1" && find . -type f ! -name '*.db-shm' -print0 | sort -z | xargs -0 -r b3sum); }
+  hashes "$cut" >"$check.work/cut"
+  hashes "$check" >"$check.work/restored"
+  cmp -- "$check.work/cut" "$check.work/restored"
+  files=$(wc -l <"$check.work/cut")
+  bytes=$(du -sb --apparent-size -- "$check" | cut -f1)
+
+  # The archive's own identity and commit numbers, read from the restored
+  # copy by SQLite (which applies each file's WAL).
+  archive_id=$(jq -er '.archive_id' "$check/archive.json")
+  commits='{}'
+  for database in "$check"/*.db; do
+    file=$(basename -- "$database" .db)
+    [[ "$(sqlite3 "$database" "SELECT value FROM meta WHERE key = 'archive_id'")" == "$archive_id" ]] || {
+      echo "$file.db names another archive than archive.json" >&2
+      exit 1
+    }
+    [[ "$(sqlite3 "$database" 'PRAGMA quick_check')" == "ok" ]] || {
+      echo "$file.db fails quick_check" >&2
+      exit 1
+    }
+    commit=$(sqlite3 "$database" "SELECT value FROM meta WHERE key = 'commit_number'")
+    commits=$(jq -c --arg file "$file" --argjson commit "$commit" '.[$file] = $commit' <<<"$commits")
+  done
+  # Every segment holds at least the bytes inputs.db says are committed.
+  segments=0
+  while IFS='|' read -r segment committed; do
+    size=$(stat -c %s -- "$check/$segment")
+    ((size >= committed)) || {
+      echo "$segment holds $size bytes, fewer than its committed $committed" >&2
+      exit 1
+    }
+    segments=$((segments + 1))
+  done < <(sqlite3 "$check/inputs.db" 'SELECT name, committed_length FROM segment_file')
+
+  jq -n --arg checked "$(date -u +%FT%TZ)" --arg id "$id" --arg cut "$name" \
+    --argjson files "$files" --argjson bytes "$bytes" --argjson segments "$segments" \
+    --argjson commits "$commits" \
+    '{checked_at: $checked, snapshot: $id, cut: $cut, files: $files, bytes: $bytes,
+      segments: $segments, commit_numbers: $commits, identity: "matches", result: "ok"}' \
+    | publish "$RECEIPT_DIRECTORY/polylogue-restore-check.json"
+  cat "$RECEIPT_DIRECTORY/polylogue-restore-check.json"
+  ;;
+
+*)
+  echo "usage: polylogue-kopia-backup snapshot|restore-check" >&2
+  exit 2
+  ;;
+esac
