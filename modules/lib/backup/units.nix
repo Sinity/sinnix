@@ -42,13 +42,6 @@ let
   realmBind = backupConfig.sources.realm.bind_path;
   sinexStorePaths = backupConfig.jobs.sinex_store_paths;
 
-  # Resumable full-volume drains share one hard memory ceiling.
-  fullDrains = [
-    "borgbackup-job-realm"
-    "borgbackup-job-persist"
-  ]
-  ++ lib.optional (genomeRoot != null) "borgbackup-job-genome"
-  ++ lib.optional (polylogueArchive != null) "borgbackup-job-polylogue-archive";
   # Activation never restarts a job: a switch mid-run would abandon a bind
   # mount and a held Borg lock. Resources come from the unit's own surface.
   # With archive backups off, only btrbk (snapshots and their deletion by
