@@ -10,20 +10,22 @@ budget.
 Every kind of agent work runs below `agent.slice` in the user manager:
 interactive agent CLIs (`agent-cli.slice`), their tool commands and MCP
 servers (`agent-tool.slice`), and the agentctl job plane (`agent-ctl.slice`
-and its per-pool children). `agent.slice` has `MemoryMax=12G` and
+and its per-pool children). `agent.slice` has `MemoryMax=16G` and
 `MemorySwapMax=3G` (`flake/data/runtime-defaults.nix`). The swap limit is
 part of the ceiling: zram's compressed pages are charged to no cgroup, so
 without it agent work could fill the swap the desktop's cold pages live in.
 
-The values come from the one whole-machine shortage on record (2026-12-07
-21:03, read from Below): agent work held 11.5 GiB resident and 2.6 GiB
-swapped; everything else held 11.1 GiB resident and 12.9 GiB swapped (the
-browser alone 4.6 GiB and 10.4 GiB), zram's 16 GiB was full, and kernel
-memory and shared memory took about 2 GiB more. That leaves about 13.8 GiB
-of RAM for agent work, its swap counted at a third of its size: 12 GiB plus
-3 GiB of swap fits, and 3 GiB keeps agent swap inside what zram had left.
-At 16 GiB the ceiling would not have been reached before the machine ran
-out.
+The figure holds two constraints. Agent work must stop before the whole
+machine runs short: in the one whole-machine shortage on record (read from
+Below) everything else held 11.1 GiB resident and 12.9 GiB swapped, kernel
+and shared memory about 2 GiB more, and a zram of 16 GiB was full, which
+left agent work about 13.8 GiB. And the ceiling must not bind on page cache
+alone: at 12 GiB agent work lived at its limit reclaiming and re-reading
+files (434 GiB reclaimed in 91 minutes, no kill, under 4 GiB anonymous),
+which slowed measurements that re-read their archives. With zram the size
+of RAM (31 GiB) the swap device no longer fills first, so the ceiling is
+16 GiB and agent swap stays limited to 3 GiB. The 16 GiB depends on that
+zram size: a smaller zram needs a lower ceiling.
 
 ## Activating changes to slices
 

@@ -153,7 +153,7 @@ rec {
       ]) (_: { })
       // {
         agent = {
-          MemoryMax = "12G";
+          MemoryMax = "16G";
           MemorySwapMax = "3G";
         };
       };

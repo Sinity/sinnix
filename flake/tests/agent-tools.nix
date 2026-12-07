@@ -341,7 +341,7 @@ in
             runtimeDefaults.slices.system // runtimeDefaults.slices.user
           ) == {
             agent = {
-              MemoryMax = "12G";
+              MemoryMax = "16G";
               MemorySwapMax = "3G";
             };
           }
