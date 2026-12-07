@@ -8,7 +8,8 @@ This reads what the new generation's own `dry-activate` would stop or
 restart, what its user-manager pass and Home Manager's sd-switch would stop
 or restart (both run in their dry-run modes), and which running slices' definitions it would remove (system
 and user manager, compared from the two store paths), and
-refuses before anything changes. A planned reboot window passes
+refuses before anything changes. It also prints what the switch will
+start and when (starts_report). A planned reboot window passes
 SINNIX_SWITCH_ALLOW_DISRUPTION=1 (or uses `boot`, which activates nothing).
 
 usage: activation-guard.py NEW_TOPLEVEL [CURRENT_TOPLEVEL [WAYS_IN_RECORD]]
@@ -149,6 +150,18 @@ def agent_holders(
     return holders
 
 
+def hm_generation(root: Path) -> Path | None:
+    """The Home Manager generation a system generation activates."""
+    user = os.environ.get("USER") or Path.home().name
+    unit = root / "etc/systemd/system" / f"home-manager-{user}.service"
+    match = (
+        re.search(r"/nix/store/[a-z0-9]+-home-manager-generation", unit.read_text())
+        if unit.exists()
+        else None
+    )
+    return Path(match.group(0)) if match else None
+
+
 def user_dry_run(current: Path, new: Path) -> str:
     """What the user-manager passes of an activation would do, without effect.
 
@@ -174,17 +187,6 @@ def user_dry_run(current: Path, new: Path) -> str:
     }
     output = subprocess.run([str(binary)], capture_output=True, text=True, env=env)
     text = output.stdout + output.stderr
-    user = os.environ.get("USER") or Path.home().name
-
-    def hm_generation(root: Path) -> Path | None:
-        unit = root / "etc/systemd/system" / f"home-manager-{user}.service"
-        match = (
-            re.search(r"/nix/store/[a-z0-9]+-home-manager-generation", unit.read_text())
-            if unit.exists()
-            else None
-        )
-        return Path(match.group(0)) if match else None
-
     old_hm, new_hm = hm_generation(current), hm_generation(new)
     if new_hm and old_hm != new_hm:
         sd_switch = re.search(
@@ -251,8 +253,13 @@ WANTS_TARGETS = (
 )
 
 
-def wanted_not_running(new: Path, manager: str, show=None) -> list[str]:
+def wanted_not_running(
+    new: Path, manager: str, show=None, unit_dirs: tuple[Path, ...] = ()
+) -> list[str]:
     """Units the new generation's targets want that are not running now.
+
+    unit_dirs adds further unit directories (Home Manager's) whose
+    <target>.target.wants count as well.
 
     The activation's report calls these "new units were started" afterwards
     (on 2026-12-07 22:36 it started the keyboard remapper, stopped by hand,
@@ -282,10 +289,11 @@ def wanted_not_running(new: Path, manager: str, show=None) -> list[str]:
 
     show = show or live_show
     names = set()
-    for target in WANTS_TARGETS:
-        directory = new / "etc/systemd" / manager / f"{target}.target.wants"
-        if directory.is_dir():
-            names |= {p.name for p in directory.iterdir()}
+    for root in (new / "etc/systemd" / manager, *unit_dirs):
+        for target in WANTS_TARGETS:
+            directory = root / f"{target}.target.wants"
+            if directory.is_dir():
+                names |= {p.name for p in directory.iterdir()}
     found = []
     for unit in sorted(names):
         if unit.endswith("@.service"):
@@ -300,6 +308,74 @@ def wanted_not_running(new: Path, manager: str, show=None) -> list[str]:
             continue
         found.append(unit)
     return found
+
+
+def listed(output: str, prefix: str) -> list[str]:
+    """The units on every line of output that starts with prefix."""
+    return sorted(
+        {
+            u.strip()
+            for line in output.splitlines()
+            if line.strip().startswith(prefix)
+            for u in line.strip()[len(prefix) :].split(",")
+            if u.strip()
+        }
+    )
+
+
+def starts_report(
+    system_wanted: list[str],
+    user_wanted: list[str],
+    hm_changed: bool,
+    user_output: str,
+) -> list[str]:
+    """What the switch will start, in the order it starts them.
+
+    The system pass starts the active system targets after its reload, which
+    starts every unit they want that is not running, on its new definition.
+    The user pass then starts only the user units it names (changed units it
+    stopped); it leaves the user targets alone (modules/home-manager.nix).
+    Home Manager's activation, when its generation changes, links the new
+    units, sd-switch starts the stopped units the targets want, and then the
+    user targets are started, which starts the NixOS user units they want.
+    With Home Manager unchanged nothing starts the user targets.
+    """
+    lines = []
+    ways_in = [u for u in system_wanted if u in WAYS_IN]
+    others = [u for u in system_wanted if u not in WAYS_IN]
+    if ways_in:
+        lines.append(
+            "ways in that are not running and will be started (system pass, new definitions): "
+            + ", ".join(ways_in)
+        )
+    if others:
+        lines.append(
+            "system units wanted and not running, will be started (system pass, new definitions): "
+            + ", ".join(others)
+        )
+    user_pass = listed(user_output, "would start the following user units:")
+    if user_pass:
+        lines.append(
+            "user units the user pass will start after reloading the user manager: "
+            + ", ".join(user_pass)
+        )
+    home = listed(user_output, "Starting units:")
+    if home:
+        lines.append(
+            "user units Home Manager will start once it has linked the new units (sd-switch, new definitions): "
+            + ", ".join(home)
+        )
+    if user_wanted and hm_changed:
+        lines.append(
+            "NixOS user units wanted and not running, will be started after Home Manager's activation (new definitions): "
+            + ", ".join(user_wanted)
+        )
+    elif user_wanted:
+        lines.append(
+            "user units wanted and not running that this switch will NOT start (Home Manager unchanged): "
+            + ", ".join(user_wanted)
+        )
+    return lines
 
 
 def ways_in_restarting(output: str) -> list[str]:
@@ -356,21 +432,10 @@ def main(argv: list[str]) -> int:
         print("sinnix activation guard: dry-activate failed; refusing", file=sys.stderr)
         return 2
     restarting = ways_in_restarting(output)
-    starting = [u for m in ("system", "user") for u in wanted_not_running(new, m)]
     if restarting:
         print(
             "sinnix activation guard: ways in that will restart: "
             + ", ".join(restarting)
-        )
-    if any(u in WAYS_IN for u in starting):
-        print(
-            "sinnix activation guard: ways in that are not running and may be started: "
-            + ", ".join(u for u in starting if u in WAYS_IN)
-        )
-    if any(u not in WAYS_IN for u in starting):
-        print(
-            "sinnix activation guard: wanted and not running, may be started: "
-            + ", ".join(u for u in starting if u not in WAYS_IN)
         )
     if record is not None:
         record.write_text(
@@ -386,21 +451,16 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    user_starts = sorted(
-        {
-            u.strip()
-            for line in user_output.splitlines()
-            for prefix in ("Starting units:", "would start the following user units:")
-            if line.strip().startswith(prefix)
-            for u in line.strip()[len(prefix) :].split(",")
-            if u.strip()
-        }
-    )
-    if user_starts:
-        print(
-            "sinnix activation guard: user units that will be started: "
-            + ", ".join(user_starts)
-        )
+    old_hm, new_hm = hm_generation(current), hm_generation(new)
+    hm_changed = new_hm is not None and old_hm != new_hm
+    hm_units = (new_hm / "home-files/.config/systemd/user",) if new_hm else ()
+    for line in starts_report(
+        wanted_not_running(new, "system"),
+        wanted_not_running(new, "user", unit_dirs=() if hm_changed else hm_units),
+        hm_changed,
+        user_output,
+    ):
+        print(f"sinnix activation guard: {line}")
     problems += [f"would {a} user {u}" for a, u in user_changes if user_disruptive(u)]
     problems += [
         f"would stop or restart user {u}, which holds an agent session"

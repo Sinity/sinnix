@@ -112,6 +112,53 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     assert found == ["interception-tools.service"], found
 
+# Home Manager's wants count when given (its unit directory is not under
+# etc/systemd/user).
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp, "home/default.target.wants")
+    home.mkdir(parents=True)
+    (home / "polylogue-live.service").write_text("")
+    assert (
+        guard.wanted_not_running(
+            Path(tmp), "user", show=lambda u: {"ActiveState": "inactive"}
+        )
+        == []
+    )
+    assert guard.wanted_not_running(
+        Path(tmp),
+        "user",
+        show=lambda u: {"ActiveState": "inactive"},
+        unit_dirs=(Path(tmp, "home"),),
+    ) == ["polylogue-live.service"]
+
+# What the 22:36 switch would now report with the daemon stopped by hand:
+# Home Manager starts it once, on the new definition; the user pass does not.
+dry = """would restart the following user units: sinnix-agent-gateway-mcp.service
+Stopping units: sinnix-agent-gateway-mcp.service
+Starting units: nm-applet.service, polylogue-live.service
+"""
+report = guard.starts_report(
+    ["interception-tools.service", "nix-gc.service"],
+    ["phone-compare.service"],
+    True,
+    dry,
+)
+assert report == [
+    "ways in that are not running and will be started (system pass, new definitions): interception-tools.service",
+    "system units wanted and not running, will be started (system pass, new definitions): nix-gc.service",
+    "user units Home Manager will start once it has linked the new units (sd-switch, new definitions): nm-applet.service, polylogue-live.service",
+    "NixOS user units wanted and not running, will be started after Home Manager's activation (new definitions): phone-compare.service",
+], report
+unchanged = guard.starts_report([], ["polylogue-live.service"], False, "")
+assert unchanged == [
+    "user units wanted and not running that this switch will NOT start (Home Manager unchanged): polylogue-live.service"
+], unchanged
+assert guard.starts_report(
+    [], [], False, "would start the following user units: foo.service\n"
+) == [
+    "user units the user pass will start after reloading the user manager: foo.service"
+]
+
 with tempfile.TemporaryDirectory() as tmp:
     record = Path(tmp, "ways-in")
     record.write_text("sshd.service\ninterception-tools.service\n")
