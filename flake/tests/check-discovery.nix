@@ -91,9 +91,9 @@
             let
               expectedArgv =
                 {
-                  switch = "nh os switch";
+                  switch = "sinnix-guarded-activate switch";
                   boot = "nh os boot";
-                  test-system = "nh os test";
+                  test-system = "sinnix-guarded-activate test";
                   test-vm = "nixos-rebuild build-vm";
                 }
                 .${name};
@@ -179,6 +179,7 @@
               done
             done
             ${pkgs.python3}/bin/python3 ${./rebuild_guard_test.py} "$REBUILD_GUARD"
+            ${pkgs.python3}/bin/python3 ${./activation_guard_test.py} ${../activation-guard.py}
             export SUDO_HOME="$TMPDIR" ACTIVATION_LOG="$TMPDIR/activation"
             ${pkgs.git}/bin/git init -q --bare "$TMPDIR/remote.git"
             ${pkgs.git}/bin/git init -q -b master "$TMPDIR/source"
@@ -314,7 +315,7 @@
             touch "$TMPDIR/register-release"
             while [ ! -e "$TMPDIR/register-result" ]; do sleep 0.1; done
             grep -Fq skipped-registration "$ACTIVATION_LOG"
-            if grep -Fq 'nh os switch' "$ACTIVATION_LOG"; then
+            if grep -Fq 'sinnix-guarded-activate switch' "$ACTIVATION_LOG"; then
               echo 'rebuild registered after wrapper exit' >&2
               exit 1
             fi
@@ -328,7 +329,7 @@
             : > "$ACTIVATION_LOG"
             ACTIVATION_STATUS=0 "${activationExecutables.switch}"
             test "$(wc -l < "$ACTIVATION_LOG")" = 1
-            grep -Fq 'nh os switch' "$ACTIVATION_LOG"
+            grep -Fq 'sinnix-guarded-activate switch' "$ACTIVATION_LOG"
 
             : > "$ACTIVATION_LOG"
             ACTIVATION_STATUS=0 "${activationExecutables.test-vm}"

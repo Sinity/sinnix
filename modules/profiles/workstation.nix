@@ -226,9 +226,15 @@ in
           '';
         };
 
-        systemd.slices = lib.mapAttrs (_: sliceConfig: {
-          inherit sliceConfig;
-        }) runtimeInventory.slices.system;
+        # user-<uid>.slice stays declared for the same reason as the
+        # inventory's empty slices (flake/data/runtime-defaults.nix).
+        systemd.slices =
+          lib.mapAttrs (_: sliceConfig: {
+            inherit sliceConfig;
+          }) runtimeInventory.slices.system
+          // {
+            "user-${primaryUserUid}".sliceConfig = { };
+          };
         systemd.user.slices = lib.mapAttrs (_: sliceConfig: {
           inherit sliceConfig;
         }) runtimeInventory.slices.user;

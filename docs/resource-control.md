@@ -8,13 +8,34 @@ declares one limit of its own: an emergency memory ceiling on agent work.
 Every kind of agent work runs below `agent.slice` in the user manager:
 interactive agent CLIs (`agent-cli.slice`), their tool commands and MCP
 servers (`agent-tool.slice`), and the agentctl job plane (`agent-ctl.slice`
-and its per-pool children). `agent.slice` has `MemoryMax=16G` and
-`MemorySwapMax=4G` (`flake/data/runtime-defaults.nix`). The swap limit is
+and its per-pool children). `agent.slice` has `MemoryMax=12G` and
+`MemorySwapMax=3G` (`flake/data/runtime-defaults.nix`). The swap limit is
 part of the ceiling: zram's compressed pages are charged to no cgroup, so
 without it agent work could fill the swap the desktop's cold pages live in.
-On 2026-12-07, before this ceiling, the whole machine ran out with agent
-work at 11.5 GiB resident and 2.6 GiB swapped, the browser at 4.6 GiB
-resident and 10.4 GiB swapped, and zram full.
+
+The values come from the one whole-machine shortage on record (2026-12-07
+21:03, read from Below): agent work held 11.5 GiB resident and 2.6 GiB
+swapped; everything else held 11.1 GiB resident and 12.9 GiB swapped (the
+browser alone 4.6 GiB and 10.4 GiB), zram's 16 GiB was full, and kernel
+memory and shared memory took about 2 GiB more. That leaves about 13.8 GiB
+of RAM for agent work, its swap counted at a third of its size: 12 GiB plus
+3 GiB of swap fits, and 3 GiB keeps agent swap inside what zram had left.
+At 16 GiB the ceiling would not have been reached before the machine ran
+out.
+
+## Activating changes to slices
+
+`switch-to-configuration` stops a unit whose definition disappears from the
+new generation, and a stopped slice ends everything in it: on 2026-12-07 an
+activation that no longer declared `system.slice` and `user-1000.slice`
+ended the desktop session and every agent. Slices declared once stay
+declared (empty when they carry no settings); removing one is a `boot`
+activation and a reboot. `switch` and `test-system` build the generation,
+run `flake/activation-guard.py` on it, and refuse when its `dry-activate`
+would stop or restart a slice, a user manager, a session scope, the display
+manager, logind or the bus, or when a running slice's definition disappears
+(both managers, compared from the two store paths). In a planned reboot
+window `SINNIX_SWITCH_ALLOW_DISRUPTION=1` lets it through.
 
 At the ceiling the kernel reclaims page cache inside agent work, swaps its
 cold pages to zram, and then kills the largest process inside agent work. A

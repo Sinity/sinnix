@@ -109,42 +109,57 @@ rec {
   # 4.6 GiB resident and 10.4 GiB swapped and zram was full. Nothing else on
   # the host carries a memory, CPU or I/O policy of Sinnix's own.
   #
-  # The other slices carry no settings. The agent ones name where agentctl
-  # and the agent launchers place work. live, desktop and the system
-  # background slice held units under the removed policies; an activation
-  # stops a slice whose unit file disappears, with everything in it, so they
-  # stay declared until the next boot has emptied them.
+  # Every other slice here carries no settings and stays declared only
+  # because it was declared before: switch-to-configuration stops a unit
+  # whose definition disappears, and a stopped slice ends everything in it
+  # (on 2026-12-07 dropping system.slice and user-1000.slice ended the
+  # desktop session and every agent). Removing one of these names is a
+  # `boot` activation followed by a reboot, never a `switch`; the switch
+  # operation refuses it (flake/activation-guard.py).
   slices = {
-    system = {
-      live = { };
-      background = { };
-    };
-    user = {
-      agent = {
-        MemoryMax = "16G";
-        MemorySwapMax = "4G";
-      };
-      agent-cli = { };
-      agent-tool = { };
-      agent-ctl = { };
-      agent-ctl-work = { };
-      agent-ctl-shell = { };
-      live = { };
-      desktop = { };
-      desktop-shell = { };
-    }
-    // lib.genAttrs (map (pool: "agent-ctl-${pool}") [
-      "codex"
-      "bulk"
-      "normal"
-      "interactive"
-      "shell-quick"
-      "shell-long"
+    system = lib.genAttrs [
+      "system"
+      "user"
+      "live"
       "background"
-      "compile"
-      "measure"
-      "system-build"
-    ]) (_: { });
+      "nix"
+      "nix-build"
+      "system-critical"
+    ] (_: { });
+    user =
+      lib.genAttrs [
+        "agent-cli"
+        "agent-tool"
+        "agent-ctl"
+        "agent-ctl-work"
+        "agent-ctl-shell"
+        "live"
+        "app"
+        "session"
+        "desktop"
+        "desktop-shell"
+        "backup"
+        "background"
+        "nix-build"
+      ] (_: { })
+      // lib.genAttrs (map (pool: "agent-ctl-${pool}") [
+        "codex"
+        "bulk"
+        "normal"
+        "interactive"
+        "shell-quick"
+        "shell-long"
+        "background"
+        "compile"
+        "measure"
+        "system-build"
+      ]) (_: { })
+      // {
+        agent = {
+          MemoryMax = "12G";
+          MemorySwapMax = "3G";
+        };
+      };
   };
 
   # An agent CLI puts its outermost process in agent-cli.slice unless it is

@@ -163,6 +163,24 @@ let
       "-p TimeoutStopSec=5s"
     ]
     + " \\";
+  # Build the generation, refuse an activation that would stop a slice or the
+  # session (flake/activation-guard.py), then activate exactly what was
+  # checked. Arguments: switch|test, the flake reference, then nh's build
+  # arguments.
+  guardedActivate = pkgs.writeShellScript "sinnix-guarded-activate" ''
+    set -euo pipefail
+    action="$1" flake="$2"
+    shift 2
+    link_dir="$(${pkgs.coreutils}/bin/mktemp -d)"
+    trap '${pkgs.coreutils}/bin/rm -rf "$link_dir"' EXIT
+    ${pkgs.nh}/bin/nh os build "$flake" --no-nom --out-link "$link_dir/result" "$@"
+    new="$(${pkgs.coreutils}/bin/readlink -f "$link_dir/result")"
+    ${pkgs.python3}/bin/python3 ${./activation-guard.py} "$new"
+    if [ "$action" = switch ]; then
+      sudo /run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set "$new"
+    fi
+    sudo "$new/bin/switch-to-configuration" "$action"
+  '';
   rebuildGuard = pkgs.writeShellScript "sinnix-rebuild-guard" ''
     exec ${pkgs.python3}/bin/python3 ${./rebuild-guard.py} \
       --chrt ${pkgs.util-linux}/bin/chrt "$@"
@@ -283,9 +301,8 @@ let
           ${rebuildGuard} \
             --owner-pid "$$" --owner-start-ticks "$_rebuild_start_ticks" -- \
           ${pkgs.coreutils}/bin/env -u FLAKE NH_FLAKE="$_invoke_flake_dir" \
-            ${pkgs.nh}/bin/nh os test \
+            ${guardedActivate} test \
             "''${_invoke_flake_dir}#sinnix-prime" \
-            --no-nom \
             "''${rebuild_args[@]}" \
             "''${nh_extra_args[@]}" &
         ${rebuildWait}
@@ -367,9 +384,8 @@ let
           ${rebuildGuard} \
             --owner-pid "$$" --owner-start-ticks "$_rebuild_start_ticks" -- \
           ${pkgs.coreutils}/bin/env -u FLAKE NH_FLAKE="$_invoke_flake_dir" \
-            ${pkgs.nh}/bin/nh os switch \
+            ${guardedActivate} switch \
             "''${_invoke_flake_dir}#sinnix-prime" \
-            --no-nom \
             "''${rebuild_args[@]}" \
             "''${nh_extra_args[@]}" &
         ${rebuildWait}

@@ -341,8 +341,8 @@ in
             runtimeDefaults.slices.system // runtimeDefaults.slices.user
           ) == {
             agent = {
-              MemoryMax = "16G";
-              MemorySwapMax = "4G";
+              MemoryMax = "12G";
+              MemorySwapMax = "3G";
             };
           }
         ) "agent.slice's ceiling is the host's only declared slice policy";
