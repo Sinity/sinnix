@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from . import (
+    assignments,
     build_output,
     job_queries,
     launch,
@@ -66,6 +67,7 @@ FOLLOW_POLL_SECONDS = 1.0
 MAX_EVENT_LINE_BYTES = 1024 * 1024
 
 _REFUSALS = (
+    assignments.AssignmentError,
     ConfigError,
     JobError,
     TaskReadError,
@@ -232,6 +234,13 @@ def parser() -> argparse.ArgumentParser:
         help="start nothing while the same operation is queued or running "
         "(what a timer runs)",
     )
+    start.add_argument(
+        "--assignments",
+        type=Path,
+        metavar="FILE",
+        help="a JSON array of the assignment ids this job must finish; the job "
+        "succeeds only when each has a result recorded with `agentctl assignment done`",
+    )
     _output_arguments(start)
     listing = job_verbs.add_parser(
         "list", help=f"the newest {DEFAULT_JOB_ROWS} tasks, newest first"
@@ -303,6 +312,41 @@ def parser() -> argparse.ArgumentParser:
         help="how long to wait (defaults to the operation's runtime budget)",
     )
     _output_arguments(wait)
+
+    assignment = verbs.add_parser(
+        "assignment",
+        help="record results for the assignments of the job this runs in",
+    )
+    assignment_verbs = assignment.add_subparsers(dest="assignment_verb", required=True)
+    done = assignment_verbs.add_parser(
+        "done", help="record a finished assignment; a finished one is never replaced"
+    )
+    done.add_argument("assignment_id")
+    done.add_argument(
+        "--result",
+        metavar="FILE",
+        help="UTF-8 text to keep as the result; - reads standard input",
+    )
+    failed = assignment_verbs.add_parser(
+        "failed", help="record why an assignment did not finish; a retry runs it again"
+    )
+    failed.add_argument("assignment_id")
+    failed.add_argument("--reason", required=True)
+    assignment_verbs.add_parser(
+        "pending", help="the assignments with no finished result, one per line"
+    )
+    show = assignment_verbs.add_parser(
+        "result", help="the result recorded for a finished assignment"
+    )
+    show.add_argument("assignment_id")
+    for one in assignment_verbs.choices.values():
+        one.add_argument(
+            "--directory",
+            type=Path,
+            help="the job's assignment directory "
+            f"(default: ${assignments.ENVIRONMENT_VARIABLE}, set inside the job)",
+        )
+        _output_arguments(one)
 
     view = verbs.add_parser("view", help="the operator screen")
     view.add_argument("selector", nargs="?", metavar="project", help=PROJECT_HELP)
@@ -406,6 +450,11 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             extra_argv=(*rest[1:], *getattr(arguments, "extra", [])),
             fresh=arguments.fresh,
             priority=arguments.priority,
+            assignments=(
+                assignments.read_declaration(arguments.assignments)
+                if arguments.assignments is not None
+                else ()
+            ),
         )
         ahead = [row for row in ahead if row["task_id"] != started.get("task_id")]
         if ahead:
@@ -794,6 +843,48 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     return EXIT_OK
 
 
+def _assignment(arguments: argparse.Namespace, out: Output) -> int:
+    directory = arguments.directory or (
+        Path(value)
+        if (value := os.environ.get(assignments.ENVIRONMENT_VARIABLE))
+        else None
+    )
+    if directory is None:
+        raise assignments.AssignmentError(
+            "no assignment directory: run inside a job started with --assignments "
+            "or pass --directory"
+        )
+    verb = arguments.assignment_verb
+    name = getattr(arguments, "assignment_id", None)
+    if verb == "done":
+        text: str | None = None
+        if arguments.result == "-":
+            text = sys.stdin.read()
+        elif arguments.result is not None:
+            try:
+                text = Path(arguments.result).read_text()
+            except (OSError, UnicodeDecodeError) as error:
+                raise assignments.AssignmentError(
+                    f"cannot read the result {arguments.result}: {error}"
+                ) from error
+        assignments.record_done(directory, name, text)
+        out.write({"assignment": name, "state": "done"}, f"{name}: done")
+        return EXIT_OK
+    if verb == "failed":
+        assignments.record_failed(directory, name, arguments.reason)
+        out.write({"assignment": name, "state": "failed"}, f"{name}: failed")
+        return EXIT_OK
+    if verb == "pending":
+        waiting = assignments.pending(directory)
+        out.read({"pending": waiting}, "\n".join(waiting))
+        return EXIT_OK
+    if verb == "result":
+        recorded = assignments.result(directory, name)
+        out.read({"assignment": name, "result": recorded}, recorded or "")
+        return EXIT_OK
+    raise AssertionError(verb)
+
+
 def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     verb = arguments.verb
     if verb == "project":
@@ -869,6 +960,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments.extra = extra
     out = Output(as_json=arguments.json)
     try:
+        if arguments.verb == "assignment":
+            # A worker inside a job records results without agentctl's config.
+            return _assignment(arguments, out)
         config = load_config(arguments.config)
         return _dispatch(arguments, config, out)
     except _REFUSALS as error:

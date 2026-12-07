@@ -22,6 +22,7 @@ from .launch_input import secret_environment
 from .pueue import PueueError, PueueTimeout, Task
 from .run import (
     CANCELLED_EXIT_CODE,
+    INCOMPLETE_EXIT_CODE,
     MAX_LOG_BYTES,
     MAX_RESULT_BYTES,
     OUT_OF_MEMORY_EXIT_CODE,
@@ -258,6 +259,7 @@ _WRAPPER_PHASES = {
     CANCELLED_EXIT_CODE: Outcome.CANCELLED.value,
     VANISHED_EXIT_CODE: Outcome.VANISHED.value,
     OUT_OF_MEMORY_EXIT_CODE: Outcome.OUT_OF_MEMORY.value,
+    INCOMPLETE_EXIT_CODE: Outcome.INCOMPLETE.value,
 }
 
 

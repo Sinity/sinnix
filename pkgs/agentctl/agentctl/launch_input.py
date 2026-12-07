@@ -17,6 +17,8 @@ from typing import Any, Mapping
 from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.secrets import env_name_is_secret
 
+from .assignments import AssignmentError
+from .assignments import validate as validate_assignments
 from .limits import RESULT_KINDS
 
 REQUIRED_FIELDS = (
@@ -279,6 +281,12 @@ def read_input(path: Path) -> dict[str, Any]:
             "launch input unit_properties must be "
             f"{'/'.join(sorted(UNIT_PROPERTIES | UNIT_PATH_PROPERTIES | UNIT_BANDWIDTH_PROPERTIES))} settings"
         )
+    declared = value.get("assignments")
+    if declared is not None:
+        try:
+            validate_assignments(declared)
+        except AssignmentError as error:
+            raise QueueInputError(f"launch input {error}") from error
     scratch = value.get("scratch")
     if not isinstance(scratch, dict):
         raise QueueInputError("launch input scratch must be an object")

@@ -49,7 +49,7 @@ from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_secret_values, secret_values
 
-from . import artifacts, pueue
+from . import artifacts, assignments, pueue
 from .launch_input import QueueInputError, read_input, secret_environment
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
 
@@ -65,6 +65,8 @@ REFUSED_EXIT_CODE = 125
 CANCELLED_EXIT_CODE = 130
 VANISHED_EXIT_CODE = 126
 OUT_OF_MEMORY_EXIT_CODE = 121
+# The command exited 0 but a declared assignment has no finished result.
+INCOMPLETE_EXIT_CODE = 122
 BUS_CONNECT_RETRY_SECONDS = 10
 USER_BUS_CONNECTION_REFUSED = (
     b"Failed to connect to user scope bus via local transport: Connection refused"
@@ -86,6 +88,7 @@ class Outcome(str, Enum):
     CANCELLED = "cancelled"
     VANISHED = "vanished"
     OUT_OF_MEMORY = "out-of-memory"
+    INCOMPLETE = "incomplete"
 
 
 # Pool slices sit under agent-ctl.slice, inside the host's agent budget
@@ -918,6 +921,18 @@ def _run(
     environment["AGENTCTL_SCRATCH"] = str(scratch_dir)
     environment["DEVKIT_SCRATCH"] = str(scratch_dir)
     environment["TMPDIR"] = str(scratch_dir)
+    assignment_dir = (
+        assignments.directory_in(artifacts.root_for(declared_log_path))
+        if launch.get("assignments")
+        else None
+    )
+    if assignment_dir is not None:
+        try:
+            assignments.prepare(assignment_dir, launch["assignments"])
+        except OSError as error:
+            log_path.write_text(f"could not prepare the assignment record: {error}\n")
+            return refused(scratch_error=scratch_owner.cleanup())
+        environment[assignments.ENVIRONMENT_VARIABLE] = str(assignment_dir)
     argv = list(launch["argv"])
     executable = shutil.which(argv[0], path=environment.get("PATH", os.defpath))
     properties: dict[str, str] = {}
@@ -1026,6 +1041,36 @@ def _run(
         fcntl.flock(lock, fcntl.LOCK_UN)
     _mask_logs((log_path, stdout_path), secret_values(secrets))
 
+    # The unit has been stopped and released above, so no process of this
+    # job can still record a result: the reconciliation is final for this
+    # attempt.
+    reconciliation: dict[str, Any] | None = None
+    if assignment_dir is not None:
+        try:
+            reconciliation = assignments.reconcile(assignment_dir)
+        except assignments.AssignmentError as error:
+            # Without its declaration nothing can be counted done.
+            reconciliation = {
+                "directory": str(assignment_dir),
+                "expected": len(launch["assignments"]),
+                "done": [],
+                "failed": {},
+                "missing": list(launch["assignments"]),
+                "error": str(error),
+            }
+    if reconciliation is not None:
+        unfinished = len(reconciliation["missing"]) + len(reconciliation["failed"])
+        if unfinished and outcome is Outcome.SUCCESS:
+            outcome, status = Outcome.INCOMPLETE, INCOMPLETE_EXIT_CODE
+        if unfinished:
+            with open(log_path, "ab") as log:
+                log.write(
+                    f"assignments: {len(reconciliation['done'])} done, "
+                    f"{len(reconciliation['failed'])} failed, "
+                    f"{len(reconciliation['missing'])} missing of "
+                    f"{reconciliation['expected']}\n".encode()
+                )
+
     record: dict[str, Any] = {
         "attempt": launch["attempt"],
         "outcome": outcome.value,
@@ -1034,6 +1079,8 @@ def _run(
         "pool": pool,
         "systemd_result": properties.get("Result") if properties is not None else None,
     }
+    if reconciliation is not None:
+        record["assignments"] = reconciliation
     peak = (properties or {}).get("MemoryPeak", "")
     if peak.isdigit():
         # Page cache included, as the kernel counts it: what this run's unit

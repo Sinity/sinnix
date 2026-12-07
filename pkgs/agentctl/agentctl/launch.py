@@ -310,6 +310,7 @@ def enqueue(
     priority: int = 0,
     announce: bool = False,
     retry_after_reboot: bool = False,
+    assignments: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Write the launch input, add the pueue task, return the job view.
 
@@ -356,6 +357,8 @@ def enqueue(
             launch["revision"] = revision
     if retry_after_reboot:
         launch["retry_after_reboot"] = True
+    if assignments:
+        launch["assignments"] = list(assignments)
     if idempotency_key is not None:
         launch["idempotency_key"] = idempotency_key
         launch["request_digest"] = request_digest
@@ -609,8 +612,12 @@ def start_operation(
     idempotency_key: str | None = None,
     fresh: bool = False,
     priority: int = 0,
+    assignments: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Launch an operation; an idempotency key makes a repeated launch return the same job.
+
+    `assignments` are the ids the job must finish; it succeeds only when each
+    has a recorded result.
 
     `fresh` runs a cached operation even when a matching job exists; its
     receipts still serve later requests. `priority` is this job's pueue
@@ -628,6 +635,7 @@ def start_operation(
             binding=binding,
             fresh=fresh,
             priority=priority,
+            assignments=assignments,
         )
     job_id = _idempotent_job_id(idempotency_key)
     config.inputs_dir.mkdir(parents=True, exist_ok=True)
@@ -639,6 +647,7 @@ def start_operation(
                 "workspace": str((workspace or project.root).resolve()),
                 "extra_argv": list(extra_argv),
                 "descriptor": project.digest,
+                "assignments": list(assignments),
             },
             sort_keys=True,
         ).encode()
@@ -674,6 +683,7 @@ def start_operation(
             idempotency_key=idempotency_key,
             request_digest=fingerprint,
             priority=priority,
+            assignments=assignments,
         )
 
 
@@ -712,6 +722,7 @@ def _start_operation(
     request_digest: str | None = None,
     fresh: bool = False,
     priority: int = 0,
+    assignments: Sequence[str] = (),
 ) -> dict[str, Any]:
     working_directory = (workspace or project.root).resolve()
     if operation.arguments == "required" and not any(
@@ -733,7 +744,12 @@ def _start_operation(
         environment["AGENTCTL_PRINCIPAL"] = principal
     tree_receipt = None
     environment_receipt = None
-    if operation.cache == "tree+environment" and idempotency_key is None:
+    # A declared assignment set is work of its own; a cached job never stands in.
+    if (
+        operation.cache == "tree+environment"
+        and idempotency_key is None
+        and not assignments
+    ):
         tree_receipt = _tree_receipt(working_directory)
         if tree_receipt["dirty"]:
             tree_receipt = None
@@ -791,6 +807,7 @@ def _start_operation(
         environment_receipt=environment_receipt,
         announce=operation.announce,
         retry_after_reboot=operation.retry_after_reboot,
+        assignments=assignments,
     )
     if tree_receipt is not None:
         started["tree_receipt"] = tree_receipt

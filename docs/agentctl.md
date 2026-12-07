@@ -158,6 +158,7 @@ attempt 1. A retry never overwrites an earlier attempt.
 | `vanished`  | 126  | the unit's terminal status could not be observed                 |
 | (refused)   | 125  | refused before starting (vanished workdir, unresolvable command) |
 | `out-of-memory` | 121 | the kernel or memory-stall-killer killed the unit (`Result=oom-kill`) |
+| `incomplete` | 122 | the command exited 0, but a declared assignment has no finished result |
 
 An `out-of-memory` job records a kernel or memory-stall-killer kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
 Use the kernel and `memory-stall-killer.service` journals to distinguish a
@@ -219,6 +220,42 @@ An explicit cancellation, a recorded success, a missing checkout, or an
 environment that needs fresh secret values rules out automatic retry.
 Launches from before the declaration was recorded are reported for manual
 review. The normal `job retry` command still accepts an explicit operator retry.
+
+### Assignments
+
+A job that hands work to several workers (a supervisor agent and its
+subagents, a script and its children) can declare the work up front:
+`job start --assignments FILE` takes a JSON array of distinct assignment ids
+and stores it in the launch input, so every attempt of the job expects the same
+set. The runner keeps one directory per job beside its attempt directories,
+`jobs/<ref>.attempts/assignments/`, outside the scratch, and exports it as
+`AGENTCTL_ASSIGNMENTS`. Each worker records its own assignment the moment it
+finishes, from anywhere inside the job:
+
+```sh
+agentctl assignment done ID --result result.json   # or --result - for stdin
+agentctl assignment failed ID --reason 'input file missing'
+agentctl assignment pending                         # ids with no finished result
+agentctl assignment result ID
+```
+
+A finished result is never replaced; a second `done` for the same id is
+refused. `failed` records why an assignment did not finish, and a later `done`
+supersedes it. After the command's unit has ended and been stopped, so that no
+process of the job can still record anything, the runner reconciles every
+expected id as done, failed with its reason, or missing, and writes that into
+the outcome as `assignments`. A command that exited 0 with any assignment not
+done is recorded `incomplete` (exit 122): a parent cannot exit as a success
+while work is missing, and the record does not depend on the parent living long
+enough to write it. Other outcomes keep their name and carry the same record.
+`job retry` runs a new attempt from the same input; the command asks
+`agentctl assignment pending` and does only what is missing, and finished
+results stay where they were written.
+
+Claude Code in print mode stops its background tasks (workflows, background
+agents) a fixed time after the last turn and still exits 0. The Claude wrapper
+sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` inside an agentctl job, unless the
+caller set it, so the job's declared timeout is the only deadline.
 
 ### Scratch
 
