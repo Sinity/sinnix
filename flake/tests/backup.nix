@@ -139,17 +139,6 @@ assert lib.assertMsg (
                 && config.systemd.timers.sinex-backup.timerConfig.Persistent
                 && !(builtins.elem "sinex-backup.service" backup.nightly.archive_units)
                 && !(backup.repositories ? sinex-core)
-                &&
-                  lib.all
-                    (
-                      name:
-                      services.${name}.serviceConfig.Slice == "background.slice"
-                      && services.${name}.serviceConfig.IOSchedulingClass == "idle"
-                    )
-                    [
-                      "sinex-backup"
-                      "sinex-backup-restore-check"
-                    ]
                 && builtins.elem "a+ /realm - - - - u:sinex:--x,m::--x" config.systemd.tmpfiles.rules
                 && builtins.elem {
                   path = "${root}/sinex-keys";
@@ -463,15 +452,6 @@ assert lib.assertMsg (
           && timers.borgbackup-drain-coordinator.timerConfig.OnCalendar == "*-*-* 03:05:00"
           && timers.borgbackup-drain-coordinator.timerConfig.OnBootSec == "45min"
           && timers.btrbk.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"
-          && services.borgbackup-job-realm.serviceConfig.Slice == "borgdrain.slice"
-          && services.borgbackup-job-realm.serviceConfig.MemoryHigh == "6G"
-          && services.borgbackup-job-realm.serviceConfig.MemoryMax == "6G"
-          && backupRuntimeEval.config.systemd.slices.borgdrain.sliceConfig.MemoryHigh == "6G"
-          && services.borgbackup-job-realm.serviceConfig.MemorySwapMax == 0
-          && services.borgbackup-job-persist.serviceConfig.Slice == "borgdrain.slice"
-          && services.borgbackup-job-genome.serviceConfig.MemorySwapMax == 0
-          && backupRuntimeEval.config.systemd.slices.borgdrain.sliceConfig.MemoryMax == "6G"
-          && backupRuntimeEval.config.systemd.slices.borgdrain.sliceConfig.MemorySwapMax == 0
           &&
             lib.count (
               pattern: pattern == "run/borgbackup-snapshot-inputs/realm/state/cache"
@@ -514,7 +494,6 @@ assert lib.assertMsg (
             &&
               config.systemd.services.polylogue-restic-backup.environment.SNAPSHOT_DIRECTORY
               == "/mnt/kingston/.btrfs/polylogue-archive"
-            && config.systemd.services.polylogue-restic-backup.serviceConfig.IOSchedulingClass == "idle"
             && monitorsArchive backupRuntimeEval.config
             && !monitorsArchive config
             && config.systemd.timers.btrbk.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"

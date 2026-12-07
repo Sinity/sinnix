@@ -72,11 +72,7 @@ let
               restartIfChanged = false;
             }
             // (job.unit or { });
-            serviceConfig =
-              (job.serviceConfig or { })
-              // lib.optionalAttrs (builtins.elem name fullDrains) {
-                MemorySwapMax = 0;
-              };
+            serviceConfig = job.serviceConfig or { };
           }
         )
       )

@@ -19,7 +19,6 @@ mkServiceModule {
       requiresCuda = true;
     };
     unit = "ollama.service";
-    resourceClass = "ordinary"; # uncapped memory — required for RAM offload
     activation = {
       mode = "socket-proxy";
       publicEndpoint = "127.0.0.1:${toString helpers.data.ports.ollama.public}";

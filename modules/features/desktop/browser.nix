@@ -158,7 +158,6 @@ mkFeatureModule {
         sinnix-capture-browser-nav = {
           unit = "sinnix-capture-browser-nav.service";
           manager = "user";
-          resourceClass = "capture";
           notifyOnFailure = true;
           captures = [
             {
@@ -263,7 +262,6 @@ mkFeatureModule {
                   --slice=app.slice
                   --same-dir
                   --property=ExitType=cgroup
-                  --property=MemoryMin=${toString helpers.data.runtimeDefaults.desktopMemory.chromeMin}M
                   --setenv=SINNIX_CHROME_SCOPED=1
                 )
 

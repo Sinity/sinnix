@@ -125,11 +125,6 @@ in
               test "$execStart" = "$cli/bin/polylogue daemon"
               case "$wrapper" in */bin/polylogue) ;; *) exit 1 ;; esac
               jq -e 'index("default.target") != null' <<<"$wantedBy" >/dev/null
-              jq -e '
-                .Slice == "live.slice" and (has("Nice") | not) and
-                (has("MemoryHigh") | not) and .MemoryMax == "8G" and
-                .MemorySwapMax == "1G"
-              ' <<<"$servicePolicy" >/dev/null
               jq -e --arg wrapper "$wrapper" --arg id "$id" '
                 .path == $wrapper and
                 .allowed_origins == ["chrome-extension://\($id)/"]

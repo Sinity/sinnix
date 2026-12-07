@@ -285,13 +285,6 @@ def test_kill_event_scan_keeps_cursor_on_bounded_failure(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("message", "killer", "pid"),
     [
-        (
-            "killing /agent.slice/worker.service: memory 600 MiB (anon 512 MiB), swap 0 MiB, age 30 s, "
-            "2 processes; newest agent work; every task stalled on memory 300 ms within 2000 ms, "
-            "900 MiB (2.8%) available",
-            "memory-stall-killer",
-            None,
-        ),
         ("Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB", "kernel-oom", 42),
         (
             "oom-kill:constraint=CONSTRAINT_MEMCG,task_memcg=/agent.slice,task=worker,pid=42",

@@ -34,7 +34,6 @@ mkServiceModule {
   surface = {
     unit = "sinnix-phone-logcat.service";
     manager = "user";
-    resourceClass = "capture";
     notifyOnFailure = true;
     captures = [
       # Capture can pause while the enrolled phone is away from trusted Wi-Fi

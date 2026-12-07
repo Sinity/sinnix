@@ -39,10 +39,7 @@ let
       inherit description;
       execStart = "${scriptPkgs.polylogue-restic-backup}/bin/polylogue-restic-backup ${command}";
       inherit environment;
-      # Idle I/O and CPU priority: a backup yields the disks to everything else.
       serviceConfig = {
-        IOSchedulingClass = "idle";
-        Nice = 19;
         LoadCredential = credential;
         RuntimeDirectory = "polylogue-restic-${command}";
         RuntimeDirectoryMode = "0700";
@@ -61,7 +58,6 @@ let
     // lib.optionalAttrs (timer != null) { inherit timer; };
   surface = name: {
     unit = "${name}.service";
-    resourceClass = "backup";
     notifyOnFailure = true;
   };
 in

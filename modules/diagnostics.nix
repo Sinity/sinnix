@@ -103,7 +103,6 @@ in
 
       sinnix.runtime.units.sinnix-capture-boot-metrics = {
         unit = "sinnix-capture-boot-metrics.service";
-        resourceClass = "background";
         notifyOnFailure = true;
       };
     }

@@ -25,7 +25,6 @@ mkServiceModule {
   description = "below time-traveling resource monitor";
   surface = {
     unit = "below.service";
-    resourceClass = "critical";
     notifyOnFailure = true;
   };
   extraOptions = {

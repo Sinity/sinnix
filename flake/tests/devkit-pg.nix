@@ -37,7 +37,6 @@
         assert manager.overrideStrategy == "asDropin";
         assert lib.hasInfix "X-RestartIfChanged=false" manager.text;
         assert lib.hasInfix "tmpfs /run/devkit-pg tmpfs size=2G,noswap" host.environment.etc.fstab.text;
-        assert service.MemorySwapMax == 0;
         assert service.Slice == "agent-tool.slice";
         assert lib.hasInfix "-D /run/devkit-pg/data" service.ExecStart;
         assert builtins.length pre == 2;

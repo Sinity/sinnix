@@ -31,7 +31,7 @@
         $run -- bash -c 'cat /proc/self/cgroup > argv'
         $run 'polylogue internal hook PreToolUse' > hook-command
         $run '/etc/fixture/dots/claude/hooks/probe' > hook-file
-        $run 'cat /proc/self/oom_score_adj > oom; echo "$AGENT_TOOL_COMMAND_PID $$" > marker'
+        $run 'echo "$AGENT_TOOL_COMMAND_PID $$" > marker'
         export SCOPE_FIXTURE='literal $value'
         export CLAUDE_CODE_SESSION_ID=11111111-1111-4111-8111-111111111111
         export CLAUDE_CODE_TMPDIR="$out/scratch"
@@ -134,7 +134,6 @@
                   "literal $value",
                   f"{out}/scratch/claude-1000/session-tmp/11111111-1111-4111-8111-111111111111",
               ]
-              assert read(f"{out}/oom") == "800"
               mark, pid = read(f"{out}/marker").split()
               assert mark == pid, (mark, pid)
 

@@ -40,7 +40,6 @@ mkServiceModule {
   description = "Canonical host machine telemetry capture for Lynchpin analysis";
   surface = {
     unit = "machine-telemetry.service";
-    resourceClass = "critical";
     notifyOnFailure = true;
     captures = [
       {
@@ -94,10 +93,9 @@ mkServiceModule {
       userUid = "1000";
       userSliceRoot = "/user.slice/user-${userUid}.slice/user@${userUid}.service";
       # Slice names encode hierarchy: "agent-ctl-normal.slice" is a child of
-      # "agent-ctl.slice", itself a child of "agent.slice". Derive the pool paths from the declared slice
-      # registry rather than keeping a second copy of the pool list here --
-      # the pools whose MemoryHigh gates test parallelism were invisible for
-      # exactly as long as that list was maintained by hand.
+      # "agent-ctl.slice", itself a child of "agent.slice". The pool paths
+      # come from the declared agentctl pools, so a new pool is sampled
+      # without a second list here.
       userSliceCgroupPath =
         name:
         "${userSliceRoot}/${
@@ -107,8 +105,9 @@ mkServiceModule {
             ) (lib.splitString "-" name)
           )
         }";
-      agentctlPoolSliceNames = lib.filter (name: lib.hasPrefix "agent-ctl-" name) (
-        lib.attrNames config.sinnix.runtime.inventory.slices.user
+      # pueued itself runs in agent-ctl-work.slice beside the pools.
+      agentctlPoolSliceNames = map (pool: "agent-ctl-${pool}") (
+        lib.attrNames config.sinnix.services.agentctl.pools ++ [ "work" ]
       );
       agentctlPoolCgroups = map (name: {
         label = "user.agentctl-pool-${lib.removePrefix "agent-ctl-" name}";
@@ -116,12 +115,7 @@ mkServiceModule {
         path = userSliceCgroupPath name;
       }) agentctlPoolSliceNames;
       defaultMonitoredCgroups = [
-        {
-          label = "system.background";
-          scope = "system";
-          path = "/background.slice";
-        }
-        # The whole agent budget; the three below are its children.
+        # All agent work, under the one ceiling; the three below are its children.
         {
           label = "user.agent-budget";
           scope = "user";
@@ -154,12 +148,7 @@ mkServiceModule {
           scope = "user";
           path = "${userSliceRoot}/nix-build.slice";
         }
-        {
-          label = "user.backup";
-          scope = "user";
-          path = "${userSliceRoot}/backup.slice";
-        }
-        # These desktop slices inform the agent budget; their memory series helps assess the reservation.
+        # The desktop slices, for comparison with agent work.
         {
           label = "user.app";
           scope = "user";
@@ -478,12 +467,10 @@ mkServiceModule {
         sinnix.runtime.units = {
           machine-telemetry-sqlite-backup = {
             unit = "machine-telemetry-sqlite-backup.service";
-            resourceClass = "backup";
             notifyOnFailure = true;
           };
           machine-telemetry-seal = {
             unit = "machine-telemetry-seal.service";
-            resourceClass = "backup";
             notifyOnFailure = true;
           };
           machine-telemetry-seal-timer = {

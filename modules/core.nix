@@ -129,8 +129,6 @@ in
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${pkgs.coreutils}/bin/rm -rf --one-file-system -- ${previousBoot}";
-          IOSchedulingClass = "idle";
-          Nice = 19;
           ProtectSystem = "strict";
           ReadWritePaths = [ scratchRoot ];
         };

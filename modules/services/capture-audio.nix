@@ -137,7 +137,6 @@ mkServiceModule {
         }
         {
           manager = "user";
-          resourceClass = "capture";
           execStart = "${audioPkg}/bin/sinnix-audio-capture index --capture-root ${lakeRoot} --ffmpeg-bin ${ffmpegBin} --catalog /realm/report/catalog/catalog.json";
           serviceConfig = hardening;
           timer = {
@@ -160,7 +159,6 @@ mkServiceModule {
           capture-audio-recorder-devices = {
             unit = "sinnix-audio-recorder-devices.service";
             manager = "user";
-            resourceClass = "capture";
             notifyOnFailure = true;
             captures = [
               {
@@ -187,7 +185,6 @@ mkServiceModule {
           capture-audio-topology = {
             unit = "sinnix-audio-topology.service";
             manager = "user";
-            resourceClass = "capture";
             notifyOnFailure = true;
             captures = [
               {
@@ -205,7 +202,6 @@ mkServiceModule {
           capture-audio-index = {
             unit = "sinnix-audio-index.service";
             manager = "user";
-            resourceClass = "capture";
             notifyOnFailure = true;
             captures = [
               {

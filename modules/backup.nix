@@ -570,7 +570,6 @@ let
     name: surface:
     {
       unit = "${name}.service";
-      resourceClass = "backup";
     }
     // surface;
   # A backup unit whose failure notifies and which the hub never restarts.
@@ -591,19 +590,6 @@ let
     label: command:
     capture "borg-${label}-archive" "${borgDrainStateRoot}/${label}.latest-archived" null
     // probe command 15;
-  hourlyResources = {
-    IOSchedulingClass = "idle";
-    Nice = 19;
-  };
-  drainResources = {
-    Slice = "borgdrain.slice";
-    # The file and chunk caches use the admitted memory before swap.
-    MemoryHigh = "6G";
-    MemoryMax = "6G";
-    # A drain resumes on its next run, so under host OOM it goes before the
-    # desktop and services, like an agentctl job (docs/resource-control.md).
-    OOMScoreAdjust = 900;
-  };
 in
 {
   options.sinnix.backup = {
@@ -668,14 +654,6 @@ in
             }
           ];
 
-          # Memory headroom for the low-I/O-priority drains alone.
-          systemd.slices.borgdrain.sliceConfig = {
-            CPUWeight = 3;
-            MemoryHigh = "6G";
-            MemoryMax = "6G";
-            MemorySwapMax = 0;
-          };
-
           sinnix.runtime.units = {
             borgbackup-drain-coordinator = watchedUnit "borgbackup-drain-coordinator" { };
             btrbk = backupUnit "btrbk" {
@@ -689,30 +667,24 @@ in
               notifyOnFailure = true;
             };
             borgbackup-job-persist = watchedUnit "borgbackup-job-persist" {
-              resources = drainResources;
               captures = archiveCaptures [ (drainCapture "persist" "freshness persist") ];
             };
             borgbackup-job-persist-hourly = watchedUnit "borgbackup-job-persist-hourly" {
-              resources = hourlyResources;
               captures = archiveCaptures [ (markerCapture "persist-hourly" borgHourlyMaxAgeSec) ];
             };
             borgbackup-job-live-small = watchedUnit "borgbackup-job-live-small" {
-              resources = hourlyResources;
               captures = archiveCaptures [ (markerCapture "live-small" borgHourlyMaxAgeSec) ];
             };
             borgbackup-job-realm = watchedUnit "borgbackup-job-realm" {
-              resources = drainResources;
               captures = archiveCaptures [ (drainCapture "realm" "freshness realm") ];
             };
             borgbackup-job-polylogue-archive = lib.mkIf (polylogueArchive != null) (
               watchedUnit "borgbackup-job-polylogue-archive" {
-                resources = drainResources;
                 captures = archiveCaptures [ (drainCapture "polylogue-archive" "freshness polylogue-archive") ];
               }
             );
             borgbackup-job-genome = lib.mkIf (backupCfg.genomeRoot != null) (
               watchedUnit "borgbackup-job-genome" {
-                resources = drainResources;
                 captures = archiveCaptures [ (drainCapture "genome" "acquisition-freshness") ];
               }
             );

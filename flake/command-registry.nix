@@ -148,8 +148,9 @@ let
   # continuation — systemd-run then silently gets zero command args.
   # concatStringsSep has no trailing separator, so it cannot reproduce that
   # however it is indented at the call site.
-  # Metadata evaluation shares this scope with the build. Keep its I/O
-  # eligible under continuous reads; the slice still bounds the whole job.
+  # The rebuild's evaluation runs in its own slice, outside agent work and so
+  # outside the agent memory ceiling: activation is how the host's own fixes
+  # land. CPUSchedulingPolicy resets a caller's batch or idle class.
   rebuildContainmentFlags =
     lib.concatStringsSep " \\\n    " [
       ''--setenv=NIX_CONFIG="''${NIX_CONFIG:-}"''
@@ -157,11 +158,6 @@ let
       ''--setenv=SINNIX_SECRET_DECLARATIONS="$SINNIX_SECRET_DECLARATIONS"''
       "--slice=nix-build.slice"
       "-p CPUSchedulingPolicy=other"
-      # Under host OOM a rebuild goes before the desktop and services, but after
-      # agentctl jobs: it is how the host's own fixes land, and at an equal rank
-      # its 2.5 GiB evaluation was the largest process and lost every race to
-      # agent compiles (docs/resource-control.md).
-      "-p OOMScoreAdjust=850"
       "-p KillMode=control-group"
       "-p ExitType=main"
       "-p TimeoutStopSec=5s"

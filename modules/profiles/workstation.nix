@@ -1,11 +1,10 @@
 # Interactive workstation profile.
 #
-# Applied automatically to desktop hosts. It owns the resource-governance stack
-# that keeps desktop-critical processes protected while declared services and
-# AgentCTL jobs receive their own resource policy: systemd slices, io.cost
-# init, RAPL power
-# caps, the interactive memory sysctls, and the bounded stop timeout that
-# keeps one wedged session unit from owning the whole reboot.
+# Applied automatically to desktop hosts: zram swap, the agent memory
+# ceiling, RAPL power caps, panic capture, scratch sweeping, and the bounded
+# stop timeout that keeps one wedged session unit from owning the whole
+# reboot. Memory, CPU and disk scheduling are the kernel's and systemd's
+# defaults (docs/resource-control.md).
 {
   lib,
   config,
@@ -16,10 +15,6 @@
 let
   runtimeInventory = config.sinnix.runtime.inventory;
   primaryUserUid = toString config.users.users.${config.sinnix.user.name}.uid;
-  # The desktop's guarantee is only as large as every ancestor's, so the
-  # user slice's values are repeated on the per-user slice and manager.
-  interactiveMemoryMin = runtimeInventory.slices.system.user.MemoryMin;
-  interactiveMemoryLow = runtimeInventory.slices.system.user.MemoryLow;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   userTmpRoot = "/realm/tmp/work";
   panicLogCapture = pkgs.writeShellApplication {
@@ -80,7 +75,6 @@ in
           # declared owner before removal; no privileged deletion is allowed.
           manager = "system";
           user = "root";
-          resourceClass = "background";
           execStart = "${scriptPkgs.sinnix-tmp-sweep}/bin/sinnix-tmp-sweep --owner ${lib.escapeShellArg config.sinnix.user.name}";
           environment.TMPDIR = userTmpRoot;
           unit.unitConfig.RequiresMountsFor = [ userTmpRoot ];
@@ -115,27 +109,17 @@ in
         }
       )
       {
-        # Zram is the only swap. Its configured size limits logical swap
-        # space. Physical memory use grows with the pages actually stored.
+        # Zram is the only swap. Half of RAM (the module's default) filled in
+        # every concurrent load check on 2026-12-07 and the machine then ran
+        # out of memory; cold pages compress about 3:1, so a device the size
+        # of RAM gives the kernel room to keep compressing them
+        # (docs/resource-control.md).
         zramSwap = {
           enable = true;
-          algorithm = "zstd";
-          memoryMax = 16 * 1024 * 1024 * 1024;
-          priority = 100;
+          memoryPercent = 100;
         };
 
         systemd.settings.Manager.StatusUnitFormat = "name";
-
-        # Thrash breaker. When the pages used in the last second cannot be
-        # kept in memory, the kernel invokes its OOM killer instead of
-        # evicting and re-reading them forever. Without it (the default, 0)
-        # a host with full RAM and little page cache stays stalled for as
-        # long as the load lasts: the stall is charged as I/O, so pressure
-        # based killers do not see it. Job units run at OOMScoreAdjust 900
-        # and agent CLIs at 300, so a build is the victim.
-        systemd.tmpfiles.rules = [
-          "w /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000"
-        ];
 
         # No polkit password dialogs for wheel on unit management and power
         # actions: wheel already has NOPASSWD sudo, so the prompt is friction with
@@ -156,17 +140,6 @@ in
         '';
 
         boot.kernel.sysctl = {
-          "vm.page-cluster" = 0;
-          "vm.min_free_kbytes" = 262144;
-          "vm.watermark_scale_factor" = 50;
-          # Keep Btrfs writeback from accumulating multi-GiB dirty bursts. The
-          # slow drive is bounded on its own (a per-device limit in the host's
-          # storage configuration); this global limit is the sum every disk
-          # shares, so it is set high enough that one drive's backlog does not
-          # pause writers to the others.
-          "vm.dirty_background_bytes" = 128 * 1024 * 1024;
-          "vm.dirty_bytes" = 1024 * 1024 * 1024;
-
           # Rebuild and Home Manager activation reload a large user unit/D-Bus
           # surface in bursts. Keep inotify capacity high enough that the bus daemon
           # and the user manager can attach their watches instead of timing out
@@ -200,13 +173,6 @@ in
           };
         };
 
-        # mq-deadline on the NVMe as on the SATA drives (its kernel default is
-        # none): the idle I/O class that backups and sweeps set for
-        # themselves only takes effect in a scheduler that sorts by class.
-        services.udev.extraRules = ''
-          ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme[0-9]*n[0-9]*", ATTR{queue/scheduler}="mq-deadline"
-        '';
-
         systemd.services.sinnix-cpu-power-limits = {
           description = "Apply sane Intel CPU package power limits";
           wantedBy = [ "multi-user.target" ];
@@ -222,19 +188,15 @@ in
         # and a drop_caches timer manufactures the pressure it claims to relieve
         # since MemAvailable already counts reclaimable cache.
 
-        # No earlyoom and no systemd-oomd: memory-stall-killer
-        # (modules/services/memory-stall-killer.nix) is the one user-space
-        # out-of-memory handler, with the kernel's killer underneath. oomd's
-        # pressure rule reads a group's own memory pressure, which a group
-        # throttled at its own ceiling or reading files heavily shows as much
-        # as one starved by the machine, and its swap rule reads zram that
-        # stays full of cold pages; here both killed healthy builds and checks.
+        # No user-space out-of-memory killer: the kernel's killer acts at the
+        # agent ceiling and, failing that, for the whole machine. NixOS starts
+        # systemd-oomd by default with nothing to watch; it stays off.
         systemd.oomd.enable = false;
 
         # Devshell/agent scratch belongs on /realm NVMe, not the RAM-backed /tmp
         # tmpfs: `nix develop` uses `nix-shell.*` and `nix-develop-*` scratch
         # directories and can leave them after a normal exit. On the
-        # 6 GiB /tmp tmpfs that population reaches ENOSPC, which truncates
+        # /tmp tmpfs that population reaches ENOSPC, which truncates
         # heredocs and gives EMFILE in unrelated processes. The scratch root is
         # private to the operator (0700) rather than a shared 1777 tree, so the
         # sweeper below can decide ownership from the filesystem.
@@ -246,37 +208,27 @@ in
         # The root is declared once in core.nix. Claude Code's separate
         # CLAUDE_CODE_TMPDIR points to this same location.
 
-        systemd.slices =
-          (lib.mapAttrs (_: sliceConfig: {
-            inherit sliceConfig;
-          }) runtimeInventory.slices.system)
-          // {
-            "user-${primaryUserUid}".sliceConfig = {
-              MemoryMin = interactiveMemoryMin;
-              MemoryLow = interactiveMemoryLow;
-            };
-          };
-
         # This native systemd instance owns the whole desktop and job plane.
-        # A drop-in updates its resources without replacing the template or
+        # A drop-in updates its settings without replacing the template or
         # restarting the user manager during activation.
         systemd.units."user@${primaryUserUid}.service" = {
           overrideStrategy = "asDropin";
           # The service builder also injects environment settings. This native
-          # drop-in sets only resource policy, activation flags and the umask.
+          # drop-in sets only activation flags and the umask.
           # It is named overrides.conf like the template's drop-in and so
           # shadows it for this instance; the umask from modules/core.nix is
           # therefore restated here.
           text = ''
             [Service]
-            MemoryMin=${interactiveMemoryMin}
-            MemoryLow=${interactiveMemoryLow}
             UMask=${config.systemd.services."user@".serviceConfig.UMask}
             X-RestartIfChanged=false
             X-StopIfChanged=false
           '';
         };
 
+        systemd.slices = lib.mapAttrs (_: sliceConfig: {
+          inherit sliceConfig;
+        }) runtimeInventory.slices.system;
         systemd.user.slices = lib.mapAttrs (_: sliceConfig: {
           inherit sliceConfig;
         }) runtimeInventory.slices.user;

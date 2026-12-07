@@ -1,78 +1,64 @@
 # Resource control
 
-Agent work on sinnix-prime can slow itself down or lose its own jobs; it
-cannot take the desktop, the live services or the host with it. Memory is
-held to that by protections: the kernel keeps for the desktop and each live
-service the memory it needs, and reclaims and kills agent work before them.
-Pueue starts ready jobs when a slot opens in their group. The cgroup
-limits apply to running jobs, including those started outside the queue.
+Sinnix leaves memory, CPU and disk scheduling to the kernel and systemd. It
+declares one limit of its own: an emergency memory ceiling on agent work.
 
-## CPU
+## The agent ceiling
 
-The agent slice has a lower CPU weight than the desktop slices. Its work
-can use idle cores. The workstation's Intel package power limits apply
-independently of CPU scheduling.
+Every kind of agent work runs below `agent.slice` in the user manager:
+interactive agent CLIs (`agent-cli.slice`), their tool commands and MCP
+servers (`agent-tool.slice`), and the agentctl job plane (`agent-ctl.slice`
+and its per-pool children). `agent.slice` has `MemoryMax=16G` and
+`MemorySwapMax=4G` (`flake/data/runtime-defaults.nix`). The swap limit is
+part of the ceiling: zram's compressed pages are charged to no cgroup, so
+without it agent work could fill the swap the desktop's cold pages live in.
+On 2026-12-07, before this ceiling, the whole machine ran out with agent
+work at 11.5 GiB resident and 2.6 GiB swapped, the browser at 4.6 GiB
+resident and 10.4 GiB swapped, and zram full.
 
-## Memory
+At the ceiling the kernel reclaims page cache inside agent work, swaps its
+cold pages to zram, and then kills the largest process inside agent work. A
+job unit carries `OOMPolicy=kill`, so the whole job ends and agentctl reports
+it `out-of-memory`. The kernel log line names the cgroup: `oom_memcg=` ending
+in `agent.slice` means the ceiling, a missing `oom_memcg` means the whole
+machine ran out.
 
-The desktop keeps 6.5 GiB under hard reclaim protection across the app,
-session and desktop-shell slices. The live services and interactive agent
-sessions use soft protection for their working sets. Unused protection is
-available to other work.
+Nothing else is capped, weighted or protected: no `MemoryMin`/`MemoryLow`
+guarantees, no per-pool or per-service ceilings, no CPU weights, no OOM
+score adjustments, no user-space out-of-memory killer. When the whole machine
+runs out, the kernel's own killer takes the largest process.
 
-Queued work has an 18 GiB ceiling and shares a 2 GiB swap limit. Pools
-inherit that swap limit unless they need a tighter one. Tool commands have
-a separate 5 GiB ceiling. Interactive agent sessions have 3 GiB of soft
-protection and no ceiling so they can supervise expendable jobs. The
-protections and ceilings are declared in `flake/data/runtime-defaults.nix`.
+The rebuild's evaluation runs in its own `nix-build.slice`, outside agent
+work, so the ceiling never kills an activation. The Nix daemon and its
+builders run in `nix-daemon.service` with Nix's default parallelism.
 
-Zram's logical swap capacity is separate from the physical memory its stored
-pages consume.
+Each agent tool command or stdio MCP server started from an agent CLI runs in
+a transient scope under `agent-tool.slice`. Systemd stops the scope and all
+its processes when the agent's unit ends. The command keeps its environment,
+working directory, PID, signals, and terminal. Short hooks and the status line
+stay in the agent's unit; commands in queued jobs stay in the job's unit.
+Agent CLI version and help queries and Codex's `app-server proxy` run in the
+caller's unit.
 
-### When the desktop grows while jobs run
+## Queue
 
-Jobs can use memory left idle by the desktop and services. When those owners grow:
+Pueue groups (`sinnix.services.agentctl.pools`) set how many jobs of a pool
+run at once. `measure` runs one job at a time so a measurement has the host to
+itself; `system-build` runs one so activations stay ordered.
 
-1. The kernel reclaims unprotected memory first: page cache everywhere, then
-   the anonymous memory of agent work, which it compresses into zram (jobs
-   may swap 2 GiB in all, tools 2 GiB, the CLIs without limit). The jobs
-   slow down; the desktop does not, because what it holds below its
-   `MemoryMin` is never reclaimed and services below their `MemoryLow` are
-   reclaimed only when nothing unprotected is left.
-2. If the whole machine then stalls on memory with little available,
-   memory-stall-killer ends the newest job, tool command or build, whole
-   (see below).
-3. If memory still runs out, the kernel kills by OOM score: job units first
-   (900), then rebuilds, tool commands, the CLIs; the desktop and services
-   rank below all of them (see below).
+## Swap and kernel settings
 
-Each agent tool command or stdio MCP server started from the agent slice
-runs in a transient scope under `agent-tool.slice`. Systemd stops the scope
-and all its processes when the agent's unit ends. The command keeps its
-environment, working directory, PID, signals, and terminal. Scope creation
-requires the user manager and logs one start at a fixed description. Short
-hooks and the status line stay in the agent's unit. Commands in queued jobs
-stay in the job's unit. Agent CLI version and help queries and Codex's
-`app-server proxy` run in the caller's unit.
+zram is the only swap, zstd, sized at all of RAM (31 GiB logical; the
+module's default is half). It holds the browser's and idle sessions' cold
+pages at about a third of their size: 12.6 GiB in 4.3 GiB of RAM on an idle
+evening, and full at 16 GiB in every load check that day. Reclaim, swappiness, watermarks, dirty-page limits, the
+multi-generation LRU and the block schedulers are the kernel's defaults. `/tmp`
+is a tmpfs of the module's default size (half of RAM).
 
-Each live service also has a ceiling that ends a leak inside its own unit:
-
-| Unit                   | `MemoryHigh` | `MemoryMax` | `MemorySwapMax` |
-| ---------------------- | ------------ | ----------- | --------------- |
-| PostgreSQL             | 8G           | 9G          | - |
-| sinexd                 | -            | 8G          | 2G |
-| NATS                   | 1G           | 1.5G        | - |
-| journald capture       | 1G           | 2G          | - |
-| Polylogue daemon       | -            | 12G         | 1G |
-| User capture producers | -            | 3G          | - |
-
-The Polylogue daemon, its index build included, must fit 12 GiB resident and
-1 GiB swapped; beyond that the kernel kills it inside its own unit. A reparse
-running beside a replacement index build peaked at about 10 GiB.
+## PostgreSQL
 
 PostgreSQL keeps 1 GiB of shared buffers in ordinary shared memory, charged to
-`postgresql.service`; its 8G high and 9G max cover the buffers, backends and
-the cluster's page cache. Reads outside shared buffers go through the
+`postgresql.service`. Reads outside shared buffers go through the
 kernel's page cache. The pool is too small if, at steady state, the buffer hit
 ratio in `pg_stat_database` (`blks_hit / (blks_hit + blks_read)`) falls well
 below 99% while `pg_buffercache` shows most buffers at usage count 4-5 and the
@@ -83,147 +69,6 @@ Sinex cluster. Compare statement read blocks and read time over one window
 with the unit's physical device reads. PostgreSQL buffer misses also count
 reads supplied by the kernel page cache. Use `pg_stat_io` to distinguish
 client work from workers such as autovacuum.
-
-The cgroup filesystem is mounted with `memory_recursiveprot`: protection a
-consumer does not use passes to its siblings. The user slice's `MemoryLow`
-therefore equals the sum of the protections below it (desktop, user live
-services, capture producers), so agent work, the other child of the user
-manager, inherits only the part of those currently unused.
-
-Memory no protection covers (the desktop above its guarantee, a service
-between its protection and its ceiling, rebuild evaluations in the user
-`nix-build.slice`, the Nix daemon's builders, and backups) competes with agent work under reclaim, and agent work is the
-largest unprotected consumer.
-
-The Nix daemon and its builders run in `nix-daemon.service` with Nix's
-default parallelism and no memory limit of their own.
-
-### What is killed
-
-At a ceiling (the job plane, the tool slice) the kernel first
-reclaims and swaps inside it, which slows the work down, and then kills
-inside it at once. No agent slice has a `MemoryHigh`: a `MemoryHigh` below a
-ceiling throttles without ever killing. On the job and tool slices it held
-runaway allocators throttled for minutes; on the CLI slice, with its swap full,
-it held every session asleep while the kernel evicted and re-read the CLIs'
-own code, until the host was rebooted. At a ceiling the kernel chooses by OOM
-score, and the scores rank the kinds of agent work (they also rank them for
-the kernel's killer when the whole machine runs out):
-
-1. agentctl job units, `OOMScoreAdjust=900` (measurement jobs 100). A job unit
-   carries `OOMPolicy=kill`, so the whole job ends, and agentctl reports it as
-   `out-of-memory` with `killed: out of memory` in its
-   log. Borg drains rank with them at 900 and resume on their next run.
-2. Rebuilds (their `nix-build.slice` unit), 850.
-3. Tool commands, 800 (`agent-tool-command`).
-4. The agent CLIs themselves, 300.
-
-The kernel adds to each rank the process's share of RAM (about 78 points for
-2.5 GiB), and kills the highest total. Rebuilds sit below agentctl jobs because
-activation is how the host's own fixes land: at an equal rank a rebuild's
-2.5 GiB evaluation was the largest process and died to agent compiles four
-times in a row (2026-11-24). They sit above tool commands so that a host OOM
-during a large build does not kill tiny tool commands first, freeing nothing.
-
-Compare (`sinnix rank desktop`) runs in its own scope in `app.slice`, so its
-memory counts on the apps line whatever launched it, with `MemoryHigh=3G`
-and `MemoryMax=4G`. Compare decodes with `nvdec`, which keeps frames on the
-GPU; each playing 8K video still costs about 640 MiB resident for its CUDA
-context and decoder (half NVIDIA driver mappings, half heap), so two
-playing measure 1.7 GiB and frames alone 0.4 GiB. Closing a player returns
-that memory; its launcher sets `MALLOC_ARENA_MAX=2` so glibc does not keep
-an arena per finished decoder thread.
-
-When the whole machine stalls for want of memory, `memory-stall-killer`
-(`modules/services/memory-stall-killer.nix`, one C file in
-`pkgs/memory-stall-killer/`) ends the newest unit of agent work. It responds to memory shortages:
-
-- A fast memory stall: every non-idle task stalled on memory for 300 ms
-  within 2 s (a pressure-stall trigger on `/proc/pressure/memory`) while at
-  most 10% of RAM is available. A group throttled at its own ceiling, or
-  the only work on an idle machine, stalls just as fully with memory to
-  spare, which the availability gate tells apart.
-- A floor: at most 3% of RAM available, whatever the cause. The kernel's
-  own killer is then seconds away, and it would choose by score.
-
-It kills the newest leaf cgroup holding at least 256 MiB of anonymous memory
-plus swap among the job pools (not pueued's slice, not measurements), the
-tool commands' leaves and the Nix builds (each in its own cgroup under
-`nix-daemon.service`, `use-cgroups`), all at once through
-`cgroup.kill`, and chooses nothing else until that cgroup is empty and 3 s
-have passed. The newest work is what tipped the machine over and has the
-least done. It marks the cgroup as systemd-oomd did, so a job unit ends
-`Result=oom-kill` and agentctl reports it `out-of-memory`; a tool command
-dies with SIGKILL (exit 137). Each kill is one journal line naming the
-cgroup, its memory and swap, its age, its process count and the figures
-that fired it and the rule that chose the victim.
-
-When no agent work qualifies, the shortage has another cause (a browser, a
-service, a runaway desktop program), and the victim is the largest leaf
-cgroup anywhere by the same measure, outside a short protected list that
-the module declares with a reason for each entry: PID 1, systemd's own
-services and the system bus, the logins (greetd, the consoles, the login
-session, the user manager), the services needed to observe or regain
-control (this program, sshd, the keyboard remapper, below, telemetry), the
-live record and the capture producers (killed mid-write they lose data),
-the compositor and session services, the desktop shell,
-and the terminals. The browser is not protected: outside agent work it is
-the usual culprit, and ending its unit is what a person would do. The
-interactive agent sessions are never chosen as agent work, but they can be
-the largest group outside it.
-
-The kernel's own OOM handling remains active, including the multi-generation
-LRU's 1-second minimum time to live. Job and tool processes have higher OOM
-scores than the desktop and live services.
-
-### Swap
-
-zram is the only swap. Its 16 GiB capacity is logical. Physical memory use
-grows with the compressed pages it holds. Reclaim uses the kernel's default
-swappiness. The device size is the only
-bound. A resident limit below it would make swap writes fail while swap still
-reads as free, so the kernel would keep reclaiming and no swap-based kill rule
-would fire. The tool slice and the job plane
-may each swap 2 GiB, sinexd 2 GiB, the Polylogue daemon 1 GiB; interactive
-sessions are not limited, so idle ones compress into zram.
-
-## Disk
-
-No controller divides disk time between slices: the kernel's I/O cost
-controller is off on every device, and the block schedulers in use
-(`mq-deadline` on the NVMe, set by a udev rule, and on the SATA drives) do not
-honour `IOWeight`, so no unit sets one. What still shapes I/O:
-
-- `IOSchedulingClass=idle` on units that yield the disk for themselves (the
-  hourly Borg custody jobs, the previous-boot `/realm/tmp` sweep) and
-  `ionice -c 3` in the tmp sweep and the Cargo target pruner: `mq-deadline`
-  dispatches the idle class only when no other class has requests queued.
-  Priority levels within a class have no effect.
-- `IOReadBandwidthMax`/`IOWriteBandwidthMax`, which the block throttle
-  enforces regardless of scheduler: the ChatGPT app's state writes are capped
-  at 30 MB/s, and an agentctl operation may declare a cap in
-  `unit_properties`.
-- The NVMe's own dirty-page budget (`hosts/sinnix-prime/storage.nix`).
-
-| Device                   | Holds                                   | Scheduler   |
-| ------------------------ | --------------------------------------- | ----------- |
-| NVMe (Crucial P3, QLC)   | `/realm`: worktrees, builds, PostgreSQL | mq-deadline |
-| SATA SSD (Crucial MX500) | `/`, `/nix/store`, `/home`              | mq-deadline |
-
-The QLC NVMe sustains about 25-50 MB/s of writes once its SLC cache is spent.
-A write-heavy agent job beside PostgreSQL shares that rate. With the cost
-controller on and a hand-set model, the NVMe ran a sequential agent write at
-6 MB/s (945 ms mean latency) against 18 MB/s (387 ms) with it off, and 4 KiB
-random writes at 791 against 1,119 per second (2026-11-30, other work
-running).
-
-### Full-volume backups
-
-The Realm, Persist, genome and Polylogue archive drains share
-`borgdrain.slice`, with a 6 GiB memory ceiling and no swap. Drains require
-the backup mount, use the Borg lock, and can resume from snapshots and
-checkpoints. Local snapshot acquisition and hourly archives have separate
-units.
 
 ### Live archive activation
 

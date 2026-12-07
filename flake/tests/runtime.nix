@@ -1,4 +1,4 @@
-# Runtime inventory schema checks for typed effective per-surface policy.
+# Runtime inventory schema checks: per-surface unit settings, captures and failure notification.
 { inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
@@ -18,11 +18,7 @@ in
             sinnix.runtime.units = {
               runtime-policy-system = {
                 unit = "runtime-policy-system.service";
-                resourceClass = "background";
-                resources = {
-                  MemoryMax = "900M";
-                  Nice = 7;
-                };
+                resources.TimeoutStopSec = "7s";
                 notifyOnFailure = true;
                 captures = [
                   {
@@ -34,10 +30,7 @@ in
               runtime-policy-user = {
                 unit = "runtime-policy-user.service";
                 manager = "user";
-                resourceClass = "ordinary";
-                resources = {
-                  MemoryLow = "768M";
-                };
+                resources.Slice = "background.slice";
                 notifyOnFailure = true;
                 captures = [
                   {
@@ -53,9 +46,8 @@ in
                 path = "/srv/fixture-standalone";
               }
             ];
-            # A declared class has to reach its unit, so this fixture applies
-            # it the way a real owning module does; the assertions below still
-            # read the inventory's own projection of the same surface.
+            # Applied the way a real owning module does; the assertions below
+            # also read the inventory's own projection of the same surface.
             systemd.services.runtime-policy-system.serviceConfig = lib.sinnix.mkRuntimeServiceConfig {
               runtimeInventory = config.sinnix.runtime.inventory;
               unit = "runtime-policy-system.service";
@@ -71,7 +63,6 @@ in
                   description = "Generated job whose surface is not observed";
                   surface = {
                     unit = "sinnix-failure-attach-plain.service";
-                    resourceClass = "background";
                   };
                   job.execStart = "/bin/true";
                 })
@@ -80,7 +71,6 @@ in
                   description = "Generated job whose surface is observed";
                   surface = {
                     unit = "sinnix-failure-attach-observed.service";
-                    resourceClass = "background";
                     notifyOnFailure = true;
                   };
                   job.execStart = "/bin/true";
@@ -91,18 +81,12 @@ in
             }
           )
         ];
-        # Provably fails when: a surface's `resources` override stops
-        # overriding its resource class, a class default stops merging in
-        # under an override, or an observed surface loses its
-        # failure-notify attachment.
+        # Provably fails when a surface's own unit settings stop reaching its
+        # unit, or an observed surface loses its failure-notify attachment.
         assertions =
           config:
           let
             surfaces = config.sinnix.runtime.inventory.units;
-            # The class table is the source of the defaults, so read the
-            # expected values from it rather than restating them here.
-            backgroundClass =
-              (import ../data/runtime-defaults.nix { inherit lib; }).classes.background.serviceConfig;
           in
           [
             {
@@ -126,28 +110,11 @@ in
               message = "flattened captures must preserve declared manager/unit ownership and leave standalone producers unknown";
             }
             {
-              # Both fixture surfaces override a key their class also sets
-              # (MemoryMax 3G, Nice 10) -- the override must win.
               assertion =
-                surfaces.runtime-policy-system.effectiveResources.MemoryMax == "900M"
-                && surfaces.runtime-policy-system.effectiveResources.Nice == 7
-                && backgroundClass.MemoryMax != "900M"
-                && backgroundClass.Nice != 7;
-              message = "a surface's own resources must override its resource class's defaults";
-            }
-            {
-              # ...and the keys it did not name must survive from the class,
-              # or an override silently narrows a unit's whole policy.
-              assertion =
-                surfaces.runtime-policy-system.effectiveResources.CPUWeight == backgroundClass.CPUWeight
-                && surfaces.runtime-policy-system.effectiveResources.MemoryHigh == backgroundClass.MemoryHigh;
-              message = "resource-class defaults the surface did not override must survive into effective policy";
-            }
-            {
-              assertion =
-                surfaces.runtime-policy-user.effectiveResources.MemoryLow == "768M"
-                && !(surfaces.runtime-policy-user.effectiveResources ? Slice);
-              message = "an ordinary user surface must keep only its explicit resource overrides";
+                surfaces.runtime-policy-system.effectiveResources == { TimeoutStopSec = "7s"; }
+                && config.systemd.services.runtime-policy-system.serviceConfig.TimeoutStopSec == "7s"
+                && surfaces.runtime-policy-user.effectiveResources == { Slice = "background.slice"; };
+              message = "a surface's own unit settings must reach the inventory and its unit, and nothing else";
             }
             {
               assertion =
@@ -587,15 +554,13 @@ in
           config:
           let
             service = config.systemd.services.lynchpin-materialize.serviceConfig;
-            surface = config.sinnix.runtime.inventory.units.lynchpin-materialize;
           in
           [
             {
               assertion =
                 lib.hasInfix "/bin/agentctl job start --if-idle lynchpin capture_webhistory --wait" service.ExecStart
                 && lib.hasInfix "/bin/sinnix-fs maintain admission" service.ExecCondition
-                && service.TimeoutStartSec == "1h"
-                && surface.resourceClass == "ordinary";
+                && service.TimeoutStartSec == "1h";
               message = "the Lynchpin timer must fire (coalesce) the bounded browser-history capture";
             }
             {
@@ -631,10 +596,9 @@ in
         groupEvaluated.config.home-manager.users.sinity.xdg.configFile."hypr/sinnix-startup.lua".text;
     in
     {
-      # Provably fails when: a surface's `resources` override stops
-      # reaching effectiveResources, a resource-class default stops merging
-      # under an override, or an observed surface stops receiving the
-      # failure-notify attachment. Those claims live in the spec's
+      # Provably fails when a surface's own unit settings stop reaching its
+      # unit, or an observed surface stops receiving the failure-notify
+      # attachment. Those claims live in the spec's
       # assertions (forced by evalTestSpec); this derivation exists to force
       # the evaluation and to publish the rendered inventory.
       checks.runtime-surface-policy = pkgs.runCommand "runtime-surface-policy-check" { } ''

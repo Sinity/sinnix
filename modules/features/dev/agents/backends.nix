@@ -67,8 +67,7 @@ let
   # Put the outermost interactive agent process in the same cgroup tree as
   # declared agent work. A process already inside one of
   # runtimeDefaults.agentContainedSlices stays there: re-execing out of a
-  # queued task's scope drops the lane's MemoryMax and leaves the agent
-  # behind when the task is cancelled.
+  # queued task's scope leaves the agent behind when the task is cancelled.
   #
   # An invocation that is not an agent session stays where it was started and
   # gets no scope: a version or help query, and each backend's
@@ -90,10 +89,6 @@ let
           case "$(< /proc/self/cgroup)" in
             ${runtimeDefaults.agentContainedCasePattern}) ;;
             *)
-              # Agent CLIs rank just above Chrome's foreground renderers
-              # (200) as global OOM victims, and below the jobs and tools
-              # they start.
-              echo 300 >/proc/self/oom_score_adj 2>/dev/null || true
               exec ${pkgs.systemd}/bin/systemd-run --user --scope --quiet \
                 --description="Agent CLI" --slice=agent-cli.slice -- "$0" "$@"
               ;;
@@ -126,9 +121,8 @@ let
       ${pkgs.coreutils}/bin/install -d -m 0700 "$CLAUDE_CODE_TMPDIR"
 
       export SINNIX_CLAUDE_PROFILE=${lib.escapeShellArg profile}
-      # Tool commands and MCP servers get their own memory budget in
-      # agent-tool.slice, so a wave of heavy tool runs cannot throttle the
-      # Claude process that supervises them.
+      # Tool commands and MCP servers run in their own scopes in
+      # agent-tool.slice, stopped with the session that started them.
       export CLAUDE_CODE_SHELL_PREFIX=${lib.escapeShellArg "${scriptPkgs.agent-tool-command}/bin/agent-tool-command"}
       # Print mode stops background tasks (workflows, background agents) a
       # fixed time after the last turn and still exits 0. Inside an agentctl

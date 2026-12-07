@@ -122,12 +122,10 @@ in
           # The protocol is per-service by design and Hyprland does not
           # implement it, so turning the export off here loses nothing and
           # stops the leak at its only source.
-          # MemoryMin claims the compositor's share of session.slice's hard guarantee so frames do not wait on swap-in.
           + lib.optionalString (name == "wayland-wm@.service") ''
 
             [Service]
             MemoryPressureWatch=off
-            MemoryMin=${toString helpers.data.runtimeDefaults.desktopMemory.compositorMin}M
           ''
         );
       });

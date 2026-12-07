@@ -163,7 +163,6 @@ in
                   description = "Capability service fixture";
                   surface = {
                     unit = "sinnix-factory-fixture.service";
-                    resourceClass = "ordinary";
                   };
                   extraOptions.nested.value = lib.mkOption {
                     type = lib.types.str;

@@ -56,12 +56,7 @@ mkAiService {
           serviceConfig = {
             Group = "users";
             UMask = "0077";
-            # Resident model weights and decoding buffers vary per recording.
-            # Reclaim below the 3G hard ceiling only refaults those pages when
-            # swap is disabled, stalling unrelated work through host pressure.
-            MemoryHigh = "infinity";
-            MemorySwapMax = "0";
-            # A recogniser killed at the 3G ceiling must cost one file, not
+            # A recogniser the kernel kills for memory must cost one file, not
             # the pass: under the default OOMPolicy=stop the kill stopped the
             # whole unit, so every recording queued behind it waited forever.
             OOMPolicy = "continue";
@@ -90,7 +85,6 @@ mkAiService {
         # throws on an unknown unit (which is the contract working as intended).
         sinnix.runtime.units.stt-recordings = {
           unit = "sinnix-stt-recordings.service";
-          resourceClass = "background";
           notifyOnFailure = true;
           captures = [
             {

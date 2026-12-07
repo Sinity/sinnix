@@ -146,9 +146,8 @@ def main(argv: list[str]) -> int:
         return 0
     if not isinstance(payload, dict) or not on_session_end(payload, base):
         return 0
-    idle = ["ionice", "-c", "3"] if shutil.which("ionice") else []
     subprocess.Popen(
-        [*idle, sys.executable, os.path.abspath(__file__), "--remove"],
+        [sys.executable, os.path.abspath(__file__), "--remove"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

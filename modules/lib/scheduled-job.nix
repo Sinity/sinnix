@@ -34,9 +34,6 @@
 #                         own stores)
 #   serviceConfig ? { }   extra overrides merged over the generated ones
 #   path, environment, description   passed through to the unit
-#   resourceClass         user-manager only: apply this class's serviceConfig
-#                         via mkRuntimeServiceConfig's direct-class form
-#                         (no unit lookup)
 #   unit ? { }            extra unit-level attrs merged into the generated
 #                         service (after, requires, unitConfig,
 #                         restartIfChanged, ...)
@@ -128,12 +125,6 @@ let
           runtimeInventory = config.sinnix.runtime.inventory;
           unit = "${unitName}.service";
           inherit manager;
-          inherit overrides;
-        }
-      else if j ? resourceClass then
-        systemdLib.mkRuntimeServiceConfig {
-          runtimeInventory = config.sinnix.runtime.inventory;
-          inherit (j) resourceClass;
           inherit overrides;
         }
       else

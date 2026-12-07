@@ -121,7 +121,6 @@ mkServiceModule {
   description = "L0 network flow metadata (5-tuple + byte/packet counters) via kernel conntrack events -- no packet capture, no TLS interception";
   surface = {
     unit = "sinnix-capture-netflow.service";
-    resourceClass = "capture";
     notifyOnFailure = true;
     captures = [
       {

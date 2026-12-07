@@ -1,13 +1,13 @@
 # The collector only records the cgroups it is told to sample, so a pool slice
 # that is absent from `--cgroups` is not "low priority telemetry" -- it is
-# unmeasurable. The agentctl pool slices were in exactly that state while their
-# MemoryHigh values were the thing gating test parallelism, and the bug was a
-# hand-kept second copy of the pool list inside the telemetry module.
+# unmeasurable. The agentctl pool slices were once in exactly that state, and
+# the bug was a hand-kept second copy of the pool list inside the telemetry
+# module.
 #
-# Provably fails when: a slice declared in runtime-defaults' agent-ctl-* family
-# stops reaching the collector, or when a pool's cgroup path stops
-# nesting under its parent slice, or when the desktop-reservation slices the
-# agent budget is sized against fall out of the sampled set.
+# Provably fails when: a declared agentctl pool's slice stops reaching the
+# collector, or when a pool's cgroup path stops
+# nesting under its parent slice, or when the desktop slices fall out of the
+# sampled set.
 { inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
@@ -20,11 +20,15 @@ in
       testLib = import ../test-lib.nix { inherit inputs lib; };
       inherit (testLib) evalTestSpec mkFeatureTest;
 
-      runtimeDefaults = import ../data/runtime-defaults.nix { inherit lib; };
-      # Read the expectation from the slice registry, not from a list restated
+      # Read the expectation from the declared pools, not from a list restated
       # here: a new pool must fail this check until it is sampled.
-      poolSliceNames = lib.filter (name: lib.hasPrefix "agent-ctl-" name) (
-        lib.attrNames runtimeDefaults.slices.user
+      poolsEvaluated = evalTestSpec system (mkFeatureTest {
+        name = "machine-telemetry-pools";
+        feature = "sinnix.services.machine-telemetry.enable";
+        assertions = _: [ ];
+      });
+      poolSliceNames = map (pool: "agent-ctl-${pool}") (
+        lib.attrNames poolsEvaluated.config.sinnix.services.agentctl.pools ++ [ "work" ]
       );
       userSliceRoot = "/user.slice/user-1000.slice/user@1000.service";
       expectedPoolPath =
@@ -68,7 +72,7 @@ in
             }
             {
               assertion = poolSliceNames != [ ];
-              message = "the runtime slice registry must declare agentctl pool slices for this check to mean anything";
+              message = "agentctl must declare pools for this check to mean anything";
             }
           ]
           ++ map (want: {

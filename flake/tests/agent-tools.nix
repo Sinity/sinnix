@@ -333,109 +333,29 @@ in
       # attribute rather than one derivation.
       agentResourcePolicy =
         let
-          userSlices = runtimeDefaults.slices.user;
-          # "12G" -> bytes, so the hierarchy asserts below compare magnitudes
-          # rather than spellings.
-          sliceBytes =
-            value:
-            let
-              unit = lib.substring (lib.stringLength value - 1) 1 value;
-              number = lib.toInt (lib.substring 0 (lib.stringLength value - 1) value);
-              scale =
-                {
-                  K = 1024;
-                  M = 1024 * 1024;
-                  G = 1024 * 1024 * 1024;
-                }
-                .${unit};
-            in
-            number * scale;
-          budget = userSlices.agent;
-          managedWork = userSlices.agent-ctl;
-          poolSlices = lib.genAttrs [
-            "agent-ctl-bulk"
-            "agent-ctl-normal"
-            "agent-ctl-interactive"
-            "agent-ctl-shell"
-            "agent-ctl-shell-quick"
-            "agent-ctl-shell-long"
-            "agent-ctl-background"
-            "agent-ctl-measure"
-            "agent-ctl-system-build"
-            "agent-ctl-compile"
-            "agent-ctl-codex"
-          ] (name: userSlices.${name});
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
         in
+        # One emergency ceiling and no other slice policy of Sinnix's own.
+        assert lib.assertMsg (
+          lib.filterAttrs (_: config: config != { }) (
+            runtimeDefaults.slices.system // runtimeDefaults.slices.user
+          ) == {
+            agent = {
+              MemoryMax = "16G";
+              MemorySwapMax = "4G";
+            };
+          }
+        ) "agent.slice's ceiling is the host's only declared slice policy";
         # The gateway's shell.run pools (sinnix_agent_gateway/shell_pools.py)
-        # are declared pools with their own slices.
+        # are declared pools.
         assert lib.assertMsg (
-          declaredPools ? shell-quick
-          && declaredPools ? shell-long
-          && poolSlices ? agent-ctl-shell-quick
-          && poolSlices ? agent-ctl-shell-long
-        ) "the gateway shell.run groups must be declared agentctl pools with slices";
-        assert lib.assertMsg (
-          declaredPools ? background && poolSlices ? agent-ctl-background
-        ) "the offload pool must be declared with its low-weight slice";
-        # Benchmarks and system builds never occupy the bulk slots checks use.
+          declaredPools ? shell-quick && declaredPools ? shell-long
+        ) "the gateway shell.run groups must be declared agentctl pools";
+        # One measurement at a time keeps its numbers valid; one system build
+        # at a time keeps activations ordered.
         assert lib.assertMsg (
           declaredPools.measure.parallel == 1 && declaredPools.system-build.parallel == 1
-        ) "measurements and system builds each run in a one-slot pool of their own";
-        assert lib.assertMsg (
-          declaredPools ? compile && poolSlices ? agent-ctl-compile
-        ) "type and lint checks have a pool and slice of their own";
-        assert lib.assertMsg
-          (
-            # Expendable work is bounded independently of protected sessions
-            # and service working sets.
-            lib.all (name: userSlices ? ${name}) [
-              "agent-cli"
-              "agent-tool"
-              "agent-ctl"
-            ]
-            && budget.CPUWeight < userSlices.app.CPUWeight
-            && !(budget ? MemoryMax)
-            && !(budget ? MemoryHigh)
-            && !(budget ? MemorySwapMax)
-            && budget ? TasksMax
-            && sliceBytes managedWork.MemoryMax == 18 * 1024 * 1024 * 1024
-            && sliceBytes userSlices.agent-tool.MemoryMax < sliceBytes managedWork.MemoryMax
-            # The desktop's guarantee is hard, and every ancestor carries it.
-            && userSlices.desktop.MemoryMin == userSlices.desktop-shell.MemoryMin
-            &&
-              sliceBytes runtimeDefaults.slices.system.user.MemoryMin == sliceBytes userSlices.app.MemoryMin
-              + sliceBytes userSlices.session.MemoryMin
-              + sliceBytes userSlices.desktop.MemoryMin
-            && managedWork.CPUWeight < userSlices.app.CPUWeight
-            && !(managedWork ? MemoryHigh)
-            && !(userSlices.agent-tool ? MemoryHigh)
-            # Interactive agents are protected and never capped or throttled.
-            && userSlices.agent-cli ? MemoryLow
-            && !(userSlices.agent-cli ? MemoryHigh)
-            && !(userSlices.agent-cli ? MemoryMax)
-            && !(userSlices.agent-cli ? MemorySwapMax)
-            && userSlices.agent-cli.CPUWeight > userSlices.agent-tool.CPUWeight
-            # A pool sets a memory limit only where it is tighter than the
-            # plane's, and throttles below its own ceiling.
-            && lib.all (
-              slice:
-              !(slice ? MemoryMax)
-              || (
-                sliceBytes slice.MemoryMax <= sliceBytes managedWork.MemoryMax
-                && sliceBytes slice.MemoryHigh < sliceBytes slice.MemoryMax
-              )
-            ) (lib.attrValues poolSlices)
-            && !(poolSlices.agent-ctl-bulk ? IOReadBandwidthMax)
-            # Every pool's swap fits inside the plane's.
-            && lib.all (
-              slice:
-              !(slice ? MemorySwapMax) || sliceBytes slice.MemorySwapMax < sliceBytes managedWork.MemorySwapMax
-            ) (lib.attrValues poolSlices)
-            && poolSlices.agent-ctl-bulk.CPUWeight == 20
-            && lib.all (slice: slice.IOAccounting == true) (lib.attrValues poolSlices)
-          )
-          "agentctl coordinator work must yield to protected interactive slices; pool slices own fixed caps";
+        ) "measurements and system builds each run one at a time";
         pkgs.runCommand "sinnix-agent-resource-policy-check" { } ''
           touch "$out"
         '';

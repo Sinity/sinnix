@@ -25,19 +25,10 @@ in
     in
     {
       checks.activitywatch-placement =
-        assert builtins.all
-          (
-            service:
-            service.Slice == "background.slice"
-            && service.CPUWeight == 20
-            && service.Nice == 10
-            && service.MemoryHigh == "1G"
-          )
-          [
-            server
-            watcher
-          ];
-        assert server.MemoryMax == "2G" && watcher.MemoryMax == "3G";
+        assert builtins.all (service: service.Slice == "background.slice") [
+          server
+          watcher
+        ];
         assert watcher.Restart == "on-failure" && watcher.RestartSec == 5;
         pkgs.runCommand "activitywatch-placement-check" { } ''touch "$out"'';
       checks.activitywatch-config = pkgs.runCommand "activitywatch-config-check" { } ''

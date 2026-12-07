@@ -14,8 +14,7 @@
 # domain: there it is a child of the agent process and shares its limits, so
 # a wave of heavy tools throttles the process supervising them. A command
 # started anywhere else stays put: a worker inside an agentctl lane keeps its
-# tools in the lane's unit, which carries the lane's MemoryMax and its
-# cancellation reap.
+# tools in the lane's unit, which carries its cancellation reap.
 #
 # A native scope holds each command and its children. systemd-run execs the
 # command in place, so the agent still sees its PID, stdio, and exit status.
@@ -63,10 +62,6 @@ if [[ "${CLAUDE_CODE_SESSION_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
     export TMPDIR="$session_tmp"
   fi
 fi
-
-# Agent tool commands rank above browser tabs (200-300) as global OOM
-# victims; raising one's own oom_score_adj needs no privilege.
-echo 800 > /proc/self/oom_score_adj 2>/dev/null || true
 
 # Bind the command's lifetime to the agent. Use a fixed description because
 # systemd otherwise records the command text in the journal.

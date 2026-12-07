@@ -123,19 +123,6 @@ mkServiceModule {
       browser = config.sinnix.features.desktop.browser;
       hostName = "com.polylogue.browser_capture";
 
-      # The live class prioritizes daemon disk access. The daemon, its index
-      # build included, fits 12G resident and 1G swapped, or the kernel ends it
-      # inside this unit (docs/resource-control.md). There is no MemoryHigh:
-      # throttling makes the daemon re-read its own evicted pages from disk.
-      liveServiceClass = lib.sinnix.mkRuntimeServiceConfig {
-        runtimeInventory = config.sinnix.runtime.inventory;
-        unit = "polylogue-live.service";
-        manager = "user";
-        overrides = {
-          MemoryMax = "12G";
-          MemorySwapMax = "1G";
-        };
-      };
     in
     {
       sinnix.features.cli.polylogue.enable = true;
@@ -184,7 +171,7 @@ mkServiceModule {
               # Deploying a changed daemon/archive needs an explicit restart.
               X-SwitchMethod = "keep-old";
             };
-            Service = liveServiceClass // {
+            Service = {
               ExecStart = "${cli}/bin/polylogue daemon" + lib.optionalString (!cfg.readSources) " --no-sources";
               Environment = [ "POLYLOGUE_MCP_SOCKET=${cfg.mcpSocket}" ];
               # Restart even after a clean stop: a SIGTERM from the OOM response counts as clean.
@@ -211,10 +198,6 @@ mkServiceModule {
       sinnix.runtime.units.polylogue-live = {
         unit = "polylogue-live.service";
         manager = "user";
-        resourceClass = "live";
-        # Its indexes and caches stay resident beside the session producer
-        # within the user live slice's protection (runtime-defaults.nix).
-        resources.MemoryLow = "${toString args.helpers.data.runtimeDefaults.memoryProtection.polylogue}M";
         notifyOnFailure = true;
       };
     };

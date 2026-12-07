@@ -25,13 +25,7 @@ in
           "nix-command"
           "flakes"
           "fetch-tree"
-          "cgroups"
         ];
-        # Each build runs in its own cgroup (nix-daemon.service/
-        # nix-build-uid-<uid>) and the daemon in nix-daemon.service/nix-daemon,
-        # so memory-stall-killer and the slice's MemoryMax end one build, not
-        # the daemon with every build at once.
-        use-cgroups = true;
         accept-flake-config = true;
         trusted-users = [
           username
@@ -88,17 +82,7 @@ in
       optimise.automatic = false;
     };
 
-    # nixpkgs owns the nix-gc unit, so the background class registered for it
-    # is applied here. No bandwidth caps: store deletion is btrfs metadata
-    # churn written back by the filesystem's own threads, and a capped
-    # deleter only stretched a weekly run past four hours.
-    systemd.services.nix-gc = {
-      preStart = "${retainGenerations} --nix-env ${config.nix.package}/bin/nix-env --apply";
-      serviceConfig = lib.sinnix.mkRuntimeServiceConfig {
-        runtimeInventory = config.sinnix.runtime.inventory;
-        unit = "nix-gc.service";
-      };
-    };
+    systemd.services.nix-gc.preStart = "${retainGenerations} --nix-env ${config.nix.package}/bin/nix-env --apply";
 
     # RUSTC_WRAPPER stays unset here: a project shell sets it to use the
     # shared compiler cache server (features/dev/languages.nix).

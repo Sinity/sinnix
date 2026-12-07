@@ -90,13 +90,7 @@
     in
     {
       checks.capture-producers =
-        assert builtins.all (
-          service:
-          service.Slice == "background.slice"
-          && service.Nice == 10
-          && service.MemoryHigh == "6G"
-          && service.MemoryMax == "8G"
-        ) producerServices;
+        assert builtins.all (service: service.Slice == "background.slice") producerServices;
         assert enabled.systemd.user.timers.sinnix-capture-awair.timerConfig.OnCalendar == "*:0/2";
         assert builtins.length (builtins.attrNames enabled.sinnix.capture.producers) == 12;
         assert (builtins.head enabled.sinnix.runtime.units.capture-awair.captures).cadenceSeconds == 120;

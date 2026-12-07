@@ -54,7 +54,6 @@ in
     ./tests/polylogue.nix
     ./tests/vm.nix
     ./tests/host-build.nix
-    ./tests/desktop-io.nix
     ./tests/desktop-session.nix
     ./tests/ai-http-vm.nix
     ./tests/ai-http.nix
@@ -74,7 +73,6 @@ in
     ./tests/hyprland-lua-tools.nix
     ./tests/machine-telemetry-cgroups.nix
     ./tests/dots-shell.nix
-    ./tests/memory-stall-checks.nix
     ./tests/tmp-sweep.nix
     ./tests/activitywatch.nix
     ./tests/config-boundaries.nix

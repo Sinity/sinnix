@@ -1,7 +1,7 @@
 # Runtime inventory registry
 #
-# One source of truth for Sinnix runtime units, resource classes, systemd
-# slices, static slice budgets, and capture inventory.
+# One source of truth for Sinnix runtime units, their failure notification,
+# the agent memory ceiling, and capture inventory.
 {
   lib,
   config,
@@ -13,7 +13,6 @@ let
   cfg = config.sinnix;
   inherit (helpers.data) runtimeDefaults;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
-  resourceClassNames = builtins.attrNames runtimeDefaults.classes;
 
   # A failure is a line in the hook's journal, a transition in the health
   # ledger, and a desktop and phone notice (sinnix-health emit-failure); the
@@ -56,7 +55,6 @@ let
     inherit (surface)
       kind
       manager
-      resourceClass
       unit
       ;
   }) units;
@@ -115,52 +113,10 @@ in
               default = lib.last (lib.splitString "." config.unit);
               description = "systemd unit type, taken from the suffix of `unit`.";
             };
-            resourceClass = lib.mkOption {
-              type = lib.types.enum resourceClassNames;
-              default = "ordinary";
-              # Only services have serviceConfig; resource classes cannot apply
-              # to timers and must be declared on the service they trigger.
-              apply =
-                value:
-                lib.throwIf (config.kind == "timer" && value != "ordinary")
-                  "sinnix.runtime.units.${name}: a timer has no serviceConfig, so resourceClass = \"${value}\" can never apply; declare it on the .service surface this timer triggers"
-                  value;
-              description = "Sinnix runtime resource class.";
-            };
             resources = {
               Slice = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
                 default = null;
-              };
-              # Only `idle` changes anything with the schedulers in use.
-              IOSchedulingClass = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              MemoryHigh = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              MemoryMax = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              MemoryLow = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              CPUWeight = lib.mkOption {
-                type = lib.types.nullOr lib.types.int;
-                default = null;
-              };
-              Nice = lib.mkOption {
-                type = lib.types.nullOr lib.types.int;
-                default = null;
-              };
-              OOMScoreAdjust = lib.mkOption {
-                type = lib.types.nullOr lib.types.int;
-                default = null;
-                description = "Kernel OOM rank; retryable work uses 900 like agentctl jobs (docs/resource-control.md).";
               };
               TimeoutStartSec = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
@@ -376,7 +332,6 @@ in
         }
         {
           manager = "user";
-          resourceClass = "background";
           execStart = "${scriptPkgs.sinnix-runtime}/bin/sinnix-health sweep";
           timer = {
             # Leave minute jobs time to publish their systemd result.
@@ -390,7 +345,6 @@ in
       sinnix.runtime.units.health-sweep = {
         unit = "sinnix-health-sweep.service";
         manager = "user";
-        resourceClass = "background";
         notifyOnFailure = true;
       };
     })
@@ -406,62 +360,8 @@ in
                 value: builtins.length (builtins.filter (candidate: candidate == value) values) > 1
               ) values
             );
-          # A resource class applies only when its owning module writes the
-          # settings onto a service; reject declarations with no applied settings.
-          inertResourceClasses = lib.filter (surface: surface != null) (
-            lib.mapAttrsToList (
-              name: surface:
-              let
-                unitName = lib.removeSuffix ".service" surface.unit;
-                system = (surface.manager or "system") == "system";
-                # User services can come from NixOS or Home Manager; check both.
-                homeUnits = config.home-manager.users.${cfg.user.name}.systemd.user.services or { };
-                exists =
-                  if system then
-                    config.systemd.services ? "${unitName}"
-                  else
-                    config.systemd.user.services ? "${unitName}" || homeUnits ? "${unitName}";
-                applied =
-                  if system then
-                    config.systemd.services.${unitName}.serviceConfig or { }
-                  else
-                    (config.systemd.user.services.${unitName}.serviceConfig or { })
-                    // (homeUnits.${unitName}.Service or { });
-                # Some classes place the unit in a slice that carries the
-                # weights; others put them on the unit itself. Either way the
-                # keys the class declares are the evidence that it arrived.
-                declared = builtins.attrNames (
-                  runtimeDefaults.classes.${surface.resourceClass}.serviceConfig or { }
-                );
-                # A module may drop a single key on purpose -- `omit` exists
-                # for exactly that, and a hard MemoryMax is reserved for real
-                # safety boundaries. The defect is a class that never arrived
-                # at all, so require evidence of application, not every key.
-                arrived = lib.filter (key: applied ? "${key}") declared;
-              in
-              if
-                surface.kind == "service"
-                && surface.resourceClass != "ordinary"
-                # A configuration that never builds the unit has nothing to
-                # govern; the defect is a unit that exists and runs ungoverned.
-                && exists
-                && declared != [ ]
-                && arrived == [ ]
-              then
-                "${name} (${surface.unit}, class ${surface.resourceClass})"
-              else
-                null
-            ) units
-          );
         in
         [
-          {
-            assertion = inertResourceClasses == [ ];
-            message =
-              "sinnix.runtime.units declare a resourceClass that never reaches the unit; "
-              + "the owning module must write it with lib.sinnix.mkRuntimeServiceConfig: "
-              + lib.concatStringsSep ", " inertResourceClasses;
-          }
           {
             assertion = duplicateSurfaceUnitKeys == [ ];
             message =
@@ -478,7 +378,6 @@ in
           }
         ];
 
-      sinnix.runtime.units = runtimeDefaults.baseSurfaces;
 
       environment.etc."sinnix/runtime-inventory.json" = {
         text = builtins.toJSON config.sinnix.runtime.inventory;

@@ -30,10 +30,6 @@
   ...
 }:
 let
-  # Each live unit's protected line in the host memory budget
-  # (docs/resource-control.md).
-  protection = helpers.data.runtimeDefaults.memoryProtection;
-  mib = value: "${toString value}M";
   cfg = config.sinnix.services.sinex;
   operator = config.sinnix.user.name;
   secrets = config.sinnix.secrets.paths;
@@ -167,70 +163,30 @@ in
     sinnix.runtime.units = {
       sinexd = {
         unit = "sinexd.service";
-        resourceClass = "live";
-        resources = {
-          # A ceiling without a throttling band below it. Between memory.high
-          # and memory.max the kernel throttles the daemon and reclaims its
-          # own page cache first, so a daemon held there rereads its segment
-          # and spool files from disk at the live weight for as long as it
-          # stays; at the ceiling it is killed and restarted instead.
-          # Its resident peak over two weeks was 6.0G with 2G more swapped.
-          MemoryMax = "8G";
-          # Keep the daemon's working set resident: every producer frame waits for its acknowledgment.
-          MemoryLow = mib protection.sinexd;
-        };
         notifyOnFailure = true;
       };
       sinex-nats = {
         unit = "sinex-nats.service";
-        resourceClass = "live";
-        # Peaks of 0.5-0.7G over two weeks.
-        resources = {
-          MemoryLow = mib protection.nats;
-          MemoryHigh = "1G";
-          MemoryMax = "1536M";
-        };
         notifyOnFailure = true;
       };
       sinex-capture-journald = {
         unit = "sinex-capture-journald.service";
-        # The persistent journal supplies a cursor and can be caught up at
-        # background priority. Its peaks are the journal files' page cache.
-        resourceClass = "background";
-        resources = {
-          Slice = "background.slice";
-          MemoryHigh = "1G";
-          MemoryMax = "2G";
-        };
         notifyOnFailure = true;
       };
       # PostgreSQL serves only Sinex on this host.
       postgresql = {
         unit = "postgresql.service";
-        resourceClass = "live";
-        resources = {
-          # Shared buffers, backends and the cluster's page cache.
-          MemoryHigh = "8G";
-          MemoryMax = "9G";
-          # Shared buffers plus 1.2G of backends and cache stay resident when
-          # the host reclaims. Needs live.slice's MemoryLow (runtime-defaults.nix).
-          MemoryLow = mib protection.postgresql;
-        };
         notifyOnFailure = true;
       };
       # The session producer waits on sinexd's acknowledgment of each frame.
       sinex-session = {
         unit = "sinex-session.service";
         manager = "user";
-        resourceClass = "live";
-        # Keep the session producer's working set resident because it waits on acknowledgments.
-        resources.MemoryLow = mib protection.sessionProducer;
         notifyOnFailure = true;
       };
     }
     // lib.genAttrs backupUnits (name: {
       unit = "${name}.service";
-      resourceClass = "backup";
       notifyOnFailure = true;
     });
 
@@ -272,9 +228,6 @@ in
         serviceConfig = runtimeServiceConfig "sinexd.service" // {
           RestartSec = lib.mkForce restartForever.RestartSec;
           inherit (restartForever) RestartSteps RestartMaxDelaySec;
-          # A runaway sinexd is killed inside its own unit rather than
-          # pushing the workstation into swap.
-          MemorySwapMax = "2G";
         };
       };
       sinex-nats = {
@@ -299,11 +252,7 @@ in
         root
         config.services.sinex.backup.artifactDir
       ];
-      # Idle I/O and CPU priority: a backup yields the disks to everything else.
-      serviceConfig = runtimeServiceConfig "${name}.service" // {
-        IOSchedulingClass = "idle";
-        Nice = 19;
-      };
+      serviceConfig = runtimeServiceConfig "${name}.service";
     });
     # A run missed while the machine was off starts at the next boot.
     systemd.timers = lib.mkIf restic.enable { sinex-backup.timerConfig.Persistent = true; };

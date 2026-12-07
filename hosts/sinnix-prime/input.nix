@@ -134,7 +134,6 @@ in
 
   sinnix.runtime.units.interception-tools = {
     unit = "interception-tools.service";
-    resourceClass = "critical";
     captures = [
       {
         name = "keylog";

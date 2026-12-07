@@ -168,7 +168,6 @@ let
       description,
       unit,
       activation ? { },
-      resourceClass ? "ordinary",
       stateDirectories ? [ ],
       backendKind ? "native",
       requiresCuda ? false,
@@ -185,7 +184,7 @@ let
         meta
         ;
       surface = {
-        inherit unit resourceClass activation;
+        inherit unit activation;
         ai = {
           inherit backendKind requiresCuda browserRequests;
         };

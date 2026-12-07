@@ -67,8 +67,6 @@ def build_workload_rows(
         gaps = []
         if not unit.get("control_group"):
             gaps.append("systemd.unit.lacks_control_group")
-        if not unit.get("resource_class"):
-            gaps.append("systemd.unit.lacks_resource_class")
         rows.append(
             {
                 "workload_id": f"systemd:{unit['manager']}:{unit['unit']}",

@@ -321,8 +321,8 @@
     ForwardToSyslog = lib.mkForce false;
   };
 
-  # Routine temporary files use bounded RAM-backed scratch. Larger build
-  # trees and persistent build outputs use the development SSD.
+  # Routine temporary files use RAM-backed scratch (half of RAM, the
+  # module's default). Larger build trees and persistent build outputs use
+  # the development SSD.
   boot.tmp.useTmpfs = true;
-  boot.tmp.tmpfsSize = "6G";
 }

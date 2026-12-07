@@ -484,8 +484,6 @@ def main(argv: list[str]) -> int:
             except (OSError, ValueError, KeyError, subprocess.SubprocessError, VisibilityError) as error:
                 queue_unknown = True
                 print(f"sinnix-tmp-sweep: retaining managed scratch: queue unavailable: {error}")
-        if not dry_run:
-            subprocess.run(["ionice", "-c", "3", "-p", str(os.getpid())], check=True)
     except (OSError, VisibilityError, subprocess.SubprocessError) as error:
         print(f"sinnix-tmp-sweep: retaining candidates: {error}", file=sys.stderr)
         return 1

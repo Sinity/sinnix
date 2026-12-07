@@ -66,14 +66,13 @@ let
       surface = {
         inherit unit;
         manager = "user";
-        resourceClass = "capture";
         notifyOnFailure = !judgedByFreshness;
         captures = producer.outputs;
       };
       overrides = {
         ExecStart = producer.execStart;
-        # These units record observations; their IO must yield outside the
-        # desktop application's protected ancestor, including timer pollers.
+        # Observation recorders, timer pollers included, belong in the
+        # user manager's standard background slice.
         Slice = "background.slice";
         NoNewPrivileges = true;
       }
@@ -97,7 +96,6 @@ let
             {
               manager = "user";
               inherit (producer) execStart;
-              resourceClass = "capture";
               serviceConfig = builtins.removeAttrs overrides [ "ExecStart" ];
               timer = lib.filterAttrs (_: v: v != null) producer.poll.timer;
               unit = {

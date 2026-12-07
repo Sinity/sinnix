@@ -39,7 +39,6 @@ mkFeatureModule {
         activitywatch = {
           unit = "activitywatch.service";
           manager = "user";
-          resourceClass = "background";
           notifyOnFailure = true;
           # Points directly at AW's own SQLite state, which the backup
           # pipeline already covers -- same pattern as atuin's surface.
@@ -62,7 +61,6 @@ mkFeatureModule {
         activitywatch-watcher-awatcher = {
           unit = "activitywatch-watcher-awatcher.service";
           manager = "user";
-          resourceClass = "background";
           notifyOnFailure = true;
         };
       };
@@ -118,11 +116,8 @@ mkFeatureModule {
           systemd.user.services.activitywatch = {
             Service = lib.sinnix.mkRuntimeServiceConfig {
               runtimeInventory = nixosConfig.sinnix.runtime.inventory;
-              resourceClass = "background";
               overrides = {
                 Slice = "background.slice";
-                MemoryHigh = "1G";
-                MemoryMax = "2G";
                 # aw-server ships only a single-column bucketrow index, so each
                 # heartbeat's "latest event in this bucket" query sorted every
                 # event of the bucket and read the whole database (about 22k

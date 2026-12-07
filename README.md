@@ -88,10 +88,6 @@ in `flake/tests/pkg-suites.nix`, so editing a test does not rebuild its package.
 Editing, publication, verification, and activation rules live in
 [AGENTS.md](AGENTS.md).
 
-`agentctl job start sinnix memory_stall_vm_verify` checks the host's
-out-of-memory handling under real memory pressure in a 3 GiB guest: which
-group is killed, how soon, and that healthy heavy work survives.
-
 ## Subsystem guides
 
 - [Agent operations](docs/agentctl.md) and [gateway](docs/agent-gateway.md)

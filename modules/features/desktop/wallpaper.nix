@@ -119,7 +119,6 @@ mkFeatureModule {
         }
         {
           manager = "user";
-          resourceClass = "background";
           execStart = "${scriptPkgs.sinnix-wallpaper-timeofday}/bin/sinnix-wallpaper-timeofday";
           environment = {
             SINNIX_WALLPAPER_CORPUS = cfg.corpusRoot;

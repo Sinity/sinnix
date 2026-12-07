@@ -79,7 +79,7 @@ mkServiceModule {
           manager = "user";
           overrides = {
             Type = "notify";
-            # Test databases run inside the agent budget so their pages do not count against the desktop's reservation.
+            # Test databases are agent work and run under the agent ceiling.
             Slice = "agent-tool.slice";
             RuntimeDirectory = "devkit/pg";
             RuntimeDirectoryMode = "0700";
@@ -87,7 +87,6 @@ mkServiceModule {
               requireTmpfs
               "${initdb} ${dataDir}/data"
             ];
-            MemorySwapMax = 0;
             ExecStart = lib.concatStringsSep " " [
               "${postgres}/bin/postgres"
               "-D ${dataDir}/data"

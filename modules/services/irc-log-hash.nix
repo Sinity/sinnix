@@ -51,7 +51,6 @@ mkServiceModule {
       description = "Hash-seal weechat IRC logs older than 2 days";
       # The registered surface unit is the *timer*, so the service resolves
       # its class directly rather than by unit lookup.
-      resourceClass = "background";
       execStart = "${pkgs.python3}/bin/python3 ${./irc-log-hash/hash_logs.py} ${ircRoot}";
       serviceConfig = {
         # Bound runtime so a stuck mount doesn't pin a stale unit.

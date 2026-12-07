@@ -125,5 +125,5 @@ def test_desktop_runs_compare_in_its_own_app_scope(rank_module, monkeypatch):
         rank_module.main(["desktop", "--stash"])
     (argv,) = launched
     assert argv[:2] == ["systemd-run", "--user"]
-    assert "--slice=app.slice" in argv and "MemoryMax=4G" in argv
+    assert "--slice=app.slice" in argv
     assert argv[argv.index("--") + 1:] == ["sinnix-rank-desktop", "--stash"]

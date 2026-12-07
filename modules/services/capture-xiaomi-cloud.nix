@@ -27,7 +27,6 @@ mkServiceModule {
   surface = {
     unit = "sinnix-capture-xiaomi-cloud.service";
     manager = "user";
-    resourceClass = "capture";
     notifyOnFailure = true;
     captures = [
       {

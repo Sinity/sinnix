@@ -13,7 +13,6 @@ mkServiceModule {
   description = "Syncthing endpoint for private phone-media ingress";
   surface = {
     unit = "syncthing.service";
-    resourceClass = "background";
     notifyOnFailure = true;
   };
   configFn =

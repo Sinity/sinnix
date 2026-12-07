@@ -213,13 +213,6 @@ mkServiceModule {
               rationale = "On-demand task-store HTTP API; the next gateway call starts it again.";
               processMatchers = [ "bd" ];
             };
-            # Measured on a 1,628-issue store: `bd serve` 112 MiB idle and
-            # 144 MiB after an hour's worth of the logged gateway calls, its
-            # database proxy 91 MiB. The store's Dolt server is not in it.
-            resources = {
-              MemoryHigh = "256M";
-              MemoryMax = "512M";
-            };
             activation = {
               mode = "socket-proxy";
               publicEndpoint = (beadsServeEndpoints project).public;
@@ -252,21 +245,13 @@ mkServiceModule {
               rationale = "Loopback MCP server for the operator tunnel.";
               processMatchers = [ "sinnix-agent-gateway" ];
             };
-            # The server runs a remote agent's tools in process: git and
-            # content reads over checkouts, owner subprocesses, and the
-            # brokered MCP children. That is agent tool work, so it shares
-            # agent-tool.slice's budget instead of running unbounded in
-            # app.slice, and MemoryHigh throttles this unit first. Page cache
-            # from checkout reads is what reclaim takes: one night of
-            # all-worktree content hashing charged 9.4G here.
-            # MemoryMax is the safety boundary for remote-driven work: memory
-            # that reclaim cannot take past MemoryHigh is a runaway call, and
-            # the kernel ends it here instead of in the operator's session.
-            # TimeoutStopSec covers the server's own 8 s drain deadline.
+            # The server runs a remote agent's tools in process (git and
+            # content reads over checkouts, owner subprocesses, brokered MCP
+            # children), so it runs as agent tool work, under the agent
+            # ceiling. TimeoutStopSec covers the server's own 8 s drain
+            # deadline.
             resources = {
               Slice = "agent-tool.slice";
-              MemoryHigh = "4G";
-              MemoryMax = "6G";
               TimeoutStopSec = "10s";
             };
           };

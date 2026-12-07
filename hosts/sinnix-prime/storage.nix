@@ -6,10 +6,6 @@
   ...
 }:
 let
-  scrubServiceConfig = {
-    Slice = "background.slice";
-    CPUWeight = 5;
-  };
   # Separate devices can scrub in the same overnight window.
   scrubTargets = {
     root = {
@@ -33,9 +29,7 @@ let
       pkgs.coreutils
       pkgs.gnugrep
     ];
-    serviceConfig = scrubServiceConfig // {
-      StateDirectory = "sinnix-scrub";
-    };
+    serviceConfig.StateDirectory = "sinnix-scrub";
     # A cancelled scrub can resume from Btrfs's own status. A completed
     # or skipped scrub has nothing to cancel.
     postStop = ''
@@ -335,31 +329,6 @@ in
   };
 
   systemd = {
-    # Btrfs owns a filesystem BDI, separate from the block device's BDI.
-    # Resolve it through the mounted filesystem UUID; btrfs-N changes at boot.
-    # Keep a soft 25% share of the global dirty budget for this filesystem.
-    # Strict enforcement also shrinks each writeback cgroup's share and can
-    # pause writers while the global budget remains mostly unused. The global
-    # 1 GiB dirty limit bounds the combined backlog.
-    services.sinnix-realm-writeback = {
-      description = "Set Realm Btrfs buffered-write share";
-      wantedBy = [ "multi-user.target" ];
-      requires = [ "realm.mount" ];
-      after = [
-        "realm.mount"
-        "systemd-sysctl.service"
-      ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      script = ''
-        bdi=/sys/fs/btrfs/${realmFsUuid}/bdi
-        printf '25\n' > "$bdi/max_ratio"
-        printf '0\n' > "$bdi/strict_limit"
-      '';
-    };
-
     # Scrub runs only in a night window. On a single-device btrfs filesystem a
     # scrub detects corruption (metadata is DUP, data is not), so its value is
     # early warning to restore from backup, not repair. A full pass of /realm

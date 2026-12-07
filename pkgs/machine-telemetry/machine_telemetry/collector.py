@@ -50,7 +50,7 @@ PROCESS_IO_TOP = 40
 # Top-PSS processes persisted per smaps_rollup sample.
 PROCESS_MEMORY_TOP = 50
 PROCESS_MEMORY_INTERVAL_SEC = 60.0
-# Journald scans for memory-stall-killer and kernel OOM kills.
+# Journald scans for kernel OOM kills.
 KILL_EVENT_INTERVAL_SEC = 30.0
 
 SCHEMA_VERSION = 6
@@ -2082,20 +2082,13 @@ def insert_service_states(
 
 # journalctl -g pre-filters at the journald layer so a cursor-less backfill
 # over weeks of history doesn't have to pipe every uninteresting line through
-# Python. The memory-stall-killer pattern is its own kill line
-# (pkgs/memory-stall-killer); the kernel-OOM patterns are best-effort from
-# documented formats (raw_line is always kept, so an imperfect match loses
+# Python. The kernel-OOM patterns are best-effort from documented formats (raw_line is always kept, so an imperfect match loses
 # nothing).
 KILL_EVENT_GREP = (
-    r"^killing /|"
     r"^Killed process|"
     r"oom-kill:constraint="
 )
 KILL_EVENT_PATTERNS = (
-    (
-        "memory-stall-killer",
-        re.compile(r"^killing (?P<cgroup>/\S+): memory \d+ MiB \(anon (?P<rss_mib>\d+) MiB\)"),
-    ),
     (
         "kernel-oom",
         re.compile(
@@ -2156,7 +2149,7 @@ def scan_kill_events(
     # 2026-10-19, months after the last kill, growing every day.
     cmd = [
         "journalctl",
-        # Kernel and memory-stall-killer events live in system journals.
+        # Kernel OOM events live in system journals.
         # Opening user archives adds a cold mmap working set to every scan.
         "--system",
         "-o",

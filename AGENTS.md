@@ -75,14 +75,12 @@ dots/         managed user configuration; dots/_ai/ holds the global agent
 - Declared operations choose a pueue group; the groups and their widths are
   `sinnix.services.agentctl.pools` (`modules/services/agentctl.nix`), applied
   with `agentctl pools apply`, never by restarting pueued.
-- Memory follows one host budget that sums to physical memory
-  (`hostMemory` in `flake/data/runtime-defaults.nix`, explained in
-  `docs/resource-control.md`): every consumer outside agent work has a
-  protected line, and agent work's `MemoryMax` is what remains. A change to a
-  line or a new long-running consumer changes the budget, not just its unit.
-  Pool widths keep builds efficient inside that ceiling; they are not what
-  protects the host. The `bulk` group runs large Nix operations; nothing
-  wraps `nix` by basename.
+- Sinnix sets one resource limit: the memory and swap ceiling on
+  `agent.slice`, the parent of every agent CLI, tool command and job
+  (`docs/resource-control.md`).
+  Everything else is the kernel's and systemd's default; do not add slice
+  weights, protections, per-unit ceilings, OOM scores or build limits. The
+  `bulk` group runs large Nix operations; nothing wraps `nix` by basename.
 - Scheduled work is a module's `mkScheduledJob` timer. When the work is a
   declared operation, its command is
   `agentctl job start --if-idle <project> <operation>`.

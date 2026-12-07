@@ -161,7 +161,6 @@ mkFeatureModule {
           }
           {
             manager = "user";
-            resourceClass = "background";
             script = ''
               if ${scriptPkgs.sinnix-quest}/bin/sinnix-quest doctor >/dev/null; then
                 exec ${scriptPkgs.sinnix-quest}/bin/sinnix-quest media prune --apply

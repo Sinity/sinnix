@@ -33,13 +33,6 @@ exec = ["nix", "build", "--no-link"]
 pool = "bulk"
 timeout_seconds = 1800
 
-[operations.memory_stall_vm_verify]
-retry_after_reboot = true
-description = "Measure who is killed in a memory shortage, how soon, and that healthy heavy work survives, in a VM"
-exec = ["nix", "build", "--no-link", "--print-out-paths", "--max-jobs", "1", "--cores", "2", ".#heavyChecks.x86_64-linux.memory-stall-vm"]
-pool = "bulk"
-timeout_seconds = 3600
-
 [operations.verify_snapshot_restore]
 description = "Restore one small file from an exact scoped Realm or Persist archive and verify its complete digest"
 exec = ["python3", "flake/tests/backup_native_restore.py"]

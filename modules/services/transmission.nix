@@ -14,7 +14,6 @@ mkServiceModule {
   description = "Transmission BitTorrent client";
   surface = {
     unit = "transmission.service";
-    resourceClass = "background";
     # Transmission is often intentionally stopped for disk maintenance.
     # Its mount owns boot startup; observability reflects manual stops.
     notifyOnFailure = true;

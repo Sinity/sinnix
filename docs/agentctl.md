@@ -157,15 +157,14 @@ attempt 1. A retry never overwrites an earlier attempt.
 | `cancelled` | 130  | the job was cancelled                                            |
 | `vanished`  | 126  | the unit's terminal status could not be observed                 |
 | (refused)   | 125  | refused before starting (vanished workdir, unresolvable command) |
-| `out-of-memory` | 121 | the kernel or memory-stall-killer killed the unit (`Result=oom-kill`) |
+| `out-of-memory` | 121 | the kernel killed the unit (`Result=oom-kill`) |
 | `incomplete` | 122 | the command exited 0, but a declared assignment has no finished result |
 
-An `out-of-memory` job records a kernel or memory-stall-killer kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
-Use the kernel and `memory-stall-killer.service` journals to distinguish a
-unit or slice ceiling from a stall of the whole machine ([resource control](resource-control.md)). Job units carry
-`OOMPolicy=kill`, so the whole unit ends with the killed process. Compare the
-outcomes' `memory_peak_mib` (the unit's peak, page cache included) with the
-applicable cgroup limits.
+An `out-of-memory` job records a kernel kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
+The kernel log (`journalctl -k`) says whether the kill was at the agent
+ceiling (`oom_memcg=` naming `agent.slice`) or for the whole machine
+([resource control](resource-control.md)). Job units carry `OOMPolicy=kill`,
+so the whole unit ends with the killed process.
 
 Terminal outcomes publish retained records and finish events for the event feed. They do not send phone notifications. Producers that require
 operator action use explicit alarm paths.
@@ -277,10 +276,11 @@ Pools are pueue groups declared by `sinnix.services.agentctl.pools` and
 rendered into `/etc/sinnix/agentctl.json` (`agentctl pools apply --json` shows
 the live widths). `pools apply` creates missing groups and resizes drifted ones
 in the running daemon, keeping every task and pause; restarting pueued instead
-would mark running tasks killed. Each pool has a slice `agent-ctl-<pool>.slice`
-whose resource budget comes from `flake/data/runtime-defaults.nix`. Every pool
-slice sits under `agent-ctl.slice`, inside the host's agent budget
-(`agent.slice`), which it shares with interactive agents and their tools.
+would mark running tasks killed. Each pool's units run in a slice
+`agent-ctl-<pool>.slice` under `agent-ctl.slice`, inside `agent.slice`, whose
+memory ceiling it shares with interactive agents and their tools
+([resource control](resource-control.md)). The slices carry no policy of
+their own.
 
 A pool declares a `parallel` width; 0, the default for every pool except
 `measure` and `system-build`, runs every ready job. `measure` runs one job at
