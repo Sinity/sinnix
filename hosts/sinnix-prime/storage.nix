@@ -309,15 +309,16 @@ in
       ];
     };
 
-    # 14TB Seagate Exos X18 - torrent/media bulk storage. Keep it out of
-    # Btrfs CoW/compression; torrent payloads are large, random-write, and
-    # usually already compressed.
+    # 14TB Seagate Exos X18 - torrent/media bulk storage. Data CoW stays on
+    # because it carries Btrfs data checksums, which scrub uses to find
+    # corruption; without preallocation, nodatacow did not keep torrent
+    # payloads contiguous anyway. Files written under the earlier nodatacow
+    # mount keep their no-checksum flag.
     "${neoOuterRealm}" = {
       device = "/dev/disk/by-uuid/2e20423b-bc3a-4953-8662-393f8aea9f2b";
       fsType = "btrfs";
       options = [
         "subvol=@data"
-        "nodatacow"
         "noatime"
         "noauto"
         "nofail"

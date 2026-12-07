@@ -53,53 +53,36 @@ mkServiceModule {
         # The router forwards 51413/TCP+UDP to this host, so admit the matching
         # peer traffic through the workstation firewall without a VPN tunnel.
         openPeerPorts = true;
+        # Upstream refuses to evaluate without an explicit package choice.
         package = pkgs.transmission_4;
-        # Its own account: the daemon faces the internet, and its sandbox binds
-        # /run, which as the operator would include the operator's runtime
-        # directory (session bus and service sockets). Files stay in the
-        # shared `users` group so the operator manages downloads.
-        user = "transmission";
+        # Upstream's own `transmission` account: the daemon faces the internet,
+        # and its sandbox binds /run, which as the operator would include the
+        # operator's runtime directory. Files stay in the shared `users` group
+        # so the operator manages downloads.
         group = "users";
         settings = {
-          script-torrent-done-enabled = false;
-          ratio-limit-enabled = false;
           # Group-writable, so the operator (group users) can move or remove
           # finished downloads.
           umask = 2;
           download-dir = torrentDownloadDir;
           incomplete-dir = torrentPartialDir;
-          incomplete-dir-enabled = true;
           cache-size-mb = 128;
           preallocation = 0;
-          start-added-torrents = true;
           download-queue-enabled = false;
-          download-queue-size = 20;
           queue-stalled-enabled = false;
-          seed-queue-enabled = false;
-          peer-port = 51413;
           # The gateway owns the static port forward; do not also request an
           # automatic UPnP/NAT-PMP mapping from Transmission.
           port-forwarding-enabled = false;
-          rpc-enabled = true;
-          rpc-bind-address = "127.0.0.1";
-          rpc-port = 9091;
-          rpc-url = "/transmission/";
-          # Auth disabled intentionally - RPC only accessible on localhost
-          rpc-authentication-required = false;
-          rpc-whitelist-enabled = false;
-          rpc-host-whitelist = "127.0.0.1,localhost";
         };
       };
 
       systemd.tmpfiles.rules = lib.mkAfter [
-        "d /var/lib/transmission/.config 0750 transmission users -"
-        "d ${transmissionConfigDir} 0750 transmission users -"
-        # Earlier state was owned by the operator account.
-        "Z /var/lib/transmission - transmission users -"
-        "Z ${torrentPartialDir} - transmission users -"
-        "d ${torrentMoveDir} 2775 ${username} users -"
+        # The sandbox binds these before any ExecStartPre runs, so they must
+        # exist before the unit starts.
         "d ${torrentInbox} 2775 ${username} users -"
         "d ${torrentDownloadDir} 2775 ${username} users -"
+        "d ${torrentPartialDir} 2775 transmission users -"
+        "d ${torrentMoveDir} 2775 ${username} users -"
         "f ${transmissionConfigDir}/queue.json 0644 transmission users - []"
       ];
 
@@ -122,7 +105,6 @@ mkServiceModule {
         wants = [ "network-online.target" ];
         serviceConfig = lib.mkMerge [
           {
-            NoNewPrivileges = true;
             ReadWritePaths = [
               torrentInbox
               torrentMoveDir
@@ -142,9 +124,10 @@ mkServiceModule {
             TimeoutStartSec = "15min";
             TimeoutStopSec = "5min";
             ExecStartPre = [
-              "+${pkgs.coreutils}/bin/install -d -m 2775 -o ${username} -g users ${torrentInbox}"
-              "+${pkgs.coreutils}/bin/install -d -m 2775 -o ${username} -g users ${torrentDownloadDir}"
-              "+${pkgs.coreutils}/bin/install -d -m 2775 -o transmission -g users ${torrentPartialDir}"
+              # Transmission drops blocks it cannot write and still marks their
+              # pieces complete, so payloads the operator owns must stay
+              # group-writable or a recheck silently repairs nothing.
+              "+${pkgs.findutils}/bin/find ${torrentDownloadDir} -xdev ( -type f -o -type d ) ! -perm -g+w -exec ${pkgs.coreutils}/bin/chmod g+w {} +"
             ];
           }
           (lib.sinnix.mkRuntimeServiceConfig {
