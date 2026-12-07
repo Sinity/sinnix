@@ -49,7 +49,6 @@
           "systemd-tmpfiles-setup.service"
           "realm-scaffold.service"
           "user@1000.service"
-          "var-cache-sinex.mount"
         ];
         assert lib.hasInfix "--boot-only" service.serviceConfig.ExecStart;
         assert lib.hasInfix "/realm/library/game/steam/steamapps/common" service.serviceConfig.ExecStart;
