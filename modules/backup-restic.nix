@@ -92,12 +92,7 @@ in
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
-        # Kopia stays installed only until the restic repositories hold a
-        # verified snapshot; the old Kopia repositories are read with it.
-        environment.systemPackages = [
-          pkgs.restic
-          pkgs.kopia
-        ];
+        environment.systemPackages = [ pkgs.restic ];
         # Realm's root belongs to the operator, so systemd-tmpfiles refuses
         # every root- or daemon-owned path below it as an unsafe ownership
         # transition; this unit lays out the repository root instead. The
