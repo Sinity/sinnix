@@ -49,48 +49,32 @@ mkServiceModule {
       lib.types.submodule {
         options = {
           parallel = lib.mkOption {
-            type = lib.types.ints.positive;
-            description = "How many tasks this pueue group admits at once.";
+            type = lib.types.ints.unsigned;
+            description = "How many tasks this pueue group runs at once; 0 is no limit.";
           };
         };
       }
     );
+    # Every pool runs whatever is ready; the kernel and the agent memory
+    # ceiling share the machine (docs/resource-control.md). Two pools keep
+    # one job at a time for correctness, not resources.
     default = {
-      # Codex workers, ~136 MB each, mostly wait on builds in other pools;
-      # sixteen fit their slice's 3G MemoryHigh.
-      codex.parallel = 16;
-      # Focused test builds, 2-7 GiB each, from agents in separate
-      # checkouts: two run at once, so one agent's build does not queue
-      # behind another's. Builds in one checkout share its Cargo target
-      # directory and serialise on its lock whatever the width.
-      normal.parallel = 2;
-      # Full checks and arbitrary commands, the longest builds: one at a time.
-      # Sinnix's check peaks at 6.1-6.4 GiB.
-      bulk.parallel = 1;
-      # Long-lived development dependencies must not occupy short-job capacity.
-      service.parallel = 2;
-      interactive.parallel = 2;
-      # The gateway's shell.run groups: agent CLIs and commands declared
-      # long go to shell-long, so quick commands don't wait behind them.
-      shell-quick.parallel = 4;
-      # ChatGPT sessions launch 10-60 minute Claude workers here, 2-3 GiB each.
-      shell-long.parallel = 2;
-      # Long I/O-heavy maintenance (copies between disks, offloads) that must
-      # yield the disk to builds and interactive work; its slice carries the
-      # lowest I/O weight in the job plane.
-      # Most of these jobs stay under 500 MiB.
-      background.parallel = 2;
-      # Measurements and full system builds each get a slot outside bulk, so
-      # checks can run beside them; prebuilt benchmarks use `measure_run`.
+      codex.parallel = 0;
+      normal.parallel = 0;
+      bulk.parallel = 0;
+      service.parallel = 0;
+      interactive.parallel = 0;
+      shell-quick.parallel = 0;
+      shell-long.parallel = 0;
+      background.parallel = 0;
+      compile.parallel = 0;
+      # A measurement's numbers are only valid with no other measurement
+      # beside it.
       measure.parallel = 1;
-      # The build itself runs in nix-daemon, outside the plane; this is the
-      # evaluation.
+      # One workstation build or activation at a time.
       system-build.parallel = 1;
-      # Rust type and lint checks (3-4 GiB each) have their own pool, so they
-      # never wait behind test builds.
-      compile.parallel = 1;
     };
-    description = "Each pueue group's concurrency limit.";
+    description = "Each pueue group's width; 0 runs every ready job.";
   };
 
   # No runtime surface: the job plane is pueued (declared by the CLI feature)
@@ -136,7 +120,6 @@ mkServiceModule {
         }
         {
           manager = "user";
-          resourceClass = "background";
           # Keep the most recent 24 hours of task IDs while releasing older
           # queue rows. Inputs and output stay in agentctl's state directory.
           execStart = "${scriptPkgs.agentctl}/bin/agentctl job clean --all-terminal";
@@ -158,7 +141,6 @@ mkServiceModule {
         }
         {
           manager = "user";
-          resourceClass = "background";
           path = [ pkgs.pueue ];
           execStart = "${scriptPkgs.agentctl}/bin/agentctl pools apply";
           serviceConfig = {

@@ -91,13 +91,13 @@ class Outcome(str, Enum):
     INCOMPLETE = "incomplete"
 
 
-# Pool slices sit under agent-ctl.slice, inside the host's agent budget
-# (agent.slice); slice names encode that hierarchy. Unit names keep their
+# Pool slices sit under agent-ctl.slice, inside agent.slice and its memory
+# ceiling; slice names encode that hierarchy. Unit names keep their
 # own prefix.
 POOL_SLICE_PREFIX = "agent-ctl"
 UNIT_PREFIX = "agentctl"
-# The pools with a declared slice policy. Any other pueue group (a fixture,
-# the default group) runs under the normal slice.
+# The pools with a slice of their own. Any other pueue group (a fixture, the
+# default group) runs under the normal slice.
 POLICY_POOLS = frozenset(
     {
         "bulk",
@@ -113,10 +113,6 @@ POLICY_POOLS = frozenset(
     }
 )
 DEFAULT_SLICE_POOL = "normal"
-# Measurements cannot be retried without losing the run, so their units rank
-# low for the kernel OOM killer (memory-stall-killer never chooses their
-# slice).
-PROTECTED_POOLS = frozenset({"measure"})
 RUN_EXECUTABLE = "agentctl-run"
 DESCRIPTION_PREFIX = "agentctl"
 
@@ -614,8 +610,6 @@ def _service_command(
         "KillMode=control-group",
         "RemainAfterExit=yes",
         "IOAccounting=yes",
-        # Job units rank above Chrome tab renderers (200-300) for global OOM kills.
-        "OOMScoreAdjust=900" if pool not in PROTECTED_POOLS else "OOMScoreAdjust=100",
         # A kernel OOM kill of any process ends the whole unit at once
         # (memory.oom.group), so a job never continues with a killed child.
         "OOMPolicy=kill",
@@ -655,8 +649,7 @@ def _classify(
         return Outcome.VANISHED, VANISHED_EXIT_CODE
     if properties.get("Result") == "timeout":
         return Outcome.TIMEOUT, TIMEOUT_EXIT_CODE
-    # Kills by the kernel and by memory-stall-killer (which marks the unit's
-    # cgroup for systemd the way systemd-oomd did) end the unit this way.
+    # A kernel OOM kill ends the unit this way.
     if properties.get("Result") == "oom-kill":
         return Outcome.OUT_OF_MEMORY, OUT_OF_MEMORY_EXIT_CODE
     try:

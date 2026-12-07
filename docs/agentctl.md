@@ -282,11 +282,12 @@ whose resource budget comes from `flake/data/runtime-defaults.nix`. Every pool
 slice sits under `agent-ctl.slice`, inside the host's agent budget
 (`agent.slice`), which it shares with interactive agents and their tools.
 
-A pool declares one fixed `parallel` width. Pueue enforces it. Applying pool
+A pool declares a `parallel` width; 0, the default for every pool except
+`measure` and `system-build`, runs every ready job. `measure` runs one job at
+a time so a measurement has no other measurement beside it, and
+`system-build` one so builds and activations stay ordered. Applying pool
 settings changes widths without restarting the daemon or its running jobs.
-Each group starts ready jobs up to its configured width. The `normal` group
-runs two test builds at once. Builds in one checkout serialise on its Cargo
-target directory's lock whatever the width.
+Builds in one checkout serialise on its Cargo target directory's lock.
 
 **Pausing work.** `pueue pause --group <pool> --wait` stops new jobs in a
 group while its running jobs finish. `pueue start --group <pool>` resumes it.

@@ -149,6 +149,19 @@ def test_the_cli_applies_the_configured_pools(
     assert fake_pueue.groups["pytest"] == 1
 
 
+def test_a_zero_width_is_applied_as_pueues_unlimited(
+    fake_pueue: FakePueue, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_pueue.groups.clear()
+    fake_pueue.groups.update({"pytest": 2})
+    configuration = tmp_path / "agentctl.json"
+    configuration.write_text(json.dumps({"pools": {"pytest": {"parallel": 0}}}))
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(configuration))
+
+    assert cli.main(["pools", "apply", "--json"]) == 0
+    assert fake_pueue.groups["pytest"] == 0
+
+
 def test_a_configuration_declaring_no_pools_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

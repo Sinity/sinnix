@@ -81,8 +81,9 @@ def _paths(value: Any, field: str) -> tuple[Path, ...]:
 
 
 def _parallel(name: str, value: Any) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise ConfigError(f"pools.{name} must run at least one task at a time")
+    """A group's width; 0 is Pueue's unlimited."""
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ConfigError(f"pools.{name} must be a width, or 0 for no limit")
     return value
 
 
@@ -200,7 +201,9 @@ def load_config(path: Path | None = None) -> Config:
 def resolve_project_root(selector: str | None, *, cwd: Path | None = None) -> Path:
     """Find a descriptor in the selected directory or its enclosing checkout."""
     current = (cwd or Path.cwd()).resolve()
-    selected = (current / Path(selector).expanduser()).resolve() if selector else current
+    selected = (
+        (current / Path(selector).expanduser()).resolve() if selector else current
+    )
     if selected.is_dir():
         for candidate in (selected, *selected.parents):
             if (candidate / ".agentctl" / "project.toml").is_file():
