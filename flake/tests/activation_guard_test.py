@@ -74,6 +74,19 @@ assert sorted(u for _, u in changes if guard.user_disruptive(u)) == [
 assert not guard.user_disruptive("sinnix-capture-screen.service")
 assert guard.user_disruptive("wayland-wm@start\\x2dhyprland.service")
 
+# Ways in: listed when the dry run restarts them, and checked afterwards.
+assert guard.ways_in_restarting(
+    incident + "would restart the following units: sshd.service\n"
+) == ["sshd.service"]
+assert guard.ways_in_restarting(
+    "would stop the following units: interception-tools.service, postgresql.service\n"
+) == ["interception-tools.service"]
+with tempfile.TemporaryDirectory() as tmp:
+    record = Path(tmp, "ways-in")
+    record.write_text("sshd.service\ninterception-tools.service\n")
+    assert guard.ways_in_active(record, active=lambda unit: True) == 0
+    assert guard.ways_in_active(record, active=lambda unit: unit != "sshd.service") == 5
+
 with tempfile.TemporaryDirectory() as tmp:
     cgroups, proc = Path(tmp, "cgroup"), Path(tmp, "proc")
     for unit, pid, comm in (

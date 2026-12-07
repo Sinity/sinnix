@@ -175,11 +175,16 @@ let
     trap '${pkgs.coreutils}/bin/rm -rf "$link_dir"' EXIT
     ${pkgs.nh}/bin/nh os build "$flake" --no-nom --out-link "$link_dir/result" "$@"
     new="$(${pkgs.coreutils}/bin/readlink -f "$link_dir/result")"
-    ${pkgs.python3}/bin/python3 ${./activation-guard.py} "$new"
+    ${pkgs.python3}/bin/python3 ${./activation-guard.py} "$new" "/run/current-system" "$link_dir/ways-in"
     if [ "$action" = switch ]; then
       sudo /run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set "$new"
     fi
-    sudo "$new/bin/switch-to-configuration" "$action"
+    status=0
+    sudo "$new/bin/switch-to-configuration" "$action" || status=$?
+    # The ways in that were active before must be active again, whatever the
+    # activation's own status.
+    ${pkgs.python3}/bin/python3 ${./activation-guard.py} --ways-in-active "$link_dir/ways-in" || status=$?
+    exit "$status"
   '';
   rebuildGuard = pkgs.writeShellScript "sinnix-rebuild-guard" ''
     exec ${pkgs.python3}/bin/python3 ${./rebuild-guard.py} \

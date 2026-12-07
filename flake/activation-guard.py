@@ -11,7 +11,8 @@ and user manager, compared from the two store paths), and
 refuses before anything changes. A planned reboot window passes
 SINNIX_SWITCH_ALLOW_DISRUPTION=1 (or uses `boot`, which activates nothing).
 
-usage: activation-guard.py NEW_TOPLEVEL [CURRENT_TOPLEVEL]
+usage: activation-guard.py NEW_TOPLEVEL [CURRENT_TOPLEVEL [WAYS_IN_RECORD]]
+       activation-guard.py --ways-in-active WAYS_IN_RECORD
        activation-guard.py --parse DRY_ACTIVATE_OUTPUT_FILE
 """
 
@@ -62,6 +63,17 @@ USER_ACTIONS = {
     "Restarting units:": "restart",
 }
 OVERRIDE = "SINNIX_SWITCH_ALLOW_DISRUPTION"
+# How the operator gets in: listed first when they will restart, and checked
+# active again after the activation.
+WAYS_IN = (
+    "interception-tools.service",
+    "greetd.service",
+    "display-manager.service",
+    "systemd-logind.service",
+    "sshd.service",
+    "NetworkManager.service",
+    "tailscaled.service",
+)
 
 
 def disruptive(unit: str) -> bool:
@@ -229,13 +241,49 @@ def removed_slices(
     return sorted(s for s in slices(current) - slices(new) if active(manager, s))
 
 
+def ways_in_restarting(output: str) -> list[str]:
+    """Ways in that the system dry run stops or restarts."""
+    named = set()
+    for line in output.splitlines():
+        line = line.strip()
+        for prefix in (
+            "would stop the following units:",
+            "would restart the following units:",
+        ):
+            if line.startswith(prefix):
+                named |= {u.strip() for u in line[len(prefix) :].split(",")}
+    return [u for u in WAYS_IN if u in named]
+
+
+def ways_in_active(path: Path, active=None) -> int:
+    """After an activation: every way in recorded as active before still is."""
+    active = active or (lambda unit: is_active("system", unit))
+    expected = [u for u in path.read_text().split() if u] if path.exists() else []
+    down = [u for u in expected if not active(u)]
+    for unit in expected:
+        print(
+            f"sinnix activation: way in {unit}: {'NOT ACTIVE' if unit in down else 'active'}"
+        )
+    if down:
+        print(
+            "sinnix activation: FAILED: these ways in are not running after the activation: "
+            + ", ".join(down),
+            file=sys.stderr,
+        )
+        return 5
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--ways-in-active"]:
+        return ways_in_active(Path(argv[1]))
     if argv[:1] == ["--parse"]:
         problems = [f"{a} {u}" for a, u in parse(Path(argv[1]).read_text())]
         print("\n".join(problems))
         return 1 if problems else 0
     new = Path(argv[0]).resolve()
     current = Path(argv[1] if len(argv) > 1 else "/run/current-system").resolve()
+    record = Path(argv[2]) if len(argv) > 2 else None
     result = subprocess.run(
         ["sudo", "-n", str(new / "bin/switch-to-configuration"), "dry-activate"],
         capture_output=True,
@@ -246,6 +294,16 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(output)
         print("sinnix activation guard: dry-activate failed; refusing", file=sys.stderr)
         return 2
+    restarting = ways_in_restarting(output)
+    if restarting:
+        print(
+            "sinnix activation guard: ways in that will restart: "
+            + ", ".join(restarting)
+        )
+    if record is not None:
+        record.write_text(
+            "\n".join(u for u in WAYS_IN if is_active("system", u)) + "\n"
+        )
     problems = [f"would {a} {u}" for a, u in parse(output)]
     try:
         user_changes = parse_user(user_dry_run(current, new))

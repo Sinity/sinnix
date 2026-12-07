@@ -40,7 +40,11 @@ dry-activate mode and Home Manager's `sd-switch --dry-run`, and refuses a
 stop or restart of a user slice or scope, the session targets, the
 compositor, a terminal or the bus, or of any unit whose cgroup holds an
 agent CLI. Restarting a unit that is only `PartOf=graphical-session.target`
-(the capture producers) does not end the session and passes. In a planned reboot
+(the capture producers) does not end the session and passes. Ways in that
+will restart (the keyboard remapper, the greeter, logind, `sshd`,
+NetworkManager, the tailnet daemon) are printed first; after the activation
+the operation checks that each one active before is active again and fails
+loudly if not. In a planned reboot
 window `SINNIX_SWITCH_ALLOW_DISRUPTION=1` lets it through.
 
 At the ceiling the kernel reclaims page cache inside agent work, swaps its
