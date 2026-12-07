@@ -104,16 +104,13 @@ rec {
   # kills the largest process inside agent work. The swap limit matters as
   # much as the memory one: zram's compressed pages are charged to no
   # cgroup, so without it agent work could fill the swap device the desktop's
-  # cold pages live in. On 2026-12-07 the whole machine ran out with agent
-  # work at 11.5 GiB resident and 2.6 GiB swapped while the browser held
-  # 4.6 GiB resident and 10.4 GiB swapped and zram was full. Nothing else on
-  # the host carries a memory, CPU or I/O policy of Sinnix's own.
+  # cold pages live in. docs/resource-control.md gives the measurement the
+  # values come from. Nothing else on the host carries a memory, CPU or I/O
+  # policy of Sinnix's own.
   #
-  # Every other slice here carries no settings and stays declared only
-  # because it was declared before: switch-to-configuration stops a unit
-  # whose definition disappears, and a stopped slice ends everything in it
-  # (on 2026-12-07 dropping system.slice and user-1000.slice ended the
-  # desktop session and every agent). Removing one of these names is a
+  # Every other slice here carries no settings and stays declared because
+  # switch-to-configuration stops a unit whose definition disappears, and a
+  # stopped slice ends everything in it. Removing one of these names is a
   # `boot` activation followed by a reboot, never a `switch`; the switch
   # operation refuses it (flake/activation-guard.py).
   slices = {

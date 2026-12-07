@@ -26,9 +26,8 @@ out.
 ## Activating changes to slices
 
 `switch-to-configuration` stops a unit whose definition disappears from the
-new generation, and a stopped slice ends everything in it: on 2026-12-07 an
-activation that no longer declared `system.slice` and `user-1000.slice`
-ended the desktop session and every agent. Slices declared once stay
+new generation, and a stopped slice ends everything in it, the desktop
+session and every agent included. Slices declared once stay
 declared (empty when they carry no settings); removing one is a `boot`
 activation and a reboot. `switch` and `test-system` build the generation,
 run `flake/activation-guard.py` on it, and refuse when its `dry-activate`
@@ -56,8 +55,8 @@ A switch also starts units that a target wants and that are not running.
 The user pass of `switch-to-configuration` would start the user targets
 right after it reloads the user manager, before Home Manager has linked the
 new generation, so a stopped Home Manager unit would start on its old
-definition (on 2026-12-07 the Polylogue daemon did, and stayed on its old
-binary because a switch never restarts it). The user targets therefore carry
+definition, and a keep-old unit such as the Polylogue daemon would then stay
+on its old binary. The user targets therefore carry
 `X-OnlyManualStart` (`modules/home-manager.nix`): Home Manager's sd-switch
 starts the stopped units they want once the new units are linked, and its
 activation then starts the targets, which starts the NixOS-declared user

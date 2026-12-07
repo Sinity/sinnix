@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """After an activation: every letter key passes through the keyboard remapper.
 
-"The unit is active" was true the whole time a remapper restart on
-2026-12-07 left letters swallowed. This runs the installed keyboard job of
+An active unit can still swallow letters, so this runs the installed keyboard job of
 interception-tools (from its udevmon configuration) against a synthetic
 keyboard, with scribe-tap writing to a scratch directory, reads the clone
 exclusively (the compositor never sees these keys) and reports which letter

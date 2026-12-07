@@ -14,10 +14,9 @@ let
   flakePath = config.sinnix.paths.projectRoot;
   # A switch's user pass (switch-to-configuration) starts the active user
   # targets right after reloading the user manager, before Home Manager has
-  # linked the new generation into ~/.config/systemd/user: a stopped Home
-  # Manager unit those targets want started on its old definition (on
-  # 2026-12-07 22:36 the Polylogue daemon, kept on its old binary because it
-  # is keep-old). The user pass leaves these targets alone, and Home Manager
+  # linked the new generation into ~/.config/systemd/user, so a stopped Home
+  # Manager unit those targets want would start on its old definition. The
+  # user pass leaves these targets alone, and Home Manager
   # starts them once sd-switch has put the new definitions in place.
   userTargets = [
     "basic.target"

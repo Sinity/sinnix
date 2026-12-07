@@ -53,7 +53,7 @@ def test_a_command_that_exits_0_with_missing_work_is_incomplete(tmp_path: Path) 
         ["c"],
     )
     directory = Path(state["directory"])
-    # The results live beside the attempts, not in the removed scratch.
+    # The results live beside the attempts, outside the job's scratch.
     assert directory == tmp_path / "job-a.attempts" / "assignments"
     assert assignments.result(directory, "a") == '{"n": 1}\n'
     assert "assignments: 1 done, 1 failed, 1 missing of 3" in (

@@ -24,8 +24,6 @@
       omit ? [ ],
     }:
     let
-      # Resolve the surface once instead of walking runtimeInventory.units
-      # twice for the same unit.
       surfaceForUnit =
         if unit == null then
           null

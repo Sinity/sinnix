@@ -3,8 +3,7 @@
 A key held at the moment of the grab stays pressed for the compositor
 forever: it saw the press from the device, and the release then goes only to
 the grabber. Hyprland merges keyboards, so later presses of that key from the
-remapper's clone are swallowed as repeats of a key already down. On
-2026-12-07 a remapper restart during typing left o, i and t stuck this way.
+remapper's clone are swallowed as repeats of a key already down.
 
 usage: grab-when-released INTERCEPT DEVICE
 """

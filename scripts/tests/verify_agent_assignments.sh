@@ -16,8 +16,7 @@
 # too; the prompt asks for the foreground so the normal run can finish. When
 # DIR/inject-early-exit exists, this attempt consumes it and gives print mode a
 # 20-second background ceiling: the supervisor's process then stops its
-# still-running agents and exits 0, as a ten-minute ceiling did to a real
-# supervisor. agentctl must record that attempt `incomplete`, and `job retry`
+# still-running agents and exits 0. agentctl must record that attempt `incomplete`, and `job retry`
 # must run only the missing assignments.
 set -euo pipefail
 

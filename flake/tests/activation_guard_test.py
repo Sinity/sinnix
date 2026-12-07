@@ -1,4 +1,4 @@
-"""The activation guard refuses what ended the session on 2026-12-07."""
+"""The activation guard refuses an activation that would end the session."""
 
 import importlib.util
 import os
@@ -12,7 +12,7 @@ spec = importlib.util.spec_from_file_location("activation_guard", guard_path)
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
-# The dry-activate lines of the activation that ended the session.
+# Dry-activate lines of an activation that stops system and user slices.
 incident = """would stop the following units: below.service, memory-stall-killer.service, nix-build.slice, nix.slice, postgresql.service, system-critical.slice, system.slice, user-1000.slice
 would NOT stop the following changed units: user@1000.service
 would activate the configuration...
@@ -131,8 +131,8 @@ with tempfile.TemporaryDirectory() as tmp:
         unit_dirs=(Path(tmp, "home"),),
     ) == ["polylogue-live.service"]
 
-# What the 22:36 switch would now report with the daemon stopped by hand:
-# Home Manager starts it once, on the new definition; the user pass does not.
+# A stopped Home Manager unit the user targets want: Home Manager starts it
+# once, on the new definition; the user pass does not.
 dry = """would restart the following user units: sinnix-agent-gateway-mcp.service
 Stopping units: sinnix-agent-gateway-mcp.service
 Starting units: nm-applet.service, polylogue-live.service

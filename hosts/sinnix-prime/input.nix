@@ -23,10 +23,9 @@ let
     "--debounce-time"
     "40ms"
     # Statistics go to stderr daily and at exit, in the plain-text form: the
-    # JSON form is ~830 lines per device node, and the exit dump of a stop
-    # exhausted journald's per-unit rate limit (7,016 lines suppressed on
-    # 2026-12-07), which would also drop the next start's grab-when-released
-    # line. Individual bounces are still logged by --log-bounces.
+    # JSON form is ~830 lines per device node, and its exit dump exceeds
+    # journald's per-unit rate limit, which would also drop the next start's
+    # grab-when-released line. Individual bounces are still logged by --log-bounces.
     "--log-interval"
     "24h"
     "--log-bounces"
@@ -181,8 +180,8 @@ in
   systemd.services.interception-tools = {
     unitConfig.RequiresMountsFor = [ keylogRoot ];
     # An activation never restarts the remapper: a restart takes the keyboard
-    # away from whoever is typing (2026-12-07 21:46: 40 s of raw keyboard, then
-    # stuck keys). A changed remapper applies at boot or at a chosen restart.
+    # away from whoever is typing and can leave keys stuck. A changed remapper
+    # applies at boot or at a chosen restart.
     restartIfChanged = false;
     serviceConfig =
       (lib.sinnix.mkRuntimeServiceConfig {

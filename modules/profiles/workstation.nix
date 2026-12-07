@@ -109,10 +109,9 @@ in
         }
       )
       {
-        # Zram is the only swap. Half of RAM (the module's default) filled in
-        # every concurrent load check on 2026-12-07 and the machine then ran
-        # out of memory; cold pages compress about 3:1, so a device the size
-        # of RAM gives the kernel room to keep compressing them
+        # Zram is the only swap. Half of RAM (the module's default) fills
+        # under concurrent load; cold pages compress about 3:1, so a device
+        # the size of RAM gives the kernel room to keep compressing them
         # (docs/resource-control.md).
         zramSwap = {
           enable = true;

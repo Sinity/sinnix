@@ -1,7 +1,7 @@
 # Runtime inventory registry
 #
 # One source of truth for Sinnix runtime units, their failure notification,
-# the agent memory ceiling, and capture inventory.
+# and capture inventory.
 {
   lib,
   config,

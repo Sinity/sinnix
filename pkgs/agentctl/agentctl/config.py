@@ -220,9 +220,7 @@ def resolve_project(config: Config, selector: str | None) -> ProjectAdapter:
     """The configured project with that id, else the descriptor at that path.
 
     A project named by id from inside another checkout of the same project (a
-    worktree) is that checkout: naming the project there must not run the
-    operation on the registered root's revision instead of the one at hand.
-    A checkout path selects that checkout wherever the caller stands.
+    worktree) is that checkout. A checkout path selects that checkout wherever the caller stands.
     """
     if selector and selector.isidentifier():
         catalog = config.catalog()

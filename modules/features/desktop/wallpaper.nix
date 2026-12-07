@@ -102,11 +102,8 @@ mkFeatureModule {
       # surface below: that surface's `unit` is the *timer*
       # (sinnix-wallpaper-timeofday.timer, kind = "timer"), which never
       # matches mkScheduledJob's surfaceCoversFailure check (it compares
-      # against "${unitName}.service") -- so it never got the OnFailure
-      # drop-in either (that drop-in only fires for kind == "service"
-      # surfaces). Going through mkScheduledJob is a real
-      # gain here: the service now gets the standard OnFailure path it
-      # never had.
+      # against "${unitName}.service"); mkScheduledJob gives the service the
+      # standard OnFailure path.
       (lib.sinnix.mkScheduledJob
         {
           inherit config;
