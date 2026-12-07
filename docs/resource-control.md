@@ -52,6 +52,20 @@ held at the grab stays pressed for the compositor and its later presses are
 swallowed. In a planned reboot
 window `SINNIX_SWITCH_ALLOW_DISRUPTION=1` lets it through.
 
+A switch also starts units that a target wants and that are not running.
+The user pass of `switch-to-configuration` would start the user targets
+right after it reloads the user manager, before Home Manager has linked the
+new generation, so a stopped Home Manager unit would start on its old
+definition (on 2026-12-07 the Polylogue daemon did, and stayed on its old
+binary because a switch never restarts it). The user targets therefore carry
+`X-OnlyManualStart` (`modules/home-manager.nix`): Home Manager's sd-switch
+starts the stopped units they want once the new units are linked, and its
+activation then starts the targets, which starts the NixOS-declared user
+units. With Home Manager's generation unchanged, a switch starts no user
+unit through a target. The guard prints these starts in the switch's order:
+system units, the user pass's own starts, Home Manager's, then the NixOS
+user units.
+
 At the ceiling the kernel reclaims page cache inside agent work, swaps its
 cold pages to zram, and then kills the largest process inside agent work. A
 job unit carries `OOMPolicy=kill`, so the whole job ends and agentctl reports

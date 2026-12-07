@@ -135,8 +135,6 @@ mkServiceModule {
       home-manager.users.${userName} =
         { lib, ... }:
         {
-          systemd.user.startServices = lib.mkForce "sd-switch";
-
           # Completion asks the daemon for a query's fields, values seen and
           # recent session IDs while one is typed.
           programs.zsh.initContent = lib.mkAfter ''
