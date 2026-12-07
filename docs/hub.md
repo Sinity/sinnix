@@ -7,9 +7,7 @@ user service, `sinnix-hub.service`:
 | Port | What it serves                                                          |
 | ---- | ----------------------------------------------------------------------- |
 | 8880 | `/phone/*`: the phone app's live plane, proxied to the phone dispatcher |
-| 8883 | `/reports/`: the published report site (`/realm/report/site`), as files |
 | 8881 | Open WebUI, republished when its service is enabled                     |
-| 8882 | ComfyUI, republished when its service is enabled                        |
 
 The phone dispatcher (`sinnix-phone-dispatcher.service`, see
 [phone](phone.md)) answers `/phone/*` over a Unix socket and runs the phone's
@@ -18,8 +16,8 @@ always-on telemetry receiver on its own tailnet port.
 ## Health notifications
 
 `sinnix-health-sweep.timer` runs at the half-minute, after the usual minute
-jobs start. It checks capture freshness, service and socket state, mount
-usage, and sustained I/O pressure. Confirmed transitions go to
+jobs start. It checks capture freshness, service and socket state, and mount
+usage. Confirmed transitions go to
 `/run/sinnix/health-transitions.jsonl`. `sinnix status` shows failed systemd
 units and active health alerts.
 

@@ -22,10 +22,8 @@
 {
   # ── Operator surfaces ────────────────────────────────────────────────────
   hub = {
-    reports = 8883; # isolated report scripts and assets
     self = 8880; # Caddy: the phone's live plane (loopback + tailscale0)
     openWebui = 8881; # tailnet republish of the Open WebUI frontend
-    comfyui = 8882; # tailnet republish of the ComfyUI frontend
   };
 
   # ── Local AI backends (public proxy / private backend) ──────────────

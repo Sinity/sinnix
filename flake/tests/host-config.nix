@@ -232,10 +232,9 @@
               pkgs.caddy
             ];
             inherit caddyfile resolver;
-            reportPort = toString host.sinnix.services.hub.reportsPort;
           }
           ''
-            python ${./hub_http_boundary.py} "$caddyfile" "$resolver" "$reportPort"
+            python ${./hub_http_boundary.py} "$caddyfile" "$resolver"
             touch "$out"
           '';
 

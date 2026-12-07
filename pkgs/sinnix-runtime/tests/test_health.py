@@ -291,9 +291,6 @@ def world(tmp_path: Path, monkeypatch):
     state = tmp_path / "state.json"
     ledger = tmp_path / "events.jsonl"
 
-    # Inventory fixture verdicts are independent of the build host's PSI.
-    monkeypatch.setattr(health, "sweep_io_pressure", lambda emitter: None)
-
     def run() -> list[dict[str, Any]]:
         health.sweep(
             inventory,
@@ -1097,36 +1094,6 @@ def test_reported_failure_outside_inventory_is_kept_until_it_recovers(tmp_path):
     }
     found = health.reported_failures_outside(inventory, state)
     assert found == [{"unit": "outside.service", "manager": "user"}]
-
-
-def test_io_stall_lane_reads_five_minute_full_pressure(tmp_path):
-    path = tmp_path / "io"
-    emitter = Mock()
-    path.write_text("some avg300=98.0\nfull avg10=4.0 avg300=72.0\n")
-    health.sweep_io_pressure(emitter, path)
-    emitter.emit.assert_called_once_with(
-        "pressure:io-stall",
-        "io_stall",
-        "disk I/O",
-        "degraded",
-        "io_psi_full_avg300=72.0",
-    )
-
-    emitter.reset_mock()
-    path.write_text("full avg10=72.0 avg300=4.0\n")
-    health.sweep_io_pressure(emitter, path)
-    emitter.emit.assert_called_once_with(
-        "pressure:io-stall",
-        "io_stall",
-        "disk I/O",
-        "healthy",
-        "io_psi_full_avg300=4.0",
-    )
-
-    emitter.reset_mock()
-    health.sweep_io_pressure(emitter, tmp_path / "absent")
-    emitter.observe.assert_called_once_with("pressure:io-stall")
-    emitter.emit.assert_not_called()
 
 
 def _flapping_emitter(tmp_path: Path, monkeypatch):

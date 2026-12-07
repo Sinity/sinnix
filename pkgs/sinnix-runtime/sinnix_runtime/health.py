@@ -31,7 +31,7 @@ Preserved exactly, because they are contracts other things read:
   * the state file shape at /run/sinnix/health-state.json --
     `{key: {status, pending?, streak?, notified_at?}}`, keyed `service:<manager>:<unit>`,
     `socket:<manager>:<unit>`, `capture:<name>`, `payload:<name>`,
-    `publisher:<name>`, `mount:<path>`, `pressure:<lane>`;
+    `publisher:<name>`, `mount:<path>`;
   * confirm-2 debounce, the prune that only the full sweep may run, and the
     notification rules (recovery only if the outage was
     announced, everything else critical, an unresolved failure repeated daily).
@@ -61,7 +61,6 @@ from sinnix_lib.atomic_json import modify_json, read_json
 from sinnix_lib.ledger import append_jsonl, utc_ts
 from sinnix_lib.notify import notify_desktop, notify_phone
 from sinnix_lib.paths import runtime_dir
-from sinnix_lib.procfs import parse_psi
 from sinnix_lib.systemd import show_units
 
 from . import inventory as runtime_inventory
@@ -304,12 +303,6 @@ def describe(
             "The probe itself failed (exit "
             f"{evidence_field(evidence, 'probe_exit') or '?'}), so this says "
             "nothing about the lane. Fix the probe before reading anything into it.",
-        )
-    if type_ == "io_stall" and status == "degraded":
-        percent = evidence_field(evidence, "io_psi_full_avg300")
-        return (
-            "Sustained disk I/O pressure",
-            f"Full I/O pressure was {percent}% over the last five minutes.",
         )
     if type_ == "mount_capacity":
         if status == "unknown":
@@ -1192,24 +1185,6 @@ def mounts_of(inventory: dict[str, Any]) -> list[dict[str, Any]]:
     )
 
 
-def sweep_io_pressure(emitter: Emitter, path: Path = Path("/proc/pressure/io")) -> None:
-    key = "pressure:io-stall"
-    try:
-        full = parse_psi(path.read_text()).get("full", {}).get("avg300")
-    except OSError:
-        full = None
-    if full is None:
-        emitter.observe(key)
-        return
-    emitter.emit(
-        key,
-        "io_stall",
-        "disk I/O",
-        "degraded" if full >= 50 else "healthy",
-        f"io_psi_full_avg300={full}",
-    )
-
-
 def sweep(
     inventory: dict[str, Any],
     emitter: Emitter,
@@ -1230,7 +1205,6 @@ def sweep(
     sweep_mounts(mounts_of(inventory), emitter)
     sweep_services(services, properties, emitter)
     sweep_sockets(sockets, properties, emitter)
-    sweep_io_pressure(emitter)
     emitter.prune()
     return emitter
 

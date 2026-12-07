@@ -132,12 +132,11 @@ with tempfile.TemporaryDirectory() as temporary:
             assert bind_environment.read_bytes() == preimage
         assert not list(root.glob(".SINNIX_HUB_TAILNET_IP.tmp.*"))
     port = free_port()
-    report_port = int(sys.argv[3])
     source = Path(sys.argv[1]).read_text()
     frontend_ports = [
         int(value)
         for value in re.findall(r"http://:(\d+)\s*\{", source)
-        if int(value) not in (8880, report_port)
+        if int(value) != 8880
     ]
     # Only the transport addresses and log destination change. Guards and
     # route ordering remain those rendered for the real host.
@@ -146,13 +145,6 @@ with tempfile.TemporaryDirectory() as temporary:
         r"reverse_proxy [^\s]+", f"reverse_proxy 127.0.0.1:{owner.server_port}", source
     )
     source = re.sub(r"output file [^\s]+", f"output file {root / 'access.log'}", source)
-    reports = root / "reports"
-    reports.mkdir()
-    (reports / "neutral.html").write_text(
-        '<script>window.neutralReport=true</script><img src="asset.svg">'
-    )
-    (reports / "asset.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
-    source = re.sub(r"root \* [^\s]+", f"root * {reports}", source)
     config = root / "Caddyfile"
     config.write_text(source)
     environment = {
@@ -213,8 +205,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     1 if expected in (200, 101) else 0
                 ), (path, headers, Owner.calls)
 
-            for path in ("/phone/v1/ping", "/reports/missing"):
-                request(path, {"Host": f"rebound.example.invalid:{port}"}, 403)
+            request("/phone/v1/ping", {"Host": f"rebound.example.invalid:{port}"}, 403)
             for name in (
                 "localhost",
                 "127.0.0.1",
@@ -257,7 +248,7 @@ with tempfile.TemporaryDirectory() as temporary:
                 )
                 request(
                     "/",
-                    {"Origin": f"http://127.0.0.1:{report_port}"},
+                    {"Origin": f"http://127.0.0.1:{port}"},
                     403,
                     request_port=frontend_port,
                 )
@@ -304,28 +295,6 @@ with tempfile.TemporaryDirectory() as temporary:
                     send_body=False,
                     request_port=frontend_port,
                 )
-            before = len(Owner.calls)
-            for path in (
-                "/feedback",
-                "/phone/v1/ping",
-                "/private/file-catalog",
-            ):
-                request(path, {}, 404, request_port=report_port)
-            assert len(Owner.calls) == before
-            client = http.client.HTTPConnection("127.0.0.1", report_port, timeout=2)
-            client.request("GET", "/reports/neutral.html")
-            response = client.getresponse()
-            assert (
-                response.status == 200
-                and response.read() == (reports / "neutral.html").read_bytes()
-            )
-            client.close()
-            client = http.client.HTTPConnection("127.0.0.1", report_port, timeout=2)
-            client.request("GET", "/reports/asset.svg")
-            response = client.getresponse()
-            assert response.status == 200
-            response.read()
-            client.close()
             for header in (
                 "Origin",
                 "Sec-Fetch-Site",
@@ -347,7 +316,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     request(path, {"Content-Type": media}, 415, send_body=False)
                 request(path, {"Content-Type": "Application/JSON; charset=utf-8"}, 200)
             print(
-                "hub browser boundary: phone, report and frontend routes preserved; forged requests never reached owner"
+                "hub browser boundary: phone and frontend routes preserved; forged requests never reached owner"
             )
         finally:
             process.terminate()

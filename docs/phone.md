@@ -15,8 +15,6 @@ targets API 33.
   instruments, under three minutes) plus decks pushed from prime.
 - **Input:** share sheet, Mark (one tap, a timestamped word), hold-to-talk.
 
-Charts and reports stay in the hub; the app links to it.
-
 ## Where it lives
 
 | Piece                    | Path                                                                 |

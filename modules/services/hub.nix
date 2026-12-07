@@ -1,12 +1,11 @@
 # Sinnix hub: the tailnet's web entry point to this machine, reachable from
 # the tailnet and loopback and nowhere else.
 #
-# One Caddy unit in the user manager (sinnix-hub.service) serves three things:
+# One Caddy unit in the user manager (sinnix-hub.service) serves two things:
 #
 #   :port          /phone/*, the phone app's live plane, reverse-proxied to
 #                  the phone dispatcher's Unix socket
-#   :reportsPort   /reports/, the published report site, as files
-#   frontends      Open WebUI and ComfyUI republished on their own ports
+#   frontends      Open WebUI republished on its own port
 #
 # The phone dispatcher unit that answers /phone/* is declared here as well.
 #
@@ -46,7 +45,7 @@ let
 in
 mkServiceModule {
   name = "hub";
-  description = "Tailnet-only web entry point: the phone's live plane, reports and AI frontends";
+  description = "Tailnet-only web entry point: the phone's live plane and the Open WebUI frontend";
 
   surface = {
     unit = "sinnix-hub.service";
@@ -61,22 +60,10 @@ mkServiceModule {
       description = "Port of the phone's live plane, on loopback and the tailnet address.";
     };
 
-    reportsPort = lib.mkOption {
-      type = lib.types.port;
-      default = helpers.data.ports.hub.reports;
-      description = "Separate report origin, with no operator action or private read routes.";
-    };
-
     stateDir = lib.mkOption {
       type = lib.types.str;
       default = "/realm/state/sinnix-hub";
       description = "Caddy's access log and scratch state, on /realm rather than the wear-limited root.";
-    };
-
-    reportsDir = lib.mkOption {
-      type = lib.types.str;
-      default = "/realm/report/site";
-      description = "Explicit report publication projection served under /reports/; catalog sources remain private.";
     };
 
     frontends = lib.mkOption {
@@ -85,11 +72,6 @@ mkServiceModule {
           label = "Open WebUI";
           port = helpers.data.ports.hub.openWebui;
           upstream = "127.0.0.1:${toString helpers.data.ports.openWebui.public}";
-        };
-        comfyui = {
-          label = "ComfyUI";
-          port = helpers.data.ports.hub.comfyui;
-          upstream = "127.0.0.1:${toString helpers.data.ports.comfyui.public}";
         };
       };
       description = ''
@@ -305,21 +287,6 @@ mkServiceModule {
           import hub
         }
 
-        http://:${toString cfg.reportsPort} {
-          bind {$SINNIX_HUB_TAILNET_IP} 127.0.0.1
-          ${accessLog}
-          route {
-            ${hostGuard "reports"}
-            redir / /reports/
-            redir /reports /reports/
-            handle_path /reports/* {
-              root * ${cfg.reportsDir}
-              file_server browse
-            }
-            respond "report resource not found" 404
-          }
-        }
-
         ${frontendSites}
       '';
 
@@ -346,11 +313,7 @@ mkServiceModule {
         {
           assertion =
             let
-              ports = [
-                cfg.port
-                cfg.reportsPort
-              ]
-              ++ (lib.mapAttrsToList (_: f: f.port) cfg.frontends);
+              ports = [ cfg.port ] ++ (lib.mapAttrsToList (_: f: f.port) cfg.frontends);
             in
             lib.length (lib.unique ports) == lib.length ports;
           message = "sinnix.services.hub: the hub port and every frontend port must be distinct.";
@@ -366,7 +329,6 @@ mkServiceModule {
 
       networking.firewall.interfaces.${tailscaleInterface}.allowedTCPPorts = [
         cfg.port
-        cfg.reportsPort
         phoneStreamPort
       ]
       ++ lib.mapAttrsToList (_: frontend: frontend.port) activeFrontends;
