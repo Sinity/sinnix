@@ -139,6 +139,12 @@ let
       # agent-tool.slice, so a wave of heavy tool runs cannot throttle the
       # Claude process that supervises them.
       export CLAUDE_CODE_SHELL_PREFIX=${lib.escapeShellArg "${scriptPkgs.agent-tool-command}/bin/agent-tool-command"}
+      # Print mode stops background tasks (workflows, background agents) a
+      # fixed time after the last turn and still exits 0. Inside an agentctl
+      # job the job's declared deadline is the one deadline, so wait for them.
+      if [ -n "''${AGENTCTL_JOB_ID:-}" ] && [ -z "''${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-}" ]; then
+        export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0
+      fi
     '';
 
   mkClaudeLaunchArgs = mcpConfigName: ''
