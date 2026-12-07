@@ -34,7 +34,13 @@ activation and a reboot. `switch` and `test-system` build the generation,
 run `flake/activation-guard.py` on it, and refuse when its `dry-activate`
 would stop or restart a slice, a user manager, a session scope, the display
 manager, logind or the bus, or when a running slice's definition disappears
-(both managers, compared from the two store paths). In a planned reboot
+(both managers, compared from the two store paths). It also runs the user
+manager's side without effect: the new generation's own user pass in its
+dry-activate mode and Home Manager's `sd-switch --dry-run`, and refuses a
+stop or restart of a user slice or scope, the session targets, the
+compositor, a terminal or the bus, or of any unit whose cgroup holds an
+agent CLI. Restarting a unit that is only `PartOf=graphical-session.target`
+(the capture producers) does not end the session and passes. In a planned reboot
 window `SINNIX_SWITCH_ALLOW_DISRUPTION=1` lets it through.
 
 At the ceiling the kernel reclaims page cache inside agent work, swaps its

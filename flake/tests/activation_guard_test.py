@@ -44,6 +44,53 @@ for unit in (
 ):
     assert guard.parse(f"would restart the following units: {unit}\n"), unit
 
+# The user-manager passes: switch-to-configuration's user dry run and
+# Home Manager's sd-switch --dry-run, as they print.
+user_output = """would stop the following user units: agentctl-pools.service, nix-build.slice
+would NOT restart the following user units: wayland-wm@start\\x2dhyprland.service
+would restart the following user units: graphical-session.target
+Stopping units: sinnix-capture-screen.service, agent-cli.slice
+Restarting units: kitty.service
+Starting units: app-chatgpt.service
+"""
+changes = guard.parse_user(user_output)
+assert ("stop", "nix-build.slice") in changes and (
+    "stop",
+    "agent-cli.slice",
+) in changes, changes
+assert ("restart", "graphical-session.target") in changes and (
+    "restart",
+    "kitty.service",
+) in changes
+assert ("stop", "app-chatgpt.service") not in changes and all(
+    u != "app-chatgpt.service" for _, u in changes
+)
+assert sorted(u for _, u in changes if guard.user_disruptive(u)) == [
+    "agent-cli.slice",
+    "graphical-session.target",
+    "kitty.service",
+    "nix-build.slice",
+]
+assert not guard.user_disruptive("sinnix-capture-screen.service")
+assert guard.user_disruptive("wayland-wm@start\\x2dhyprland.service")
+
+with tempfile.TemporaryDirectory() as tmp:
+    cgroups, proc = Path(tmp, "cgroup"), Path(tmp, "proc")
+    for unit, pid, comm in (
+        ("holder.service", "41", "claude"),
+        ("plain.service", "42", "python3"),
+    ):
+        (cgroups / unit).mkdir(parents=True)
+        (cgroups / unit / "cgroup.procs").write_text(f"{pid}\n")
+        (proc / pid).mkdir(parents=True)
+        (proc / pid / "comm").write_text(f"{comm}\n")
+    assert guard.agent_holders(
+        ["holder.service", "plain.service", "gone.service"],
+        cgroup_of=lambda unit: "" if unit == "gone.service" else f"/{unit}",
+        cgroup_root=cgroups,
+        proc_root=proc,
+    ) == ["holder.service"]
+
 with tempfile.TemporaryDirectory() as tmp:
     current, new = Path(tmp, "current"), Path(tmp, "new")
     for root, names in (
@@ -71,6 +118,11 @@ with tempfile.TemporaryDirectory() as tmp:
     tool.parent.mkdir()
     tool.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.write({incident!r})\n")
     tool.chmod(0o755)
+    user_tool = Path(tmp, "bin/.switch-to-configuration-wrapped")
+    user_tool.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stderr.write('would stop the following user units: sinex-session.service\\n')\n"
+    )
+    user_tool.chmod(0o755)
     fake_sudo = Path(tmp, "sudo-bin/sudo")
     fake_sudo.parent.mkdir()
     fake_sudo.write_text('#!/bin/sh\n[ "$1" = -n ] && shift\nexec "$@"\n')
@@ -89,6 +141,32 @@ with tempfile.TemporaryDirectory() as tmp:
     assert refused.returncode == 3, refused
     for unit in ("system.slice", "user-1000.slice", "nix-build.slice"):
         assert unit in refused.stderr, refused.stderr
+    # A clean system pass with a user pass that would stop an agent slice.
+    tool.write_text(
+        f"#!{sys.executable}\nprint('would restart the following units: sshd.service')\n"
+    )
+    user_tool.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stderr.write('would stop the following user units: agent-cli.slice\\n')\n"
+    )
+    user_refused = subprocess.run(
+        [sys.executable, guard_path, tmp, str(new)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert user_refused.returncode == 3, user_refused
+    assert "would stop user agent-cli.slice" in user_refused.stderr, user_refused.stderr
+    user_tool.unlink()
+    missing = subprocess.run(
+        [sys.executable, guard_path, tmp, str(new)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert missing.returncode == 2, missing
+    user_tool.write_text(f"#!{sys.executable}\n")
+    user_tool.chmod(0o755)
+    tool.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.write({incident!r})\n")
     allowed = subprocess.run(
         [sys.executable, guard_path, tmp, str(current)],
         capture_output=True,

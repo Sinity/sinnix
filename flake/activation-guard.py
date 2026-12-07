@@ -5,7 +5,8 @@ switch-to-configuration stops every unit whose definition disappears from
 2026-12-07 an activation that dropped the definitions of system.slice and
 user-1000.slice ended the operator's session and every agent on the host.
 This reads what the new generation's own `dry-activate` would stop or
-restart, and which running slices' definitions it would remove (system
+restart, what its user-manager pass and Home Manager's sd-switch would stop
+or restart (both run in their dry-run modes), and which running slices' definitions it would remove (system
 and user manager, compared from the two store paths), and
 refuses before anything changes. A planned reboot window passes
 SINNIX_SWITCH_ALLOW_DISRUPTION=1 (or uses `boot`, which activates nothing).
@@ -38,6 +39,28 @@ ACTIONS = {
     "would stop the following units:": "stop",
     "would restart the following units:": "restart",
 }
+# The same for the user manager: its slices, the session targets, the
+# compositor and terminals. Units whose processes include an agent are
+# found from their cgroups (agent_holders).
+USER_DISRUPTIVE = (
+    re.compile(r".*\.slice"),
+    re.compile(r".*\.scope"),
+    re.compile(r"graphical-session(-pre)?\.target"),
+    re.compile(r"wayland-session.*\.target"),
+    re.compile(r"wayland-wm.*\.service"),
+    re.compile(r".*hyprland.*\.service"),
+    re.compile(r".*kitty.*\.service"),
+    re.compile(r"dbus(-broker)?\.service"),
+)
+AGENT_COMMANDS = frozenset({"claude", "codex", "pi", "agy", "gemini"})
+USER_ACTIONS = {
+    # switch-to-configuration's user pass (dry-activate)
+    "would stop the following user units:": "stop",
+    "would restart the following user units:": "restart",
+    # sd-switch, Home Manager's activation (--dry-run)
+    "Stopping units:": "stop",
+    "Restarting units:": "restart",
+}
 OVERRIDE = "SINNIX_SWITCH_ALLOW_DISRUPTION"
 
 
@@ -55,6 +78,126 @@ def parse(output: str) -> list[tuple[str, str]]:
                 units = [u.strip() for u in line[len(prefix) :].split(",")]
                 found += [(action, u) for u in units if u and disruptive(u)]
     return found
+
+
+def parse_user(output: str) -> list[tuple[str, str]]:
+    """(action, unit) for every unit the user-manager passes would stop or restart."""
+    found = []
+    for line in output.splitlines():
+        line = line.strip()
+        for prefix, action in USER_ACTIONS.items():
+            if line.startswith(prefix):
+                found += [
+                    (action, u.strip())
+                    for u in line[len(prefix) :].split(",")
+                    if u.strip()
+                ]
+    return found
+
+
+def user_disruptive(unit: str) -> bool:
+    return any(pattern.fullmatch(unit) for pattern in USER_DISRUPTIVE)
+
+
+def agent_holders(
+    units: list[str],
+    cgroup_of=None,
+    cgroup_root=Path("/sys/fs/cgroup"),
+    proc_root=Path("/proc"),
+) -> list[str]:
+    """Units whose cgroup holds an agent CLI process."""
+
+    def live_cgroup(unit: str) -> str:
+        result = subprocess.run(
+            ["systemctl", "--user", "show", "-p", "ControlGroup", "--value", unit],
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    cgroup_of = cgroup_of or live_cgroup
+    holders = []
+    for unit in units:
+        cgroup = cgroup_of(unit)
+        if not cgroup:
+            continue
+        procs = cgroup_root / cgroup.lstrip("/") / "cgroup.procs"
+        try:
+            pids = procs.read_text().split()
+        except OSError:
+            continue
+        for pid in pids:
+            try:
+                comm = (proc_root / pid / "comm").read_text().strip()
+            except OSError:
+                continue
+            if comm in AGENT_COMMANDS:
+                holders.append(unit)
+                break
+    return holders
+
+
+def user_dry_run(current: Path, new: Path) -> str:
+    """What the user-manager passes of an activation would do, without effect.
+
+    switch-to-configuration's own user pass, run as this user in its
+    dry-activate mode, then Home Manager's sd-switch with --dry-run between
+    the Home Manager generations the two system generations start.
+    """
+    binary = (new / "bin/.switch-to-configuration-wrapped").resolve()
+    if not binary.is_file():
+        raise FileNotFoundError(
+            f"{binary}: no switch-to-configuration binary to dry-run the user pass"
+        )
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    env = {
+        "HOME": os.environ.get("HOME", "/"),
+        "PATH": "/run/current-system/sw/bin",
+        "XDG_RUNTIME_DIR": runtime,
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
+        "__NIXOS_SWITCH_TO_CONFIGURATION_PARENT_EXE": str(binary),
+        "TOPLEVEL": str(new),
+        "OLD_TOPLEVEL": str(current),
+        "NIXOS_ACTION": "dry-activate",
+    }
+    output = subprocess.run([str(binary)], capture_output=True, text=True, env=env)
+    text = output.stdout + output.stderr
+    user = os.environ.get("USER") or Path.home().name
+
+    def hm_generation(root: Path) -> Path | None:
+        unit = root / "etc/systemd/system" / f"home-manager-{user}.service"
+        match = (
+            re.search(r"/nix/store/[a-z0-9]+-home-manager-generation", unit.read_text())
+            if unit.exists()
+            else None
+        )
+        return Path(match.group(0)) if match else None
+
+    old_hm, new_hm = hm_generation(current), hm_generation(new)
+    if new_hm and old_hm != new_hm:
+        sd_switch = re.search(
+            r"/nix/store/[^ ]+/bin/sd-switch", (new_hm / "activate").read_text()
+        )
+        if sd_switch:
+            command = [
+                sd_switch.group(0),
+                "--dry-run",
+                "--new-units",
+                str(new_hm / "home-files/.config/systemd/user"),
+            ]
+            if old_hm:
+                command[2:2] = [
+                    "--old-units",
+                    str(old_hm / "home-files/.config/systemd/user"),
+                ]
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "XDG_RUNTIME_DIR": runtime},
+            )
+            text += result.stdout + result.stderr
+    return text
 
 
 def is_active(manager: str, unit: str) -> bool:
@@ -104,6 +247,19 @@ def main(argv: list[str]) -> int:
         print("sinnix activation guard: dry-activate failed; refusing", file=sys.stderr)
         return 2
     problems = [f"would {a} {u}" for a, u in parse(output)]
+    try:
+        user_changes = parse_user(user_dry_run(current, new))
+    except OSError as error:
+        print(
+            f"sinnix activation guard: cannot dry-run the user manager ({error}); refusing",
+            file=sys.stderr,
+        )
+        return 2
+    problems += [f"would {a} user {u}" for a, u in user_changes if user_disruptive(u)]
+    problems += [
+        f"would stop or restart user {u}, which holds an agent session"
+        for u in agent_holders(sorted({u for _, u in user_changes}))
+    ]
     for manager in ("system", "user"):
         problems += [
             f"would stop {manager} {s}: running, and its definition disappears"
