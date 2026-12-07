@@ -184,6 +184,8 @@ let
     # The ways in that were active before must be active again, whatever the
     # activation's own status.
     ${pkgs.python3}/bin/python3 ${./activation-guard.py} --ways-in-active "$link_dir/ways-in" || status=$?
+    # Every letter key must still pass the keyboard remapper's installed job.
+    sudo ${pkgs.python3}/bin/python3 ${./keyboard-probe.py} || status=$?
     exit "$status"
   '';
   rebuildGuard = pkgs.writeShellScript "sinnix-rebuild-guard" ''

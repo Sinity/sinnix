@@ -13,7 +13,11 @@ let
   interceptBouncePkg =
     inputs.intercept-bounce.packages.${pkgs.stdenv.hostPlatform.system}.intercept-bounce;
   scribePkg = inputs.scribe-tap.packages.${pkgs.stdenv.hostPlatform.system}.default;
-  interceptCmd = "${interceptTools}/bin/intercept -g $DEVNODE";
+  # The grab waits for every held key to be released (input/grab-when-released.py).
+  grabWhenReleased = pkgs.writers.writePython3 "grab-when-released" { flakeIgnore = [ "E501" ]; } (
+    builtins.readFile ./input/grab-when-released.py
+  );
+  interceptCmd = "${grabWhenReleased} ${interceptTools}/bin/intercept $DEVNODE";
   bounceCmd = lib.escapeShellArgs [
     "${interceptBouncePkg}/bin/intercept-bounce"
     "--debounce-time"
@@ -176,6 +180,10 @@ in
 
   systemd.services.interception-tools = {
     unitConfig.RequiresMountsFor = [ keylogRoot ];
+    # An activation never restarts the remapper: a restart takes the keyboard
+    # away from whoever is typing (2026-12-07 21:46: 40 s of raw keyboard, then
+    # stuck keys). A changed remapper applies at boot or at a chosen restart.
+    restartIfChanged = false;
     serviceConfig =
       (lib.sinnix.mkRuntimeServiceConfig {
         runtimeInventory = config.sinnix.runtime.inventory;
