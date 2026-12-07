@@ -137,18 +137,27 @@ in
       client_connection_check_interval = "1s";
     };
 
+    # The daemon user owns its two repositories and runs every snapshot.
+    sinnix.backup.kopia.repositoryDirectories = lib.mkIf kopia.enable (
+      map
+        (path: {
+          inherit path;
+          inherit (config.services.sinex) user group;
+        })
+        [
+          config.services.sinex.backup.repository
+          config.services.sinex.backup.keysRepository
+        ]
+    );
+
     systemd.tmpfiles.rules =
       sqliteIndexRules
-      ++ lib.optionals kopia.enable [
-        # The daemon user owns its two repositories and runs every snapshot.
-        "d ${kopia.root}/sinex 0700 ${config.services.sinex.user} ${config.services.sinex.group} -"
-        "d ${kopia.root}/sinex-keys 0700 ${config.services.sinex.user} ${config.services.sinex.group} -"
-      ]
       # Realm's root is private to the operator; the daemon user may only
       # pass through it to reach the repositories. The mask is set so that
       # core.nix's mode on the same directory cannot cut the entry.
-      ++ lib.optional (kopia.enable && lib.hasPrefix "${config.sinnix.paths.realmRoot}/" kopia.root)
-        "a+ ${config.sinnix.paths.realmRoot} - - - - u:${config.services.sinex.user}:--x,m::--x";
+      ++ lib.optional (
+        kopia.enable && lib.hasPrefix "${config.sinnix.paths.realmRoot}/" kopia.root
+      ) "a+ ${config.sinnix.paths.realmRoot} - - - - u:${config.services.sinex.user}:--x,m::--x";
     sinnix.persistence.home.directories = lib.optional (lib.hasPrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir) (
       lib.removePrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir
     );
@@ -282,6 +291,8 @@ in
       };
     }
     // lib.genAttrs backupUnits (name: {
+      requires = [ "kopia-layout.service" ];
+      after = [ "kopia-layout.service" ];
       unitConfig.RequiresMountsFor = [
         root
         config.services.sinex.backup.artifactDir

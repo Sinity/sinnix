@@ -138,16 +138,30 @@ assert lib.assertMsg (
                 && config.systemd.timers.sinex-backup.timerConfig.Persistent
                 && !(builtins.elem "sinex-backup.service" backup.nightly.archive_units)
                 && !(backup.repositories ? sinex-core)
-                && lib.all (
-                  name:
-                  services.${name}.serviceConfig.Slice == "background.slice"
-                  && services.${name}.serviceConfig.IOSchedulingClass == "idle"
-                ) [
+                &&
+                  lib.all
+                    (
+                      name:
+                      services.${name}.serviceConfig.Slice == "background.slice"
+                      && services.${name}.serviceConfig.IOSchedulingClass == "idle"
+                    )
+                    [
+                      "sinex-backup"
+                      "sinex-backup-restore-check"
+                    ]
+                && builtins.elem "a+ /realm - - - - u:sinex:--x,m::--x" config.systemd.tmpfiles.rules
+                && builtins.elem {
+                  path = "${root}/sinex-keys";
+                  user = "sinex";
+                  group = "sinex";
+                } config.sinnix.backup.kopia.repositoryDirectories
+                && lib.all (name: builtins.elem "kopia-layout.service" services.${name}.requires) [
                   "sinex-backup"
+                  "sinex-backup-init"
                   "sinex-backup-restore-check"
                 ]
-                && builtins.elem "a+ /realm - - - - u:sinex:--x,m::--x" config.systemd.tmpfiles.rules;
-              message = "Sinex's backup pair goes to its Kopia repositories on its own daily timer, at idle priority in the background slice, outside the Borg sequence.";
+                && !(lib.any (lib.hasInfix root) config.systemd.tmpfiles.rules);
+              message = "Sinex's backup pair goes to its Kopia repositories on its own daily timer, at idle priority in the background slice, outside the Borg sequence; kopia-layout, not tmpfiles, creates the repositories under the operator-owned Realm root.";
             }
             {
               # Each backup unit runs one sinnix-backup command; the capacity
@@ -496,7 +510,8 @@ assert lib.assertMsg (
               "polylogue-kopia-backup"
             ]
             && !(config.systemd.timers ? polylogue-kopia-restore-check)
-            && config.systemd.services.polylogue-kopia-backup.environment.SNAPSHOT_DIRECTORY
+            &&
+              config.systemd.services.polylogue-kopia-backup.environment.SNAPSHOT_DIRECTORY
               == "/mnt/kingston/.btrfs/polylogue-archive"
             && config.systemd.services.polylogue-kopia-backup.serviceConfig.IOSchedulingClass == "idle"
             && monitorsArchive backupRuntimeEval.config

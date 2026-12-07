@@ -27,28 +27,32 @@ let
     RECEIPT_DIRECTORY = cfg.root;
     RESTORE_SCRATCH = "${realmRoot}/tmp/kopia-restore-check";
   };
-  polylogueUnit = description: command: timer: {
-    inherit description;
-    execStart = "${scriptPkgs.polylogue-kopia-backup}/bin/polylogue-kopia-backup ${command}";
-    inherit environment;
-    # Idle I/O and CPU priority: a backup yields the disks to everything else.
-    serviceConfig = {
-      IOSchedulingClass = "idle";
-      Nice = 19;
-      LoadCredential = [ "kopia-password:${config.sinnix.secrets.paths.kopia-password}" ];
-      RuntimeDirectory = "polylogue-kopia-${command}";
-      RuntimeDirectoryMode = "0700";
-      UMask = "0077";
-    };
-    unit = {
-      restartIfChanged = false;
-      unitConfig.RequiresMountsFor = [
-        cfg.root
-        polylogueArchive.volume
-      ];
-    };
-  }
-  // lib.optionalAttrs (timer != null) { inherit timer; };
+  polylogueUnit =
+    description: command: timer:
+    {
+      inherit description;
+      execStart = "${scriptPkgs.polylogue-kopia-backup}/bin/polylogue-kopia-backup ${command}";
+      inherit environment;
+      # Idle I/O and CPU priority: a backup yields the disks to everything else.
+      serviceConfig = {
+        IOSchedulingClass = "idle";
+        Nice = 19;
+        LoadCredential = [ "kopia-password:${config.sinnix.secrets.paths.kopia-password}" ];
+        RuntimeDirectory = "polylogue-kopia-${command}";
+        RuntimeDirectoryMode = "0700";
+        UMask = "0077";
+      };
+      unit = {
+        restartIfChanged = false;
+        requires = [ "kopia-layout.service" ];
+        after = [ "kopia-layout.service" ];
+        unitConfig.RequiresMountsFor = [
+          cfg.root
+          polylogueArchive.volume
+        ];
+      };
+    }
+    // lib.optionalAttrs (timer != null) { inherit timer; };
   surface = name: {
     unit = "${name}.service";
     resourceClass = "backup";
@@ -63,24 +67,78 @@ in
       default = "${realmRoot}/backup/kopia";
       description = "Directory holding the Kopia repositories, created as its own Btrfs subvolume.";
     };
+    repositoryDirectories = lib.mkOption {
+      type = lib.types.listOf (
+        lib.types.submodule {
+          options = {
+            path = lib.mkOption { type = lib.types.path; };
+            user = lib.mkOption { type = lib.types.str; };
+            group = lib.mkOption { type = lib.types.str; };
+          };
+        }
+      );
+      default = [ ];
+      internal = true;
+      description = "Repository directories (mode 0700) that kopia-layout creates under the root for their owners.";
+    };
   };
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
         environment.systemPackages = [ pkgs.kopia ];
-        systemd.tmpfiles.rules = [
-          "d ${dirOf cfg.root} 0711 root root -"
-          # A nested subvolume: Realm's snapshots never pin repository packs.
-          "v ${cfg.root} 0711 root root -"
-        ];
+        # Realm's root belongs to the operator, so systemd-tmpfiles refuses
+        # every root- or daemon-owned path below it as an unsafe ownership
+        # transition; this unit lays out the repository root instead. The
+        # root is a nested subvolume so Realm's snapshots never pin
+        # repository packs. An empty plain directory left in its place is
+        # replaced; a non-empty one is kept and fails the unit.
+        systemd.services.kopia-layout = {
+          description = "Create the Kopia repository root and its repository directories";
+          wantedBy = [ "multi-user.target" ];
+          unitConfig.RequiresMountsFor = [ (dirOf cfg.root) ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          path = [
+            pkgs.btrfs-progs
+            pkgs.coreutils
+          ];
+          script = ''
+            set -eu
+            root=${lib.escapeShellArg cfg.root}
+            install -d -m 0711 -o root -g root "$(dirname "$root")"
+            test ! -L "$root"
+            if [ -d "$root" ] && ! btrfs subvolume show "$root" >/dev/null 2>&1; then
+              rmdir "$root"
+            fi
+            if [ ! -e "$root" ]; then
+              btrfs subvolume create "$root"
+            fi
+            btrfs subvolume show "$root" >/dev/null
+            chown root:root "$root"
+            chmod 0711 "$root"
+            ${lib.concatMapStrings (d: ''
+              install -d -m 0700 -o ${lib.escapeShellArg d.user} -g ${lib.escapeShellArg d.group} ${lib.escapeShellArg d.path}
+            '') cfg.repositoryDirectories}
+          '';
+        };
       }
       (lib.mkIf (polylogueArchive != null) (
         lib.mkMerge [
           {
-            systemd.tmpfiles.rules = [
-              "d ${polylogueRepository} 0700 root root -"
-              "d ${environment.RESTORE_SCRATCH} 0700 root root -"
+            sinnix.backup.kopia.repositoryDirectories = [
+              {
+                path = polylogueRepository;
+                user = "root";
+                group = "root";
+              }
+              {
+                path = environment.RESTORE_SCRATCH;
+                user = "root";
+                group = "root";
+              }
             ];
             sinnix.runtime.units = {
               polylogue-kopia-backup = surface "polylogue-kopia-backup";
@@ -90,6 +148,8 @@ in
             # or a wrong path fails the backup instead of starting a new series.
             systemd.services.polylogue-kopia-init = {
               description = "Create the Kopia repository for Polylogue's archive";
+              requires = [ "kopia-layout.service" ];
+              after = [ "kopia-layout.service" ];
               unitConfig.RequiresMountsFor = [ cfg.root ];
               path = [ pkgs.kopia ];
               serviceConfig = {
@@ -136,7 +196,9 @@ in
               surface = config.sinnix.runtime.units.polylogue-kopia-restore-check;
             }
             (
-              polylogueUnit "Restore Polylogue's newest Kopia snapshot to scratch and compare it with its cut" "restore-check" null
+              polylogueUnit "Restore Polylogue's newest Kopia snapshot to scratch and compare it with its cut"
+                "restore-check"
+                null
             )
           )
         ]
