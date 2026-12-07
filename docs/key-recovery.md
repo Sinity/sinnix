@@ -7,7 +7,7 @@ passphrase.
 
 - **`~/.ssh/id_ed25519`** (`/persist/home/sinity/.ssh/id_ed25519`). Every
   agenix secret is encrypted to this key, so this one small file decrypts all
-  of them: API keys, the Wi-Fi PSK, the Borg passphrase, the Kopia password, the root and user
+  of them: API keys, the Wi-Fi PSK, the Borg passphrase, the restic password, the root and user
   passwords. `modules/secrets.nix` uses it as an agenix identity.
 - **The encrypted secrets** (`secret/*.age` and `secrets.nix`). They live in
   `/realm/state/secrets/sinnix/`, outside this repository. Their only backups
@@ -77,11 +77,11 @@ git clone https://github.com/Sinity/sinnix.git
 # 4. Decrypt with the recovered key, for example:
 cd /realm/state/secrets/sinnix
 nix run github:ryantm/agenix -- -d secret/borg-passphrase.age
-nix run github:ryantm/agenix -- -d secret/kopia-password.age
+nix run github:ryantm/agenix -- -d secret/restic-password.age
 nix run github:ryantm/agenix -- -d secret/root-password.age
 ```
 
-The Borg passphrase opens the Borg repositories and the Kopia password the Kopia repositories of Sinex and Polylogue; the passwords let you
+The Borg passphrase opens the Borg repositories and the restic password the restic repositories of Sinex and Polylogue; the passwords let you
 re-provision the host.
 
 ## Rules

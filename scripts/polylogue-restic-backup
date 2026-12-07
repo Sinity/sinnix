@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# @sinnix-package
+# description: Back up Polylogue's archive from its newest btrbk cut into restic, or restore and verify the newest snapshot
+# runtimeInputs: coreutils findutils gnugrep jq restic b3sum sqlite btrfs-progs util-linux diffutils
+#
+# polylogue-restic-backup snapshot        back up the newest cut, once per cut
+# polylogue-restic-backup restore-check   restore the newest snapshot to scratch
+#                                         and compare it with the cut it came from
+#
+# modules/backup-restic.nix runs both as root units and sets:
+#   RESTIC_REPOSITORY   the local restic repository
+#   ARCHIVE_ROOT        the live archive directory (for messages only)
+#   SNAPSHOT_DIRECTORY  btrbk's read-only cuts of that archive
+#   RECEIPT_DIRECTORY   where each command publishes its JSON receipt
+#   RESTORE_SCRATCH     where restore-check restores (restore-check only)
+#   TZ                  UTC, so snapshot times compare as strings
+# The password comes from the unit's `restic-password` credential.
+set -euo pipefail
+
+export RESTIC_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/restic-password"
+# The repository is local, so restic reads its metadata directly rather than
+# through a cache that could answer for it.
+restic() {
+  command restic --no-cache --quiet "$@"
+}
+
+# A run that died, or whose lock removal a power loss undid, leaves a lock
+# that blocks `check`'s exclusive lock; `unlock` removes only locks whose
+# process on this host is gone or that are over 30 minutes old.
+restic unlock
+
+publish() {
+  local target=$1
+  cat >"$target.tmp"
+  sync -f "$target.tmp"
+  mv -- "$target.tmp" "$target"
+}
+
+# A shared lock on a cut: the count-based snapshot deletion in sinnix-backup
+# passes over a cut that someone holds this way.
+pin_cut() {
+  local cut=$1
+  [[ "$(btrfs property get -ts "$cut" ro)" == "ro=true" ]] || {
+    echo "$cut is not a read-only snapshot" >&2
+    exit 1
+  }
+  exec {pin}<"$cut"
+  flock -s "$pin"
+}
+
+# The cut a snapshot was taken from, from its `cut:` tag.
+cut_of='[(.tags // [])[] | select(startswith("cut:")) | ltrimstr("cut:")] | if length == 1 then .[0] else error("snapshot \(.id) has no single cut tag") end'
+
+case "${1:-}" in
+snapshot)
+  cut=$(find "$SNAPSHOT_DIRECTORY" -mindepth 1 -maxdepth 1 -type d -name 'polylogue-archive.*' | sort | tail -n 1)
+  [[ -n "$cut" ]] || {
+    echo "no cut of $ARCHIVE_ROOT in $SNAPSHOT_DIRECTORY" >&2
+    exit 1
+  }
+  name=$(basename -- "$cut")
+  restic snapshots --json >"$RUNTIME_DIRECTORY/before.json"
+  if jq -e --arg cut "$name" "any(.[]; ($cut_of) == \$cut)" "$RUNTIME_DIRECTORY/before.json" >/dev/null; then
+    echo "$name is already backed up" >&2
+    exit 0
+  fi
+  pin_cut "$cut"
+  # Each snapshot is taken from inside its cut, so it holds the archive's
+  # files at its root whatever the cut is named, and every cut is one
+  # series. With the newest snapshot as parent, restic reads only files whose
+  # size, times or inode changed; a btrbk cut keeps unchanged files' inodes
+  # and times. A -shm file is rebuilt by SQLite and is left out.
+  parent=()
+  previous=$(jq -r 'max_by(.time) | .id // empty' "$RUNTIME_DIRECTORY/before.json")
+  [[ -z "$previous" ]] || parent=(--parent="$previous")
+  # restic exits non-zero when it could not read a file, and then writes no
+  # complete snapshot.
+  (cd "$cut" && restic backup --json "${parent[@]}" --tag="cut:$name" --exclude='*.db-shm' .) |
+    jq -c 'select(.message_type == "summary")' >"$RUNTIME_DIRECTORY/summary.json"
+  id=$(jq -er '.snapshot_id | strings | select(length > 0)' "$RUNTIME_DIRECTORY/summary.json")
+  # Read back from the repository: one snapshot carries this cut, and it is
+  # the one just created; every pack it uses is read and checked.
+  restic snapshots --json >"$RUNTIME_DIRECTORY/list.json"
+  jq -e --arg cut "$name" --arg id "$id" \
+    "[.[] | select(($cut_of) == \$cut)] | length == 1 and .[0].id == \$id" "$RUNTIME_DIRECTORY/list.json" >/dev/null
+  restic check --read-data "$id" >&2
+  repository_bytes=$(du -sb -- "$RESTIC_REPOSITORY" | cut -f1)
+  jq --arg cut "$name" --arg parent "$previous" --argjson repository_bytes "$repository_bytes" \
+    --slurpfile list "$RUNTIME_DIRECTORY/list.json" \
+    '{snapshot: .snapshot_id, cut: $cut, parent: (if $parent == "" then null else $parent end),
+      start: .backup_start, end: .backup_end,
+      seconds: .total_duration, files: .total_files_processed, bytes: .total_bytes_processed,
+      files_new: .files_new, files_changed: .files_changed, files_unmodified: .files_unmodified,
+      data_added: .data_added, data_added_packed: .data_added_packed,
+      snapshots: ($list[0] | length), repository_bytes: $repository_bytes}' \
+    "$RUNTIME_DIRECTORY/summary.json" |
+    publish "$RECEIPT_DIRECTORY/polylogue-backup.json"
+  cat "$RECEIPT_DIRECTORY/polylogue-backup.json"
+  ;;
+
+restore-check)
+  check="$RESTORE_SCRATCH/$(date -u +%Y%m%dT%H%M%SZ)"
+  trap 'rm -rf -- "$check" "$check.work"' EXIT
+  mkdir -p -- "$check.work"
+  newest=$(restic snapshots --json | jq -c 'max_by(.time) // error("no snapshot of the archive")')
+  id=$(jq -er .id <<<"$newest")
+  name=$(jq -er "$cut_of" <<<"$newest")
+  cut="$SNAPSHOT_DIRECTORY/$name"
+  [[ -d "$cut" ]] || {
+    echo "the cut $name behind snapshot $id is no longer kept; run the backup again, then this check" >&2
+    exit 1
+  }
+  pin_cut "$cut"
+  restic restore "$id" --target="$check" --sparse >&2
+
+  # Every file of the cut, -shm aside, restores with the same bytes, and the
+  # restore holds no other file.
+  hashes() { (cd "$1" && find . -type f ! -name '*.db-shm' -print0 | sort -z | xargs -0 -r b3sum); }
+  hashes "$cut" >"$check.work/cut"
+  hashes "$check" >"$check.work/restored"
+  cmp -- "$check.work/cut" "$check.work/restored"
+  files=$(wc -l <"$check.work/cut")
+  bytes=$(du -sb --apparent-size -- "$check" | cut -f1)
+
+  # The archive's own identity and commit numbers, read from the restored
+  # copy by SQLite (which applies each file's WAL).
+  archive_id=$(jq -er '.archive_id' "$check/archive.json")
+  commits='{}'
+  for database in "$check"/*.db; do
+    file=$(basename -- "$database" .db)
+    [[ "$(sqlite3 "$database" "SELECT value FROM meta WHERE key = 'archive_id'")" == "$archive_id" ]] || {
+      echo "$file.db names another archive than archive.json" >&2
+      exit 1
+    }
+    [[ "$(sqlite3 "$database" 'PRAGMA quick_check')" == "ok" ]] || {
+      echo "$file.db fails quick_check" >&2
+      exit 1
+    }
+    commit=$(sqlite3 "$database" "SELECT value FROM meta WHERE key = 'commit_number'")
+    commits=$(jq -c --arg file "$file" --argjson commit "$commit" '.[$file] = $commit' <<<"$commits")
+  done
+  # Every segment holds at least the bytes inputs.db says are committed.
+  segments=0
+  while IFS='|' read -r segment committed; do
+    size=$(stat -c %s -- "$check/$segment")
+    ((size >= committed)) || {
+      echo "$segment holds $size bytes, fewer than its committed $committed" >&2
+      exit 1
+    }
+    segments=$((segments + 1))
+  done < <(sqlite3 "$check/inputs.db" 'SELECT name, committed_length FROM segment_file')
+
+  jq -n --arg checked "$(date -u +%FT%TZ)" --arg id "$id" --arg cut "$name" \
+    --argjson files "$files" --argjson bytes "$bytes" --argjson segments "$segments" \
+    --argjson commits "$commits" \
+    '{checked_at: $checked, snapshot: $id, cut: $cut, files: $files, bytes: $bytes,
+      segments: $segments, commit_numbers: $commits, identity: "matches", result: "ok"}' |
+    publish "$RECEIPT_DIRECTORY/polylogue-restore-check.json"
+  cat "$RECEIPT_DIRECTORY/polylogue-restore-check.json"
+  ;;
+
+*)
+  echo "usage: polylogue-restic-backup snapshot|restore-check" >&2
+  exit 2
+  ;;
+esac

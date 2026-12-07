@@ -75,9 +75,16 @@ let
     };
     "private-project-catalog".exportEnv = false;
     "borg-passphrase".exportEnv = false;
-    # The Kopia repositories' password: root's Polylogue backup reads it, and
-    # systemd hands it to Sinex's backup units as a credential.
+    # The Kopia repositories' password, kept until those repositories are
+    # replaced by the verified restic ones.
     "kopia-password" = {
+      owner = "root";
+      group = "root";
+      exportEnv = false;
+    };
+    # The restic repositories' password: systemd hands it to Polylogue's
+    # backup units and Sinex's as a credential.
+    "restic-password" = {
       owner = "root";
       group = "root";
       exportEnv = false;

@@ -13,8 +13,8 @@
 #                sets the attribute so every file the cluster creates inherits it)
 #
 # Sinex's own sinex-backup.service prepares its backup and archives it into
-# two Kopia repositories (main, keys) under sinnix.backup.kopia.root, daily at
-# idle priority. modules/backup-kopia.nix owns that directory.
+# two restic repositories (main, keys) under sinnix.backup.restic.root, daily
+# at idle priority. modules/backup-restic.nix owns that directory.
 #
 # Sinex's module sets restartIfChanged on sinexd and sinex-nats, so an
 # activation that changes either unit (a Sinex bump changes sinexd's start
@@ -38,9 +38,9 @@ let
   operator = config.sinnix.user.name;
   secrets = config.sinnix.secrets.paths;
   root = "/var/lib/sinex-current";
-  kopia = config.sinnix.backup.kopia;
+  restic = config.sinnix.backup.restic;
   # Sinex's module declares these only when a backup repository is set.
-  backupUnits = lib.optionals kopia.enable [
+  backupUnits = lib.optionals restic.enable [
     "sinex-backup"
     "sinex-backup-init"
     "sinex-backup-restore-check"
@@ -110,10 +110,12 @@ in
         stateDir = "${root}/session";
         passwordFile = secrets.sinex-nats-session;
       };
-      backup = lib.mkIf kopia.enable {
-        repository = "${kopia.root}/sinex";
-        keysRepository = "${kopia.root}/sinex-keys";
-        passwordFile = secrets.kopia-password;
+      backup = lib.mkIf restic.enable {
+        repository = "${restic.root}/sinex";
+        keysRepository = "${restic.root}/sinex-keys";
+        passwordFile = secrets.restic-password;
+        # The same restic as Polylogue's backup (flake/overlay/package/restic.nix).
+        resticPackage = pkgs.restic;
         startAt = "*-*-* 04:30:00";
       };
     };
@@ -138,7 +140,7 @@ in
     };
 
     # The daemon user owns its two repositories and runs every snapshot.
-    sinnix.backup.kopia.repositoryDirectories = lib.mkIf kopia.enable (
+    sinnix.backup.restic.repositoryDirectories = lib.mkIf restic.enable (
       map
         (path: {
           inherit path;
@@ -156,7 +158,7 @@ in
       # pass through it to reach the repositories. The mask is set so that
       # core.nix's mode on the same directory cannot cut the entry.
       ++ lib.optional (
-        kopia.enable && lib.hasPrefix "${config.sinnix.paths.realmRoot}/" kopia.root
+        restic.enable && lib.hasPrefix "${config.sinnix.paths.realmRoot}/" restic.root
       ) "a+ ${config.sinnix.paths.realmRoot} - - - - u:${config.services.sinex.user}:--x,m::--x";
     sinnix.persistence.home.directories = lib.optional (lib.hasPrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir) (
       lib.removePrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir
@@ -291,8 +293,8 @@ in
       };
     }
     // lib.genAttrs backupUnits (name: {
-      requires = [ "kopia-layout.service" ];
-      after = [ "kopia-layout.service" ];
+      requires = [ "restic-layout.service" ];
+      after = [ "restic-layout.service" ];
       unitConfig.RequiresMountsFor = [
         root
         config.services.sinex.backup.artifactDir
@@ -304,6 +306,6 @@ in
       };
     });
     # A run missed while the machine was off starts at the next boot.
-    systemd.timers = lib.mkIf kopia.enable { sinex-backup.timerConfig.Persistent = true; };
+    systemd.timers = lib.mkIf restic.enable { sinex-backup.timerConfig.Persistent = true; };
   };
 }

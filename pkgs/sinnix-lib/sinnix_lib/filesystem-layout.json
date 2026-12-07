@@ -13,7 +13,7 @@
       "report": "Private catalog sources and an explicit published site projection.",
       "inbox": "Unassigned intake; review retains uncertain material without a disposal claim.",
       "archive": "Cold or cross-subject history and maintenance evidence.",
-      "backup": "Kopia repositories of Sinex and Polylogue in kopia/, a nested subvolume outside Realm's snapshots.",
+      "backup": "restic repositories of Sinex and Polylogue in restic/, a nested subvolume outside Realm's snapshots; the Kopia repositories they replace in kopia/ until removed.",
       "state": "Owner-managed live service state.",
       "worktree": "Isolated checkouts and compile-heavy work.",
       "tmp": "Managed execution scratch."

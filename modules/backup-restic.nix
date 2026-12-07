@@ -1,11 +1,13 @@
-# Kopia backups of the data products on a second drive. Both live stores are
+# restic backups of the data products on a second drive. Both live stores are
 # on the Kingston drive; the repositories live on Realm's drive, in a nested
 # subvolume that Realm's own snapshots leave out. Sinex's own sinex-backup
 # service archives its prepared backup pair (modules/services/sinex/bridge.nix
-# points it here); this module snapshots Polylogue's archive from its newest
-# btrbk cut. Every snapshot is pinned: nothing here deletes a recovery point
-# by age, so pruning stays a deliberate act. docs/backups.md ("Kopia") covers
-# what is kept where and how to restore.
+# points it here); this module backs up Polylogue's archive from its newest
+# btrbk cut. Nothing here forgets a snapshot: no recovery point is deleted by
+# age, so pruning stays a deliberate act. pkgs.restic is Sinex's restic, with
+# the local backend syncing the directories it creates
+# (flake/overlay/package/restic.nix). docs/backups.md ("restic") covers what
+# is kept where and how to restore.
 {
   config,
   helpers,
@@ -14,38 +16,42 @@
   ...
 }:
 let
-  cfg = config.sinnix.backup.kopia;
+  cfg = config.sinnix.backup.restic;
   inherit (config.sinnix.paths) realmRoot;
   inherit (config.sinnix.backup) polylogueArchive;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   polylogueRepository = "${cfg.root}/polylogue";
   environment = {
-    KOPIA_REPOSITORY = polylogueRepository;
-    KOPIA_CACHE = "${realmRoot}/state/cache/kopia/polylogue";
+    RESTIC_REPOSITORY = polylogueRepository;
     ARCHIVE_ROOT = "${config.sinnix.runtime.inventory.polylogue.archiveRoot}/archive";
     SNAPSHOT_DIRECTORY = "${polylogueArchive.volume}/.btrfs/polylogue-archive";
     RECEIPT_DIRECTORY = cfg.root;
-    RESTORE_SCRATCH = "${realmRoot}/tmp/kopia-restore-check";
+    RESTORE_SCRATCH = "${realmRoot}/tmp/restic-restore-check";
+    # restic records snapshot times in the local zone; in UTC they order as
+    # strings across a daylight-saving change.
+    TZ = "UTC";
   };
+  # The repository password reaches each unit as a credential.
+  credential = [ "restic-password:${config.sinnix.secrets.paths.restic-password}" ];
   polylogueUnit =
     description: command: timer:
     {
       inherit description;
-      execStart = "${scriptPkgs.polylogue-kopia-backup}/bin/polylogue-kopia-backup ${command}";
+      execStart = "${scriptPkgs.polylogue-restic-backup}/bin/polylogue-restic-backup ${command}";
       inherit environment;
       # Idle I/O and CPU priority: a backup yields the disks to everything else.
       serviceConfig = {
         IOSchedulingClass = "idle";
         Nice = 19;
-        LoadCredential = [ "kopia-password:${config.sinnix.secrets.paths.kopia-password}" ];
-        RuntimeDirectory = "polylogue-kopia-${command}";
+        LoadCredential = credential;
+        RuntimeDirectory = "polylogue-restic-${command}";
         RuntimeDirectoryMode = "0700";
         UMask = "0077";
       };
       unit = {
         restartIfChanged = false;
-        requires = [ "kopia-layout.service" ];
-        after = [ "kopia-layout.service" ];
+        requires = [ "restic-layout.service" ];
+        after = [ "restic-layout.service" ];
         unitConfig.RequiresMountsFor = [
           cfg.root
           polylogueArchive.volume
@@ -60,12 +66,12 @@ let
   };
 in
 {
-  options.sinnix.backup.kopia = {
-    enable = lib.mkEnableOption "Kopia backups of Sinex and Polylogue on a second drive";
+  options.sinnix.backup.restic = {
+    enable = lib.mkEnableOption "restic backups of Sinex and Polylogue on a second drive";
     root = lib.mkOption {
       type = lib.types.path;
-      default = "${realmRoot}/backup/kopia";
-      description = "Directory holding the Kopia repositories, created as its own Btrfs subvolume.";
+      default = "${realmRoot}/backup/restic";
+      description = "Directory holding the restic repositories, created as its own Btrfs subvolume.";
     };
     repositoryDirectories = lib.mkOption {
       type = lib.types.listOf (
@@ -79,22 +85,27 @@ in
       );
       default = [ ];
       internal = true;
-      description = "Repository directories (mode 0700) that kopia-layout creates under the root for their owners.";
+      description = "Repository directories (mode 0700) that restic-layout creates under the root for their owners.";
     };
   };
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
-        environment.systemPackages = [ pkgs.kopia ];
+        # Kopia stays installed only until the restic repositories hold a
+        # verified snapshot; the old Kopia repositories are read with it.
+        environment.systemPackages = [
+          pkgs.restic
+          pkgs.kopia
+        ];
         # Realm's root belongs to the operator, so systemd-tmpfiles refuses
         # every root- or daemon-owned path below it as an unsafe ownership
         # transition; this unit lays out the repository root instead. The
         # root is a nested subvolume so Realm's snapshots never pin
         # repository packs. An empty plain directory left in its place is
         # replaced; a non-empty one is kept and fails the unit.
-        systemd.services.kopia-layout = {
-          description = "Create the Kopia repository root and its repository directories";
+        systemd.services.restic-layout = {
+          description = "Create the restic repository root and its repository directories";
           wantedBy = [ "multi-user.target" ];
           unitConfig.RequiresMountsFor = [ (dirOf cfg.root) ];
           serviceConfig = {
@@ -128,7 +139,7 @@ in
       (lib.mkIf (polylogueArchive != null) (
         lib.mkMerge [
           {
-            sinnix.backup.kopia.repositoryDirectories = [
+            sinnix.backup.restic.repositoryDirectories = [
               {
                 path = polylogueRepository;
                 user = "root";
@@ -141,34 +152,30 @@ in
               }
             ];
             sinnix.runtime.units = {
-              polylogue-kopia-backup = surface "polylogue-kopia-backup";
-              polylogue-kopia-restore-check = surface "polylogue-kopia-restore-check";
+              polylogue-restic-backup = surface "polylogue-restic-backup";
+              polylogue-restic-restore-check = surface "polylogue-restic-restore-check";
             };
             # Creating the repository is a deliberate act, so a missing mount
             # or a wrong path fails the backup instead of starting a new series.
-            systemd.services.polylogue-kopia-init = {
-              description = "Create the Kopia repository for Polylogue's archive";
-              requires = [ "kopia-layout.service" ];
-              after = [ "kopia-layout.service" ];
+            systemd.services.polylogue-restic-init = {
+              description = "Create the restic repository for Polylogue's archive";
+              requires = [ "restic-layout.service" ];
+              after = [ "restic-layout.service" ];
               unitConfig.RequiresMountsFor = [ cfg.root ];
-              path = [ pkgs.kopia ];
+              path = [ pkgs.restic ];
               serviceConfig = {
                 Type = "oneshot";
-                LoadCredential = [ "kopia-password:${config.sinnix.secrets.paths.kopia-password}" ];
-                RuntimeDirectory = "polylogue-kopia-init";
+                LoadCredential = credential;
                 UMask = "0077";
               };
               script = ''
                 set -euo pipefail
-                if test -e ${polylogueRepository}/kopia.repository.f; then
+                if test -e ${polylogueRepository}/config; then
                   echo "repository already exists at ${polylogueRepository}" >&2
                   exit 0
                 fi
-                KOPIA_PASSWORD=$(< "$CREDENTIALS_DIRECTORY/kopia-password") KOPIA_CHECK_FOR_UPDATES=false \
-                  KOPIA_PERSIST_CREDENTIALS_ON_CONNECT=false \
-                  kopia --config-file="$RUNTIME_DIRECTORY/repository.config" --disable-file-logging \
-                  repository create filesystem --path=${polylogueRepository} \
-                  --cache-directory=${environment.KOPIA_CACHE} --description="Polylogue archive"
+                RESTIC_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/restic-password" \
+                  restic --repo=${polylogueRepository} init
               '';
             };
           }
@@ -177,12 +184,12 @@ in
           (lib.sinnix.mkScheduledJob
             {
               inherit config;
-              unitName = "polylogue-kopia-backup";
-              description = "Back up Polylogue's archive from its newest btrbk cut into Kopia";
-              surface = config.sinnix.runtime.units.polylogue-kopia-backup;
+              unitName = "polylogue-restic-backup";
+              description = "Back up Polylogue's archive from its newest btrbk cut into restic";
+              surface = config.sinnix.runtime.units.polylogue-restic-backup;
             }
             (
-              polylogueUnit "Back up Polylogue's archive from its newest btrbk cut into Kopia" "snapshot" {
+              polylogueUnit "Back up Polylogue's archive from its newest btrbk cut into restic" "snapshot" {
                 onCalendar = "*-*-* 06:30:00";
                 persistent = true;
               }
@@ -191,12 +198,12 @@ in
           (lib.sinnix.mkScheduledJob
             {
               inherit config;
-              unitName = "polylogue-kopia-restore-check";
-              description = "Restore Polylogue's newest Kopia snapshot to scratch and compare it with its cut";
-              surface = config.sinnix.runtime.units.polylogue-kopia-restore-check;
+              unitName = "polylogue-restic-restore-check";
+              description = "Restore Polylogue's newest restic snapshot to scratch and compare it with its cut";
+              surface = config.sinnix.runtime.units.polylogue-restic-restore-check;
             }
             (
-              polylogueUnit "Restore Polylogue's newest Kopia snapshot to scratch and compare it with its cut"
+              polylogueUnit "Restore Polylogue's newest restic snapshot to scratch and compare it with its cut"
                 "restore-check"
                 null
             )

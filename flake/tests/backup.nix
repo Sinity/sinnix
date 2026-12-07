@@ -88,7 +88,7 @@ assert lib.assertMsg (
           (_: {
             networking.hostName = "backup-runtime";
             sinnix.backup.enable = true;
-            sinnix.backup.kopia.enable = true;
+            sinnix.backup.restic.enable = true;
             sinnix.backup.genomeRoot = "/neo-outer-realm/content/genome";
             sinnix.services = {
               "machine-telemetry".enable = true;
@@ -130,11 +130,12 @@ assert lib.assertMsg (
             {
               assertion =
                 let
-                  inherit (config.sinnix.backup.kopia) root;
+                  inherit (config.sinnix.backup.restic) root;
                 in
                 config.services.sinex.backup.repository == "${root}/sinex"
                 && config.services.sinex.backup.keysRepository == "${root}/sinex-keys"
-                && config.services.sinex.backup.passwordFile == config.sinnix.secrets.paths.kopia-password
+                && config.services.sinex.backup.passwordFile == config.sinnix.secrets.paths.restic-password
+                && config.services.sinex.backup.resticPackage.outPath == config._module.args.pkgs.restic.outPath
                 && config.systemd.timers.sinex-backup.timerConfig.Persistent
                 && !(builtins.elem "sinex-backup.service" backup.nightly.archive_units)
                 && !(backup.repositories ? sinex-core)
@@ -154,14 +155,14 @@ assert lib.assertMsg (
                   path = "${root}/sinex-keys";
                   user = "sinex";
                   group = "sinex";
-                } config.sinnix.backup.kopia.repositoryDirectories
-                && lib.all (name: builtins.elem "kopia-layout.service" services.${name}.requires) [
+                } config.sinnix.backup.restic.repositoryDirectories
+                && lib.all (name: builtins.elem "restic-layout.service" services.${name}.requires) [
                   "sinex-backup"
                   "sinex-backup-init"
                   "sinex-backup-restore-check"
                 ]
                 && !(lib.any (lib.hasInfix root) config.systemd.tmpfiles.rules);
-              message = "Sinex's backup pair goes to its Kopia repositories on its own daily timer, at idle priority in the background slice, outside the Borg sequence; kopia-layout, not tmpfiles, creates the repositories under the operator-owned Realm root.";
+              message = "Sinex's backup pair goes to its restic repositories on its own daily timer, at idle priority in the background slice, outside the Borg sequence, with the host's restic; restic-layout, not tmpfiles, creates the repositories under the operator-owned Realm root.";
             }
             {
               # Each backup unit runs one sinnix-backup command; the capacity
@@ -309,7 +310,7 @@ assert lib.assertMsg (
           (_: {
             sinnix.backup.enable = true;
             sinnix.backup.archive.enable = false;
-            sinnix.backup.kopia.enable = true;
+            sinnix.backup.restic.enable = true;
             sinnix.backup.polylogueArchive = {
               volume = "/mnt/kingston";
               subvolume = "state/polylogue/archive";
@@ -504,16 +505,16 @@ assert lib.assertMsg (
               ) config.sinnix.runtime.units;
             in
             !(lib.any (name: lib.hasInfix "borg" name) enabledTimers)
-            # Kopia backups do not belong to the paused Borg sequence.
+            # restic backups do not belong to the paused Borg sequence.
             && lib.all (name: builtins.elem name enabledTimers) [
               "sinex-backup"
-              "polylogue-kopia-backup"
+              "polylogue-restic-backup"
             ]
-            && !(config.systemd.timers ? polylogue-kopia-restore-check)
+            && !(config.systemd.timers ? polylogue-restic-restore-check)
             &&
-              config.systemd.services.polylogue-kopia-backup.environment.SNAPSHOT_DIRECTORY
+              config.systemd.services.polylogue-restic-backup.environment.SNAPSHOT_DIRECTORY
               == "/mnt/kingston/.btrfs/polylogue-archive"
-            && config.systemd.services.polylogue-kopia-backup.serviceConfig.IOSchedulingClass == "idle"
+            && config.systemd.services.polylogue-restic-backup.serviceConfig.IOSchedulingClass == "idle"
             && monitorsArchive backupRuntimeEval.config
             && !monitorsArchive config
             && config.systemd.timers.btrbk.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"
@@ -648,6 +649,92 @@ assert lib.assertMsg (
             python3 -m pytest -q -rs --durations=15 -m "not filesystem_metadata" tests
             touch "$out"
           '';
+      # The Polylogue job's script against real restic and real btrfs cuts of
+      # a fixture archive: a first snapshot, a repeated cut skipped, a second
+      # cut that reads only what changed, and the restore check comparing the
+      # newest snapshot with its cut.
+      resticPolylogue = pkgs.testers.runNixOSTest {
+        name = "sinnix-backup-restic-polylogue";
+        nodes.machine = {
+          virtualisation.memorySize = 1024;
+          virtualisation.emptyDiskImages = [ 512 ];
+          environment.systemPackages = [
+            sinnixScriptRegistry.packageSet.polylogue-restic-backup
+            pkgs.btrfs-progs
+            pkgs.jq
+            pkgs.restic
+            pkgs.sqlite
+          ];
+          environment.etc."restic-fixture/password".text = "fixture-password";
+        };
+        testScript = ''
+          import json
+          machine.start()
+          machine.wait_for_unit("multi-user.target")
+          machine.succeed(
+              "mkfs.btrfs -q /dev/vdb && mkdir -p /mnt/k && mount /dev/vdb /mnt/k",
+              "btrfs subvolume create /mnt/k/archive",
+              "mkdir -p /mnt/k/archive/segments /mnt/k/.btrfs/polylogue-archive /backup /scratch /run/credentials",
+              "cp /etc/restic-fixture/password /run/credentials/restic-password",
+              "echo '{\"archive_id\": \"fixture-archive\"}' > /mnt/k/archive/archive.json",
+              "head -c 3000000 /dev/urandom > /mnt/k/archive/segments/one.seg",
+              "head -c 5000000 /dev/urandom > /mnt/k/archive/segments/two.seg",
+              "echo shared-memory-index > /mnt/k/archive/index.db-shm",
+          )
+          for db in ["inputs", "index"]:
+              machine.succeed(
+                  f"sqlite3 /mnt/k/archive/{db}.db \"PRAGMA journal_mode=WAL; "
+                  "CREATE TABLE meta(key TEXT PRIMARY KEY, value); "
+                  "INSERT INTO meta VALUES ('archive_id', 'fixture-archive'), ('commit_number', 1)\""
+              )
+          machine.succeed(
+              "sqlite3 /mnt/k/archive/inputs.db \"CREATE TABLE segment_file(name TEXT, committed_length INTEGER); "
+              "INSERT INTO segment_file VALUES ('segments/one.seg', 3000000), ('segments/two.seg', 5000000)\""
+          )
+
+          env = (
+              "env CREDENTIALS_DIRECTORY=/run/credentials RUNTIME_DIRECTORY=/run/job TZ=UTC "
+              "RESTIC_REPOSITORY=/backup/polylogue ARCHIVE_ROOT=/mnt/k/archive "
+              "SNAPSHOT_DIRECTORY=/mnt/k/.btrfs/polylogue-archive RECEIPT_DIRECTORY=/backup "
+              "RESTORE_SCRATCH=/scratch "
+          )
+          def job(command):
+              machine.succeed("rm -rf /run/job && mkdir -m 0700 /run/job")
+              return machine.succeed(env + "polylogue-restic-backup " + command)
+          def cut(name):
+              machine.succeed(f"btrfs subvolume snapshot -r /mnt/k/archive /mnt/k/.btrfs/polylogue-archive/polylogue-archive.{name}")
+
+          machine.succeed("RESTIC_PASSWORD_FILE=/etc/restic-fixture/password restic --repo=/backup/polylogue init")
+          cut("20260101T000000+0000")
+          first = json.loads(job("snapshot"))
+          assert first["cut"] == "polylogue-archive.20260101T000000+0000" and first["parent"] is None, first
+          assert first["files_new"] == 5 and first["snapshots"] == 1, first
+
+          job("snapshot")
+          assert json.loads(machine.succeed("cat /backup/polylogue-backup.json"))["snapshot"] == first["snapshot"]
+
+          machine.succeed(
+              "head -c 1000000 /dev/urandom >> /mnt/k/archive/segments/two.seg",
+              "sqlite3 /mnt/k/archive/inputs.db \"UPDATE meta SET value = 2 WHERE key = 'commit_number'; "
+              "UPDATE segment_file SET committed_length = 6000000 WHERE name = 'segments/two.seg'\"",
+          )
+          cut("20260101T060000+0000")
+          second = json.loads(job("snapshot"))
+          assert second["parent"] == first["snapshot"] and second["snapshots"] == 2, second
+          # archive.json, index.db and one.seg are read from the parent.
+          assert second["files_unmodified"] == 3 and second["files_changed"] == 2, second
+
+          check = json.loads(job("restore-check"))
+          assert check["result"] == "ok" and check["snapshot"] == second["snapshot"], check
+          assert check["commit_numbers"] == {"index": 1, "inputs": 2} and check["segments"] == 2, check
+          assert check["files"] == 5, check
+          machine.succeed("test -z \"$(ls -A /scratch)\"")
+
+          # A snapshot whose cut is gone cannot be compared, and says so.
+          machine.succeed("btrfs subvolume delete /mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260101T060000+0000")
+          machine.fail(env + "polylogue-restic-backup restore-check")
+        '';
+      };
       # Nix filters extended-attribute syscalls in the builder. The guest
       # tests Borg against real xattrs and ACLs without changing that policy.
       backupSuite = pkgs.testers.runNixOSTest {
@@ -678,6 +765,7 @@ assert lib.assertMsg (
           fixtureConfig = backupFixtureConfig;
         };
         backup-borg-hook-runtime = backupBorgHookRuntime;
+        backup-restic-polylogue = resticPolylogue;
         backup-health-lanes-runtime = borgHealthLanesRuntime;
         backup-headless-default =
           assert headlessBackupUnits == [ ];

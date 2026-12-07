@@ -12,8 +12,8 @@
 let
   inherit (config.sinnix.paths) realmRoot neoOuterRealm;
   sinexEnabled = options.services ? sinex && config.services.sinex.enable;
-  # Stopped Sinex deployments; the running one has its own Kopia backup
-  # (modules/backup-kopia.nix).
+  # Stopped Sinex deployments; the running one has its own restic backup
+  # (modules/backup-restic.nix).
   sinexStorePaths = lib.optionals sinexEnabled config.sinnix.services.sinex.retainedStores;
   borgRepoRoot = "${config.sinnix.paths.outerRealm}/backup";
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;

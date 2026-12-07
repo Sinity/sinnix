@@ -1,7 +1,7 @@
 # Backups
 
-The data products, Sinex and Polylogue, are backed up daily with Kopia into
-repositories on Realm's drive (see "Kopia: Sinex and Polylogue"). Everything
+The data products, Sinex and Polylogue, are backed up daily with restic into
+repositories on Realm's drive (see "restic: Sinex and Polylogue"). Everything
 else is in Borg repositories on the HDD at `/outer-realm/backup/`, whose
 archive jobs are paused. Nothing is stored off-site.
 
@@ -24,7 +24,7 @@ timer starts the drain coordinator, the hourly jobs, capacity, verification
 or the Beads restore check, and the Borg freshness lanes leave the health
 sweep. `btrbk.timer` keeps taking snapshots and deleting them by count. The
 nightly dumps (Polylogue, telemetry) are started only by the coordinator, so
-they pause too. The Kopia backups have their own timers and do not pause.
+they pause too. The restic backups have their own timers and do not pause.
 
 On sinnix-prime, the HGST at `/outer-realm` is mounted read-only for
 recovery. Use `borg --bypass-lock` for read operations against its existing
@@ -47,66 +47,78 @@ cache, retention and other tests that can run with its syscall filter.
 `backup-suite` runs the tests marked `filesystem_metadata` in a VM so
 Borg can read and write real extended attributes and ACLs.
 
-## Kopia: Sinex and Polylogue
+## restic: Sinex and Polylogue
 
 Both products keep their live stores on the Kingston drive
-(`/mnt/nvme-1tb`). Their backups go to Kopia repositories on Realm's drive,
-under `/realm/backup/kopia/`, a nested Btrfs subvolume that Realm's snapshots
-leave out. `modules/backup-kopia.nix` declares the directory, the Polylogue
+(`/mnt/nvme-1tb`). Their backups go to restic repositories on Realm's drive,
+under `/realm/backup/restic/`, a nested Btrfs subvolume that Realm's snapshots
+leave out. `modules/backup-restic.nix` declares the directory, the Polylogue
 job and its restore check; `modules/services/sinex/bridge.nix` points Sinex's
-own backup service at its repositories. `kopia-layout.service` creates the
-subvolume and each repository directory for its owner, and every Kopia unit
+own backup service at its repositories. `restic-layout.service` creates the
+subvolume and each repository directory for its owner, and every restic unit
 requires it: systemd-tmpfiles refuses root- or `sinex`-owned paths below
 `/realm`, which belongs to the operator.
 
-| Repository                       | Holds                                                                                            | Written by                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `/realm/backup/kopia/sinex`      | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest  | `sinex-backup` as the `sinex` user, daily at 04:30 |
-| `/realm/backup/kopia/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest                                | the same run                                       |
-| `/realm/backup/kopia/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-kopia-backup` as root, daily at 06:30   |
+| Repository                        | Holds                                                                                            | Written by                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| `/realm/backup/restic/sinex`      | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest  | `sinex-backup` as the `sinex` user, daily at 04:30  |
+| `/realm/backup/restic/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest                                | the same run                                        |
+| `/realm/backup/restic/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-restic-backup` as root, daily at 06:30   |
 
-All three use one password, the agenix secret `kopia-password`; Polylogue's
+All three use one password, the agenix secret `restic-password`; Polylogue's
 job and Sinex's units receive it as a systemd credential. Both timers are
 persistent, so a run missed while the machine was off starts at boot. Both
 run at idle I/O and CPU priority.
 
+`pkgs.restic` on this host is Sinex's restic package
+(`flake/overlay/package/restic.nix`): restic with its local backend also
+syncing the parent of each directory it creates, which upstream does not, so
+a power loss soon after a repository is created cannot drop a pack directory
+with the packs synced into it. Sinex's `nix/restic.nix` holds the patch.
+Every unit runs restic with `--no-cache`: the repositories are local, and no
+cache answers for them.
+
 **Sinex.** `sinex-backup` takes a new hold through `sinexctl backup
-prepare`, snapshots the `main` and `keys` parts into their two repositories,
-reads each snapshot back by its `hold:` tag, verifies every file's contents,
-and only then releases the hold. A failed run keeps its staging directory and
-hold under `/var/lib/sinex-current/daemon/backups/<run>`; `latest-attempt`
-names the last run and `latest-complete.json` the last completed pair. Sinex's
+prepare`, snapshots the `main` and `keys` parts into their two repositories
+(each snapshot holds `main/...` or `keys/...` and carries a `hold:` tag),
+reads each snapshot back by that tag, reads every pack the snapshot uses
+(`restic check --read-data` restricted to it), and only then releases the
+hold. A failed run keeps its staging directory and hold under
+`/var/lib/sinex-current/daemon/backups/<run>`; `latest-attempt` names the last
+run and `latest-complete.json` the last completed pair. Sinex's
 `docs/operations.md` ("The deployed archive pair") is the full contract.
 
 **Polylogue.** The job takes the newest btrbk cut of the archive subvolume
 (`/mnt/nvme-1tb/.btrfs/polylogue-archive/`; btrbk cuts it at 00, 06, 12 and
 18 when it changed), holds a shared lock on it so the count-based deletion
-passes it over, and snapshots it into Kopia, recorded under the live archive
-path so that all cuts are one series. A cut already backed up is skipped. The
-index and staging scratch are siblings of `archive/`, outside the cut, and are
-rebuilt from it. The job applies its policies on every run: the SQLite files
-use 128 KiB content-defined chunks with zstd, since a day's changes touch a
-few pages and 4 MiB chunks would store most of each file again; segments use
-4 MiB chunks without compression, since they only grow and are already
-compressed or sealed; `-shm` files are skipped. Its receipt is
-`/realm/backup/kopia/polylogue-backup.json`: the snapshot, the cut, Kopia's
-counts of files hashed and reused, the number of snapshots and the repository
-size.
+passes it over, and backs it up from inside the cut, so every snapshot holds
+the archive's files at its root and all cuts form one series. Each snapshot
+carries a `cut:` tag; a cut already backed up is skipped. The newest earlier
+snapshot is the parent, so restic reads only files whose size, times or inode
+changed; a cut keeps unchanged files' inodes and times, so unchanged segments
+are not read again. `-shm` files are left out. The index and staging scratch
+are siblings of `archive/`, outside the cut, and are rebuilt from it. restic
+chunks every file by content (about 1 MiB chunks, zstd compression), so a
+grown segment adds its new bytes and a changed database the chunks around its
+changed pages. The job reads every pack of the new snapshot back before it
+writes its receipt, `/realm/backup/restic/polylogue-backup.json`: the
+snapshot, the cut, the parent, restic's counts of new, changed and unchanged
+files, the bytes added, the duration, the number of snapshots and the
+repository size. The units run with `TZ=UTC`, so snapshot times compare as
+strings.
 
-**Retention.** Every snapshot is pinned, so Kopia's retention policy never
-expires one; nothing deletes a recovery point by age. Unchanged chunks are
-stored once, so the repositories grow by what changed: the bytes appended to
-segments, the changed database pages and each day's Sinex dump. Kopia's own
-maintenance runs after snapshots and only removes data no snapshot names.
-Removing old recovery points is a deliberate act: `kopia snapshot pin
---remove=keep <id>` followed by `kopia snapshot delete <id>`.
+**Retention.** Nothing runs `restic forget`, so every snapshot is kept;
+nothing deletes a recovery point by age. Unchanged chunks are stored once, so
+the repositories grow by what changed: the bytes appended to segments, the
+changed database chunks and each day's Sinex dump. Removing old recovery
+points is a deliberate act: `restic forget <id>` followed by `restic prune`.
 
 **First run** after an activation that adds these units:
 
 ```sh
-sudo systemctl start sinex-backup-init.service polylogue-kopia-init.service
-agentctl job start sinnix backup_kopia_sinex
-agentctl job start sinnix backup_kopia_polylogue
+sudo systemctl start sinex-backup-init.service polylogue-restic-init.service
+agentctl job start sinnix backup_restic_sinex
+agentctl job start sinnix backup_restic_polylogue
 agentctl job start sinnix backup_restore_check_sinex
 agentctl job start sinnix backup_restore_check_polylogue
 ```
@@ -118,45 +130,44 @@ fails the backup instead of starting an empty series elsewhere.
 **Restore checks.** Each is one declared operation and writes a receipt.
 
 - `backup_restore_check_sinex` (`sinex-backup-restore-check.service`)
-  restores the newest pair (the newest main snapshot whose hold has exactly
-  one keys snapshot) into `/var/lib/sinex-current/daemon/backup-restore-check/`,
-  requires both manifests to be identical and name that hold, and checks every
-  manifest file by length and BLAKE3. Receipt:
+  restores the newest pair (the main snapshot of the newest hold that has
+  exactly one keys snapshot) into
+  `/var/lib/sinex-current/daemon/backup-restore-check/`, requires both
+  manifests to be identical and name that hold, and checks every manifest
+  file by length and BLAKE3. Receipt:
   `/var/lib/sinex-current/daemon/backups/latest-restore-check.json`.
-- `backup_restore_check_polylogue` (`polylogue-kopia-restore-check.service`)
-  restores the newest snapshot into `/realm/tmp/kopia-restore-check/` and
+- `backup_restore_check_polylogue` (`polylogue-restic-restore-check.service`)
+  restores the newest snapshot into `/realm/tmp/restic-restore-check/` and
   compares it with the btrbk cut it was taken from: the same files with the
   same BLAKE3 hashes; every database naming the archive identity in
   `archive.json` and passing `quick_check`; each segment at least as long as
   the committed length `inputs.db` records. It reports each database's commit
-  number. Receipt: `/realm/backup/kopia/polylogue-restore-check.json`. The cut
-  must still exist (btrbk keeps eight, two days); otherwise run the backup
-  first.
+  number. Receipt: `/realm/backup/restic/polylogue-restore-check.json`. The
+  cut must still exist (btrbk keeps eight, two days); otherwise run the
+  backup first.
 
-Both checks connect with a fresh Kopia cache, so they read the repository
-rather than bytes a backup run left in its cache, and both remove their
-scratch copy.
+Both checks read the repository directly and remove their scratch copy.
 
 **Restoring by hand.** As root (or as `sinex` for Sinex's repositories):
 
 ```sh
-export KOPIA_PASSWORD="$(cat /run/agenix/kopia-password)"
-kopia --config-file=/tmp/kopia-restore.config repository connect filesystem \
-  --path=/realm/backup/kopia/polylogue
-kopia --config-file=/tmp/kopia-restore.config snapshot list --all
-kopia --config-file=/tmp/kopia-restore.config snapshot restore <id> /realm/tmp/restore/archive
+export RESTIC_PASSWORD_FILE=/run/agenix/restic-password
+restic --repo=/realm/backup/restic/polylogue snapshots
+restic --repo=/realm/backup/restic/polylogue restore <id> --target=/realm/tmp/restore/archive
 ```
 
-A Polylogue restore is putting `archive/` back and starting the daemon
-(Polylogue's `docs/installing.md`, "Backup and restore"). A Sinex restore
-takes the main and keys snapshots of one hold and follows Sinex's
-`docs/operations.md` ("Restore"). `docs/key-recovery.md` covers recovering the
-password without this machine.
+A Polylogue snapshot restores as the contents of `archive/`; a restore is
+putting `archive/` back and starting the daemon (Polylogue's
+`docs/installing.md`, "Backup and restore"). A Sinex restore takes the main
+and keys snapshots of one hold, restores both into one directory (they land
+as `main/` and `keys/`) and follows Sinex's `docs/operations.md`
+("Restore"). `docs/key-recovery.md` covers recovering the password without
+this machine.
 
-**Off-site.** None yet. Adding a destination means a second repository there
-and `kopia repository sync-to` from each local repository after its snapshot,
-or a Kopia repository created directly on an S3, B2 or SFTP backend; the
-contents and file names are encrypted before they leave.
+**Off-site.** None yet. Adding a destination means a second repository there,
+filled with `restic copy` from each local repository after its snapshot, or
+a restic repository created directly on an S3, B2 or SFTP backend; contents
+and file names are encrypted before they leave.
 
 ### Retained Sinex deployments
 
@@ -236,8 +247,8 @@ paths. Neither measurement establishes that a directory is disposable.
 | `/realm`                                      | btrbk read-only snapshot, archived by the Borg job                                                                                                                              | snapshots 00/06/12/18:00, drain nightly 03:05    | `borg-realm-v2`                                               |
 | `/persist`                                    | btrbk read-only snapshot, archived by the Borg job                                                                                                                              | same as `/realm`                                 | `borg-persist-v1`                                             |
 | HDD genome workspace                          | dedicated btrbk cut, archived independently of `/realm`                                                                                                                         | six-hour cuts only when changed, drained nightly | `borg-realm-v2`, `genome-*` series                            |
-| Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), snapshotted into two Kopia repositories (see "Kopia" above)            | daily 04:30                                      | Kopia `sinex`, `sinex-keys` on `/realm`                       |
-| Polylogue archive, Kopia                      | the newest btrbk cut of `archive/`, snapshotted into Kopia (see "Kopia" above)                                                                                                  | daily 06:30                                      | Kopia `polylogue` on `/realm`                                 |
+| Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), snapshotted into two restic repositories (see "restic" above)          | daily 04:30                                      | restic `sinex`, `sinex-keys` on `/realm`                      |
+| Polylogue archive, restic                     | the newest btrbk cut of `archive/`, snapshotted into restic (see "restic" above)                                                                                                | daily 06:30                                      | restic `polylogue` on `/realm`                                |
 | Retained Sinex deployments                    | the whole stopped deployment read in place, its PostgreSQL cluster included                                                                                                     | nightly coordinator                              | `borg-sinex-blobs-v1`                                         |
 | Polylogue state                               | hooks archived directly from a read-only snapshot of its subvolume                                                                                                              | nightly coordinator                              | `borg-polylogue-state-v1`                                     |
 | Purchased embedding vectors                   | the purchased stores on `/neo-outer-realm/archive/polylogue/embeddings`, in the same archive as Polylogue state; they never change, so Borg stores them once                    | nightly coordinator                              | `borg-polylogue-state-v1`                                     |
@@ -636,7 +647,7 @@ stays in memory and shares the Borg lock. For a compressed telemetry dump, `agen
 
 ## Known gaps
 
-- **No off-site copy.** A failed HDD loses every Borg backup; the Kopia
+- **No off-site copy.** A failed HDD loses every Borg backup; the restic
   repositories share the machine with the live stores, on another drive.
 - **The HDD also holds `/outer-realm/archive`**, primary data with no other
   copy. When the disk fills, new archives fail and snapshots accumulate on
