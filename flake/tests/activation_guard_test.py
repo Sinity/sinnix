@@ -82,6 +82,37 @@ assert guard.ways_in_restarting(
     "would stop the following units: interception-tools.service, postgresql.service\n"
 ) == ["interception-tools.service"]
 with tempfile.TemporaryDirectory() as tmp:
+    wants = Path(tmp, "etc/systemd/system/multi-user.target.wants")
+    wants.mkdir(parents=True)
+    for unit in (
+        "interception-tools.service",
+        "sshd.service",
+        "ran-once.service",
+        "skipped.service",
+        "getty@.service",
+    ):
+        (wants / unit).write_text("")
+    states = {
+        "interception-tools.service": {
+            "ActiveState": "inactive",
+            "Type": "simple",
+            "Result": "success",
+        },
+        "sshd.service": {"ActiveState": "active"},
+        "ran-once.service": {
+            "ActiveState": "inactive",
+            "Type": "oneshot",
+            "Result": "success",
+            "ExecMainExitTimestampMonotonic": "123",
+        },
+        "skipped.service": {"ActiveState": "inactive", "ConditionResult": "no"},
+    }
+    found = guard.wanted_not_running(
+        Path(tmp), "system", show=lambda u: states.get(u, {})
+    )
+    assert found == ["interception-tools.service"], found
+
+with tempfile.TemporaryDirectory() as tmp:
     record = Path(tmp, "ways-in")
     record.write_text("sshd.service\ninterception-tools.service\n")
     assert guard.ways_in_active(record, active=lambda unit: True) == 0

@@ -241,6 +241,67 @@ def removed_slices(
     return sorted(s for s in slices(current) - slices(new) if active(manager, s))
 
 
+WANTS_TARGETS = (
+    "multi-user",
+    "graphical",
+    "default",
+    "sysinit",
+    "basic",
+    "graphical-session",
+)
+
+
+def wanted_not_running(new: Path, manager: str, show=None) -> list[str]:
+    """Units the new generation's targets want that are not running now.
+
+    The activation's report calls these "new units were started" afterwards
+    (on 2026-12-07 22:36 it started the keyboard remapper, stopped by hand,
+    though no list had named it). Oneshots that already ran this boot and
+    units skipped by a condition are left out.
+    """
+
+    def live_show(unit: str) -> dict[str, str]:
+        command = [
+            "systemctl",
+            *(["--user"] if manager == "user" else []),
+            "show",
+            unit,
+            "-p",
+            "ActiveState",
+            "-p",
+            "Type",
+            "-p",
+            "Result",
+            "-p",
+            "ConditionResult",
+            "-p",
+            "ExecMainExitTimestampMonotonic",
+        ]
+        out = subprocess.run(command, capture_output=True, text=True).stdout
+        return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+    show = show or live_show
+    names = set()
+    for target in WANTS_TARGETS:
+        directory = new / "etc/systemd" / manager / f"{target}.target.wants"
+        if directory.is_dir():
+            names |= {p.name for p in directory.iterdir()}
+    found = []
+    for unit in sorted(names):
+        if unit.endswith("@.service"):
+            continue
+        props = show(unit)
+        if props.get("ActiveState") in ("active", "activating", "reloading"):
+            continue
+        if props.get("ConditionResult") == "no":
+            continue
+        ran = props.get("ExecMainExitTimestampMonotonic", "0") not in ("", "0")
+        if props.get("Type") == "oneshot" and props.get("Result") == "success" and ran:
+            continue
+        found.append(unit)
+    return found
+
+
 def ways_in_restarting(output: str) -> list[str]:
     """Ways in that the system dry run stops or restarts."""
     named = set()
@@ -295,10 +356,21 @@ def main(argv: list[str]) -> int:
         print("sinnix activation guard: dry-activate failed; refusing", file=sys.stderr)
         return 2
     restarting = ways_in_restarting(output)
+    starting = [u for m in ("system", "user") for u in wanted_not_running(new, m)]
     if restarting:
         print(
             "sinnix activation guard: ways in that will restart: "
             + ", ".join(restarting)
+        )
+    if any(u in WAYS_IN for u in starting):
+        print(
+            "sinnix activation guard: ways in that are not running and may be started: "
+            + ", ".join(u for u in starting if u in WAYS_IN)
+        )
+    if any(u not in WAYS_IN for u in starting):
+        print(
+            "sinnix activation guard: wanted and not running, may be started: "
+            + ", ".join(u for u in starting if u not in WAYS_IN)
         )
     if record is not None:
         record.write_text(
@@ -306,13 +378,29 @@ def main(argv: list[str]) -> int:
         )
     problems = [f"would {a} {u}" for a, u in parse(output)]
     try:
-        user_changes = parse_user(user_dry_run(current, new))
+        user_output = user_dry_run(current, new)
+        user_changes = parse_user(user_output)
     except OSError as error:
         print(
             f"sinnix activation guard: cannot dry-run the user manager ({error}); refusing",
             file=sys.stderr,
         )
         return 2
+    user_starts = sorted(
+        {
+            u.strip()
+            for line in user_output.splitlines()
+            for prefix in ("Starting units:", "would start the following user units:")
+            if line.strip().startswith(prefix)
+            for u in line.strip()[len(prefix) :].split(",")
+            if u.strip()
+        }
+    )
+    if user_starts:
+        print(
+            "sinnix activation guard: user units that will be started: "
+            + ", ".join(user_starts)
+        )
     problems += [f"would {a} user {u}" for a, u in user_changes if user_disruptive(u)]
     problems += [
         f"would stop or restart user {u}, which holds an agent session"
