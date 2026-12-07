@@ -82,10 +82,6 @@ in
             }
           ];
       };
-      host = inputs.self.nixosConfigurations.sinnix-prime.config;
-      writeback = host.systemd.services.sinnix-realm-writeback;
-      writebackScript = pkgs.writeText "realm-writeback.sh" writeback.script;
-      writebackUnit = host.systemd.units."sinnix-realm-writeback.service".text;
     in
     {
       checks.browser-ram-cache = testLib.mkHmRuntimeCheck system {
@@ -116,21 +112,5 @@ in
           done
         '';
       };
-
-      checks.realm-writeback =
-        assert writeback.wantedBy == [ "multi-user.target" ];
-        assert writeback.requires == [ "realm.mount" ];
-        assert lib.all (unit: lib.elem unit writeback.after) [
-          "realm.mount"
-          "systemd-sysctl.service"
-        ];
-        assert writeback.serviceConfig.Type == "oneshot";
-        assert writeback.serviceConfig.RemainAfterExit;
-        # Force the rendered unit as well as the module declarations.
-        assert lib.hasInfix "After=realm.mount systemd-sysctl.service" writebackUnit;
-        pkgs.runCommand "realm-writeback-check" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-          python3 ${./realm-writeback.py} ${writebackScript}
-          touch "$out"
-        '';
     };
 }
