@@ -67,9 +67,7 @@ scan_unpersisted() {
 # change compiles nothing, a nixpkgs bump blows through any threshold -- so
 # it blocks correct operations while protecting nothing on the runs that
 # actually cost memory, and a refusal whose exit status the caller's shell
-# masks silently leaves the system on an older generation. Boundedness comes
-# instead from nix-build.slice's MemoryHigh=22G / MemoryMax=28G (see
-# flake/data/runtime-defaults.nix), which every rebuild path routes through.
+# masks silently leaves the system on an older generation.
 
 check_disk() {
   local available

@@ -121,16 +121,6 @@ mkServiceModule {
           scope = "system";
           path = "/background.slice";
         }
-        {
-          label = "system.nix";
-          scope = "system";
-          path = "/nix.slice";
-        }
-        {
-          label = "system.nix-build";
-          scope = "system";
-          path = "/nix.slice/nix-build.slice";
-        }
         # The whole agent budget; the three below are its children.
         {
           label = "user.agent-budget";

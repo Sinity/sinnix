@@ -92,19 +92,11 @@ manager, inherits only the part of those currently unused.
 
 Memory no protection covers (the desktop above its guarantee, a service
 between its protection and its ceiling, rebuild evaluations in the user
-`nix-build.slice`, 10G high and 12G max, the Nix daemon's builders, and
-backups) competes with agent work under reclaim, and agent work is the
+`nix-build.slice`, the Nix daemon's builders, and backups) competes with agent work under reclaim, and agent work is the
 largest unprotected consumer.
 
-The Nix daemon's builders run in the system `nix-build.slice`, outside the
-unit of the job or rebuild that asked for them. Their slice stops at
-8 GiB with no swap. Reclaim and the kernel OOM boundary apply within the
-slice, and the daemon can continue serving other requests. On 30 November two
-four-core C++ builds grew from 0.2 to 9.9 GiB in 32 s, with the host at
-10 GiB available and the slice's ceiling then at 12G; the host ran out and
-the emergency killer then in use took four processes, two of them
-bystanders. Over the two days
-before, builders held at most 0.9 GiB.
+The Nix daemon and its builders run in `nix-daemon.service` with Nix's
+default parallelism and no memory limit of their own.
 
 ### What is killed
 
@@ -122,7 +114,7 @@ the kernel's killer when the whole machine runs out):
    carries `OOMPolicy=kill`, so the whole job ends, and agentctl reports it as
    `out-of-memory` with `killed: out of memory` in its
    log. Borg drains rank with them at 900 and resume on their next run.
-2. Rebuilds (their `nix-build.slice` unit) and the Nix daemon's builders, 850.
+2. Rebuilds (their `nix-build.slice` unit), 850.
 3. Tool commands, 800 (`agent-tool-command`).
 4. The agent CLIs themselves, 300.
 

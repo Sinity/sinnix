@@ -4,24 +4,6 @@ let
     inherit description serviceConfig;
   };
 
-  # The user nix-build.slice holds a rebuild's evaluation (2.5-6.4 GiB);
-  # pressure killing would terminate it.
-  buildSlicePolicy = {
-    IOAccounting = true;
-    CPUWeight = 20;
-    MemoryHigh = "10G";
-    MemoryMax = "12G";
-    MemorySwapMax = "4G";
-  };
-  # Builder memory is independent of the jobs that requested the builds.
-  # Keep the failure boundary below the two-build C++ incident (9.9 GiB).
-  builderSlicePolicy = {
-    IOAccounting = true;
-    CPUWeight = 20;
-    MemoryMax = "8G";
-    MemorySwapMax = "0";
-  };
-
   # The desktop's guarantee in MiB (MemoryMin: never reclaimed). Measured
   # 2026-11-02..16: app.slice p50 3.9G p95 4.6G, session 0.9-1.5G, the shell
   # 1.0G. Beyond its guarantee the desktop competes with unprotected memory,
@@ -239,13 +221,6 @@ rec {
       background = {
         CPUWeight = 20;
       };
-      # The daemon and every build it runs live here (nix-build.slice is
-      # its only child), so this weight is the builds' share at the root
-      # level. Builds and devshells are agent work and yield to the desktop.
-      nix = {
-        IOAccounting = true;
-      };
-      nix-build = builderSlicePolicy;
       system-critical = {
         IOAccounting = true;
         CPUWeight = 400;
@@ -448,8 +423,6 @@ rec {
         IOAccounting = true;
         CPUWeight = 20;
       };
-      # The switch commands place their evaluation scope here.
-      nix-build = buildSlicePolicy;
     };
   };
 

@@ -100,15 +100,6 @@ let
           esac
           ;;
       esac
-      # Build tools default to one job per core. Agents shell out to source
-      # builds (a `uv sync` without a wheel, cargo, cmake) from inside
-      # agent-cli.slice; a bounded default keeps one such build from filling the
-      # slice. An explicit caller setting still wins.
-      export CMAKE_BUILD_PARALLEL_LEVEL="''${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
-      export MAKEFLAGS="''${MAKEFLAGS:--j4}"
-      export CARGO_BUILD_JOBS="''${CARGO_BUILD_JOBS:-4}"
-      export UV_CONCURRENT_BUILDS="''${UV_CONCURRENT_BUILDS:-2}"
-      export MAX_JOBS="''${MAX_JOBS:-4}"
     '';
   agentHelperInvocations = [
     "--version"

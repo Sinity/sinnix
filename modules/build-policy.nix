@@ -1,7 +1,8 @@
 # Build and Nix daemon policy
 #
-# Bounds local builds, keeps cache restores parallel, and puts write-heavy
-# build scratch under /var/cache, with the device selected by the host.
+# Nix daemon settings: caches, store retention and build scratch under
+# /var/cache, with the device selected by the host. Build parallelism is
+# Nix's default.
 {
   lib,
   config,
@@ -57,11 +58,6 @@ in
         ];
         netrc-file = "/etc/nix/netrc";
 
-        # The overcommit guard is nix-build.slice's memory ceiling (the daemon
-        # and every build it spawns run inside it — see Slice= below), not
-        # these numbers.
-        max-jobs = 2;
-        cores = 4;
         builders-use-substitutes = true;
         # Explicit shell and package roots keep their runtime closure.
         keep-outputs = false;
@@ -80,13 +76,6 @@ in
         min-free = 5368709120;
         max-free = 53687091200;
       };
-
-      # Neither idle class: the daemon also serves store queries, devshells
-      # and switches, and idle scheduling starved those behind any steady
-      # load (multi-minute `nix develop`, store queries over two minutes).
-      # Batch CPU keeps it behind interactive work; the build slice supplies
-      # CPU weight and memory ceilings.
-      daemonCPUSchedPolicy = "batch";
 
       gc = {
         automatic = true;
@@ -124,18 +113,6 @@ in
         # The host mounts build scratch here independently of the Nix store.
         # The daemon can still answer store requests if the scratch drive fails.
         unitConfig.WantsMountsFor = [ config.nix.settings.build-dir ];
-        serviceConfig = {
-          # Places the daemon — and every build process it spawns — under the
-          # slice's resource policy. flake/data/runtime-defaults.nix is the
-          # single source of its CPU weight and memory ceilings; do not
-          # duplicate caps here.
-          Slice = "nix-build.slice";
-          # Builders inherit this: when the kernel's own killer acts, a
-          # builder goes before the desktop and services, but after agentctl
-          # jobs, ranked with rebuilds (docs/resource-control.md, What is
-          # killed).
-          OOMScoreAdjust = 850;
-        };
       };
     };
   };
