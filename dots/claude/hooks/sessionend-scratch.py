@@ -54,7 +54,11 @@ def session_trees(base: Path, session: str) -> list[Path]:
             continue
         tree = group / session
         try:
-            if tree.is_dir() and not tree.is_symlink() and tree.stat().st_uid == os.getuid():
+            if (
+                tree.is_dir()
+                and not tree.is_symlink()
+                and tree.stat().st_uid == os.getuid()
+            ):
                 trees.append(tree)
         except OSError:
             continue
@@ -113,7 +117,11 @@ def remove_ended(base: Path, *, wait: float = WAIT_SECONDS) -> None:
     deadline = time.monotonic() + wait
     while True:
         try:
-            pending = [p.name for p in (base / ".ended").iterdir() if SESSION_ID.fullmatch(p.name)]
+            pending = [
+                p.name
+                for p in (base / ".ended").iterdir()
+                if SESSION_ID.fullmatch(p.name)
+            ]
         except FileNotFoundError:
             return
         pending = [session for session in pending if not release(base, session)]

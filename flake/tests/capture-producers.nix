@@ -114,7 +114,7 @@
         assert
           !(
             disabled.home-manager.users.${disabled.sinnix.user.name}.systemd.user.services
-            ? sinnix-capture-notifications
+              ? sinnix-capture-notifications
           );
         assert !badField.success && !bothModes.success && !neitherMode.success && !invalidCadence.success;
         pkgs.runCommand "capture-producers-check" { } ''touch "$out"'';

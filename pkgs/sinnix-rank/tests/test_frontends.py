@@ -113,6 +113,7 @@ def test_desktop_runs_compare_in_its_own_app_scope(rank_module, monkeypatch):
     launched = []
     monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
     monkeypatch.setattr(rank_module.shutil, "which", lambda name: "/bin/" + name)
+
     class Replaced(Exception):
         pass
 
@@ -126,4 +127,4 @@ def test_desktop_runs_compare_in_its_own_app_scope(rank_module, monkeypatch):
     (argv,) = launched
     assert argv[:2] == ["systemd-run", "--user"]
     assert "--slice=app.slice" in argv
-    assert argv[argv.index("--") + 1:] == ["sinnix-rank-desktop", "--stash"]
+    assert argv[argv.index("--") + 1 :] == ["sinnix-rank-desktop", "--stash"]

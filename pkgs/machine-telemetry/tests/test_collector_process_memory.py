@@ -285,7 +285,11 @@ def test_kill_event_scan_keeps_cursor_on_bounded_failure(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("message", "killer", "pid"),
     [
-        ("Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB", "kernel-oom", 42),
+        (
+            "Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB",
+            "kernel-oom",
+            42,
+        ),
         (
             "oom-kill:constraint=CONSTRAINT_MEMCG,task_memcg=/agent.slice,task=worker,pid=42",
             "memcg-oom",

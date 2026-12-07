@@ -111,7 +111,9 @@ in
             }
             {
               assertion =
-                surfaces.runtime-policy-system.effectiveResources == { TimeoutStopSec = "7s"; }
+                surfaces.runtime-policy-system.effectiveResources == {
+                  TimeoutStopSec = "7s";
+                }
                 && config.systemd.services.runtime-policy-system.serviceConfig.TimeoutStopSec == "7s"
                 && surfaces.runtime-policy-user.effectiveResources == { Slice = "background.slice"; };
               message = "a surface's own unit settings must reach the inventory and its unit, and nothing else";

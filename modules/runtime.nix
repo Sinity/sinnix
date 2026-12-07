@@ -378,7 +378,6 @@ in
           }
         ];
 
-
       environment.etc."sinnix/runtime-inventory.json" = {
         text = builtins.toJSON config.sinnix.runtime.inventory;
         mode = "0444";
