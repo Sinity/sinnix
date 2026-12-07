@@ -1,9 +1,7 @@
 """Refuse a live activation that would stop the desktop session or a slice.
 
 switch-to-configuration stops every unit whose definition disappears from
-/etc/systemd, and a stopped slice takes everything inside it with it: on
-2026-12-07 an activation that dropped the definitions of system.slice and
-user-1000.slice ended the operator's session and every agent on the host.
+/etc/systemd, and a stopped slice takes everything inside it with it.
 This reads what the new generation's own `dry-activate` would stop or
 restart, what its user-manager pass and Home Manager's sd-switch would stop
 or restart (both run in their dry-run modes), and which running slices' definitions it would remove (system
@@ -14,7 +12,6 @@ SINNIX_SWITCH_ALLOW_DISRUPTION=1 (or uses `boot`, which activates nothing).
 
 usage: activation-guard.py NEW_TOPLEVEL [CURRENT_TOPLEVEL [WAYS_IN_RECORD]]
        activation-guard.py --ways-in-active WAYS_IN_RECORD
-       activation-guard.py --parse DRY_ACTIVATE_OUTPUT_FILE
 """
 
 from __future__ import annotations
@@ -261,10 +258,9 @@ def wanted_not_running(
     unit_dirs adds further unit directories (Home Manager's) whose
     <target>.target.wants count as well.
 
-    The activation's report calls these "new units were started" afterwards
-    (on 2026-12-07 22:36 it started the keyboard remapper, stopped by hand,
-    though no list had named it). Oneshots that already ran this boot and
-    units skipped by a condition are left out.
+    The activation's report calls these "new units were started" afterwards,
+    and no other list names them beforehand. Oneshots that already ran this
+    boot and units skipped by a condition are left out.
     """
 
     def live_show(unit: str) -> dict[str, str]:
@@ -414,10 +410,6 @@ def ways_in_active(path: Path, active=None) -> int:
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--ways-in-active"]:
         return ways_in_active(Path(argv[1]))
-    if argv[:1] == ["--parse"]:
-        problems = [f"{a} {u}" for a, u in parse(Path(argv[1]).read_text())]
-        print("\n".join(problems))
-        return 1 if problems else 0
     new = Path(argv[0]).resolve()
     current = Path(argv[1] if len(argv) > 1 else "/run/current-system").resolve()
     record = Path(argv[2]) if len(argv) > 2 else None

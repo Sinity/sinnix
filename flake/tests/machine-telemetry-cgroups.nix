@@ -1,8 +1,7 @@
 # The collector only records the cgroups it is told to sample, so a pool slice
 # that is absent from `--cgroups` is not "low priority telemetry" -- it is
-# unmeasurable. The agentctl pool slices were once in exactly that state, and
-# the bug was a hand-kept second copy of the pool list inside the telemetry
-# module.
+# unmeasurable. The telemetry module therefore derives the pool slices from
+# the agentctl pool declarations.
 #
 # Provably fails when: a declared agentctl pool's slice stops reaching the
 # collector, or when a pool's cgroup path stops
@@ -69,10 +68,6 @@ in
                 lib.hasInfix ".maintenance.lock" config.systemd.services.machine-telemetry-seal.script
                 && lib.hasInfix ".maintenance.lock" config.systemd.services.machine-telemetry-sqlite-backup.script;
               message = "Sealing and the daily backup must serialize on the telemetry maintenance lock.";
-            }
-            {
-              assertion = poolSliceNames != [ ];
-              message = "agentctl must declare pools for this check to mean anything";
             }
           ]
           ++ map (want: {

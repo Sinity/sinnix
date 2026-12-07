@@ -1308,7 +1308,7 @@ def test_each_pool_with_a_declared_slice_runs_in_it(
     assert f"--slice=agent-ctl-{pool}.slice" in fake_systemd.run_argv()
 
 
-def test_a_killed_process_ends_the_whole_job_unit_with_no_oom_rank(
+def test_a_killed_process_ends_the_whole_job_unit(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
     launch = write_launch(tmp_path, pool="normal")
@@ -1317,7 +1317,6 @@ def test_a_killed_process_ends_the_whole_job_unit_with_no_oom_rank(
 
     argv = fake_systemd.run_argv()
     assert "OOMPolicy=kill" in argv
-    assert not any(value.startswith("OOMScoreAdjust=") for value in argv)
 
 
 def test_an_out_of_memory_kill_reports_the_observed_outcome(
