@@ -55,16 +55,20 @@ class DirectApiTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.main = runpy.run_path(str(SCRIPT))["main"]
 
-    def call(self, endpoint, request, replies, *flags):
+    def call(self, endpoint, request, replies, *flags, environment=None):
         request_file = Path(self.temp.name) / "request.json"
         request_file.write_text(json.dumps(request))
         self.server.replies = replies
         stdout = io.TextIOWrapper(io.BytesIO())
         with (
-            patch.dict(self.main.__globals__, CAPTURE_ROOT=Path(self.temp.name)),
+            patch.dict(
+                self.main.__globals__,
+                CAPTURE_DIR=Path(self.temp.name) / "direct-llm-api",
+            ),
             patch.dict(
                 os.environ,
-                {"OPENAI_API_KEY": KEY, "ANTHROPIC_API_KEY_MANUAL": KEY},
+                {"OPENAI_API_KEY": KEY, "ANTHROPIC_API_KEY_MANUAL": KEY}
+                | (environment or {}),
                 clear=True,
             ),
             patch("sys.argv", [str(SCRIPT), endpoint, str(request_file), *flags]),
@@ -106,7 +110,7 @@ class DirectApiTest(unittest.TestCase):
         self.assertEqual([row["phase"] for row in rows], ["request", "result"] * 2)
         self.assertEqual([row["attempt"] for row in rows], [1, 1, 2, 2])
         self.assertEqual(len({row["call_id"] for row in rows}), 1)
-        self.assertTrue(all(row["polylogue"] == "not_ingested" for row in rows))
+        self.assertTrue(all("run" not in row and "caller" not in row for row in rows))
         path, headers, body = self.server.requests[0]
         self.assertEqual(path, "/v1/responses")
         self.assertEqual(headers["Authorization"], f"Bearer {KEY}")
@@ -149,6 +153,74 @@ class DirectApiTest(unittest.TestCase):
         [(path, _, body)] = self.server.requests
         self.assertEqual(path, "/v1/decisions")
         self.assertEqual(json.loads(body), request)
+
+    def test_capture_directory_variable(self):
+        result = b'{"content":[]}'
+        configured = Path(self.temp.name) / "elsewhere" / "api-calls"
+        configured.parent.mkdir(mode=0o700)
+        self.server.replies = [(200, len(result), result)]
+        request_file = Path(self.temp.name) / "request.json"
+        request_file.write_text(json.dumps({"model": "fixture"}))
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "ANTHROPIC_API_KEY_MANUAL": KEY,
+                    "SINNIX_LLM_CAPTURE_DIR": str(configured),
+                },
+                clear=True,
+            ),
+            patch("sys.argv", [str(SCRIPT), "messages", str(request_file)]),
+            patch(
+                "http.client.HTTPSConnection",
+                lambda host, timeout: http.client.HTTPConnection(
+                    "127.0.0.1", self.server.server_port, timeout=timeout
+                ),
+            ),
+            contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO())),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(self.main(), 0)
+        [daily] = configured.glob("api-calls-????????.jsonl")
+        self.assertEqual(
+            [
+                json.loads(line)["payload"]["phase"]
+                for line in daily.read_text().splitlines()
+            ],
+            ["request", "result"],
+        )
+
+    def test_run_and_calling_session_are_recorded(self):
+        result = b'{"content":[]}'
+        _, _, rows = self.call(
+            "messages",
+            {"model": "fixture"},
+            [(200, len(result), result)],
+            "--run",
+            "flag-run",
+            environment={
+                "SINNIX_LLM_RUN": "environment-run",
+                "CODEX_THREAD_ID": "codex-thread",
+            },
+        )
+        self.assertEqual([row["run"] for row in rows], ["flag-run"] * 2)
+        self.assertEqual(
+            [row["caller"] for row in rows],
+            [{"harness": "codex", "session": "codex-thread"}] * 2,
+        )
+        _, _, rows = self.call(
+            "messages",
+            {"model": "fixture"},
+            [(200, len(result), result)],
+            environment={
+                "SINNIX_LLM_RUN": "environment-run",
+                "CLAUDE_CODE_SESSION_ID": "claude-session",
+            },
+        )
+        self.assertEqual(rows[-1]["run"], "environment-run")
+        self.assertEqual(
+            rows[-1]["caller"], {"harness": "claude-code", "session": "claude-session"}
+        )
 
 
 if __name__ == "__main__":

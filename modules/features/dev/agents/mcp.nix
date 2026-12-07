@@ -54,6 +54,7 @@ mkFeatureModule {
       # Keep the NixOS-level live dots root in this lexical binding so nested
       # activation text cannot accidentally resolve the Home Manager config.
       dotsRoot = config.sinnix.paths.dotsRoot;
+      llmCaptureDir = "${config.sinnix.paths.activityRoot}/shared/direct-llm-api";
       inherit (helpers.data) mcpRegistry;
       # Codex agent roles: one file per role under dots/codex/agents, named by
       # an [agents.<role>] table in dots/codex/config.toml. Each is linked
@@ -151,6 +152,9 @@ mkFeatureModule {
             xdg.configFile."htop/htoprc".source = mkDotsFile "/htop/htoprc";
 
             home = {
+              # sinnix-llm writes its capture here and Polylogue's daemon reads
+              # it from the same variable, so both need it in their environment.
+              sessionVariables.SINNIX_LLM_CAPTURE_DIR = llmCaptureDir;
               activation = {
                 restoreConfigstore = lib.mkIf (secretPaths ? "configstore-update-notifier") (
                   lib.hm.dag.entryAfter [ "writeBoundary" ] ''

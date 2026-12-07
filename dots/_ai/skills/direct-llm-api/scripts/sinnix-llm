@@ -23,8 +23,9 @@ sys.path[:0] = [
 ]
 from sinnix_capture import CaptureWriter
 
-CAPTURE_ROOT = Path("/realm/activity/shared")
-LANE = "direct-llm-api"
+# Readers such as Polylogue find the capture through the same variable.
+CAPTURE_DIR_VARIABLE = "SINNIX_LLM_CAPTURE_DIR"
+CAPTURE_DIR = Path("/realm/activity/shared/direct-llm-api")
 OPENAI_KEY_FILE = Path("/run/agenix/openai-api-key")
 ENDPOINTS = {
     "responses": ("api.openai.com", "/v1/responses"),
@@ -42,6 +43,20 @@ RESPONSE_HEADERS = {
     "openai-version",
 }
 RETRY_STATUSES = {429, 503, 529}
+RUN_VARIABLE = "SINNIX_LLM_RUN"
+# The harness variables that name the agent session running this process.
+CALLER_SESSION_VARIABLES = (
+    ("claude-code", "CLAUDE_CODE_SESSION_ID"),
+    ("codex", "CODEX_THREAD_ID"),
+)
+
+
+def caller_from_environment():
+    """The calling agent session, when the harness exports one."""
+    for harness, variable in CALLER_SESSION_VARIABLES:
+        if session := os.environ.get(variable, "").strip():
+            return {"harness": harness, "session": session}
+    return None
 
 
 def credential(endpoint):
@@ -67,8 +82,13 @@ def encode_body(body):
         return {"encoding": "base64", "data": base64.b64encode(body).decode("ascii")}
 
 
+def capture_dir():
+    configured = os.environ.get(CAPTURE_DIR_VARIABLE, "").strip()
+    return Path(configured) if configured else CAPTURE_DIR
+
+
 def capture_writer():
-    lane_dir = CAPTURE_ROOT / LANE
+    lane_dir = capture_dir()
     lane_dir.mkdir(mode=0o700, exist_ok=True)
     info = lane_dir.lstat()
     if (
@@ -77,7 +97,8 @@ def capture_writer():
         or info.st_mode & 0o077
     ):
         raise OSError(f"capture requires a private, user-owned directory at {lane_dir}")
-    return CaptureWriter(CAPTURE_ROOT, LANE)
+    # The directory's name is the lane: the daily files are named after it.
+    return CaptureWriter(lane_dir.parent, lane_dir.name)
 
 
 def redact(data, secrets):
@@ -159,17 +180,22 @@ def send(args, body, key):
     writer = capture_writer()
     call_id = uuid.uuid4().hex
     print(
-        f"capture={writer.lane_dir} call_id={call_id} polylogue=not_ingested",
+        f"capture={writer.lane_dir} call_id={call_id}"
+        + (f" run={args.run}" if args.run else ""),
         file=sys.stderr,
     )
+    caller = caller_from_environment()
     for attempt in range(1, args.retries + 2):
         record = {
             "call_id": call_id,
             "attempt": attempt,
             "method": "POST",
             "url": f"https://{host}{path}",
-            "polylogue": "not_ingested",
         }
+        if args.run:
+            record["run"] = args.run
+        if caller:
+            record["caller"] = caller
         writer.write(
             record
             | {
@@ -236,7 +262,16 @@ def main():
     parser.add_argument(
         "--timeout", type=int, default=120, help="Socket timeout in seconds"
     )
+    parser.add_argument(
+        "--run",
+        default=os.environ.get(RUN_VARIABLE, "").strip() or None,
+        help=f"Run identifier shared by related calls (default: ${RUN_VARIABLE})",
+    )
     args = parser.parse_args()
+    if args.run is not None:
+        args.run = args.run.strip()
+        if not args.run:
+            parser.error("--run must not be empty")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     try:
@@ -276,7 +311,7 @@ def main():
         return send(args, body, key)
     except OSError:
         sys.exit(
-            f"Local I/O failed. Check {CAPTURE_ROOT / LANE} for the last recorded phase."
+            f"Local I/O failed. Check {capture_dir()} for the last recorded phase."
         )
     except KeyboardInterrupt:
         return 130

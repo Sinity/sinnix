@@ -67,11 +67,22 @@ transport failures exit nonzero. By default the command sends once.
 A repeat can incur charges. Check the prior capture before retrying a
 transport failure. Responses defaults to `store: false`.
 
+## Runs
+
+Related calls, such as one batch over many inputs, share a run identifier:
+set `SINNIX_LLM_RUN` once in the script that makes them, or pass `--run ID`
+per call. Pick a name that says what the batch is and is unique to it. A
+call without a run stands alone. When the caller is a Claude Code or Codex
+session (`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`), each record names it,
+so the run is listed under that session's work.
+
 ## Read the capture
 
-The command owns `/realm/activity/shared/direct-llm-api/`.
+The command owns its capture directory, `$SINNIX_LLM_CAPTURE_DIR` (the host
+sets it to `/realm/activity/shared/direct-llm-api/`, also the default).
 Open the UTC daily `direct-llm-api-YYYYMMDD.jsonl` files and select
-`.payload.call_id` and `.payload.attempt`. Each attempt records the
+`.payload.call_id` and `.payload.attempt`; `.payload.run` and
+`.payload.caller` are present when known. Each attempt records the
 serialized request before sending, then the HTTP status, selected
 content/request-ID/rate-limit headers and complete or partial response
 body as observed by the client. Bodies are kept as UTF-8 strings or base64
@@ -85,5 +96,8 @@ through this executable. Streaming, asynchronous results, and remote
 internal model state are outside that capture. Payloads can contain private
 inputs and outputs. Keep the capture directory private.
 
-Polylogue status is **not ingested** for this lane. Polylogue's Datasette
-`llm` database source covers calls made and logged by that separate CLI.
+Polylogue reads the capture directory from the same variable as its
+`direct-llm-api` origin: a run is one session whose turns are its calls,
+searchable and priced like any other session (`origin:direct-llm-api`).
+Polylogue's Datasette `llm` origin covers calls made and logged by that
+separate CLI.

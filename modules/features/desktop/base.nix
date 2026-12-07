@@ -49,6 +49,7 @@ mkFeatureModule {
             name: _:
             builtins.elem name [
               "MPV_SCREENSHOT_DIR"
+              "SINNIX_LLM_CAPTURE_DIR"
               "SINNIX_WALLPAPER_CORPUS"
             ]
           ) hmArgs.config.home.sessionVariables;
