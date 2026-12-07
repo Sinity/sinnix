@@ -368,7 +368,6 @@ mkServiceModule {
           timer = {
             onCalendar = "*-*-* 03:42:00";
             randomizedDelaySec = "30min";
-            persistent = false;
           };
         }
       )

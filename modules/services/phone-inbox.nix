@@ -47,7 +47,6 @@ mkServiceModule {
       networking.firewall.interfaces.${interface}.allowedTCPPorts = [ 445 ];
       services.samba = {
         enable = true;
-        openFirewall = false;
         nmbd.enable = false;
         winbindd.enable = false;
         settings = {

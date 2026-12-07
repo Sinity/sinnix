@@ -110,7 +110,6 @@ in
 
       # The router syncs upstream via ntpd; using it keeps LAN time consistent.
       timesyncd = {
-        enable = true;
         servers = [ "192.168.1.1" ];
         settings.Time.FallbackNTP = "0.nixos.pool.ntp.org 1.nixos.pool.ntp.org";
       };
@@ -118,7 +117,6 @@ in
       openssh = {
         enable = true;
         settings = {
-          UseDns = false;
           PermitRootLogin = lib.mkDefault "no";
           PasswordAuthentication = false;
           KbdInteractiveAuthentication = false;

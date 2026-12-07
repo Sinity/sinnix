@@ -131,12 +131,7 @@ mkFeatureModule {
           size = 24;
         };
 
-        opacity = {
-          applications = 1.0;
-          desktop = 1.0;
-          popups = 1.0;
-          terminal = 0.9;
-        };
+        opacity.terminal = 0.9;
 
         polarity = "dark";
       };
@@ -185,7 +180,6 @@ mkFeatureModule {
         packages = allFontPackages;
 
         fontconfig = {
-          enable = true;
           localConf = ''
             <?xml version="1.0"?>
             <!DOCTYPE fontconfig SYSTEM "fonts.dtd">

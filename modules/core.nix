@@ -47,7 +47,6 @@ in
     nixpkgs = {
       config = {
         allowUnfree = true;
-        checkMeta = false;
       };
       hostPlatform = "x86_64-linux";
     };
@@ -55,7 +54,6 @@ in
     documentation.enable = lib.mkDefault false;
     documentation.info.enable = false;
     documentation.nixos.enable = false;
-    programs.command-not-found.enable = false;
 
     services.xserver.xkb.layout = "pl";
 
@@ -78,8 +76,6 @@ in
     };
 
     networking.firewall = {
-      enable = true;
-      allowPing = true;
       allowedTCPPorts = [ 22 ];
     };
 

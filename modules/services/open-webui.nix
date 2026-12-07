@@ -33,7 +33,6 @@ mkAiService {
     readinessTimeout = 180;
   };
   stateDirectories = [ "/var/lib/open-webui" ];
-  requiresCuda = false;
   extraOptions = {
     autoStart = args.lib.mkOption {
       type = args.lib.types.bool;
@@ -70,10 +69,8 @@ mkAiService {
 
       services.open-webui = {
         enable = true;
-        host = "127.0.0.1";
         # The public port belongs to the on-demand proxy.
         port = helpers.data.ports.openWebui.backend;
-        openFirewall = false;
         environment = {
           OLLAMA_BASE_URL = "http://127.0.0.1:${toString helpers.data.ports.ollama.public}";
           WEBUI_AUTH = "False"; # single-user localhost

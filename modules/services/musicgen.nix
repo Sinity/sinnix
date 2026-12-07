@@ -22,7 +22,6 @@ mkServiceModule {
       requiresCuda = true;
     };
     unit = "podman-musicgen.service";
-    resourceClass = "ordinary";
     activation = {
       mode = "socket-proxy";
       publicEndpoint = "127.0.0.1:${toString cfg.port}";
@@ -79,13 +78,6 @@ mkServiceModule {
         ports = [ "127.0.0.1:${toString cfg.backendPort}:${toString cfg.containerPort}" ];
         volumes = [ "${dir}:/root/.cache/huggingface" ];
         extraOptions = [ "--device=nvidia.com/gpu=all" ];
-      };
-
-      # Bound to the socket proxy's lifecycle: an idle proxy exit tears down
-      # this container's cgroup. Conflicts= against every other GPU-inference
-      # backend is computed centrally in ai-control.nix's
-      # gpuInferenceConflicts.
-      systemd.services.podman-musicgen = {
       };
     };
 } args

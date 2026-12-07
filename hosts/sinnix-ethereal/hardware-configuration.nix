@@ -21,12 +21,10 @@
         "usb_storage"
         "sd_mod"
       ];
-      kernelModules = [ ];
     };
 
     # Standard kvm-amd for the Ryzen 7600 AX42 SKU.
     kernelModules = [ "kvm-amd" ];
-    extraModulePackages = [ ];
   };
 
   fileSystems."/" = {
@@ -39,8 +37,6 @@
     fsType = "vfat";
     options = [ "umask=0077" ];
   };
-
-  swapDevices = [ ];
 
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
 }

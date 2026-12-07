@@ -195,8 +195,6 @@ in
   # Observation follows the actual Caddy enablement instead.
   sinnix.runtime.units.ai-http = {
     unit = "caddy.service";
-    ai = null;
-    resourceClass = "ordinary";
     notifyOnFailure = backendNames != [ ];
   };
   services.caddy = lib.mkIf (backendNames != [ ]) {

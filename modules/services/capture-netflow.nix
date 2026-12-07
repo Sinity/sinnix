@@ -121,14 +121,12 @@ mkServiceModule {
   description = "L0 network flow metadata (5-tuple + byte/packet counters) via kernel conntrack events -- no packet capture, no TLS interception";
   surface = {
     unit = "sinnix-capture-netflow.service";
-    manager = "system";
     resourceClass = "capture";
     notifyOnFailure = true;
     captures = [
       {
         name = "netflow";
         path = laneDir;
-        cadenceSeconds = null;
         # Event-driven, not polled -- staleness here means "no connection
         # torn down in an hour", which is a real signal on a workstation
         # that's normally always making/closing connections, but sleep or

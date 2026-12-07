@@ -39,7 +39,6 @@ mkServiceModule {
   surface = {
     unit = "sinnix-devkit-pg.service";
     manager = "user";
-    resourceClass = "ordinary";
     notifyOnFailure = true;
   };
   configFn =

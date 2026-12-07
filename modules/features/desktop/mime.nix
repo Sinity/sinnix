@@ -99,7 +99,6 @@ mkFeatureModule {
             genericName = "Web Browser";
             comment = "Open browser links without swallowing the calling terminal";
             exec = "${config.home.homeDirectory}/.local/bin/open-browser-link %U";
-            terminal = false;
             noDisplay = true;
             categories = [
               "Network"

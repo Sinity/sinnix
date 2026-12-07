@@ -48,11 +48,9 @@ mkFeatureModule {
     {
       services.pipewire = {
         enable = true;
-        audio.enable = true;
         alsa.enable = true;
         pulse.enable = true;
         wireplumber = {
-          enable = true;
           extraConfig = {
             "09-bluetooth-features"."wireplumber.profiles".main = {
               "monitor.bluez.seat-monitoring" = "disabled";

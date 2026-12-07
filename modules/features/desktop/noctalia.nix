@@ -44,7 +44,6 @@ mkFeatureModule {
       sinnix.runtime.units.noctalia = {
         unit = "noctalia.service";
         manager = "user";
-        resourceClass = "ordinary";
         resources.Slice = "desktop-shell.slice";
         workload = {
           class = "interactive";

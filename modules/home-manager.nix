@@ -25,7 +25,6 @@ in
   config.home-manager = {
     useUserPackages = true;
     useGlobalPkgs = true;
-    backupFileExtension = null;
     extraSpecialArgs = {
       inherit inputs helpers;
       dotsRepoPath = config.sinnix.paths.dotsRoot;

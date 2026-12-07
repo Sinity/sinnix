@@ -367,7 +367,6 @@ mkFeatureModule {
             comment = "Access the Internet";
             exec = "${chromeLauncher}/bin/sinnix-chrome %U";
             icon = "google-chrome";
-            terminal = false;
             categories = [
               "Network"
               "WebBrowser"

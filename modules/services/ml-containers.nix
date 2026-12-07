@@ -27,7 +27,6 @@ in
   config = lib.mkIf cfg.enable {
     virtualisation.podman = {
       enable = true;
-      dockerCompat = false;
     };
     virtualisation.oci-containers.backend = "podman";
 

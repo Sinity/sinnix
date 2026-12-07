@@ -156,7 +156,6 @@ mkServiceModule {
             {
               sinnix.runtime.units = lib.mapAttrs (unitName: job: {
                 unit = "${unitName}.service";
-                resourceClass = "ordinary";
                 notifyOnFailure = true;
                 workload = {
                   class = "sacrificial";

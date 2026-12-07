@@ -25,10 +25,7 @@ mkServiceModule {
   name = "litellm";
   description = "LiteLLM gateway (Anthropic↔OpenAI) for local models";
   surface = {
-    ai = {
-      backendKind = "native";
-      requiresCuda = false;
-    };
+    ai = { };
     unit = "litellm.service";
     # Uncapped memory: a single 1M-token request is buffered in the proxy while
     # streaming, so a hard MemoryMax could kill it mid-response (same reasoning
@@ -72,10 +69,8 @@ mkServiceModule {
     {
       services.litellm = {
         enable = true;
-        host = "127.0.0.1";
         # The public port is reserved for the socket-activated proxy.
         port = helpers.data.ports.litellm.backend;
-        openFirewall = false;
         settings = {
           # Model names exposed to the agents, backed by the Ollama hub on
           # :11434. Sourced from flake/data/local-models.nix (the roster

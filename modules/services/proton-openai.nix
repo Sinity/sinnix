@@ -37,7 +37,6 @@ mkServiceModule {
   };
   surface = {
     unit = "proton-openai-proxy.service";
-    resourceClass = "ordinary";
     notifyOnFailure = true;
   };
   configFn =

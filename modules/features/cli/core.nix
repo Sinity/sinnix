@@ -71,7 +71,6 @@ mkFeatureModule {
         };
 
         systemd.coredump = {
-          enable = true;
           settings.Coredump = {
             Storage = "none";
             ProcessSizeMax = "128M";
@@ -179,7 +178,6 @@ mkFeatureModule {
 
             programs.direnv = {
               enable = true;
-              nix-direnv.enable = true;
               silent = true;
               config.global = {
                 warn_timeout = "30s";
@@ -257,7 +255,6 @@ mkFeatureModule {
 
             programs.broot = {
               enable = true;
-              enableZshIntegration = true;
               # Home Manager owns ~/.config/broot; the custom skin, modal mode,
               # special paths, and verbs stay in the dots JSON source.
               settings = builtins.fromJSON (builtins.readFile ../../../dots/broot/conf.hjson);

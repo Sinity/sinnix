@@ -73,7 +73,6 @@ mkFeatureModule {
           {
             programs.zsh = {
               enable = true;
-              enableCompletion = true;
               envExtra = ''
                 # Shell tools leave the interactive agent's memory domain
                 # before executing, including tools from existing sessions.
@@ -86,10 +85,8 @@ mkFeatureModule {
                 save = 9999999;
                 size = 9999999;
                 append = true;
-                share = true;
                 expireDuplicatesFirst = true;
                 extended = true;
-                ignoreDups = true;
               };
               historySubstringSearch.enable = true;
 
@@ -164,9 +161,6 @@ mkFeatureModule {
             # future Stylix scheme changes.
             programs.starship = {
               enable = true;
-              enableBashIntegration = true;
-              enableZshIntegration = true;
-              enableNushellIntegration = true;
               settings = {
                 add_newline = false;
                 format = "$directory $git_branch$git_status$nix_shell$character";
@@ -257,15 +251,12 @@ mkFeatureModule {
             programs.atuin = {
               enable = true;
               enableNushellIntegration = false;
-              enableZshIntegration = true;
               flags = [ "--disable-up-arrow" ];
             };
 
             # Zoxide (directory jumping)
             programs.zoxide = {
               enable = true;
-              enableZshIntegration = true;
-              enableNushellIntegration = true;
             };
 
             # FZF stays in HM options rather than dots/: these fields render
@@ -285,7 +276,6 @@ mkFeatureModule {
               };
               # Atuin owns Ctrl-R; keep fzf's file and directory widgets only.
               historyWidget.command = "";
-              enableZshIntegration = true;
             };
           };
       })

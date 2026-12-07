@@ -202,7 +202,6 @@ in
             enable = true;
             configType = "lua";
             package = hyprlandPkg;
-            xwayland.enable = true;
             systemd.enable = false;
 
             # The Lua provider renders each setting as a semantic hl.* call.

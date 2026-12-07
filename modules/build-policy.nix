@@ -93,7 +93,6 @@ in
         # Away from midnight, when the realm backup, filesystem index and store walk run.
         dates = "Mon 04:30";
         randomizedDelaySec = "30min";
-        options = "";
       };
 
       # auto-optimise-store hardlinks each path as it is added; a daily full-store pass would contend with GC for I/O.

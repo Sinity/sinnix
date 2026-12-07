@@ -16,7 +16,6 @@ mkServiceModule {
   description = "Ollama local LLM/VLM inference hub (CUDA)";
   surface = {
     ai = {
-      backendKind = "native";
       requiresCuda = true;
     };
     unit = "ollama.service";
@@ -150,12 +149,10 @@ mkServiceModule {
         # dir. Reusing the human user would rewrite their home dir → HM conflict.
         user = "ollama";
         group = "ollama";
-        host = "127.0.0.1";
         # The public port is reserved for the socket-activated proxy.
         # Keep the daemon on the private loopback backend port so clients
         # cannot bypass lifecycle admission and idle teardown.
         port = helpers.data.ports.ollama.backend;
-        openFirewall = false;
         inherit modelsDir;
         inherit (cfg) loadModels;
         environmentVariables = {

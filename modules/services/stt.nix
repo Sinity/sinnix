@@ -14,7 +14,6 @@ mkAiService {
   name = "stt";
   description = "Speech-to-text hub (Parakeet TDT via sherpa-onnx)";
   unit = "sinnix-stt.service";
-  requiresCuda = false;
   browserRequests = "native-only";
   activation = {
     mode = "socket-proxy";
@@ -113,7 +112,6 @@ mkAiService {
 
         systemd.services.sinnix-stt = {
           description = "Speech-to-text hub (Parakeet TDT via sherpa-onnx)";
-          wantedBy = [ ]; # on-demand, socket-activated via stt-proxy
           after = [ "network.target" ];
           serviceConfig = lib.mkMerge [
             {

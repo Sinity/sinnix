@@ -28,7 +28,6 @@ mkAiService {
   description = "Kokoro-82M TTS (CPU, OpenAI-compatible /v1/audio/speech, containerized)";
   unit = "podman-kokoro.service";
   backendKind = "container";
-  requiresCuda = false;
   activation = {
     mode = "socket-proxy";
     publicEndpoint = "127.0.0.1:${toString helpers.data.ports.kokoro.public}";

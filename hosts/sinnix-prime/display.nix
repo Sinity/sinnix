@@ -62,7 +62,6 @@ lib.mkMerge [
   # ── NVIDIA (both modes) ──────────────────────────────────────────────────────
   (lib.mkIf discrete {
     services.xserver = {
-      enable = false;
       videoDrivers = [ "nvidia" ]; # loads NVIDIA kernel modules even without X11
     };
 
@@ -138,7 +137,6 @@ lib.mkMerge [
 
     hardware.nvidia = {
       open = false;
-      powerManagement.enable = false;
     };
   })
 
@@ -146,7 +144,6 @@ lib.mkMerge [
   (lib.mkIf nvidiaOpen {
     hardware.nvidia = {
       open = true;
-      powerManagement.enable = false;
     };
   })
 

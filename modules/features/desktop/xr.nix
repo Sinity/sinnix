@@ -70,9 +70,6 @@ mkFeatureModule {
       (lib.mkIf cfg.wivrn.enable {
         services.wivrn = {
           enable = true;
-          autoStart = false;
-          openFirewall = false;
-          steam.enable = true;
           steam.importOXRRuntimes = true;
         };
         services.avahi = {
@@ -118,7 +115,6 @@ mkFeatureModule {
         ];
         services.minidlna = {
           enable = true;
-          openFirewall = false;
           settings = {
             friendly_name = "Sinnix external media";
             inotify = "yes";
@@ -186,7 +182,6 @@ mkFeatureModule {
         services.sunshine = {
           enable = true;
           autoStart = false;
-          openFirewall = false;
           # wlroots exports the desktop as DMA-BUF frames.  NVENC alone is
           # insufficient for that path: Sunshine needs its CUDA importer too.
           # The cached CUDA build (flake/overlay/package/local-ai.nix).

@@ -51,7 +51,6 @@ mkServiceModule {
   surface = {
     unit = "sinnix-hub.service";
     manager = "user";
-    resourceClass = "ordinary";
     notifyOnFailure = true;
   };
 
@@ -404,7 +403,6 @@ mkServiceModule {
         phone-dispatcher = {
           unit = "sinnix-phone-dispatcher.service";
           manager = "user";
-          resourceClass = "ordinary";
           notifyOnFailure = true;
           # The app deletes each ambient chunk only after its hash is verified; the receiving unit owns its capture.
           # Chunks ship every five minutes, so the freshness budget is two hours.

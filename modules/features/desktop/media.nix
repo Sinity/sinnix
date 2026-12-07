@@ -216,7 +216,6 @@ mkFeatureModule {
               genericName = "Image Viewer";
               comment = "Lightweight image viewer (nixpkgs' meson build already enables libheif/libjxl/libwebp)";
               exec = "imv %F";
-              terminal = false;
               categories = [
                 "Graphics"
                 "Viewer"

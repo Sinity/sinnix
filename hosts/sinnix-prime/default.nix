@@ -19,9 +19,11 @@
 
   # Discover the phone's authenticated Wireless debugging port on the LAN.
   networking.firewall.interfaces.enp6s0.allowedUDPPorts =
-    lib.mkIf config.sinnix.services.phone-logcat.enable [ 5353 ];
+    lib.mkIf config.sinnix.services.phone-logcat.enable
+      [ 5353 ];
   networking.firewall.interfaces.enp6s0.allowedTCPPorts =
-    lib.mkIf config.sinnix.services.phone-compare.enable [ 8644 ];
+    lib.mkIf config.sinnix.services.phone-compare.enable
+      [ 8644 ];
 
   # These services still wait for the network. Start them from the background
   # target so network readiness does not hold back graphical.target.
@@ -68,10 +70,7 @@
     syncthing-media.enable = true;
     phone-inbox.enable = true;
     phone-compare.enable = true;
-    transmission = {
-      enable = true;
-      autoStart = true;
-    };
+    transmission.enable = true;
     # Remote access over the tailnet. tag:workstation must be authorized in the
     # tailnet ACL tagOwners; the auth key lives in agenix (tailscale-authkey).
     # Plain node: no exit-node or subnet-router role.
@@ -211,7 +210,9 @@
         "state.intervals"
       ];
       catalog = lib.importJSON "${inputs.sinex}/nix/catalog.json";
-      sessionDeclarations = builtins.filter (source: builtins.elem source.name sessionSources) catalog.sources;
+      sessionDeclarations = builtins.filter (
+        source: builtins.elem source.name sessionSources
+      ) catalog.sources;
     in
     {
       nats.subjectRoot = "sinex-fresh";
@@ -222,14 +223,20 @@
         writeKindPrefixes = lib.unique (lib.concatMap (source: source.eventTypes) sessionDeclarations);
         writeClasses = lib.unique (map (source: source.class) sessionDeclarations);
       };
-      exclude = lib.listToAttrs (map (source: {
-        name = source.name;
-        value = { reason = "Outside this host's continuous acquisition."; };
-      }) (builtins.filter (source: !(builtins.elem source.name selected)) catalog.sources));
-      derivations = lib.listToAttrs (map (derivation: {
-        name = derivation.name;
-        value.enable = builtins.elem derivation.name derivations;
-      }) catalog.derivations);
+      exclude = lib.listToAttrs (
+        map (source: {
+          name = source.name;
+          value = {
+            reason = "Outside this host's continuous acquisition.";
+          };
+        }) (builtins.filter (source: !(builtins.elem source.name selected)) catalog.sources)
+      );
+      derivations = lib.listToAttrs (
+        map (derivation: {
+          name = derivation.name;
+          value.enable = builtins.elem derivation.name derivations;
+        }) catalog.derivations
+      );
       # Include the handoff window on the new journal spool. Subsequent starts
       # resume from its cursor. Historical windows are staged separately.
       sources."machine.journald".options.since = "-10m";

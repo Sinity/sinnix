@@ -317,7 +317,6 @@ in
   (mkBackupJob "sinnix-borg-beads-check" {
     description = "Restore check for every Beads task store";
     unit = {
-      reloadIfChanged = false;
       stopIfChanged = false;
     }
     // onBackupDisk [ ];

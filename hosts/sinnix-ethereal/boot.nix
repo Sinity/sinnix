@@ -12,7 +12,6 @@
         configurationLimit = 10;
       };
       efi.canTouchEfiVariables = true;
-      timeout = 5;
       # The shared boot module assumes prime's mirrored-boot layout; force
       # it empty here since ethereal has a single ESP.
       grub.mirroredBoots = lib.mkForce [ ];

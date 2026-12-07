@@ -208,7 +208,6 @@ mkServiceModule {
           lib.nameValuePair (beadsServeUnit project) {
             unit = "${beadsServeUnit project}.service";
             manager = "user";
-            resourceClass = "ordinary";
             workload = {
               class = "sacrificial";
               rationale = "On-demand task-store HTTP API; the next gateway call starts it again.";
@@ -234,7 +233,6 @@ mkServiceModule {
           agent-gateway = {
             unit = "sinnix-agent-gateway.service";
             manager = "user";
-            resourceClass = "ordinary";
             notifyOnFailure = true;
             workload = {
               class = "protected";
@@ -242,14 +240,12 @@ mkServiceModule {
               processMatchers = [ "tunnel-client" ];
             };
             activation = {
-              mode = "direct";
               publicEndpoint = "127.0.0.1:${toString cfg.healthPort}";
             };
           };
           agent-gateway-mcp = {
             unit = "sinnix-agent-gateway-mcp.service";
             manager = "user";
-            resourceClass = "ordinary";
             notifyOnFailure = true;
             workload = {
               class = "protected";
@@ -272,9 +268,6 @@ mkServiceModule {
               MemoryHigh = "4G";
               MemoryMax = "6G";
               TimeoutStopSec = "10s";
-            };
-            activation = {
-              mode = "direct";
             };
           };
         };

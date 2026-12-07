@@ -12,8 +12,6 @@
       # to choose an older generation.
       timeout = 1;
       systemd-boot = {
-        editor = true;
-        consoleMode = "keep";
         enable = true;
         memtest86.enable = true;
         edk2-uefi-shell.enable = true;

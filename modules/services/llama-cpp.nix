@@ -55,9 +55,7 @@ mkServiceModule {
       backendSocket = name: "/run/${name}/llama.sock";
       mkSurface = name: profile: {
         unit = "${name}.service";
-        resourceClass = "ordinary";
         ai = {
-          backendKind = "native";
           inherit (profile) requiresCuda;
         };
         activation = {
@@ -83,7 +81,6 @@ mkServiceModule {
         );
       mkService = name: profile: {
         description = profile.description;
-        wantedBy = [ ];
         after = [ "network.target" ];
         serviceConfig = lib.mkMerge [
           {

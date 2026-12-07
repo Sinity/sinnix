@@ -17,7 +17,6 @@
   sinnix.services.tailscale = {
     enable = true;
     tags = [ "tag:infra" ];
-    useRoutingFeatures = "client";
   };
 
   # Allow root login via SSH for break-glass / nixos-anywhere rebuilds.

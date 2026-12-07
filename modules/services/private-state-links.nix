@@ -13,7 +13,6 @@ mkServiceModule {
   defaultOnDesktop = true;
   surface = {
     unit = "sinnix-private-state-links.service";
-    resourceClass = "ordinary";
   };
   configFn =
     { config, ... }:

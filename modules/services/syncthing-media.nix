@@ -44,10 +44,6 @@ mkServiceModule {
         dataDir = mediaDir;
         configDir = "${stateDir}/config";
         databaseDir = "${stateDir}/database";
-        guiAddress = "127.0.0.1:8384";
-        openDefaultPorts = false;
-
-        overrideDevices = true;
         overrideFolders = true;
         settings = {
           devices.redmi-note-11 = {
