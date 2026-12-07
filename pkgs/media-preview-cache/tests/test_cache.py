@@ -75,6 +75,7 @@ def test_indexed_batch_reuses_compatible_shared_frame_and_checks_file(cache):
     stat = source.stat()
     env["MEDIA_PREVIEW_EXPECTED_FILE"] = f"{stat.st_size}\t{int(stat.st_mtime)}"
     result = run(cache, "batch", "--publish-dir", target, source, 5, mode="fail")
+    assert result.returncode == 0
     assert result.stdout.strip() == f"5\t{target}/5.jpg"
     assert (target / "5.jpg").read_bytes() == b"fixture thumbnail"
     assert not (calls / "first.mp4").exists()
@@ -392,3 +393,13 @@ def test_catalog_uses_local_projection_index_without_media_path(cache):
     assert "v360=input=equirect" in projection(
         cache, "thumbnail-filter", source, "--settings", json.dumps(settings)
     )
+
+
+def test_batch_generates_every_frame_and_reports_them_in_order(cache):
+    root, videos, _calls, _env = cache
+    source = videos / "first.mp4"
+    target = root / "sheet"
+    result = run(cache, "batch", "--publish-dir", target, source, 5, 22, 39)
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [f"{pct}\t{target}/{pct}.jpg" for pct in (5, 22, 39)]
+    assert all((target / f"{pct}.jpg").is_file() for pct in (5, 22, 39))

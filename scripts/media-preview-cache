@@ -199,7 +199,6 @@ main() {
         # The frames of one video decode independently; start them together
         # and report each in order as it finishes.
         results="$(mktemp -d)"
-        trap 'rm -rf -- "$results"' EXIT
         for index in "${!pcts[@]}"; do
           pct="${pcts[index]}"
           if [[ -n "$publish_dir" ]]; then
@@ -217,6 +216,7 @@ main() {
           [[ -z "${pids[index]}" ]] || wait "${pids[index]}" 2>/dev/null || :
           printf '%s\t%s\n' "${pcts[index]}" "$(<"$results/$index")"
         done
+        rm -rf -- "$results"
       else
         ensure_thumb "$resolved" "${3:-$default_percent}" "$filter"
       fi
