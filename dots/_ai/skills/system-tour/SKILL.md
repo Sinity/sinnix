@@ -81,11 +81,12 @@ Check installed command syntax, actual output and important exit conditions.
 A source-only example is still useful if explicitly identified as such.
 
 When interaction or motion explains more than text, consult
-[references/demonstrations.md](references/demonstrations.md). Prefer a short
-real terminal recording for a TUI or CLI, annotated screenshot for visual
-layout, and interactive prototype for a design not yet implemented. Label
-simulated or proposed interactions. Do not present a staged transcript as
-an actual run.
+[references/demonstrations.md](references/demonstrations.md). Demonstrate a
+meaningful task, not merely launch or navigation. Turn the recording into
+a readable lesson: orient the reader, label actions, explain consequences,
+and pause at important states. A raw cast is supporting evidence, not the
+lesson. Prefer annotated, paced chapters or focused frames; use static text
+when motion adds nothing. Label synthetic drivers and simulated output.
 
 ## 5. Deliver and retain
 

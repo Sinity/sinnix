@@ -1,10 +1,11 @@
 # Demonstrations for a system tour
 
-Choose the demonstration for the question. A CLI command with one output
-is usually best in a short code block. A TUI navigation workflow benefits
-from a real terminal cast, and a changing state or visual relationship
-may benefit from an offline interactive example. Do not make a long
-recording merely to prove the tool launches.
+Choose the demonstration for the question. Begin with the capability the
+reader will understand or use afterwards. A CLI command with one output
+is usually best in a short code block. For an interactive workflow, show
+a meaningful action and observable consequence, not merely launch or
+mode switching. Motion earns its place by revealing a transition.
+A raw terminal cast is evidence, not a finished teaching artifact.
 
 ## Safe recording
 
@@ -30,19 +31,37 @@ recording merely to prove the tool launches.
 
 ## Teaching sequence
 
-Explain where the reader is before pressing keys. Use one purposeful
-action at a time, show what changes and mention the way back. Keep the
-ordinary path short and move less common variants to the reference.
-For choices such as model selection or a billing mode, explain the
-consequence and leave the actual decision with the operator. Show what
-remains possible even if an optional dependency or provider is unavailable.
+Plan the lesson before recording:
+
+- State the goal, starting conditions and expected end state in ordinary
+  words. Make the purpose intelligible without playing the cast.
+- Divide the workflow into named chapters. Each shows one action, the
+  relevant command or key, the visible change, and why it matters.
+- Present focused terminal excerpts or cropped frames at readable size.
+  Preserve actual output and label omissions/reflow; do not fake a screen.
+  Avoid tiny full-screen shots, fast redraws and long inert waits.
+- Give the reader control of pace: manual previous/next, pause and replay
+  where useful, with enough dwell time to read commentary. Keep explanatory
+  text available independently of playback. For a short cast use timestamped
+  captions or marked stills; retain raw cast separately for inspection.
+- End with the result, what persisted, and a reproducible first-use recipe.
+  Explain how to cancel or undo. For a billing or model choice, leave the
+  decision with the operator.
+
+Use synthetic inputs or an explicit fixture driver for safe demonstrations.
+A real installed UI driven by a fixture is distinct from a model-generated
+interaction. State that distinction, show the actual returned data, and
+do not attribute the fixture's choices to the operator.
 
 ## Verification
 
 Record the actual commands and exit statuses in the guide's evidence
 appendix, with version, source revision, and observation time. Verify the
-recording is playable or at least structurally valid and inspect output.
-If a demonstration used a synthetic test double, distinguish it from the
-real interactive program. When the exercise needs an inference request,
+recording is structurally valid and inspect output. Review the finished
+lesson at desktop and narrow widths, verify the actions and consequences
+are readable, and check every playback control. Ask whether a still image
+would explain the same thing; if so use that instead. A launch succeeded
+is not a teaching success. Distinguish fixture inputs and test doubles
+from the real interactive program. When the exercise needs an inference request,
 use the normal authorized budget and capture mechanism; do not silently
 switch provider or billing identity.
