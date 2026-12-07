@@ -63,11 +63,12 @@ Each live service also has a ceiling that ends a leak inside its own unit:
 | sinexd                 | -            | 8G          | 2G |
 | NATS                   | 1G           | 1.5G        | - |
 | journald capture       | 1G           | 2G          | - |
-| Polylogue daemon       | -            | 8G          | 1G |
+| Polylogue daemon       | -            | 12G         | 1G |
 | User capture producers | -            | 3G          | - |
 
-The Polylogue daemon, its index build included, must fit 8 GiB resident and
-1 GiB swapped; beyond that the kernel kills it inside its own unit.
+The Polylogue daemon, its index build included, must fit 12 GiB resident and
+1 GiB swapped; beyond that the kernel kills it inside its own unit. A reparse
+running beside a replacement index build peaked at about 10 GiB.
 
 PostgreSQL keeps 1 GiB of shared buffers in ordinary shared memory, charged to
 `postgresql.service`; its 8G high and 9G max cover the buffers, backends and

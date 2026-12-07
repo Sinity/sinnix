@@ -124,7 +124,7 @@ mkServiceModule {
       hostName = "com.polylogue.browser_capture";
 
       # The live class prioritizes daemon disk access. The daemon, its index
-      # build included, fits 8G resident and 1G swapped, or the kernel ends it
+      # build included, fits 12G resident and 1G swapped, or the kernel ends it
       # inside this unit (docs/resource-control.md). There is no MemoryHigh:
       # throttling makes the daemon re-read its own evicted pages from disk.
       liveServiceClass = lib.sinnix.mkRuntimeServiceConfig {
@@ -132,7 +132,7 @@ mkServiceModule {
         unit = "polylogue-live.service";
         manager = "user";
         overrides = {
-          MemoryMax = "8G";
+          MemoryMax = "12G";
           MemorySwapMax = "1G";
         };
       };
