@@ -171,6 +171,8 @@ let
     set -euo pipefail
     action="$1" flake="$2"
     shift 2
+    source_dir="''${flake%%#*}"
+    echo "sinnix $action: checkout $source_dir at $(${pkgs.git}/bin/git -C "$source_dir" rev-parse HEAD 2>/dev/null || echo 'no Git revision')"
     link_dir="$(${pkgs.coreutils}/bin/mktemp -d)"
     trap '${pkgs.coreutils}/bin/rm -rf "$link_dir"' EXIT
     ${pkgs.nh}/bin/nh os build "$flake" --no-nom --out-link "$link_dir/result" "$@"

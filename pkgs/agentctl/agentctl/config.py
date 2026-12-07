@@ -217,12 +217,30 @@ def resolve_project_root(selector: str | None, *, cwd: Path | None = None) -> Pa
 
 
 def resolve_project(config: Config, selector: str | None) -> ProjectAdapter:
-    """The configured project with that id, else the descriptor at that path."""
+    """The configured project with that id, else the descriptor at that path.
+
+    A project named by id from inside another checkout of the same project (a
+    worktree) is that checkout: naming the project there must not run the
+    operation on the registered root's revision instead of the one at hand.
+    A checkout path selects that checkout wherever the caller stands.
+    """
     if selector and selector.isidentifier():
         catalog = config.catalog()
         try:
-            return catalog.get(selector)
+            registered = catalog.get(selector)
         except KeyError as error:
             if "out of service" in str(error):
                 raise ProjectConfigError(str(error.args[0])) from error
+        else:
+            try:
+                here = resolve_project_root(None)
+            except ConfigError:
+                return registered
+            if here.resolve() == registered.root.resolve():
+                return registered
+            try:
+                enclosing = load_project_adapter(here)
+            except ProjectConfigError:
+                return registered
+            return enclosing if enclosing.project_id == selector else registered
     return load_project_adapter(resolve_project_root(selector))

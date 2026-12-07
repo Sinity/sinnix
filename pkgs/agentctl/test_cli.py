@@ -43,7 +43,11 @@ def test_job_start_get_logs_and_wait_round_trip(
     captured = capsys.readouterr()
     started = json.loads(captured.out)
     assert started["task_id"] == 1 and started["phase"] == "running"
-    assert captured.err.startswith("job 1 fixture:check running since ")
+    first, second = captured.err.splitlines()[:2]
+    assert first.startswith("fixture:check for ") and first.endswith(
+        " at no Git revision"
+    )
+    assert second.startswith("job 1 fixture:check running since ")
     assert fake_pueue.added[0]["label"] == "fixture:check"
 
     assert cli.main(["job", "list", "--project", "fixture"]) == 0
@@ -680,13 +684,21 @@ def test_job_wait_defaults_to_its_recorded_runtime(
 ) -> None:
     descriptor = project_root / ".agentctl" / "project.toml"
     descriptor.write_text(
-        descriptor.read_text().replace("timeout_seconds = 120", f"timeout_seconds = {runtime}")
+        descriptor.read_text().replace(
+            "timeout_seconds = 120", f"timeout_seconds = {runtime}"
+        )
     )
     command = ["job", "start", "fixture", "verify_quick"]
     if existing:
         assert cli.main(command) == cli.EXIT_OK
         started = json.loads(capsys.readouterr().out)
-        command = ["job", "wait", str(started["task_id"]), "--job-id", started["job_id"]]
+        command = [
+            "job",
+            "wait",
+            str(started["task_id"]),
+            "--job-id",
+            started["job_id"],
+        ]
         option = "--timeout-seconds"
     else:
         command += ["--wait"]

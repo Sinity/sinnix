@@ -47,9 +47,13 @@ verdicts, compiler errors, panics with their message, refusals and the
 `recorded as run N` history pointer) and the log's last lines to stderr.
 The project is `--project`, a leading positional naming a project or checkout
 path, or the checkout around the working directory. Inside a checkout,
-AgentCTL uses its nearest descriptor. For work outside a checkout, pass a
-registered project or the checkout you want. `agentctl project list` shows
-the registered projects.
+AgentCTL uses its nearest descriptor. A project named by id from inside
+another checkout of it (a worktree) means that checkout, not the registered
+root; to run on the registered root from a worktree, pass its path. For work
+outside a checkout, pass a registered project or the checkout you want.
+`agentctl project list` shows the registered projects. `job start` prints
+first, on stderr, the operation, the checkout it runs in and that checkout's
+revision.
 
 A named project selects the descriptor in its registered project root.
 `--workspace CHECKOUT` changes only the execution working directory; it does

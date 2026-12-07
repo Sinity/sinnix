@@ -39,6 +39,7 @@ from . import (
     operator_view,
     owners,
     pools,
+    run,
     worktree_cleanup,
 )
 from .build_output import BuildOutputError
@@ -429,6 +430,14 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         if not rest:
             raise JobError("job start needs an operation")
         operation = _operation(project, rest[0])
+        # First line: the checkout and revision this job is for.
+        where = (arguments.workspace or project.root).resolve()
+        revision, _ = run._git_probe(where, "rev-parse", "HEAD")
+        print(
+            f"{project.project_id}:{operation.name} for {where} at "
+            f"{revision or 'no Git revision'}",
+            file=sys.stderr,
+        )
         if arguments.if_idle and (active := launch.active_tasks(project, operation)):
             skipped = {
                 "skipped": True,

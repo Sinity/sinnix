@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -247,6 +248,32 @@ def test_config_reads_the_host_file_and_resolves_projects_by_id_or_path(
     nested.mkdir()
     monkeypatch.chdir(nested)
     assert resolve_project(config, None).root == project_root
+
+
+def test_a_project_named_from_inside_its_worktree_is_that_worktree(
+    tmp_path: Path, project_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    location = tmp_path / "agentctl.json"
+    location.write_text('{"project_roots": ["%s"]}' % project_root)
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
+    config = load_config()
+    worktree = tmp_path / "worktree"
+    shutil.copytree(project_root, worktree)
+    other = tmp_path / "other"
+    shutil.copytree(project_root, other)
+    descriptor = other / ".agentctl" / "project.toml"
+    descriptor.write_text(
+        descriptor.read_text().replace('id = "fixture"', 'id = "another"', 1)
+    )
+
+    monkeypatch.chdir(worktree)
+    assert resolve_project(config, "fixture").root == worktree
+    monkeypatch.chdir(other)
+    assert resolve_project(config, "fixture").root == project_root
+    monkeypatch.chdir(tmp_path)
+    assert resolve_project(config, "fixture").root == project_root
+    monkeypatch.chdir(worktree)
+    assert resolve_project(config, str(project_root)).root == project_root
 
 
 def test_an_absent_config_file_yields_the_defaults(
