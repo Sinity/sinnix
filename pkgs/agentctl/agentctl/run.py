@@ -663,8 +663,32 @@ def _classify(
         if properties.get("ExecMainCode") not in {"1", "exited"}:
             # A loaded but never-executed unit also reports default zero status.
             return Outcome.VANISHED, VANISHED_EXIT_CODE
-        return Outcome.SUCCESS, 0
+        if not _stopped_from_outside(properties):
+            return Outcome.SUCCESS, 0
     return Outcome.FAILED, status or 1
+
+
+STOPPED_FROM_OUTSIDE = "stopped from outside the job"
+
+
+def _stopped_from_outside(properties: Mapping[str, str]) -> bool:
+    """Whether someone other than the job stopped its unit before it finished.
+
+    With RemainAfterExit=yes a command that exits 0 leaves the unit active
+    (exited) until the wrapper stops it after this reading, and a failing one
+    leaves it failed. An inactive unit with a clean result was stopped by
+    `systemctl stop` or an equivalent while the command ran; the command may
+    still have exited 0 on the SIGTERM. Cancellation is classified before this.
+    Systemd collects such a transient unit at once, so the wrapper usually
+    finds it gone and reports the job vanished; this catches the reading
+    taken before the collection.
+    """
+    return (
+        properties.get("ActiveState") == "inactive"
+        and properties.get("Result") == "success"
+        and properties.get("ExecMainCode")
+        in {"1", "2", "3", "exited", "killed", "dumped"}
+    )
 
 
 def _run_bare(
@@ -1012,7 +1036,16 @@ def _run(
                             )
                         if outcome is Outcome.VANISHED:
                             log.write(
-                                f"unit {unit} vanished (rc {return_code})\n".encode()
+                                f"unit {unit} vanished (rc {return_code}): systemd no "
+                                "longer knows it, as after a stop from outside the job\n".encode()
+                            )
+                        elif (
+                            outcome is Outcome.FAILED
+                            and properties
+                            and _stopped_from_outside(properties)
+                        ):
+                            log.write(
+                                f"failed: unit {unit} was {STOPPED_FROM_OUTSIDE}\n".encode()
                             )
             except OSError as error:
                 action = "control" if scratch_owner.unit is not None else "start"
@@ -1072,6 +1105,8 @@ def _run(
         "pool": pool,
         "systemd_result": properties.get("Result") if properties is not None else None,
     }
+    if outcome is Outcome.FAILED and properties and _stopped_from_outside(properties):
+        record["reason"] = STOPPED_FROM_OUTSIDE
     if reconciliation is not None:
         record["assignments"] = reconciliation
     peak = (properties or {}).get("MemoryPeak", "")

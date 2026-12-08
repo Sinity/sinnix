@@ -164,6 +164,12 @@ attempt 1. A retry never overwrites an earlier attempt.
 | `out-of-memory` | 121  | the kernel killed the unit (`Result=oom-kill`)                         |
 | `incomplete`    | 122  | the command exited 0, but a declared assignment has no finished result |
 
+A unit stopped from outside the job (`systemctl stop` by anyone but
+`job cancel`) never counts as success. Systemd collects such a unit at once,
+so the job usually ends `vanished`; when the wrapper reads the stopped unit
+first, the job is `failed` with the command's status, or 1 if the command
+exited 0 on the stop, and the record's `reason` says so.
+
 An `out-of-memory` job records a kernel kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
 The kernel log (`journalctl -k`) says whether the kill was at the agent
 ceiling (`oom_memcg=` naming `agent.slice`) or for the whole machine

@@ -317,10 +317,13 @@ class FakeSystemd:
         )
 
     def terminal(self, **properties: str) -> None:
+        # A command that exited 0 leaves its RemainAfterExit unit active
+        # (exited) until the wrapper stops it.
         shown = {
             "LoadState": "loaded",
             "ControlGroup": "",
-            "ActiveState": "inactive",
+            "ActiveState": "active",
+            "SubState": "exited",
             "Result": "success",
             "ExecMainStatus": "0",
             "ExecMainCode": "exited",
@@ -451,6 +454,37 @@ def test_terminal_outcomes_publish_records_without_phone_interruptions(
     assert hashlib.sha256(retained.read_bytes()).hexdigest() == reference["sha256"]
     assert retained.stat().st_mode & 0o777 == 0o600
     assert phone_notifications == []
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "exit_code"),
+    [("exited", "0", 1), ("killed", "15", 128 + 15)],
+)
+def test_a_unit_stopped_from_outside_is_a_failure_with_its_reason(
+    tmp_path: Path,
+    fake_systemd: FakeSystemd,
+    fake_pueue: FakePueue,
+    code: str,
+    status: str,
+    exit_code: int,
+) -> None:
+    # `systemctl stop` from outside leaves the unit inactive with a clean
+    # result: SIGTERM counts as clean, and the command may exit 0 on it.
+    fake_systemd.terminal(
+        ActiveState="inactive",
+        SubState="dead",
+        ExecMainCode=code,
+        ExecMainStatus=status,
+    )
+    launch = write_launch(tmp_path, pool="normal")
+
+    assert main([str(launch)]) == exit_code
+
+    record = outcome_of(tmp_path)
+    assert record["outcome"] == "failed"
+    assert record["reason"] == "stopped from outside the job"
+    assert "was stopped from outside the job" in log_of(tmp_path)
+    assert events(tmp_path)[-1]["outcome"] == "failed"
 
 
 def test_event_append_failure_preserves_the_completed_owner_result(
@@ -1839,7 +1873,12 @@ def refusing_startup_client(
     counter = fake.root / "startup-attempts"
     fake.show.write_text("LoadState=not-found\nControlGroup=\n")
     result = "success" if exit_status == 0 else "exit-code"
-    terminal = f"LoadState=loaded\nControlGroup=\nActiveState=inactive\nResult={result}\nExecMainStatus={exit_status}\nExecMainCode=exited\n"
+    state = (
+        "ActiveState=active\nSubState=exited"
+        if exit_status == 0
+        else "ActiveState=failed"
+    )
+    terminal = f"LoadState=loaded\nControlGroup=\n{state}\nResult={result}\nExecMainStatus={exit_status}\nExecMainCode=exited\n"
     runner.write_text(
         f"#!{sys.executable}\n"
         "import os,sys\nfrom pathlib import Path\n"
