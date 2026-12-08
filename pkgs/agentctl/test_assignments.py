@@ -13,11 +13,12 @@ import pytest
 from agentctl import assignments
 from agentctl.launch_input import QueueInputError, read_input
 from agentctl.run import INCOMPLETE_EXIT_CODE, main
-
 from test_run import outcome_of, write_launch
 
 # The command a worker runs inside the job: agentctl's own CLI.
-AGENTCTL = f"{sys.executable} -c 'from agentctl.cli import main; raise SystemExit(main())'"
+AGENTCTL = (
+    f"{sys.executable} -c 'from agentctl.cli import main; raise SystemExit(main())'"
+)
 
 
 def launch_with(tmp_path: Path, script: str, ids: list[str]) -> Path:
@@ -56,9 +57,10 @@ def test_a_command_that_exits_0_with_missing_work_is_incomplete(tmp_path: Path) 
     # The results live beside the attempts, outside the job's scratch.
     assert directory == tmp_path / "job-a.attempts" / "assignments"
     assert assignments.result(directory, "a") == '{"n": 1}\n'
-    assert "assignments: 1 done, 1 failed, 1 missing of 3" in (
-        tmp_path / "job-a.log"
-    ).read_text()
+    assert (
+        "assignments: 1 done, 1 failed, 1 missing of 3"
+        in (tmp_path / "job-a.log").read_text()
+    )
 
 
 def test_a_retry_sees_only_unfinished_work_and_keeps_finished_results(
