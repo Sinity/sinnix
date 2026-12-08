@@ -1,7 +1,9 @@
 # Resource control
 
 Sinnix leaves memory, CPU and disk scheduling to the kernel and systemd. It
-declares one limit of its own: an emergency memory ceiling on agent work.
+declares two limits of its own: an emergency memory ceiling on agent work,
+and the Polylogue daemon's memory limit, from which the daemon sizes its
+budget.
 
 ## The agent ceiling
 
@@ -72,8 +74,12 @@ it `out-of-memory`. The kernel log line names the cgroup: `oom_memcg=` ending
 in `agent.slice` means the ceiling, a missing `oom_memcg` means the whole
 machine ran out.
 
+The Polylogue daemon carries `MemoryHigh=10G` and `MemoryMax=12G`
+(`hosts/sinnix-prime/default.nix`) because it sizes its engine's memory
+budget from the limit it finds.
+
 Nothing else is capped, weighted or protected: no `MemoryMin`/`MemoryLow`
-guarantees, no per-pool or per-service ceilings, no CPU weights, no OOM
+guarantees, no per-pool or other per-service ceilings, no CPU weights, no OOM
 score adjustments, no user-space out-of-memory killer. When the whole machine
 runs out, the kernel's own killer takes the largest process.
 

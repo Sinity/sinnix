@@ -166,6 +166,16 @@
     stt.enable = true; # speech-to-text :8090 — Parakeet TDT, CPU-only, on-demand
   };
 
+  # The Polylogue daemon sizes its engine's memory budget from the limit it
+  # finds (9 GiB under MemoryMax=12G). The soft limit leaves the desktop and
+  # agent work room on this 31 GiB host; the hard limit above it lets reclaim,
+  # not the kernel's killer, hold a rebuild at the soft limit. The daemon idles
+  # near 6.5 GiB. Keep-old means a switch installs this without a restart.
+  home-manager.users.${config.sinnix.user.name}.systemd.user.services.polylogue-live.Service = {
+    MemoryHigh = "10G";
+    MemoryMax = "12G";
+  };
+
   # Live sources on this host. Historical exports enter through staging.
   services.sinex =
     let

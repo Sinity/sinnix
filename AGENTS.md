@@ -75,9 +75,10 @@ dots/         managed user configuration; dots/_ai/ holds the global agent
 - Declared operations choose a pueue group; the groups and their widths are
   `sinnix.services.agentctl.pools` (`modules/services/agentctl.nix`), applied
   with `agentctl pools apply`, never by restarting pueued.
-- Sinnix sets one resource limit: the memory and swap ceiling on
-  `agent.slice`, the parent of every agent CLI, tool command and job
-  (`docs/resource-control.md`).
+- Sinnix sets two resource limits: the memory and swap ceiling on
+  `agent.slice`, the parent of every agent CLI, tool command and job, and
+  the Polylogue daemon's memory limit, which the daemon sizes its budget
+  from (`docs/resource-control.md`).
   Everything else is the kernel's and systemd's default; do not add slice
   weights, protections, per-unit ceilings, OOM scores or build limits. The
   `bulk` group runs large Nix operations; nothing wraps `nix` by basename.
