@@ -90,6 +90,34 @@ let
     ${pkgs.coreutils}/bin/head -c 32 /dev/urandom | ${pkgs.coreutils}/bin/base64 -w0 > "$token.new"
     ${pkgs.coreutils}/bin/mv "$token.new" "$token"
   '';
+  # One owner per store's Dolt server: this user service, on a fixed port.
+  # The store's config.yaml turns bd's auto-start off and names the port, so
+  # no bd call, `bd dolt start` or `bd serve` starts a second server or
+  # rewrites the store's port and pid files: two starters race for the
+  # database lock, and the loser rewrites the files the winner needs.
+  beadsDoltUnit = project: "beads-dolt-${project}";
+  beadsDoltPort = project: helpers.data.ports.beadsServe.${project}.dolt;
+  beadsDoltConfig =
+    project: entry:
+    pkgs.writeText "beads-dolt-${project}.yaml" (
+      builtins.toJSON {
+        log_level = "warning";
+        behavior.auto_gc_behavior.archive_level = 0;
+        listener = {
+          host = "127.0.0.1";
+          port = beadsDoltPort project;
+        };
+        cfg_dir = "${entry.taskAuthority.database}/.doltcfg";
+      }
+    );
+  beadsDoltWait = pkgs.writeShellScript "beads-dolt-wait" ''
+    for _ in $(${pkgs.coreutils}/bin/seq 150); do
+      (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && exit 0
+      ${pkgs.coreutils}/bin/sleep 0.2
+    done
+    echo "Dolt did not accept connections on port $1 within 30 s" >&2
+    exit 1
+  '';
   beadsServeWait = pkgs.writeShellScript "beads-serve-wait" ''
     set -euo pipefail
     deadline=$((SECONDS + ${toString beadsServeReady}))
@@ -200,6 +228,7 @@ mkServiceModule {
       sinnix.networking.operatorOnlyLocalPorts = lib.concatMap (project: [
         config.sinnix.projects.entries.${project}.taskAuthority.servePort
         helpers.data.ports.beadsServe.${project}.backend
+        (beadsDoltPort project)
       ]) (lib.attrNames servedStores);
 
       sinnix.runtime.units =
@@ -272,6 +301,38 @@ mkServiceModule {
         ) servedStores;
         systemd.user.services =
           lib.concatMapAttrs (project: entry: {
+            ${beadsDoltUnit project} = {
+              Unit = {
+                Description = "Dolt SQL server of the ${project} task store";
+              };
+              Service = {
+                Type = "simple";
+                WorkingDirectory = entry.taskAuthority.database;
+                Environment = [
+                  "BEADS_DIR=${entry.taskAuthority.workspace}"
+                  # bd's own calls below reach the server before config.yaml
+                  # names its port.
+                  "BEADS_DOLT_SERVER_PORT=${toString (beadsDoltPort project)}"
+                ];
+                # Take over from a server bd started for this store (it holds
+                # the database lock); this also clears bd's port and pid
+                # files, so the port comes from config.yaml.
+                ExecStartPre = "-${beadsBin} dolt stop";
+                # `bd config set` opens the database, so it runs once the
+                # server answers.
+                ExecStartPost = [
+                  "${beadsDoltWait} ${toString (beadsDoltPort project)}"
+                  "${beadsBin} config set dolt.port ${toString (beadsDoltPort project)}"
+                  "${beadsBin} config set dolt.auto-start false"
+                ];
+                ExecStart = "${scriptPkgs.beads.passthru.dolt}/bin/dolt sql-server --config ${beadsDoltConfig project entry}";
+                Restart = "on-failure";
+                RestartSec = "2s";
+                # A clean stop lets Dolt flush and release its lock.
+                TimeoutStopSec = "60s";
+              };
+              Install.WantedBy = [ "default.target" ];
+            };
             "${beadsServeUnit project}-proxy" = {
               Unit = {
                 Description = "Idle-exiting proxy to the ${project} task store's bd serve";
@@ -294,6 +355,8 @@ mkServiceModule {
                 Description = "Stock bd serve for the ${project} task store";
                 # Ends with the proxy's idle exit.
                 StopWhenUnneeded = true;
+                Wants = [ "${beadsDoltUnit project}.service" ];
+                After = [ "${beadsDoltUnit project}.service" ];
               };
               Service =
                 lib.sinnix.mkRuntimeServiceConfig {
@@ -314,11 +377,6 @@ mkServiceModule {
                       ]
                     }"
                   ];
-                  # The store's Dolt server serves coding agents too, so it
-                  # must outlive this unit: when it is not running yet it is
-                  # started in its own scope. `bd serve`'s database proxy
-                  # stays in this unit and ends with it.
-                  ExecStartPre = "-${pkgs.systemd}/bin/systemd-run --user --scope --collect --unit=beads-dolt-${project} ${beadsBin} dolt start";
                   ExecStart = "${beadsBin} serve --addr ${(beadsServeEndpoints project).backend} --auth-token-file ${beadsServeToken project}";
                   Restart = "on-failure";
                   RestartSec = "2s";

@@ -73,24 +73,29 @@
   qwen38Vram.public = 8085; # direct OpenAI-compatible VRAM-resident Qwen3.8 endpoint
 
   # ── Beads task stores ────────────────────────────────────────────────────
-  # `bd serve` per gateway task store: the public port is the activation
-  # socket the gateway calls, the backend the store's own HTTP server.
+  # Per task store: the public port is the activation socket of `bd serve`
+  # the gateway calls, the backend that HTTP server itself, and dolt the
+  # store's Dolt SQL server, which every bd client connects to.
   beadsServe = {
     sinnix = {
       public = 47401;
       backend = 47411;
+      dolt = 47421;
     };
     sinex = {
       public = 47402;
       backend = 47412;
+      dolt = 47422;
     };
     polylogue = {
       public = 47403;
       backend = 47413;
+      dolt = 47423;
     };
     lynchpin = {
       public = 47404;
       backend = 47414;
+      dolt = 47424;
     };
   };
 

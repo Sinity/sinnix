@@ -121,8 +121,9 @@ let
           '';
         });
 
-    # bd needs the dolt binary on PATH for sql-server mode (per-project server,
-    # auto-started on demand). Embedded mode serializes every invocation on a
+    # bd needs the dolt binary on PATH for sql-server mode (one server per
+    # store: the gateway's stores run theirs as a user service on a pinned
+    # port, modules/services/agent-gateway.nix; others are auto-started). Embedded mode serializes every invocation on a
     # process-exclusive lock — under multi-agent fanouts that convoys for
     # minutes, and it pays ~2.3s engine startup per call vs ~65ms as a server
     # client. Keep the wrapper's PATH injection so every bd consumer (hooks,
