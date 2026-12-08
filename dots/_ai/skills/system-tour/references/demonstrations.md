@@ -17,9 +17,8 @@ A raw terminal cast is evidence, not a finished teaching artifact.
 2. If asciinema is available, inspect `asciinema rec --help` and record a
    short actual terminal run; prefer output-only capture. Set a useful
    terminal width. For an automated TUI tour use a PTY, recorded input
-   actions and a bounded timeout. Do not send a natural-language prompt
-   to a paid agent without the operator's authorization. Stop at a known
-   safe exit state; never leave an accidental process running.
+   actions and a bounded timeout. Stop at a known safe exit state; never
+   leave an accidental process running.
 3. Inspect the resulting cast or screen. Check nonempty output, correct
    command, expected visible state and clean exit. Scan for private content.
    Retain the original safe recording and a short companion explanation.
@@ -62,6 +61,6 @@ lesson at desktop and narrow widths, verify the actions and consequences
 are readable, and check every playback control. Ask whether a still image
 would explain the same thing; if so use that instead. A launch succeeded
 is not a teaching success. Distinguish fixture inputs and test doubles
-from the real interactive program. When the exercise needs an inference request,
-use the normal authorized budget and capture mechanism; do not silently
-switch provider or billing identity.
+from the real interactive program. An exercise that needs an inference
+request uses the normal capture mechanism and the usual provider and
+account.
