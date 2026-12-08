@@ -452,10 +452,22 @@ in
         options = "nofail,compress=zstd,x-systemd.device-timeout=5s";
       }
       {
-        what = "/dev/disk/by-uuid/4b8238d7-b13b-4306-98ca-b16b3e2aeed6";
+        # By label, which a reformat keeps when it is passed again: the
+        # stick's DOS partition table has a zero disk id, so its partitions
+        # have no PARTUUID. exFAT labels hold at most 11 characters.
+        what = "/dev/disk/by-label/PendrvMedia";
         where = "/mnt/pendrv-media";
-        type = "ext4";
-        options = "nofail,x-systemd.device-timeout=5s";
+        type = "exfat";
+        # exFAT stores no owners or modes; the mount gives every file to the
+        # user, regular files without execute bits.
+        options = lib.concatStringsSep "," [
+          "nofail"
+          "x-systemd.device-timeout=5s"
+          "uid=${toString config.users.users.${username}.uid}"
+          "gid=${toString config.ids.gids.users}"
+          "dmask=0022"
+          "fmask=0133"
+        ];
       }
     ];
 
@@ -487,8 +499,10 @@ in
     polylogueShareMount
   ];
 
+  # Each also installs its mkfs and fsck tools (exfat: exfatprogs).
   boot.supportedFilesystems = [
     "btrfs"
+    "exfat"
     "ntfs"
   ];
 
