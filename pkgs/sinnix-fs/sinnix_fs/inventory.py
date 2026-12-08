@@ -1809,7 +1809,9 @@ CREATE OR REPLACE VIEW population AS SELECT CASE WHEN document_like THEN 'docume
             # A retained-input repair may be recovering the only old scan evidence.
             # Preserve its predecessor and interrupted candidates for explicit
             # owner reconciliation; normal fresh builds retain the usual lifecycle.
-            for candidate in (() if retained_inputs is not None else generations.iterdir()):
+            for candidate in (
+                () if retained_inputs is not None else generations.iterdir()
+            ):
                 if (
                     candidate != final
                     and candidate.is_dir()

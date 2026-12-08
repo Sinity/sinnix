@@ -90,12 +90,12 @@ EOF
 : >"$HYPR_SPECIAL_STATE"
 SCRATCHPAD_CONFIG_DIR="$config_dir" PATH="$fixture_bin:$PATH" "$toggle_helper" rawlog
 [ "$(cat "$HYPR_SPECIAL_STATE")" = "special:scratch_rawlog" ]
-readarray -t actions < "$HYPR_ACTIONS"
+readarray -t actions <"$HYPR_ACTIONS"
 [ "${actions[0]}" = 'hl.dispatch(hl.dsp.focus({ window = "address:0xabc" }))' ]
 [ "${actions[1]}" = 'hl.dispatch(hl.dsp.cursor.move({ x = 550, y = 350 }))' ]
 SCRATCHPAD_CONFIG_DIR="$config_dir" PATH="$fixture_bin:$PATH" "$toggle_helper" rawlog
 [ ! -s "$HYPR_SPECIAL_STATE" ]
-[ "$(wc -l < "$HYPR_ACTIONS")" -eq 2 ]
+[ "$(wc -l <"$HYPR_ACTIONS")" -eq 2 ]
 
 # A cold launch must outlive the ephemeral toggle controller's scope.
 cat >"$fixture_bin/uwsm" <<'EOF'

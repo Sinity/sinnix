@@ -6,11 +6,11 @@ import http.server
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 SCRIPT = (

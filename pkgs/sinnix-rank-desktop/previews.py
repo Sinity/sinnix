@@ -11,8 +11,12 @@ PERCENTAGES = (5, 22, 39, 56, 73, 90)
 
 class PreviewWorker:
     def __init__(self):
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="video-preview")
-        self._lookahead = ThreadPoolExecutor(max_workers=1, thread_name_prefix="next-preview")
+        self._pool = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="video-preview"
+        )
+        self._lookahead = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="next-preview"
+        )
         self._requests = {}
         self._lock = threading.Lock()
 
@@ -49,8 +53,13 @@ class PreviewWorker:
             if self._requests.get(item.id) != (token, None):
                 return
             try:
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                           text=True, start_new_session=True)
+                process = subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    start_new_session=True,
+                )
             except OSError:
                 callback(item.id, tuple((pct, "") for pct in percentages))
                 return

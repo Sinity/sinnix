@@ -450,7 +450,9 @@ def test_uncatalogued_move_enrolls_only_after_identity_verified(tmp_path):
     old.write_text("original")
     new = tmp_path / "renamed-note.md"
     before = catalog.read_bytes()
-    result, receipt = prepare(tmp_path, catalog, [{"source": str(old), "destination": str(new)}])
+    result, receipt = prepare(
+        tmp_path, catalog, [{"source": str(old), "destination": str(new)}]
+    )
     assert result.returncode == 0, result.stderr
     assert catalog.read_bytes() == before
     prepared = json.loads(receipt.read_text())
@@ -477,7 +479,9 @@ def test_uncatalogued_directory_move_resolves_descendant(tmp_path):
     old.mkdir()
     (old / "child").write_text("evidence")
     new = tmp_path / "renamed"
-    result, receipt = prepare(tmp_path, catalog, [{"source": str(old), "destination": str(new)}])
+    result, receipt = prepare(
+        tmp_path, catalog, [{"source": str(old), "destination": str(new)}]
+    )
     assert result.returncode == 0, result.stderr
     old.rename(new)
     assert invoke(catalog, "relocate-batch", str(receipt)).returncode == 0

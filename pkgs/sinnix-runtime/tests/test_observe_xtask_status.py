@@ -2,18 +2,34 @@ from sinnix_runtime.observe.sources.xtask import resolve_running
 
 
 def _row(**extra):
-    row = {"status": "running", "pid": 42, "boot_id": "b1", "process_start": 7, "agentctl_job": None}
+    row = {
+        "status": "running",
+        "pid": 42,
+        "boot_id": "b1",
+        "process_start": 7,
+        "agentctl_job": None,
+    }
     row.update(extra)
     return row
 
 
 def test_live_running_row_stays_running():
-    out = resolve_running(_row(), boot_id=lambda: "b1", process_start=lambda pid: 7, timed_out=lambda j: False)
+    out = resolve_running(
+        _row(),
+        boot_id=lambda: "b1",
+        process_start=lambda pid: 7,
+        timed_out=lambda j: False,
+    )
     assert out["status"] == "running"
 
 
 def test_row_from_another_boot_is_interrupted():
-    out = resolve_running(_row(), boot_id=lambda: "b2", process_start=lambda pid: 7, timed_out=lambda j: False)
+    out = resolve_running(
+        _row(),
+        boot_id=lambda: "b2",
+        process_start=lambda pid: 7,
+        timed_out=lambda j: False,
+    )
     assert out["status"] == "interrupted"
 
 

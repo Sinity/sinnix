@@ -1,16 +1,16 @@
 """Prepare a catalog collection using a single resumable user service."""
 
-from datetime import datetime
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
 import time
+from datetime import datetime
+from pathlib import Path
 
 from previews import PERCENTAGES
 from sinnix_lib.atomic import atomic_publish
@@ -38,7 +38,10 @@ def catalog_entry(item):
     except (TypeError, ValueError, OverflowError):
         return None
     projection = item.identity.get("projection_settings")
-    identity = json.dumps([1, item.id, item.path, item.size, mtime, projection, PERCENTAGES], sort_keys=True)
+    identity = json.dumps(
+        [1, item.id, item.path, item.size, mtime, projection, PERCENTAGES],
+        sort_keys=True,
+    )
     return {
         "key": hashlib.sha256(identity.encode()).hexdigest(),
         "path": item.path,
@@ -53,7 +56,9 @@ class CollectionPreviews:
         # An isolated desktop session keeps its generated data with its fixture.
         session = os.environ.get("SINNIX_RANK_DESKTOP_STATE")
         override = os.environ.get("SINNIX_RANK_PREVIEW_ROOT")
-        default = Path(session) if session else Path(adapter).resolve().parents[2] / "ranker"
+        default = (
+            Path(session) if session else Path(adapter).resolve().parents[2] / "ranker"
+        )
         self.root = (Path(override) if override else default / "previews").absolute()
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.collection_file = self.root / "collection.json"
@@ -64,7 +69,9 @@ class CollectionPreviews:
         self.plan = read_json(self.request)
         self.worker = None
 
-    def set_collection(self, scope, foreground, collection, *, lookahead=(), paused=None, retry=False):
+    def set_collection(
+        self, scope, foreground, collection, *, lookahead=(), paused=None, retry=False
+    ):
         visible = [entry for item in foreground if (entry := catalog_entry(item))]
         next_entries = [entry for item in lookahead if (entry := catalog_entry(item))]
         plan = {
@@ -78,7 +85,9 @@ class CollectionPreviews:
             fcntl.flock(lock, fcntl.LOCK_EX)
             collection_changed = self.collection is not collection
             if collection_changed:
-                entries = [entry for item in collection if (entry := catalog_entry(item))]
+                entries = [
+                    entry for item in collection if (entry := catalog_entry(item))
+                ]
                 publish(self.collection_file, entries)
                 self.collection = collection
             if collection_changed or plan != self.plan:
@@ -86,8 +95,15 @@ class CollectionPreviews:
                 self.plan = plan
                 status = self.status()
                 complete = "total" in status and status["ready"] == status["total"]
-                visible_ready = all(len(self.frames(entry)) == len(PERCENTAGES) for entry in visible)
-                if collection_changed or retry or not visible_ready or not (complete or plan["paused"]):
+                visible_ready = all(
+                    len(self.frames(entry)) == len(PERCENTAGES) for entry in visible
+                )
+                if (
+                    collection_changed
+                    or retry
+                    or not visible_ready
+                    or not (complete or plan["paused"])
+                ):
                     self.wake()
 
     def wake(self):
@@ -103,7 +119,10 @@ class CollectionPreviews:
     def start(self):
         unit = hashlib.sha256(os.fsencode(self.root)).hexdigest()[:16]
         command = [
-            "systemd-run", "--user", "--collect", "--quiet",
+            "systemd-run",
+            "--user",
+            "--collect",
+            "--quiet",
             f"--unit=compare-previews-{unit}-{time.time_ns()}",
             "--property=UMask=0077",
         ]
@@ -111,7 +130,9 @@ class CollectionPreviews:
             if name in os.environ:
                 command.append(f"--setenv={name}={os.environ[name]}")
         command.extend([sys.executable, str(Path(__file__).resolve()), str(self.root)])
-        self.worker = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.worker = subprocess.Popen(
+            command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
 
     def frames(self, entry):
         return available_frames(self.root, entry["key"])
@@ -120,14 +141,22 @@ class CollectionPreviews:
         status = read_json(self.status_file)
         if status.get("scope") != self.plan.get("scope"):
             status = {}
-        if self.worker is not None and self.worker.poll() and status.get("retry") != self.plan.get("retry"):
+        if (
+            self.worker is not None
+            and self.worker.poll()
+            and status.get("retry") != self.plan.get("retry")
+        ):
             status["error"] = "Preview preparation could not start."
         return {**status, "paused": self.plan.get("paused", False)}
 
 
 def available_frames(root, key):
     directory = root / "frames" / key
-    return {pct: str(path) for pct in PERCENTAGES if (path := directory / f"{pct}.jpg").is_file()}
+    return {
+        pct: str(path)
+        for pct in PERCENTAGES
+        if (path := directory / f"{pct}.jpg").is_file()
+    }
 
 
 def prepare(root):
@@ -178,7 +207,7 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
                 chosen.append(entry)
         urgent = {entry["key"] for entry in chosen}
         background = 0
-        for entry in ([] if plan["paused"] else plan["next"] + collection):
+        for entry in [] if plan["paused"] else plan["next"] + collection:
             if background == BACKGROUND_JOBS:
                 break
             key = entry["key"]
@@ -208,10 +237,13 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
                 if collection_changed:
                     keys = {entry["key"] for entry in collection}
                     ready = {
-                        entry["key"] for entry in collection
+                        entry["key"]
+                        for entry in collection
                         if len(available_frames(root, entry["key"])) == len(PERCENTAGES)
                     }
-                if updated["scope"] != plan.get("scope") or updated["retry"] != plan.get("retry"):
+                if updated["scope"] != plan.get("scope") or updated[
+                    "retry"
+                ] != plan.get("retry"):
                     failures.clear()
                 plan = updated
             now = time.monotonic()
@@ -238,20 +270,37 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
                     continue
                 directory = root / "frames" / key
                 missing = sorted(set(PERCENTAGES) - available_frames(root, key).keys())
-                environment = dict(os.environ, MEDIA_PREVIEW_EXPECTED_FILE=entry["stamp"])
+                environment = dict(
+                    os.environ, MEDIA_PREVIEW_EXPECTED_FILE=entry["stamp"]
+                )
                 if entry["projection"]:
-                    environment["MEDIA_PREVIEW_PROJECTION"] = json.dumps(entry["projection"])
-                command = ["media-preview-cache", "batch", "--publish-dir", str(directory),
-                           entry["path"], *map(str, missing)]
+                    environment["MEDIA_PREVIEW_PROJECTION"] = json.dumps(
+                        entry["projection"]
+                    )
+                command = [
+                    "media-preview-cache",
+                    "batch",
+                    "--publish-dir",
+                    str(directory),
+                    entry["path"],
+                    *map(str, missing),
+                ]
                 if key not in urgent:
                     # What the operator is looking at outranks the bulk fill.
-                    for wrapper in (["ionice", "-c", "2", "-n", "7"], ["nice", "-n", "10"]):
+                    for wrapper in (
+                        ["ionice", "-c", "2", "-n", "7"],
+                        ["nice", "-n", "10"],
+                    ):
                         if shutil.which(wrapper[0]):
                             command = [*wrapper, *command]
                 jobs[key] = {
                     "process": subprocess.Popen(
-                        command, env=environment, start_new_session=True,
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+                        command,
+                        env=environment,
+                        start_new_session=True,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    ),
                     "count": len(PERCENTAGES) - len(missing),
                     "deadline": time.monotonic() + STALL_SECONDS,
                 }
@@ -262,7 +311,11 @@ def run_preparation(root, request, status, worker_lock, plan_lock):
                 "failed": len(keys & failures),
                 "failed_keys": sorted(failures),
                 "retry": plan["retry"],
-                "failed_visible": [entry["key"] for entry in plan["visible"] if entry["key"] in failures],
+                "failed_visible": [
+                    entry["key"]
+                    for entry in plan["visible"]
+                    if entry["key"] in failures
+                ],
             }
             if current != progress:
                 publish(status, current)

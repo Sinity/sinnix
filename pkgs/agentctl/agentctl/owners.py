@@ -94,15 +94,25 @@ def _job_rows(root: Path) -> list[dict[str, Any]]:
     for child in sorted(root.iterdir()) if root.is_dir() else []:
         task = tasks.get(child.name)
         if task is not None and not task.terminal:
-            rows.append(_row(child, f"job {child.name}", f"task {task.task_id} {task.status.lower()}"))
+            rows.append(
+                _row(
+                    child,
+                    f"job {child.name}",
+                    f"task {task.task_id} {task.status.lower()}",
+                )
+            )
         elif task is not None:
-            rows.append(_row(child, None, f"job ended ({task.result}) but its scratch remains"))
+            rows.append(
+                _row(child, None, f"job ended ({task.result}) but its scratch remains")
+            )
         else:
             rows.append(_row(child, None, "no queued job has this id"))
     return rows
 
 
-def _session_rows(base: Path, live: set[str], carried: set[str]) -> list[dict[str, Any]]:
+def _session_rows(
+    base: Path, live: set[str], carried: set[str]
+) -> list[dict[str, Any]]:
     ended = {p.name for p in (base / ".ended").glob("*")}
     rows = []
     for group in sorted(base.iterdir()):
@@ -124,12 +134,20 @@ def _session_rows(base: Path, live: set[str], carried: set[str]) -> list[dict[st
             elif session in ended:
                 rows.append(_row(tree, owner, "session ended; removal pending"))
             else:
-                rows.append(_row(tree, owner, "session stopped without ending; kept until resumed and ended"))
+                rows.append(
+                    _row(
+                        tree,
+                        owner,
+                        "session stopped without ending; kept until resumed and ended",
+                    )
+                )
         for other in children:
             if other not in sessions:
                 rows.append(_row(other, None, "not a session's directory"))
     for trash in sorted((base / ".released").glob("*")):
-        rows.append(_row(trash, None, "released session scratch whose deletion stopped"))
+        rows.append(
+            _row(trash, None, "released session scratch whose deletion stopped")
+        )
     return rows
 
 
@@ -157,7 +175,9 @@ def temporary_rows() -> list[dict[str, Any]]:
             rows.append(
                 _row(entry, f"process {match[1]}", "producer running")
                 if alive
-                else _row(entry, "sinnix-tmp-sweep", "producer gone; swept after 24 hours")
+                else _row(
+                    entry, "sinnix-tmp-sweep", "producer gone; swept after 24 hours"
+                )
             )
         elif pid := _holder(entry, used):
             rows.append(_row(entry, f"process {pid}", "in use by a running process"))
@@ -189,7 +209,10 @@ def _registered(checkout: Path) -> tuple[str | None, str]:
         return None, f"its registration names {back}"
     repository = admin.parent.parent
     locked = " (locked)" if (admin / "locked").exists() else ""
-    return f"worktree of {repository.parent if repository.name == '.git' else repository}{locked}", "registered worktree"
+    return (
+        f"worktree of {repository.parent if repository.name == '.git' else repository}{locked}",
+        "registered worktree",
+    )
 
 
 def worktree_rows(roots: Iterable[Path]) -> list[dict[str, Any]]:
@@ -218,11 +241,27 @@ def cargo_rows() -> list[dict[str, Any]]:
         if entry.name.removeprefix(".evicting.") != key:
             rows.append(_row(entry, None, f"marker names {checkout}, another key"))
         elif entry.name.startswith(".evicting."):
-            rows.append(_row(entry, None, "interrupted release; the next new target finishes it"))
+            rows.append(
+                _row(
+                    entry, None, "interrupted release; the next new target finishes it"
+                )
+            )
         elif Path(checkout).exists() or Path(checkout).is_symlink():
-            rows.append(_row(entry, f"checkout {checkout}", "compiler target of an existing checkout"))
+            rows.append(
+                _row(
+                    entry,
+                    f"checkout {checkout}",
+                    "compiler target of an existing checkout",
+                )
+            )
         else:
-            rows.append(_row(entry, None, f"checkout {checkout} is gone; the next new target releases it"))
+            rows.append(
+                _row(
+                    entry,
+                    None,
+                    f"checkout {checkout} is gone; the next new target releases it",
+                )
+            )
     return rows
 
 
@@ -234,7 +273,9 @@ def report(
         "worktrees": worktree_rows(build_output.worktree_roots(config)),
         "compiler_targets": cargo_rows(),
     }
-    unowned = sum(1 for rows in sections.values() for row in rows if row["owner"] is None)
+    unowned = sum(
+        1 for rows in sections.values() for row in rows if row["owner"] is None
+    )
     if unowned_only:
         sections = {
             name: [row for row in rows if row["owner"] is None]
@@ -257,5 +298,7 @@ def render(listing: dict[str, Any]) -> str:
             )
             mark = "UNOWNED" if row["owner"] is None else row["owner"]
             lines.append(f"  {row['path']}{size}  {mark}: {row['state']}")
-    lines.append(f"{listing['unowned']} unowned entr{'y' if listing['unowned'] == 1 else 'ies'}")
+    lines.append(
+        f"{listing['unowned']} unowned entr{'y' if listing['unowned'] == 1 else 'ies'}"
+    )
     return "\n".join(lines)

@@ -1,6 +1,5 @@
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
@@ -13,9 +12,16 @@ from session import Item
 
 def video(id, **projection):
     return Item(
-        id, "Fixture", path=f"/unavailable/{id}.mp4", size=2048,
-        kind="video", scene_id=id,
-        identity={"mod_time": "2026-01-01T12:00:00+01:00", "projection_settings": projection},
+        id,
+        "Fixture",
+        path=f"/unavailable/{id}.mp4",
+        size=2048,
+        kind="video",
+        scene_id=id,
+        identity={
+            "mod_time": "2026-01-01T12:00:00+01:00",
+            "projection_settings": projection,
+        },
     )
 
 
@@ -55,9 +61,9 @@ for pct in sys.argv[5:]:
     workers = []
 
     def start():
-        workers.append(subprocess.Popen(
-            [sys.executable, prepare_previews.__file__, str(tmp_path)]
-        ))
+        workers.append(
+            subprocess.Popen([sys.executable, prepare_previews.__file__, str(tmp_path)])
+        )
 
     # Run the same systemd entry point in a subprocess the test owns.
     monkeypatch.setattr(cache, "start", start)
@@ -68,6 +74,7 @@ for pct in sys.argv[5:]:
     prepared.write_bytes(b"previous worker")
     collection = [bulk, next_item, current]
     cache.set_collection("vr", [current, next_item], collection, paused=True)
+
     def wait_ready(count):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -108,15 +115,21 @@ with open(%r, 'a') as log:
 time.sleep(0.6)
 for pct in sys.argv[sys.argv.index('--publish-dir') + 3:]:
     (target / f'{pct}.jpg').write_bytes(b'new')
-""" % str(log)
+"""
+        % str(log)
     )
     script.chmod(0o700)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("SINNIX_RANK_PREVIEW_ROOT", str(tmp_path))
     cache = CollectionPreviews("/fixture/plugins/ranker/desktop_adapter.py")
     workers = []
-    monkeypatch.setattr(cache, "start", lambda: workers.append(subprocess.Popen(
-        [sys.executable, prepare_previews.__file__, str(tmp_path)])))
+    monkeypatch.setattr(
+        cache,
+        "start",
+        lambda: workers.append(
+            subprocess.Popen([sys.executable, prepare_previews.__file__, str(tmp_path)])
+        ),
+    )
     items = [video(str(index)) for index in range(8)]
     left, right = items[6], items[7]
     cache.set_collection("flat", [left, right], items)

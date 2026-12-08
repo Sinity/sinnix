@@ -104,8 +104,14 @@ def test_retire_verified_snapshot_before_older_backlog(backup_root, monkeypatch)
         os.pathsep.join(filter(None, [package_parent, os.environ.get("PYTHONPATH")])),
     )
     command = [
-        sys.executable, "-c", CHILD_DRAIN, str(pressure),
-        "drain", "realm", "--config", str(config_path),
+        sys.executable,
+        "-c",
+        CHILD_DRAIN,
+        str(pressure),
+        "drain",
+        "realm",
+        "--config",
+        str(config_path),
     ]
     lock = borg.BorgLock(config.lock_path)
     with lock:
@@ -130,11 +136,13 @@ def test_retire_verified_snapshot_before_older_backlog(backup_root, monkeypatch)
     assert cli.main(["drain", "realm", "--config", str(config_path)]) == 0
     commands = host.commands()
     newest = next(
-        i for i, cmd in enumerate(commands)
+        i
+        for i, cmd in enumerate(commands)
         if cmd[:2] == ["borg", "create"] and "::realm-" + cuts[-1] in cmd
     )
     older = next(
-        i for i, cmd in enumerate(commands)
+        i
+        for i, cmd in enumerate(commands)
         if cmd[:2] == ["borg", "create"] and "::realm-" + cuts[1] in cmd
     )
     retired = commands.index(["btrfs", "subvolume", "delete", str(previous)])
@@ -1055,7 +1063,9 @@ def test_local_snapshots_are_kept_by_count_whether_or_not_archived(
     keep = realm.local_snapshots
     realm.snapshot_directory.mkdir(parents=True)
     cuts = [
-        host.snapshot(realm.snapshot_directory, f"realm.202604{day:02d}T000000+0000", {})
+        host.snapshot(
+            realm.snapshot_directory, f"realm.202604{day:02d}T000000+0000", {}
+        )
         for day in range(1, keep + 4)
     ]
     held = os.open(cuts[1], os.O_RDONLY | os.O_DIRECTORY)
@@ -1090,8 +1100,12 @@ def test_a_drain_skips_a_queued_snapshot_deleted_by_count(backup_root, monkeypat
     repo.parent.mkdir(parents=True, exist_ok=True)
     borg_output("init", "--encryption=none", str(repo))
     source.snapshot_directory.mkdir(parents=True)
-    older = host.snapshot(source.snapshot_directory, "realm.20260401T000000+0000", {"f": "1"})
-    newest = host.snapshot(source.snapshot_directory, "realm.20260402T000000+0000", {"f": "2"})
+    older = host.snapshot(
+        source.snapshot_directory, "realm.20260401T000000+0000", {"f": "1"}
+    )
+    newest = host.snapshot(
+        source.snapshot_directory, "realm.20260402T000000+0000", {"f": "2"}
+    )
     archive = drain.archive_snapshot
 
     def archive_then_count(config, source, snapshot, lock):

@@ -197,9 +197,7 @@ class RestoreProof(unittest.TestCase):
             self.assertEqual(values["BORG_REPO"], "file:///synthetic/realm")
             self.assertEqual(persist_values["BORG_REPO"], "file:///synthetic/persist")
             self.assertEqual(values["BORG_CACHE_DIR"], "/synthetic/cache")
-            self.assertEqual(
-                values["BORG_PASSCOMMAND"], "cat /run/secret/synthetic"
-            )
+            self.assertEqual(values["BORG_PASSCOMMAND"], "cat /run/secret/synthetic")
             self.assertEqual(values["TMPDIR"], "/synthetic/task-scratch")
             self.assertEqual(values["BORG_HOST_ID"], "fixture@stable")
             self.assertEqual(values["HOME"], "/synthetic/root")

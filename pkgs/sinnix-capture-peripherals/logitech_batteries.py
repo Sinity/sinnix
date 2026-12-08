@@ -24,7 +24,9 @@ class BatteryDevice:
 
     def paired_name(self):
         reply = base.request(
-            self.handle, 0xFF, 0x8100 | Registers.RECEIVER_INFO,
+            self.handle,
+            0xFF,
+            0x8100 | Registers.RECEIVER_INFO,
             InfoSubRegisters.DEVICE_NAME + self.address - 1,
         )
         if reply and len(reply) >= 2:
@@ -75,13 +77,21 @@ def batteries():
         if info.isDevice:
             addresses = (0xFF,)
         else:
-            receiver = base.get_known_receiver_info(
-                info.bus_id, int(info.vendor_id, 16), int(info.product_id, 16),
-                info.hidpp_short, info.hidpp_long,
-            ) or {}
+            receiver = (
+                base.get_known_receiver_info(
+                    info.bus_id,
+                    int(info.vendor_id, 16),
+                    int(info.product_id, 16),
+                    info.hidpp_short,
+                    info.hidpp_long,
+                )
+                or {}
+            )
             # Unifying and Bolt receivers can pair six devices. Lightspeed
             # receivers address the paired peripheral at slot one.
-            default_slots = 6 if receiver.get("receiver_kind") in ("unifying", "bolt") else 1
+            default_slots = (
+                6 if receiver.get("receiver_kind") in ("unifying", "bolt") else 1
+            )
             addresses = range(1, receiver.get("max_devices", default_slots) + 1)
         with suppress(FileNotFoundError, exceptions.NoReceiver):
             handle = base.open_path(info.path)
@@ -90,7 +100,9 @@ def batteries():
             try:
                 for address in addresses:
                     with suppress(exceptions.NoSuchDevice):
-                        device = BatteryDevice(handle, address, info.isDevice and not info.hidpp_short)
+                        device = BatteryDevice(
+                            handle, address, info.isDevice and not info.hidpp_short
+                        )
                         result = sample(device, info)
                         if result is not None:
                             yield result

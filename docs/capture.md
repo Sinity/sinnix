@@ -45,4 +45,3 @@ its host manifest remains in the machine home. Lynchpin owns interpretation
 and its derived read model. Existing SQLite files, Below records and source
 archives remain available at original precision. No TTL, downsampling or
 rollup substitution is part of the shared runtime or capture refactors.
-

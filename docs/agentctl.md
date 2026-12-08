@@ -5,13 +5,13 @@ retained results, and retires completed checkouts. It is an in-process CLI with
 no daemon and keeps no copy of another owner's state.
 External tools own the state it reads and writes:
 
-| Owner     | Owns                                                       | Read through                       |
-| --------- | ---------------------------------------------------------- | ---------------------------------- |
-| pueue     | the queue, its groups (pools), processes, terminal results | `pueue status --json`, `pueue log` |
-| Git       | worktree registry and removal                              | `git worktree list --porcelain`    |
-| GitHub    | PRs, review, required checks, merge                        | `gh`                               |
-| Beads     | tasks and claims                                           | `bd ... --json`                    |
-| systemd   | each job's unit, and the timers that start operations      | `systemctl --user`                 |
+| Owner   | Owns                                                       | Read through                       |
+| ------- | ---------------------------------------------------------- | ---------------------------------- |
+| pueue   | the queue, its groups (pools), processes, terminal results | `pueue status --json`, `pueue log` |
+| Git     | worktree registry and removal                              | `git worktree list --porcelain`    |
+| GitHub  | PRs, review, required checks, merge                        | `gh`                               |
+| Beads   | tasks and claims                                           | `bd ... --json`                    |
+| systemd | each job's unit, and the timers that start operations      | `systemctl --user`                 |
 
 agentctl itself owns the project descriptors (`.agentctl/project.toml`), each
 job's launch input and result artifacts, and the `view` screen.
@@ -27,13 +27,13 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project list \| get [p] \| operations [p]`                                                   | the configured descriptors                                                                                                                                                                                                                                                                           |
 | `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--priority N] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first |
-| `owners [--unowned] [--sizes]`                                                                   | each entry under `/realm/tmp/work`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                                                 |
+| `owners [--unowned] [--sizes]`                                                                | each entry under `/realm/tmp/work`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                                                |
 | `job list [--project p] [--active] [--all]`                                                   | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
 | `job snapshot [--limit N]`                                                                    | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                   | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
 | `job clean <id> \| --all-terminal`                                                            | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; inputs and output stay                                                                                                                                                                                  |
 | `worktree clean [p] [--path P]`                                                               | retire completed checkouts whose work is published, keeping any with unpublished or uncommitted work                                                                                                                                                                                                 |
-| `worktree build-output [--root D] [--expire-idle-days N [--apply]]` | what each checkout's build output occupies and when it was last used; with `--expire-idle-days`, remove that output for idle checkouts (a dry run without `--apply`) |
+| `worktree build-output [--root D] [--expire-idle-days N [--apply]]`                           | what each checkout's build output occupies and when it was last used; with `--expire-idle-days`, remove that output for idle checkouts (a dry run without `--apply`)                                                                                                                                 |
 | `view [p]`                                                                                    | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
 | `events tail [--lines N] [--follow] [--project p]`                                            | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
 | `pools apply`                                                                                 | write the declared pool widths into the running pueued                                                                                                                                                                                                                                               |
@@ -153,16 +153,16 @@ Each invocation gets `jobs/<ref>.attempts/<n>/`:
 Jobs from before attempt directories existed keep their plain files as
 attempt 1. A retry never overwrites an earlier attempt.
 
-| Outcome     | Exit | Meaning                                                          |
-| ----------- | ---- | ---------------------------------------------------------------- |
-| `success`   | 0    | the command exited 0                                             |
-| `failed`    | n    | the command's exit status                                        |
-| `timeout`   | 124  | `RuntimeMaxSec` expired                                          |
-| `cancelled` | 130  | the job was cancelled                                            |
-| `vanished`  | 126  | the unit's terminal status could not be observed                 |
-| (refused)   | 125  | refused before starting (vanished workdir, unresolvable command) |
-| `out-of-memory` | 121 | the kernel killed the unit (`Result=oom-kill`) |
-| `incomplete` | 122 | the command exited 0, but a declared assignment has no finished result |
+| Outcome         | Exit | Meaning                                                                |
+| --------------- | ---- | ---------------------------------------------------------------------- |
+| `success`       | 0    | the command exited 0                                                   |
+| `failed`        | n    | the command's exit status                                              |
+| `timeout`       | 124  | `RuntimeMaxSec` expired                                                |
+| `cancelled`     | 130  | the job was cancelled                                                  |
+| `vanished`      | 126  | the unit's terminal status could not be observed                       |
+| (refused)       | 125  | refused before starting (vanished workdir, unresolvable command)       |
+| `out-of-memory` | 121  | the kernel killed the unit (`Result=oom-kill`)                         |
+| `incomplete`    | 122  | the command exited 0, but a declared assignment has no finished result |
 
 An `out-of-memory` job records a kernel kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
 The kernel log (`journalctl -k`) says whether the kill was at the agent
@@ -409,8 +409,8 @@ generation; reboot remains a separate action.
 | `cache`               | `none` (default), or `tree+environment` to answer a request from an active or successful job with the same clean content tree, environment and arguments, in any checkout of the project and at any commit; after the queue entry is cleaned, its retained outcome still answers (`<state_dir>/results/` maps each request key to its newest job) |
 | `scratch`             | `nvme` (default) or `tmpfs`                                                                                                                                                                                                                                                                                                                       |
 | `unit_properties`     | resource limits for the unit, e.g. `["MemoryMax=3G", "IOReadBandwidthMax=/realm 20M"]`                                                                                                                                                                                                                                                            |
-| `announce`            | `true` for an operation that changes the live machine: its caller is told which other announced jobs are queued or running |
-| `retry_after_reboot` | `true` permits automatic retry of a captured attempt killed by reboot. The default is false. |
+| `announce`            | `true` for an operation that changes the live machine: its caller is told which other announced jobs are queued or running                                                                                                                                                                                                                        |
+| `retry_after_reboot`  | `true` permits automatic retry of a captured attempt killed by reboot. The default is false.                                                                                                                                                                                                                                                      |
 
 Unknown operation fields are ignored with a warning.
 

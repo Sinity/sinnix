@@ -150,7 +150,9 @@ def fit(
     anchors = [anchor_theta.get(sid, 0.0) if anchor_theta else 0.0 for sid in ids]
     anchor_alpha = [math.exp(value) for value in anchors]
     ability = [
-        initial_theta.get(sid, anchors[i]) if initial_theta and by_item[i] else anchors[i]
+        initial_theta.get(sid, anchors[i])
+        if initial_theta and by_item[i]
+        else anchors[i]
         for i, sid in enumerate(ids)
     ]
     alpha = [math.exp(value) for value in ability]

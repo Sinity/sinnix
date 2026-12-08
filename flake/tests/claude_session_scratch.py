@@ -99,7 +99,9 @@ class SessionScratch(unittest.TestCase):
         )
         self.assertLess(time.monotonic() - started, 5)
         deadline = time.monotonic() + 20
-        while any(t.exists() for t in self.trees[ENDED]) and time.monotonic() < deadline:
+        while (
+            any(t.exists() for t in self.trees[ENDED]) and time.monotonic() < deadline
+        ):
             time.sleep(0.05)
         self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
         self.assertTrue(all(tree.exists() for tree in self.trees[OTHER]))

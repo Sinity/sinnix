@@ -29,7 +29,9 @@ def notify_desktop(
     """Best-effort desktop notification; True when at least one delivery
     succeeded. Never raises — notification is advisory by definition.
     """
-    exe = NOTIFY_SEND if not NOTIFY_SEND.startswith("@") else shutil.which("notify-send")
+    exe = (
+        NOTIFY_SEND if not NOTIFY_SEND.startswith("@") else shutil.which("notify-send")
+    )
     if exe is None:
         return False
     args = [exe, f"--urgency={urgency}", f"--app-name={app_name}", title, body]

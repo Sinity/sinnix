@@ -20,7 +20,11 @@ def test_largest_local_reopens_with_winner_and_supports_undo(tmp_path, monkeypat
     session = Session(source, state_root=state)
     largest, second = session.pair
     assert (Path(largest.path).name, Path(second.path).name) == ("4.png", "3.png")
-    assert (session.status, session.progress, session.progress_label) == ("", (2, 5), "2 of 5 shown")
+    assert (session.status, session.progress, session.progress_label) == (
+        "",
+        (2, 5),
+        "2 of 5 shown",
+    )
     with pytest.raises(RuntimeError, match="already open"):
         Session(source, state_root=state)
     session.prefer(1)
@@ -130,7 +134,10 @@ def test_title_keeps_ordered_file_ids_and_filename_endings():
     title = comparison_title("Library", (left, right))
     assert title.startswith("Compare · Library · L #25 Start ")
     assert "\n" not in title and "_left.mp4 · R #14 Right.mp4" in title
-    assert comparison_title("Library", (None, right)) == "Compare · Library · L empty · R #14 Right.mp4"
+    assert (
+        comparison_title("Library", (None, right))
+        == "Compare · Library · L empty · R #14 Right.mp4"
+    )
     assert comparison_title("", (None, None)) == "Compare"
 
 
@@ -158,12 +165,16 @@ def test_stash_ranks_scenes_and_migrates_an_old_file_pass(tmp_path):
 
     source = StashSource(["adapter"])
     source.files = {
-        "1": Item("1", "Primary", scene_id="10", size=10,
-                  projection_kind="vr", identity={"primary": True}),
-        "2": Item("2", "Alternative", scene_id="10", size=20,
-                  projection_kind="vr"),
-        "3": Item("3", "Second scene", scene_id="20", size=30,
-                  projection_kind="vr"),
+        "1": Item(
+            "1",
+            "Primary",
+            scene_id="10",
+            size=10,
+            projection_kind="vr",
+            identity={"primary": True},
+        ),
+        "2": Item("2", "Alternative", scene_id="10", size=20, projection_kind="vr"),
+        "3": Item("3", "Second scene", scene_id="20", size=30, projection_kind="vr"),
     }
     source.passes = {"vr": {"pair": {"left": "1", "right": "2"}, "seen": ["1", "2"]}}
     session = Session(source, state_root=tmp_path)
@@ -181,8 +192,14 @@ def test_stash_copy_removal_preserves_scene_and_undo_across_reopen(tmp_path):
     source = StashSource(["adapter"])
     source.passes = {}
     source.files = {
-        "1": Item("1", "Primary", scene_id="10", size=50,
-                  projection_kind="vr", identity={"primary": True}),
+        "1": Item(
+            "1",
+            "Primary",
+            scene_id="10",
+            size=50,
+            projection_kind="vr",
+            identity={"primary": True},
+        ),
         "2": Item("2", "Alternative", scene_id="10", size=20, projection_kind="vr"),
         "3": Item("3", "Second scene", scene_id="20", size=30, projection_kind="vr"),
         "4": Item("4", "Challenger", scene_id="30", size=15, projection_kind="vr"),
@@ -228,12 +245,23 @@ def test_stash_targeted_scene_merge_preserves_survivor(tmp_path, order):
         def roster(op, *, scenes):
             assert op == "roster" and scenes == ["10", "20"]
             return {
-                "groups": [{
-                    "id": "20", "play_count": 0, "files": [
-                        {"id": "2", "basename": "Surviving scene", "path": "/fixture.mp4",
-                         "size": 30, "kind": "vr", "projection": "equirect", "primary": True},
-                    ],
-                }],
+                "groups": [
+                    {
+                        "id": "20",
+                        "play_count": 0,
+                        "files": [
+                            {
+                                "id": "2",
+                                "basename": "Surviving scene",
+                                "path": "/fixture.mp4",
+                                "size": 30,
+                                "kind": "vr",
+                                "projection": "equirect",
+                                "primary": True,
+                            },
+                        ],
+                    }
+                ],
                 "origin": "http://localhost",
                 "scene_aliases": {"10": "20"},
             }
@@ -259,7 +287,9 @@ def test_stash_tag_scopes_resume_independent_passes(tmp_path):
         str(i): Item(str(i), f"Clip {i}", scene_id=str(i), size=i, projection_kind=kind)
         for i, kind in enumerate(("flat", "flat", "flat", "flat", "vr"), 1)
     }
-    source.tags = {str(i): [{"id": 17, "name": "Night", "aliases": ["Dark"]}] for i in (1, 2, 5)}
+    source.tags = {
+        str(i): [{"id": 17, "name": "Night", "aliases": ["Dark"]}] for i in (1, 2, 5)
+    }
     source.facets = {
         "1": {"tag:17": "Night", "performer:3": "Person"},
         "2": {"tag:17": "Night", "performer:3": "Person"},
@@ -292,8 +322,14 @@ def test_stash_tag_scopes_resume_independent_passes(tmp_path):
         assert session.collection == "tag:17"
         session.undo()
         assert displayed(session) == ("2", "1")
-        session.saved_views = [{"name": "Fixture", "kind": "video", "order": "largest",
-                                "filter": "performer:3+tag:17"}]
+        session.saved_views = [
+            {
+                "name": "Fixture",
+                "kind": "video",
+                "order": "largest",
+                "filter": "performer:3+tag:17",
+            }
+        ]
         session.set_scope("vr")
         session.open_view("Fixture")
         assert session.scope == "flat" and session.collection == "performer:3+tag:17"

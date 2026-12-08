@@ -15,8 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from sinnix_runtime import health
-from sinnix_runtime import status
+from sinnix_runtime import health, status
 
 UTC_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 SENTINEL = "1999-12-31T23:59:58Z"

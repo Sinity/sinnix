@@ -22,7 +22,6 @@ import json
 import os
 import re
 import sys
-
 import tomllib
 
 # What decides which program a tool server is.
@@ -85,7 +84,8 @@ def main(argv):
     disabled = {}
     for name, table in tables.items():
         if table != {"enabled": False} and not (
-            name == "github" and name not in declared_tables
+            name == "github"
+            and name not in declared_tables
             and table == {"enabled": False, "command": "mcp-github"}
         ):
             continue
@@ -106,7 +106,9 @@ def main(argv):
     expected["mcp_servers"].update(disabled)
     new_text = without_tables(text, names)
     for name, table in disabled.items():
-        new_text += f"\n[mcp_servers.{json.dumps(name, ensure_ascii=False)}]\nenabled = false\n"
+        new_text += (
+            f"\n[mcp_servers.{json.dumps(name, ensure_ascii=False)}]\nenabled = false\n"
+        )
         for key in ("command", "url"):
             if key in table:
                 new_text += f"{key} = {json.dumps(table[key], ensure_ascii=False)}\n"

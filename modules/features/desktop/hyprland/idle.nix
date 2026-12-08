@@ -4,8 +4,7 @@
 # Hypridle owns the ordered OLED power and lock stages. Media and game
 # inhibitors remain in the Hyprland rules module.
 #
-_:
-{
+_: {
   services.hypridle = {
     enable = true;
     settings = {

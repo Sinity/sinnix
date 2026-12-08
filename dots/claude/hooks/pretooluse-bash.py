@@ -65,9 +65,16 @@ def is_absolute(value):
 
 def has_absolute_option(segment, names):
     for position, option in enumerate(segment):
-        if option in names and position + 1 < len(segment) and is_absolute(segment[position + 1]):
+        if (
+            option in names
+            and position + 1 < len(segment)
+            and is_absolute(segment[position + 1])
+        ):
             return True
-        if any(option.startswith(name + "=") and is_absolute(option.split("=", 1)[1]) for name in names):
+        if any(
+            option.startswith(name + "=") and is_absolute(option.split("=", 1)[1])
+            for name in names
+        ):
             return True
     return False
 
@@ -84,31 +91,47 @@ def bd_guard(command, cwd, **_):
         if token in SEPARATORS:
             command_start = True
             continue
-        if command_start and token == "bd" and index + 1 < len(tokens) and tokens[index + 1] == "update":
+        if (
+            command_start
+            and token == "bd"
+            and index + 1 < len(tokens)
+            and tokens[index + 1] == "update"
+        ):
             end = index + 2
             while end < len(tokens) and tokens[end] not in SEPARATORS:
                 end += 1
             for option in tokens[index + 2 : end]:
-                if option in replace_flags or any(option.startswith(flag + "=") for flag in replace_flags):
-                    return ("bd update replace-writes blocked: use --append-notes for note history, --design-file or --body-file for file-backed updates, or read-modify-write when replacing a field is intentional.")
+                if option in replace_flags or any(
+                    option.startswith(flag + "=") for flag in replace_flags
+                ):
+                    return "bd update replace-writes blocked: use --append-notes for note history, --design-file or --body-file for file-backed updates, or read-modify-write when replacing a field is intentional."
         if in_worktree:
             end = index + 1
             while end < len(tokens) and tokens[end] not in SEPARATORS:
                 end += 1
             segment = tokens[index:end]
-            if token == "git" and "commit" in segment and not has_absolute_option(segment, {"-C"}):
-                return ("wrong-checkout guard: git commit from a worktree requires git -C /absolute/repository; verify the checkout before committing.")
+            if (
+                token == "git"
+                and "commit" in segment
+                and not has_absolute_option(segment, {"-C"})
+            ):
+                return "wrong-checkout guard: git commit from a worktree requires git -C /absolute/repository; verify the checkout before committing."
             if token == "bd" and "export" in segment:
-                if not has_absolute_option(segment, {"-C", "--directory"}) and not has_absolute_option(segment, {"-o", "--output"}):
-                    return ("wrong-checkout guard: bd export from a worktree requires bd -C /absolute/repository export or -o /absolute/output.")
+                if not has_absolute_option(
+                    segment, {"-C", "--directory"}
+                ) and not has_absolute_option(segment, {"-o", "--output"}):
+                    return "wrong-checkout guard: bd export from a worktree requires bd -C /absolute/repository export or -o /absolute/output."
         command_start = False
     return None
 
 
 def install_guard(command, **_):
     """Imperative package installs, at command start or after a separator."""
-    if any_line(r"(^|[;&|]\s*)(nix\s+profile\s+(install|add|remove)|cargo\s+install|pip3?\s+install|npm\s+install\s+-g)", command):
-        return ("Use declarative config instead of imperative install")
+    if any_line(
+        r"(^|[;&|]\s*)(nix\s+profile\s+(install|add|remove)|cargo\s+install|pip3?\s+install|npm\s+install\s+-g)",
+        command,
+    ):
+        return "Use declarative config instead of imperative install"
     return None
 
 
@@ -116,7 +139,7 @@ def force_push_guard(command, **_):
     """Bare force-push; --force-with-lease and --force-if-includes stay allowed."""
     # The flag must belong to the push itself: stop at a command separator.
     if any_line(r"git\s+push\b[^;&|]*\s(-f|--force)(\s|$)", command):
-        return ("Bare force-push blocked — use --force-with-lease or --force-if-includes")
+        return "Bare force-push blocked — use --force-with-lease or --force-if-includes"
     return None
 
 
@@ -144,7 +167,11 @@ def git_guard(stripped, **_):
     hooked = {"commit", "push", "merge", "rebase", "am", "cherry-pick", "revert"}
     for segment in segments:
         index = 0
-        while index < len(segment) and "=" in segment[index] and not segment[index].startswith("-"):
+        while (
+            index < len(segment)
+            and "=" in segment[index]
+            and not segment[index].startswith("-")
+        ):
             index += 1
         if index >= len(segment) or os.path.basename(segment[index]) != "git":
             continue
@@ -176,11 +203,11 @@ def git_guard(stripped, **_):
                 elif re.fullmatch(r"-[a-zA-Z]*[mFcCt]", token):
                     values_follow = True
         if (subcommand in hooked and "--no-verify" in rest) or short_n or hooks_moved:
-            return ("git hook bypass blocked (--no-verify, commit -n, or -c core.hooksPath): it skips the repository's hooks. Fix what the hook reports and run it again.")
+            return "git hook bypass blocked (--no-verify, commit -n, or -c core.hooksPath): it skips the repository's hooks. Fix what the hook reports and run it again."
         if subcommand == "stash":
             action = rest[0] if rest and not rest[0].startswith("-") else "push"
             if action in {"push", "save"} and "--" not in rest:
-                return ("git stash without paths blocked: it sweeps every uncommitted change in the checkout, including other agents' and the operator's. Commit your work on a branch, or stash only your own paths: git stash push -m <reason> -- <paths>.")
+                return "git stash without paths blocked: it sweeps every uncommitted change in the checkout, including other agents' and the operator's. Commit your work on a branch, or stash only your own paths: git stash push -m <reason> -- <paths>."
     return None
 
 
@@ -209,8 +236,15 @@ def poll_guard(command, stripped, background, harness, **_):
         return None
     # The sleep must sit inside the loop body: between `do` and the next `done`.
     flat = stripped.replace("\n", " ")
-    if re.search(r"""(^|[;&|({\s'"])(until|while|for)\s.*?[;\s]do\s(?:(?!\bdone\b).)*\bsleep\s+[0-9]""", flat):
-        return ("Foreground polling loop blocked: every round re-reads the whole context. " + POLL_ADVICE[harness] + " If a short, bounded foreground poll is genuinely needed, add a comment '# poll-ok: <reason>' to the command.")
+    if re.search(
+        r"""(^|[;&|({\s'"])(until|while|for)\s.*?[;\s]do\s(?:(?!\bdone\b).)*\bsleep\s+[0-9]""",
+        flat,
+    ):
+        return (
+            "Foreground polling loop blocked: every round re-reads the whole context. "
+            + POLL_ADVICE[harness]
+            + " If a short, bounded foreground poll is genuinely needed, add a comment '# poll-ok: <reason>' to the command."
+        )
     return None
 
 
@@ -226,7 +260,7 @@ def store_glob_guard(stripped, **_):
     quoted patterns handed to a lazy tool (find -name, rg --glob) stay allowed.
     """
     if any_line(r"""(^|[^'"])/nix/store/[^\s'"]*[*?]""", stripped):
-        return ("Shell glob over /nix/store blocked: ~219k entries make the shell stat the whole store before your command runs (this has OOMed the host twice). Use 'find /nix/store -maxdepth 1 -name PATTERN' which streams, or resolve the one store path first (nix eval --raw, readlink, nix-locate) and search under that.")
+        return "Shell glob over /nix/store blocked: ~219k entries make the shell stat the whole store before your command runs (this has OOMed the host twice). Use 'find /nix/store -maxdepth 1 -name PATTERN' which streams, or resolve the one store path first (nix eval --raw, readlink, nix-locate) and search under that."
     return None
 
 
@@ -243,8 +277,11 @@ def bootloader_lock_guard(stripped, **_):
     session. 'flashing unlock' stays allowed. Anchored at a command position
     with only known wrapper prefixes, so prose mentioning it is not caught.
     """
-    if any_line(r"(^|[;&|])\s*(sudo\s+|doas\s+|time\s+|command\s+|env\s+[^\s;&|]+\s+)*[^\s;&|]*\bfastboot\b[^;&|]*\b(flashing\s+lock(_critical)?|oem\s+lock)\b", stripped):
-        return ("Bootloader relock blocked: this device runs a custom ROM on an unlocked bootloader, so locking makes it demand Xiaomi-signed boot images it does not have -- it will neither boot nor accept flashes, which is a hard brick needing EDL 9008 + an authorized Mi account. Relock is only safe after restoring the full stock HyperOS fastboot ROM and confirming it boots green. If that is genuinely what you are doing, run the lock command outside an agent session.")
+    if any_line(
+        r"(^|[;&|])\s*(sudo\s+|doas\s+|time\s+|command\s+|env\s+[^\s;&|]+\s+)*[^\s;&|]*\bfastboot\b[^;&|]*\b(flashing\s+lock(_critical)?|oem\s+lock)\b",
+        stripped,
+    ):
+        return "Bootloader relock blocked: this device runs a custom ROM on an unlocked bootloader, so locking makes it demand Xiaomi-signed boot images it does not have -- it will neither boot nor accept flashes, which is a hard brick needing EDL 9008 + an authorized Mi account. Relock is only safe after restoring the full stock HyperOS fastboot ROM and confirming it boots green. If that is genuinely what you are doing, run the lock command outside an agent session."
     return None
 
 
@@ -253,9 +290,11 @@ def pool_control_guard(stripped, **_):
     if "SINNIX_POOL_CONTROL=1" in stripped:
         return None
     start = r"(^|[;&|]\s*)(sudo\s+(-n\s+)?)?"
-    if any_line(start + r"pueue\s+(pause|start|parallel|clean|reset)\b", stripped) or any_line(
-        start + r"pueue\s+kill\b[^;&|]*\s(-g|--group|-a|--all)\b", stripped
-    ) or any_line(start + r"agentctl\s+pools\s+apply\b", stripped):
+    if (
+        any_line(start + r"pueue\s+(pause|start|parallel|clean|reset)\b", stripped)
+        or any_line(start + r"pueue\s+kill\b[^;&|]*\s(-g|--group|-a|--all)\b", stripped)
+        or any_line(start + r"agentctl\s+pools\s+apply\b", stripped)
+    ):
         return (
             "Job pools are shared by every agent on this host: do not pause, resume, resize or empty one. "
             "Cancel only your own job with `agentctl job cancel`. A coordinator changing pool state on purpose "
@@ -283,7 +322,9 @@ def main():
         return
     if not isinstance(payload, dict):
         return
-    harness = sys.argv[1] if sys.argv[1:2] and sys.argv[1] in POLL_ADVICE else "claude-code"
+    harness = (
+        sys.argv[1] if sys.argv[1:2] and sys.argv[1] in POLL_ADVICE else "claude-code"
+    )
     if harness == "antigravity":
         call = payload.get("toolCall")
         args = call.get("args") if isinstance(call, dict) else None
@@ -311,13 +352,17 @@ def main():
             if harness == "antigravity":
                 print(json.dumps({"decision": "deny", "reason": reason}))
                 return
-            print(json.dumps({
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }
-            }))
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "PreToolUse",
+                            "permissionDecision": "deny",
+                            "permissionDecisionReason": reason,
+                        }
+                    }
+                )
+            )
             return
     if harness == "antigravity":
         print(json.dumps({"decision": "allow"}))

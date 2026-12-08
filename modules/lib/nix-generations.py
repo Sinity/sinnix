@@ -1,10 +1,10 @@
 """Select expired links from the NixOS system profile."""
 
 import argparse
-from datetime import date, datetime, timedelta
-from pathlib import Path
 import re
 import subprocess
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
 
 def expired(profile: Path, protected: set[Path], today: date) -> list[int]:

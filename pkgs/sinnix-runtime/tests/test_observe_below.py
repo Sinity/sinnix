@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from sinnix_lib.process import Result
 from sinnix_runtime.observe import cli, render
 from sinnix_runtime.observe.sources import below
@@ -60,7 +59,9 @@ def test_dump_fields_are_individual_arguments_and_preserve_measurements(monkeypa
     }
     process = result["process_peaks"][0]
     assert (process["pid"], process["max_rw_bps"], process["max_rss_bytes"]) == (
-        42, 1024, 2048
+        42,
+        1024,
+        2048,
     )
     assert process["cmdline"] == "worker --fixture"
 
@@ -79,7 +80,8 @@ def test_failed_dump_retains_partial_history_and_reaches_reports(
         if argv[2] == "cgroup":
             return Result(tuple(argv), returncode, "", stderr, error=error)
         return Result(
-            tuple(argv), 0,
+            tuple(argv),
+            0,
             "2026-01-01 12:00:00\t42\tworker\tSLEEPING\t/worker\t8\t16\t1\tworker\n",
             "",
         )
@@ -89,12 +91,16 @@ def test_failed_dump_retains_partial_history_and_reaches_reports(
     assert result["available"] is True
     assert result["process_peaks"][0]["pid"] == 42
     assert result["gaps"] == ["below.history.cgroup.failed"]
-    assert result["errors"] == {
-        "cgroup": {"returncode": returncode, "reason": reason}
-    }
+    assert result["errors"] == {"cgroup": {"returncode": returncode, "reason": reason}}
     assert cli._sources({}, {}, below=result)["below"]["errors"] == result["errors"]
-    report = {"generated_at": "fixture", "window": {"since": "fixture"}, "below": result}
-    assert f"cgroup dump failed: exit={returncode} {reason}" in render.render_human(report)
+    report = {
+        "generated_at": "fixture",
+        "window": {"since": "fixture"},
+        "below": result,
+    }
+    assert f"cgroup dump failed: exit={returncode} {reason}" in render.render_human(
+        report
+    )
 
 
 def test_successful_empty_history_is_distinct_from_command_failure(monkeypatch):

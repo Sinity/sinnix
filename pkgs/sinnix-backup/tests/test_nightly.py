@@ -145,5 +145,3 @@ def test_daily_marker_skips_only_with_current_policy(
     code, captured, calls = fixture.run()
     assert code == 0, captured.out + captured.err
     assert ["start", unit] in calls
-
-

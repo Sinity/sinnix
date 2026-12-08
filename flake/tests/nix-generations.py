@@ -1,10 +1,10 @@
 """Generation selection with synthetic profile links and two protected systems."""
 
-from datetime import date, datetime
 import os
-from pathlib import Path
 import runpy
 import sys
+from datetime import date, datetime
+from pathlib import Path
 
 expired = runpy.run_path(sys.argv[1])["expired"]
 profile = Path.cwd() / "system"

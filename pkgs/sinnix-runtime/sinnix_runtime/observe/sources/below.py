@@ -71,7 +71,9 @@ def collect_below(
         if not dump.ok:
             result.setdefault("errors", {})["cgroup"] = {
                 "returncode": dump.returncode,
-                "reason": (dump.error or dump.stderr.strip() or "below dump failed")[:1000],
+                "reason": (dump.error or dump.stderr.strip() or "below dump failed")[
+                    :1000
+                ],
             }
 
     cgroup_by_path: dict[str, dict[str, Any]] = {}
@@ -138,7 +140,9 @@ def collect_below(
         if not dump.ok:
             result.setdefault("errors", {})["process"] = {
                 "returncode": dump.returncode,
-                "reason": (dump.error or dump.stderr.strip() or "below dump failed")[:1000],
+                "reason": (dump.error or dump.stderr.strip() or "below dump failed")[
+                    :1000
+                ],
             }
 
     process_by_pid: dict[str, dict[str, Any]] = {}
@@ -173,9 +177,7 @@ def collect_below(
     )[:limit]
     result["available"] = bool(result["cgroup_peaks"] or result["process_peaks"])
     if result.get("errors"):
-        result["gaps"] = [
-            f"below.history.{kind}.failed" for kind in result["errors"]
-        ]
+        result["gaps"] = [f"below.history.{kind}.failed" for kind in result["errors"]]
     elif not result["available"]:
         result["gaps"] = ["below.history.no_samples"]
     return result

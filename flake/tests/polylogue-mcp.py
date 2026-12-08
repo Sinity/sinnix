@@ -44,7 +44,9 @@ def main():
         tools = {tool["name"]: tool for tool in response(process, 2)["tools"]}
         assert {"polylogue_read", "polylogue_write", "polylogue_act"} <= tools.keys()
         read = tools["polylogue_read"]["inputSchema"]
-        assert {"rows", "status", "help"} <= set(read["properties"]["operation"]["enum"])
+        assert {"rows", "status", "help"} <= set(
+            read["properties"]["operation"]["enum"]
+        )
         arguments = read["properties"]["arguments"]["properties"]
         assert {"selection", "steps"} <= arguments.keys()
         assert "arguments" in read["required"]

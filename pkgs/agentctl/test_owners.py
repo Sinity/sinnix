@@ -6,7 +6,6 @@ import hashlib
 import os
 import subprocess
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 from agentctl import owners
@@ -32,9 +31,7 @@ def layout(tmp_path, monkeypatch, fake_pueue, config, scratch_roots):
 
 
 def rows_by_path(listing):
-    return {
-        row["path"]: row for rows in listing["sections"].values() for row in rows
-    }
+    return {row["path"]: row for rows in listing["sections"].values() for row in rows}
 
 
 def test_job_scratch_is_owned_while_its_job_runs(layout, config):
@@ -121,17 +118,35 @@ def test_worktrees_and_compiler_targets_need_a_registration(layout, config, tmp_
     subprocess.run(
         ["git", "-C", str(repository), "commit", "-q", "--allow-empty", "-m", "base"],
         check=True,
-        env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x",
-             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x"},
+        env={
+            **os.environ,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@x",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@x",
+        },
     )
     registered = worktrees / "registered"
     subprocess.run(
-        ["git", "-C", str(repository), "worktree", "add", "-q", "--detach", str(registered)],
+        [
+            "git",
+            "-C",
+            str(repository),
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            str(registered),
+        ],
         check=True,
     )
     (worktrees / "leftover").mkdir()
     for checkout in (registered, worktrees / "removed"):
-        entry = cache / str(os.getuid()) / hashlib.sha256(str(checkout).encode()).hexdigest()[:32]
+        entry = (
+            cache
+            / str(os.getuid())
+            / hashlib.sha256(str(checkout).encode()).hexdigest()[:32]
+        )
         (entry / "target").mkdir(parents=True)
         (entry / "checkout").write_text(f"{checkout}\n")
     rows = rows_by_path(owners.report(config))
@@ -141,5 +156,7 @@ def test_worktrees_and_compiler_targets_need_a_registration(layout, config, tmp_
         row["state"].split(";")[0]: row["owner"]
         for row in owners.report(config)["sections"]["compiler_targets"]
     }
-    assert targets["compiler target of an existing checkout"] == f"checkout {registered}"
+    assert (
+        targets["compiler target of an existing checkout"] == f"checkout {registered}"
+    )
     assert targets[f"checkout {worktrees / 'removed'} is gone"] is None

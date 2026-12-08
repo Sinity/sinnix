@@ -782,7 +782,9 @@ def cmd_prepare_relocation(args: argparse.Namespace) -> int:
             elif stat.S_ISDIR(mode):
                 kind = "collection"
             else:
-                raise CatalogError(f"uncatalogued move source is not a regular file or directory: {source}")
+                raise CatalogError(
+                    f"uncatalogued move source is not a regular file or directory: {source}"
+                )
             asset = {
                 "id": str(uuid.uuid4()),
                 "kind": kind,
@@ -793,11 +795,13 @@ def cmd_prepare_relocation(args: argparse.Namespace) -> int:
                 "previous_paths": [],
                 "tags": [],
                 "relations": [],
-                "inspections": [{
-                    "method": "metadata",
-                    "scope": "explicit move root; filesystem identity only",
-                    "basis": "Prepared relocation observation",
-                }],
+                "inspections": [
+                    {
+                        "method": "metadata",
+                        "scope": "explicit move root; filesystem identity only",
+                        "basis": "Prepared relocation observation",
+                    }
+                ],
                 "uncertainties": ["Historical payload continuity is not asserted."],
                 "coverage": {
                     "status": "metadata_only",
@@ -893,8 +897,13 @@ def cmd_relocate_batch(args: argparse.Namespace) -> int:
         sources = {move["source"] for move in receipt["moves"]}
         for asset in receipt.get("new_assets", []):
             check_asset(asset, require_path=False)
-            if asset["current_path"] not in sources or asset["current_path"] in current_paths:
-                raise CatalogError("new relocation asset is not an unregistered move root")
+            if (
+                asset["current_path"] not in sources
+                or asset["current_path"] in current_paths
+            ):
+                raise CatalogError(
+                    "new relocation asset is not an unregistered move root"
+                )
             if asset.get("previous_paths") or asset.get("relocations"):
                 raise CatalogError("new relocation asset must not assert prior history")
             current_paths.add(asset["current_path"])

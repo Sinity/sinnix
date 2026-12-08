@@ -4,14 +4,14 @@ Loaded by pi as a local package (`modules/features/dev/agents/pi.nix` lists it
 in pi's settings). Pi runs the TypeScript directly, so an edit is live after
 `/reload`.
 
-| File                         | What it adds                                                                                                     |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `extensions/guard.ts`        | Runs every `bash` tool call through `dots/claude/hooks/pretooluse-bash.py`, the guard Claude Code and Codex use. |
-| `extensions/ask.ts`          | `ask_operator`: the model asks one question in a fixed shape and gets the answer back as data.                   |
-| `extensions/compare.ts`      | `/compare <domain>` and `rank_options`: pairwise comparison over `sinnix-rank`.                                  |
-| `extensions/presets.ts`      | `--preset <name>` and `/preset`: named modes read from `presets/`.                                               |
-| `extensions/loom.ts`         | `/loom` creates and compares real Pi session-tree branches from configured ChatGPT OAuth models (interactive only).                  |
-| `extensions/plan-billing.ts` | Stops a Claude Code turn that was charged to usage credits instead of the plan.                                  |
+| File                         | What it adds                                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `extensions/guard.ts`        | Runs every `bash` tool call through `dots/claude/hooks/pretooluse-bash.py`, the guard Claude Code and Codex use.    |
+| `extensions/ask.ts`          | `ask_operator`: the model asks one question in a fixed shape and gets the answer back as data.                      |
+| `extensions/compare.ts`      | `/compare <domain>` and `rank_options`: pairwise comparison over `sinnix-rank`.                                     |
+| `extensions/presets.ts`      | `--preset <name>` and `/preset`: named modes read from `presets/`.                                                  |
+| `extensions/loom.ts`         | `/loom` creates and compares real Pi session-tree branches from configured ChatGPT OAuth models (interactive only). |
+| `extensions/plan-billing.ts` | Stops a Claude Code turn that was charged to usage credits instead of the plan.                                     |
 
 ## Front ends
 

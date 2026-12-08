@@ -64,7 +64,15 @@ stdenv.mkDerivation {
       --suffix LD_LIBRARY_PATH : /run/opengl-driver/lib \
       --set QSG_RHI_BACKEND opengl \
       --prefix QML_IMPORT_PATH : "$out/lib/qt-6/qml" \
-      --prefix PATH : ${lib.makeBinPath ([ ffmpeg systemd ] ++ rankDesktopTools)} \
+      --prefix PATH : ${
+        lib.makeBinPath (
+          [
+            ffmpeg
+            systemd
+          ]
+          ++ rankDesktopTools
+        )
+      } \
       --add-flags "$out/share/sinnix-rank/main.py" "''${qtWrapperArgs[@]}"
   '';
   dontWrapQtApps = true;

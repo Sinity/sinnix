@@ -220,18 +220,40 @@ def test_projected_preview_uses_single_eye_and_override_changes_cache(cache):
     source = root / "grid_LR_180.mp4"
     subprocess.run(
         [
-            "ffmpeg", "-v", "error", "-f", "lavfi",
-            "-i", "color=red:s=128x128:d=1",
-            "-f", "lavfi", "-i", "color=blue:s=128x128:d=1",
-            "-filter_complex", "[0:v][1:v]hstack",
-            "-c:v", "libx264", str(source),
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=128x128:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=blue:s=128x128:d=1",
+            "-filter_complex",
+            "[0:v][1:v]hstack",
+            "-c:v",
+            "libx264",
+            str(source),
         ],
         check=True,
         timeout=10,
     )
     first = run(cache, "ensure", source)
     assert first.returncode == 0, first.stderr
-    projection(cache, "set", source, "--projection", "fisheye", "--layout", "sbs", "--hfov", 190, "--swap")
+    projection(
+        cache,
+        "set",
+        source,
+        "--projection",
+        "fisheye",
+        "--layout",
+        "sbs",
+        "--hfov",
+        190,
+        "--swap",
+    )
     second = run(cache, "ensure", source)
     assert second.returncode == 0, second.stderr
     assert first.stdout != second.stdout
@@ -239,8 +261,18 @@ def test_projected_preview_uses_single_eye_and_override_changes_cache(cache):
     def center_pixel(path):
         return subprocess.check_output(
             [
-                "ffmpeg", "-v", "error", "-i", path,
-                "-vf", "scale=2:2,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-",
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                path,
+                "-vf",
+                "scale=2:2,format=rgb24",
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-",
             ],
             timeout=10,
         )[:3]
@@ -266,7 +298,10 @@ def test_projected_preview_uses_single_eye_and_override_changes_cache(cache):
 )
 def test_filename_conventions(cache, filename, settings):
     actual = json.loads(projection(cache, "inspect", "--quick", filename))
-    assert tuple(actual[key] for key in ("projection", "layout", "hfov", "kind")) == settings
+    assert (
+        tuple(actual[key] for key in ("projection", "layout", "hfov", "kind"))
+        == settings
+    )
 
 
 def test_embedded_projection_and_eye_order_merge_with_filename_span(cache):
@@ -276,20 +311,31 @@ def test_embedded_projection_and_eye_order_merge_with_filename_span(cache):
         f"#!{sys.executable}\n"
         "import os, pathlib\n"
         "(pathlib.Path(os.environ['CALLS']) / 'probe').touch()\n"
-        "print('{\"streams\": [{\"side_data_list\": ["
-        "{\"side_data_type\": \"Spherical Mapping\", \"projection\": \"equirectangular\"},"
-        "{\"side_data_type\": \"Stereo 3D\", \"type\": \"side by side\", \"inverted\": 1}"
+        'print(\'{"streams": [{"side_data_list": ['
+        '{"side_data_type": "Spherical Mapping", "projection": "equirectangular"},'
+        '{"side_data_type": "Stereo 3D", "type": "side by side", "inverted": 1}'
         "]}]}')\n"
     )
     probe.chmod(0o755)
     source = videos / "grid_LR_180.mp4"
     source.touch()
-    expected = {"projection": "equirect", "layout": "sbs", "swap": True, "hfov": 180, "kind": "vr"}
+    expected = {
+        "projection": "equirect",
+        "layout": "sbs",
+        "swap": True,
+        "hfov": 180,
+        "kind": "vr",
+    }
     assert json.loads(projection(cache, "inspect", source)) == expected
     (calls / "probe").unlink()
     env = cache[3]
     bulk = subprocess.run(
-        [str(SCRIPT.with_name("video-projection")), "inspect", "--quick", "--paths-from-stdin"],
+        [
+            str(SCRIPT.with_name("video-projection")),
+            "inspect",
+            "--quick",
+            "--paths-from-stdin",
+        ],
         env=env,
         input=json.dumps([str(source)]),
         check=True,
@@ -305,7 +351,7 @@ def stub_probe(root, width, height):
     probe = root / "bin/ffprobe"
     probe.write_text(
         f"#!{sys.executable}\n"
-        f"print('{{\"streams\": [{{\"width\": {width}, \"height\": {height}}}]}}')\n"
+        f'print(\'{{"streams": [{{"width": {width}, "height": {height}}}]}}\')\n'
     )
     probe.chmod(0o755)
 
@@ -324,11 +370,18 @@ def test_undetermined_vr_projection_follows_frame_shape(cache, size, expected):
     source = videos / "scene_vr.mp4"
     source.touch()
     actual = json.loads(projection(cache, "inspect", source))
-    assert (actual["projection"], actual["layout"], actual["hfov"], actual.get("source")) == expected
+    assert (
+        actual["projection"],
+        actual["layout"],
+        actual["hfov"],
+        actual.get("source"),
+    ) == expected
     assert actual["kind"] == "vr"
 
 
-@pytest.mark.parametrize(("size", "projection_name"), [((8192, 4096), "equirect"), ((3840, 1080), "unknown")])
+@pytest.mark.parametrize(
+    ("size", "projection_name"), [((8192, 4096), "equirect"), ((3840, 1080), "unknown")]
+)
 def test_named_side_by_side_with_square_eyes_is_vr(cache, size, projection_name):
     root, videos, _calls, _env = cache
     stub_probe(root, *size)
@@ -341,7 +394,9 @@ def test_named_side_by_side_with_square_eyes_is_vr(cache, size, projection_name)
 def test_library_vr_evidence_and_overrides_with_frame_shape(cache):
     root, videos, _calls, env = cache
     stub_probe(root, 1920, 1080)
-    tagged, plain, corrected = (videos / name for name in ("tagged.mp4", "plain.mp4", "corrected_vr.mp4"))
+    tagged, plain, corrected = (
+        videos / name for name in ("tagged.mp4", "plain.mp4", "corrected_vr.mp4")
+    )
     for path in (tagged, plain, corrected):
         path.touch()
     projection(cache, "set", corrected, "--projection", "flat")
@@ -350,14 +405,32 @@ def test_library_vr_evidence_and_overrides_with_frame_shape(cache):
         {"path": str(corrected), "vr": True, "width": 5400, "height": 2700},
         str(plain),
     ]
-    bulk = json.loads(subprocess.run(
-        [str(SCRIPT.with_name("video-projection")), "inspect", "--quick", "--paths-from-stdin"],
-        env=env, input=json.dumps(entries), check=True, capture_output=True, text=True, timeout=10,
-    ).stdout)
-    assert (bulk[str(tagged)]["projection"], bulk[str(tagged)]["layout"]) == ("equirect", "sbs")
+    bulk = json.loads(
+        subprocess.run(
+            [
+                str(SCRIPT.with_name("video-projection")),
+                "inspect",
+                "--quick",
+                "--paths-from-stdin",
+            ],
+            env=env,
+            input=json.dumps(entries),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+    )
+    assert (bulk[str(tagged)]["projection"], bulk[str(tagged)]["layout"]) == (
+        "equirect",
+        "sbs",
+    )
     assert bulk[str(corrected)]["projection"] == "flat"
     assert bulk[str(plain)]["kind"] == "flat"
-    assert json.loads(projection(cache, "inspect", "--vr", plain))["projection"] == "unknown"
+    assert (
+        json.loads(projection(cache, "inspect", "--vr", plain))["projection"]
+        == "unknown"
+    )
 
 
 def test_catalog_uses_local_projection_index_without_media_path(cache):
@@ -366,24 +439,56 @@ def test_catalog_uses_local_projection_index_without_media_path(cache):
     source.touch()
     projection(cache, "set", source, "--projection", "flat")
     identity = source.stat()
-    entry = {"path": str(source), "size": identity.st_size,
-             "mod_time": datetime.fromtimestamp(identity.st_mtime_ns // 10**9, UTC).isoformat()}
+    entry = {
+        "path": str(source),
+        "size": identity.st_size,
+        "mod_time": datetime.fromtimestamp(
+            identity.st_mtime_ns // 10**9, UTC
+        ).isoformat(),
+    }
     cache_dir = Path(env["XDG_CACHE_HOME"]) / "video-projection" / "v1"
     cache_dir.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(os.fsencode(source)).hexdigest()
-    settings = {"projection": "equirect", "layout": "sbs", "swap": False, "hfov": 180, "kind": "vr"}
-    (cache_dir / (key + ".json")).write_text(json.dumps({
-        "identity": [identity.st_dev, identity.st_ino, identity.st_size,
-                     identity.st_mtime_ns, identity.st_ctime_ns],
-        "result": settings,
-    }))
+    settings = {
+        "projection": "equirect",
+        "layout": "sbs",
+        "swap": False,
+        "hfov": 180,
+        "kind": "vr",
+    }
+    (cache_dir / (key + ".json")).write_text(
+        json.dumps(
+            {
+                "identity": [
+                    identity.st_dev,
+                    identity.st_ino,
+                    identity.st_size,
+                    identity.st_mtime_ns,
+                    identity.st_ctime_ns,
+                ],
+                "result": settings,
+            }
+        )
+    )
     source.unlink()
 
     def catalog(row):
-        return json.loads(subprocess.run(
-            [str(SCRIPT.with_name("video-projection")), "inspect", "--catalog", "--paths-from-stdin"],
-            env=env, input=json.dumps([row]), check=True, capture_output=True, text=True, timeout=10,
-        ).stdout)[str(source)]
+        return json.loads(
+            subprocess.run(
+                [
+                    str(SCRIPT.with_name("video-projection")),
+                    "inspect",
+                    "--catalog",
+                    "--paths-from-stdin",
+                ],
+                env=env,
+                input=json.dumps([row]),
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout
+        )[str(source)]
 
     assert catalog(entry)["source"] == "override"
     projection(cache, "clear", source)
@@ -401,5 +506,7 @@ def test_batch_generates_every_frame_and_reports_them_in_order(cache):
     target = root / "sheet"
     result = run(cache, "batch", "--publish-dir", target, source, 5, 22, 39)
     assert result.returncode == 0
-    assert result.stdout.splitlines() == [f"{pct}\t{target}/{pct}.jpg" for pct in (5, 22, 39)]
+    assert result.stdout.splitlines() == [
+        f"{pct}\t{target}/{pct}.jpg" for pct in (5, 22, 39)
+    ]
     assert all((target / f"{pct}.jpg").is_file() for pct in (5, 22, 39))

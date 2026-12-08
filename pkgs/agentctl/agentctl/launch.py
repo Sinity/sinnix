@@ -15,13 +15,13 @@ import pwd
 import re
 import subprocess
 import time
+import tomllib
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-import tomllib
 from sinnix_lib.atomic import atomic_publish
 
 from . import artifacts, gitcmd, job_queries, pueue

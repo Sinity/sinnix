@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import json
-import sys
 from email.message import Message
 from types import SimpleNamespace
 

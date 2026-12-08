@@ -38,7 +38,9 @@ def validate(value: object) -> list[str]:
         or not value
         or not all(isinstance(item, str) and item for item in value)
     ):
-        raise AssignmentError("assignments must be a non-empty list of non-empty strings")
+        raise AssignmentError(
+            "assignments must be a non-empty list of non-empty strings"
+        )
     if len(set(value)) != len(value):
         raise AssignmentError("assignment ids must be distinct")
     return list(value)
@@ -49,7 +51,9 @@ def read_declaration(path: Path) -> list[str]:
     try:
         value = json.loads(path.read_text())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AssignmentError(f"cannot read assignments from {path}: {error}") from error
+        raise AssignmentError(
+            f"cannot read assignments from {path}: {error}"
+        ) from error
     return validate(value)
 
 

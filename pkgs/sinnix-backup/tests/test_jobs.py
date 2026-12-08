@@ -93,9 +93,9 @@ def test_hourly_live_streams_each_polylogue_database(fixture_config, host):
     runuser = host.bin / "runuser"
     runuser.write_text(
         f"#!{sys.executable}\n"
-        'import os, sys\n'
+        "import os, sys\n"
         'assert sys.argv[1] == "-u" and sys.argv[3] == "--"\n'
-        'os.execvp(sys.argv[4], sys.argv[4:])\n'
+        "os.execvp(sys.argv[4], sys.argv[4:])\n"
     )
     runuser.chmod(0o755)
     assert run(config_path, "hourly-live") == 0

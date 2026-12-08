@@ -396,7 +396,11 @@ def _batch_job():
 def test_batch_decoder_splits_blocks_by_window(recordings, monkeypatch):
     module, *_ = recordings
     a, b = _batch_job(), _batch_job()
-    windows = [(a, 0.0, Path("a0.wav")), (a, 60.0, Path("a1.wav")), (b, 0.0, Path("b0.wav"))]
+    windows = [
+        (a, 0.0, Path("a0.wav")),
+        (a, 60.0, Path("a1.wav")),
+        (b, 0.0, Path("b0.wav")),
+    ]
     runs = []
 
     def run(argv, **kwargs):
@@ -407,8 +411,13 @@ def test_batch_decoder_splits_blocks_by_window(recordings, monkeypatch):
     monkeypatch.setattr(module.subprocess, "run", run)
     module._decode_with_vad(windows)
     assert runs == [["a0.wav", "a1.wav", "b0.wav"]]
-    assert [(s["start"], s["text"]) for s in a["segments"]] == [(1.0, "one"), (60.5, "two")]
-    assert b["segments"] == [] and b["errors"] == ["window at 0s: failed to read b0.wav"]
+    assert [(s["start"], s["text"]) for s in a["segments"]] == [
+        (1.0, "one"),
+        (60.5, "two"),
+    ]
+    assert b["segments"] == [] and b["errors"] == [
+        "window at 0s: failed to read b0.wav"
+    ]
 
 
 def test_batch_decoder_resumes_after_the_window_a_run_died_on(recordings, monkeypatch):
@@ -423,7 +432,9 @@ def test_batch_decoder_resumes_after_the_window_a_run_died_on(recordings, monkey
         if len(runs) == 1:
             out = "#file 1\n1.000 -- 2.000: kept\n#file 2\n3.000 -- 4.000: partial\n"
             return module.subprocess.CompletedProcess(argv, -9, out, "killed")
-        out = "".join(f"#file {n}\n0.000 -- 1.000: later\n" for n in range(1, len(wavs) + 1))
+        out = "".join(
+            f"#file {n}\n0.000 -- 1.000: later\n" for n in range(1, len(wavs) + 1)
+        )
         return module.subprocess.CompletedProcess(argv, 0, out, "")
 
     monkeypatch.setattr(module.subprocess, "run", run)

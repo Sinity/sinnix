@@ -9,7 +9,10 @@ set -euo pipefail
 package="${1:?usage: pkg-test.sh <package> [pytest args]}"
 shift
 root="$(git rev-parse --show-toplevel)"
-[[ -d "$root/pkgs/$package" ]] || { echo "pkg-test: no package pkgs/$package" >&2; exit 64; }
+[[ -d "$root/pkgs/$package" ]] || {
+  echo "pkg-test: no package pkgs/$package" >&2
+  exit 64
+}
 
 # shellcheck disable=SC2016 # expanded inside the test shell
 exec nix develop "$root#pkg-test-$package" --command bash -euo pipefail -c '

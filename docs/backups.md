@@ -59,11 +59,11 @@ subvolume and each repository directory for its owner, and every restic unit
 requires it: systemd-tmpfiles refuses root- or `sinex`-owned paths below
 `/realm`, which belongs to the operator.
 
-| Repository                        | Holds                                                                                            | Written by                                          |
-| --------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `/realm/backup/restic/sinex`      | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest  | `sinex-backup` as the `sinex` user, daily at 04:30  |
-| `/realm/backup/restic/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest                                | the same run                                        |
-| `/realm/backup/restic/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-restic-backup` as root, daily at 06:30   |
+| Repository                        | Holds                                                                                            | Written by                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| `/realm/backup/restic/sinex`      | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest  | `sinex-backup` as the `sinex` user, daily at 04:30 |
+| `/realm/backup/restic/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest                                | the same run                                       |
+| `/realm/backup/restic/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-restic-backup` as root, daily at 06:30  |
 
 All three use one password, the agenix secret `restic-password`; Polylogue's
 job and Sinex's units receive it as a systemd credential. Both timers are

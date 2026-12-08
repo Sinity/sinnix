@@ -286,11 +286,11 @@ chmod +x "$test_root/bin/polylogue" "$test_root/bin/sinexctl"
 block=$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}' |
   jq -r '.hookSpecificOutput.additionalContext')
 case $block in
-  BRIEF$'\n\n'"Sinex sources"*fixture*) ;;
-  *)
-    echo "session-start block has the wrong order or parts: $block" >&2
-    exit 1
-    ;;
+BRIEF$'\n\n'"Sinex sources"*fixture*) ;;
+*)
+  echo "session-start block has the wrong order or parts: $block" >&2
+  exit 1
+  ;;
 esac
 # After compaction only the brief comes back.
 test "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"compact"}' |

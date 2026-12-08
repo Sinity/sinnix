@@ -636,7 +636,10 @@ class ManagedSweepTest(unittest.TestCase):
         """Its SessionEnd hook removes it; a resumable session keeps it."""
         ended = "11111111-1111-4111-8111-111111111111"
         claude = self.root / f"claude-{self.uid}"
-        trees = [claude / "-realm-project-example" / ended, claude / "session-tmp" / ended]
+        trees = [
+            claude / "-realm-project-example" / ended,
+            claude / "session-tmp" / ended,
+        ]
         for path in trees:
             (path / "scratchpad").mkdir(parents=True)
             (path / "scratchpad" / "file").write_text("scratch")

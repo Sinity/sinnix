@@ -545,7 +545,10 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
                 "result_kind": "exit",
                 "label": "fixture:verify:reaped",
                 "log_path": str(tmp_path / "reaped-job.log"),
-                "scratch": {"kind": "nvme", "path": str(tmp_path / "nvme" / "reaped-job")},
+                "scratch": {
+                    "kind": "nvme",
+                    "path": str(tmp_path / "nvme" / "reaped-job"),
+                },
             }
         )
     )
