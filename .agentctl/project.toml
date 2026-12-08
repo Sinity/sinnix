@@ -73,7 +73,6 @@ description = "Iterate on one Python package: its pytest suite from this checkou
 exec = ["bash", "flake/tests/pkg-test.sh"]
 arguments = "required"
 pool = "interactive"
-scratch = "tmpfs"
 timeout_seconds = 1800
 cache = "none"
 

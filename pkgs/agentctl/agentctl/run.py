@@ -590,6 +590,50 @@ def _wait_for_unit(unit: str) -> dict[str, str]:
         delay = min(delay * 2, UNIT_POLL_MAX_SECONDS)
 
 
+_EXEC_SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+\Z")
+
+
+def _scratch_removal(path: Path) -> list[str]:
+    """The unit's own removal of its scratch, however the unit ends.
+
+    systemd runs ExecStopPost after the unit's processes are gone: when the
+    command fails or is killed (out of memory, timeout) and when the wrapper
+    stops a unit that exited cleanly. It runs even when the wrapper itself
+    died, which a removal in the wrapper alone does not survive. The leading
+    `-` keeps a failed removal out of the unit's result; the wrapper's own
+    removal afterwards reports it. A path systemd would expand or split is
+    left to the wrapper.
+    """
+    remover = shutil.which("rm")
+    if remover is None or _EXEC_SAFE_PATH.fullmatch(str(path)) is None:
+        return []
+    return [f"ExecStopPost=-{remover} -rf --one-file-system -- {path}"]
+
+
+def sweep_ended_scratch() -> None:
+    """Remove the scratch of jobs that ended without their unit removing it.
+
+    Best effort at each queued job's start: an unreadable queue or a removal
+    error leaves the directory for the next start and for `agentctl owners`.
+    """
+    # Imported here: a run outside the queue never sweeps, and the
+    # supervisor's resident size stays small without the owners report.
+    from . import owners
+
+    try:
+        ended = owners.ended_job_scratch()
+    except (pueue.PueueError, OSError):
+        return
+    for path, inode in ended:
+        try:
+            # A retry of that job may have made a new directory there since.
+            if path.lstat().st_ino != inode:
+                continue
+        except OSError:
+            continue
+        remove_scratch(path)
+
+
 def _service_command(
     launch: Mapping[str, Any],
     *,
@@ -613,6 +657,7 @@ def _service_command(
         # A kernel OOM kill of any process ends the whole unit at once
         # (memory.oom.group), so a job never continues with a killed child.
         "OOMPolicy=kill",
+        *_scratch_removal(Path(launch["scratch"]["path"])),
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",
         f"StandardError=append:{log_path}",
@@ -877,6 +922,8 @@ def _run(
                 f"could not remove the earlier attempt's scratch: {error}\n"
             )
             return refused()
+    if os.environ.get("PUEUE_ID"):
+        sweep_ended_scratch()
     try:
         scratch_dir.parent.mkdir(parents=True, exist_ok=True)
         # Existing material has not been created by this attempt. Never

@@ -688,8 +688,8 @@ def test_a_property_that_does_not_bound_the_task_is_refused(
 def test_a_declared_scratch_is_created_exported_and_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(tmp_path / "tmpfs"))
-    scratch = tmp_path / "tmpfs" / "job-a"
+    monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(tmp_path / "scratch-root"))
+    scratch = tmp_path / "scratch-root" / "job-a"
     launch = write_launch(
         tmp_path,
         argv=[
@@ -704,12 +704,12 @@ def test_a_declared_scratch_is_created_exported_and_removed(
         ],
         result_kind="json",
         result_path=str(tmp_path / "job-a.result"),
-        scratch={"kind": "tmpfs", "path": str(scratch)},
+        scratch={"kind": "nvme", "path": str(scratch)},
     )
 
     assert main([str(launch)]) == 0
 
-    assert not scratch.exists() and (tmp_path / "tmpfs").is_dir()
+    assert not scratch.exists() and (tmp_path / "scratch-root").is_dir()
     # The result artifact carries the command's stdout and nothing agentctl added.
     document = json.loads((tmp_path / "job-a.result").read_text())
     assert document["scratch"] == str(scratch)
@@ -741,12 +741,12 @@ def test_a_refused_launch_leaves_no_scratch_behind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A command that never started still owned a directory; it goes with the run."""
-    monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(tmp_path / "tmpfs"))
-    scratch = tmp_path / "tmpfs" / "job-a"
+    monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(tmp_path / "scratch-root"))
+    scratch = tmp_path / "scratch-root" / "job-a"
     launch = write_launch(
         tmp_path,
         argv=["agentctl-no-such-command"],
-        scratch={"kind": "tmpfs", "path": str(scratch)},
+        scratch={"kind": "nvme", "path": str(scratch)},
     )
 
     assert main([str(launch)]) == REFUSED_EXIT_CODE
@@ -757,12 +757,12 @@ def test_a_scratch_path_outside_its_tier_root_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The wrapper removes this directory afterwards; it must own it first."""
-    monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(tmp_path / "tmpfs"))
+    monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(tmp_path / "scratch-root"))
     elsewhere = tmp_path / "elsewhere"
     launch = write_launch(
         tmp_path,
         argv=["sh", "-c", "exit 0"],
-        scratch={"kind": "tmpfs", "path": str(elsewhere)},
+        scratch={"kind": "nvme", "path": str(elsewhere)},
     )
 
     assert main([str(launch)]) == REFUSED_EXIT_CODE
@@ -771,7 +771,7 @@ def test_a_scratch_path_outside_its_tier_root_is_refused(
     unknown = write_launch(
         tmp_path,
         name="unknown.json",
-        scratch={"kind": "disk", "path": str(tmp_path / "tmpfs" / "job-a")},
+        scratch={"kind": "disk", "path": str(tmp_path / "scratch-root" / "job-a")},
     )
     assert main([str(unknown)]) == REFUSED_EXIT_CODE
 
@@ -1252,13 +1252,13 @@ def test_run_retains_unit_and_scratch_until_observation_recovers(
     )
     state = {"admitted": False, "clock": 0.0, "outages": 0}
     scratch_root = tmp_path / "scratch"
-    monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(scratch_root))
+    monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(scratch_root))
     scratch = scratch_root / "job-a"
     launch = write_launch(
         tmp_path,
         pool="normal",
         timeout_seconds=1,
-        scratch={"kind": "tmpfs", "path": str(scratch)},
+        scratch={"kind": "nvme", "path": str(scratch)},
     )
 
     def start(*args, **kwargs):
@@ -2144,8 +2144,8 @@ def test_pending_start_job_is_not_terminal():
 def test_a_preexisting_scratch_entrance_is_preserved_and_refused(
     tmp_path, monkeypatch, kind
 ):
-    monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(tmp_path / "tmpfs"))
-    root = tmp_path / "tmpfs"
+    monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(tmp_path / "scratch-root"))
+    root = tmp_path / "scratch-root"
     root.mkdir()
     scratch = root / "job-a"
     retained = tmp_path / "retained"
@@ -2165,7 +2165,7 @@ def test_a_preexisting_scratch_entrance_is_preserved_and_refused(
     launch = write_launch(
         tmp_path,
         argv=["sh", "-c", 'touch "$1"', "fixture", str(command_marker)],
-        scratch={"kind": "tmpfs", "path": str(scratch)},
+        scratch={"kind": "nvme", "path": str(scratch)},
     )
     assert main([str(launch)]) == REFUSED_EXIT_CODE
     assert not command_marker.exists()
@@ -2189,8 +2189,8 @@ def test_scratch_cleanup_failure_is_reported_without_hiding_command_status(
 ):
     import errno
 
-    monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(tmp_path / "tmpfs"))
-    scratch = tmp_path / "tmpfs" / "job-a"
+    monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(tmp_path / "scratch-root"))
+    scratch = tmp_path / "scratch-root" / "job-a"
 
     def denied(path):
         assert path == scratch
@@ -2202,7 +2202,7 @@ def test_scratch_cleanup_failure_is_reported_without_hiding_command_status(
         argv=(
             ["agentctl-no-such-command"] if missing_command else ["sh", "-c", "exit 7"]
         ),
-        scratch={"kind": "tmpfs", "path": str(scratch)},
+        scratch={"kind": "nvme", "path": str(scratch)},
     )
     expected = REFUSED_EXIT_CODE if missing_command else 7
     assert main([str(launch)]) == expected
@@ -2272,13 +2272,13 @@ def test_previous_unit_is_stopped_before_existing_scratch_is_refused(
     tmp_path, monkeypatch, fake_systemd
 ):
     root = tmp_path / "scratch"
-    monkeypatch.setenv("AGENTCTL_TMPFS_SCRATCH_ROOT", str(root))
+    monkeypatch.setenv("AGENTCTL_NVME_SCRATCH_ROOT", str(root))
     scratch = root / "job-a"
     scratch.mkdir(parents=True)
     original = scratch / "original"
     original.write_text("previous job bytes")
     launch = write_launch(
-        tmp_path, pool="normal", scratch={"kind": "tmpfs", "path": str(scratch)}
+        tmp_path, pool="normal", scratch={"kind": "nvme", "path": str(scratch)}
     )
     unit = unit_for(launch, "normal")
 

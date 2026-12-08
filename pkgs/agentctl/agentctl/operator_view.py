@@ -366,16 +366,8 @@ class Output:
         )
         scratch = job.get("scratch")
         scratch_text = ""
-        if isinstance(scratch, Mapping):
-            if error := scratch.get("cleanup_error"):
-                scratch_text = f"; scratch cleanup failed at {scratch['path']}: {error}"
-            else:
-                scratch_text = (
-                    f"; scratch {scratch['kind']} {scratch['bytes']} bytes in "
-                    f"{scratch['files']} file(s)"
-                )
-                if scratch.get("truncated"):
-                    scratch_text += " (measurement truncated)"
+        if isinstance(scratch, Mapping) and (error := scratch.get("cleanup_error")):
+            scratch_text = f"; scratch cleanup failed at {scratch['path']}: {error}"
         selection_text = ""
         if any(
             key in job

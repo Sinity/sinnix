@@ -61,12 +61,13 @@ UNIT_BANDWIDTH_PROPERTIES = frozenset({"IOReadBandwidthMax", "IOWriteBandwidthMa
 UNIT_BANDWIDTH_VALUE = re.compile(r"/[^\x00-\x20:]+ [1-9][0-9]*[KMGTPE]?\Z")
 
 # Every job's own scratch directory: created before the command, exported as
-# `AGENTCTL_SCRATCH` and `TMPDIR`, then removed after its unit stops. `tmpfs` is RAM,
-# `nvme` the scratch filesystem; the environment overrides exist so a test
-# owns both roots.
-SCRATCH_KINDS = frozenset({"tmpfs", "nvme"})
+# `AGENTCTL_SCRATCH` and `TMPDIR`, then removed when its unit ends. It lives on
+# the scratch filesystem, never in RAM: tests and builds can write gigabytes
+# there, and files on a tmpfs stay charged to the pool's slice as shared
+# memory until someone deletes them. The environment override exists so a
+# test owns the root.
+SCRATCH_KINDS = frozenset({"nvme"})
 SCRATCH_ROOTS = {
-    "tmpfs": ("AGENTCTL_TMPFS_SCRATCH_ROOT", "/dev/shm/agentctl"),
     "nvme": ("AGENTCTL_NVME_SCRATCH_ROOT", "/realm/tmp/work/agentctl"),
 }
 

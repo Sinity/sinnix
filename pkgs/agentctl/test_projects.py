@@ -120,14 +120,18 @@ def test_unknown_operation_fields_warn_and_load(
     assert "operation check ignores unknown fields: parameters" in err
 
 
-def test_the_retired_scratch_none_falls_back_to_disk_scratch(tmp_path: Path) -> None:
+@pytest.mark.parametrize("retired", ["none", "tmpfs"])
+def test_a_retired_scratch_tier_falls_back_to_disk_scratch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], retired: str
+) -> None:
     root = write_project(tmp_path / "p")
     descriptor = root / ".agentctl" / "project.toml"
     descriptor.write_text(
         descriptor.read_text()
-        + '\n[operations.old]\ndescription = "x"\nexec = ["x"]\nscratch = "none"\n'
+        + f'\n[operations.old]\ndescription = "x"\nexec = ["x"]\nscratch = "{retired}"\n'
     )
     assert load_project_adapter(root).operation("old").scratch == "nvme"
+    assert f'ignores unknown fields: scratch = "{retired}"' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -175,13 +179,13 @@ def test_a_declared_scratch_tier_is_carried_by_the_operation(tmp_path: Path) -> 
     descriptor = root / ".agentctl" / "project.toml"
     descriptor.write_text(
         descriptor.read_text()
-        + '\n[operations.heavy]\ndescription = "x"\nexec = ["x"]\nscratch = "tmpfs"\n'
+        + '\n[operations.heavy]\ndescription = "x"\nexec = ["x"]\nscratch = "nvme"\n'
     )
 
     project = load_project_adapter(root)
 
-    assert project.operation("heavy").scratch == "tmpfs"
-    assert project.operation("heavy").catalog_row()["scratch"] == "tmpfs"
+    assert project.operation("heavy").scratch == "nvme"
+    assert project.operation("heavy").catalog_row()["scratch"] == "nvme"
     assert project.operation("check").scratch == "nvme"
 
 

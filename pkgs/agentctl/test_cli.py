@@ -251,7 +251,7 @@ def test_job_start_if_idle_with_wait_reports_failure(
     assert "failed exit 3" in captured.err
 
 
-def test_job_get_renders_the_scratch_footprint(
+def test_job_get_renders_a_scratch_cleanup_failure(
     fake_pueue: FakePueue, cli_config: Config, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert cli.main(["job", "start", "fixture", "check"]) == 0
@@ -265,11 +265,8 @@ def test_job_get_renders_the_scratch_footprint(
                 "outcome": "success",
                 "exit_code": 0,
                 "scratch": {
-                    "kind": "tmpfs",
-                    "path": "/dev/shm/agentctl/ref",
-                    "bytes": 4096,
-                    "files": 2,
-                    "truncated": False,
+                    "path": "/realm/tmp/work/agentctl/ref",
+                    "cleanup_error": "PermissionError (errno 13)",
                 },
             }
         )
@@ -278,9 +275,12 @@ def test_job_get_renders_the_scratch_footprint(
 
     assert cli.main(["job", "get", "1"]) == 0
 
-    assert "scratch tmpfs 4096 bytes in 2 file(s)" in capsys.readouterr().out
+    assert (
+        "scratch cleanup failed at /realm/tmp/work/agentctl/ref: "
+        "PermissionError (errno 13)" in capsys.readouterr().out
+    )
     assert cli.main(["job", "get", "1", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["scratch"]["files"] == 2
+    assert json.loads(capsys.readouterr().out)["scratch"]["cleanup_error"]
 
 
 def test_write_verbs_print_json_and_one_summary_line_on_stderr(

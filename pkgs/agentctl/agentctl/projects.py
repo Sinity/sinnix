@@ -35,9 +35,11 @@ class ProjectConfigError(ValueError):
 _POOL_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 _ENVIRONMENT_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 CACHE_KINDS = frozenset({"none", "tree+environment"})
-# Where an operation's job-owned scratch directory lives: in RAM or on disk.
-# Every job has one; `run` owns the roots and the removal.
-SCRATCH_KINDS = frozenset({"tmpfs", "nvme"})
+# Where an operation's job-owned scratch directory lives. Every job has one;
+# `run` owns the root and the removal.
+SCRATCH_KINDS = frozenset({"nvme"})
+# Retired tiers a checkout on an older commit may still declare.
+RETIRED_SCRATCH_KINDS = frozenset({"none", "tmpfs"})
 # Whether `job start` may be invoked with extra argv. `required` is a
 # declaration that the operation cannot execute without a caller-supplied
 # selector. Callers pass the selector explicitly after the operation name.
@@ -382,10 +384,12 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
         if definition["cache"] not in CACHE_KINDS:
             raise ProjectConfigError(f"operations.{name}.cache is invalid")
         fields["cache"] = definition["cache"]
-    if definition.get("scratch") == "none":
-        # A checkout on an older commit still declares the retired tier; like
+    if definition.get("scratch") in RETIRED_SCRATCH_KINDS:
+        # A checkout on an older commit still declares a retired tier; like
         # an unknown field it is ignored, so the checkout stays in service.
-        _warn_unknown(descriptor, f"operations.{name}", {'scratch = "none"'})
+        _warn_unknown(
+            descriptor, f"operations.{name}", {f'scratch = "{definition["scratch"]}"'}
+        )
     elif "scratch" in definition:
         if definition["scratch"] not in SCRATCH_KINDS:
             raise ProjectConfigError(f"operations.{name}.scratch is invalid")

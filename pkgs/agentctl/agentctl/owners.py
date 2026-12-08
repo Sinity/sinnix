@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -183,10 +184,41 @@ def temporary_rows() -> list[dict[str, Any]]:
             rows.append(_row(entry, f"process {pid}", "in use by a running process"))
         else:
             rows.append(_row(entry, None, "nothing names an owner"))
-    tmpfs = scratch_root("tmpfs")
-    if tmpfs is not None and tmpfs != jobs:
-        rows += _job_rows(tmpfs)
     return rows
+
+
+def ended_job_scratch() -> list[tuple[Path, int]]:
+    """Job scratch directories that no unfinished job and no process holds,
+    each with its inode number, so a remover can tell the directory a retry
+    of that job made since from the one found here.
+
+    A job's unit removes its scratch when it ends; this finds what a unit
+    could not remove (its stop hook was killed or never ran). A directory
+    stays while its job's task is unfinished or while any process works in it
+    or names it in TMPDIR or AGENTCTL_SCRATCH. Raises ``pueue.PueueError``
+    when the queue cannot be read, so a caller removes nothing then.
+    """
+    root = scratch_root("nvme")
+    if root is None or not root.is_dir():
+        return []
+    rows = [row for row in _job_rows(root) if row["owner"] is None]
+    if not rows:
+        return []
+    used, _ = _processes()
+    ended = []
+    for row in rows:
+        path = Path(row["path"])
+        try:
+            status = path.lstat()
+        except OSError:
+            continue
+        if (
+            stat.S_ISDIR(status.st_mode)
+            and status.st_uid == os.getuid()
+            and _holder(path, used) is None
+        ):
+            ended.append((path, status.st_ino))
+    return ended
 
 
 def _registered(checkout: Path) -> tuple[str | None, str]:

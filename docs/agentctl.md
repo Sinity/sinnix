@@ -268,11 +268,20 @@ caller set it, so the job's declared timeout is the only deadline.
 
 ### Scratch
 
-Every job gets one directory of its own, `/realm/tmp/work/agentctl/<ref>`, or
-`/dev/shm/agentctl/<ref>` for an operation declaring `scratch = "tmpfs"`
+Every job gets one directory of its own, `/realm/tmp/work/agentctl/<ref>`
 (mode 0700), exported as `AGENTCTL_SCRATCH`, `DEVKIT_SCRATCH` and `TMPDIR`.
-After the unit exits, whatever the outcome, agentctl deletes it. If deletion fails, the outcome
-records `scratch.cleanup_error` and the command's exit status is unchanged.
+It is on disk, never on a tmpfs: tests and builds can write gigabytes there,
+and tmpfs files stay charged to the pool's slice as shared memory, inside the
+agent ceiling, until they are deleted.
+The unit removes it when it ends, however it ends: its `ExecStopPost` runs
+after the unit's processes are gone, also after an out-of-memory kill or a
+timeout, and also when the wrapper (the pueue task) died with the unit. The
+wrapper removes it as well after observing the unit; if that deletion fails,
+the outcome records `scratch.cleanup_error` and the command's exit status is
+unchanged. Each queued job, before making its own directory, removes the
+scratch of jobs whose task has ended or is gone and that no process works in
+or names in `TMPDIR` or `AGENTCTL_SCRATCH` (`agentctl owners` lists the same
+entries); an unreadable queue removes nothing.
 An existing path is never reused or removed. Cleanup also runs if result
 bookkeeping fails after the command ends. If a unit's observation fails,
 agentctl stops that unit before removing its scratch. When termination cannot
@@ -393,7 +402,6 @@ exec = ["nix", "develop", "--command", "cargo", "run", "--locked", "-p", "xtask"
 pool = "bulk"
 result = "exit"
 timeout_seconds = 1200
-scratch = "tmpfs"
 unit_properties = ["MemoryHigh=8G"]
 ```
 
@@ -413,7 +421,7 @@ generation; reboot remains a separate action.
 | `timeout_seconds`     | 1 to 28,800, or 0 for no limit; default 3,600                                                                                                                                                                                                                                                                                                     |
 | `arguments`           | `none`, or `required` when the caller must pass a selector after `--`                                                                                                                                                                                                                                                                             |
 | `cache`               | `none` (default), or `tree+environment` to answer a request from an active or successful job with the same clean content tree, environment and arguments, in any checkout of the project and at any commit; after the queue entry is cleaned, its retained outcome still answers (`<state_dir>/results/` maps each request key to its newest job) |
-| `scratch`             | `nvme` (default) or `tmpfs`                                                                                                                                                                                                                                                                                                                       |
+| `scratch`             | `nvme`, the only tier and the default; the retired `none` and `tmpfs` are ignored with a warning                                                                                                                                                                                                                                                  |
 | `unit_properties`     | resource limits for the unit, e.g. `["MemoryMax=3G", "IOReadBandwidthMax=/realm 20M"]`                                                                                                                                                                                                                                                            |
 | `announce`            | `true` for an operation that changes the live machine: its caller is told which other announced jobs are queued or running                                                                                                                                                                                                                        |
 | `retry_after_reboot`  | `true` permits automatic retry of a captured attempt killed by reboot. The default is false.                                                                                                                                                                                                                                                      |
