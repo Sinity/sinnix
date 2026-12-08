@@ -480,8 +480,9 @@ def test_logcat_without_transport_is_not_success(device):
     _, env = device
     env["ADB_STATE_STATUS"] = "1"
     result = run(device, "sinnix-phone", "logcat")
-    assert result.returncode != 0
-    assert "no adb transport" in result.stdout
+    # EX_TEMPFAIL: a failure by hand, which the scheduled unit counts as success.
+    assert result.returncode == 75
+    assert "no authenticated ADB transport" in result.stderr
 
 
 @pytest.mark.parametrize(
