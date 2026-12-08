@@ -86,7 +86,7 @@ def comparison_title(collection, pair):
     if collection:
         parts.append(" ".join(collection.split()))
     if any(pair):
-        for side, item in zip(("L", "R"), pair):
+        for side, item in zip(("L", "R"), pair, strict=False):
             if item is None:
                 parts.append(f"{side} empty")
                 continue
@@ -266,7 +266,11 @@ class StashSource:
             self.rows = data["comparisons"]
             self.passes = data["passes"]
         else:
-            self.files = {key: item for key, item in self.files.items() if item.scene_id not in scenes}
+            self.files = {
+                key: item
+                for key, item in self.files.items()
+                if item.scene_id not in scenes
+            }
             for scene in scenes:
                 self.tags.pop(scene, None)
                 self.facets.pop(scene, None)
@@ -274,17 +278,30 @@ class StashSource:
             scene = str(group["id"])
             tags = group.get("tags", [])
             self.tags[scene] = tags
-            self.facets[scene] = group.get("facets", {f"tag:{tag['id']}": tag["name"] for tag in tags}
-                                           if tags else {"untagged": "No tags"})
+            self.facets[scene] = group.get(
+                "facets",
+                {f"tag:{tag['id']}": tag["name"] for tag in tags}
+                if tags
+                else {"untagged": "No tags"},
+            )
             versions = tuple(group["files"])
             for row in versions:
                 key = str(row["id"])
                 self.files[key] = Item(
-                    id=key, label=row["basename"], path=row["path"], kind="video",
-                    size=int(row["size"]), projection_kind=row["kind"], scene_id=scene,
-                    scene_url=f"{data['origin']}/scenes/{scene}", play_count=group["play_count"] or 0,
-                    duration=row.get("duration"), versions=versions, identity=row,
-                    projection=row.get("projection_settings") or {"projection": row["projection"]},
+                    id=key,
+                    label=row["basename"],
+                    path=row["path"],
+                    kind="video",
+                    size=int(row["size"]),
+                    projection_kind=row["kind"],
+                    scene_id=scene,
+                    scene_url=f"{data['origin']}/scenes/{scene}",
+                    play_count=group["play_count"] or 0,
+                    duration=row.get("duration"),
+                    versions=versions,
+                    identity=row,
+                    projection=row.get("projection_settings")
+                    or {"projection": row["projection"]},
                 )
 
     def load(self, scope, collection=""):
@@ -295,12 +312,20 @@ class StashSource:
             facets = self.facets.get(item.scene_id, {})
             if collection and any(part not in facets for part in collection.split("+")):
                 continue
-            if (scope == "all"
-                    or (item.projection_kind == scope and item.identity.get("projection") != "unknown")
-                    or (scope == "unknown" and item.identity.get("projection") == "unknown")):
+            if (
+                scope == "all"
+                or (
+                    item.projection_kind == scope
+                    and item.identity.get("projection") != "unknown"
+                )
+                or (scope == "unknown" and item.identity.get("projection") == "unknown")
+            ):
                 prior = by_scene.get(item.scene_id)
                 key = (not item.identity.get("primary"), largest_first(item))
-                if prior is None or key < (not prior.identity.get("primary"), largest_first(prior)):
+                if prior is None or key < (
+                    not prior.identity.get("primary"),
+                    largest_first(prior),
+                ):
                     by_scene[item.scene_id] = item
         return list(by_scene.values()), None if collection else self.passes.get(scope)
 
@@ -313,14 +338,22 @@ class StashSource:
             untagged += not tags
             for tag in tags:
                 key = f"tag:{tag['id']}"
-                entry = rows.setdefault(key, dict(
-                    id=key, label=tag["name"], count=0, aliases=tag.get("aliases", []),
-                ))
+                entry = rows.setdefault(
+                    key,
+                    {
+                        "id": key,
+                        "label": tag["name"],
+                        "count": 0,
+                        "aliases": tag.get("aliases", []),
+                    },
+                )
                 entry["count"] += 1
         return [
-            dict(id="", label="All tags", count=len(items), aliases=[]),
-            dict(id="untagged", label="No tags", count=untagged, aliases=[]),
-            *sorted(rows.values(), key=lambda row: (row["label"].casefold(), row["id"])),
+            {"id": "", "label": "All tags", "count": len(items), "aliases": []},
+            {"id": "untagged", "label": "No tags", "count": untagged, "aliases": []},
+            *sorted(
+                rows.values(), key=lambda row: (row["label"].casefold(), row["id"])
+            ),
         ]
 
     def saved_views(self, request=None):
@@ -347,16 +380,26 @@ class StashSource:
             if row.get("ranking_domain") != scope:
                 continue
             if row.get("kind") == "set-bottom":
-                members = list(dict.fromkeys(self.scene(str(scene_id)) for scene_id in row.get("set", ())))
+                members = list(
+                    dict.fromkeys(
+                        self.scene(str(scene_id)) for scene_id in row.get("set", ())
+                    )
+                )
                 loser = self.scene(str(row.get("loser")))
                 if loser in members and len(members) > 1 and (low := file(loser)):
                     weight = 1 / (len(members) - 1)
                     for member in members:
                         if member != loser and (high := file(member)) and high != low:
-                            comparisons.append(Comparison(
-                                f"{row['id']}:{member}", row.get("at", ""), "pair",
-                                [high, low], high, weight,
-                            ))
+                            comparisons.append(
+                                Comparison(
+                                    f"{row['id']}:{member}",
+                                    row.get("at", ""),
+                                    "pair",
+                                    [high, low],
+                                    high,
+                                    weight,
+                                )
+                            )
                 continue
             if row.get("kind") == "user4" and row.get("set"):
                 members = list(dict.fromkeys(file(scene_id) for scene_id in row["set"]))
@@ -372,11 +415,15 @@ class StashSource:
                     continue
                 winner = {1: left, 0: right, 0.5: None}[outcome]
                 members, kind = [left, right], "pair"
-            comparisons.append(Comparison(str(row["id"]), row.get("at", ""), kind, members, winner))
+            comparisons.append(
+                Comparison(str(row["id"]), row.get("at", ""), kind, members, winner)
+            )
         records = {}
         for row in self.results(scope)["leaderboard"]:
             if key := by_scene.get(row["id"]):
-                records[key] = ItemFit(key, row["theta"], row["se"], row["userMatches"], row["component"])
+                records[key] = ItemFit(
+                    key, row["theta"], row["se"], row["userMatches"], row["component"]
+                )
         return comparisons, FitResult(records)
 
     def results(self, scope, collection=""):
@@ -391,7 +438,9 @@ class StashSource:
         if self.prediction_task:
             self.prediction_task.cancel()
         self.prediction_pair = key
-        self.prediction_task = executor.submit(self.call, "predict", left=key[0], right=key[1])
+        self.prediction_task = executor.submit(
+            self.call, "predict", left=key[0], right=key[1]
+        )
 
     def record(self, pair, winner, operation_id):
         left, right = pair
@@ -405,7 +454,11 @@ class StashSource:
                 pass
         self.last_prediction = None
         response = self.call(
-            "record", left=left.id, right=right.id, winner=winner, id=operation_id,
+            "record",
+            left=left.id,
+            right=right.id,
+            winner=winner,
+            id=operation_id,
             prediction=prediction,
         )
         if not response.get("recorded"):
@@ -413,7 +466,8 @@ class StashSource:
         if "comparisons" in response:
             self.rows = response["comparisons"]
             self.last_prediction = next(
-                (row for row in self.rows if row["id"] == operation_id), None,
+                (row for row in self.rows if row["id"] == operation_id),
+                None,
             )
         else:
             outcome = "tie" if winner is None else "a" if winner == left.id else "b"
@@ -589,16 +643,24 @@ class Session:
                 return representatives.get(self.source.scene(scene))
 
             def migrate(slot):
-                slot["current"] = [representative(item_id) for item_id in slot["current"]]
+                slot["current"] = [
+                    representative(item_id) for item_id in slot["current"]
+                ]
                 if slot["current"][0] == slot["current"][1]:
                     slot["current"][1] = None
-                slot["seen"] = list(dict.fromkeys(
-                    key for item_id in slot["seen"] if (key := representative(item_id))
-                ))
+                slot["seen"] = list(
+                    dict.fromkeys(
+                        key
+                        for item_id in slot["seen"]
+                        if (key := representative(item_id))
+                    )
+                )
                 slot["pairs"] = [
-                    keys for pair in slot["pairs"]
+                    keys
+                    for pair in slot["pairs"]
                     if (keys := [representative(item_id) for item_id in pair])
-                    and all(keys) and keys[0] != keys[1]
+                    and all(keys)
+                    and keys[0] != keys[1]
                 ]
 
             for order in ("largest", "informative"):
@@ -661,10 +723,15 @@ class Session:
     def save_view(self, name):
         if self.scope not in ("flat", "vr") or not isinstance(self.source, StashSource):
             raise ValueError("Choose a video collection first.")
-        self.saved_views = self.source.saved_views(dict(
-            action="save", name=name, kind="video" if self.scope == "flat" else self.scope,
-            order=self.order, filter=self.collection,
-        ))
+        self.saved_views = self.source.saved_views(
+            {
+                "action": "save",
+                "name": name,
+                "kind": "video" if self.scope == "flat" else self.scope,
+                "order": self.order,
+                "filter": self.collection,
+            }
+        )
 
     def open_view(self, name):
         view = next((row for row in self.saved_views if row["name"] == name), None)
@@ -721,7 +788,11 @@ class Session:
             )
             if candidates:
                 challenger = next(
-                    (item for item in candidates if frozenset((surviving, item.id)) not in asked),
+                    (
+                        item
+                        for item in candidates
+                        if frozenset((surviving, item.id)) not in asked
+                    ),
                     candidates[0],
                 )
                 current[current.index(None)] = challenger.id
@@ -731,16 +802,29 @@ class Session:
             ids = list(self.items)
             if len(ids) > 1:
                 if isinstance(self.source, StashSource):
-                    comparisons, scores = self.source.selection_evidence(self.items, self.scope)
+                    comparisons, scores = self.source.selection_evidence(
+                        self.items, self.scope
+                    )
                 else:
                     comparisons = []
                     for comparison in self.source.comparisons():
-                        members = [member for member in comparison.set if member in self.items]
-                        if len(members) > 1 and (comparison.winner is None or comparison.winner in members):
-                            comparisons.append(Comparison(
-                                comparison.id, comparison.at, comparison.kind, members,
-                                comparison.winner, comparison.weight, comparison.context,
-                            ))
+                        members = [
+                            member for member in comparison.set if member in self.items
+                        ]
+                        if len(members) > 1 and (
+                            comparison.winner is None or comparison.winner in members
+                        ):
+                            comparisons.append(
+                                Comparison(
+                                    comparison.id,
+                                    comparison.at,
+                                    comparison.kind,
+                                    members,
+                                    comparison.winner,
+                                    comparison.weight,
+                                    comparison.context,
+                                )
+                            )
                     scores = fit(ids, comparisons)
                 selector = build_selector(ids, comparisons, scores)
                 selector.seen_sets.update(
@@ -760,8 +844,13 @@ class Session:
         pair = self.pair
         if None in pair and not skip:
             raise ValueError("Show two items before comparing.")
-        action = "skip" if skip else "tie" if winner is None else (
-            "prefer left" if winner == pair[0].id else "prefer right")
+        action = (
+            "skip"
+            if skip
+            else "tie"
+            if winner is None
+            else ("prefer left" if winner == pair[0].id else "prefer right")
+        )
         previous = {
             "action": action,
             "current": self.slot["current"],
@@ -788,7 +877,9 @@ class Session:
         if winner is None:
             status = "Skipped" if skip else "Recorded a tie"
         elif isinstance(self.source, StashSource):
-            status = f"Preferred {next(item.label for item in pair if item.id == winner)}"
+            status = (
+                f"Preferred {next(item.label for item in pair if item.id == winner)}"
+            )
         else:
             status = "Preferred " + action.removeprefix("prefer ")
         if winner and self.order == "largest":
@@ -869,8 +960,11 @@ class Session:
             self.advance()
         self.finish(
             " · ".join(
-                f"{Path(files[key]['path']).name}: " + (
-                    results.get(key, {}).get("error") or ("deleted" if key in removed else "removal unverified")
-                ) for key in ids
+                f"{Path(files[key]['path']).name}: "
+                + (
+                    results.get(key, {}).get("error")
+                    or ("deleted" if key in removed else "removal unverified")
+                )
+                for key in ids
             )
         )

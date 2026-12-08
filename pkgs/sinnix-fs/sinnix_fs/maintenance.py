@@ -278,7 +278,7 @@ def account(roots: list[Path], *, run=subprocess.run) -> dict:
                 check=False,
             )
             if canonical.returncode != 0 or not canonical.stdout.endswith("\0"):
-                raise ValueError(f"cannot resolve accounting root: {root}")
+                raise ValueError(f"cannot resolve accounting root: {root}") from None
             resolved = Path(canonical.stdout.removesuffix("\0"))
             metadata = run(
                 ["sudo", "-n", "stat", "-L", "-c", "%d %i", "--", str(resolved)],
@@ -287,7 +287,7 @@ def account(roots: list[Path], *, run=subprocess.run) -> dict:
                 check=False,
             )
             if metadata.returncode != 0:
-                raise ValueError(f"cannot inspect accounting root: {root}")
+                raise ValueError(f"cannot inspect accounting root: {root}") from None
             device, inode = map(int, metadata.stdout.split())
         observed.append(
             {

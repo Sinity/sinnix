@@ -254,7 +254,9 @@ def plan(config: BackupConfig, label: str) -> dict[str, Any]:
         prune_error = None
         if latest.is_file():
             try:
-                prune_plan = snapshots.verified_prune_plan(*_queue_arguments(config, source))
+                prune_plan = snapshots.verified_prune_plan(
+                    *_queue_arguments(config, source)
+                )
             except ValueError as error:
                 prune_error = str(error)
     return {
@@ -312,7 +314,6 @@ def archive_snapshot(
     Any failure raises and keeps the snapshot on disk.
     """
     latest = _latest(config, source)
-    pending_record = _pending_record(config, source)
     acknowledgement = snapshots.acknowledgement_directory(latest) / snapshot
     if acknowledgement.is_file():
         record = snapshots.verified_acknowledgement(
@@ -635,8 +636,11 @@ def retain_newest(config: BackupConfig, source: SnapshotSource) -> list[str]:
         return []
     lock = BorgLock(config.lock_path)
     if not lock.try_take():
-        print(f"A Borg job is running; {len(excess)} {source.label} snapshot(s) "
-              "beyond the local count wait for the next run", flush=True)
+        print(
+            f"A Borg job is running; {len(excess)} {source.label} snapshot(s) "
+            "beyond the local count wait for the next run",
+            flush=True,
+        )
         return []
     try:
         return _delete_snapshots(source, excess)

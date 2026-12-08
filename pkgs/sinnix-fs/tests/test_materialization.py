@@ -884,9 +884,7 @@ CREATE TABLE files AS SELECT * FROM projection;
     assert ledger.read_text() == ""
 
 
-def test_failed_scan_preserves_current_without_leaking_scratch(
-    tmp_path, monkeypatch
-):
+def test_failed_scan_preserves_current_without_leaking_scratch(tmp_path, monkeypatch):
     fs = load_script()
     root = tmp_path / "tree"
     root.mkdir()
@@ -935,38 +933,88 @@ def test_a_reader_that_stops_reports_its_own_error(tmp_path):
     assert result.returncode != 0
     assert "no_such_table" in result.stderr
 
+
 @pytest.mark.parametrize("root_rule", [False, True])
 def test_prefix_segment_join_matches_component_aware_rule(tmp_path, root_rule):
     """Segments preserve exact paths and descendants, never similarly named siblings."""
     import json
+
     from sinnix_lib.judgments import read_judgments, resolve_judgments
 
     fs = load_script()
     db = tmp_path / "inventory.duckdb"
     paths = [
-        "/", "/realm", "/realm/a", "/realm/a/", "/realm/a/child",
-        "/realm/a/é", "/realm/a/中", "/realm/a0", "/realm/ab",
-        "/realm/a-old", "/realm/a.b", "/realm/a/b", "/realm/a/b/c",
-        "/realm/a/bc", "/realm/Ω", "/other",
+        "/",
+        "/realm",
+        "/realm/a",
+        "/realm/a/",
+        "/realm/a/child",
+        "/realm/a/é",
+        "/realm/a/中",
+        "/realm/a0",
+        "/realm/ab",
+        "/realm/a-old",
+        "/realm/a.b",
+        "/realm/a/b",
+        "/realm/a/b/c",
+        "/realm/a/bc",
+        "/realm/Ω",
+        "/other",
     ]
     # Use normalized stored paths, exactly as native inventory does.
     paths = [p for p in paths if p == "/" or not p.endswith("/")]
     values = ", ".join(f"({fs.sql_string(p)})" for p in paths)
-    assert fs.run_duckdb_file(db, "CREATE TABLE nodes(path VARCHAR); INSERT INTO nodes VALUES " + values + "; CREATE TABLE files(path VARCHAR,sha256 VARCHAR,error VARCHAR,fingerprint_kind VARCHAR);", "fixture").returncode == 0
+    assert (
+        fs.run_duckdb_file(
+            db,
+            "CREATE TABLE nodes(path VARCHAR); INSERT INTO nodes VALUES "
+            + values
+            + "; CREATE TABLE files(path VARCHAR,sha256 VARCHAR,error VARCHAR,fingerprint_kind VARCHAR);",
+            "fixture",
+        ).returncode
+        == 0
+    )
     rows = [
-        dict(target="prefix:" + p,field="topic",value=v,method="operator",evidence="fixture",ts="2026-01-01T00:00:00Z")
-        for p,v in [("/", "root"),("/realm","realm"),("/realm/a","a"),("/realm/a/b","b"),("/realm/Ω","omega")]
+        {
+            "target": "prefix:" + p,
+            "field": "topic",
+            "value": v,
+            "method": "operator",
+            "evidence": "fixture",
+            "ts": "2026-01-01T00:00:00Z",
+        }
+        for p, v in [
+            ("/", "root"),
+            ("/realm", "realm"),
+            ("/realm/a", "a"),
+            ("/realm/a/b", "b"),
+            ("/realm/Ω", "omega"),
+        ]
         if root_rule or p != "/"
     ]
-    ledger_path=tmp_path/"judgments.jsonl"
-    ledger_path.write_text("".join(json.dumps(r)+"\n" for r in rows))
+    ledger_path = tmp_path / "judgments.jsonl"
+    ledger_path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     assert fs.ledger_run(tmp_path) == 0
-    result=fs.duckdb_query(db,"SELECT path, value FROM inherited_judgments WHERE field='topic'")
+    result = fs.duckdb_query(
+        db, "SELECT path, value FROM inherited_judgments WHERE field='topic'"
+    )
     assert result.returncode == 0, result.stderr
     import subprocess
-    result=subprocess.run(["duckdb",str(db),"-json","-c","SELECT path,value FROM inherited_judgments WHERE field='topic'"],capture_output=True,text=True,check=True)
-    actual={r["path"]:r["value"] for r in json.loads(result.stdout)}
-    ledger=read_judgments(ledger_path)
+
+    result = subprocess.run(
+        [
+            "duckdb",
+            str(db),
+            "-json",
+            "-c",
+            "SELECT path,value FROM inherited_judgments WHERE field='topic'",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    actual = {r["path"]: r["value"] for r in json.loads(result.stdout)}
+    ledger = read_judgments(ledger_path)
     expected = {}
     for path in paths:
         topic = resolve_judgments(ledger, path).get("topic")
