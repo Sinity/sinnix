@@ -31,13 +31,22 @@ in
         evaluated = evalTestSpec system cliPolylogueRuntimeSpec;
         homePackages = [ "polylogue" ];
         nativeBuildInputs = [ pkgs.gnugrep ];
+        # The installed CLI answers its help, lists its verbs, describes one
+        # verb and serves MCP; the help's wording belongs to Polylogue.
         script = ''
+          expect() {
+            if ! grep -q -- "$2" "$1"; then
+              echo "cli-polylogue-runtime: $1 has no line matching '$2'; it reads:" >&2
+              cat "$1" >&2
+              exit 1
+            fi
+          }
           polylogue --help > help
-          grep -q '^polylogue SELECTION' help
+          expect help 'read('
           polylogue help read > read-help
-          grep -q '^read(' read-help
+          expect read-help '^read('
           polylogue mcp --help > mcp-help
-          grep -q 'MCP' mcp-help
+          expect mcp-help 'MCP'
         '';
       };
       # Provably fails when: the rendered ssh config stops isolating the
