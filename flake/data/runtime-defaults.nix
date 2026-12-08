@@ -117,11 +117,7 @@ rec {
     system = lib.genAttrs [
       "system"
       "user"
-      "live"
-      "background"
-      "nix"
       "nix-build"
-      "system-critical"
     ] (_: { });
     user =
       lib.genAttrs [
@@ -130,12 +126,10 @@ rec {
         "agent-ctl"
         "agent-ctl-work"
         "agent-ctl-shell"
-        "live"
         "app"
         "session"
         "desktop"
         "desktop-shell"
-        "backup"
         "background"
         "nix-build"
       ] (_: { })
