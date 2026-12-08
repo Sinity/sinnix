@@ -47,7 +47,7 @@ from typing import Any, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
-from sinnix_lib.secrets import mask_secret_values, secret_values
+from sinnix_lib.secrets import mask_file, secret_values
 
 from . import artifacts, assignments, pueue
 from .launch_input import QueueInputError, read_input, secret_environment
@@ -775,17 +775,18 @@ def _mask_logs(paths: Sequence[Path], values: tuple[bytes, ...]) -> None:
     """Replace secret values a command printed, once nothing writes the logs.
 
     The masks keep each value's length, so recorded byte offsets stay valid.
+    A log is retained in full and can be larger than memory; it is masked in
+    place a block at a time, so this process never holds a job's output.
     """
     if not values:
         return
     for path in dict.fromkeys(paths):
         try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        masked = mask_secret_values(data, values)
-        if masked != data:
-            atomic_publish(path, masked, fsync=True, mode=0o600)
+            mask_file(path, values)
+        except OSError as error:
+            # Readers mask what they return as well (job_queries), so the
+            # outcome is still worth recording.
+            print(f"agentctl: could not mask {path}: {error}", file=sys.stderr)
 
 
 def run(launch: Mapping[str, Any], *, launch_input: str) -> int:

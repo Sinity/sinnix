@@ -7,8 +7,10 @@ and the agent gateway redacts them from what it reports.
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 
 # Word tokens, not substrings: KEYBOARD must stay visible, KAGGLE_KEY must not.
 _SECRET_NAME = re.compile(
@@ -64,6 +66,52 @@ def mask_secret_values(data: bytes, values: Iterable[bytes]) -> bytes:
         if value and value in data:
             data = data.replace(value, _mask(len(value)))
     return data
+
+
+# What `mask_file` reads at a time; its memory does not grow with the file.
+MASK_BLOCK_BYTES = 1 << 20
+
+
+def mask_file(
+    path: Path | str, values: Iterable[bytes], *, block_bytes: int = MASK_BLOCK_BYTES
+) -> bool:
+    """Mask every occurrence of ``values`` in the file at ``path``, in place.
+
+    A mask has its value's length, so only the bytes of an occurrence are
+    overwritten and the file keeps its size and every other byte. The file is
+    read one block at a time, each joined to the end of the one before it (the
+    longest value less one byte), so a value split across two blocks is found
+    and the memory held is one block however large the file. Every occurrence
+    in the original bytes is covered, overlapping ones included. Returns
+    whether anything was masked.
+    """
+    values = tuple(value for value in values if value)
+    if not values:
+        return False
+    margin = max(len(value) for value in values) - 1
+    masked = False
+    with open(path, "r+b", buffering=0) as handle:
+        descriptor = handle.fileno()
+        carry = b""
+        offset = 0
+        while block := os.pread(descriptor, block_bytes, offset):
+            window = carry + block
+            start = offset - len(carry)
+            for value in values:
+                index = window.find(value)
+                while index != -1:
+                    # One wholly inside the carry was masked with its block.
+                    if index + len(value) > len(carry):
+                        os.pwrite(descriptor, _mask(len(value)), start + index)
+                        masked = True
+                    index = window.find(value, index + 1)
+            offset += len(block)
+            # The original bytes, not the masked ones: a value that began
+            # here is only recognisable whole.
+            carry = window[-margin:] if margin else b""
+        if masked:
+            os.fsync(descriptor)
+    return masked
 
 
 def masked_window(
