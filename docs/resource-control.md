@@ -67,6 +67,13 @@ unit through a target. The guard prints these starts in the switch's order:
 system units, the user pass's own starts, Home Manager's, then the NixOS
 user units.
 
+Timers keep firing during a switch, and the guard does not list them. A
+timer's unit starts on whichever definition its manager has loaded at that
+moment (the old one until that manager's reload or Home Manager's relink),
+runs once, and the next run uses the new one. The switch takes no lock such
+a unit could hold. If the switch changes that unit while it runs, it
+restarts it as it restarts any changed unit that is running.
+
 At the ceiling the kernel reclaims page cache inside agent work, swaps its
 cold pages to zram, and then kills the largest process inside agent work. A
 job unit carries `OOMPolicy=kill`, so the whole job ends and agentctl reports
