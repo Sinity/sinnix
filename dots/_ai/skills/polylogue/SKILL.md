@@ -1,6 +1,6 @@
 ---
 name: polylogue
-description: "Query past AI sessions through Polylogue, or develop Polylogue itself: ingestion, provenance, queries, CLI, MCP, daemon behavior, and verification."
+description: "Query past AI sessions through Polylogue, reach running agents (find peers, send, check delivery), or develop Polylogue itself: ingestion, queries, CLI, MCP, daemon, verification."
 ---
 
 # Polylogue
@@ -23,6 +23,25 @@ hooks, browser host and `mcp-polylogue`.
    freshness when a result is incomplete or empty. When the archive cannot
    serve Claude history, [claude-sessions](../claude-sessions/SKILL.md) reads
    the original transcripts.
+
+## Work with running agents
+
+1. Find peers: `polylogue running` lists live sessions with their
+   directories. Read shared findings before repeating an investigation:
+   `polylogue 'annotations where kind:note since:1d'`.
+2. Send a consequential finding, question or blocker to the session it
+   affects: `polylogue 'session:ORIGIN:ID' send 'TEXT'` (MCP: a `send` step
+   with `polylogue_act`). Address the session you mean; a subagent is its own
+   session (`claude-code:agent-ID`).
+3. Read the reply's `outcome`, and later
+   `polylogue 'deliveries where id:DELIVERY'`: `prepared` waits for the
+   session's next hook, `unknown` was handed over without acknowledgement,
+   `delivered` was accepted by its harness, `in_conversation` reached the
+   session's transcript. Only `delivered` or later means it arrived; an idle
+   Claude Code session is woken through its inbox when its inbound setting
+   accepts the message.
+4. Answer a message as its text says: a note with `replies_to`, or a `send`
+   back.
 
 ## Develop Polylogue
 

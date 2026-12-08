@@ -99,8 +99,9 @@ Pueue own their state.
   agent Chrome window or a background tab by page ID. Touch operator tabs
   when the request concerns them. Retry Chrome control's `status` and
   `list-tabs` before concluding it is unavailable.
-- Read sessions in Polylogue or use `claude-sessions` for raw Claude
-  transcripts. Cross-source history lives in Lynchpin. Host evidence lives
+- Read sessions and reach running agents through Polylogue (load
+  `polylogue`); `claude-sessions` reads raw Claude transcripts.
+  Cross-source history lives in Lynchpin. Host evidence lives
   in native telemetry, `/realm/activity/` and `/realm/device/sinnix-prime/`.
   The operator stream is `/realm/personal/journal/raw-log.md`.
 - Verify recalled mechanisms against current owners. Project memory indexes

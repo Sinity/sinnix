@@ -110,6 +110,19 @@ let
         cfg_dir = "${entry.taskAuthority.database}/.doltcfg";
       }
     );
+  # bd takes the server port from the first of: BEADS_DOLT_SERVER_PORT, its
+  # own port file (`bd dolt stop` removes it), `listener.port` in the Dolt
+  # data directory's config.yaml, then `dolt.port` in the store's
+  # config.yaml (`bd dolt show` prints the order). A data-directory file
+  # left by an earlier bd-started server would send bd to the old port, so
+  # the owner sets its port there too; the owner's server reads only its
+  # --config file. Arguments: data directory, port.
+  beadsDoltListenerPort = pkgs.writeShellScript "beads-dolt-listener-port" ''
+    set -euo pipefail
+    config="$1/config.yaml"
+    [ -e "$config" ] || exit 0
+    ${pkgs.yq-go}/bin/yq --inplace ".listener.port = $2" "$config"
+  '';
   beadsDoltWait = pkgs.writeShellScript "beads-dolt-wait" ''
     for _ in $(${pkgs.coreutils}/bin/seq 150); do
       (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && exit 0
@@ -316,8 +329,12 @@ mkServiceModule {
                 ];
                 # Take over from a server bd started for this store (it holds
                 # the database lock); this also clears bd's port and pid
-                # files, so the port comes from config.yaml.
-                ExecStartPre = "-${beadsBin} dolt stop";
+                # files. Then the data directory's server config, which bd
+                # reads before config.yaml, names the owner's port.
+                ExecStartPre = [
+                  "-${beadsBin} dolt stop"
+                  "${beadsDoltListenerPort} ${entry.taskAuthority.database} ${toString (beadsDoltPort project)}"
+                ];
                 # `bd config set` opens the database, so it runs once the
                 # server answers.
                 ExecStartPost = [

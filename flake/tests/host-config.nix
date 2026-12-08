@@ -238,6 +238,63 @@
             touch "$out"
           '';
 
+      # Each task store's Dolt owner names its port wherever bd looks first:
+      # the start step sets `listener.port` in the data directory's server
+      # config when that file exists (keeping the rest) and creates none,
+      # and it names the same directory and port as the unit's environment.
+      checks.beads-dolt-listener-port =
+        let
+          inherit (inputs.nixpkgs) lib;
+          services = host.home-manager.users.${host.sinnix.user.name}.systemd.user.services;
+          stores = lib.filterAttrs (
+            _: entry: entry.taskAuthority != null && entry.taskAuthority.servePort != null
+          ) host.sinnix.projects.entries;
+          step =
+            project: entry:
+            let
+              service = services."beads-dolt-${project}".Service;
+              command = builtins.elemAt service.ExecStartPre 1;
+              words = lib.splitString " " command;
+              port = lib.removePrefix "BEADS_DOLT_SERVER_PORT=" (
+                lib.findFirst (lib.hasPrefix "BEADS_DOLT_SERVER_PORT=") "" service.Environment
+              );
+            in
+            assert builtins.length words == 3;
+            assert builtins.elemAt words 1 == entry.taskAuthority.database;
+            assert port != "" && builtins.elemAt words 2 == port;
+            {
+              script = builtins.appendContext (builtins.head words) (builtins.getContext command);
+              inherit port;
+            };
+          steps = lib.mapAttrsToList step stores;
+        in
+        assert builtins.length steps == 4;
+        pkgs.runCommand "beads-dolt-listener-port"
+          {
+            nativeBuildInputs = [ pkgs.yq-go ];
+          }
+          (
+            lib.concatMapStrings (s: ''
+              dir="$(mktemp -d)"
+              ${s.script} "$dir/absent" ${s.port}
+              test ! -e "$dir/absent/config.yaml"
+              mkdir "$dir/stale" "$dir/bare"
+              printf '%s\n' '# written by an earlier server' 'log_level: warning' \
+                'listener:' '  host: 127.0.0.1' '  port: 33473' >"$dir/stale/config.yaml"
+              printf 'log_level: warning\n' >"$dir/bare/config.yaml"
+              ${s.script} "$dir/stale" ${s.port}
+              ${s.script} "$dir/bare" ${s.port}
+              test "$(yq '.listener.port' "$dir/stale/config.yaml")" = ${s.port}
+              test "$(yq '.listener.host' "$dir/stale/config.yaml")" = 127.0.0.1
+              test "$(yq '.log_level' "$dir/stale/config.yaml")" = warning
+              grep -q '^# written by an earlier server' "$dir/stale/config.yaml"
+              test "$(yq '.listener.port' "$dir/bare/config.yaml")" = ${s.port}
+            '') steps
+            + ''
+              touch "$out"
+            ''
+          );
+
       checks.sinnix-prime-assertions =
         if failures == [ ] then
           pkgs.runCommand "sinnix-prime-assertions" { } ''

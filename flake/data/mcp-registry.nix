@@ -109,7 +109,7 @@ let
     };
 
     polylogue = {
-      description = "AI chat archive: search and read past Claude, Codex, and ChatGPT sessions";
+      description = "AI session archive and live sessions: search past Claude, Codex and ChatGPT work; find running agents, message them and check delivery";
       transport = "stdio";
       tier = "recall";
       command = "mcp-polylogue";
