@@ -28,9 +28,17 @@ mkFeatureModule {
           config
           ;
       };
+      # A command given no `--archive`, `--config` or XDG_CONFIG_HOME of its
+      # own selects the live archive through this file.
+      deployment = (pkgs.formats.toml { }).generate "polylogue.toml" {
+        archive = "${config.sinnix.services.polylogue.dataHome}/polylogue";
+      };
     in
     {
       system.build.polylogueCli = cli;
-      home-manager.users.${user}.home.packages = [ cli ];
+      home-manager.users.${user} = {
+        home.packages = [ cli ];
+        xdg.configFile."polylogue/polylogue.toml".source = deployment;
+      };
     };
 } args

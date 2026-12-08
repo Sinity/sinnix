@@ -26,10 +26,10 @@ in
         dotsRoot = inputs.self + "/dots";
       };
       claudeHooks = ../../dots/claude/managed-settings.json;
-      polylogueHook = inputs.polylogue-rewrite.packages.${system}.polylogue;
       testLib = import ../test-lib.nix { inherit inputs lib; };
       inherit (testLib)
         evalTestSpec
+        hmFor
         mkServiceTest
         ;
       polylogueSpec = mkServiceTest {
@@ -47,6 +47,8 @@ in
       };
       polylogueEvaluated = evalTestSpec system polylogueSpec;
       polylogueCli = polylogueEvaluated.config.system.build.polylogueCli;
+      polylogueDeployment =
+        (hmFor polylogueEvaluated.config).xdg.configFile."polylogue/polylogue.toml".source;
     in
     {
       checks.agent-hook-parity =
@@ -56,7 +58,7 @@ in
               claudeHooks
               codexHooks
               polylogueCli
-              polylogueHook
+              polylogueDeployment
               repoRoot
               sentinelDataDir
               ;
@@ -101,8 +103,8 @@ in
               fi
             }
 
-            test -x "$polylogueHook/bin/polylogue" || {
-              echo "polylogue is not an executable in $polylogueHook" >&2
+            test -x "$polylogueCli/bin/polylogue" || {
+              echo "polylogue is not an executable in $polylogueCli" >&2
               exit 1
             }
 
@@ -171,10 +173,14 @@ in
             require_row $'Stop\tcodex' codex-writers codex-stop
             require_row $'UserPromptSubmit\tcodex' codex-writers codex-prompt
 
-            # The archive follows liveRoot; synchronous hook spools follow the
-            # user's persisted state home independently of the archive disk.
-            require_text "$sentinelDataDir/data" "$polylogueCli/bin/polylogue" live-data-home
-            require_text "$sentinelDataDir/home/.local/state" "$polylogueCli/bin/polylogue" hook-state-home
+            # The user's deployment file names the archive under liveRoot;
+            # the command itself binds no directory, so the hook smoke below
+            # writes where its caller's XDG_STATE_HOME points.
+            require_text "archive = \"$sentinelDataDir/data/polylogue\"" "$polylogueDeployment" live-archive
+            if grep -aFq -- "$sentinelDataDir" "$polylogueCli/bin/polylogue"; then
+              echo 'the polylogue command binds a live directory' >&2
+              exit 1
+            fi
 
             # No repository hook command may bake a sidecar path. Keep this
             # source census scoped to the actual hook declarations so this
@@ -211,7 +217,7 @@ in
                   XDG_DATA_HOME="$smoke_root/xdg-data" \
                   XDG_STATE_HOME="$smoke_root/xdg-state" \
                   unshare --user --map-root-user --mount sh "$smoke_root/with-machine-id" \
-                  "$polylogueHook/bin/polylogue" internal hook "$1" --harness "$2" > "$smoke_root/$1.out"
+                  "$polylogueCli/bin/polylogue" internal hook "$1" --harness "$2" > "$smoke_root/$1.out"
               test ! -s "$smoke_root/$1.out" || {
                 echo "the $1 hook answered without a daemon" >&2
                 cat "$smoke_root/$1.out" >&2

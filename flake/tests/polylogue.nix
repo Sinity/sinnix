@@ -1,11 +1,13 @@
 # Polylogue service module evaluation checks.
 #
-# The live wrapper is the daemon's command and the browser host, so both must
-# name the same archive; the host manifest allows the packaged extension ID.
+# The live wrapper is the daemon's command and the browser host, and the
+# user's polylogue.toml names the archive for both; the host manifest allows
+# the packaged extension ID.
 #
 # Provably fails when: the unit's ExecStart or the host manifest stops going
-# through the polylogue wrapper, or the configured extension and manifest
-# disagree.
+# through the polylogue wrapper, the wrapper overrides its caller's XDG
+# directories, the deployment file stops naming the archive under liveRoot,
+# or the configured extension and manifest disagree.
 { inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
@@ -52,26 +54,17 @@ in
           let
             probe = pkgs.writeShellScriptBin "polylogue" ''
               set -euo pipefail
-              test "$XDG_DATA_HOME" = "$EXPECTED_DATA_HOME"
-              test "$XDG_STATE_HOME" = "$EXPECTED_STATE_HOME"
-              test -z "''${POLYLOGUE_ARCHIVE+x}"
-              test -z "''${POLYLOGUE_HOME+x}"
+              test "$XDG_DATA_HOME" = /caller/data
+              test "$XDG_STATE_HOME" = /caller/state
+              test "$XDG_CONFIG_HOME" = /caller/config
               test "''${POLYLOGUE_MCP_SOCKET:-}" = "''${EXPECTED_MCP_SOCKET:-}"
               test "$1" = mcp
               test "$2" = 'one argument'
             '';
-            wrapper =
-              mode:
-              import ../../modules/lib/polylogue-cli.nix {
-                inherit lib pkgs;
-                inputs.polylogue-rewrite.packages.${system}.polylogue = probe;
-                config.sinnix.services.polylogue = {
-                  sinex.mode = mode;
-                  dataHome = "/fixture/live archive/${if mode == "primary" then "sinex-data" else "data"}";
-                };
-                config.sinnix.user.name = "op";
-                config.users.users.op.home = "/fixture/home";
-              };
+            wrapper = import ../../modules/lib/polylogue-cli.nix {
+              inherit lib pkgs;
+              inputs.polylogue-rewrite.packages.${system}.polylogue = probe;
+            };
             mcp =
               cli: mcpSocket:
               (import ../../modules/features/dev/agents/mcp-tools.nix {
@@ -83,15 +76,11 @@ in
             endpoint = "/run/user/1234/polylogue-mcp.sock";
           in
           pkgs.runCommand "polylogue-command-binding" { } ''
-            export XDG_DATA_HOME=/foreign/data XDG_STATE_HOME=/foreign/state
-            export POLYLOGUE_ARCHIVE=/foreign/archive POLYLOGUE_HOME=/foreign/home
-            export EXPECTED_STATE_HOME=/fixture/home/.local/state
-            export EXPECTED_DATA_HOME='/fixture/live archive/data'
-            ${wrapper "standalone"}/bin/polylogue mcp 'one argument'
-            EXPECTED_MCP_SOCKET=${endpoint} ${(mcp (wrapper "standalone") endpoint)}/bin/mcp-polylogue 'one argument'
-            export EXPECTED_DATA_HOME='/fixture/live archive/sinex-data'
-            ${wrapper "primary"}/bin/polylogue mcp 'one argument'
-            EXPECTED_MCP_SOCKET=${endpoint} ${(mcp (wrapper "primary") endpoint)}/bin/mcp-polylogue 'one argument'
+            # The command passes its caller's directories through: a caller
+            # with its own XDG directories never reaches the live ones.
+            export XDG_DATA_HOME=/caller/data XDG_STATE_HOME=/caller/state XDG_CONFIG_HOME=/caller/config
+            ${wrapper}/bin/polylogue mcp 'one argument'
+            EXPECTED_MCP_SOCKET=${endpoint} ${(mcp wrapper endpoint)}/bin/mcp-polylogue 'one argument'
             # Polylogue reads /etc/machine-id at start-up and the build sandbox
             # has none: run the MCP check with a copy of /etc that has one.
             mkdir etc
@@ -110,6 +99,8 @@ in
             {
               nativeBuildInputs = [ pkgs.jq ];
               execStart = liveService.Service.ExecStart;
+              deployment = hm.xdg.configFile."polylogue/polylogue.toml".source;
+              archiveRoot = "${liveRoot}/data/polylogue";
               cli = liveEvaluated.config.system.build.polylogueCli;
               wantedBy = builtins.toJSON liveService.Install.WantedBy;
               servicePolicy = builtins.toJSON liveService.Service;
@@ -120,6 +111,8 @@ in
               set -eu
               jq -e --arg endpoint "$endpoint" '.Environment | index("POLYLOGUE_MCP_SOCKET=" + $endpoint) != null' <<<"$servicePolicy"
               case "$endpoint" in /run/user/[0-9]*/polylogue-mcp.sock) ;; *) exit 1 ;; esac
+              # The user's deployment file is the only archive binding.
+              test "$(cat "$deployment")" = "archive = \"$archiveRoot\""
               id="$(cat "$extension/share/polylogue/extension-id")"
               wrapper="''${execStart% daemon}"
               test "$execStart" = "$cli/bin/polylogue daemon"

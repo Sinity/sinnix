@@ -1,6 +1,7 @@
 # Polylogue: the Rust rewrite's daemon, its CLI and its browser capture.
 #
-# The CLI, daemon, hooks, MCP and browser host use one wrapper over liveRoot.
+# The CLI, daemon, hooks, MCP and browser host use one command, and the user's
+# polylogue.toml names the archive under liveRoot.
 # The Python predecessor's archive at dataDir stays under its backup policy.
 #
 # `sinex.mode` chooses where the archive lives. Standalone keeps it under
@@ -65,9 +66,10 @@ mkServiceModule {
           "${config.sinnix.services.polylogue.liveRoot}/data";
       defaultText = lib.literalExpression ''"''${liveRoot}/data"'';
       description = ''
-        The XDG data home every polylogue command runs with; the live
-        archive is its ``polylogue`` directory. A new archive is built in a
-        new data home beside the old one and the switch is this option.
+        The directory whose ``polylogue`` subdirectory is the live archive,
+        named by ``archive`` in ``~/.config/polylogue/polylogue.toml``. A new
+        archive is built in a new data home beside the old one and the
+        switch is this option.
       '';
     };
 
