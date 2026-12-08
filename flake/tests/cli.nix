@@ -42,7 +42,7 @@ in
             fi
           }
           polylogue --help > help
-          expect help 'read('
+          expect help '^look .*read'
           polylogue help read > read-help
           expect read-help '^read('
           polylogue mcp --help > mcp-help
