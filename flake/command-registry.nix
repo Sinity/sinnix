@@ -662,7 +662,8 @@ in
         ${loadCheckTargets "checks"}
         cd "$_flake_dir"
         if [ "$_check_no_build" = 0 ]; then
-          ${pkgs.nix}/bin/nix build --no-link --accept-flake-config "''${_check_build_args[@]}" "''${checks_targets[@]}"
+          # Build every check even after one fails, so one run names all failures.
+          ${pkgs.nix}/bin/nix build --no-link --keep-going --accept-flake-config "''${_check_build_args[@]}" "''${checks_targets[@]}"
         fi
         echo "Default check tier complete."
       '';

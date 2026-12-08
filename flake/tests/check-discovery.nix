@@ -160,7 +160,7 @@
             ${pkgs.python3}/bin/python3 - "$BUILD_LOG" <<'PY'
             import pathlib, sys
             args = pathlib.Path(sys.argv[1]).read_text().splitlines()
-            assert args == ["--no-link", "--accept-flake-config", "--max-jobs", "1", "--cores", "2",
+            assert args == ["--no-link", "--keep-going", "--accept-flake-config", "--max-jobs", "1", "--cores", "2",
                             "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-one.drv^*",
                             "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-two.drv^*"]
             PY
