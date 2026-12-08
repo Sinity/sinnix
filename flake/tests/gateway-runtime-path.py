@@ -23,7 +23,6 @@ COMMANDS = {
     "git": "--version",
     "gh": "--version",
     "bd": "--version",
-    "wt": "--version",
     "nix": "--version",
     "systemd-run": "--version",
     "systemctl": "--version",
@@ -104,7 +103,11 @@ def main(executable: str) -> None:
                     for name in COMMANDS
                 }
                 missing = [name for name, path in paths.items() if path is None]
-                assert not missing, f"installed gateway misses runtime tools: {missing}"
+                assert not missing, (
+                    f"installed gateway misses runtime tools: {missing}; "
+                    f"compared {sorted(COMMANDS)} against its PATH "
+                    f"{child_env.get('PATH', '')}"
+                )
                 for name, arg in COMMANDS.items():
                     probe = subprocess.run(
                         [paths[name], arg],

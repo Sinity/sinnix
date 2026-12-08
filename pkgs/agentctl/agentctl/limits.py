@@ -6,7 +6,7 @@ DEFAULT_TIMEOUT_SECONDS = 3_600
 # reaped eventually.
 MAX_AGENT_TIMEOUT_SECONDS = 7 * 24 * 3_600
 MAX_DECLARED_OPERATION_TIMEOUT_SECONDS = 28_800
-# Deadline for one external tool call (pueue, wt, git including fetch and push, gh, bd, systemctl),
+# Deadline for one external tool call (pueue, git including fetch and push, gh, bd, systemctl),
 # so a hung tool surfaces as an error; sized for checkout creation under disk contention.
 CALL_TIMEOUT_SECONDS = 300
 SYSTEMCTL_TIMEOUT_SECONDS = 30
