@@ -35,17 +35,17 @@ hooks, browser host and `mcp-polylogue`.
 3. Write for the recipient. An idle Claude Code session here starts a turn
    on your message at once, so send only what it needs to act on and say
    whether you want a reply.
-4. Read the outcome. Idle Claude Code: `unknown` at once (its inbox
-   acknowledges nothing), `in_conversation` within about a second. Busy:
-   `prepared`, then `delivered` once, at its next tool result or prompt.
-   Ended: resumed headlessly with your text, `started`. Later:
-   `polylogue 'deliveries where id:DELIVERY'`. A CLI send not yet confirmed
-   exits 5. An `unknown` message may already be in the conversation: wait
-   for its outcome instead of sending it again.
-5. The recipient answers with a note on the delivery or a send back to the
-   sender. A subagent cannot receive a send: when you need an answer as a
-   subagent, ask for it to go to your parent,
-   `claude-code:$CLAUDE_CODE_SESSION_ID`.
+4. Read the outcome. Idle Claude Code: the send waits up to 3 s and
+   replies `in_conversation` once the session shows it. Busy: `prepared`,
+   then `delivered` once, at its next tool result or prompt. Ended: resumed
+   headlessly with your text, `started`. Later:
+   `polylogue 'deliveries where id:DELIVERY'`. An `unknown` message may
+   already be in the conversation: wait for its outcome instead of sending
+   it again.
+5. The recipient answers with a send or with a note replying to your
+   message; `polylogue 'annotations where links_to:annotation:MESSAGE'`
+   lists the notes, MESSAGE being the annotation the send's reply names. A
+   message from a subagent names its parent as where a send goes.
 6. Waking an idle or ended session and starting one are allowed only to the
    operator at a terminal and to an identified agent session. A command run
    from a queued job or a service is refused with a reason naming its
