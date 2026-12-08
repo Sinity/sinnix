@@ -24,6 +24,17 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
     payload.write_text("synthetic recoverable payload\n")
     cold_payload = backup_root / "cold-payload"
     cold_payload.write_text("synthetic data held only by the cold archive\n")
+    # The retired series keeps the newest archive of each month: a is alone
+    # in its month, b and c share the next one. Fixed to calendar months so
+    # the expectation holds on every day of the year.
+    month = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=98)).replace(
+        day=1, hour=12, minute=0, second=0, microsecond=0
+    )
+    retired_months = {
+        "sinnix-prime-realm-a": month - dt.timedelta(days=1),
+        "sinnix-prime-realm-b": month + dt.timedelta(days=1),
+        "sinnix-prime-realm-c": month + dt.timedelta(days=2),
+    }
     for name, age in [
         ("realm-current", 0),
         ("realm-old", 400),
@@ -42,6 +53,8 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
         ("unrelated", 400),
     ]:
         moment = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=age)
+        if name in retired_months:
+            moment = retired_months[name]
         if "day-" in name:
             moment = moment.replace(
                 hour=12, minute=10 if name.endswith("-a") else 20, second=0
