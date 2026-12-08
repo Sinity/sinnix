@@ -1,6 +1,6 @@
 ---
 name: polylogue
-description: "Query past AI sessions through Polylogue, reach running agents (find peers, send, check delivery), or develop Polylogue itself: ingestion, queries, CLI, MCP, daemon, verification."
+description: "Query past AI sessions through Polylogue, message another running agent session and check delivery, or develop Polylogue itself: ingestion, queries, CLI, MCP, daemon, verification."
 ---
 
 # Polylogue
@@ -24,24 +24,36 @@ hooks, browser host and `mcp-polylogue`.
    serve Claude history, [claude-sessions](../claude-sessions/SKILL.md) reads
    the original transcripts.
 
-## Work with running agents
+## Reach another session
 
-1. Find peers: `polylogue running` lists live sessions with their
-   directories. Read shared findings before repeating an investigation:
-   `polylogue 'annotations where kind:note since:1d'`.
-2. Send a consequential finding, question or blocker to the session it
-   affects: `polylogue 'session:ORIGIN:ID' send 'TEXT'` (MCP: a `send` step
-   with `polylogue_act`). Address the session you mean; a subagent is its own
-   session (`claude-code:agent-ID`).
-3. Read the reply's `outcome`, and later
-   `polylogue 'deliveries where id:DELIVERY'`: `prepared` waits for the
-   session's next hook, `unknown` was handed over without acknowledgement,
-   `delivered` was accepted by its harness, `in_conversation` reached the
-   session's transcript. Only `delivered` or later means it arrived; an idle
-   Claude Code session is woken through its inbox when its inbound setting
-   accepts the message.
-4. Answer a message as its text says: a note with `replies_to`, or a `send`
-   back.
+1. Find it: `polylogue running` lists live sessions with their directories.
+   Address a main session; a subagent cannot be addressed.
+2. Send with a `send` step of `polylogue_act`, so the message is authored by
+   you. From a subagent, the command line (`polylogue 'session:ID' send`)
+   records your parent session as the sender. Add `--dry-run` (MCP:
+   `dry_run`) to see the route without sending.
+3. Write for the recipient. An idle Claude Code session here starts a turn
+   on your message at once, so send only what it needs to act on and say
+   whether you want a reply.
+4. Read the outcome. Idle Claude Code: `unknown` at once (its inbox
+   acknowledges nothing), `in_conversation` within about a second. Busy:
+   `prepared`, then `delivered` once, at its next tool result or prompt.
+   Ended: resumed headlessly with your text, `started`. Later:
+   `polylogue 'deliveries where id:DELIVERY'`. A CLI send not yet confirmed
+   exits 5. An `unknown` message may already be in the conversation: wait
+   for its outcome instead of sending it again.
+5. The recipient answers with a note on the delivery or a send back to the
+   sender. A subagent cannot receive a send: when you need an answer as a
+   subagent, ask for it to go to your parent,
+   `claude-code:$CLAUDE_CODE_SESSION_ID`.
+6. Waking an idle or ended session and starting one are allowed only to the
+   operator at a terminal and to an identified agent session. A command run
+   from a queued job or a service is refused with a reason naming its
+   kind; a busy session's mailbox still takes its message.
+7. Codex sessions are not yet tested with real sends. A dry run shows the
+   route: an ended one is resumed headlessly, a running one with Polylogue's
+   hook takes the message at its next tool result or prompt. Check the
+   outcome afterwards.
 
 ## Develop Polylogue
 
