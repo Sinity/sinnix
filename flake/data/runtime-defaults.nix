@@ -112,7 +112,9 @@ rec {
   # switch-to-configuration stops a unit whose definition disappears, and a
   # stopped slice ends everything in it. Removing one of these names is a
   # `boot` activation followed by a reboot, never a `switch`; the switch
-  # operation refuses it (flake/activation-guard.py).
+  # operation refuses it (flake/activation-guard.py). agent-ctl-work held
+  # the queue daemon until it moved out of agent.slice; a daemon started
+  # before that move is still in it.
   slices = {
     system = lib.genAttrs [
       "system"
@@ -156,12 +158,13 @@ rec {
   # An agent CLI puts its outermost process in agent-cli.slice unless it is
   # already inside a declared accounting boundary. These are those
   # boundaries: agent-cli.slice is the interactive plane, and agent-ctl.slice
-  # is the whole job plane — the coordinator, every pool slice, and the
-  # per-task scope that carries its cancellation reap. Naming the outer slice
+  # is every unit a job's command runs in — each pool slice and the per-task
+  # unit that carries its cancellation reap. Naming the outer slice
   # rather than each pool keeps a new pool from launching an agent that
   # escapes its job's cancellation. An agent started from a
   # tool command (agent-tool.slice) moves to agent-cli.slice like one started
-  # from a terminal.
+  # from a terminal, and so does one started in the queue daemon's own unit
+  # (a bare `pueue add`), which is outside agent.slice.
   agentContainedSlices = [
     "agent-cli.slice"
     "agent-ctl.slice"

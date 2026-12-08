@@ -127,10 +127,14 @@ mkFeatureModule {
               build-output = "if command -v sinnix-cargo-target >/dev/null; then sinnix-cargo-target --release {{ worktree_path }}; fi"
             '';
             systemd.user.services.pueued = {
-              # The daemon is only the queue coordinator. Each task's
-              # `agentctl-run` child enters the slice named by its declared
-              # pool, so pool concurrency and cgroup budgets remain separate.
-              Service.Slice = "agent-ctl-work.slice";
+              # No Slice=: the unit stays in app.slice like any user service,
+              # outside agent.slice. The daemon and each task's `agentctl-run`
+              # wrapper, its child in this unit, record what a job did; the
+              # job's command runs in a unit of its own in the pool's slice,
+              # under the agent ceiling. At the ceiling the kernel then picks
+              # among commands and never the daemon, whose death would mark
+              # every running task Killed with its outcome unrecorded. The
+              # wrapper holds no job output (docs/agentctl.md).
               # state.json carries every task's full client environment; an
               # interactive `pueue add` writes the shell's API keys into it.
               Service.UMask = "0077";

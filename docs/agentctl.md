@@ -142,6 +142,17 @@ operation, `AGENTCTL_CHECKOUT_ID` and `AGENTCTL_CHECKOUT_HEAD`.
 The same authoritative job identity is exported through the runner-neutral
 `DEVKIT_JOB_RUNNER=agentctl` and `DEVKIT_JOB_ID` interfaces for product tooling.
 
+The wrapper itself is a child of pueued and stays in `pueued.service`, in
+`app.slice` and so outside `agent.slice`: a kill at the agent ceiling takes
+the job's unit and leaves the wrapper to record it and the daemon to keep
+every other task. The wrapper holds no job output. The unit writes stdout and
+stderr straight to the attempt's files, and the wrapper masks secret values
+in those files in place, one 1 MiB block at a time, so its memory is the
+Python interpreter's (about 25 MiB at most per running job) whatever the job
+prints. A command queued with a bare `pueue add`, without `agentctl-run`,
+runs in `pueued.service` too and is under no ceiling; an agent CLI started
+that way moves itself to `agent-cli.slice`.
+
 Each invocation gets `jobs/<ref>.attempts/<n>/`:
 
 - `output.log`: diagnostics, plus all output for `exit` jobs.
@@ -299,7 +310,8 @@ would mark running tasks killed. Each pool's units run in a slice
 `agent-ctl-<pool>.slice` under `agent-ctl.slice`, inside `agent.slice`, whose
 memory ceiling it shares with interactive agents and their tools
 ([resource control](resource-control.md)). The slices carry no policy of
-their own.
+their own. pueued and the wrappers are outside `agent.slice`, in
+`pueued.service`.
 
 A pool declares a `parallel` width; 0, the default for every pool except
 `measure` and `system-build`, runs every ready job. `measure` runs one job at
@@ -316,8 +328,8 @@ group while its running jobs finish. `pueue start --group <pool>` resumes it.
   back now (for example while PostgreSQL finishes a checkpoint), freeze them:
   `systemctl --user freeze agent-ctl.slice`, and `thaw` it afterwards. Each
   unit shows `FreezerState=frozen-by-parent` while frozen.
-- **Long copies and offloads** belong in the `background` pool, whose slice has
-  the plane's lowest CPU weight. Benchmarks and measurements run in the
+- **Long copies and offloads** belong in the `background` pool. Benchmarks and
+  measurements run in the
   one-slot `measure` pool, and full system builds, including `switch` and
   `boot`, in the one-slot `system-build` pool, so neither occupies a `bulk` slot
   a check is waiting for and an activation never waits behind a product check.
@@ -467,6 +479,6 @@ declares these units:
 - `agentctl-pools`, which reapplies pool widths whenever pueued starts or the
   configuration changes.
 
-pueued and the pool slices come from `modules/features/cli/core.nix` and
-`flake/data/runtime-defaults.nix`. The package's test suite drives a private
+pueued's unit comes from `modules/features/cli/core.nix` and the pool slices
+from `flake/data/runtime-defaults.nix`. The package's test suite drives a private
 pueued end to end.

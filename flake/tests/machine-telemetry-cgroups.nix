@@ -27,7 +27,7 @@ in
         assertions = _: [ ];
       });
       poolSliceNames = map (pool: "agent-ctl-${pool}") (
-        lib.attrNames poolsEvaluated.config.sinnix.services.agentctl.pools ++ [ "work" ]
+        lib.attrNames poolsEvaluated.config.sinnix.services.agentctl.pools
       );
       userSliceRoot = "/user.slice/user-1000.slice/user@1000.service";
       expectedPoolPath =
@@ -131,7 +131,8 @@ in
             labels = [spec.split("|", 1)[0] for spec in specs]
             assert len(labels) == len(set(labels)), labels
             assert "user.agentctl-work" in labels
-            assert "user.agentctl-pool-work" in labels
+            # The queue daemon and the job wrappers are in app.slice.
+            assert "user.app" in labels
             PY
             touch "$out"
           '';

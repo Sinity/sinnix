@@ -105,9 +105,9 @@ mkServiceModule {
             ) (lib.splitString "-" name)
           )
         }";
-      # pueued itself runs in agent-ctl-work.slice beside the pools.
+      # pueued and the job wrappers run in app.slice, sampled below.
       agentctlPoolSliceNames = map (pool: "agent-ctl-${pool}") (
-        lib.attrNames config.sinnix.services.agentctl.pools ++ [ "work" ]
+        lib.attrNames config.sinnix.services.agentctl.pools
       );
       agentctlPoolCgroups = map (name: {
         label = "user.agentctl-pool-${lib.removePrefix "agent-ctl-" name}";

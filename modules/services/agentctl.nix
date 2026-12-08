@@ -77,8 +77,9 @@ mkServiceModule {
     description = "Each pueue group's width; 0 runs every ready job.";
   };
 
-  # No runtime surface: the job plane is pueued (declared by the CLI feature)
-  # inside the agent-ctl slice hierarchy; the units here drive it.
+  # No runtime surface: the queue is pueued (declared by the CLI feature,
+  # outside agent.slice) and jobs run in the agent-ctl slice hierarchy; the
+  # units here drive it.
   configFn =
     { cfg, ... }:
     let

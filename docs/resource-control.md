@@ -15,6 +15,13 @@ and its per-pool children). `agent.slice` has `MemoryMax=16G` and
 part of the ceiling: zram's compressed pages are charged to no cgroup, so
 without it agent work could fill the swap the desktop's cold pages live in.
 
+The queue daemon and each job's wrapper are not agent work. `pueued.service`
+runs in `app.slice`, and a job's wrapper is its child there; only the job's
+command runs in a pool slice. A kill at the ceiling therefore never takes the
+process that records a job's outcome or the daemon that holds the queue. The
+two hold tens of megabytes: the wrapper never holds job output
+([agentctl](agentctl.md)).
+
 The figure holds two constraints. Agent work must stop before the whole
 machine runs short: in the one whole-machine shortage on record (read from
 Below) everything else held 11.1 GiB resident and 12.9 GiB swapped, kernel

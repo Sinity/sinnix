@@ -334,6 +334,8 @@ in
       agentResourcePolicy =
         let
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
+          queueDaemon =
+            agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.systemd.user.services.pueued;
         in
         # One emergency ceiling and no other slice policy of Sinnix's own.
         assert lib.assertMsg (
@@ -346,6 +348,12 @@ in
             };
           }
         ) "agent.slice's ceiling is the host's only declared slice policy";
+        # The queue daemon's unit, which also holds every job's wrapper, is
+        # outside agent.slice: a kill at the ceiling leaves the processes
+        # that record a job's outcome.
+        assert lib.assertMsg (
+          !lib.hasPrefix "agent" (queueDaemon.Service.Slice or "app.slice")
+        ) "pueued.service must run outside agent.slice";
         # The gateway's shell.run pools (sinnix_agent_gateway/shell_pools.py)
         # are declared pools.
         assert lib.assertMsg (
@@ -903,7 +911,9 @@ in
             expect contained "0::$ctl/agent-ctl-codex.slice/run-p988139-i193814380.scope"
             # A build pool still bounds what it launches.
             expect contained "0::$ctl/agent-ctl-normal.slice/run-p491309-i193318106.scope"
-            expect contained "0::$ctl/agent-ctl-work.slice/pueued.service"
+            # The queue daemon's unit is outside agent.slice: an agent queued
+            # with a bare `pueue add` moves under the ceiling.
+            expect reexec "0::$user/app.slice/pueued.service"
             expect contained "0::$user/agent.slice/agent-cli.slice/run-p1088598-i193914838.scope"
             # An agent started by a tool command joins the CLI slice.
             expect reexec "0::$user/agent.slice/agent-tool.slice/agent-tool-1449245.scope"
