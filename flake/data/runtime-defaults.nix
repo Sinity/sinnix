@@ -97,18 +97,37 @@ let
       );
 in
 rec {
-  # The one emergency ceiling. Every kind of agent work runs below
-  # agent.slice: interactive CLIs (agent-cli.slice), their tool commands and
-  # MCP servers (agent-tool.slice) and the agentctl job plane
-  # (agent-ctl*.slice). At this ceiling the kernel reclaims, swaps and then
-  # kills the largest process inside agent work. The swap limit matters as
-  # much as the memory one: zram's compressed pages are charged to no
-  # cgroup, so without it agent work could fill the swap device the desktop's
-  # cold pages live in. docs/resource-control.md gives the measurement the
-  # values come from. Nothing else on the host carries a memory, CPU or I/O
-  # policy of Sinnix's own.
-  #
-  # Every other slice here carries no settings and stays declared because
+  # Memory protection and priority (docs/resource-control.md gives each
+  # number's measurement). Under memory pressure the kernel reclaims first
+  # from what is unprotected: agent work (agent.slice) and file cache. A
+  # protection counts only if every ancestor carries one; with
+  # memory_recursiveprot a parent's protection that its children do not
+  # claim explicitly is shared among them by use. The user tree's protection
+  # is therefore the sum of the user slices' own, declared on user.slice
+  # here and on user-<uid>.slice and user@<uid>.service in
+  # modules/profiles/workstation.nix.
+  userSliceMemoryLowMiB = {
+    # The operator's applications and the Polylogue daemon, which claims
+    # 6 GiB of this on its own unit (hosts/sinnix-prime/default.nix).
+    app = 10240;
+    # Compositor, Xwayland, PipeWire.
+    session = 1024;
+    # Desktop shell.
+    desktop = 512;
+  };
+  userTreeMemoryLowMiB = lib.foldl' (sum: mib: sum + mib) 0 (lib.attrValues userSliceMemoryLowMiB);
+  # PostgreSQL (1 GiB of shared buffers) and the Sinex daemon, shared by use.
+  systemSliceMemoryLowMiB = 2560;
+  # Who the kernel kills first when the whole machine runs out: agent jobs,
+  # tool commands and units agents start, then agent CLIs, then everything
+  # else (the user manager's default, 200). scripts/agent-tool-command,
+  # scripts/agent-systemd-run and agentctl's run.py carry the work value.
+  agentOomScoreAdjust = {
+    cli = 500;
+    work = 800;
+  };
+
+  # Every slice here without settings stays declared because
   # switch-to-configuration stops a unit whose definition disappears, and a
   # stopped slice ends everything in it. Removing one of these names is a
   # `boot` activation followed by a reboot, never a `switch`; the switch
@@ -116,11 +135,11 @@ rec {
   # the queue daemon until it moved out of agent.slice; a daemon started
   # before that move is still in it.
   slices = {
-    system = lib.genAttrs [
-      "system"
-      "user"
-      "nix-build"
-    ] (_: { });
+    system = {
+      system.MemoryLow = "${toString systemSliceMemoryLowMiB}M";
+      user.MemoryLow = "${toString userTreeMemoryLowMiB}M";
+      nix-build = { };
+    };
     user =
       lib.genAttrs [
         "agent-cli"
@@ -128,9 +147,6 @@ rec {
         "agent-ctl"
         "agent-ctl-work"
         "agent-ctl-shell"
-        "app"
-        "session"
-        "desktop"
         "desktop-shell"
         "background"
         "nix-build"
@@ -147,8 +163,14 @@ rec {
         "measure"
         "system-build"
       ]) (_: { })
+      // lib.mapAttrs (_: mib: { MemoryLow = "${toString mib}M"; }) userSliceMemoryLowMiB
       // {
+        # Agent work uses idle cores and yields 5:1 to its siblings, the
+        # operator's applications and session.
         agent = {
+          CPUWeight = 20;
+          # Stage-one ceiling, removed once the protections above are
+          # observed live (docs/resource-control.md).
           MemoryMax = "16G";
           MemorySwapMax = "3G";
         };

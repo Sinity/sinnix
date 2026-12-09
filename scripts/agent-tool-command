@@ -10,9 +10,9 @@
 #   agent-tool-command -- <argv...>         dots/zsh/agent-tool-scope.zsh,
 #       re-entering a tool shell (Codex) with its original argv.
 #
-# A tool command started from agent-cli.slice must leave the agent's memory
-# domain: there it is a child of the agent process and shares its limits, so
-# a wave of heavy tools throttles the process supervising them. A command
+# A tool command started from agent-cli.slice leaves the agent's unit: there
+# it would be accounted to the agent and share its kill order, so a heavy
+# tool's memory would put the process supervising it at risk. A command
 # started anywhere else stays put: a worker inside an agentctl lane keeps its
 # tools in the lane's unit, which carries its cancellation reap.
 #
@@ -62,6 +62,12 @@ if [[ "${CLAUDE_CODE_SESSION_ID:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
     export TMPDIR="$session_tmp"
   fi
 fi
+
+# Tool commands are agent work: when the whole machine runs out they die
+# before the agent CLI (500) and anything of the operator's (200). The scope
+# keeps this process, so the value it carries is the command's
+# (agentOomScoreAdjust.work in flake/data/runtime-defaults.nix).
+echo 800 > /proc/self/oom_score_adj 2>/dev/null || true
 
 # Bind the command's lifetime to the agent. Use a fixed description because
 # systemd otherwise records the command text in the journal.

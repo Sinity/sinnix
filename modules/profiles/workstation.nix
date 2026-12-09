@@ -1,10 +1,9 @@
 # Interactive workstation profile.
 #
-# Applied automatically to desktop hosts: zram swap, the agent memory
-# ceiling, RAPL power caps, panic capture, scratch sweeping, and the bounded
-# stop timeout that keeps one wedged session unit from owning the whole
-# reboot. Memory, CPU and disk scheduling are the kernel's and systemd's
-# defaults (docs/resource-control.md).
+# Applied automatically to desktop hosts: zram swap, the slices' memory
+# protection and priorities, RAPL power caps, panic capture, scratch
+# sweeping, and the bounded stop timeout that keeps one wedged session unit
+# from owning the whole reboot (docs/resource-control.md).
 {
   lib,
   config,
@@ -14,6 +13,7 @@
 }:
 let
   runtimeInventory = config.sinnix.runtime.inventory;
+  inherit (helpers.data) runtimeDefaults;
   primaryUserUid = toString config.users.users.${config.sinnix.user.name}.uid;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   userTmpRoot = "/realm/tmp/work";
@@ -187,9 +187,10 @@ in
         # and a drop_caches timer manufactures the pressure it claims to relieve
         # since MemAvailable already counts reclaimable cache.
 
-        # No user-space out-of-memory killer: the kernel's killer acts at the
-        # agent ceiling and, failing that, for the whole machine. NixOS starts
-        # systemd-oomd by default with nothing to watch; it stays off.
+        # No user-space out-of-memory killer: memory protection puts reclaim
+        # on agent work, and the kernel's killer takes agent work first by its
+        # OOM score (docs/resource-control.md). NixOS starts systemd-oomd by
+        # default with nothing to watch; it stays off.
         systemd.oomd.enable = false;
 
         # Devshell/agent scratch belongs on /realm NVMe, not the RAM-backed /tmp
@@ -213,26 +214,30 @@ in
         systemd.units."user@${primaryUserUid}.service" = {
           overrideStrategy = "asDropin";
           # The service builder also injects environment settings. This native
-          # drop-in sets only activation flags and the umask.
+          # drop-in sets only activation flags, the umask and the user tree's
+          # memory protection (flake/data/runtime-defaults.nix).
           # It is named overrides.conf like the template's drop-in and so
           # shadows it for this instance; the umask from modules/core.nix is
           # therefore restated here.
           text = ''
             [Service]
             UMask=${config.systemd.services."user@".serviceConfig.UMask}
+            MemoryLow=${toString runtimeDefaults.userTreeMemoryLowMiB}M
             X-RestartIfChanged=false
             X-StopIfChanged=false
           '';
         };
 
         # user-<uid>.slice stays declared for the same reason as the
-        # inventory's empty slices (flake/data/runtime-defaults.nix).
+        # inventory's empty slices and carries the user tree's protection
+        # (flake/data/runtime-defaults.nix).
         systemd.slices =
           lib.mapAttrs (_: sliceConfig: {
             inherit sliceConfig;
           }) runtimeInventory.slices.system
           // {
-            "user-${primaryUserUid}".sliceConfig = { };
+            "user-${primaryUserUid}".sliceConfig.MemoryLow =
+              "${toString runtimeDefaults.userTreeMemoryLowMiB}M";
           };
         systemd.user.slices = lib.mapAttrs (_: sliceConfig: {
           inherit sliceConfig;

@@ -75,12 +75,13 @@ dots/         managed user configuration; dots/_ai/ holds the global agent
 - Declared operations choose a pueue group; the groups and their widths are
   `sinnix.services.agentctl.pools` (`modules/services/agentctl.nix`), applied
   with `agentctl pools apply`, never by restarting pueued.
-- Sinnix sets two resource limits: the memory and swap ceiling on
-  `agent.slice`, the parent of every agent CLI, tool command and job, and
-  the Polylogue daemon's memory limit, which the daemon sizes its budget
-  from (`docs/resource-control.md`).
-  Everything else is the kernel's and systemd's default; do not add slice
-  weights, protections, per-unit ceilings, OOM scores or build limits. The
+- Agent work (`agent.slice`, the parent of every agent CLI, tool command
+  and job) yields by priority: memory protection on the operator's slices
+  and the Polylogue daemon, a low CPU weight on agent work, and an
+  out-of-memory order that takes agent work first
+  (`docs/resource-control.md` lists every setting and its measurement).
+  Add a cap, weight or protection only with a measurement that the page
+  records; nothing caps agent work as a whole. The
   `bulk` group runs large Nix operations; nothing wraps `nix` by basename.
 - Scheduled work is a module's `mkScheduledJob` timer. When the work is a
   declared operation, its command is

@@ -167,13 +167,16 @@
   };
 
   # The Polylogue daemon sizes its engine's memory budget from the limit it
-  # finds (9 GiB under MemoryMax=12G). The soft limit leaves the desktop and
-  # agent work room on this 31 GiB host; the hard limit above it lets reclaim,
-  # not the kernel's killer, hold a rebuild at the soft limit. The daemon idles
-  # near 6.5 GiB. Keep-old means a switch installs this without a restart.
+  # finds: three quarters of MemoryMax, 9 GiB. MemoryMax is only that
+  # allowance; it goes once Polylogue takes its allowance as a setting. The
+  # protection keeps its working set (about 4 GiB of heap and 2 GiB of hot
+  # file cache) resident while agent work presses on memory; it is a claim
+  # on app.slice's protection (flake/data/runtime-defaults.nix). Keep-old
+  # means a switch installs this without a restart, and the reload applies
+  # it to the running daemon (docs/resource-control.md).
   home-manager.users.${config.sinnix.user.name}.systemd.user.services.polylogue-live.Service = {
-    MemoryHigh = "10G";
     MemoryMax = "12G";
+    MemoryLow = "6G";
   };
 
   # Live sources on this host. Historical exports enter through staging.

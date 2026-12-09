@@ -476,6 +476,13 @@ mkFeatureModule {
                 name: launcher: lib.nameValuePair ".local/bin/pi-${name}" launcher
               ) pi.presetLaunchers)
               // {
+                # A `systemd-run --user` from agent work without a slice stays
+                # in the caller's slice under agent.slice; outside agent.slice
+                # it is the system's binary (scripts/agent-systemd-run).
+                ".local/bin/systemd-run" = {
+                  source = "${scriptPkgs.agent-systemd-run}/bin/agent-systemd-run";
+                  force = true;
+                };
 
                 ".gemini/config/mcp_config.json" = {
                   source = antigravityMcpConfig;

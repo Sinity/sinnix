@@ -83,7 +83,6 @@ exec = ["sinnix-sqlite-backup", "--immutable-source", "--verify-only", "--compre
 arguments = "required"
 pool = "bulk"
 timeout_seconds = 28800
-unit_properties = ["MemoryHigh=4G", "MemoryMax=5G"]
 
 [operations.verify_job_limits]
 retry_after_reboot = true

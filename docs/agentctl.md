@@ -143,15 +143,16 @@ The same authoritative job identity is exported through the runner-neutral
 `DEVKIT_JOB_RUNNER=agentctl` and `DEVKIT_JOB_ID` interfaces for product tooling.
 
 The wrapper itself is a child of pueued and stays in `pueued.service`, in
-`app.slice` and so outside `agent.slice`: a kill at the agent ceiling takes
-the job's unit and leaves the wrapper to record it and the daemon to keep
-every other task. The wrapper holds no job output. The unit writes stdout and
+`app.slice` and so outside agent work: an out-of-memory kill takes the job's
+unit, whose score ranks it first ([resource control](resource-control.md)),
+and leaves the wrapper to record it and the daemon to keep every other
+task. The wrapper holds no job output. The unit writes stdout and
 stderr straight to the attempt's files, and the wrapper masks secret values
 in those files in place, one 1 MiB block at a time, so its memory is the
 Python interpreter's (about 25 MiB at most per running job) whatever the job
 prints. A command queued with a bare `pueue add`, without `agentctl-run`,
-runs in `pueued.service` too and is under no ceiling; an agent CLI started
-that way moves itself to `agent-cli.slice`.
+runs in `pueued.service` too, outside agent work; an agent CLI started that
+way moves itself to `agent-cli.slice`.
 
 Each invocation gets `jobs/<ref>.attempts/<n>/`:
 
@@ -182,10 +183,12 @@ first, the job is `failed` with the command's status, or 1 if the command
 exited 0 on the stop, and the record's `reason` says so.
 
 An `out-of-memory` job records a kernel kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
-The kernel log (`journalctl -k`) says whether the kill was at the agent
-ceiling (`oom_memcg=` naming `agent.slice`) or for the whole machine
-([resource control](resource-control.md)). Job units carry `OOMPolicy=kill`,
-so the whole unit ends with the killed process.
+The kernel log (`journalctl -k`) names the cgroup whose limit was hit in
+`oom_memcg=` (the job's own `unit_properties`, or `agent.slice` while its
+stage-one ceiling stands); a line without it means the whole machine ran out
+([resource control](resource-control.md)). Job units carry `OOMPolicy=kill`
+and `OOMScoreAdjust=800`, so the kernel picks a job first and the whole unit
+ends with the killed process.
 
 Terminal outcomes publish retained records and finish events for the event feed. They do not send phone notifications. Producers that require
 operator action use explicit alarm paths.
@@ -282,8 +285,8 @@ caller set it, so the job's declared timeout is the only deadline.
 Every job gets one directory of its own, `/realm/tmp/work/agentctl/<ref>`
 (mode 0700), exported as `AGENTCTL_SCRATCH`, `DEVKIT_SCRATCH` and `TMPDIR`.
 It is on disk, never on a tmpfs: tests and builds can write gigabytes there,
-and tmpfs files stay charged to the pool's slice as shared memory, inside the
-agent ceiling, until they are deleted.
+and tmpfs files are memory, charged to the pool's slice as shared memory
+until they are deleted.
 The unit removes it when it ends, however it ends: its `ExecStopPost` runs
 after the unit's processes are gone, also after an out-of-memory kill or a
 timeout, and also when the wrapper (the pueue task) died with the unit. The
@@ -308,7 +311,7 @@ the live widths). `pools apply` creates missing groups and resizes drifted ones
 in the running daemon, keeping every task and pause; restarting pueued instead
 would mark running tasks killed. Each pool's units run in a slice
 `agent-ctl-<pool>.slice` under `agent-ctl.slice`, inside `agent.slice`, whose
-memory ceiling it shares with interactive agents and their tools
+priority it shares with interactive agents and their tools
 ([resource control](resource-control.md)). The slices carry no policy of
 their own. pueued and the wrappers are outside `agent.slice`, in
 `pueued.service`.

@@ -1353,6 +1353,16 @@ def test_a_killed_process_ends_the_whole_job_unit(
     assert "OOMPolicy=kill" in argv
 
 
+def test_a_job_is_the_first_choice_of_the_out_of_memory_killer(
+    tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
+) -> None:
+    launch = write_launch(tmp_path, pool="normal")
+
+    assert main([str(launch)]) == 0
+
+    assert "OOMScoreAdjust=800" in fake_systemd.run_argv()
+
+
 def test_an_out_of_memory_kill_reports_the_observed_outcome(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:

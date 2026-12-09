@@ -18,9 +18,11 @@
   mkServiceModule,
   lib,
   pkgs,
+  helpers,
   ...
 }@args:
 let
+  inherit (helpers.data) runtimeDefaults;
   postgres = pkgs.postgresql_18.withPackages (p: [
     p.timescaledb
     p.pgvector
@@ -79,8 +81,9 @@ mkServiceModule {
           manager = "user";
           overrides = {
             Type = "notify";
-            # Test databases are agent work and run under the agent ceiling.
+            # Test databases are agent work: agent priority, killed first.
             Slice = "agent-tool.slice";
+            OOMScoreAdjust = runtimeDefaults.agentOomScoreAdjust.work;
             RuntimeDirectory = "devkit/pg";
             RuntimeDirectoryMode = "0700";
             ExecStartPre = [

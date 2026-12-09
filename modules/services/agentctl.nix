@@ -55,9 +55,9 @@ mkServiceModule {
         };
       }
     );
-    # Every pool runs whatever is ready; the kernel and the agent memory
-    # ceiling share the machine (docs/resource-control.md). Two pools keep
-    # one job at a time for correctness, not resources.
+    # Every pool runs whatever is ready; agent work's priority decides who
+    # yields (docs/resource-control.md). Two pools keep one job at a time for
+    # correctness, not resources.
     default = {
       codex.parallel = 0;
       normal.parallel = 0;

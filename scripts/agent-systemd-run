@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# @sinnix-package
+# description: systemd-run that keeps user units started by agent work inside agent.slice
+#
+# Installed as ~/.local/bin/systemd-run, ahead of the system's on PATH. A
+# `systemd-run --user` without a slice puts its unit in app.slice, outside
+# agent work's priority, protection and kill order (docs/resource-control.md).
+# Called from inside agent.slice (a tool command, an MCP server, a queued
+# job) with --user and no slice named, it adds --slice-inherit, so the unit
+# runs in the caller's own slice: agent-tool.slice for a tool command, the
+# pool's slice for a job. A transient service also gets agent work's OOM
+# score; a scope keeps this process, which carries it already. A call that
+# names a slice (--slice, --slice-inherit, -p Slice=) is a deliberate
+# placement and passes unchanged, as does every call from outside
+# agent.slice.
+#
+# The system's binary is named by its path: a PATH lookup would find this
+# wrapper again, and prefixing PATH would change the environment a scope's
+# command inherits.
+set -uo pipefail
+real=/run/current-system/sw/bin/systemd-run
+
+own=$(< /proc/self/cgroup) || exec "$real" "$@"
+case "$own" in
+  */agent.slice/*) ;;
+  *) exec "$real" "$@" ;;
+esac
+
+user=0 scope=0 named=0 expect_property=0
+for arg in "$@"; do
+  if [ "$expect_property" = 1 ]; then
+    expect_property=0
+    case "$arg" in Slice=*) named=1 ;; esac
+    continue
+  fi
+  case "$arg" in
+    --) break ;;
+    --user) user=1 ;;
+    --scope) scope=1 ;;
+    --slice | --slice=* | --slice-inherit) named=1 ;;
+    -p | --property) expect_property=1 ;;
+    -pSlice=* | --property=Slice=*) named=1 ;;
+  esac
+done
+
+if [ "$user" = 0 ] || [ "$named" = 1 ]; then
+  exec "$real" "$@"
+fi
+
+# agentOomScoreAdjust.work in flake/data/runtime-defaults.nix. It comes
+# first so that a caller's own -p OOMScoreAdjust= still wins.
+echo 800 > /proc/self/oom_score_adj 2>/dev/null || true
+if [ "$scope" = 1 ]; then
+  exec "$real" --slice-inherit "$@"
+fi
+exec "$real" --slice-inherit -p OOMScoreAdjust=800 "$@"

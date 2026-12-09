@@ -657,6 +657,10 @@ def _service_command(
         # A kernel OOM kill of any process ends the whole unit at once
         # (memory.oom.group), so a job never continues with a killed child.
         "OOMPolicy=kill",
+        # When the whole machine runs out, a job dies before an agent CLI
+        # (500) and before anything of the operator's (200); the value is
+        # agentOomScoreAdjust.work in flake/data/runtime-defaults.nix.
+        "OOMScoreAdjust=800",
         *_scratch_removal(Path(launch["scratch"]["path"])),
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",

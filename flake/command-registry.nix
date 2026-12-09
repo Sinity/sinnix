@@ -148,9 +148,8 @@ let
   # continuation — systemd-run then silently gets zero command args.
   # concatStringsSep has no trailing separator, so it cannot reproduce that
   # however it is indented at the call site.
-  # The rebuild's evaluation runs in its own slice, outside agent work and so
-  # outside the agent memory ceiling: activation is how the host's own fixes
-  # land. CPUSchedulingPolicy resets a caller's batch or idle class.
+  # The rebuild's evaluation runs in its own slice, outside agent work and
+  # its priority and kill order: activation is how the host's own fixes land. CPUSchedulingPolicy resets a caller's batch or idle class.
   rebuildContainmentFlags =
     lib.concatStringsSep " \\\n    " [
       ''--setenv=NIX_CONFIG="''${NIX_CONFIG:-}"''

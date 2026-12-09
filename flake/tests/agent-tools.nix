@@ -337,20 +337,14 @@ in
           queueDaemon =
             agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.systemd.user.services.pueued;
         in
-        # One emergency ceiling and no other slice policy of Sinnix's own.
-        assert lib.assertMsg (
-          lib.filterAttrs (_: config: config != { }) (
-            runtimeDefaults.slices.system // runtimeDefaults.slices.user
-          ) == {
-            agent = {
-              MemoryMax = "16G";
-              MemorySwapMax = "3G";
-            };
-          }
-        ) "agent.slice's ceiling is the host's only declared slice policy";
+        # Agent work is what reclaim takes first: no agent slice carries a
+        # memory protection (docs/resource-control.md).
+        assert lib.assertMsg (lib.all (name: !(runtimeDefaults.slices.user.${name} ? MemoryLow)) (
+          lib.filter (lib.hasPrefix "agent") (lib.attrNames runtimeDefaults.slices.user)
+        )) "agent slices must carry no memory protection";
         # The queue daemon's unit, which also holds every job's wrapper, is
-        # outside agent.slice: a kill at the ceiling leaves the processes
-        # that record a job's outcome.
+        # outside agent work: an out-of-memory kill there leaves the
+        # processes that record a job's outcome.
         assert lib.assertMsg (
           !lib.hasPrefix "agent" (queueDaemon.Service.Slice or "app.slice")
         ) "pueued.service must run outside agent.slice";
@@ -878,7 +872,7 @@ in
           '';
       # The agent wrappers' scope decision, exercised against cgroup paths
       # taken from this host rather than re-asserted as wrapper text. A queued
-      # task's scope is the boundary that carries the lane's MemoryMax and the
+      # task's scope is the boundary that carries the lane's accounting and the
       # cancellation reap, so an agent started inside one must stay in it,
       # while an agent started from a terminal must still be moved.
       agentScopeGuardFixture =
@@ -904,7 +898,7 @@ in
 
             user=/user.slice/user-1000.slice/user@1000.service
 
-            # A lane's queued task: the service that owns its MemoryMax.
+            # A lane's queued task: the service that owns its accounting.
             ctl=$user/agent.slice/agent-ctl.slice
             expect contained "0::$ctl/agent-ctl-codex.slice/agentctl-codex-sinnix-codex-5ntw-9b15d371.service"
             # A pool scope systemd named, rather than one named for a launch input.
@@ -912,7 +906,7 @@ in
             # A build pool still bounds what it launches.
             expect contained "0::$ctl/agent-ctl-normal.slice/run-p491309-i193318106.scope"
             # The queue daemon's unit is outside agent.slice: an agent queued
-            # with a bare `pueue add` moves under the ceiling.
+            # with a bare `pueue add` moves into agent work.
             expect reexec "0::$user/app.slice/pueued.service"
             expect contained "0::$user/agent.slice/agent-cli.slice/run-p1088598-i193914838.scope"
             # An agent started by a tool command joins the CLI slice.

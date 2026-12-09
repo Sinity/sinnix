@@ -89,6 +89,9 @@ let
           case "$(< /proc/self/cgroup)" in
             ${runtimeDefaults.agentContainedCasePattern}) ;;
             *)
+              # Agent CLIs die after agent work and before anything else
+              # (docs/resource-control.md); the scope keeps this process.
+              echo ${toString runtimeDefaults.agentOomScoreAdjust.cli} > /proc/self/oom_score_adj 2>/dev/null || true
               exec ${pkgs.systemd}/bin/systemd-run --user --scope --quiet \
                 --description="Agent CLI" --slice=agent-cli.slice -- "$0" "$@"
               ;;

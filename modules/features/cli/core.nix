@@ -131,10 +131,10 @@ mkFeatureModule {
               # outside agent.slice. The daemon and each task's `agentctl-run`
               # wrapper, its child in this unit, record what a job did; the
               # job's command runs in a unit of its own in the pool's slice,
-              # under the agent ceiling. At the ceiling the kernel then picks
-              # among commands and never the daemon, whose death would mark
-              # every running task Killed with its outcome unrecorded. The
-              # wrapper holds no job output (docs/agentctl.md).
+              # which the out-of-memory killer picks first (OOMScoreAdjust=800),
+              # never the daemon, whose death would mark every running task
+              # Killed with its outcome unrecorded. The wrapper holds no job
+              # output (docs/agentctl.md).
               # state.json carries every task's full client environment; an
               # interactive `pueue add` writes the shell's API keys into it.
               Service.UMask = "0077";
