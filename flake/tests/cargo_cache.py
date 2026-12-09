@@ -611,6 +611,36 @@ class CargoCache(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(orphan.exists())
 
+    def test_stale_incremental_directories_are_pruned_per_crate(self):
+        self.provision()
+        entry = self.make_target(self.checkout.resolve())
+        incremental = entry / "target" / "debug" / "incremental"
+        now = time.time()
+        for crate, count in (("store", 8), ("model", 2)):
+            for age in range(count):
+                unit = incremental / f"{crate}-{age:013d}"
+                (unit / "s-session").mkdir(parents=True)
+                os.utime(unit, (now - age * 60, now - age * 60))
+        unrelated = incremental / "not a unit"
+        unrelated.mkdir()
+        target = entry / "target"
+        refused = self.select("--prune-incremental", str(self.root), check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        lock = (target / "debug" / ".cargo-lock").open()
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        self.select("--prune-incremental", str(target))
+        self.assertEqual(len(list(incremental.iterdir())), 11, "a held lock defers it")
+        lock.close()
+        self.select("--prune-incremental", str(target))
+        self.assertEqual(
+            sorted(p.name for p in incremental.iterdir()),
+            sorted(
+                [f"store-{age:013d}" for age in range(6)]
+                + [f"model-{age:013d}" for age in range(2)]
+                + ["not a unit"]
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

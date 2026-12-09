@@ -37,7 +37,7 @@ cargo_needs_target() {
 }
 
 usage() {
-  echo "usage: sinnix-cargo-target [--select-only | --cargo ARGS... | --release CHECKOUT... | --release-orphans]" >&2
+  echo "usage: sinnix-cargo-target [--select-only | --cargo ARGS... | --release CHECKOUT... | --release-orphans | --prune-incremental TARGET]" >&2
   exit 2
 }
 
@@ -133,6 +133,32 @@ release_orphans() {
   done
 }
 
+# Rustc names an incremental directory <crate>-<hash of the unit>. A changed
+# Cargo.lock, feature set or flag set gives the unit a new hash and leaves the
+# old directory behind for good; after a night of rebases a target held 14 of
+# them for one crate and incremental state was two thirds of its size. Keep
+# the six most recently used per crate in each profile: a check, test and
+# clippy loop uses four for a library crate, and the rest leave room for a
+# build and doc tests. Removing one costs only a non-incremental compile of
+# that variant. A profile whose build lock is held is left for the next
+# selection.
+incremental_keep=6
+prune_incremental() {
+  local target="$1" dir
+  for dir in "$target"/*/incremental "$target"/*/*/incremental; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    [ -f "$(dirname "$dir")/.cargo-lock" ] || continue
+    flock --nonblock "$(dirname "$dir")/.cargo-lock" bash -euo pipefail -c '
+      cd "$1"
+      ls -1 -t | awk -v keep="$2" '\''
+        /^[A-Za-z0-9_]+-[0-9a-z]+$/ {
+          crate = $0; sub(/-[0-9a-z]+$/, "", crate)
+          if (++seen[crate] > keep) print
+        }'\'' | while IFS= read -r stale; do rm -rf -- "$stale"; done
+    ' bash "$dir" "$incremental_keep" || true
+  done
+}
+
 populate=1
 case "${1:-}" in
 --select-only)
@@ -152,6 +178,18 @@ case "${1:-}" in
 --release-orphans)
   [ "$#" -eq 1 ] || usage
   release_orphans
+  exit 0
+  ;;
+--prune-incremental)
+  [ "$#" -eq 2 ] || usage
+  case "$2" in
+  "$cache_root/$(id -u)"/*/target) ;;
+  *)
+    echo "sinnix-cargo-target: not a managed target: $2" >&2
+    exit 1
+    ;;
+  esac
+  prune_incremental "$2"
   exit 0
   ;;
 "") ;;
@@ -298,6 +336,9 @@ if [ "$new_target" -eq 1 ]; then
   # Detached: the build that asked for a target never waits on deleting
   # another checkout's.
   setsid -f bash "$(realpath "${BASH_SOURCE[0]}")" --release-orphans \
+    >/dev/null 2>&1 </dev/null || true
+else
+  setsid -f bash "$(realpath "${BASH_SOURCE[0]}")" --prune-incremental "$target" \
     >/dev/null 2>&1 </dev/null || true
 fi
 printf '%s\n' "$target"

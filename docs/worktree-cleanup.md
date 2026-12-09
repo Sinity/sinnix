@@ -94,6 +94,13 @@ Interactive shells and direnv leave incrementality to Cargo's selected profile
 and explicit caller settings. Projects can set the mode for individual
 AgentCTL operations. Workspace manifests own debuginfo settings.
 
+Rustc names each incremental directory after its crate and a hash of the
+unit, so a changed `Cargo.lock`, feature set or flag set starts a new
+directory and leaves the old one. Each selection of an existing target
+starts `sinnix-cargo-target --prune-incremental` in the background, which
+keeps the six most recently used incremental directories per crate in each
+profile and removes the rest, skipping a profile whose build lock is held.
+
 ## Build output of idle checkouts
 
 `agentctl worktree build-output` lists every directory under the registered
@@ -129,7 +136,8 @@ On sinnix-prime every checkout's Cargo target is
 `/realm/state/cache/cargo/<uid>/<hash>/target`, on the development drive
 beside the worktrees, with the shared sccache at
 `/realm/state/cache/cargo/<uid>/sccache` (16 GiB limit). A target is 5 to
-60 GiB, most of it `incremental/`. Four things remove targets:
+60 GiB, most of it `incremental/`, which selection prunes as described
+above. Four things remove targets:
 
 - `agentctl worktree clean` removes the target with the checkout it retires.
 - `wt remove` runs `sinnix-cargo-target --release` for the removed path.
