@@ -48,7 +48,14 @@
       efi.canTouchEfiVariables = true;
     };
 
-    kernelPackages = pkgs.linuxPackages;
+    # 7.3 carries the btrfs fix for COW amplification under memory pressure
+    # (upstream "btrfs: inhibit extent buffer writeback to prevent COW
+    # amplification"); 6.18, the default, does not, and sustained reclaim
+    # forced the root filesystem read-only on it (docs/resource-control.md).
+    # Pinned by series so a nixpkgs update cannot move to an untested major;
+    # return to pkgs.linuxPackages once the default series carries the fix
+    # (grep btrfs_inhibit_eb_writeback /proc/kallsyms).
+    kernelPackages = pkgs.linuxPackages_7_3;
 
     initrd.availableKernelModules = [
       "xhci_pci"

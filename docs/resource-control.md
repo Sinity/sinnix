@@ -181,6 +181,14 @@ killed.
 
 ## Swap and kernel settings
 
+The kernel is the 7.3 series (`hosts/sinnix-prime/boot.nix`). On a kernel
+without `btrfs_inhibit_eb_writeback` (6.18, the default series, and earlier),
+sustained memory pressure can force a btrfs filesystem read-only: writeback of
+tree blocks a transaction has just copied makes it copy them again until its
+space reservation runs out, and the transaction aborts with `-28` although
+the filesystem has free space. `grep btrfs_inhibit_eb_writeback /proc/kallsyms`
+shows whether the running kernel has the fix.
+
 zram is the only swap, zstd, sized at all of RAM (31 GiB logical; the
 module's default is half). It holds the browser's, the daemon's and idle
 agent CLIs' cold pages at about a third of their size: 13 GiB in 4.7 GiB of
