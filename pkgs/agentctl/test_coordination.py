@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -241,3 +242,81 @@ def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(
     assert applied["removed"] == []
     assert (worktrees / "old" / "target" / "artifact").exists()
     assert (worktrees / "other-old" / "target" / "artifact").exists()
+
+
+def test_space_bound_releases_least_recently_used_until_inside(
+    config: Config, worktrees: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Breaks if the bound releases a more recently used checkout first, keeps
+    releasing after the floor is met, or touches a live checkout."""
+    newer = time.time() - 2 * 86400
+    for path in [worktrees / "other-old", *(worktrees / "other-old").rglob("*")]:
+        os.utime(path, (newer, newer))
+    free = {"bytes": 0}
+
+    planned = build_output.expire(
+        config, min_free_bytes=1, roots=[worktrees], free_bytes=lambda: free["bytes"]
+    )
+    # A dry run adds each removal's du size: one release suffices.
+    assert [item["worktree"] for item in planned["removed"]] == ["old"]
+    assert planned["free_bytes_before"] == 0 and planned["free_bytes_after"] > 0
+    assert (worktrees / "old" / "target" / "artifact").exists()
+
+    real_rmtree = shutil.rmtree
+
+    def rmtree(path: Path) -> None:
+        real_rmtree(path)
+        free["bytes"] += 2**20
+
+    monkeypatch.setattr(build_output.shutil, "rmtree", rmtree)
+    sleeper = subprocess.Popen(["sleep", "30"], cwd=worktrees / "old")
+    try:
+        applied = build_output.expire(
+            config,
+            min_free_bytes=2**20,
+            apply=True,
+            roots=[worktrees],
+            free_bytes=lambda: free["bytes"],
+        )
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+
+    assert [item["worktree"] for item in applied["removed"]] == ["other-old"]
+    assert (worktrees / "old" / "target" / "artifact").exists()
+    assert (worktrees / "fresh" / "target" / "artifact").exists()
+    reasons = {item["name"]: item["reason"] for item in applied["kept"]}
+    assert "process(es) work here" in reasons["old"]
+    assert "inside the space bound" in reasons["fresh"]
+
+
+def test_total_ceiling_and_idle_age_combine(
+    config: Config, worktrees: Path, tmp_path: Path
+) -> None:
+    """Breaks if an idle checkout survives a met bound or the ceiling is ignored."""
+    cache_entry(tmp_path, worktrees / "fresh", 0)
+    result = build_output.expire(
+        config, idle_days=30, max_total_bytes=10**12, roots=[worktrees]
+    )
+    assert {item["worktree"] for item in result["removed"]} == {"old", "other-old"}
+    result = build_output.expire(config, max_total_bytes=0, roots=[worktrees])
+    assert {item["worktree"] for item in result["removed"]} == {
+        "old",
+        "other-old",
+        "fresh",
+    }
+    assert result["total_bytes_after"] <= 0
+
+
+def test_a_marker_without_a_target_is_not_output(
+    config: Config, worktrees: Path, tmp_path: Path
+) -> None:
+    """Breaks if an entry whose target was removed is listed with an unknown size."""
+    entry = cache_entry(tmp_path, worktrees / "fresh", 0)
+    shutil.rmtree(entry / "target")
+    rows = {
+        row["name"]: row
+        for row in build_output.report(config, roots=[worktrees])["worktrees"]
+    }
+    assert [item["kind"] for item in rows["fresh"]["outputs"]] == ["in-tree"]
+    assert rows["fresh"]["bytes"] is not None

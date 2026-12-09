@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 
@@ -682,6 +683,7 @@ def test_storage_includes_declared_mounts_without_duplicate_or_empty_paths(
     monkeypatch.setattr(storage, "polylogue_archive", lambda: {})
     monkeypatch.setattr(storage.glob, "glob", lambda pattern: [])
     monkeypatch.setattr(storage, "systemctl_show", lambda unit: {})
+    monkeypatch.setattr(storage, "compiler_cache", lambda: {"available": False})
     probed = []
 
     def findmnt(argv, **kwargs):
@@ -722,6 +724,7 @@ def test_storage_selects_visible_mount_above_automount(monkeypatch):
     monkeypatch.setattr(storage, "monitored_mount_paths", lambda: ["/fixture-disk"])
     monkeypatch.setattr(storage.glob, "glob", lambda pattern: [])
     monkeypatch.setattr(storage, "systemctl_show", lambda unit: {})
+    monkeypatch.setattr(storage, "compiler_cache", lambda: {"available": False})
 
     def findmnt(argv, **kwargs):
         path = argv[2]
@@ -775,6 +778,7 @@ def test_storage_mount_json_preserves_spaces_and_provider_failures(monkeypatch):
     )
     monkeypatch.setattr(storage.glob, "glob", lambda pattern: [])
     monkeypatch.setattr(storage, "systemctl_show", lambda unit: {})
+    monkeypatch.setattr(storage, "compiler_cache", lambda: {"available": False})
     expected = {
         "target": "/fixture with space",
         "source": "/dev/fixture[/source with space]",
@@ -1028,3 +1032,32 @@ def test_missing_optional_sqlite_table_probe_is_not_an_access_failure(tmp_path):
     sqlite_util.clear_sqlite_errors()
     assert not sqlite_util.table_exists(tmp_path / "missing.sqlite", "history")
     assert sqlite_util.sqlite_errors() == []
+
+
+def test_compiler_cache_counts_targets_and_sizes_them(tmp_path):
+    """Breaks if marker-only entries count as targets or sizes go unreported."""
+    base = tmp_path / str(os.getuid())
+    for name, with_target in (
+        ("a" * 32, True),
+        ("b" * 32, False),
+        (".evicting." + "c" * 32, True),
+    ):
+        (base / name).mkdir(parents=True)
+        (base / name / "checkout").write_text("/fixture\n")
+        if with_target:
+            (base / name / "target").mkdir()
+            (base / name / "target" / "artifact").write_bytes(b"x" * 8192)
+    (base / "sccache").mkdir()
+    out = storage.compiler_cache(tmp_path)
+    assert out["available"] and out["targets"] == 1
+    assert out["target_bytes"] >= 8192 and out["sccache_bytes"] is not None
+    rendered = render.render_human(
+        {
+            "generated_at": "2026-05-19T00:00:00+00:00",
+            "window": {"since": "10 min ago", "duration": "10 min"},
+            "live_pressure": {"cpu": {}, "memory": {}, "io": {}},
+            "storage": {"compiler_cache": out, "mounts": [], "discard_queues": []},
+        }
+    )
+    assert "cargo targets: 1 checkouts" in rendered
+    assert storage.compiler_cache(tmp_path / "absent")["available"] is False

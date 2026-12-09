@@ -60,6 +60,17 @@ def render_human(report: dict[str, Any]) -> str:
     lines.append(
         f"fstrim.service active={fs.get('ActiveState')} sub={fs.get('SubState')} result={fs.get('Result')}"
     )
+    cache = storage.get("compiler_cache") or {}
+    if cache.get("available"):
+
+        def gib(value: Any) -> str:
+            return "?" if value is None else f"{value / 2**30:.1f} GiB"
+
+        lines.append(
+            f"cargo targets: {cache.get('targets')} checkouts, "
+            f"{gib(cache.get('target_bytes'))}; sccache {gib(cache.get('sccache_bytes'))} "
+            f"(du, before compression; {cache.get('root')})"
+        )
     lines.append("mount map:")
     for mount in storage.get("mounts", []):
         if mount.get("unresolved"):

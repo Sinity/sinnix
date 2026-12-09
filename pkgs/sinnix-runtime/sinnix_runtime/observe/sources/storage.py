@@ -15,6 +15,44 @@ from ..runtime_inventory import monitored_mount_paths, polylogue_archive
 from .systemd import systemctl_show
 
 
+def compiler_cache(root: Path | None = None) -> dict[str, Any]:
+    """This user's Cargo targets (one per checkout) and the shared sccache.
+
+    Sizes are du's: before compression, and blocks a seeded target shares
+    by reflink with another count in both.
+    """
+    root = root or Path(
+        os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/realm/state/cache/cargo")
+    )
+    base = root / str(os.getuid())
+    if not base.is_dir():
+        return {"root": str(base), "available": False}
+    targets = sorted(
+        str(entry / "target")
+        for entry in base.iterdir()
+        if not entry.name.startswith(".")
+        and entry.name != "sccache"
+        and (entry / "target").is_dir()
+    )
+    sizes: dict[str, int] = {}
+    paths = [*targets, str(base / "sccache")]
+    result = run(["du", "-s", "--block-size=1", "--", *paths], timeout=60)
+    for line in result.stdout.splitlines():
+        size, _, path = line.partition("\t")
+        if size.isdecimal():
+            sizes[path] = int(size)
+    measured = all(path in sizes for path in targets)
+    return {
+        "root": str(base),
+        "available": True,
+        "targets": len(targets),
+        "target_bytes": sum(sizes.get(path, 0) for path in targets)
+        if measured
+        else None,
+        "sccache_bytes": sizes.get(str(base / "sccache")),
+    }
+
+
 def collect_storage(offline: bool) -> dict[str, Any]:
     if offline:
         return {"offline": True, "mounts": [], "discard_queues": []}
@@ -104,6 +142,7 @@ def collect_storage(offline: bool) -> dict[str, Any]:
         iostat = run(["iostat", "-xz", "1", "2"], timeout=4).stdout
 
     return {
+        "compiler_cache": compiler_cache(),
         "fstrim_timer": systemctl_show("fstrim.timer"),
         "fstrim_service": systemctl_show("fstrim.service"),
         "mounts": mounts,

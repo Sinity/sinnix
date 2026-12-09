@@ -17,7 +17,7 @@ import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from . import gitcmd, pueue
 from .config import Config
@@ -216,7 +216,15 @@ def report(
             }
             for kind, group in (
                 ("in-tree", outputs),
-                ("cargo-cache", [entry / "target" for entry in cache]),
+                # An entry whose target was removed keeps only its marker.
+                (
+                    "cargo-cache",
+                    [
+                        entry / "target"
+                        for entry in cache
+                        if (entry / "target").is_dir()
+                    ],
+                ),
             )
             for item in group
         ]
@@ -262,60 +270,108 @@ def _remove_cache_entry(entry: Path) -> None:
     shutil.rmtree(trash)
 
 
+def cache_free_bytes() -> int:
+    """Free space on the compiler cache's filesystem, after a commit.
+
+    Btrfs counts freed extents only once the transaction that freed them
+    commits; `sync -f` commits this filesystem alone, so a removal shows in
+    the next reading instead of half a minute later.
+    """
+    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/realm/state/cache/cargo"))
+    subprocess.run(["sync", "-f", str(root)], check=False, timeout=120)
+    stat = os.statvfs(root)
+    return stat.f_bavail * stat.f_frsize
+
+
+def _remove_outputs(row: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    removed, errors = [], []
+    for item in row["outputs"]:
+        path = Path(item["path"])
+        try:
+            if item["kind"] == "cargo-cache":
+                _remove_cache_entry(path.parent)
+            else:
+                if path.parent != Path(row["path"]) or path.is_symlink():
+                    raise BuildOutputError("not a directory of this checkout")
+                shutil.rmtree(path)
+        except (OSError, BuildOutputError) as error:
+            errors.append(f"{path}: {error}"[:240])
+            continue
+        removed.append({"worktree": row["name"], **item})
+    return removed, errors
+
+
 def expire(
     config: Config,
     *,
-    idle_days: float,
+    idle_days: float | None = None,
+    min_free_bytes: int | None = None,
+    max_total_bytes: int | None = None,
     apply: bool = False,
     roots: Sequence[Path] | None = None,
     now: datetime | None = None,
+    free_bytes: Callable[[], int] = cache_free_bytes,
 ) -> dict[str, Any]:
-    """Remove the build output of checkouts idle for at least ``idle_days``.
+    """Remove the build output of checkouts that are not live, least recently
+    used first: every one idle for at least ``idle_days``, then more while the
+    compiler cache's filesystem has under ``min_free_bytes`` free or the
+    listed build output totals over ``max_total_bytes``.
 
-    Without ``apply`` nothing is removed and the result lists what would be.
+    Without ``apply`` nothing is removed and the result lists what would be;
+    the dry run counts each removal as freeing its full `du` size, which
+    overstates what compressed or reflinked output returns.
     """
-    if idle_days < 0:
+    if idle_days is None and min_free_bytes is None and max_total_bytes is None:
+        raise BuildOutputError("give an idle age, a free-space floor or a ceiling")
+    if idle_days is not None and idle_days < 0:
         raise BuildOutputError("--expire-idle-days must not be negative")
     listing = report(config, roots=roots, now=now, measure=True)
-    selected, kept = [], []
-    for row in listing["worktrees"]:
-        if not row["outputs"]:
-            continue
+    rows = [row for row in listing["worktrees"] if row["outputs"]]
+    total = sum(row["bytes"] or 0 for row in rows)
+    free = free_bytes() if min_free_bytes is not None else None
+    free_before, total_before = free, total
+    kept: list[dict[str, Any]] = []
+    removed: list[dict[str, Any]] = []
+    freed = 0
+
+    def over_bound() -> bool:
+        return (min_free_bytes is not None and free < min_free_bytes) or (
+            max_total_bytes is not None and total > max_total_bytes
+        )
+
+    for row in sorted(rows, key=lambda row: row["last_used_at"]):
         if row["live"]:
             kept.append({"name": row["name"], "reason": "; ".join(row["live"])})
-        elif row["idle_days"] < idle_days:
-            kept.append(
-                {
-                    "name": row["name"],
-                    "reason": f"used {row['idle_days']} day(s) ago, "
-                    f"under the {idle_days:g}-day limit",
-                }
-            )
+            continue
+        idle = idle_days is not None and row["idle_days"] >= idle_days
+        if not idle and not over_bound():
+            reason = f"used {row['idle_days']} day(s) ago"
+            if idle_days is not None:
+                reason += f", under the {idle_days:g}-day limit"
+            if min_free_bytes is not None or max_total_bytes is not None:
+                reason += ", inside the space bound"
+            kept.append({"name": row["name"], "reason": reason})
+            continue
+        if apply:
+            gone, errors = _remove_outputs(row)
+            kept += [{"name": row["name"], "reason": error} for error in errors]
         else:
-            selected.append(row)
-    removed, freed = [], 0
-    for row in selected:
-        for item in row["outputs"]:
-            path = Path(item["path"])
-            entry = {"worktree": row["name"], **item}
-            if apply:
-                try:
-                    if item["kind"] == "cargo-cache":
-                        _remove_cache_entry(path.parent)
-                    else:
-                        if path.parent != Path(row["path"]) or path.is_symlink():
-                            raise BuildOutputError("not a directory of this checkout")
-                        shutil.rmtree(path)
-                except (OSError, BuildOutputError) as error:
-                    kept.append(
-                        {"name": row["name"], "reason": f"{path}: {error}"[:240]}
-                    )
-                    continue
-            removed.append(entry)
-            freed += item["bytes"] or 0
+            gone = [{"worktree": row["name"], **item} for item in row["outputs"]]
+        removed += gone
+        size = sum(item["bytes"] or 0 for item in gone)
+        freed += size
+        total -= size
+        if free is not None:
+            free = free_bytes() if apply and gone else free + size
     return {
         "applied": apply,
         "idle_days": idle_days,
+        "min_free_bytes": min_free_bytes,
+        "max_total_bytes": max_total_bytes,
+        "free_bytes_before": free_before,
+        "free_bytes_after": free,
+        "total_bytes_before": total_before,
+        "total_bytes_after": total,
         "removed": removed,
         "bytes": freed,
         "kept": kept,
@@ -353,5 +409,15 @@ def render_expiry(result: dict[str, Any]) -> str:
         f"{verb} {size_text(result['bytes'])} of build output in "
         f"{len({item['worktree'] for item in result['removed']})} worktree(s)"
         + ("" if result["applied"] else "; pass --apply to remove it")
+    )
+    if result.get("free_bytes_before") is not None:
+        lines.append(
+            f"cache filesystem free: {size_text(result['free_bytes_before'])} -> "
+            f"{size_text(result['free_bytes_after'])}"
+            + ("" if result["applied"] else " (estimated)")
+        )
+    lines.append(
+        f"listed build output: {size_text(result['total_bytes_before'])} -> "
+        f"{size_text(result['total_bytes_after'])}"
     )
     return "\n".join(lines)

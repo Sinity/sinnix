@@ -112,7 +112,33 @@ directory there, an unfinished job runs there, or a build holds its Cargo
 target lock.
 
 `--expire-idle-days N` selects the build output of checkouts that are not live
-and were last used at least N days ago, and lists it; `--apply` removes it.
-Sources, Git state and the checkout itself are never touched, and the next
-build recreates what was removed. A compiler cache entry is renamed under its
-build lock before deletion, as `sinnix-cargo-target --release` does.
+and were last used at least N days ago. `--min-free-gib N` and
+`--max-total-gib N` bound space: while the compiler cache's filesystem has
+less than N GiB free, or the listed build output totals more than N GiB by
+`du`, the output of further checkouts that are not live is selected, least
+recently used first. Without `--apply` the selection is listed, with free
+space estimated from `du` sizes; `--apply` removes it and rereads free space
+after each checkout. Sources, Git state and the checkout itself are never
+touched, and the next build recreates what was removed. A compiler cache
+entry is renamed under its build lock before deletion, as
+`sinnix-cargo-target --release` does.
+
+## Where build output lives and what removes it
+
+On sinnix-prime every checkout's Cargo target is
+`/realm/state/cache/cargo/<uid>/<hash>/target`, on the development drive
+beside the worktrees, with the shared sccache at
+`/realm/state/cache/cargo/<uid>/sccache` (16 GiB limit). A target is 5 to
+60 GiB, most of it `incremental/`. Four things remove targets:
+
+- `agentctl worktree clean` removes the target with the checkout it retires.
+- `wt remove` runs `sinnix-cargo-target --release` for the removed path.
+- Making a new target releases every target whose checkout path is gone
+  (a bare `git worktree remove` or `rm -rf`).
+- The user timer `agentctl-build-output` runs every 15 minutes with
+  `--expire-idle-days 1 --min-free-gib 200 --max-total-gib 500 --apply`, so
+  build output of checkouts that are not live stays within one day of use
+  and within the space bound, whatever number of worktrees exists.
+
+`sinnix-observe` prints the number of targets and their total size, and
+the sccache size, in its storage section.

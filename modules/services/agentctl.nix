@@ -134,6 +134,39 @@ mkServiceModule {
           };
         }
       )
+      # Every checkout's Cargo target takes 5 to 60 GiB and lives as long as
+      # the checkout, so many concurrent worktrees can fill the drive that
+      # also holds the live archives. Release the build output of checkouts
+      # that are not live, least recently used first: whatever has been idle
+      # a day, and more while the cache's filesystem is short of the floor
+      # or the output is over the ceiling (du size, before compression).
+      # Sources, Git state and checkouts are never touched; the next build
+      # reseeds dependencies from another target and sccache.
+      (lib.sinnix.mkScheduledJob
+        {
+          inherit config;
+          unitName = "agentctl-build-output";
+          description = "Release idle checkouts' build output within the space bound";
+        }
+        {
+          manager = "user";
+          environment.SINNIX_CARGO_CACHE_ROOT = "${config.sinnix.paths.realmRoot}/state/cache/cargo";
+          execStart = lib.concatStringsSep " " [
+            "${scriptPkgs.agentctl}/bin/agentctl worktree build-output"
+            "--expire-idle-days 1"
+            "--min-free-gib 200"
+            "--max-total-gib 500"
+            "--apply"
+          ];
+          serviceConfig = {
+            TimeoutStartSec = "30min";
+          };
+          timer = {
+            onCalendar = "*:0/15";
+            description = "Quarter-hourly release of idle build output";
+          };
+        }
+      )
       (lib.sinnix.mkScheduledJob
         {
           inherit config;
