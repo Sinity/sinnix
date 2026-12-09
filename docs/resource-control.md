@@ -77,22 +77,28 @@ machine as a whole ran short.
 Explicit claims inside a parent that add up to more than the parent's
 protection are scaled down together, so an approved exception gets no
 protection of its own. To protect one while it runs, raise its parent chain
-by its claim at runtime and remove that afterwards:
+by its claim at runtime and remove that afterwards. `systemctl set-property`
+writes a drop-in named `50-<Property>.conf`, which overrides a value declared
+in a unit file (`user-1000.slice`, Home Manager's services) but loses to the
+`overrides.conf` drop-ins in which NixOS declares the settings of
+`user.slice`, `user@1000.service` and the user slices, because drop-ins apply
+in file-name order. A raise therefore goes in a drop-in that sorts after
+`overrides.conf`:
 
 ```
-sudo systemctl set-property --runtime user.slice MemoryLow=<sum>
-sudo systemctl set-property --runtime user-1000.slice MemoryLow=<sum>
-sudo systemctl set-property --runtime user@1000.service MemoryLow=<sum>
-systemctl --user set-property --runtime app.slice MemoryLow=<app + claim>
+printf '[Slice]\nMemoryLow=<sum>\n'   | sudo tee /run/systemd/system.control/user.slice.d/zz-<reason>.conf
+printf '[Slice]\nMemoryLow=<sum>\n'   | sudo tee /run/systemd/system.control/user-1000.slice.d/zz-<reason>.conf
+printf '[Service]\nMemoryLow=<sum>\n' | sudo tee /run/systemd/system.control/user@1000.service.d/zz-<reason>.conf
+printf '[Slice]\nMemoryLow=<app + claim>\n' > /run/user/1000/systemd/user.control/app.slice.d/zz-<reason>.conf
 systemctl --user set-property --runtime <unit> MemoryLow=<claim>
+sudo systemctl daemon-reload; systemctl --user daemon-reload
 ```
 
-A runtime property is a drop-in under `/run/systemd/system.control/` (system
-manager) or `/run/user/1000/systemd/user.control/` (user manager) and
-shadows the declared value until removed, also across a switch. Remove it by
-deleting that file and running `daemon-reload` in the same manager. Never use
-`systemctl revert`: on NixOS it also deletes the generated drop-ins under
-`/etc/systemd`.
+(create a missing `.d` directory first). These files live under `/run` and
+end at reboot; a switch does not remove them. Remove them by deleting each
+file and running `daemon-reload` in its manager, then compare `memory.low`
+in the cgroup files with the declared values. Never use `systemctl revert`:
+on NixOS it also deletes the generated drop-ins under `/etc/systemd`.
 
 The Polylogue daemon also carries `MemoryMax=12G`
 (`hosts/sinnix-prime/default.nix`). It is not a cap Sinnix wants: the daemon
@@ -120,11 +126,35 @@ the session), so the weight is insurance against build waves.
 
 No I/O weight is set. The NVMe drives run without an I/O scheduler and the
 SATA drives with `mq-deadline`; neither enforces `io.weight` unless the
-`io.cost` controller is enabled on the device, and `io.cost`'s automatic model
-is a generic SSD model of about 470 MB/s, below these drives' rates. Enabling
-it needs a cost model measured on each drive at a quiet time. The drive that
-matters is the one holding both the Polylogue archive and the agent
-worktrees, scratch and Cargo cache.
+`io.cost` controller is enabled on the device. `io.cost` charges reads,
+page-cache misses and readahead included, to the cgroup that issues them, but
+its automatic model is a generic SSD model of about 466 MiB/s: enabled on the
+drive that holds the Polylogue archive, the agent worktrees, scratch and the
+Cargo cache, one 768 MiB direct read fell from 663-808 MB/s to 304 MB/s. Weights
+also compare siblings only, so PostgreSQL's bulk reads (`system.slice`) compete
+with the whole user tree as an equal unless `system.slice` or
+`postgresql.service` carries a weight too.
+
+Enabling it is a measured step, run when the drive is quiet:
+
+1. Measure the drive on a scratch file on its filesystem (never the raw
+   device): `fio --filename=<mount>/iocost-probe --size=32G --direct=1
+--ioengine=libaio --iodepth=64 --runtime=30 --time_based --name=p` with
+   `--rw=read --bs=4M` (rbps), `--rw=read --bs=4k` (rseqiops),
+   `--rw=randread --bs=4k` (rrandiops) and the same three with `write` and
+   `randwrite` (wbps, wseqiops, wrandiops); delete the file afterwards.
+2. Load the model and enable the controller (`MAJ:MIN` from
+   `/sys/block/<dev>/dev`): `echo "MAJ:MIN ctrl=user model=linear rbps=…
+rseqiops=… rrandiops=… wbps=… wseqiops=… wrandiops=…" >
+/sys/fs/cgroup/io.cost.model`, then `echo "MAJ:MIN enable=1" >
+/sys/fs/cgroup/io.cost.qos`.
+3. Keep it only if a direct sequential read is as fast as with the
+   controller off (`enable=0` reverts). Then set `IOWeight` on `agent.slice`
+   at runtime and time a read through the live Polylogue daemon while an
+   agent build reads and writes on the same drive, with and without the
+   weight.
+4. If the weight shortens the daemon's read, declare the model, the qos line
+   and the weights here and in a unit that writes both files at boot.
 
 ## Out-of-memory order
 
