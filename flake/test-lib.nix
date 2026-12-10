@@ -36,6 +36,9 @@ let
       scribe-tap
       intercept-bounce
       stylix
+      skwir
+      skwird
+      red-table
       ;
     inherit (inputs) nix-vscode-extensions disko nixpkgs;
     self = flakeSource;

@@ -50,6 +50,22 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Desktop file management, using the release's full feature set.
+    skwir = {
+      url = "github:skwir-org/skwir/v0.9.2";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+    };
+    skwird = {
+      url = "github:skwir-org/skwird/v0.3.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+    };
+    red-table = {
+      url = "github:volker-schukai/red-table/d927dc89fae9b8a8f5300472e747cea6d555fcef";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # Custom tools and integrations.
     # Use GitHub-backed inputs when a canonical remote exists so system
     # deployments don't implicitly consume local checkout state.

@@ -1,4 +1,7 @@
 [mgr]
+prepend_keymap = [
+  { on = ["g", "i"], run = "plugin red-table", desc = "Select images with red-table" }
+]
 append_keymap = [
   { on = ["g", "R"], run = "plugin compare", desc = "Compare files" },
   { on = ["right"], run = "open" }

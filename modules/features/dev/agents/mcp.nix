@@ -55,7 +55,7 @@ mkFeatureModule {
       # activation text cannot accidentally resolve the Home Manager config.
       dotsRoot = config.sinnix.paths.dotsRoot;
       llmCaptureDir = "${config.sinnix.paths.activityRoot}/shared/direct-llm-api";
-      inherit (helpers.data) mcpRegistry;
+      mcpRegistry = helpers.data.mcpRegistry.forDesktop config.sinnix.features.desktop.common-apps.enable;
       # Codex agent roles: one file per role under dots/codex/agents, named by
       # an [agents.<role>] table in dots/codex/config.toml. Each is linked
       # live beside the system config, which resolves `config_file` relative

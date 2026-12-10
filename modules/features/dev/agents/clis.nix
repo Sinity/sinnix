@@ -84,7 +84,8 @@ mkFeatureModule {
 
       jsonFormat = pkgs.formats.json { };
       yamlFormat = pkgs.formats.yaml { };
-      inherit (helpers.data) mcpRegistry agentProfiles runtimeDefaults;
+      inherit (helpers.data) agentProfiles runtimeDefaults;
+      mcpRegistry = helpers.data.mcpRegistry.forDesktop sinnixCfg.features.desktop.common-apps.enable;
       hasAntigravityCli = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
       antigravityCli = pkgs.callPackage ../../../../pkgs/antigravity-cli { };
       antigravityLauncher = pkgs.writeShellScriptBin "agy" ''

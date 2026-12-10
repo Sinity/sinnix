@@ -129,6 +129,23 @@ let
       ];
     };
 
+    skwir = {
+      description = "Interactive desktop file manager: search, inspect, select, and propose reviewed file operations in Skwir";
+      transport = "stdio";
+      tier = "desktop-tools";
+      desktopOnly = true;
+      command = "mcp-skwir";
+      callTimeoutSeconds = 300;
+      codex.tool_timeout_sec = 300;
+      clients = [
+        "claude"
+        "codex"
+        "hermes"
+        "pi"
+        "antigravity"
+      ];
+    };
+
     sinex = {
       description = "Sinex capture platform: query captured events and their substrate";
       transport = "stdio";
@@ -148,22 +165,25 @@ let
     default = [
       "remote-core"
       "recall"
+      "desktop-tools"
     ];
     evidence = [
       "remote-core"
       "recall"
+      "desktop-tools"
       "deep-evidence"
     ];
     browser = [
       "remote-core"
       "recall"
+      "desktop-tools"
       "deep-evidence"
       "browser-mcp"
     ];
   };
 
   selectClientServersForProfile =
-    profile: client:
+    desktop: profile: client:
     let
       tiers = profileTiers.${profile};
     in
@@ -177,7 +197,10 @@ let
       )
       (
         lib.filterAttrs (
-          _: server: builtins.elem client server.clients && builtins.elem (server.tier or "full") tiers
+          _: server:
+          (!(server.desktopOnly or false) || desktop)
+          && builtins.elem client server.clients
+          && builtins.elem (server.tier or "full") tiers
         ) registry
       );
 
@@ -222,6 +245,7 @@ let
           args = codex.args or server.args or [ ];
           env = codex.env or server.env or { };
           startup_timeout_sec = codex.startup_timeout_sec or null;
+          tool_timeout_sec = codex.tool_timeout_sec or null;
         }
     );
 
@@ -279,15 +303,16 @@ let
       )
     );
 
+  forDesktop = desktop: {
+    registry = lib.filterAttrs (_: server: !(server.desktopOnly or false) || desktop) registry;
+    selectClientServersForProfile = selectClientServersForProfile desktop;
+    inherit
+      profileTiers
+      renderClaudeServer
+      renderCodexServer
+      renderHermesServer
+      renderPiServer
+      ;
+  };
 in
-{
-  inherit
-    registry
-    profileTiers
-    selectClientServersForProfile
-    renderClaudeServer
-    renderCodexServer
-    renderHermesServer
-    renderPiServer
-    ;
-}
+forDesktop false // { inherit forDesktop; }

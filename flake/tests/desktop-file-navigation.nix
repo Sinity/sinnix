@@ -153,6 +153,20 @@ in
               message = "Private corpus consolidation must not repurpose Public or Desktop.";
             }
             {
+              assertion =
+                hm.programs.skwir.enable
+                && hm.programs.skwir.settings.plugins.control.enabled
+                && hm.programs.skwir.mutableSettings
+                && !hm.programs.skwir.defaultFileManager
+                && !hm.programs.skwir.fileChooser.enable
+                && hm.services.skwird.enable
+                && installed hm.programs.skwir.package
+                && installed hm.services.skwird.package
+                && hm.xdg.configFile ? "yazi/plugins/red-table.yazi"
+                && builtins.any (p: lib.hasPrefix "red-table-" (p.name or "")) hm.home.packages;
+              message = "Desktop media browsing must install Skwir, its index and red-table's Yazi bridge without replacing the default file manager.";
+            }
+            {
               assertion = installed nav.manager;
               message = "The declared file manager is not installed in the Home Manager profile.";
             }

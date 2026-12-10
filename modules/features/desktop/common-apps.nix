@@ -106,12 +106,37 @@ mkFeatureModule {
     let
       scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
       nav = cfg.fileNavigation;
+      skwirPackages = inputs.skwir.packages.${pkgs.stdenv.hostPlatform.system};
+      redTablePackages = inputs.red-table.packages.${pkgs.stdenv.hostPlatform.system};
+      skwirMcp = pkgs.writeShellScriptBin "mcp-skwir" ''
+        exec ${lib.getExe skwirPackages.full} mcp "$@"
+      '';
       paths = config.sinnix.paths;
       graphical = "graphical-session.target";
       chatgptState = "${paths.stateRoot}/chatgpt-app";
     in
     {
       sinnix.persistence.home.directories = [
+        {
+          directory = ".config/skwir";
+          mode = "0700";
+        }
+        {
+          directory = ".local/share/skwir";
+          mode = "0700";
+        }
+        {
+          directory = ".local/state/skwir";
+          mode = "0700";
+        }
+        {
+          directory = ".config/skwird";
+          mode = "0700";
+        }
+        {
+          directory = ".local/state/skwird";
+          mode = "0700";
+        }
         {
           directory = ".config/LearnHarness";
           mode = "0700";
@@ -157,6 +182,27 @@ mkFeatureModule {
           ...
         }:
         {
+          imports = [
+            inputs.skwir.homeManagerModules.default
+            inputs.skwird.homeManagerModules.default
+          ];
+
+          programs.skwir = {
+            enable = true;
+            package = skwirPackages.full;
+            mutableSettings = true;
+            settings.plugins.control.enabled = true;
+          };
+          # The user-session socket starts the name index on first use.
+          services.skwird.enable = true;
+
+          xdg.configFile."yazi/plugins/red-table.yazi".source = redTablePackages.yazi-plugin;
+          programs.zsh.initContent = lib.mkAfter ''
+            if [[ -o interactive ]]; then
+              eval "$(${lib.getExe redTablePackages.default} shell-init zsh)"
+            fi
+          '';
+
           # obex-data-server 0.4.6 ships its session-bus activation file as
           # obex-data-server.service, but the bus looks activation files up
           # by bus name, so OBEX receive needs it as org.openobex.service.
@@ -196,6 +242,8 @@ mkFeatureModule {
 
           home.packages = [
             nav.manager
+            redTablePackages.default
+            skwirMcp
           ]
           ++ nav.previewHelpers
           ++ (with pkgs; [
