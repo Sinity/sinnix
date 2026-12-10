@@ -54,6 +54,7 @@ let
         LYNCHPIN_REPO_ROOT
         SINEX_ROOT
         POLYLOGUE_ROOT
+        SINNIX_ROOT
         RAWLOG_FILE
         ;
       LYNCHPIN_LOCAL_ROOT = "${config.environment.variables.LYNCHPIN_REPO_ROOT}/.lynchpin";
