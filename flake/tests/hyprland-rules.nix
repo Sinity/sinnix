@@ -32,6 +32,17 @@ in
           in
           [
             {
+              assertion =
+                let
+                  rules = (settings.window_rule or [ ]) ++ (settings.config.window_rule or [ ]);
+                in
+                lib.all (name: lib.any (rule: (rule.name or "") == name && (rule.no_auto_hdr or false)) rules) [
+                  "mpv-monitor-hdr"
+                  "skwir-monitor-hdr"
+                ];
+              message = "MPV and Skwir must preserve the configured output HDR mode in fullscreen.";
+            }
+            {
               assertion = !settings.config.decoration.blur.enabled;
               message = "Global Hyprland blur must remain disabled while Noctalia uses a full-height notification surface.";
             }

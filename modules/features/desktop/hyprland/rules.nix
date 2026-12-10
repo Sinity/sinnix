@@ -115,6 +115,11 @@ let
       # presents an SDR surface. Changing the signal blanks the OLED.
       noAutoHdr = true;
     })
+    (mkRule "skwir-monitor-hdr" {
+      class = "^org[.]skwir[.]skwir$";
+      # Same SDR fullscreen transition as mpv: preserve the OLED signal.
+      noAutoHdr = true;
+    })
     (mkRule "imv-floating" {
       class = "^(imv)$";
       float = true;
