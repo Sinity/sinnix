@@ -282,13 +282,17 @@
         "${realm}/inbox/pile"
         "${realm}/personal"
         "${realm}/project"
-        "${realm}/worktree"
+        config.sinnix.paths.worktreeRoot
+        config.sinnix.paths.activeProjectRoot
       ];
       discovery = {
         layoutFile = ../../pkgs/sinnix-lib/sinnix_lib/filesystem-layout.json;
         inputRoots = {
           realm = [ realm ];
-          projects = [ "${realm}/project" ];
+          projects = [
+            "${realm}/project"
+            config.sinnix.paths.activeProjectRoot
+          ];
           notes = map (name: "${realm}/personal/${name}") [
             "creative"
             "goal"
