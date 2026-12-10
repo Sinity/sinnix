@@ -70,7 +70,7 @@
     # Run `update polylogue-rewrite` in the dev shell after changing the release.
     # From outside it, use `nix develop --no-write-lock-file --command update polylogue-rewrite`
     # so the package is fetched before the lock changes.
-    polylogue-rewrite.url = "github:Sinity/polylogue/8d8de5c2300ce3960f73555d79b600768f08ad8c";
+    polylogue-rewrite.url = "github:Sinity/polylogue/5489c2aa4f70d49430670276974ba57b5a0537cf";
 
     # Private repo — fetch via HTTPS through the local gh/git credential helper.
     yt-polisher = {
@@ -79,7 +79,7 @@
     };
 
     lynchpin = {
-      url = "github:Sinity/sinity-lynchpin/ece3d8c95b15b18995741692707f898e8b289302";
+      url = "github:Sinity/sinity-lynchpin/aba21175b5a1098bd2afc58a272adfb89190dc47";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.nixpkgsRepomix.follows = "nixpkgs";
     };
@@ -101,7 +101,7 @@
     # sinity.cachix.org, and `update sinex` moves the pin only after fetching
     # that package, so a switch downloads Sinex instead of compiling it.
     # Export-ignore is explicit so the source tree matches the package build.
-    sinex.url = "git+https://github.com/Sinity/sinex?rev=a2bde724ba0922bd732e9822a2a58e65cdf01d2f&shallow=1&exportIgnore=1";
+    sinex.url = "git+https://github.com/Sinity/sinex?rev=943865d04a1dd1d2f91599cc66fc66afa03681ef&shallow=1&exportIgnore=1";
 
     # BTRFS rollback impermanence (see modules/persistence.nix)
     impermanence = {
