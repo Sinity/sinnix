@@ -29,6 +29,7 @@ let
     "openai-tunnel-runtime-key"
     "phone-authorized-key"
     "private-project-catalog"
+    "voyage-api-key"
   ];
 
   # Declarative per-secret overrides. Any secret NOT listed here falls back to

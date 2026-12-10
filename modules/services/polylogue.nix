@@ -120,6 +120,16 @@ mkServiceModule {
         inherit (cfg.sinex) mode;
       };
       cli = config.system.build.polylogueCli;
+      voyageKey = config.sinnix.secrets.paths.voyage-api-key or null;
+      startDaemon = pkgs.writeShellScript "start-polylogue-live" ''
+        ${lib.optionalString (voyageKey != null) ''
+          key_path=${lib.escapeShellArg voyageKey}
+          if [[ -r "$key_path" ]]; then
+            export VOYAGE_API_KEY="$(<"$key_path")"
+          fi
+        ''}
+        exec ${cli}/bin/polylogue daemon${lib.optionalString (!cfg.readSources) " --no-sources"}
+      '';
 
       extension = rewriteSource.packages.${pkgs.stdenv.hostPlatform.system}.polylogue-extension;
       browser = config.sinnix.features.desktop.browser;
@@ -172,7 +182,7 @@ mkServiceModule {
               X-SwitchMethod = "keep-old";
             };
             Service = {
-              ExecStart = "${cli}/bin/polylogue daemon" + lib.optionalString (!cfg.readSources) " --no-sources";
+              ExecStart = "${startDaemon}";
               Environment = [ "POLYLOGUE_MCP_SOCKET=${cfg.mcpSocket}" ];
               # Restart even after a clean stop: a SIGTERM from the OOM response counts as clean.
               Restart = "always";
