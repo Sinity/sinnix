@@ -28,6 +28,7 @@ def _reset():
     for stream in _files.values():
         stream.close()
     _files.clear()
+    notifications_mod._recent.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -241,3 +242,46 @@ def test_truncated_capture_range_is_reported():
     with tempfile.TemporaryFile() as stream:
         with pytest.raises(OSError, match="unavailable"):
             notifications_mod.mirror_new_events(stream.fileno(), 0, 10)
+
+
+def test_one_popup_per_notification_update_burst(monkeypatch):
+    calls = []
+    clock = [0.0]
+    monkeypatch.setattr(notifications_mod, "notify_desktop",
+                        lambda *a, **kw: calls.append(a))
+    monkeypatch.setattr(notifications_mod.time, "monotonic", lambda: clock[0])
+
+    def event(key, text, kind="notification_posted", app="backup"):
+        _mirror("20261210", json.dumps({
+            "kind": kind, "app": app, "key": key,
+            "title": "Job", "text": text, "ongoing": False,
+        }).encode() + b"\n")
+
+    event("same", "starting")
+    for i in range(1000):
+        clock[0] += 0.5
+        event("same", str(i))
+    assert calls == [("backup: Job", "starting")]
+    # A separate notification still interrupts even during the burst.
+    event("different", "other job")
+    event("same", "other app", app="mail")
+    assert calls[-2:] == [("backup: Job", "other job"), ("mail: Job", "other app")]
+    # A quiet interval allows a real new update. A dismissal ends a lifetime.
+    clock[0] += 61
+    event("same", "new update")
+    event("same", "", kind="notification_removed")
+    event("same", "new instance")
+    assert calls[-2:] == [("backup: Job", "new update"), ("backup: Job", "new instance")]
+
+
+def test_recent_notification_keys_are_bounded(monkeypatch):
+    monkeypatch.setattr(notifications_mod, "notify_desktop", lambda *a, **kw: None)
+    monkeypatch.setattr(notifications_mod, "_MAX_RECENT_KEYS", 3)
+    for i in range(10):
+        _mirror("20261210", json.dumps({
+            "kind": "notification_posted", "app": "fixture", "key": str(i),
+            "title": "Job", "text": "progress",
+        }).encode() + b"\n")
+    assert list(notifications_mod._recent) == [
+        ("fixture", "7"), ("fixture", "8"), ("fixture", "9")
+    ]

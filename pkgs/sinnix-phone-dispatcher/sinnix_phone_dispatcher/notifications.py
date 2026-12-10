@@ -22,11 +22,11 @@ Incomplete records need no in-memory tail and survive dispatcher restarts.
 2026-08-18: 230 of 240 `notification_posted` events on an ordinary day were
 Termux's own persistent session notification, reposted on every content tick
 (`ongoing: true`) -- an unfiltered relay would have made the desktop mirror
-useless noise before it delivered a single real message. Android's own
-`ongoing` flag is exactly the signal that separates "a foreground service's
-running status" from "something happened"; every one of the real
-notifications sampled from the same day (Gmail, Twitter, SMS) carried
-`ongoing: false`.
+useless noise before it delivered a single real message. The ongoing flag catches this case, but other apps update non-ongoing
+notifications at high frequency. The Android notification key identifies
+those updates. Only the first post in a burst is an interruption; after a
+quiet minute or dismissal, a new post may interrupt again. The bounded
+presentation state is advisory and resets at service restart.
 """
 
 from __future__ import annotations
@@ -34,23 +34,41 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
+from collections import OrderedDict
 
 from sinnix_lib.notify import notify_desktop
 
-#: Only posts create a desktop popup. `notification_removed` and
-#: `grant_transition` are already visible in the lake for anyone querying it;
-#: mirroring a dismissal as a second popup would just be noise.
-_MIRRORED_KINDS = frozenset({"notification_posted"})
+# Android uses the same notification key for both the initial post and
+# subsequent updates. A burst of updates is one interruption, not many.
+# Keep only presentation state in memory; the captured events are unchanged.
+_UPDATE_QUIET_SECONDS = 60
+_MAX_RECENT_KEYS = 1024
+_recent: OrderedDict[tuple[str, str], float] = OrderedDict()
+_recent_lock = threading.Lock()
 
 _SCAN_BYTES = 64 * 1024
 
 
+def _new_interruption(event: dict) -> bool:
+    key = event.get("key")
+    if not isinstance(key, str) or not key:
+        return event.get("kind") == "notification_posted"
+    identity = (str(event.get("app") or ""), key)
+    with _recent_lock:
+        if event.get("kind") == "notification_removed":
+            _recent.pop(identity, None)
+            return False
+        now = time.monotonic()
+        previous = _recent.pop(identity, None)
+        _recent[identity] = now
+        while len(_recent) > _MAX_RECENT_KEYS:
+            _recent.popitem(last=False)
+        return previous is None or now - previous >= _UPDATE_QUIET_SECONDS
+
+
 def _forward(event: dict) -> None:
-    if event.get("ongoing"):
-        # A foreground service's persistent status line, not an event -- see
-        # the module docstring for why this is not a corner case to special-
-        # case later, it is the majority of the stream.
-        return
     app = str(event.get("app") or "").strip()
     title = str(event.get("title") or "").strip() or "(no title)"
     text = str(event.get("text") or "")
@@ -121,5 +139,8 @@ def _mirror_line(line: bytes) -> None:
     if not isinstance(event, dict):
         return
     kind = event.get("kind")
-    if isinstance(kind, str) and kind in _MIRRORED_KINDS:
-        _forward(event)
+    if kind == "notification_removed":
+        _new_interruption(event)
+    elif kind == "notification_posted" and not event.get("ongoing"):
+        if _new_interruption(event):
+            _forward(event)

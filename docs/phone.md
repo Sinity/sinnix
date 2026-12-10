@@ -302,8 +302,10 @@ Only a published screenshot permits deletion of device staging.
   on every change.
 - **Phone → desktop clipboard:** Android blocks background clipboard reads;
   use the share sheet. Android has no PRIMARY selection.
-- **Phone → desktop notifications:** the dispatcher shows each newly uploaded
-  phone notification on the desktop, skipping ongoing ones.
+- **Phone → desktop notifications:** the dispatcher mirrors newly uploaded
+  non-ongoing notifications. Reposts of one Android notification key less than
+  60 seconds apart form one interruption; dismissal ends that lifetime. Only
+  the presentation is coalesced: every original post and removal is captured.
 - **Desktop → phone notifications:** `sinnix-phone-dispatcher notify TITLE
 BODY [--route R]` queues one in the existing durable inbox. AgentCTL job
   outcomes and health alarm transitions (including scheduled-unit failures)
