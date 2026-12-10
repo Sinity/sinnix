@@ -140,7 +140,13 @@ in
         lib.optional (genomeRoot != null) "${pkgs.coreutils}/bin/install -d -m 0750 ${genomeSnapshots}"
         ++ lib.optional (
           polylogueArchive != null
-        ) "${pkgs.coreutils}/bin/install -d -m 0750 ${polylogueArchiveSnapshots}";
+        ) "${pkgs.coreutils}/bin/install -d -m 0750 ${polylogueArchiveSnapshots}"
+        ++ map (
+          label:
+          "${pkgs.coreutils}/bin/install -d -m 0750 -o root -g users ${
+            lib.escapeShellArg backupConfig.sources.${label}.snapshot_directory
+          }"
+        ) developmentLabels;
     };
     # One restore point per drain window.
     timer = calendar "*-*-* 00,06,12,18:00:00" false;
