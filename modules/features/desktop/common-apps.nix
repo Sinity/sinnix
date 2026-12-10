@@ -26,12 +26,12 @@ mkFeatureModule {
     fileNavigation = {
       manager = lib.mkOption {
         type = lib.types.package;
-        default = pkgs.nautilus;
+        default = inputs.skwir.packages.${pkgs.stdenv.hostPlatform.system}.full;
         description = "GUI file manager that owns folder opening and place navigation.";
       };
       managerDesktopEntry = lib.mkOption {
         type = lib.types.str;
-        default = "org.gnome.Nautilus.desktop";
+        default = "org.skwir.skwir.desktop";
         description = "Desktop entry shipped by `manager`, declared as the inode/directory handler.";
       };
       previewHelpers = lib.mkOption {
@@ -83,6 +83,10 @@ mkFeatureModule {
       source = "yazi/keymap.toml";
       force = true;
     };
+    "yazi/plugins/play-view.yazi/main.lua" = {
+      source = "yazi/plugins/play-view.yazi/main.lua";
+      force = true;
+    };
     "yazi/plugins/compare.yazi/main.lua" = {
       source = "yazi/plugins/compare.yazi/main.lua";
       force = true;
@@ -107,7 +111,6 @@ mkFeatureModule {
       scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
       nav = cfg.fileNavigation;
       skwirPackages = inputs.skwir.packages.${pkgs.stdenv.hostPlatform.system};
-      redTablePackages = inputs.red-table.packages.${pkgs.stdenv.hostPlatform.system};
       skwirMcp = pkgs.writeShellScriptBin "mcp-skwir" ''
         exec ${lib.getExe skwirPackages.full} mcp "$@"
       '';
@@ -196,11 +199,32 @@ mkFeatureModule {
           # The user-session socket starts the name index on first use.
           services.skwird.enable = true;
 
-          xdg.configFile."yazi/plugins/red-table.yazi".source = redTablePackages.yazi-plugin;
-          programs.zsh.initContent = lib.mkAfter ''
-            if [[ -o interactive ]]; then
-              eval "$(${lib.getExe redTablePackages.default} shell-init zsh)"
-            fi
+          # Skwir imports per-user Dolphin service menus as custom actions.
+          # Keep this separate from the mutable native custom-actions list:
+          # declaratively replacing that list would erase user-created actions.
+          xdg.dataFile."kio/servicemenus/sinnix-play-mpv.desktop" = {
+            executable = true;
+            text = ''
+              [Desktop Entry]
+              Type=Service
+              MimeType=video/*;audio/*;image/*;
+              Actions=play;
+              X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+
+              [Desktop Action play]
+              Name=Play selection in MPV
+              Exec=mpv -- %F
+              Icon=mpv
+            '';
+          };
+
+          # The system portal configuration in ui.nix owns Open/Save dialogs.
+          # Folder opening is owned by mime.nix. Also cover the standard
+          # FileManager1 ShowItems/ShowFolders API, including when Skwir is closed.
+          xdg.dataFile."dbus-1/services/org.freedesktop.FileManager1.service".text = ''
+            [D-BUS Service]
+            Name=org.freedesktop.FileManager1
+            Exec=${lib.getExe skwirPackages.full} --file-manager
           '';
 
           # obex-data-server 0.4.6 ships its session-bus activation file as
@@ -242,7 +266,6 @@ mkFeatureModule {
 
           home.packages = [
             nav.manager
-            redTablePackages.default
             skwirMcp
           ]
           ++ nav.previewHelpers

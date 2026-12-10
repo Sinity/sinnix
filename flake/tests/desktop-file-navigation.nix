@@ -162,9 +162,10 @@ in
                 && hm.services.skwird.enable
                 && installed hm.programs.skwir.package
                 && installed hm.services.skwird.package
-                && hm.xdg.configFile ? "yazi/plugins/red-table.yazi"
-                && builtins.any (p: lib.hasPrefix "red-table-" (p.name or "")) hm.home.packages;
-              message = "Desktop media browsing must install Skwir, its index and red-table's Yazi bridge without replacing the default file manager.";
+                && nav.managerDesktopEntry == "org.skwir.skwir.desktop"
+                && hm.xdg.dataFile ? "dbus-1/services/org.freedesktop.FileManager1.service"
+                && hm.xdg.configFile ? "yazi/plugins/play-view.yazi/main.lua";
+              message = "Skwir must own desktop folder navigation, indexing and Show in Folder, with Yazi's ordered media playlist action.";
             }
             {
               assertion = installed nav.manager;
@@ -199,12 +200,12 @@ in
             }
             {
               assertion =
-                config.xdg.portal.config.hyprland."org.freedesktop.impl.portal.FileChooser" or null == "gtk";
+                config.xdg.portal.config.hyprland."org.freedesktop.impl.portal.FileChooser" or null == "skwir;gtk";
               message = "The Hyprland portal configuration does not name a FileChooser backend.";
             }
             {
-              assertion = lib.hasInfix "org.freedesktop.impl.portal.FileChooser=gtk" hyprlandPortalConf;
-              message = "The rendered hyprland-portals.conf does not select the GTK FileChooser backend.";
+              assertion = lib.hasInfix "org.freedesktop.impl.portal.FileChooser=skwir;gtk" hyprlandPortalConf;
+              message = "The rendered hyprland-portals.conf does not prefer the Skwir FileChooser backend with GTK fallback.";
             }
             {
               assertion = portalDirUnits == { };

@@ -61,10 +61,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
-    red-table = {
-      url = "github:volker-schukai/red-table/d927dc89fae9b8a8f5300472e747cea6d555fcef";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
 
     # Custom tools and integrations.
     # Use GitHub-backed inputs when a canonical remote exists so system

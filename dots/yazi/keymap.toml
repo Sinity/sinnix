@@ -1,6 +1,6 @@
 [mgr]
 prepend_keymap = [
-  { on = ["g", "i"], run = "plugin red-table", desc = "Select images with red-table" }
+  { on = ["g", "p"], run = "plugin play-view", desc = "Play current media view from hovered file in MPV" }
 ]
 append_keymap = [
   { on = ["g", "R"], run = "plugin compare", desc = "Compare files" },

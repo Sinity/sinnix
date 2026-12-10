@@ -1278,27 +1278,6 @@
         "type": "github"
       }
     },
-    "red-table": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796668333,
-        "narHash": "sha256-Rszm05JUIh+ESzG02NbyzaF7DmhOUtdClv5MdQxun2M=",
-        "owner": "volker-schukai",
-        "repo": "red-table",
-        "rev": "d927dc89fae9b8a8f5300472e747cea6d555fcef",
-        "type": "github"
-      },
-      "original": {
-        "owner": "volker-schukai",
-        "repo": "red-table",
-        "rev": "d927dc89fae9b8a8f5300472e747cea6d555fcef",
-        "type": "github"
-      }
-    },
     "root": {
       "inputs": {
         "agenix": "agenix",
@@ -1319,7 +1298,6 @@
         "phone-app": "phone-app",
         "pi": "pi",
         "polylogue-rewrite": "polylogue-rewrite",
-        "red-table": "red-table",
         "scribe-tap": "scribe-tap",
         "sinex": "sinex",
         "skwir": "skwir",
