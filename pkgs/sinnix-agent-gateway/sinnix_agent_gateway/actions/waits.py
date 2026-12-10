@@ -413,7 +413,7 @@ ACTIONS: tuple[Action, ...] = (
                 input={
                     "condition": {
                         "kind": "file_exists",
-                        "target": {"path": "/realm/tmp/work/out.png"},
+                        "target": {"path": "/mnt/nvme-1tb/development/scratch/out.png"},
                     }
                 },
             ),

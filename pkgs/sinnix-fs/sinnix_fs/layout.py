@@ -151,9 +151,9 @@ def check_taxonomy() -> int:
 # ── --refs: literal /realm references in source ──
 
 REPOS = {
-    "sinnix": Path("/realm/project/sinnix/repo"),
-    "lynchpin": Path("/realm/project/sinity-lynchpin/repo"),
-    "polylogue": Path("/realm/project/polylogue/repo"),
+    "sinnix": Path(os.environ.get("SINNIX_ROOT", "/mnt/nvme-1tb/development/project/sinnix/repo")),
+    "lynchpin": Path(os.environ.get("LYNCHPIN_REPO_ROOT", "/realm/project/sinity-lynchpin/repo")),
+    "polylogue": Path(os.environ.get("POLYLOGUE_ROOT", "/mnt/nvme-1tb/development/project/polylogue/repo")),
 }
 
 PATH_RE = re.compile(r"/realm/[A-Za-z0-9_./+-]*[A-Za-z0-9_/+-]")

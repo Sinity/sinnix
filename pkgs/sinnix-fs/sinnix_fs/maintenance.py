@@ -15,7 +15,7 @@ from pathlib import Path
 from sinnix_lib.mounts import pinned_mount, read_payload_mounts
 
 SCHEMA = "sinnix.fs-maintenance.v1"
-UV_CACHE = Path("/realm/state/cache/uv")
+UV_CACHE = Path(os.environ.get("UV_CACHE_DIR", "/mnt/nvme-1tb/development/uv"))
 NIX_STORE = Path("/nix/store")
 VOLUMES = (
     (Path("/realm"), 15, 10),

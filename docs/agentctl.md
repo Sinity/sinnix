@@ -27,7 +27,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project list \| get [p] \| operations [p]`                                                   | the configured descriptors                                                                                                                                                                                                                                                                           |
 | `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--priority N] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first |
-| `owners [--unowned] [--sizes]`                                                                | each entry under `/realm/tmp/work`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                                                |
+| `owners [--unowned] [--sizes]`                                                                | each entry under `/mnt/nvme-1tb/development/scratch`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                                                |
 | `job list [--project p] [--active] [--all]`                                                   | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
 | `job snapshot [--limit N]`                                                                    | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                   | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
@@ -282,7 +282,7 @@ caller set it, so the job's declared timeout is the only deadline.
 
 ### Scratch
 
-Every job gets one directory of its own, `/realm/tmp/work/agentctl/<ref>`
+Every job gets one directory of its own, `/mnt/nvme-1tb/development/scratch/agentctl/<ref>`
 (mode 0700), exported as `AGENTCTL_SCRATCH`, `DEVKIT_SCRATCH` and `TMPDIR`.
 It is on disk, never on a tmpfs: tests and builds can write gigabytes there,
 and tmpfs files are memory, charged to the pool's slice as shared memory
@@ -348,7 +348,7 @@ group while its running jobs finish. `pueue start --group <pool>` resumes it.
 registered worktrees through Git.
 
 ```sh
-agentctl worktree clean polylogue --path /realm/worktree/finished-change --json
+agentctl worktree clean polylogue --path /mnt/nvme-1tb/development/worktree/finished-change --json
 ```
 
 `agentctl worktree build-output` reports and expires build output without
@@ -366,9 +366,9 @@ requires one of these exact checks:
 
 Tracked changes and untracked nonignored files prevent removal. An unfinished
 queue job whose working directory is this checkout or inside it also prevents
-removal; the reason names the task and job. Agentctl does not scan processes.
-A shell or editor outside its queue may lose its working directory when the
-checkout is removed. Ignored files go with the checkout.
+removal; the reason names the task and job. Immediately before Git removes
+the checkout, agentctl checks for visible process paths and open descriptors
+in it. A refusal names a process ID. Ignored files go with the checkout.
 
 Before removal, a Git ref under `refs/agentctl/recovery/checkouts/` saves HEAD.
 Agentctl calls `git worktree remove`, deletes the checkout's Cargo cache
@@ -408,7 +408,7 @@ inherit = ["HOME", "USER", "PATH", "XDG_RUNTIME_DIR", "CARGO_TARGET_DIR"]
 unset = ["PYTHONPATH", "PYTHONHOME"]
 
 [workspace]
-root = "/realm/worktree"
+root = "/mnt/nvme-1tb/development/worktree"
 default_base = "origin/master"
 
 [operations.check]

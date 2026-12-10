@@ -603,7 +603,7 @@ def test_units_stay_distinct_when_their_launch_inputs_share_a_name() -> None:
     stem = "normal-slot-4242"
     long_stem = "x" * 400
     units = {
-        unit_for(f"/realm/worktree/{name}/.cache/verify/{stem}.json", "normal")
+        unit_for(f"/mnt/nvme-1tb/development/worktree/{name}/.cache/verify/{stem}.json", "normal")
         for name in ("checkout-a", "checkout-b")
     } | {
         unit_for(f"/inputs/{long_stem}{suffix}.json", "normal")
@@ -645,7 +645,7 @@ def test_path_properties_bound_what_the_unit_can_reach(
         unit_properties=[
             "ReadOnlyPaths=/realm/project/x",
             "ReadWritePaths=/realm/project/x/.git",
-            "InaccessiblePaths=-/realm/worktree/x-other",
+            "InaccessiblePaths=-/mnt/nvme-1tb/development/worktree/x-other",
         ],
     )
 
@@ -655,7 +655,7 @@ def test_path_properties_bound_what_the_unit_can_reach(
     for setting in (
         "ReadOnlyPaths=/realm/project/x",
         "ReadWritePaths=/realm/project/x/.git",
-        "InaccessiblePaths=-/realm/worktree/x-other",
+        "InaccessiblePaths=-/mnt/nvme-1tb/development/worktree/x-other",
     ):
         assert argv[argv.index(setting) - 1] == "-p"
 

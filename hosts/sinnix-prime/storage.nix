@@ -127,6 +127,12 @@ let
   );
 in
 {
+  sinnix.paths = {
+    developmentVolume = kingstonMount;
+    activeProjectRoot = "${kingstonMount}/development/project";
+    codexStateRoot = "${kingstonMount}/state/codex";
+    taskStateRoot = "${kingstonMount}/state/tasks";
+  };
   sinnix.runtime.monitoredMounts = [ { path = kingstonMount; } ];
   sinnix.services.polylogue.liveRoot = polylogueRoot;
   sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
@@ -239,12 +245,8 @@ in
       depends = [ kingstonMount ];
     };
 
-    # Keep checkout identities and tool paths stable across the drive move.
-    "${realmRoot}/worktree" = developmentMount "worktree";
-    "${realmRoot}/tmp/work" = developmentMount "scratch";
-    "${realmRoot}/state/cache/cargo" = developmentMount "cargo";
+    # Applications that own a standard path keep that entry point.
     "/var/cache/nix-build" = developmentMount "nix-build";
-    "${realmRoot}/state/cache/uv" = developmentMount "uv";
 
     # Explicit working caches avoid contention with the system SSD.
     "${home}/.cargo/registry" = developmentMount "cargo-registry";
@@ -284,6 +286,7 @@ in
         "noatime"
         "discard=async"
         "nofail"
+        "x-systemd.before=systemd-tmpfiles-setup.service"
       ];
     };
 

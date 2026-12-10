@@ -289,7 +289,7 @@ capture-xiaomi-cloud` syncs once; `sinnix xiaomi-cloud-login` prints a
 `sinnix phone screenshot [--out PATH]` saves to `Pictures/sinnix-phone/`
 by default. Pictures follows the declared `sinnix.paths.photosRoot`, also
 used by phone camera uploads; the subdirectory records the CLI producer.
-Use `--out /realm/tmp/work/shot.png` for an explicitly disposable capture.
+Use `--out /mnt/nvme-1tb/development/scratch/shot.png` for an explicitly disposable capture.
 The command pulls into a temporary file beside the destination, validates
 PNG framing and checksums, then renames atomically. Failed pulls or validation
 leave the device staging copy intact and preserve any existing destination.

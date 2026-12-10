@@ -77,6 +77,6 @@ last_pull
 proxieddb/
 proxied_server_client_info.json
 
-# Task exports: the task database is external (/realm/state/tasks) and
+# Task exports: the task database is external (see bd where) and
 # this repository is public. Never track Beads exports here.
 *.jsonl

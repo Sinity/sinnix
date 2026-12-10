@@ -15,17 +15,17 @@ to remain both Borg-excluded and classified as regenerable.
 Every target is an exact root already excluded by `realmExclusions` in
 `modules/backup.nix`:
 
-- `tmp`, `worktree`, the historical `worktrees`, and `state/cache`.
+- `tmp`, the historical `worktrees`, and `state/cache`.
 - Cargo targets in Polylogue, Polylogue-Sinex Common, and Sinex.
 - Downloaded GGUF weights, Steam's installed games and Codex app-server packages.
 - Generated filesystem index generations. The authored judgments and
   references stay in the parent directory and are included in backups.
 - Stash's `state/stashbox/analysis-cache` and `state/stashbox/generated`.
 
-Missing paths are skipped. Core tmpfiles rules use `v` for `tmp`, `worktree`,
-and `state/cache`, creating subvolumes on fresh Btrfs installs while preserving
-existing directories and subvolumes. Other targets remain owned by their
-producers. No persistence bind redirects these roots.
+Missing paths are skipped. Core tmpfiles rules use `v` for `tmp` and
+`state/cache`, creating subvolumes on fresh Btrfs installs while preserving
+existing directories and subvolumes. Development worktrees, scratch and caches
+on the workstation use their direct paths under `/mnt/nvme-1tb/development`.
 
 The service requires `realm.mount` and runs before `local-fs.target`, tmpfiles,
 Realm scaffolding, the operator's user manager, and every declared filesystem
@@ -73,7 +73,7 @@ nixos-version --configuration-revision
 systemctl show realm-scratch-subvolumes.service -p Result -p ExecMainStatus -p ActiveState
 journalctl -b -u realm-scratch-subvolumes.service
 sudo btrfs subvolume show /realm/tmp
-sudo btrfs subvolume show /realm/worktree
+sudo btrfs subvolume show /mnt/nvme-1tb/development/worktree
 sudo btrfs subvolume show /realm/state/cache
 # Only if the historical path exists:
 if test -e /realm/worktrees; then sudo btrfs subvolume show /realm/worktrees; fi

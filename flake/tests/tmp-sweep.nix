@@ -21,7 +21,7 @@ in
           config:
           let
             user = config.sinnix.user.name;
-            root = "/realm/tmp/work";
+            root = config.sinnix.paths.scratchRoot;
             sweeper = config.systemd.services.sinnix-tmp-sweep;
             timer = config.systemd.timers.sinnix-tmp-sweep.timerConfig;
           in

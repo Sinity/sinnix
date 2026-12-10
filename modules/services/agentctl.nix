@@ -9,7 +9,7 @@
 let
   userName = config.sinnix.user.name;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
-  taskStateRoot = "${config.sinnix.paths.stateRoot}/tasks";
+  inherit (config.sinnix.paths) taskStateRoot cargoCacheRoot;
   taskAuthorityParents = lib.unique (
     lib.filter (path: path != taskStateRoot) (
       lib.mapAttrsToList (
@@ -99,6 +99,11 @@ mkServiceModule {
                 "SCCACHE_SERVER_UDS"
                 "POLYLOGUE_ROOT"
                 "SINNIX_ROOT"
+                "SINNIX_WORKTREE_ROOT"
+                "SINNIX_TEMPORARY_ROOT"
+                "SINNIX_CARGO_CACHE_ROOT"
+                "AGENTCTL_NVME_SCRATCH_ROOT"
+                "UV_CACHE_DIR"
                 "RAWLOG_FILE"
               ]
             ) config.environment.variables
@@ -150,7 +155,7 @@ mkServiceModule {
         }
         {
           manager = "user";
-          environment.SINNIX_CARGO_CACHE_ROOT = "${config.sinnix.paths.realmRoot}/state/cache/cargo";
+          environment.SINNIX_CARGO_CACHE_ROOT = cargoCacheRoot;
           execStart = lib.concatStringsSep " " [
             "${scriptPkgs.agentctl}/bin/agentctl worktree build-output"
             "--expire-idle-days 1"

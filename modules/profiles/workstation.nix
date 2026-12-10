@@ -16,7 +16,7 @@ let
   inherit (helpers.data) runtimeDefaults;
   primaryUserUid = toString config.users.users.${config.sinnix.user.name}.uid;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
-  userTmpRoot = "/realm/tmp/work";
+  userTmpRoot = config.sinnix.paths.scratchRoot;
   panicLogCapture = pkgs.writeShellApplication {
     name = "sinnix-capture-panic-log";
     runtimeInputs = [ pkgs.coreutils ];
@@ -76,7 +76,10 @@ in
           manager = "system";
           user = "root";
           execStart = "${scriptPkgs.sinnix-tmp-sweep}/bin/sinnix-tmp-sweep --owner ${lib.escapeShellArg config.sinnix.user.name}";
-          environment.TMPDIR = userTmpRoot;
+          environment = {
+            TMPDIR = userTmpRoot;
+            SINNIX_TEMPORARY_ROOT = userTmpRoot;
+          };
           unit.unitConfig.RequiresMountsFor = [ userTmpRoot ];
           serviceConfig = {
             # Cold metadata scans can wait on the busy scratch filesystem.

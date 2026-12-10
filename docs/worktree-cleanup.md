@@ -13,8 +13,9 @@ request for an older head does not publish later commits on the same branch.
 Tracked changes and untracked files that Git does not ignore prevent removal.
 Ignored files are removed with the checkout. An unfinished queue job whose
 working directory is the checkout or one of its subdirectories also prevents
-removal; the result names its task ID, job label and state. Other processes are
-neither inspected nor stopped and can lose their working directory.
+removal; the result names its task ID, job label and state. Agentctl checks the
+process paths and open descriptors visible to its user just before removal.
+A holder keeps the checkout, and agentctl reports its process ID.
 Git keeps checkouts with initialized submodules.
 
 The command saves HEAD under
@@ -27,7 +28,7 @@ leaves its reason in the command's result. See [the command contract](agentctl.m
 
 On sinnix-prime, the worktree and scratch roots, Cargo targets and shared compiler cache, and Nix build scratch use dedicated subvolumes on the Kingston SSD. They keep their established paths under `/realm` and `/var/cache/nix-build`. The root backups exclude these workspaces and caches. Git keeps the registered paths of individual checkouts.
 
-The host's `sinnix-cargo-cache.service` checks that `/realm/state/cache/cargo` is provisioned as a Btrfs subvolume before the compiler cache is used. It refuses an existing ordinary path or symlink.
+The host's `sinnix-cargo-cache.service` checks that `/mnt/nvme-1tb/development/cargo` is provisioned as a Btrfs subvolume before the compiler cache is used. It refuses an existing ordinary path or symlink.
 
 `sinnix-cargo-target` selects a stable target per real checkout path there. Its installed
 default and the provisioning unit use the same configured Realm root. Polylogue and
@@ -133,9 +134,9 @@ entry is renamed under its build lock before deletion, as
 ## Where build output lives and what removes it
 
 On sinnix-prime every checkout's Cargo target is
-`/realm/state/cache/cargo/<uid>/<hash>/target`, on the development drive
+`/mnt/nvme-1tb/development/cargo/<uid>/<hash>/target`, on the development drive
 beside the worktrees, with the shared sccache at
-`/realm/state/cache/cargo/<uid>/sccache` (16 GiB limit). A target is 5 to
+`/mnt/nvme-1tb/development/cargo/<uid>/sccache` (16 GiB limit). A target is 5 to
 60 GiB, most of it `incremental/`, which selection prunes as described
 above. Four things remove targets:
 

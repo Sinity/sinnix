@@ -161,19 +161,19 @@ in
             }
             {
               assertion = lib.all (rule: builtins.elem rule config.systemd.tmpfiles.rules) [
-                "d /realm/state/codex 0700 ${config.sinnix.user.name} users -"
-                "d /realm/state/codex/logs 0700 ${config.sinnix.user.name} users -"
-                "d /realm/state/codex/home 0700 ${config.sinnix.user.name} users -"
-                "d /realm/state/codex/sqlite 0700 ${config.sinnix.user.name} users -"
-                "h /realm/state/codex/sqlite - - - - +C"
+                "d ${config.sinnix.paths.codexStateRoot} 0700 ${config.sinnix.user.name} users -"
+                "d ${config.sinnix.paths.codexStateRoot}/logs 0700 ${config.sinnix.user.name} users -"
+                "d ${config.sinnix.paths.codexStateRoot}/home 0700 ${config.sinnix.user.name} users -"
+                "d ${config.sinnix.paths.codexStateRoot}/sqlite 0700 ${config.sinnix.user.name} users -"
+                "h ${config.sinnix.paths.codexStateRoot}/sqlite - - - - +C"
               ];
-              message = "Codex home, SQLite state and logs must have private, user-owned Realm directories.";
+              message = "Codex home, SQLite state and logs must have private, user-owned state directories.";
             }
             {
               assertion =
                 (config.fileSystems."/home/${config.sinnix.user.name}/.codex".device or null)
-                == "/realm/state/codex/home";
-              message = "Codex home must be bound from Realm, off the root SSD.";
+                == "${config.sinnix.paths.codexStateRoot}/home";
+              message = "Codex home must be bound from its declared storage volume.";
             }
             {
               assertion =
@@ -664,9 +664,11 @@ in
             ' ${
               agentToolsRuntimeEvaluated.config.environment.etc."claude-code/managed-settings.json".source
             } >/dev/null
+            sed 's|@dotsRoot@|${agentToolsRuntimeEvaluated.config.sinnix.paths.dotsRoot}|g' \
+              ${inputs.self}/dots/claude/managed-settings.json > expected-claude-managed-settings.json
             cmp ${
               agentToolsRuntimeEvaluated.config.environment.etc."claude-code/managed-settings.json".source
-            } ${inputs.self}/dots/claude/managed-settings.json
+            } expected-claude-managed-settings.json
 
             # Rendered profile configs must match the registry's own computed
             # selection -- membership is derived from mcp-registry.nix at eval
@@ -690,8 +692,9 @@ in
 
             system_config = tomllib.loads(pathlib.Path('${agentToolsCodexConfigSource}').read_text())
             assert system_config['features']['hooks'] is True
-            assert system_config['log_dir'] == '/realm/state/codex/logs'
-            assert system_config['sqlite_home'] == '/realm/state/codex/sqlite'
+            assert system_config['log_dir'] == '${agentToolsRuntimeConfig.sinnix.paths.codexStateRoot}/logs'
+            assert system_config['sqlite_home'] == '${agentToolsRuntimeConfig.sinnix.paths.codexStateRoot}/sqlite'
+            assert system_config['projects']['${agentToolsRuntimeConfig.sinnix.projects.entries.polylogue.path}']['trust_level'] == 'trusted'
 
             default = set(system_config['mcp_servers'])
             import json

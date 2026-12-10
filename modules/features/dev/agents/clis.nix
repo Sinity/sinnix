@@ -66,11 +66,14 @@ mkFeatureModule {
       );
 
       sinnixCfg = config.sinnix;
+      inherit (sinnixCfg.paths) codexStateRoot;
 
       # Hook commands and their executables change in the same generation.
       # Other dots links and the private writable client settings stay live.
       claudeManagedSettings = pkgs.writeText "claude-managed-settings.json" (
-        builtins.readFile ../../../../dots/claude/managed-settings.json
+        lib.replaceStrings [ "@dotsRoot@" ] [ sinnixCfg.paths.dotsRoot ] (
+          builtins.readFile ../../../../dots/claude/managed-settings.json
+        )
       );
 
       # Claude Code persists UI state into settings.json, so it is a private
@@ -332,25 +335,24 @@ mkFeatureModule {
         };
         environment.etc."claude-code/managed-settings.json".source = claudeManagedSettings;
         systemd.tmpfiles.rules = [
-          "d /realm/state/codex 0700 ${user} users -"
-          "d /realm/state/codex/logs 0700 ${user} users -"
-          "d /realm/state/codex/home 0700 ${user} users -"
-          "d /realm/state/codex/sqlite 0700 ${user} users -"
+          "d ${codexStateRoot} 0700 ${user} users -"
+          "d ${codexStateRoot}/logs 0700 ${user} users -"
+          "d ${codexStateRoot}/home 0700 ${user} users -"
+          "d ${codexStateRoot}/sqlite 0700 ${user} users -"
           # No_COW applies to files created after it is set; existing
           # databases are copied in, never moved, so they pick it up.
-          "h /realm/state/codex/sqlite - - - - +C"
+          "h ${codexStateRoot}/sqlite - - - - +C"
         ];
-        # Codex's sessions and SQLite state took most of the root SSD's
-        # fsync-driven writes, so its home lives on Realm (plain directories
-        # inside the /realm snapshot, so Borg keeps covering them).
+        # Keep the native Codex home for existing transcripts and app servers.
+        # The backing store has its own snapshot source if it leaves Realm.
         fileSystems."/home/${user}/.codex" = {
-          device = "/realm/state/codex/home";
+          device = "${codexStateRoot}/home";
           fsType = "none";
           options = [
             "bind"
             "nofail"
           ];
-          depends = [ "/realm" ];
+          depends = [ config.sinnix.paths.developmentVolume ];
         };
         sinnix.persistence.home = {
           directories = [

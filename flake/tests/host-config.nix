@@ -78,7 +78,7 @@
           unit = host.systemd.services.sinnix-cargo-cache;
           alternate =
             (inputs.self.nixosConfigurations.sinnix-prime.extendModules {
-              modules = [ ({ lib, ... }: { sinnix.paths.realmRoot = lib.mkForce "/fixture-realm"; }) ];
+              modules = [ ({ lib, ... }: { sinnix.paths.developmentVolume = lib.mkForce "/fixture-volume"; }) ];
             }).config;
           selectorFor =
             config:
@@ -88,10 +88,10 @@
               ) config.home-manager.users.${config.sinnix.user.name}.home.packages
             );
         in
-        assert unit.environment.CARGO_CACHE_ROOT == "/realm/state/cache/cargo";
+        assert unit.environment.CARGO_CACHE_ROOT == "/mnt/nvme-1tb/development/cargo";
         assert
           alternate.systemd.services.sinnix-cargo-cache.environment.CARGO_CACHE_ROOT
-          == "/fixture-realm/state/cache/cargo";
+          == "/fixture-volume/development/cargo";
         assert unit.serviceConfig.Type == "oneshot";
         assert builtins.elem unit.environment.CARGO_CACHE_ROOT unit.unitConfig.RequiresMountsFor;
         pkgs.runCommand "cargo-cache-check"
@@ -115,7 +115,7 @@
               echo "unprovisioned alternate root was accepted" >&2
               exit 1
             fi
-            test "$(cat target.err)" = "Cargo cache subvolume is not provisioned: /fixture-realm/state/cache/cargo"
+            test "$(cat target.err)" = "Cargo cache subvolume is not provisioned: /fixture-volume/development/cargo"
             touch "$out"
           '';
 

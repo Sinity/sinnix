@@ -45,7 +45,7 @@ from sinnix_lib.judgments import (
     validate_role_decisions,
 )
 
-DEFAULT_ROOTS = ["/realm", "/outer-realm"]
+DEFAULT_ROOTS = ["/realm", "/outer-realm", "/mnt/nvme-1tb/development/project"]
 
 
 def safe(value):
@@ -80,7 +80,7 @@ DUCKDB_MEMORY_LIMIT = "1GiB"
 DUCKDB_SETTINGS = f"SET memory_limit='{DUCKDB_MEMORY_LIMIT}'; SET threads=2; SET preserve_insertion_order=false;"
 # Outside a managed job, keep large temporary data on the scratch volume.
 # Without that volume, use the unpublished generation beside its database.
-DUCKDB_SCRATCH_ROOT = Path("/realm/tmp/work")
+DUCKDB_SCRATCH_ROOT = Path(os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch"))
 
 
 def scratch_root(fallback: Path) -> Path:
@@ -771,7 +771,7 @@ CONTENT_EXCLUDE_PREFIXES = (
     "/realm/state/cache/",
     "/realm/state/fs-index/",
     "/realm/tmp/shell/",
-    "/realm/worktree/",
+    "/mnt/nvme-1tb/development/worktree/",
     "/nix/store/",
 )
 
@@ -790,6 +790,7 @@ CONTENT_YAML_TITLE = re.compile(r"^title:\s*(.+?)\s*$", re.M)
 # Scratch does not become durable just because a generic text scanner sees it.
 CONTENT_COLLECTION_BOUNDARIES = {
     "/realm/tmp": "temporary execution workspace; promote retained artifacts before cataloging",
+    "/mnt/nvme-1tb/development/scratch": "temporary execution workspace; promote retained artifacts before cataloging",
     "/realm/state/polylogue": "Polylogue owns archive contents and native querying",
     "/realm/state/polylogue-live": "Polylogue owns the live archive and its native querying",
     "/realm/state/polylogue-census": "preserved Polylogue archive copy",

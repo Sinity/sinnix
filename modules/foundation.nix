@@ -122,6 +122,45 @@ in
               type = types.str;
               default = "${config.realmRoot}/state";
             };
+            developmentVolume = mkOption {
+              type = types.str;
+              default = config.realmRoot;
+              description = "Mount that carries the workstation's development state.";
+            };
+            developmentRoot = mkOption {
+              type = types.str;
+              default = "${config.developmentVolume}/development";
+              description = "Physical home of working checkouts, scratch and development caches.";
+            };
+            worktreeRoot = mkOption {
+              type = types.str;
+              default = "${config.developmentRoot}/worktree";
+            };
+            scratchRoot = mkOption {
+              type = types.str;
+              default = "${config.developmentRoot}/scratch";
+            };
+            cargoCacheRoot = mkOption {
+              type = types.str;
+              default = "${config.developmentRoot}/cargo";
+            };
+            uvCacheRoot = mkOption {
+              type = types.str;
+              default = "${config.developmentRoot}/uv";
+            };
+            activeProjectRoot = mkOption {
+              type = types.str;
+              default = "${config.realmRoot}/project";
+              description = "Homes of the actively developed campaign repositories.";
+            };
+            codexStateRoot = mkOption {
+              type = types.str;
+              default = "${config.stateRoot}/codex";
+            };
+            taskStateRoot = mkOption {
+              type = types.str;
+              default = "${config.stateRoot}/tasks";
+            };
             outerRealm = mkOption {
               type = types.str;
               default = "/outer-realm";
@@ -136,7 +175,7 @@ in
             };
             projectRoot = mkOption {
               type = types.str;
-              default = "${config.realmRoot}/project/sinnix/repo";
+              default = "${config.activeProjectRoot}/sinnix/repo";
             };
             dotsRoot = mkOption {
               type = types.str;
@@ -227,37 +266,41 @@ in
               );
               default = {
                 sinnix = {
-                  path = "${config.root}/sinnix/repo";
+                  path = cfg.paths.projectRoot;
                   remote = "https://github.com/Sinity/sinnix.git";
                   devtoolsEntrypoint = "nix develop";
                   taskAuthority = {
-                    workspace = "${cfg.paths.stateRoot}/tasks/sinnix/.beads";
-                    database = "${cfg.paths.stateRoot}/tasks/sinnix/.beads/dolt";
+                    workspace = "${cfg.paths.taskStateRoot}/sinnix/.beads";
+                    database = "${cfg.paths.taskStateRoot}/sinnix/.beads/dolt";
                     publicationPolicy = "dolt-sync";
                     servePort = helpers.data.ports.beadsServe.sinnix.public;
                   };
                 };
                 sinex = {
-                  path = "${config.root}/sinex/repo";
+                  path = "${cfg.paths.activeProjectRoot}/sinex/repo";
                   remote = "https://github.com/Sinity/sinex.git";
                   taskAuthority = {
-                    workspace = "${cfg.paths.stateRoot}/tasks/sinex-next/.beads";
+                    workspace = "${cfg.paths.taskStateRoot}/sinex-next/.beads";
                     projectUuid = "9a23622c-4af5-4f3a-99d9-467edd816653";
-                    database = "${cfg.paths.stateRoot}/tasks/sinex-next/.beads/dolt";
+                    database = "${cfg.paths.taskStateRoot}/sinex-next/.beads/dolt";
                     publicationPolicy = "dolt-sync";
                     servePort = helpers.data.ports.beadsServe.sinex.public;
                   };
                 };
                 polylogue = {
-                  path = "${config.root}/polylogue/repo";
+                  path = "${cfg.paths.activeProjectRoot}/polylogue/repo";
                   remote = "https://github.com/Sinity/polylogue.git";
                   taskAuthority = {
-                    workspace = "${cfg.paths.stateRoot}/tasks/polylogue-next/.beads";
+                    workspace = "${cfg.paths.taskStateRoot}/polylogue-next/.beads";
                     projectUuid = "d06821b6-158a-4b18-add6-6d26e936a97e";
-                    database = "${cfg.paths.stateRoot}/tasks/polylogue-next/.beads/dolt";
+                    database = "${cfg.paths.taskStateRoot}/polylogue-next/.beads/dolt";
                     publicationPolicy = "dolt-sync";
                     servePort = helpers.data.ports.beadsServe.polylogue.public;
                   };
+                };
+                polylogue_sinex_common = {
+                  path = "${cfg.paths.activeProjectRoot}/polylogue-sinex-common/repo";
+                  remote = "https://github.com/Sinity/polylogue-sinex-common.git";
                 };
                 turing_studio = {
                   path = "${config.root}/turing-studio/repo";
@@ -272,8 +315,8 @@ in
                   path = "${config.root}/sinity-lynchpin/repo";
                   remote = "https://github.com/Sinity/sinity-lynchpin.git";
                   taskAuthority = {
-                    workspace = "${cfg.paths.stateRoot}/tasks/lynchpin/.beads";
-                    database = "${cfg.paths.stateRoot}/tasks/lynchpin/.beads/dolt";
+                    workspace = "${cfg.paths.taskStateRoot}/lynchpin/.beads";
+                    database = "${cfg.paths.taskStateRoot}/lynchpin/.beads/dolt";
                     publicationPolicy = "local";
                     servePort = helpers.data.ports.beadsServe.lynchpin.public;
                   };
@@ -342,6 +385,10 @@ in
       SINEX_ROOT = cfg.projects.entries.sinex.path;
       POLYLOGUE_ROOT = cfg.projects.entries.polylogue.path;
       SINNIX_ROOT = cfg.projects.entries.sinnix.path;
+      SINNIX_WORKTREE_ROOT = cfg.paths.worktreeRoot;
+      SINNIX_TEMPORARY_ROOT = cfg.paths.scratchRoot;
+      SINNIX_CARGO_CACHE_ROOT = cfg.paths.cargoCacheRoot;
+      AGENTCTL_NVME_SCRATCH_ROOT = "${cfg.paths.scratchRoot}/agentctl";
       RAWLOG_FILE = "${cfg.paths.journalRoot}/raw-log.md";
     };
   };

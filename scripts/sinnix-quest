@@ -350,7 +350,7 @@ media() {
       fi
       now="$(date +%s)"
       local listing
-      listing=$(mktemp --tmpdir="${TMPDIR:-/realm/tmp/work}" sinnix-quest-prune.XXXXXX) || return 1
+      listing=$(mktemp --tmpdir="${TMPDIR:-/mnt/nvme-1tb/development/scratch}" sinnix-quest-prune.XXXXXX) || return 1
       trap 'rm -f -- "$listing"' EXIT
       trap 'exit 129' HUP
       trap 'exit 130' INT

@@ -670,7 +670,7 @@ in
     check-master = {
       description = "Verify committed master on explicit request";
       script = ''
-        _flake_dir='git+file:///realm/project/sinnix/repo?ref=master'
+        _flake_dir="git+file://''${SINNIX_ROOT:-/mnt/nvme-1tb/development/project/sinnix/repo}?ref=master"
         ${loadCheckTargets "checks"}
         ${pkgs.nix}/bin/nix build --no-link --accept-flake-config "''${checks_targets[@]}"
       '';

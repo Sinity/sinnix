@@ -45,7 +45,7 @@ from sinnix_lib.procfs import held_paths
 HOLDER_VARS = (b"TMPDIR=", b"TMP=", b"TEMP=", b"NIX_BUILD_TOP=", b"AGENTCTL_SCRATCH=")
 PREFIXES = ("nix-shell.", "nix-develop-")
 DEVELOP_MIN_AGE_SECONDS = 10 * 60
-MANAGED_ROOT = "/realm/tmp/work"
+MANAGED_ROOT = os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch")
 STALE_SECONDS = 7 * 86400
 DELETE_LIMIT = 20000
 DELETE_SECONDS = 45
@@ -66,7 +66,7 @@ A privileged scheduled scan
 uses --owner, then irreversibly drops to that user before deletion. Incomplete
 process visibility refuses deletion. PID-qualified ChatGPT and router scratch
 must also be at least 24 hours old and its allocating process must be dead.
-Dry-run also proposes old entries under /realm/tmp/work and its codex/
+Dry-run also proposes old entries under /mnt/nvme-1tb/development/scratch and its codex/
 children for owner classification: no file modified in seven days, no holders,
 no active queue lane, and no dirty or unpublished Git work. Real runs keep
 these unclassified entries. claude-* is retained; a Claude Code session's

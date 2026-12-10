@@ -1,11 +1,11 @@
 # Managed scratch
 
-Interactive sessions and the user manager use `/realm/tmp/work` as TMPDIR.
+Interactive sessions and the user manager use `/mnt/nvme-1tb/development/scratch` as TMPDIR.
 Sinnix-prime mounts that directory from the Kingston NVMe.
 It has `/tmp` semantics: it does not survive a reboot. A temporary file
 belongs to the process that made it, and a boot ends every process. At boot,
 before the owner has any session, `sinnix-scratch-reset` renames every
-top-level entry except `claude-<uid>` into `/realm/tmp/work/.previous-boot`, and
+top-level entry except `claude-<uid>` into `/mnt/nvme-1tb/development/scratch/.previous-boot`, and
 `sinnix-scratch-purge` deletes that directory in the background at idle I/O.
 The reset's condition (no `/run/user/<uid>` yet) makes an activation on the
 running system skip it.
@@ -26,7 +26,7 @@ and these invocation directories:
 ## Claude Code session scratch
 
 A Claude Code session owns two directories under
-`/realm/tmp/work/claude-<uid>/`: Claude Code's own
+`/mnt/nvme-1tb/development/scratch/claude-<uid>/`: Claude Code's own
 `<project>/<session-id>/` (which holds the session's scratchpad), and
 `session-tmp/<session-id>/`, which `agent-tool-command` makes the TMPDIR of
 that session's tool commands and MCP servers. Temporary files made by tools
@@ -62,7 +62,7 @@ Incomplete process visibility refuses deletion. Symlinks and foreign-owned
 trees and candidates containing mount points are retained.
 
 Dry-run also proposes other top-level entries under the managed root and
-immediate children of `/realm/tmp/work/codex/` for owner classification after
+immediate children of `/mnt/nvme-1tb/development/scratch/codex/` for owner classification after
 seven days without a file modification. Real runs retain those unclassified
 entries. Age and absence of holders do not establish disposability of reports,
 research, recovery evidence or authored files. The `codex` container and

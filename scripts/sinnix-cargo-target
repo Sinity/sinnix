@@ -41,7 +41,7 @@ usage() {
   exit 2
 }
 
-cache_root="${SINNIX_CARGO_CACHE_ROOT:-/realm/state/cache/cargo}"
+cache_root="${SINNIX_CARGO_CACHE_ROOT:-/mnt/nvme-1tb/development/cargo}"
 hash_of() { printf '%s' "$1" | sha256sum | cut -c1-32; }
 
 # A target belongs to its checkout and goes when the checkout goes. Each entry

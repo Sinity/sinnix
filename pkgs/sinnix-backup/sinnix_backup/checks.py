@@ -21,7 +21,6 @@ from .jobs import STATE_GROUP, take_or_skip
 
 # Each weekly pass ends three hours after it starts, before the next archive window.
 INTEGRITY_SECONDS = 3 * 3600
-BEADS_METADATA = re.compile(r"^state/tasks/[^/]+/\.beads/metadata\.json$")
 DOLT_DATABASE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 DOLT_COMMIT = re.compile(r"^[0-9a-v]{32}$")
 
@@ -174,14 +173,18 @@ def _restore_record(
 
 
 def check_beads_restore(config: BackupConfig) -> int:
-    """Restore every Beads store from the latest realm archive and read each one offline.
+    """Restore Beads from the latest archive of its owning snapshot source.
 
     Declared stores must be in the archive; every other store the archive
-    holds under state/tasks is checked too. The log gets records only after
-    every store restored.
+    holds under the same task root is checked too. The log gets records only
+    after every store restored.
     """
     settings = config.jobs["beads"]
-    repository = config.repository("realm")
+    source = config.source(settings["source"])
+    repository = config.repository(source.repository)
+    discover_root = settings["discover_root"]
+    discover_prefix = f"{re.escape(discover_root)}/" if discover_root else ""
+    metadata_pattern = re.compile(rf"^{discover_prefix}[^/]+/\.beads/metadata\.json$")
     env = borg_environment(config, repository)
     wait = settings["lock_wait_seconds"]
     lock = BorgLock(config.lock_path)
@@ -194,14 +197,14 @@ def check_beads_restore(config: BackupConfig) -> int:
     try:
         archives = sorted(
             run_borg(
-                ["list", "--short", "--glob-archives", "realm-*", repository.url],
+                ["list", "--short", "--glob-archives", f"{source.archive_prefix}-*", repository.url],
                 env,
                 capture=True,
             ).stdout.splitlines()
         )
         if not archives:
             print(
-                "no realm Borg archive is available for the Beads restore check",
+                f"no {source.label} Borg archive is available for the Beads restore check",
                 file=sys.stderr,
             )
             return 1
@@ -217,7 +220,7 @@ def check_beads_restore(config: BackupConfig) -> int:
                 "list",
                 "--short",
                 "--pattern",
-                r"+ re:^state/tasks/[^/]+/\.beads/metadata\.json$",
+                f"+ re:{metadata_pattern.pattern}",
                 *(
                     part
                     for path in declared
@@ -226,8 +229,11 @@ def check_beads_restore(config: BackupConfig) -> int:
                 "--pattern",
                 "- re:.*",
                 location,
-                "state/tasks",
-                *(path for path in declared if not path.startswith("state/tasks/")),
+                *(
+                    [discover_root, *(path for path in declared if not path.startswith(f"{discover_root}/"))]
+                    if discover_root
+                    else []
+                ),
             ],
             env,
             capture=True,
@@ -238,9 +244,12 @@ def check_beads_restore(config: BackupConfig) -> int:
             | {
                 member.removesuffix("/metadata.json")
                 for member in members
-                if BEADS_METADATA.match(member)
+                if metadata_pattern.match(member)
             }
         )
+        if not stores:
+            print(f"No Beads stores found in {archive}", file=sys.stderr)
+            return 1
         for store in stores:
             if f"{store}/metadata.json" not in archived:
                 print(f"Beads store {store} is missing from {archive}", file=sys.stderr)

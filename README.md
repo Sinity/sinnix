@@ -52,7 +52,7 @@ classes. Named AgentCTL operations schedule heavy and recurring work. Rebuild
 commands share a lock to prevent competing system builds.
 
 Login sessions and the user manager put temporary work on NVMe at
-`TMPDIR=/realm/tmp/work`; `/tmp` is a small tmpfs and remains the default for
+`TMPDIR=/mnt/nvme-1tb/development/scratch`; `/tmp` is a small tmpfs and remains the default for
 system services. `sinnix-tmp-sweep` removes unused `nix-shell.*` and
 `nix-develop-*` directories every fifteen minutes.
 

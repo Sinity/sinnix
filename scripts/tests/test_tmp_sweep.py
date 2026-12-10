@@ -431,12 +431,12 @@ class ManagedSweepTest(unittest.TestCase):
                 fn(str(lane), self.uid, True, {str(container)})
 
     def test_mountinfo_decodes_escaped_mount_names(self):
-        record = r"1 2 0:5 / /realm/tmp/work/has\040space rw - btrfs source rw"
+        record = r"1 2 0:5 / /mnt/nvme-1tb/development/scratch/has\040space rw - btrfs source rw"
         with patch("builtins.open", return_value=io.StringIO(record)):
-            self.assertEqual(MODULE["mount_points"](), {"/realm/tmp/work/has space"})
+            self.assertEqual(MODULE["mount_points"](), {"/mnt/nvme-1tb/development/scratch/has space"})
 
     def test_typed_and_shell_queue_paths_preserve_spaces_and_normalize_dotdot(self):
-        root = "/realm/tmp/work/codex"
+        root = "/mnt/nvme-1tb/development/scratch/codex"
         paths = MODULE["queue_path_values"](
             {
                 "argv": [root + "/lane with spaces/prompt"],
@@ -515,7 +515,7 @@ class ManagedSweepTest(unittest.TestCase):
     def test_running_queue_launch_protects_lane_without_open_file(self):
         launch = self.root / "launch.json"
         launch.write_text(
-            json.dumps({"argv": ["worker", "/realm/tmp/work/codex/lane/prompt"]})
+            json.dumps({"argv": ["worker", "/mnt/nvme-1tb/development/scratch/codex/lane/prompt"]})
         )
         state = {
             "tasks": {
@@ -527,8 +527,8 @@ class ManagedSweepTest(unittest.TestCase):
         }
         with patch("subprocess.check_output", return_value=json.dumps(state)):
             paths = MODULE["active_queue_paths"]()
-        self.assertTrue(MODULE["queue_holds"]("/realm/tmp/work/codex/lane", paths))
-        self.assertFalse(MODULE["queue_holds"]("/realm/tmp/work/codex/other", paths))
+        self.assertTrue(MODULE["queue_holds"]("/mnt/nvme-1tb/development/scratch/codex/lane", paths))
+        self.assertFalse(MODULE["queue_holds"]("/mnt/nvme-1tb/development/scratch/codex/other", paths))
         launch.unlink()
         with patch("subprocess.check_output", return_value=json.dumps(state)):
             with self.assertRaises(FileNotFoundError):

@@ -9,7 +9,7 @@ Chrome uses its persistent `~/.config/chrome-ws` profile and two private tmpfs m
 
 Both mounts allocate on demand, use `noswap`, and are accessible only to the configured desktop user. Maximum added file-data RAM is 1 GiB (3.1% of 32 GiB), plus kernel metadata bounded by the inode counts. Unused capacity consumes no file-data RAM. `noswap` prevents these files competing for the zram swap tier. See the [kernel tmpfs contract](https://docs.kernel.org/filesystems/tmpfs.html).
 
-The temporary-files override removes Chrome's dependency on the user manager's agent-oriented `/realm/tmp/work`. The cache change removes HTTP cache IO on the root SSD; its performance benefit depends on workload. Cache contents can be fetched again after reboot. Temporary allocations can fail at 512 MiB; monitor usage during large browser workloads. Downloads, profile databases, cookies, extension storage, shader caches and capture destinations retain their existing locations. Activation copies or deletes no existing browser files. Existing Chrome processes keep their original paths until a full normal browser exit and relaunch.
+The temporary-files override removes Chrome's dependency on the user manager's agent-oriented `/mnt/nvme-1tb/development/scratch`. The cache change removes HTTP cache IO on the root SSD; its performance benefit depends on workload. Cache contents can be fetched again after reboot. Temporary allocations can fail at 512 MiB; monitor usage during large browser workloads. Downloads, profile databases, cookies, extension storage, shader caches and capture destinations retain their existing locations. Activation copies or deletes no existing browser files. Existing Chrome processes keep their original paths until a full normal browser exit and relaunch.
 
 Realm's NVMe filesystem uses asynchronous discard. Btrfs coalesces freed data extents and issues discard outside transaction commit. [Btrfs mount options](https://btrfs.readthedocs.io/en/stable/Administration.html#mount-options)
 
@@ -53,13 +53,13 @@ for proc in Path('/proc').glob('[0-9]*'):
                 target = os.readlink(fd)
             except OSError:
                 continue
-            for root in ('/run/sinnix-chrome-cache/', '/run/sinnix-chrome-tmp/', '/realm/tmp/work/'):
+            for root in ('/run/sinnix-chrome-cache/', '/run/sinnix-chrome-tmp/', '/mnt/nvme-1tb/development/scratch/'):
                 if target.startswith(root):
                     paths[root] += 1
     except OSError:
         continue
 print(dict(paths))
-assert not paths['/realm/tmp/work/'], 'Chrome still has files open on Realm scratch'
+assert not paths['/mnt/nvme-1tb/development/scratch/'], 'Chrome still has files open on Realm scratch'
 PY
 ```
 

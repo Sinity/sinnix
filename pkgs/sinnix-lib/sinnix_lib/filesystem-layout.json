@@ -15,7 +15,6 @@
       "archive": "Cold or cross-subject history and maintenance evidence.",
       "backup": "restic repositories of Sinex and Polylogue in restic/, a nested subvolume outside Realm's snapshots.",
       "state": "Owner-managed live service state.",
-      "worktree": "Isolated checkouts and compile-heavy work.",
       "tmp": "Managed execution scratch."
     },
     "/outer-realm": {
@@ -87,6 +86,10 @@
     "archive-knowledgebase-reference": "project/knowledge-system/history/vault-reference"
   },
   "retired_paths": [
+    "worktree",
+    "tmp/work",
+    "state/cache/cargo",
+    "state/cache/uv",
     "document/lastpass",
     "library/model/control-vectors",
     "library/model/embeddings",

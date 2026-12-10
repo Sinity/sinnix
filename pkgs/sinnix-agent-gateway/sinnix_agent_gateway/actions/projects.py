@@ -762,7 +762,7 @@ ACTIONS: tuple[Action, ...] = (
             ),
             Example(
                 title="Checkout containing a path",
-                input={"target": {"path": "/realm/project/sinnix/repo/flake.nix"}},
+                input={"target": {"path": "/mnt/nvme-1tb/development/project/sinnix/repo/flake.nix"}},
             ),
         ),
     ),

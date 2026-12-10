@@ -59,7 +59,7 @@ hooks, browser host and `mcp-polylogue`.
 
 Read the target checkout's `AGENTS.md`, `README.md`, `docs/architecture.md`
 and `docs/README.md`, then the design page for the area. The main repository is
-`/realm/project/polylogue/repo`. They own the current commands, crate
+`/mnt/nvme-1tb/development/project/polylogue/repo`. They own the current commands, crate
 boundaries, archive schema and verification policy.
 
 Use synthetic temporary archives. Run a checkout's binary explicitly with

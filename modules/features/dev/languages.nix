@@ -43,7 +43,7 @@ mkFeatureModule {
     }:
     let
       scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
-      cargoCacheRoot = "${config.sinnix.paths.realmRoot}/state/cache/cargo";
+      inherit (config.sinnix.paths) cargoCacheRoot uvCacheRoot;
       uid = toString config.users.users.${user}.uid;
       # One compiler cache for every checkout's target, beside them
       # (sinnix-cargo-target selects <root>/<uid>/<checkout>/target).
@@ -174,21 +174,21 @@ mkFeatureModule {
 
       # The uv cache includes built wheels and their archive entries, so a fresh worktree provisions without building wheels.
       (lib.mkIf cfg.python.enable {
-        home-manager.users.${user}.home.sessionVariables = {
-          UV_CACHE_DIR = "/realm/state/cache/uv";
+        environment.variables = {
+          UV_CACHE_DIR = uvCacheRoot;
           UV_LINK_MODE = "clone";
         };
       })
 
       # Python with common packages
       (lib.mkIf cfg.python.enable {
-        # The uv cache lives on /realm beside the worktrees so venvs clone
+        # The uv cache lives beside the worktrees so venvs clone
         # (reflink) from it instead of copying ~450 MB across devices per
         # worktree. The directory exists before any variable points at it;
         # it is seeded from the warm cache before uv is switched over, since
         # an empty cache source-builds wheels with no published build (the
         # free-threaded duckdb) and that build nearly took the host down.
-        systemd.tmpfiles.rules = [ "d /realm/state/cache/uv 0755 ${user} users -" ];
+        systemd.tmpfiles.rules = [ "d ${uvCacheRoot} 0755 ${user} users -" ];
         home-manager.users.${user}.home.packages = [
           (pkgs.python3.withPackages (
             ps: with ps; [

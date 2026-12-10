@@ -1135,7 +1135,7 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="Run on a worktree",
                 input={
-                    "checkout": {"path": "/realm/worktree/sinnix-example"},
+                    "checkout": {"path": "/mnt/nvme-1tb/development/worktree/sinnix-example"},
                     "operation": "lint",
                     "idempotency_key": "lint-worktree-1",
                 },

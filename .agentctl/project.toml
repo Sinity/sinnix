@@ -15,7 +15,7 @@ inherit = ["HOME", "USER", "LANG", "TERM", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "
 unset = ["PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "_PYTHON_SYSCONFIGDATA_NAME", "_PYTHON_HOST_PLATFORM", "PYTHONPYCACHEPREFIX"]
 
 [workspace]
-root = "/realm/worktree"
+root = "/mnt/nvme-1tb/development/worktree"
 default_base = "origin/master"
 
 [operations.check]

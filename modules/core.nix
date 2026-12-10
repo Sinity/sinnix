@@ -25,7 +25,7 @@ let
       uid = config.users.users.${username}.uid or null;
     in
     if uid != null then toString uid else "1000";
-  scratchRoot = "/realm/tmp/work";
+  inherit (paths) scratchRoot;
   previousBoot = "${scratchRoot}/.previous-boot";
   scratchReset = pkgs.writeShellScript "sinnix-scratch-reset" ''
     set -euo pipefail
@@ -140,7 +140,7 @@ in
         # Operator-owned private roots let capture producers create directories;
         # tmpfiles rules need a safe parent chain, without recursive ownership changes.
         "d ${paths.realmRoot} 0700 ${username} users -"
-        "f+ ${paths.realmRoot}/.hidden 0644 ${username} users - state\\ntmp\\nworktree\\n"
+        "f+ ${paths.realmRoot}/.hidden 0644 ${username} users - state\\ntmp\\n"
         "d ${paths.realmRoot}/.btrfs 0755 ${username} users -"
         "d /realm/state 0755 ${username} users -"
         "v /realm/state/cache 0755 ${username} users -"
@@ -149,10 +149,10 @@ in
         # Scratch owners decide removal; age alone does not establish
         # disposability. A boot ends every owner (sinnix-scratch-reset above).
         "v /realm/tmp - ${username} - -"
-        "d /realm/tmp/work 0700 ${username} users -"
+        "d ${scratchRoot} 0700 ${username} users -"
         # Worktrunk can create checkouts before AgentCTL; enforce their shared
         # private path regardless of the first producer's umask.
-        "v /realm/worktree 0700 ${username} users -"
+        "v ${paths.worktreeRoot} 0700 ${username} users -"
         "d ${paths.realmRoot}/account 0700 ${username} users -"
         "d ${paths.personalRoot} 0700 ${username} users -"
         # Correct private note container ownership without recursively changing retained evidence.

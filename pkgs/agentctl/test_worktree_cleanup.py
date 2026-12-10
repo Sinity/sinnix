@@ -589,6 +589,37 @@ def test_ignored_files_are_removed_with_published_checkout(owned):
     assert not path.exists()
 
 
+def test_published_checkout_stays_while_a_process_uses_a_subdirectory(owned):
+    _, _, path = owned
+    nested = path / "ignored-cwd"
+    nested.mkdir()
+    with subprocess.Popen(["cat"], cwd=nested, stdin=subprocess.PIPE) as holder:
+        try:
+            assert clean(owned)["kept"] == [
+                {
+                    "branch": "candidate",
+                    "reason": f"checkout is in use by process {holder.pid}",
+                }
+            ]
+            assert nested.is_dir()
+        finally:
+            holder.terminate()
+    assert clean(owned)["removed"] == ["candidate"]
+
+
+def test_published_checkout_stays_while_a_file_is_open(owned):
+    _, _, path = owned
+    with (path / "tracked.txt").open("rb") as held:
+        assert clean(owned)["kept"] == [
+            {
+                "branch": "candidate",
+                "reason": f"checkout is in use by process {os.getpid()}",
+            }
+        ]
+        assert held.read() == b"committed"
+    assert clean(owned)["removed"] == ["candidate"]
+
+
 def test_git_keeps_a_checkout_with_an_initialized_submodule(owned):
     _, project, path = owned
     remote = origin(owned)

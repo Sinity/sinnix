@@ -12,6 +12,8 @@
   genomeSnapshots,
   polylogueArchive,
   polylogueArchiveSnapshots,
+  developmentLabels,
+  developmentVolume,
   dumpUnits,
   archiveUnits,
   finalUnits,
@@ -92,23 +94,30 @@ in
     '';
 
     # The Borg cache survives reboots, so archives stay incremental.
-    systemd.tmpfiles.rules = lib.mkAfter [
-      "d ${backupConfig.sources.realm.snapshot_directory} 0750 root users -"
-      # The operator-run Polylogue dump job cannot create this under root's db-dumps.
-      "d ${polylogue.dump_root} 0700 sinity users -"
-      "d ${backupConfig.sources.persist.snapshot_directory} 0750 root users -"
-      "d ${builtins.dirOf persistBind} 0700 root root -"
-      "d ${persistBind} 0700 root root -"
-      "d ${realmBind} 0700 root root -"
-      "d ${borgRepoRoot} 0750 root users -"
-      "d ${backupConfig.cache_directory} 0700 root root -"
-      "d ${stateDirectory} 0750 root users -"
-      # Exact record directories, created before the operator's probes run.
-      "d ${stateDirectory}/realm.latest-archived.by-snapshot 0750 root users -"
-      "d ${stateDirectory}/persist.latest-archived.by-snapshot 0750 root users -"
-      "d ${stateDirectory}/genome.latest-archived.by-snapshot 0750 root users -"
-      "f ${backupConfig.lock_path} 0600 root root -"
-    ];
+    systemd.tmpfiles.rules = lib.mkAfter (
+      [
+        "d ${backupConfig.sources.realm.snapshot_directory} 0750 root users -"
+        # The operator-run Polylogue dump job cannot create this under root's db-dumps.
+        "d ${polylogue.dump_root} 0700 sinity users -"
+        "d ${backupConfig.sources.persist.snapshot_directory} 0750 root users -"
+        "d ${builtins.dirOf persistBind} 0700 root root -"
+        "d ${persistBind} 0700 root root -"
+        "d ${realmBind} 0700 root root -"
+        "d ${borgRepoRoot} 0750 root users -"
+        "d ${backupConfig.cache_directory} 0700 root root -"
+        "d ${stateDirectory} 0750 root users -"
+        # Exact record directories, created before the operator's probes run.
+        "d ${stateDirectory}/realm.latest-archived.by-snapshot 0750 root users -"
+        "d ${stateDirectory}/persist.latest-archived.by-snapshot 0750 root users -"
+        "d ${stateDirectory}/genome.latest-archived.by-snapshot 0750 root users -"
+        "f ${backupConfig.lock_path} 0600 root root -"
+      ]
+      ++ lib.concatMap (label: [
+        "d ${backupConfig.sources.${label}.snapshot_directory} 0750 root users -"
+        "d ${backupConfig.sources.${label}.bind_path} 0700 root root -"
+        "d ${stateDirectory}/${label}.latest-archived.by-snapshot 0750 root users -"
+      ]) developmentLabels
+    );
   }
 
   # After every snapshotted volume is mounted; the genome HDD mounts slowly.
@@ -121,7 +130,8 @@ in
       ];
       unitConfig.RequiresMountsFor =
         lib.optional (genomeRoot != null) genomeRoot
-        ++ lib.optional (polylogueArchive != null) polylogueArchive.volume;
+        ++ lib.optional (polylogueArchive != null) polylogueArchive.volume
+        ++ lib.optional (developmentLabels != [ ]) developmentVolume;
     };
     execStart = sinnixBackup "take-snapshots";
     serviceConfig = {
@@ -143,10 +153,23 @@ in
     execStart = sinnixBackup "drain persist";
   })
   (mkBackupJob "borgbackup-job-realm" {
-    description = "Drain /realm btrbk snapshots into Borg";
-    unit = onBackupDisk [ "realm.mount" ];
+    description = "Drain Realm and development snapshots into Borg";
+    unit = onBackupDisk [ "realm.mount" ] // {
+      unitConfig.RequiresMountsFor = lib.optional (developmentLabels != [ ]) developmentVolume;
+    };
     serviceConfig = timeouts "24h";
-    execStart = sinnixBackup "drain realm";
+    execStart =
+      if developmentLabels == [ ] then
+        sinnixBackup "drain realm"
+      else
+        toString (
+          pkgs.writeShellScript "archive-realm-and-development" ''
+            set -e
+            ${lib.concatMapStringsSep "\n" (label: sinnixBackup "drain ${label}") (
+              [ "realm" ] ++ developmentLabels
+            )}
+          ''
+        );
   })
   (lib.mkIf (polylogueArchive != null) (
     mkBackupJob "borgbackup-job-polylogue-archive" {

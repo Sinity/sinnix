@@ -22,7 +22,7 @@ def compiler_cache(root: Path | None = None) -> dict[str, Any]:
     by reflink with another count in both.
     """
     root = root or Path(
-        os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/realm/state/cache/cargo")
+        os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo")
     )
     base = root / str(os.getuid())
     if not base.is_dir():

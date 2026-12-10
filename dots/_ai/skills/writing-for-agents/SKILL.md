@@ -10,7 +10,7 @@ reading cost. `skill-authoring` owns skill packaging and validation.
 
 ## Where text lives
 
-- Global instructions (`/realm/project/sinnix/repo/dots/_ai/AGENTS.md`, linked
+- Global instructions (`/mnt/nvme-1tb/development/project/sinnix/repo/dots/_ai/AGENTS.md`, linked
   into each agent's home) hold cross-project rules. A repository's `AGENTS.md`
   holds its project instructions. For Claude Code, use a one-line
   `CLAUDE.md` that imports `@AGENTS.md`.

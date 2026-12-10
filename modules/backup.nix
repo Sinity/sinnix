@@ -10,7 +10,15 @@
   ...
 }:
 let
-  inherit (config.sinnix.paths) realmRoot neoOuterRealm;
+  inherit (config.sinnix.paths)
+    realmRoot
+    neoOuterRealm
+    developmentVolume
+    activeProjectRoot
+    codexStateRoot
+    taskStateRoot
+    scratchRoot
+    ;
   sinexEnabled = options.services ? sinex && config.services.sinex.enable;
   # Stopped Sinex deployments; the running one has its own restic backup
   # (modules/backup-restic.nix).
@@ -64,18 +72,31 @@ let
   };
   # Borg caches are regenerable and kept off the worn root SSD.
   borgCacheDir = "${realmRoot}/state/cache/borg";
-  # Declared Beads task stores; the restore check also finds others in state/tasks.
+  # These roots are subvolumes on the development drive. The Realm root cut
+  # already covers the corresponding data on hosts that keep it there.
+  developmentSources = lib.filterAttrs (_: path: !lib.hasPrefix "${realmRoot}/" path) {
+    development-projects = activeProjectRoot;
+    codex-state = codexStateRoot;
+    beads-state = taskStateRoot;
+  };
+  developmentLabels = lib.attrNames developmentSources;
+  beadsSource = if developmentSources ? beads-state then "beads-state" else "realm";
+  beadsRoot = developmentSources.beads-state or realmRoot;
+  # The restore check verifies declared stores and discovers the other stores
+  # beside them in the same archive.
   taskAuthorities = lib.filter (authority: authority != null) (
     map (project: project.taskAuthority or null) (lib.attrValues config.sinnix.projects.entries)
   );
   beadsArchivePaths = map (
     authority:
-    assert lib.assertMsg (
-      lib.hasPrefix "${realmRoot}/" authority.workspace
-      && lib.hasPrefix "${authority.workspace}/" authority.database
-    ) "Beads task authorities must keep their workspace and database inside /realm";
+    assert lib.assertMsg
+      (
+        lib.hasPrefix "${beadsRoot}/" authority.workspace
+        && lib.hasPrefix "${authority.workspace}/" authority.database
+      )
+      "Beads workspaces must be inside the selected snapshot source, with databases inside their workspaces";
     {
-      path = lib.removePrefix "${realmRoot}/" authority.workspace;
+      path = lib.removePrefix "${beadsRoot}/" authority.workspace;
       database = lib.removePrefix "${authority.workspace}/" authority.database;
       projectUuid = authority.projectUuid or null;
     }
@@ -84,12 +105,14 @@ let
   beadsCheckLog = "${config.sinnix.paths.machineRoot}/borg_beads_drill.jsonl";
   # Paths under /realm no exclude pattern may cover, ancestors included.
   protectedRealmArchivePaths =
-    lib.concatMap (store: [
-      store.path
-      "${store.path}/metadata.json"
-      "${store.path}/config.yaml"
-      "${store.path}/${store.database}"
-    ]) beadsArchivePaths
+    lib.optionals (beadsSource == "realm") (
+      lib.concatMap (store: [
+        store.path
+        "${store.path}/metadata.json"
+        "${store.path}/config.yaml"
+        "${store.path}/${store.database}"
+      ]) beadsArchivePaths
+    )
     ++ [
       # Ranking domains: operator judgments nothing can recompute.
       "activity/shared/ranking"
@@ -231,7 +254,6 @@ let
       "state/fs-index/generations"
       # Scratch, agent checkouts, pytest caches and trash; inbox/ stays covered.
       "tmp"
-      "worktree"
       "worktrees"
       ".pytest_cache"
       "project/.pytest_cache"
@@ -354,7 +376,7 @@ let
     # The hourly jobs' cache is on the repository disk, idle between runs.
     hourly_cache_directory = "${borgRepoRoot}/borg-hourly-cache";
     passphrase_path = config.sinnix.secrets.paths."borg-passphrase";
-    scratch_directory = "${realmRoot}/tmp/work";
+    scratch_directory = scratchRoot;
     lock_wait_seconds = 60;
     repositories = lib.mapAttrs repository repositoryUrls;
     sources = {
@@ -397,6 +419,45 @@ let
         local_snapshots = localSnapshots;
       };
     }
+    // lib.mapAttrs (label: _path: {
+      repository = "realm";
+      snapshot_directory = "${developmentVolume}/.btrfs/${label}";
+      name_glob = "${label}.*";
+      bind_path = "${borgSnapshotBindRoot}/${label}";
+      archive_prefix = label;
+      replacement_suffix = "";
+      coverage = mkCoverage label (
+        if label == "codex-state" then
+          allowMissing [
+            "home/packages"
+            "home/tmp"
+            "home/ipc"
+          ]
+        else if label == "development-projects" then
+          allowMissing (
+            lib.concatMap
+              (
+                project:
+                map (name: "${project}/repo/${name}") [
+                  "target"
+                  ".venv"
+                  ".direnv"
+                ]
+              )
+              [
+                "polylogue"
+                "polylogue-sinex-common"
+                "sinex"
+                "sinnix"
+              ]
+          )
+        else
+          [ ]
+      );
+      create_check = true;
+      files_cache_suffix = label;
+      local_snapshots = localSnapshots;
+    }) developmentSources
     // lib.optionalAttrs (backupCfg.genomeRoot != null) {
       genome = {
         repository = "realm";
@@ -420,6 +481,7 @@ let
         "realm"
         "persist"
       ]
+      ++ developmentLabels
       ++ lib.optional (polylogueArchive != null) "polylogue-archive"
       ++ lib.optional (backupCfg.genomeRoot != null) "genome";
       verify_unit = "borgbackup-verify.service";
@@ -450,7 +512,7 @@ let
         polylogue_databases = lib.genAttrs polylogueHourlyDatabases (
           name: "${polylogueArchiveRoot}/archive/${name}.db"
         );
-        tasks_root = "${realmRoot}/state/tasks";
+        tasks_root = taskStateRoot;
         tasks_excludes = [
           "migration-backups"
           "**/dolt-server.log"
@@ -478,6 +540,8 @@ let
         scratch_directory = "${borgCacheDir}/coverage-scratch";
       };
       beads = {
+        source = beadsSource;
+        discover_root = if beadsSource == "realm" then "state/tasks" else "";
         stores = map (store: {
           inherit (store) path database;
           project_uuid = store.projectUuid;
@@ -494,9 +558,10 @@ let
         # Active series keep recent, daily, weekly and monthly points; retired ones expire.
         repositories = [
           (keep "persist" "persist-* hourly-persist-*" "sinnix-prime-persist-*")
-          (keep "realm" "realm-* genome-genome.* polylogue-archive-*"
-            "sinnix-prime-realm-* machine-telemetry-dumps-*"
-          )
+          (keep "realm" (
+            "realm-* genome-genome.* polylogue-archive-*"
+            + lib.concatMapStrings (label: " ${label}-*") developmentLabels
+          ) "sinnix-prime-realm-* machine-telemetry-dumps-*")
           (keep "sinex-blobs" "sinex-blobs-*" "")
           (keep "polylogue-state" "polylogue-state-*" "")
           (keep "live-small" (
@@ -518,6 +583,7 @@ let
           "realm"
           "sinex-blobs"
         ]
+        ++ developmentLabels
         ++ lib.optional (polylogueArchive != null) "polylogue-archive";
       };
     };
@@ -558,6 +624,16 @@ let
         group polylogue-archive
         snapshot_preserve_min all
   ''
+  + lib.concatStrings (
+    lib.mapAttrsToList (label: path: ''
+      volume ${developmentVolume}
+        snapshot_dir .btrfs/${label}
+        subvolume ${lib.removePrefix "${developmentVolume}/" path}
+          snapshot_name ${label}
+          group ${label}
+          snapshot_preserve_min all
+    '') developmentSources
+  )
   + lib.optionalString (backupCfg.genomeRoot != null) ''
     volume ${neoOuterRealm}
       snapshot_dir .btrfs/genome-snapshots
@@ -652,6 +728,10 @@ in
                 backupCfg.genomeRoot == null || lib.hasPrefix "${neoOuterRealm}/" (toString backupCfg.genomeRoot);
               message = "The genome backup source must be a subvolume on neo-outer-realm.";
             }
+            {
+              assertion = lib.all (lib.hasPrefix "${developmentVolume}/") (lib.attrValues developmentSources);
+              message = "Development backup sources must be subvolumes on the declared development volume.";
+            }
           ];
 
           sinnix.runtime.units = {
@@ -676,7 +756,9 @@ in
               captures = archiveCaptures [ (markerCapture "live-small" borgHourlyMaxAgeSec) ];
             };
             borgbackup-job-realm = watchedUnit "borgbackup-job-realm" {
-              captures = archiveCaptures [ (drainCapture "realm" "freshness realm") ];
+              captures = archiveCaptures (
+                map (label: drainCapture label "freshness ${label}") ([ "realm" ] ++ developmentLabels)
+              );
             };
             borgbackup-job-polylogue-archive = lib.mkIf (polylogueArchive != null) (
               watchedUnit "borgbackup-job-polylogue-archive" {
@@ -755,6 +837,7 @@ in
           finalUnits
           ;
         inherit (backupCfg) genomeRoot;
+        inherit developmentLabels developmentVolume;
         archiveEnable = backupCfg.archive.enable;
       }
     )

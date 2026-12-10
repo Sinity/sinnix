@@ -16,7 +16,7 @@ let
   npmRecoverySources = import ../../../../flake/data/agent-cli-sources.nix { inherit pkgs; };
   # Mirrors environment.sessionVariables.TMPDIR in modules/profiles/workstation.nix;
   # the wrappers re-assert it because inheritance is not guaranteed.
-  shellTmpRoot = "${sinnixCfg.paths.realmRoot}/tmp/work";
+  shellTmpRoot = sinnixCfg.paths.scratchRoot;
 
   # Guarantee the NVMe scratch TMPDIR rather than trusting inheritance:
   # environment.sessionVariables.TMPDIR (modules/profiles/workstation.nix) only
@@ -24,9 +24,8 @@ let
   # outside that path runs with TMPDIR unset and everything beneath it
   # fills the bounded /tmp tmpfs, truncating shell heredocs mid-write.
   scratchTmpPrelude = ''
-    if [ -z "''${TMPDIR:-}" ] && [ -d ${lib.escapeShellArg sinnixCfg.paths.realmRoot} ]; then
+    if [ -z "''${TMPDIR:-}" ] && [ -d ${lib.escapeShellArg shellTmpRoot} ]; then
       export TMPDIR=${lib.escapeShellArg shellTmpRoot}
-      ${pkgs.coreutils}/bin/install -d -m 0700 "$TMPDIR" 2>/dev/null || true
     fi
   '';
 

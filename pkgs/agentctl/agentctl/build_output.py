@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from . import gitcmd, pueue
+from . import gitcmd, pueue, worktrees
 from .config import Config
 
 # Directory names, directly inside a checkout, that hold regenerable output.
@@ -33,7 +33,7 @@ IN_TREE_OUTPUT = (
     ".mypy_cache",
     ".ruff_cache",
 )
-DEFAULT_ROOT = Path("/realm/worktree")
+DEFAULT_ROOT = Path(os.environ.get("SINNIX_WORKTREE_ROOT", "/mnt/nvme-1tb/development/worktree"))
 DU_TIMEOUT_SECONDS = 600
 
 
@@ -57,7 +57,7 @@ def cargo_cache_entries(path: Path) -> list[Path]:
     `sinnix-cargo-target` keys the entry by the checkout's real path. A
     removal that was interrupted leaves it under the `.evicting.` name.
     """
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/realm/state/cache/cargo"))
+    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
     key = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:32]
     parent = root / str(os.getuid())
     entries = []
@@ -156,22 +156,6 @@ def _held_locks(entry: Path) -> list[Path]:
     return held
 
 
-def _processes_inside(roots: Sequence[Path]) -> dict[Path, list[int]]:
-    """Processes whose working directory is in one of these checkouts."""
-    inside: dict[Path, list[int]] = {}
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdecimal():
-            continue
-        try:
-            cwd = Path(os.readlink(entry / "cwd"))
-        except OSError:
-            continue
-        for root in roots:
-            if cwd == root or root in cwd.parents:
-                inside.setdefault(root, []).append(int(entry.name))
-    return inside
-
-
 def report(
     config: Config,
     *,
@@ -188,7 +172,7 @@ def report(
         for child in root.iterdir()
         if child.is_dir() and not child.is_symlink()
     )
-    processes = _processes_inside([child.resolve() for child in checkouts])
+    processes = worktrees.processes_inside([child.resolve() for child in checkouts])
     tasks = [task for task in pueue.tasks().values() if not task.terminal]
     rows = []
     for child in checkouts:
@@ -277,7 +261,7 @@ def cache_free_bytes() -> int:
     commits; `sync -f` commits this filesystem alone, so a removal shows in
     the next reading instead of half a minute later.
     """
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/realm/state/cache/cargo"))
+    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
     subprocess.run(["sync", "-f", str(root)], check=False, timeout=120)
     stat = os.statvfs(root)
     return stat.f_bavail * stat.f_frsize

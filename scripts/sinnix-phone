@@ -1316,17 +1316,17 @@ CHROOT_MODULE_ID=sinnix_debian_chroot
 CHROOT_MODULE_ROOT=/data/adb/modules/$CHROOT_MODULE_ID
 
 chroot_module_source() {
-  local sinnix_dir="${SINNIX_FLAKE_DIR:-/realm/project/sinnix/repo}"
+  local sinnix_dir="${SINNIX_FLAKE_DIR:-/mnt/nvme-1tb/development/project/sinnix/repo}"
   printf '%s\n' "$sinnix_dir/devices/android/magisk/sinnix-debian-chroot"
 }
 
 chroot_build() (
-  local output="${1:-/realm/tmp/work/sinnix-debian-chroot.zip}" # sinnix-path: output
+  local output="${1:-/mnt/nvme-1tb/development/scratch/sinnix-debian-chroot.zip}" # sinnix-path: output
   local work source
   # The archive command runs inside scratch; resolve the caller's destination
   # before changing directories so cleanup cannot discard a relative output.
   output=$(realpath -m -- "$output")
-  work=$(mktemp -d "${TMPDIR:-/realm/tmp/work}/sinnix-debian-chroot.XXXXXX")
+  work=$(mktemp -d "${TMPDIR:-/mnt/nvme-1tb/development/scratch}/sinnix-debian-chroot.XXXXXX")
   cleanup_chroot_build() {
     if ! sudo rm -rf -- "$work"; then
       printf 'chroot-build: could not remove temporary workspace %s\n' "$work" >&2
@@ -1377,7 +1377,7 @@ sinnix-phone <command>
                 labels; defaults to the exact published Sinnix master revision
   nix-fix-labels repair Nix-on-Droid app-data labels without switching
   chroot-build [zip]
-                build the Debian arm64 Magisk module (default: /realm/tmp/work/)
+                build the Debian arm64 Magisk module (default: /mnt/nvme-1tb/development/scratch/)
   chroot-install [zip]
                 install the built module; one reboot is required
   chroot-bootstrap
@@ -1536,7 +1536,7 @@ app-status)
   chunk_listing=${chunk_listing//$'\r'/}
   latest_chunk=${chunk_listing%%$'\n'*}
   if [ -n "${latest_chunk:-}" ]; then
-    tmp_chunk="$(mktemp --tmpdir="${TMPDIR:-/realm/tmp/work}" --suffix=".${latest_chunk##*.}" sinnix-phone-status.XXXXXX)"
+    tmp_chunk="$(mktemp --tmpdir="${TMPDIR:-/mnt/nvme-1tb/development/scratch}" --suffix=".${latest_chunk##*.}" sinnix-phone-status.XXXXXX)"
     trap 'rm -f -- "$tmp_chunk"' EXIT
     if adb_any pull "$latest_chunk" "$tmp_chunk" >/dev/null 2>&1; then
       dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$tmp_chunk" 2>/dev/null || true)
@@ -1588,10 +1588,10 @@ app-install)
   # the Termux recorder as though a new APK were running.
   serial="$ADB_RESOLVED"
   echo "installing to ${serial:-unknown device} ($(adb_any shell getprop ro.serialno 2>/dev/null | tr -d '\r'))"
-  install_log="$(mktemp --tmpdir="${TMPDIR:-/realm/tmp/work}" sinnix-phone-install.XXXXXX)"
+  install_log="$(mktemp --tmpdir="${TMPDIR:-/mnt/nvme-1tb/development/scratch}" sinnix-phone-install.XXXXXX)"
   trap 'rm -f -- "$install_log"' EXIT
   install_ok=1
-  if ! ANDROID_SERIAL="$serial" nix run "${SINNIX_FLAKE_DIR:-/realm/project/sinnix/repo}#sinnix-phone-app-install" 2>&1 | tee "$install_log"; then
+  if ! ANDROID_SERIAL="$serial" nix run "${SINNIX_FLAKE_DIR:-/mnt/nvme-1tb/development/project/sinnix/repo}#sinnix-phone-app-install" 2>&1 | tee "$install_log"; then
     install_ok=0
   fi
   # Success wins over any earlier refusal line. `adb install` retries through
@@ -1682,7 +1682,7 @@ nix-switch)
   nix_userland_identity
   flake_ref="${1:-}"
   if [ -z "$flake_ref" ]; then
-    sinnix_dir="${SINNIX_FLAKE_DIR:-/realm/project/sinnix/repo}"
+    sinnix_dir="${SINNIX_FLAKE_DIR:-/mnt/nvme-1tb/development/project/sinnix/repo}"
     revision=$(git -C "$sinnix_dir" rev-parse origin/master)
     flake_ref="github:Sinity/sinnix/$revision#redmi-note-11"
   fi
@@ -1707,7 +1707,7 @@ chroot-install)
     echo "chroot-install: no adb transport" >&2
     exit 1
   }
-  module_zip="${1:-/realm/tmp/work/sinnix-debian-chroot.zip}" # sinnix-path: optional
+  module_zip="${1:-/mnt/nvme-1tb/development/scratch/sinnix-debian-chroot.zip}" # sinnix-path: optional
   [ -f "$module_zip" ] || {
     echo "missing module archive: $module_zip" >&2
     exit 1
@@ -1819,7 +1819,7 @@ app-soak)
 
   echo
   echo "== chunks closed during the window =="
-  workdir=$(mktemp -d --tmpdir="${TMPDIR:-/realm/tmp/work}" sinnix-phone-soak.XXXXXX)
+  workdir=$(mktemp -d --tmpdir="${TMPDIR:-/mnt/nvme-1tb/development/scratch}" sinnix-phone-soak.XXXXXX)
   trap 'rm -rf -- "$workdir"' EXIT
   printf '%-40s %10s %12s %s\n' CHUNK SECONDS BYTES MEAN_dB
   adb_any shell ls -1 /sdcard/sinnix-ambient/ 2>/dev/null | tr -d '\r' | grep -E '^ambient-.*\.(opus|webm|m4a)$' | while read -r f; do

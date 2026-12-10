@@ -105,7 +105,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/realm/project/sinnix/repo/dots/claude/hooks/pretooluse-bash.py",
+            "command": "@dotsRoot@/claude/hooks/pretooluse-bash.py",
             "timeout": 3
           }
         ]
@@ -115,7 +115,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/realm/project/sinnix/repo/dots/claude/hooks/attention-notify.py",
+            "command": "@dotsRoot@/claude/hooks/attention-notify.py",
             "timeout": 3
           }
         ]
@@ -157,7 +157,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/realm/project/sinnix/repo/dots/claude/hooks/attention-notify.py",
+            "command": "@dotsRoot@/claude/hooks/attention-notify.py",
             "timeout": 3
           }
         ]
@@ -200,7 +200,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/realm/project/sinnix/repo/dots/claude/hooks/attention-notify.py",
+            "command": "@dotsRoot@/claude/hooks/attention-notify.py",
             "timeout": 3
           }
         ]
@@ -211,7 +211,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/realm/project/sinnix/repo/dots/claude/hooks/sessionstart-context.sh claude-code",
+            "command": "@dotsRoot@/claude/hooks/sessionstart-context.sh claude-code",
             "timeout": 10
           }
         ]
@@ -231,7 +231,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/realm/project/sinnix/repo/dots/claude/hooks/attention-notify.py",
+            "command": "@dotsRoot@/claude/hooks/attention-notify.py",
             "timeout": 3
           }
         ]
@@ -252,7 +252,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/realm/project/sinnix/repo/dots/claude/hooks/sessionend-scratch.py",
+            "command": "@dotsRoot@/claude/hooks/sessionend-scratch.py",
             "timeout": 10
           }
         ]
@@ -272,7 +272,7 @@
   },
   "statusLine": {
     "type": "command",
-    "command": "bash /realm/project/sinnix/repo/dots/claude/statusline-command.sh"
+    "command": "bash @dotsRoot@/claude/statusline-command.sh"
   },
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,

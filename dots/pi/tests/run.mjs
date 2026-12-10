@@ -108,10 +108,10 @@ const forcePush = ["git", "push", "--force", "origin", "master"].join(" ");
 const stash = ["git", "stash"].join(" ");
 
 test("guard refuses a pathless git stash and allows a harmless command", async () => {
-	const refusal = await checkCommand(stash, "/realm/tmp/work/scratch-repo");
+	const refusal = await checkCommand(stash, "/mnt/nvme-1tb/development/scratch/scratch-repo");
 	assert.match(refusal, /git stash without paths blocked/);
-	assert.equal(await checkCommand("git status --short", "/realm/tmp/work/scratch-repo"), undefined);
-	assert.equal(await checkCommand(`${stash} push -m wip -- a.txt`, "/realm/tmp/work/scratch-repo"), undefined);
+	assert.equal(await checkCommand("git status --short", "/mnt/nvme-1tb/development/scratch/scratch-repo"), undefined);
+	assert.equal(await checkCommand(`${stash} push -m wip -- a.txt`, "/mnt/nvme-1tb/development/scratch/scratch-repo"), undefined);
 	const polling = await checkCommand("until test -s out; do sleep 30; done", "/tmp");
 	assert.match(polling, /Run the blocking command itself/);
 	assert.doesNotMatch(polling, /run_in_background|exec session/);

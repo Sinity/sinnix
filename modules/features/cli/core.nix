@@ -17,6 +17,7 @@ mkFeatureModule {
     let
       scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
       userRuntimeDirectory = "/run/user/${toString config.users.users.${user}.uid}";
+      inherit (config.sinnix.paths) worktreeRoot;
     in
     lib.mkMerge [
       {
@@ -110,12 +111,12 @@ mkFeatureModule {
               # System services running as this user do not inherit XDG_RUNTIME_DIR.
               settings.shared.runtime_directory = userRuntimeDirectory;
             };
-            # Worktrees for every repo land under /realm/worktree as
+            # Worktrees for every repo land under the declared worktree root as
             # <repo>-<branch>; project hooks live in each repo's .config/wt.toml.
             # A removed worktree takes its compiler target with it: the target
             # lives in the Cargo cache subvolume, keyed by the checkout path.
             xdg.configFile."worktrunk/config.toml".text = ''
-              worktree-path = "/realm/worktree/{{ repo }}-{{ branch | sanitize }}"
+              worktree-path = "${worktreeRoot}/{{ repo }}-{{ branch | sanitize }}"
 
               [list]
               json-schema = 2

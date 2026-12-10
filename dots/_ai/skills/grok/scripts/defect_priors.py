@@ -5,7 +5,7 @@ Prior = lines x thin tests x churn x past-defect mentions. Machines rank,
 models judge. Tests live in a sibling `tests.rs` (or `<module>/tests.rs`), so
 a module's test count is the number of `#[test]` functions there.
 
-Usage: defect_priors.py [--repo /realm/project/polylogue/repo] [--top 25]
+Usage: defect_priors.py [--repo /mnt/nvme-1tb/development/project/polylogue/repo] [--top 25]
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ def sibling_tests(path: Path) -> Path | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--repo", default="/realm/project/polylogue/repo")
+    ap.add_argument("--repo", default="/mnt/nvme-1tb/development/project/polylogue/repo")
     ap.add_argument("--top", type=int, default=25)
     args = ap.parse_args()
     repo = Path(args.repo)

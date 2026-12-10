@@ -3,13 +3,7 @@
 # Shared skills are linked directly from dots/_ai/skills; app-installed and
 # .system skills remain private to Codex.
 # MCP servers are merged from the registry into the generated system config.
-# Codex state lives on Realm, off the wear-limited root SSD: ~/.codex is
-# bound from /realm/state/codex/home, and the SQLite databases (state, thread
-# history, queue, goals, memories) use a No_COW directory beside it, which
-# keeps their page rewrites from fragmenting into extents. Diagnostic logs
-# have their own directory.
-log_dir = "/realm/state/codex/logs"
-sqlite_home = "/realm/state/codex/sqlite"
+# Codex's writable log and database paths come from the workstation layout.
 
 model = "gpt-6-luna"
 model_reasoning_effort = "high"
@@ -31,22 +25,8 @@ trust_level = "trusted"
 [projects."/realm/project"]
 trust_level = "trusted"
 
-# Codex scopes trust per git-repo root, so the /realm/project parent above does
-# not cover its sub-repos. Declare persistent trust here: activation merges
-# this source with registry-generated MCP entries and copies the result into
-# the home profile. A runtime edit alone does not update its owning source.
-[projects."/realm/project/sinex/repo"]
-trust_level = "trusted"
-
-[projects."/realm/project/sinnix/repo"]
-trust_level = "trusted"
-
-[projects."/realm/project/sinity-lynchpin/repo"]
-trust_level = "trusted"
-
-[projects."/realm/project/polylogue/repo"]
-trust_level = "trusted"
-
+# The renderer adds registered repositories whose path follows the layout.
+# Codex scopes trust per repository even when its parent is trusted.
 [projects."/realm/project/scribe-tap/repo"]
 trust_level = "trusted"
 

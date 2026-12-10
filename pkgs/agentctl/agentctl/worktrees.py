@@ -9,7 +9,9 @@ import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Mapping
+from typing import Iterator, Mapping, Sequence
+
+from sinnix_lib.procfs import held_paths
 
 from . import gitcmd
 
@@ -86,3 +88,26 @@ def registered(root: Path) -> tuple[Worktree, ...]:
     if fields:
         trees.append(_entry(fields, main=not trees))
     return tuple(trees)
+
+
+def processes_inside(
+    roots: Sequence[Path], *, descriptors: bool = False
+) -> dict[Path, set[int]]:
+    """Visible process IDs using each checkout, including nested paths."""
+    links = ("cwd", "root", "exe") if descriptors else ("cwd",)
+    inside: dict[Path, set[int]] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            for _, held in held_paths(
+                str(entry), links=links, descriptors=descriptors
+            ):
+                path = Path(held)
+                for root in roots:
+                    if path.is_relative_to(root):
+                        inside.setdefault(root, set()).add(int(entry.name))
+        except PermissionError:
+            # Other users' and non-dumpable processes may hide these paths.
+            continue
+    return inside

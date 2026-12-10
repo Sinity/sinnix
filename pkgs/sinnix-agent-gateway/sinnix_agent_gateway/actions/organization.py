@@ -161,11 +161,19 @@ def _nearest_existing_parent(path: Path) -> Path:
 
 def _directory_boundary_refusal(runtime: Runtime, source: Path) -> str | None:
     """Keep broad roots and owner-managed state outside relocation workflows."""
+    development = Path("/mnt/nvme-1tb/development")
+    state_roots = (
+        Path("/realm/state"),
+        Path("/mnt/nvme-1tb/state"),
+        development / "worktree",
+    )
     protected = {
         Path("/"),
         Path("/realm"),
-        Path("/realm/state"),
-        Path("/realm/worktree"),
+        development,
+        development / "project",
+        development / "scratch",
+        *state_roots,
         Path.home().resolve(),
         *(project.path.resolve() for project in runtime.config.projects.values()),
     }
@@ -173,7 +181,7 @@ def _directory_boundary_refusal(runtime: Runtime, source: Path) -> str | None:
         return "directory is a broad, mount, project, home, or owner-managed root; directory moves are refused"
     if source.is_mount():
         return "directory is a mount point; directory moves are refused"
-    for root in (Path("/realm/state"), Path("/realm/worktree")):
+    for root in state_roots:
         if root in source.parents:
             return "directory lies under owner-managed state or worktrees; directory moves are refused"
     return None
@@ -635,7 +643,7 @@ ACTIONS: tuple[Action, ...] = (
                 input={
                     "moves": [
                         {
-                            "source": {"path": "/realm/tmp/work/a.txt"},
+                            "source": {"path": "/mnt/nvme-1tb/development/scratch/a.txt"},
                             "destination": {"path": "/realm/archive/a.txt"},
                         }
                     ]
@@ -677,7 +685,7 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="Find one old path",
                 input={
-                    "roots": [{"path": "/realm/project/sinnix/repo"}],
+                    "roots": [{"path": "/mnt/nvme-1tb/development/project/sinnix/repo"}],
                     "old_paths": ["/realm/data/old-note.md"],
                 },
             ),

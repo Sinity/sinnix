@@ -841,7 +841,7 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="New window in a project",
                 input={
-                    "cwd": "/realm/project/sinnix/repo",
+                    "cwd": "/mnt/nvme-1tb/development/project/sinnix/repo",
                     "idempotency_key": "open-1",
                 },
             ),

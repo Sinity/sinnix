@@ -95,6 +95,8 @@ mkFeatureModule {
           ;
       };
       clientProfiles = import ./client-profiles.nix {
+        paths = config.sinnix.paths;
+        projects = config.sinnix.projects.entries;
         inherit
           lib
           inputs

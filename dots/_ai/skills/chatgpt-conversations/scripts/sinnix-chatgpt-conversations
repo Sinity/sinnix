@@ -414,7 +414,7 @@ download_generated() (
   directory=$(xdg-user-dir DOWNLOAD)
   [[ -d $directory ]] || { printf 'Downloads directory unavailable: %s\n' "$directory" >&2; exit 1; }
   local scratch_pid=$BASHPID
-  workspace=$(mktemp -d "${TMPDIR:-/realm/tmp/work}/sinnix-chatgpt-download.${scratch_pid}.XXXXXX")
+  workspace=$(mktemp -d "${TMPDIR:-/mnt/nvme-1tb/development/scratch}/sinnix-chatgpt-download.${scratch_pid}.XXXXXX")
   before="$workspace/before"
   after="$workspace/after"
   changes="$workspace/changes"
@@ -522,7 +522,7 @@ read_full_native_chunked() (
   local page_id="$1" target="$2" chunk_size=900000 start=0 part total next_start chunk
   local workspace assembled
   local scratch_pid=$BASHPID
-  workspace=$(mktemp -d "${TMPDIR:-/realm/tmp/work}/sinnix-chatgpt-native.${scratch_pid}.XXXXXX")
+  workspace=$(mktemp -d "${TMPDIR:-/mnt/nvme-1tb/development/scratch}/sinnix-chatgpt-native.${scratch_pid}.XXXXXX")
   trap 'rm -rf -- "$workspace"' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT

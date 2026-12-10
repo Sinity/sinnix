@@ -165,7 +165,7 @@ def _checkout_changes(project: ProjectAdapter, path: Path) -> str | None:
 
 def _external_cache(path: Path) -> Path | None:
     """The compiler selector's exact directory for this checkout."""
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/realm/state/cache/cargo"))
+    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
     key = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:32]
     parent = root / str(os.getuid()) / key
     if not parent.exists() and not parent.is_symlink():
@@ -243,6 +243,10 @@ def _remove(project: ProjectAdapter, tree: Worktree, head: str) -> None:
         jobs = _unfinished_jobs(path, list(pueue.tasks().values()))
         if jobs:
             raise CleanupError("unfinished job: " + jobs[0])
+        resolved = path.resolve()
+        processes = worktrees.processes_inside([resolved], descriptors=True)
+        if pids := processes.get(resolved):
+            raise CleanupError(f"checkout is in use by process {min(pids)}")
         # Git enforces checkout ownership, lock and cleanliness. The caller
         # already proved publication and handles branch deletion separately.
         _git(project.root, "worktree", "remove", "--", str(path))

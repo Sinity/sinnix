@@ -25,7 +25,7 @@ from .config import Config
 from .job_queries import job_id_of
 from .launch_input import scratch_root
 
-TEMPORARY_ROOT = Path(os.environ.get("SINNIX_TEMPORARY_ROOT", "/realm/tmp/work"))
+TEMPORARY_ROOT = Path(os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch"))
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 DEVSHELL = re.compile(r"nix-shell\..+|nix-develop-.+")
 # Producers that name their scratch after their own PID (docs/scratch.md).
@@ -260,7 +260,7 @@ def worktree_rows(roots: Iterable[Path]) -> list[dict[str, Any]]:
 
 
 def cargo_rows() -> list[dict[str, Any]]:
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/realm/state/cache/cargo"))
+    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
     rows = []
     directory = root / str(os.getuid())
     for entry in sorted(directory.iterdir()) if directory.is_dir() else []:

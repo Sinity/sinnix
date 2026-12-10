@@ -1,7 +1,6 @@
 # Regenerable roots covered by named Borg exclusions.
 [
   "tmp"
-  "worktree"
   "worktrees" # Historical spelling: migrate only when it exists.
   "state/cache"
   # Installed game files only. Proton saves can live in the sibling

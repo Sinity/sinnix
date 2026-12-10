@@ -63,7 +63,7 @@ instance before falling back to another live per-user Kitty socket.
 sinnix-kitty-control list
 sinnix-kitty-control send --match 'title:Codex' --text 'git status --short' --enter
 sinnix-kitty-control capture --match 'title:Codex' --extent all \
-  --out /realm/tmp/work/desktop-task/scrollback.txt
+  --out /mnt/nvme-1tb/development/scratch/desktop-task/scrollback.txt
 sinnix-kitty-control send-await --match 'title:Codex' \
   --text 'printf "TASK_DONE\\n"' --enter --pattern '^TASK_DONE$'
 ```

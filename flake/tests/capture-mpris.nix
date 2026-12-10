@@ -103,9 +103,9 @@
             assertion =
               let
                 rules = builtins.filter (
-                  rule: lib.hasPrefix "v /realm/worktree " rule
+                  rule: lib.hasPrefix "v ${config.sinnix.paths.worktreeRoot} " rule
                 ) config.systemd.tmpfiles.rules;
-                expected = "v /realm/worktree 0700 ${config.sinnix.user.name} users -";
+                expected = "v ${config.sinnix.paths.worktreeRoot} 0700 ${config.sinnix.user.name} users -";
               in
               rules != [ ] && builtins.all (rule: rule == expected) rules;
             message = "Shared worktrees must retain an owner-only entrance before any checkout producer runs.";

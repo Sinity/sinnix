@@ -265,7 +265,7 @@ def test_job_get_renders_a_scratch_cleanup_failure(
                 "outcome": "success",
                 "exit_code": 0,
                 "scratch": {
-                    "path": "/realm/tmp/work/agentctl/ref",
+                    "path": "/mnt/nvme-1tb/development/scratch/agentctl/ref",
                     "cleanup_error": "PermissionError (errno 13)",
                 },
             }
@@ -276,7 +276,7 @@ def test_job_get_renders_a_scratch_cleanup_failure(
     assert cli.main(["job", "get", "1"]) == 0
 
     assert (
-        "scratch cleanup failed at /realm/tmp/work/agentctl/ref: "
+        "scratch cleanup failed at /mnt/nvme-1tb/development/scratch/agentctl/ref: "
         "PermissionError (errno 13)" in capsys.readouterr().out
     )
     assert cli.main(["job", "get", "1", "--json"]) == 0

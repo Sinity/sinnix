@@ -38,7 +38,7 @@
         assert service.restartIfChanged == false;
         assert lib.all (path: lib.any (rule: lib.hasPrefix "v ${path} " rule) host.systemd.tmpfiles.rules) [
           "/realm/tmp"
-          "/realm/worktree"
+          "/mnt/nvme-1tb/development/worktree"
           "/realm/state/cache"
         ];
         assert service.wantedBy == [ "local-fs.target" ];

@@ -1447,13 +1447,13 @@ ACTIONS = ACTIONS + (
         documentation="Without content_regex the search is over paths (fd); with it, matching lines are returned (ripgrep --json). Content search retains complete records within 16 MiB per record, 64 MiB of ripgrep output, and 64 MiB of overflow. Reaching a bound stops the search and returns truncated=true with a warning. File count and timeout limits also apply.",
         examples=(
             Example(
-                title="PNGs under /realm/tmp/work",
-                input={"roots": [{"path": "/realm/tmp/work"}], "extensions": ["png"]},
+                title="PNGs under /mnt/nvme-1tb/development/scratch",
+                input={"roots": [{"path": "/mnt/nvme-1tb/development/scratch"}], "extensions": ["png"]},
             ),
             Example(
                 title="Grep a string in a project",
                 input={
-                    "roots": [{"path": "/realm/project/sinnix/repo"}],
+                    "roots": [{"path": "/mnt/nvme-1tb/development/project/sinnix/repo"}],
                     "content_regex": "screenshot_probe",
                     "context_lines": 1,
                 },
@@ -1481,7 +1481,7 @@ ACTIONS = ACTIONS + (
             Example(
                 title="Replace lines 3-4",
                 input={
-                    "target": {"path": "/realm/tmp/work/notes.md"},
+                    "target": {"path": "/mnt/nvme-1tb/development/scratch/notes.md"},
                     "edit": {
                         "mode": "range",
                         "start_line": 3,
@@ -1494,7 +1494,7 @@ ACTIONS = ACTIONS + (
             Example(
                 title="Apply a unified diff",
                 input={
-                    "target": {"path": "/realm/tmp/work/notes.md"},
+                    "target": {"path": "/mnt/nvme-1tb/development/scratch/notes.md"},
                     "edit": {
                         "mode": "unified",
                         "patch": "@@ -1,1 +1,1 @@\n-old\n+new\n",
@@ -1519,7 +1519,7 @@ ACTIONS = ACTIONS + (
             Example(
                 title="Write a file",
                 input={
-                    "target": {"path": "/realm/tmp/work/hello.txt"},
+                    "target": {"path": "/mnt/nvme-1tb/development/scratch/hello.txt"},
                     "change": {"operation": "replace", "content": "hello\n"},
                     "idempotency_key": "write-hello-1",
                 },
@@ -1527,10 +1527,10 @@ ACTIONS = ACTIONS + (
             Example(
                 title="Move a file",
                 input={
-                    "target": {"path": "/realm/tmp/work/hello.txt"},
+                    "target": {"path": "/mnt/nvme-1tb/development/scratch/hello.txt"},
                     "change": {
                         "operation": "move",
-                        "destination": {"path": "/realm/tmp/work/archive/hello.txt"},
+                        "destination": {"path": "/mnt/nvme-1tb/development/scratch/archive/hello.txt"},
                     },
                     "idempotency_key": "move-hello-1",
                 },
