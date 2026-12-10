@@ -707,6 +707,10 @@ in
     lib.mkMerge (
       [
         {
+          systemd.tmpfiles.rules = map (
+            label: "d ${developmentVolume}/.btrfs/${label} 0700 root root -"
+          ) developmentLabels;
+
           sinnix.runtime.monitoredMounts = lib.optionals backupCfg.archive.enable [
             { path = config.sinnix.paths.outerRealm; }
           ];
