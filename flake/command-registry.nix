@@ -24,30 +24,11 @@ let
     pkgs.systemd
     pkgs.util-linux
   ];
-  # Resolve a live checkout at invocation; packaged commands carry no flake source.
+  # Packaged commands carry no checkout source. Host commands and shell
+  # aliases resolve it with the same rules at invocation.
   resolveFlakeDir = ''
-    # Prefer an explicit override, then a checkout sharing the ambient Git
-    # directory, then nh defaults; worktree checks must use their own checkout.
-    _flake_dir="''${SINNIX_FLAKE_DIR:-}"
-    _ambient="''${NH_FLAKE:-''${FLAKE:-''${PRJ_ROOT:-}}}"
-    if [ -z "$_flake_dir" ]; then
-      _toplevel="$(${pkgs.git}/bin/git rev-parse --show-toplevel 2>/dev/null || true)"
-      if [ -n "$_toplevel" ]; then
-        if [ -z "$_ambient" ] || [ ! -f "$_ambient/flake.nix" ]; then
-          _flake_dir="$_toplevel"
-        else
-          _top_common="$(${pkgs.git}/bin/git -C "$_toplevel" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-          _amb_common="$(${pkgs.git}/bin/git -C "$_ambient" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-          if [ -n "$_top_common" ] && [ "$_top_common" = "$_amb_common" ]; then
-            _flake_dir="$_toplevel"
-          fi
-        fi
-      fi
-    fi
-    if [ -z "$_flake_dir" ]; then
-      _flake_dir="$_ambient"
-    fi
-    if [ -z "$_flake_dir" ]; then
+    ${builtins.readFile ./resolve-flake-dir.sh}
+    if ! resolve_flake_dir ${pkgs.git}/bin/git; then
       echo "sinnix: no checkout found; run inside the repository or set SINNIX_FLAKE_DIR" >&2
       exit 64
     fi

@@ -59,7 +59,14 @@ mkFeatureModule {
         else
           scriptPkgs.lynchpin-python;
 
-      findFlakeRoot = pkgs.writeShellScriptBin "find-flake-root" (builtins.readFile ./find-flake-root.sh);
+      findFlakeRoot = pkgs.writeShellScriptBin "find-flake-root" ''
+        set -euo pipefail
+        ${builtins.readFile ../../../flake/resolve-flake-dir.sh}
+        if ! resolve_flake_dir ${pkgs.git}/bin/git; then
+          _flake_dir="''${DEVENV_ROOT:-$PWD}"
+        fi
+        printf '%s\n' "$_flake_dir"
+      '';
     in
     lib.mkMerge [
       # Zsh Configuration
