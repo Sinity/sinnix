@@ -1,85 +1,46 @@
 ---
 name: writing-for-agents
-description: Write, revise, or audit text agents load (global and project AGENTS.md, skills, agent definitions, memory, task prose) and improve the agent setup from observed friction.
+description: Revise agent instructions, skills, memory and task prose to improve actual decisions and reduce recurring context.
 ---
 
 # Writing for agents
 
-Write instructions that produce consistent decisions with little standing
-reading cost. `skill-authoring` owns skill packaging and validation.
+Global instructions hold durable cross-project rules; repository
+`AGENTS.md` holds project-specific decisions and constraints. A Claude
+`CLAUDE.md` can import `@AGENTS.md`. Skills hold useful optional procedures.
+Code, docs, tools, Beads and Polylogue should retain their own facts rather
+than copy them into every prompt. Native memory is for relevant knowledge
+not already owned elsewhere.
 
-## Where text lives
+Resolve installed links and generated files to their declared source before
+editing. A running agent retains already loaded text. Keep the automatic
+prefix small: descriptions route to the skill; body text answers the
+actual task; detailed reference material is read when relevant.
+`skill-authoring` owns packaging. No arbitrary length target or required
+report for every edit.
 
-- Global instructions (`/mnt/nvme-1tb/development/project/sinnix/repo/dots/_ai/AGENTS.md`, linked
-  into each agent's home) hold cross-project rules. A repository's `AGENTS.md`
-  holds its project instructions. For Claude Code, use a one-line
-  `CLAUDE.md` that imports `@AGENTS.md`.
-  Skills hold procedures only some sessions need.
-  Beads hold tasks, decisions, and their evidence. Memory holds stable facts
-  and pointers nothing else records.
-- Codex also loads memory it generates from past sessions
-  (`~/.codex/memories/memory_summary.md`, consolidated into `MEMORY.md` from
-  per-session extracts). A direct edit lasts only until the next
-  consolidation; a correction goes in a dated note under
-  `~/.codex/memories/extensions/ad_hoc/notes/`, which consolidation treats as
-  authoritative. Read the summary when auditing what an agent was told.
-- Resolve an installed file to its source before editing. Live symlinks
-  change on the next read, though a running agent keeps what it loaded;
-  generated or copied files change only after their install or activation.
-- Commands, generated references, and descriptors own their syntax. Point to
-  them; record the convention, reason, or trap that lookup cannot explain.
+Write positive precise constraints. Keep a rule only if it improves a
+decision, correctness or a necessary boundary. Remove duplicated guidance,
+stale incident workarounds, compulsory skill reads and unnecessary handoff,
+claim, review or publication steps. Don't make the instruction file a
+project-layout inventory, historical transcript, or task tracker. Prefer
+the owning tool's behavior to instructions compensating for a defective tool.
+Keep source evidence for real decisions without injecting every historical
+quote. Check the changed guidance against the actual workflow and public-data
+boundary.
 
-## Standing cost
+For native memories, inspect actual loaded files and relevant provenance.
+Codex consolidates session extracts into `~/.codex/memories/MEMORY.md` and
+`memory_summary.md`; an authoritative correction belongs in
+`memories/extensions/ad_hoc/notes/` rather than a generated-file edit.
+Claude uses scoped project memory and its index. Verify current harness
+behavior before changing it. Revise stale facts in place where the native
+mechanism permits, retain useful evidence, and remove obsolete active
+instructions instead of accumulating tombstones. Do not keep permanent
+synchronized copies of multiple memory systems. Polylogue's existing
+document, annotation and brief mechanisms are candidates for replacement;
+prove usefulness before disabling native memory.
 
-Always-loaded text (global and project instructions, every skill description)
-costs attention on every turn whether it fires or not. Prune it hardest.
-
-- A skill description is a router: front-load the words a request would use,
-  one trigger per distinct branch, 35 words at most, no identity the body
-  already carries.
-- Push material only some branches need into the skill body, and material
-  only some readers of the body need into a `references/` file behind a
-  pointer. Keep a skill body near 120 lines.
-- Say when to follow each pointer before considering inlining its target.
-
-## Writing
-
-- One fact, one place. Duplicates drift; point to the owner instead.
-- End each step on a condition the agent can check. "Every modified surface
-  accounted for" gets done; "understanding reached" invites stopping early.
-- State the positive target. A prohibition drags its subject into context;
-  keep one only as a hard guardrail, paired with what to do instead.
-- Delete sentences that do not change a decision. Replace emphasis with the
-  missing rule; omit incident stories and measurements from standing rules.
-- Name artifacts and behaviors, not rituals ("run the checks and keep the
-  result", not "emit a proof-carrying receipt"). Reuse existing terms; coin a
-  term only when it removes real ambiguity, define it at first use, and
-  challenge a second meaning the moment one attaches.
-- Every edit to an always-loaded file deletes as deliberately as it adds.
-  State what got shorter.
-
-## Memory
-
-One fact per file under the project memory directory, with a one-line entry
-in `MEMORY.md`. Feedback and project memories carry **Why** and **How to
-apply**. Update the existing file rather than adding a near-duplicate; archive
-superseded eras with their evidence rather than deleting them.
-
-## Auditing the setup
-
-For an audit request, inspect and recommend; when changes are authorized,
-make them and show the diff without asking again. Obtain direction for
-ambiguous destructive changes or live activation beyond the request.
-
-1. Resolve the active files, links, generated sources, and loaded state.
-2. Inspect the surfaces implicated by the friction. Use observed invocations
-   when needed to judge a skill's value; a small instruction fix does not need
-   a complete setup census.
-3. Check claims against current code and observed sessions: contradictions,
-   duplicated authorities, stale mechanisms, broken pointers, procedures that
-   cost turns without changing outcomes.
-4. Fix by decision value: merge overlapping owners, delete what no longer
-   changes behavior, move each rule to the narrowest scope that needs it.
-5. Verify changed structure and references, check routing when its description
-   changed, review the delta for private data, and confirm the installed surface
-   through its owner. Report whether the change is source-only or active.
+Use observed friction and source ownership to choose a focused review.
+When asked to edit, make the actual source change, verify relevant
+references and installed behavior, and report the resulting differences.

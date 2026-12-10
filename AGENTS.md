@@ -1,153 +1,95 @@
 # Sinnix
 
-Sinnix owns NixOS and Home Manager configuration, `agentctl` project operations
-and the agent gateway. Keep configuration declarative and
-generated files reproducible; verify host changes against live behavior.
+Sinnix owns NixOS and Home Manager configuration, AgentCTL project operations
+and the agent gateway. Configuration is declarative, generated files
+reproducible, and host changes verified through live behavior.
 
-## Public boundary
+## Ownership and layout
 
-Tracked files, commits, task exports, and CI output are public. Never commit
-secrets, decrypted values, private captures, generated personal state, or
-machine-specific credentials. Secrets enter modules through declared secret
-inputs.
-Public docs state design intent in neutral language and never quote the
-operator's private sessions; PR bodies, review comments and commit messages
-carry no excerpts of captured data or private analyses.
+- `modules/` declares options, units, files, secrets, mounts and activation;
+  `flake/data/` holds small declarative registries, `flake/tests/` their
+  evaluation/runtime tests, `pkgs/` packages, `scripts/` independent
+  utilities, and `dots/` managed user configuration.
+- Systemd owns processes, limits and results; Pueue owns queues.
+  AgentCTL owns project descriptors, queued-command inputs/results and
+  checkout cleanup (`docs/agentctl.md`). The gateway delegates to native
+  owners (`docs/agent-gateway.md`); it is not another job controller or
+  product-domain authority. Do not duplicate product concurrency or state.
+- Use `mkFeatureModule` for default-on features, `mkServiceModule` for
+  default-off services, typed `sinnix.capture.producers` for capture,
+  and `lib.sinnix.mkScheduledJob` for scheduled work. The latter owns
+  timer, resource placement and failure notification. A module declares
+  its own options; plain imported helpers stay outside auto-import sets.
+- Registries describe capabilities and reject duplicate identities, not
+  mirror effective unit policy. Each generated file has one source and
+  renderer. Edit that source; managed dotfiles use module metadata.
+  Scripts declare `@sinnix-package` or its skip marker; Python imports
+  belong in `pythonPackages`, not `runtimeInputs`.
+- Keep pinned inputs and overrides explicit. Product pins move through
+  `update <input>`, which fetches the signed published package before
+  writing the lock. Do not rebuild products during a host switch.
+- Keep secrets in declared inputs, never tracked files or exported state.
+  Public docs, fixtures, commits and PR text must contain no private
+  captures, credentials, private analysis or personal data.
 
-## Layout
+## Runtime
 
-```text
-flake/data/   small declarative registries (runtime defaults, MCP, agent launcher profiles)
-flake/tests/  evaluation and runtime contract checks
-modules/      features/ (default-on), services/ (default-off), lib/ (factories)
-pkgs/         packages (agentctl/, sinnix-agent-gateway/, ...); a pkgs/<name>/
-              holding only tests/ is the test suite for scripts/<name>
-scripts/      small independently packaged utilities
-dots/         managed user configuration; dots/_ai/ holds the global agent
-              instructions (AGENTS.md) and shared skills
-```
+Use measured resource placement: settings belong on the actual unit that
+needs them. `docs/resource-control.md` describes the current policy.
+The agent CLI, job and operator slices have distinct requirements; do not
+add blanket resource limits. Respect upstream hardening; avoid arbitrary
+sandboxing of Sinnix's own user services that require normal access.
+Root-run destructive tools retain narrow write scope.
 
-- Nix modules declare services, packages, files, secrets, users, mounts, and
-  activation. Systemd owns live processes, timeouts, and results; shell
-  supervisors must not duplicate that state.
-- `agentctl` owns project descriptors, the launch and result contract of a
-  queued command, checkout cleanup, and the operator view
-  (`docs/agentctl.md`). It does not own product-domain concurrency; Sinex's
-  byte, rate, and destructive-operation budgets stay in Sinex.
-- The gateway owns who may call which tool, and the high-level machine and
-  project tools (`docs/agent-gateway.md`). It calls agentctl's routes in
-  process and never becomes a second job controller.
-- A _receipt_ records a job, action, or backup outcome as JSON; read it rather
-  than re-running work. A _capture lane_ is a captured stream under `/realm`
-  and its producer unit.
+Declared operation pools are `sinnix.services.agentctl.pools`; apply changes
+with `agentctl pools apply`, not a pueued restart. Scheduled declared
+operations use `agentctl job start --if-idle <project> <operation>`.
+Do not add supervisors duplicating native service state.
 
-## Modules
+Global instructions are `dots/_ai/AGENTS.md`, linked into the harness homes;
+shared skills are in `dots/_ai/skills/`. Claude definitions/hooks are
+`dots/claude/`, pi extensions `dots/pi/`. Edit the linked source; existing
+sessions retain already loaded text. Adding, moving or removing a skill may
+require activation of generated links. MCP profiles come from
+`flake/data/mcp-registry.nix`; don't configure parallel per-client copies.
+Claude Code accepts local inbound messages with the native
+`crossSessionInbound` setting.
 
-- Use the factories: `mkFeatureModule` for default-on features,
-  `mkServiceModule` for default-off services, typed `sinnix.capture.producers`
-  for unit-owned capture, and `lib.sinnix.mkScheduledJob` for scheduled oneshots (its
-  registration provides failure notification and resource placement; never
-  hand-wire a second timer or notifier). Bypassing a factory needs a
-  structural reason. Plain helpers imported by a module stay out of
-  auto-import sets.
-- A module declares the options it implements. Registries describe
-  capabilities and reject duplicate identities at evaluation; they do not copy
-  effective systemd policy. Set a fixed service's resources on its own unit,
-  and only where the service needs them.
-- Do not sandbox sinnix's own units (`ProtectSystem`, `ProtectHome`,
-  write-path lists, syscall filters): a refused write fails silently. Upstream
-  nixpkgs module hardening stays as shipped, and a root-run tool that deletes
-  files keeps a narrowed write scope.
-- Every generated file has one declared source and one renderer; change the
-  source, not the output. Dotfiles are owned through module metadata and the
-  dotfile sweep, never as hand-managed copies.
-- Every file under `scripts/` declares `@sinnix-package` frontmatter or
-  `# @sinnix-package: skip`. Python imports go in `pythonPackages`, not
-  `runtimeInputs`.
-- Keep flake inputs pinned and overrides explicit.
-- Product pins (`sinex`, `polylogue-rewrite`) move with `update <input>`. It
-  fetches the revision's package, which the product's CI publishes to
-  sinity.cachix.org, with `--max-jobs 0` before writing `flake.lock`, and
-  refuses a revision CI has not built, so a switch never compiles a product.
+## Development and delivery
 
-## Resources and scheduling
+Sinnix publishes directly to `master`. Make a coherent tested commit (or
+fast-forward a short-lived branch) and push; no PR requirement here.
+Choose isolation for actual concurrent work, not one worktree per task.
+Preserve unrelated edits and stage explicit paths. Retire abandoned work
+with the native Git/AgentCTL lifecycle.
 
-- Declared operations choose a pueue group; the groups and their widths are
-  `sinnix.services.agentctl.pools` (`modules/services/agentctl.nix`), applied
-  with `agentctl pools apply`, never by restarting pueued.
-- Agent work (`agent.slice`, the parent of every agent CLI, tool command
-  and job) yields by priority: memory protection on the operator's slices
-  and the Polylogue daemon, a low CPU weight on agent work, and an
-  out-of-memory order that takes agent work first
-  (`docs/resource-control.md` lists every setting and its measurement).
-  Add a cap, weight or protection only with a measurement that the page
-  records; nothing caps agent work as a whole. The
-  `bulk` group runs large Nix operations; nothing wraps `nix` by basename.
-- Scheduled work is a module's `mkScheduledJob` timer. When the work is a
-  declared operation, its command is
-  `agentctl job start --if-idle <project> <operation>`.
-- Project MCP servers are launched from the generated client profiles
-  (`flake/data/mcp-registry.nix`); do not configure them per client.
+Use the devshell or `agentctl project operations sinnix` for commands.
+For Python packages, `agentctl job start sinnix test_package -- <package>
+[pytest args]` gives focused feedback; the corresponding Nix package suite
+checks the actual runtime imports. For a module verify the evaluated
+option, generated file or unit, not merely source text. Run the narrowest
+checks that establish the changed contract; use one combined check for
+coupled changes. Test the replacement's behavior and evaluation, not the
+absence of obsolete spellings. Commits explain why; pure lock bumps use
+`chore(inputs): ...`.
 
-## Agent configuration
+## Activation and retirement
 
-`dots/_ai/AGENTS.md` supplies global instructions through the Claude, Codex
-and pi home links (and `~/.gemini/GEMINI.md`, which the Antigravity editor
-reads). `dots/_ai/skills/` supplies shared procedures; `dots/claude/` holds
-agent definitions, settings, and hooks; `dots/pi/` is pi's extension package
-(`modules/features/dev/agents/pi.nix` declares the rest of pi). Capture hooks,
-the destructive-command guard, and agentctl own their respective behavior.
-Claude Code sessions here accept messages from other local sessions while
-idle (`crossSessionInbound`, `dots/claude/managed-settings.json`).
-Instruction and skill text is live through symlinks; Codex's per-skill links
-change at activation when a skill is added, renamed, or removed.
+Use the devshell `switch`, `boot`, `test-system` or `test-vm` (or their
+declared operations). For disruptive changes, preflight privileges, affected
+writers, rollback and continuation before interrupting the operator or agent.
+A vanished process is not a reason to kill another. Avoid competing writers
+during a cutover. Verify `nixos-version --configuration-revision` and the
+actual changed behavior after activation.
 
-The MCP registry (`flake/data/mcp-registry.nix`) lists servers; skill
-frontmatter is the skill list.
+A storage relocation is not finished while obsolete paths or avoidable
+copies remain. Resolve real source custody, copy and verify unique state,
+activate the intended layout, check normal consumers, and retire superseded
+mounts, staging trees and redundant recovery copies in that work. Keep the
+necessary independent backup and specifically unresolved unique material,
+not a perpetual migration quarantine. Use native temporary/job lifetimes
+rather than filesystem-wide permissions or another cleanup registry.
 
-## Workflow and verification
-
-Sinnix publishes to `master` directly: verify, commit on `master` (or
-fast-forward a short-lived branch), and push. No PRs; hosted CI does not gate
-this repository. Worktrees remain the isolation for in-flight work.
-Use native changes and declared operations; preservation-aware checkout
-cleanup uses `agentctl worktree clean`.
-
-- Short checks run from the devshell. Heavy checks run as declared operations:
-  `agentctl job start sinnix lint`, `agentctl job start sinnix check`
-  (`agentctl project operations sinnix` lists the rest).
-- Iterate on a Python package under `pkgs/` with
-  `agentctl job start sinnix test_package -- <package> [pytest args]`, which
-  runs its suite from the checkout in seconds for most packages.
-- The package's Nix check (`checks.<package>-suite`, part of `check`) is the
-  proof before landing: it tests the built package under the runtime import
-  contract.
-- Use the narrowest check that proves the changed contract. For a module
-  change, inspect the evaluated option, unit, or file, not just the source
-  expression; for a registry, test duplicate rejection and source-to-output
-  synchronization. Verify a deletion by evaluation, build, or runtime behavior
-  plus a source census, never by a test that an old spelling is absent.
-- Each commit message has a body that says why. A commit that only bumps
-  `flake.lock` is titled `chore(inputs): ...`, never `fix(<area>)`.
-
-## Activation
-
-A switch changes the live machine. Rebuild only through the devshell `switch`,
-`boot`, `test-system`, or `test-vm` (`nix develop --command switch` from
-outside it; `agentctl job start sinnix switch` queues the same command), never
-a bare `nh os switch` or a duplicate preflight evaluation. State the units,
-files, mounts, or packages affected first. Afterwards compare
-`nixos-version --configuration-revision` with the intended commit and check
-the direct live fact (unit generation, executable path, rendered file).
-Restarts, activations and declared storage-layout changes are ordinary work.
-Before a change that removes persistent state, confirm where the original
-bytes survive (the source's own location, a Borg archive, a set-aside copy)
-and name it in the commit or Bead.
-
-## Documentation
-
-`README.md` is the external overview; module headers and `docs/` hold
-architecture; `docs/agentctl.md` holds agentctl verbs and the descriptor
-schema. `docs/agent-gateway.md` covers the gateway and MCP `tools/list`
-supplies its tool schemas. This file is not an inventory of packages, wrappers, services, or
-incidents; those are discoverable from code and `agentctl`.
+`README.md` is the overview; module headers and `docs/` hold architecture,
+`docs/agentctl.md` and tool help own operation syntax. Do not turn this file
+into an inventory or incident diary.

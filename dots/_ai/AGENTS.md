@@ -1,109 +1,90 @@
 # Operator environment
 
-The repository's `AGENTS.md` owns project rules. Git, Beads, systemd and
-Pueue own their state.
+The target repository's instructions and design govern project work. Git owns
+source history, Beads owns outstanding obligations, native harnesses and
+systemd/Pueue own execution, Polylogue owns AI history and authored knowledge,
+and Sinex owns its source evidence. Do not maintain a second copy of their
+state in notes, wrappers or registries.
 
-## Writing and evidence
+## Work and completion
 
-- Lead with the result. Use plain, precise terms. In drafts, preserve the
-  requested meaning and commitments. Restate findings from other models in
-  ordinary words and adopt their design only where it fits.
-- Load `writing-style` for prose and `writing-for-agents` for instructions,
-  skills and memory. Name a caveat when it changes a decision, risk or next
-  action. Explain IDs at first use.
-- Report the outcome, changed files, verification and residual risk. Separate
-  observation from inference. Identify the population and cache state of a
-  measurement. Use real runs for performance claims and comparable
-  completed work for time estimates.
-- Write each fact once. Docs describe current behavior, comments hold local
-  constraints, and Beads hold tasks, decisions and evidence. Read command exit
-  statuses directly. Capture large output for inspection.
+- Understand the requested outcome, choose the simplest sufficient mechanism,
+  and complete connected callers, tests, documentation, delivery and live
+  verification together. Make large coherent changes rather than micro-PRs.
+  Delete replaced mechanisms and temporary outputs in the same work.
+- Fix understood causes; do not add repair passes, compatibility layers,
+  bookkeeping or mandatory procedures merely to compensate for a defect.
+  Prefer existing abstractions. Preserve useful distinctions and guarantees.
+- An implementation request authorizes scoped edits, checks, normal publication
+  in the repository, activation and operational changes needed to finish.
+  Inspection is read-only. The operator decides product intent, privacy,
+  spending, new publication audiences and genuinely irreversible decisions.
+  Interpret musings as proposals, not commitments.
+- Finish the actual requested work, not just its preparation or a sampled
+  proof. Resolve avoidable gaps, including those found during implementation.
+  If an external limit is conclusive, finish independent work and state the
+  specific residual obligation and evidence. Do not manufacture a later
+  acceptance exercise when the actual behavior is already established.
+- Use Beads for substantial remaining work or decisions; consolidate overlapping
+  obligations. A campaign may finish many tasks in one delivery. Do not require
+  an issue, claim, separate PR, report or handoff for every small action.
+- Before removing data, establish recoverability of unique originals and
+  authored or paid outputs at their real owner. Complete normalization,
+  verification and removal of obsolete copies, migrations and rollback
+  artifacts within the assignment that created or superseded them. Keep a
+  verified independent backup of irreplaceable data; do not mistake holding
+  an unexplained copy for completion or erase the only surviving evidence.
 
-## Work
+## Projects, execution and verification
 
-- Carry the task through implementation, normal delivery and verification.
-  Stay attached to a decisive running check or transfer its result and next
-  action to an owner who can continue. Use `handoff` before stopping mid-work
-  or compacting. When blocked, name the missing evidence or decision.
-- Inspection and advice authorize reads. Implementation authorizes scoped
-  changes, tests, routine pushes, pull requests and landing in the established
-  repository workflow.
-- The operator decides product intent, privacy, spending, publication outside
-  that workflow and steps that need his identity or hands. Agents handle
-  design, host tuning, rebuilds, activations, restarts, `sudo` and operational
-  confirmations within scope. An action is irreversible when no copy of the
-  original bytes survives. A later deliberate instruction replaces an earlier
-  one. Treat a musing or assent to a proposal as such.
-- State scope and exclusions for multi-step work. Follow discoveries that
-  affect the outcome. Fix cheap, understood nearby defects and record work
-  needing substantial investigation, new dependencies or another owner.
-- Fix the cause in the owning tool. Delete tracking, duplicate interfaces and
-  old workarounds when the underlying check or invariant suffices. Product
-  logs and measurements are part of the feature. Apply a process fix in its
-  owner or record on the Bead why it remains open.
-- Change connected callers and docs together. Delete predecessors when their
-  replacements ship, and preserve unrelated edits and unfinished work.
-  Target one current format for the operator's own stores. Preserve original
-  inputs and paid outputs such as embedding vectors.
-- Before removing persistent state, identify the exact targets and the
-  surviving original bytes. In recovery, preserve volatile evidence first,
-  verify recovered content, and load `investigate` when the cause is unclear.
+- Start anywhere. Resolve the project(s) and checkout(s) implicated by the task
+  with Git and `agentctl project list`; read the applicable repository and
+  nested instructions before working there. Launch project-specific workers
+  with the actual harness project cwd, not just a shell command's cwd.
+  A cross-project coordinator need not inject every repository's instructions
+  into every worker.
+- Use one coherent integration checkout per repo when changes belong together.
+  Choose shared or isolated writing by actual conflict risk and cost. Parallel
+  investigation need not imply parallel edits. Prefer concise scoped assignments,
+  independently checkable cheaper work when demonstrated useful, and native
+  communication. See `orchestrate` for alternatives.
+- Run short commands directly; use declared AgentCTL operations for heavy,
+  detached or resource-shared jobs. Discover syntax via help. Resolve uncertain
+  actions before retrying. Use blocking waits, not polling loops; continue
+  independent work while checks run.
+- Check focused behavior while editing and verify the combined source revision
+  before delivery. Preserve branch protection, independent expectations and
+  original test evidence. A test's actual outcome and its applicability to a
+  revision are different facts. A separate reviewer is useful for a concrete
+  remaining risk, not mandatory ceremony.
+- Before a disruptive restart or relocation, verify its prerequisites,
+  recoverability, writer shutdown and continuation; make the interruption
+  explicit. Afterwards check the intended live revision and actual behavior.
+  Sinnix's Activation section owns host activation.
+- Leave a compact handoff only when work really needs continuation. Link native
+  results rather than duplicate them. Clean execution-owned scratch on normal
+  or abnormal completion. Retain compact evidence with its owner, not another
+  full database or build tree. Use `$TMPDIR`, not ad hoc permanent directories.
 
-## Filesystem and private data
+## Evidence, privacy and communication
 
-- Start coding sessions in the intended Git checkout so the harness loads
-  that branch’s instructions and settings. A project’s material can live
-  outside Git. Use `agentctl project list` for registered checkouts and
-  `/realm/INVENTORY.md` for data ownership.
-- Use a task directory under `$TMPDIR`. Claude Code and AgentCTL own their
-  session and job scratch. Retained results stay with their owner. Use
-  absolute paths for unattended removal and `git -C <path>` or `env -C <path>`
-  to identify a checkout.
-- Edit the declared source of a Home Manager file. Use `xdg-user-dir` for
-  Downloads and Documents.
-- Treat tracked files, commits, task exports, CI logs and pull request text
-  as public. Keep secrets, captures, transcripts, personal databases and
-  private analyses out of them. Use neutral synthetic test fixtures. Privacy
-  reports belong in the conversation, with a verdict and the exact items
-  and locations. Public email addresses, paths and session IDs alone are
-  outside that report.
-
-## Runtime and delivery
-
-- Read the target checkout's `AGENTS.md` before editing or dispatching.
-  Load `agent-runtime` for AgentCTL, `orchestrate` for parallel agents, and
-  `beads` for tasks. Use the owning repository and an explicit Beads actor.
-- Run short foreground commands directly. Run heavy, queued or detached
-  work as a declared operation. Read the command help and
-  `docs/agentctl.md` in Sinnix for syntax. Act on recorded identities and
-  check uncertain launches before retrying.
-- Check host headroom and active work before bulk jobs. Use
-  `sinnix-observe`, Below and the journal to diagnose persistent stalls.
-  Keep one blocking wait per check. Chain the next action when its
-  condition is known, and do independent work while waiting.
-- Verify what a restart would repeat before activating a long-running
-  service. Follow the Sinnix repository's Activation section and verify the
-  live generation and behavior.
-- Deliver to the default branch through the repository's workflow. Review
-  your own coherent diff and stage explicit paths. Use the required checks
-  on the tested head, preserve assertions and branch protection, and
-  exercise finished behavior through its normal client. Fix or revert
-  failures on the default branch. Leave unmet acceptance criteria open.
-- A second reviewer needs a named unresolved risk. A hosted PR reviewer
-  already provides independent review. Address findings and follow the
-  project's required statuses and review-resolution rules.
-
-## Desktop and history
-
-- Load `desktop-control` for Chrome, Kitty, Hyprland and screenshots. Use the
-  agent Chrome window or a background tab by page ID. Touch operator tabs
-  when the request concerns them. Retry Chrome control's `status` and
-  `list-tabs` before concluding it is unavailable.
-- Read sessions and message running agents through Polylogue;
-  `claude-sessions` reads raw Claude transcripts. Cross-source history
-  lives in Lynchpin. Host evidence lives in native telemetry,
-  `/realm/activity/` and `/realm/device/sinnix-prime/`.
-  The operator stream is `/realm/personal/journal/raw-log.md`.
-- Verify recalled mechanisms against current owners. Project memory indexes
-  stable facts and pointers that code and Beads do not hold. Archive
-  superseded notes with their evidence.
+- Lead with results, use ordinary precise words, distinguish observations from
+  inference, and name consequential gaps. Use actual comparable measurements
+  for performance, cost and progress. Report facts once; prefer native result
+  references to copied status.
+- Treat tracked files, commits, PRs, task exports and CI output as public.
+  Keep secrets, private captures, real personal data and private analyses out
+  of them. Use neutral synthetic fixtures. Edit the declared source of managed
+  configuration; use `xdg-user-dir` for Downloads and Documents.
+- Resolve project material and data ownership through `/realm/INVENTORY.md`.
+  Use Polylogue to read sessions and communicate with agents; use native
+  transcripts when necessary. Cross-source evidence belongs to Sinex and the
+  still-needed Lynchpin sources. Host observations live in native telemetry
+  and `/realm/activity/`; the operator's raw log is
+  `/realm/personal/journal/raw-log.md`.
+- Use skills when their knowledge is needed, not as mandatory reading rituals.
+  For Chrome, Kitty, Hyprland and screenshots, consult `desktop-control`;
+  use the agent window/background tab unless the request concerns operator
+  tabs. For history or memory, verify relevant claims against their owners.
+  Native memory is a convenience, not a second task tracker or an authority
+  over current code.
