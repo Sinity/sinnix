@@ -32,15 +32,16 @@ in
           in
           [
             {
+              assertion = settings.config.render.cm_auto_hdr == 0;
+              message = "Fullscreen must preserve the configured display HDR mode globally.";
+            }
+            {
               assertion =
                 let
                   rules = (settings.window_rule or [ ]) ++ (settings.config.window_rule or [ ]);
                 in
-                lib.all (name: lib.any (rule: (rule.name or "") == name && (rule.no_auto_hdr or false)) rules) [
-                  "mpv-monitor-hdr"
-                  "skwir-monitor-hdr"
-                ];
-              message = "MPV and Skwir must preserve the configured output HDR mode in fullscreen.";
+                lib.any (rule: (rule.name or "") == "mpv-idle-inhibit" && rule.idle_inhibit == "focus") rules;
+              message = "MPV must still inhibit idling when focused.";
             }
             {
               assertion = !settings.config.decoration.blur.enabled;

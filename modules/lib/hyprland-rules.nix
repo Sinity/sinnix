@@ -33,7 +33,6 @@ let
     // (lib.optionalAttrs (rule.fullscreen or false) { fullscreen = true; })
     // (lib.optionalAttrs (rule.immediate or false) { immediate = true; })
     // (lib.optionalAttrs (rule.noBlur or false) { no_blur = true; })
-    // (lib.optionalAttrs (rule.noAutoHdr or false) { no_auto_hdr = true; })
     // (lib.optionalAttrs (rule.noInitialFocus or false) { no_initial_focus = true; })
     // (lib.optionalAttrs (rule ? focusOnActivate) {
       focus_on_activate = rule.focusOnActivate;

@@ -267,6 +267,10 @@ in
                   enable_stdout_logs = false;
                 };
                 render = {
+                  # Preserve the configured monitor signal during fullscreen
+                  # transitions. NVIDIA HDR InfoFrame changes blank the FO48U
+                  # even when resolution and refresh rate remain unchanged.
+                  cm_auto_hdr = 0;
                   use_fp16 = false;
                   keep_unmodified_copy = 1;
                   use_shader_blur_blend = true;
