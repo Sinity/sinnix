@@ -8,10 +8,11 @@ state in notes, wrappers or registries.
 
 ## Work and completion
 
-- Understand the requested outcome, choose the simplest sufficient mechanism,
-  and complete connected callers, tests, documentation, delivery and live
-  verification together. Make large coherent changes rather than micro-PRs.
-  Delete replaced mechanisms and temporary outputs in the same work.
+- Work from the goal, its reasons and observable completion. Choose the
+  method yourself unless an actual dependency, safety boundary or operator
+  decision requires a particular order. Finish coherent changes, including
+  connected callers, tests, delivery and removal of replaced mechanisms.
+  Do not turn the implementation into micro-PRs.
 - Fix understood causes; do not add repair passes, compatibility layers,
   bookkeeping or mandatory procedures merely to compensate for a defect.
   Prefer existing abstractions. Preserve useful distinctions and guarantees.
@@ -25,9 +26,10 @@ state in notes, wrappers or registries.
   If an external limit is conclusive, finish independent work and state the
   specific residual obligation and evidence. Do not manufacture a later
   acceptance exercise when the actual behavior is already established.
-- Use Beads for substantial remaining work or decisions; consolidate overlapping
-  obligations. A campaign may finish many tasks in one delivery. Do not require
-  an issue, claim, separate PR, report or handoff for every small action.
+- Beads records substantial remaining outcomes and actual decisions, not each
+  observation, edit, check or PR. Consolidate overlapping obligations and close
+  superseded records as superseded, not as implemented. A campaign may finish
+  many tasks in one delivery.
 - Before removing data, establish recoverability of unique originals and
   authored or paid outputs at their real owner. Complete normalization,
   verification and removal of obsolete copies, migrations and rollback
@@ -43,20 +45,23 @@ state in notes, wrappers or registries.
   with the actual harness project cwd, not just a shell command's cwd.
   A cross-project coordinator need not inject every repository's instructions
   into every worker.
-- Use one coherent integration checkout per repo when changes belong together.
-  Choose shared or isolated writing by actual conflict risk and cost. Parallel
-  investigation need not imply parallel edits. Prefer concise scoped assignments,
-  independently checkable cheaper work when demonstrated useful, and native
-  communication. See `orchestrate` for alternatives.
+- Delegate when independent context, useful parallelism or a cheaper verified
+  specialist improves the result. A strong single agent is a valid default.
+  Give workers the goal, relevant context, acceptance and real resource limits;
+  avoid mandatory roles, inherited unrelated history and scripted reasoning.
+  Integrate coupled changes continuously, choosing source isolation by actual
+  overlap and cost. Prefer general native tools and discoverable skills over
+  new specialized coordination machinery.
 - Run short commands directly; use declared AgentCTL operations for heavy,
   detached or resource-shared jobs. Discover syntax via help. Resolve uncertain
   actions before retrying. Use blocking waits, not polling loops; continue
   independent work while checks run.
-- Check focused behavior while editing and verify the combined source revision
-  before delivery. Preserve branch protection, independent expectations and
-  original test evidence. A test's actual outcome and its applicability to a
-  revision are different facts. A separate reviewer is useful for a concrete
-  remaining risk, not mandatory ceremony.
+- Verify finished work against its actual acceptance and exact source identity;
+  use focused checks when useful during implementation. Preserve branch
+  protection and independent expectations. Reuse sufficient existing evidence;
+  no mandatory intermediate review, double-check ritual or repeated full run.
+  Investigate concrete failures and risks. Consider available time, context and
+  quota, not arbitrary tiny budgets or emphatic instructions as effort signals.
 - Before a disruptive restart or relocation, verify its prerequisites,
   recoverability, writer shutdown and continuation; make the interruption
   explicit. Afterwards check the intended live revision and actual behavior.

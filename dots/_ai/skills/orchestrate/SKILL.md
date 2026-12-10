@@ -5,10 +5,9 @@ description: Coordinate agents on one outcome: divide work, choose models and co
 
 # Orchestrate
 
-The coordinator owns the combined result. Parallelize when it reduces total
-effort; a strong single writer with investigative specialists can be better
-than multiple writers. Name each worker's outcome, relevant context, affected
-interfaces, exclusions and independent acceptance.
+Use the standing instructions' completion and delegation principles. Divide
+work by independent context and interfaces, not by a fixed roster of roles.
+The coordinator owns the combined result.
 
 Choose source isolation deliberately. Use a shared integration checkout for
 coupled changes when edit overlap is manageable; isolate competing designs
