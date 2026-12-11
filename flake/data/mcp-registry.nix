@@ -115,11 +115,6 @@ let
       command = "mcp-polylogue";
       # Exceeds the daemon's 30 s read deadline so its typed refusal arrives first.
       callTimeoutSeconds = 35;
-      profiles = {
-        evidence = { };
-        browser = { };
-        default = { };
-      };
       clients = [
         "codex"
         "claude"
@@ -187,22 +182,12 @@ let
     let
       tiers = profileTiers.${profile};
     in
-    lib.mapAttrs
-      (
-        _: server:
-        let
-          profileOverride = (server.profiles or { }).${profile} or { };
-        in
-        lib.recursiveUpdate server profileOverride
-      )
-      (
-        lib.filterAttrs (
-          _: server:
-          (!(server.desktopOnly or false) || desktop)
-          && builtins.elem client server.clients
-          && builtins.elem (server.tier or "full") tiers
-        ) registry
-      );
+    lib.filterAttrs (
+      _: server:
+      (!(server.desktopOnly or false) || desktop)
+      && builtins.elem client server.clients
+      && builtins.elem (server.tier or "full") tiers
+    ) registry;
 
   # Claude Code mcpServers entry.
   renderClaudeServer =

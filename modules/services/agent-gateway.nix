@@ -41,7 +41,6 @@ let
     name: server:
     let
       brokered = builtins.elem name brokeredMcpServers;
-      profile = (server.profiles or { }).lean or { };
     in
     {
       inherit (server) description transport tier;
@@ -51,7 +50,7 @@ let
     }
     // lib.optionalAttrs brokered {
       command = mcpBrokerCommands.${name};
-      args = profile.args or server.args or [ ];
+      args = server.args or [ ];
       env = server.env or { };
       readOnlyRoutes = server.gatewayReadOnlyRoutes or [ ];
       readOnlyTools = server.gatewayReadOnlyTools or [ ];
