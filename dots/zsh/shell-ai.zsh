@@ -249,13 +249,14 @@ add-zle-hook-widget line-pre-redraw _sinnix_ai_sync
 add-zle-hook-widget keymap-select _sinnix_ai_sync
 add-zsh-hook zshexit _sinnix_ai_stop
 
-for _sinnix_ai_mode in propose ask diagnose recall codex claude; do
+for _sinnix_ai_mode in propose ask diagnose repair recall codex claude; do
   zle -N "sinnix-shell-ai-$_sinnix_ai_mode" _sinnix_ai_request
 done
 for _sinnix_ai_map in emacs viins vicmd; do
   bindkey -M "$_sinnix_ai_map" '^X^A' sinnix-shell-ai-propose
   bindkey -M "$_sinnix_ai_map" '^Xq' sinnix-shell-ai-ask
   bindkey -M "$_sinnix_ai_map" '^Xf' sinnix-shell-ai-diagnose
+  bindkey -M "$_sinnix_ai_map" '^Xr' sinnix-shell-ai-repair
   bindkey -M "$_sinnix_ai_map" '^Xl' sinnix-shell-ai-recall
   bindkey -M "$_sinnix_ai_map" '^Xk' sinnix-shell-ai-codex
   bindkey -M "$_sinnix_ai_map" '^Xb' sinnix-shell-ai-claude

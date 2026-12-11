@@ -258,3 +258,37 @@ def test_compact_recall_carries_owner_cut_and_stays_local():
     coverage, refs = asyncio.run(compact_recall("/tmp", call=call))
     assert coverage == "partial"
     assert refs == [{"owner": "polylogue", "reference": "session:codex:fixture", "position": {"inputs": 3}}]
+
+
+
+def test_repair_binds_executed_context_to_archived_proposal():
+    async def test():
+        archive = Archive()
+        exact = "01900000-0000-7000-8000-000000000001"
+        ref = "sinex:ev/01900000-0000-7000-8000-000000000002"
+        output = []
+
+        async def context(execution):
+            assert execution == exact
+            return {"coverage": "available", "output": {"state": "complete", "reference": ref}}, [
+                {"owner": "sinex", "reference": ref, "position": 10},
+            ]
+
+        class Fixture:
+            async def complete(self, fields, attempt, progress, mode, references):
+                assert mode == "propose" and references == {ref}
+                assert json.loads(fields["input"])["evidence"]["output"]["reference"] == ref
+                assert archive.frames[-1]["event"]["evidence"] == [
+                    {"owner": "sinex", "reference": ref, "position": 10},
+                ]
+                return {"kind": "command", "command": "printf %s fixture",
+                        "message": "Print fixture", "references": [ref]}
+
+        shell = Shell(Fixture(), context=context, journal=lambda session: Journal(session, archive.call),
+                      send=lambda *frame: output.append(frame))
+        await shell.request(Request("1:1:1", "repair", exact, "/tmp", ""))
+        await shell.turn.task
+        assert output[-1] == ("1:1:1", "command", "printf %s fixture")
+        assert archive.frames[-1]["event"]["result"]["command"] == "printf %s fixture"
+
+    asyncio.run(test())

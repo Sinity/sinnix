@@ -8,6 +8,7 @@ Type a request into the edit buffer, then choose an action.
 | Ctrl-A | Ask for a Zsh proposal |
 | q | Ask a question or follow up |
 | f | Diagnose the exact previous execution, optionally with a question |
+| r | Ask for an editable repair proposal using that same execution |
 | l | Recall related Polylogue session references |
 | k | Ask a native Codex thread |
 | b | Ask a native Claude session |

@@ -16,7 +16,7 @@ from privacy import contains_credentials
 from provider import Attempt, Provider, ProviderError, command_ok, encode, render_request, request_bytes, safe_text
 
 ID = re.compile(r"[0-9]{1,10}:[0-9]{1,10}:[0-9]{1,10}", re.ASCII)
-MODES = {"propose", "ask", "diagnose", "recall", "codex", "claude"}
+MODES = {"propose", "ask", "diagnose", "repair", "recall", "codex", "claude"}
 
 
 @dataclass(frozen=True)
@@ -105,10 +105,11 @@ class Shell:
 
         try:
             self.tell(turn, "status", "Preparing shell request")
-            evidence, refs = await self.context(request.execution) if request.mode == "diagnose" else (
+            requires_execution = request.mode in {"diagnose", "repair"}
+            evidence, refs = await self.context(request.execution) if requires_execution else (
                 {"coverage": "not_requested"}, [],
             )
-            if request.mode == "diagnose" and evidence["coverage"] != "available":
+            if requires_execution and evidence["coverage"] != "available":
                 self.tell(turn, "need_context", f"Exact execution evidence is {evidence['coverage'].replace('_', ' ')}")
                 turn.inspection = self.view(request.mode, "Exact execution evidence is unavailable", evidence, refs)
                 turn.status = "incomplete"
@@ -127,11 +128,13 @@ class Shell:
             prompt = request.text or {
                 "ask": "Clarify the previous shell answer, or ask what help is needed.",
                 "diagnose": "Explain the failure of the supplied execution.",
+                "repair": "Propose a command addressing the evidenced cause, if enough information is available.",
             }[request.mode]
             history = [row for cwd, row in self.history if cwd == request.cwd][-2:]
             while history and len(encode(history)) > 2048:
                 history.pop(0)
-            fields = render_request(request.mode, prompt, evidence, history)
+            provider_mode = "propose" if request.mode == "repair" else request.mode
+            fields = render_request(provider_mode, prompt, evidence, history)
             if is_native:
                 provider, model = request.mode, "configured"
                 native_prompt = encode({"request": prompt, "recent_shell_turns": history}).decode()
@@ -165,7 +168,7 @@ class Shell:
             else:
                 result = await self.provider.complete(
                     fields, attempt, lambda text: self.tell(turn, "progress", text),
-                    request.mode, {ref["reference"] for ref in refs},
+                    provider_mode, {ref["reference"] for ref in refs},
                 )
             if contains_credentials(result["message"]) or (
                 result["command"] and contains_credentials(result["command"])
