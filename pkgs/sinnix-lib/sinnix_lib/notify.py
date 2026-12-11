@@ -1,8 +1,6 @@
 """Desktop notifications across sessions and curated phone inbox notifications.
 
-Four scripts hand-rolled the "does notify-send exist, which bus do I speak
-to" dance; system-manager callers additionally need the sudo/session-bus
-bridge the health sentinel carried. One implementation, both cases.
+System-manager callers deliver on the recipient's bus as the recipient.
 """
 
 from __future__ import annotations
@@ -16,6 +14,48 @@ USER_BUS_ROOT = Path("/run/user")
 # Replaced with the Nix store path of libnotify's notify-send at build time;
 # falls back to PATH when run from a source checkout.
 NOTIFY_SEND = "@notifySend@"
+SETPRIV = "@setpriv@"
+
+
+def _session_delivery(args: list[str], bus: Path) -> tuple[list[str], dict[str, str]] | None:
+    """Use the receiving account's identity and its explicit session bus."""
+    env = dict(
+        os.environ,
+        DBUS_SESSION_BUS_ADDRESS=f"unix:path={bus}",
+        XDG_RUNTIME_DIR=str(bus.parent),
+    )
+    if os.geteuid() != 0:
+        return args, env
+    import pwd
+
+    bridge = SETPRIV if not SETPRIV.startswith("@") else shutil.which("setpriv")
+    if bridge is None:
+        return None
+    try:
+        uid = int(bus.parent.name)
+        if uid <= 0 or str(uid) != bus.parent.name:
+            return None
+        account = pwd.getpwuid(uid)
+    except (ValueError, KeyError, OverflowError):
+        return None
+    env.update(HOME=account.pw_dir, USER=account.pw_name, LOGNAME=account.pw_name)
+    return [
+        bridge,
+        f"--reuid={account.pw_uid}",
+        f"--regid={account.pw_gid}",
+        "--init-groups",
+        "--",
+        *args,
+    ], env
+
+
+def _desktop_delivery(args: list[str], env: dict[str, str] | None = None) -> bool:
+    try:
+        return subprocess.run(
+            args, check=False, capture_output=True, env=env, timeout=2
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def notify_desktop(
@@ -35,31 +75,15 @@ def notify_desktop(
     if exe is None:
         return False
     args = [exe, f"--urgency={urgency}", f"--app-name={app_name}", title, body]
-    if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
-        return subprocess.run(args, check=False, capture_output=True).returncode == 0
+    if os.geteuid() != 0 and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return _desktop_delivery(args)
     delivered = False
     for bus in sorted(user_bus_root.glob("*/bus")):
         uid = bus.parent.name
         if uid == "0" or not bus.is_socket():
             continue
-        env = dict(
-            os.environ,
-            DBUS_SESSION_BUS_ADDRESS=f"unix:path={bus}",
-            XDG_RUNTIME_DIR=str(bus.parent),
-        )
-        cmd = args
-        if os.geteuid() == 0:
-            cmd = [
-                "sudo",
-                "-u",
-                f"#{uid}",
-                "--preserve-env=DBUS_SESSION_BUS_ADDRESS,XDG_RUNTIME_DIR",
-                *args,
-            ]
-        if (
-            subprocess.run(cmd, check=False, capture_output=True, env=env).returncode
-            == 0
-        ):
+        delivery = _session_delivery(args, bus)
+        if delivery is not None and _desktop_delivery(*delivery):
             delivered = True
     return delivered
 
@@ -83,6 +107,7 @@ def notify_phone(title: str, body: str, *, key: str, window: int = 300) -> bool:
         if exe is None:
             return False
         command = [exe, "notify", title, body]
+        env = None
         if os.geteuid() == 0:
             # System OnFailure paths enqueue as the graphical session owner,
             # so the phone drain can read and remove the inbox files.
@@ -93,7 +118,10 @@ def notify_phone(title: str, body: str, *, key: str, window: int = 300) -> bool:
             ]
             if not buses:
                 return False
-            command = ["sudo", "-u", f"#{buses[0].parent.name}", "--", *command]
+            delivery = _session_delivery(command, buses[0])
+            if delivery is None:
+                return False
+            command, env = delivery
             root = runtime_dir() / "phone-notifications"
         else:
             root = user_runtime_dir() / "sinnix/phone-notifications"
@@ -126,6 +154,7 @@ def notify_phone(title: str, body: str, *, key: str, window: int = 300) -> bool:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     timeout=2,
+                    env=env,
                 ).returncode
                 == 0
             )

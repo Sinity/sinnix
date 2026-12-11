@@ -1,4 +1,5 @@
 import subprocess
+from types import SimpleNamespace
 
 from sinnix_lib.notify import notify_phone
 
@@ -49,6 +50,13 @@ def test_system_alarm_queues_as_session_owner(tmp_path, monkeypatch):
 
     monkeypatch.setattr("os.geteuid", lambda: 0)
     monkeypatch.setattr("shutil.which", lambda _: "/synthetic/dispatcher")
+    monkeypatch.setattr(notify, "SETPRIV", "/synthetic/setpriv")
+    monkeypatch.setattr(
+        "pwd.getpwuid",
+        lambda uid: SimpleNamespace(
+            pw_uid=uid, pw_gid=123, pw_dir="/synthetic/home", pw_name="recipient"
+        ),
+    )
     monkeypatch.setenv("SINNIX_RUNTIME_DIR", str(tmp_path / "runtime"))
     users = tmp_path / "users"
     bus = users / "1000/bus"
@@ -59,20 +67,62 @@ def test_system_alarm_queues_as_session_owner(tmp_path, monkeypatch):
     calls = []
 
     def run(args, **kwargs):
-        calls.append(args)
+        calls.append((args, kwargs["env"]))
         return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(subprocess, "run", run)
     assert notify_phone("title", "body", key="alarm")
-    assert calls == [
-        [
-            "sudo",
-            "-u",
-            "#1000",
+    assert len(calls) == 1
+    command, env = calls[0]
+    assert command == [
+            "/synthetic/setpriv",
+            "--reuid=1000",
+            "--regid=123",
+            "--init-groups",
             "--",
             "/synthetic/dispatcher",
             "notify",
             "title",
             "body",
-        ]
     ]
+    assert env["HOME"] == "/synthetic/home"
+    assert env["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={bus}"
+
+
+def test_system_desktop_sink_uses_declared_paths_and_ignores_missing_bridge(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from sinnix_lib import notify
+
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(notify, "NOTIFY_SEND", "/synthetic/notify-send")
+    monkeypatch.setattr(notify, "SETPRIV", "/synthetic/setpriv")
+    monkeypatch.setattr(
+        "pwd.getpwuid",
+        lambda uid: SimpleNamespace(
+            pw_uid=uid, pw_gid=123, pw_dir="/synthetic/home", pw_name="recipient"
+        ),
+    )
+    bus = tmp_path / "1000/bus"
+    bus.parent.mkdir()
+    bus.touch()
+    monkeypatch.setattr(Path, "is_socket", lambda path: path == bus)
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        if len(calls) == 2:
+            raise FileNotFoundError(args[0])
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert notify.notify_desktop("title", "body", user_bus_root=tmp_path)
+    assert not notify.notify_desktop("title", "body", user_bus_root=tmp_path)
+    command, options = calls[0]
+    assert command[:6] == [
+        "/synthetic/setpriv", "--reuid=1000", "--regid=123", "--init-groups", "--",
+        "/synthetic/notify-send",
+    ]
+    assert options["env"]["XDG_RUNTIME_DIR"] == str(bus.parent)
+    assert options["timeout"] == 2

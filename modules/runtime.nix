@@ -18,23 +18,27 @@ let
   # ledger, and a desktop and phone notice (sinnix-health emit-failure); the
   # health sweep shares the same per-unit state, so root and user templates
   # share group users and umask 0002.
-  # ExecStopPost receives SERVICE_RESULT even if Restart= prevents the
-  # service from entering failed. OnFailure receives the triggering
-  # invocation's MONITOR_SERVICE_RESULT, even if the service has run again.
+  # Normal system restarts run OnFailure as root. Its monitor environment
+  # identifies the triggering failure even if the service has since recovered.
+  # User ExecStopPost also observes SERVICE_RESULT in the user manager.
   unitFailureNotify = pkgs.writeShellApplication {
     name = "sinnix-unit-failure-notify";
-    runtimeInputs = [ scriptPkgs.sinnix-runtime ];
+    runtimeInputs = [
+      scriptPkgs.sinnix-runtime
+    ]
+    ++ lib.optional cfg.services.hub.enable scriptPkgs.sinnix-phone-dispatcher;
     text = ''
       umask 0002
       unit="$1"
-      result="''${SERVICE_RESULT:-''${MONITOR_SERVICE_RESULT:-unknown}}"
-      if [ "$result" = success ]; then
-        exit 0
-      fi
       if [ "''${2:-}" = "--user" ]; then
         manager=user
+        result="''${SERVICE_RESULT:-''${MONITOR_SERVICE_RESULT:-unknown}}"
       else
         manager=system
+        result="''${MONITOR_SERVICE_RESULT:-unknown}"
+      fi
+      if [ "$result" = success ]; then
+        exit 0
       fi
       sinnix-health emit-failure --unit "$unit" --result "$result" --manager "$manager"
     '';
@@ -50,6 +54,9 @@ let
   userFailureNotifyCommand = "%h/${userFailureNotifyFile}";
 
   units = config.sinnix.runtime.units;
+  systemFailureSurfaces = lib.filterAttrs (
+    _: surface: surface.manager == "system" && surface.kind == "service" && surface.notifyOnFailure
+  ) units;
   surfaceRows = lib.mapAttrsToList (name: surface: {
     inherit name;
     inherit (surface)
@@ -376,7 +383,14 @@ in
             assertion = duplicates paths == [ ];
             message = "sinnix.runtime capture lane paths must be unique: ${lib.concatStringsSep ", " (duplicates paths)}";
           }
-        ];
+        ]
+        ++ lib.mapAttrsToList (_: surface: {
+          assertion =
+            (config.systemd.services.${lib.removeSuffix ".service" surface.unit}.serviceConfig.RestartMode
+            or "normal"
+            ) == "normal";
+          message = "${surface.unit} uses system failure notification, which requires RestartMode=normal";
+        }) systemFailureSurfaces;
 
       environment.etc."sinnix/runtime-inventory.json" = {
         text = builtins.toJSON config.sinnix.runtime.inventory;
@@ -422,20 +436,12 @@ in
                 };
               };
             }
-            //
-              lib.mapAttrs'
-                (
-                  _name: surface:
-                  lib.nameValuePair (lib.removeSuffix ".service" surface.unit) {
-                    unitConfig.OnFailure = [ "sinnix-unit-failure-notify@%n.service" ];
-                    serviceConfig.ExecStopPost = [ "-${systemFailureNotifyCommand} %n" ];
-                  }
-                )
-                (
-                  lib.filterAttrs (
-                    _: surface: surface.manager == "system" && surface.kind == "service" && surface.notifyOnFailure
-                  ) units
-                )
+            // lib.mapAttrs' (
+              _name: surface:
+              lib.nameValuePair (lib.removeSuffix ".service" surface.unit) {
+                unitConfig.OnFailure = [ "sinnix-unit-failure-notify@%n.service" ];
+              }
+            ) systemFailureSurfaces
           )
         ]
       );

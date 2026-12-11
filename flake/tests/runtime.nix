@@ -48,10 +48,15 @@ in
             ];
             # Applied the way a real owning module does; the assertions below
             # also read the inventory's own projection of the same surface.
-            systemd.services.runtime-policy-system.serviceConfig = lib.sinnix.mkRuntimeServiceConfig {
-              runtimeInventory = config.sinnix.runtime.inventory;
-              unit = "runtime-policy-system.service";
-            };
+            systemd.services.runtime-policy-system.serviceConfig =
+              (lib.sinnix.mkRuntimeServiceConfig {
+                runtimeInventory = config.sinnix.runtime.inventory;
+                unit = "runtime-policy-system.service";
+              })
+              // {
+                User = "nobody";
+                Restart = "on-failure";
+              };
             home-manager.users.sinity.systemd.user.services.runtime-policy-user = { };
           })
           (
@@ -125,12 +130,12 @@ in
               message = "observed system services must receive the system failure-notify template";
             }
             {
-              # A unit Restart= brings back never enters failed, so OnFailure=
-              # alone would miss its crashes.
-              assertion = lib.elem "-/etc/sinnix/unit-failure-notify %n" (
-                config.systemd.services.runtime-policy-system.serviceConfig.ExecStopPost
-              );
-              message = "observed system services must report every unsuccessful end from ExecStopPost";
+              assertion =
+                let
+                  service = config.systemd.services.runtime-policy-system.serviceConfig;
+                in
+                service.User == "nobody" && service.Restart == "on-failure" && (service.ExecStopPost or [ ]) == [ ];
+              message = "unprivileged system services must leave health writes to the OnFailure owner";
             }
             {
               # A fixed path, so a new notifier build restarts no unit.

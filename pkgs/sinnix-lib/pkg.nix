@@ -2,6 +2,7 @@
   python3Packages,
   lib,
   libnotify,
+  util-linux,
 }:
 python3Packages.buildPythonPackage {
   pname = "sinnix-lib";
@@ -14,12 +15,11 @@ python3Packages.buildPythonPackage {
       ./sinnix_lib
     ];
   };
-  # notify-send by absolute path: system units and user timers do not
-  # have the user profile on PATH, and a missing binary must not silently
-  # drop every desktop notice.
+  # System units and user timers do not have the session's profile on PATH.
   postPatch = ''
     substituteInPlace sinnix_lib/notify.py \
-      --replace-fail '@notifySend@' '${libnotify}/bin/notify-send'
+      --replace-fail '@notifySend@' '${libnotify}/bin/notify-send' \
+      --replace-fail '@setpriv@' '${lib.getExe' util-linux "setpriv"}'
   '';
   doCheck = false;
   build-system = [ python3Packages.setuptools ];
