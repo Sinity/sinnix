@@ -17,7 +17,9 @@ import time
 import pytest
 
 
-EDITOR = Path(__file__).resolve().parents[3] / "dots/zsh/shell-ai.zsh"
+EDITOR = os.environ.get("SINNIX_SHELL_AI_TEST_EDITOR") or (
+    Path(__file__).resolve().parents[3] / "dots/zsh/shell-ai.zsh"
+)
 PROPOSE, ASK, DIAGNOSE = b"\x18\x01", b"\x18q", b"\x18f"
 INSPECT, INSERT, CANCEL = b"\x18\x10", b"\x18\x19", b"\x18\x07"
 DUMP = b"\x18\x1a"

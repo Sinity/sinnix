@@ -149,6 +149,18 @@
         };
         sinnix-capture-a11y.name = "sinnix-capture-a11y";
         sinnix-phone-dispatcher.name = "sinnix-phone-dispatcher";
+        sinnix-shell-ai = {
+          name = "sinnix-shell-ai";
+          package = pkgs.callPackage ../../pkgs/sinnix-shell-ai/pkg.nix { };
+          extraInputs = [
+            pkgs.coreutils
+            pkgs.zsh
+          ];
+          testEnvironment = ''
+            export TEST_AUTOSUGGEST=${pkgs.zsh-autosuggestions}/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+            export TEST_HIGHLIGHT=${pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+          '';
+        };
         sinnix-lib.name = "sinnix-lib";
         sinnix-runtime.name = "sinnix-runtime";
         sinnix-capture.name = "sinnix-capture";
@@ -276,6 +288,32 @@
         # confirming red.
         sinnix-lib-suite = suite suiteSpecs.sinnix-lib;
         sinnix-runtime-suite = suite suiteSpecs.sinnix-runtime;
+        # Shell AI installs its Python payload beside the wrapper in libexec.
+        # Run its tests with that exact payload and the managed editor source.
+        sinnix-shell-ai-suite =
+          let
+            spec = suiteSpecs.sinnix-shell-ai;
+          in
+          pkgs.runCommand "sinnix-shell-ai-suite"
+            {
+              inherit (packageTestShell spec) nativeBuildInputs;
+              PYTHONPATH = lib.concatStringsSep ":" [
+                "${spec.package}/libexec/sinnix-shell-ai"
+                (lib.makeSearchPath pkgs.python3.sitePackages (localClosure spec.package))
+              ];
+              SINNIX_SHELL_AI_TEST_EDITOR = ../../dots/zsh/shell-ai.zsh;
+            }
+            ''
+              ${spec.testEnvironment}
+              reply=$(printf '%s\t%s\t%s\t%s\t%s\t\n' request 1:1:1 invalid - L3RtcA== |
+                ${spec.package}/bin/sinnix-shell-ai)
+              IFS=$'\t' read -r identity kind payload <<< "$reply"
+              test "$identity" = 1:1:1
+              test "$kind" = error
+              printf '%s' "$payload" | base64 -d | grep -Fx 'Unknown shell action'
+              python -m pytest -q -p no:cacheprovider ${../../pkgs/sinnix-shell-ai/tests}
+              touch "$out"
+            '';
         xiaomi-cloud-cli = sinnixScriptRegistry.packageSet.sinnix-capture-xiaomi-cloud;
         xiaomi-cloud-dispatch =
           pkgs.runCommand "xiaomi-cloud-dispatch-check"

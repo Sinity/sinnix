@@ -10,10 +10,11 @@
   less,
 }:
 let
-  python = python3.withPackages (ps: [
-    ps.httpx
+  dependencies = [
+    python3.pkgs.httpx
     (callPackage ../sinnix-lib/pkg.nix { })
-  ]);
+  ];
+  python = python3.withPackages (_: dependencies);
 in
 stdenvNoCC.mkDerivation {
   pname = "sinnix-shell-ai";
@@ -23,6 +24,7 @@ stdenvNoCC.mkDerivation {
     fileset = lib.fileset.difference (lib.fileset.fileFilter (file: file.hasExt "py") ./.) ./tests;
   };
   nativeBuildInputs = [ makeWrapper ];
+  passthru = { inherit dependencies; };
   installPhase = ''
     runHook preInstall
     install -d "$out/libexec/sinnix-shell-ai"
