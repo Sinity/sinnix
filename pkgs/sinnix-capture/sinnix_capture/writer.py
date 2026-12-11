@@ -17,11 +17,12 @@ Layout under ``{capture_root}/{lane}/``:
   water is, so a reader binary-searches it to skip a prefix that cannot hold
   its window. A daily file that predates its sidecar never gets one.
 
-A batch (``write_batch``) costs one sync per file it touches: the counter,
-each daily file and its sidecar, and the index. That order is the crash
-contract: a reserved number may never be used (a gap), a payload may land
-without its checkpoint (folded in by the next append) or without its index
-entry (republished by ``_recover_unindexed`` before the next batch).
+A batch (``write_batch``) costs one sync per existing file it touches: the
+counter, each daily file and its sidecar, and the index. A new day's empty
+sidecar is published before any envelopes so recovery can distinguish an
+interrupted first checkpoint from a legacy day with no sidecar. A reserved
+number may never be used, and a payload can reach disk before its checkpoint
+or its index entry.
 """
 
 from __future__ import annotations
@@ -73,7 +74,7 @@ def _max_ts(path: Path, start: int, end: int) -> float:
         handle.seek(start)
         while handle.tell() < end:
             raw = handle.readline(end - handle.tell())
-            if not raw:
+            if not raw.endswith(b"\n"):
                 break
             try:
                 ts = json.loads(raw).get("ts")
@@ -82,6 +83,13 @@ def _max_ts(path: Path, start: int, end: int) -> float:
             if isinstance(ts, (int, float)) and not isinstance(ts, bool):
                 high = max(high, float(ts))
     return high
+
+
+def _append_high_water(sidecar: Path, end: int, high: float) -> None:
+    with sidecar.open("ab") as checkpoint:
+        checkpoint.write(HW_FORMAT.format(end, high).encode())
+        checkpoint.flush()
+        os.fsync(checkpoint.fileno())
 
 
 def _make_private_directory(path: Path) -> None:
@@ -303,8 +311,10 @@ class CaptureWriter:
             self._recover_unindexed()
             # The observation time fixes the daily file across retries. The
             # payload itself is the receipt, including after a lost HTTP reply.
+            path = self._record_path(ts)
+            existing = None
             try:
-                for record in self._payload_records(self._record_path(ts)):
+                for record in self._payload_records(path):
                     previous = record["payload"]
                     if (
                         not isinstance(previous, dict)
@@ -317,9 +327,13 @@ class CaptureWriter:
                         or record["raw_ref"] != raw_ref
                     ):
                         raise ValueError("capture_id already has another observation")
-                    return record
+                    existing = record
+                    break
             except FileNotFoundError:
                 pass
+            if existing is not None:
+                self._recover_high_water(path)
+                return existing
             return self._append_records_locked([(payload, ts)], raw_ref)[0]
 
     def write_batch(
@@ -383,11 +397,13 @@ class CaptureWriter:
             except FileNotFoundError:
                 before = 0
             last = _last_high_water(sidecar)
-            if last is None and before:
-                # The file predates its sidecar: an index starting here would
-                # misstate the unindexed prefix, so this day stays unindexed.
-                ledger.append_jsonl_records(path, envelopes, fsync=True, mode=0o600)
-                return
+            if last is None and not sidecar.exists():
+                # An old day without a sidecar stays unindexed. Mark new days
+                # before writing envelopes so a lost first checkpoint is recoverable.
+                if before:
+                    ledger.append_jsonl_records(path, envelopes, fsync=True, mode=0o600)
+                    return
+                atomic_publish(sidecar, b"", fsync=True, exclusive=True)
             offset, high = last if last is not None else (0, float("-inf"))
             if offset < before:
                 # A record landed without its checkpoint (a crash between the
@@ -396,15 +412,20 @@ class CaptureWriter:
             ledger.append_jsonl_records(path, envelopes, fsync=True, mode=0o600)
             end = path.stat().st_size
             high = max(high, *(float(envelope["ts"]) for envelope in envelopes))
-            fd = os.open(sidecar, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            try:
-                checkpoint = HW_FORMAT.format(end, high).encode()
-                written = 0
-                while written < len(checkpoint):
-                    count = os.write(fd, checkpoint[written:])
-                    if count <= 0:
-                        raise OSError("high-water append wrote no bytes")
-                    written += count
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            _append_high_water(sidecar, end, high)
+
+    def _recover_high_water(self, path: Path) -> None:
+        """Restore a managed day's checkpoint on an exact observation retry."""
+        sidecar = path.with_name(path.name + ".hw")
+        with flock(self._append_lock_path):
+            if not sidecar.exists():
+                return
+            last = _last_high_water(sidecar)
+            offset, high = last if last is not None else (0, float("-inf"))
+            with path.open("rb") as payload:
+                end = payload.seek(0, os.SEEK_END)
+                if end <= offset or self._byte_at(payload, end - 1) != b"\n":
+                    return
+                os.fsync(payload.fileno())
+            high = max(high, _max_ts(path, offset, end))
+            _append_high_water(sidecar, end, high)

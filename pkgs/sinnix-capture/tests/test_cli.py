@@ -210,6 +210,6 @@ def test_stream_writes_one_batch_with_arrival_timestamps(
     records = _records(tmp_path, "b")
     assert [r["seq"] for r in records] == [1, 2, 3, 4, 5]
     assert all(before <= r["ts"] <= time.time() for r in records)
-    # One batch: counter publication (file and directory), the daily file,
-    # its high-water sidecar and the index -- not four syncs per record.
-    assert syncs == 5
+    # One batch: counter and empty sidecar publication (file and directory),
+    # followed by one sync each for envelopes, checkpoint and index.
+    assert syncs == 7

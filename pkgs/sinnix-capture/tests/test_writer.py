@@ -183,6 +183,43 @@ def test_high_water_folds_a_record_that_missed_its_checkpoint(tmp_path: Path) ->
     assert _checkpoints(path)[-1][1] == base + 500
 
 
+@pytest.mark.parametrize("retry_same_observation", [False, True])
+def test_first_checkpoint_recovers_after_envelope_sync(
+    tmp_path: Path, monkeypatch, retry_same_observation: bool
+) -> None:
+    import sinnix_capture.writer as writer_module
+    from sinnix_lib.capture_checkpoint import committed_envelope_time
+
+    writer = CaptureWriter(tmp_path, "lane", host="h")
+    base = 1_700_000_000.0
+    first = {"capture_id": "first"}
+    path = writer._record_path(base)
+
+    def interrupted_checkpoint(sidecar, *_args):
+        assert path.read_bytes().endswith(b"\n")
+        assert sidecar.read_bytes() == b""
+        sidecar.write_bytes(b"000")
+        raise OSError("interrupted first checkpoint")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(writer_module, "_append_high_water", interrupted_checkpoint)
+        with pytest.raises(OSError, match="interrupted first checkpoint"):
+            writer.write_once(first, base + 900)
+    assert committed_envelope_time(path.parent, "lane") == (
+        None,
+        "checkpoint-incomplete",
+    )
+
+    reopened = CaptureWriter(tmp_path, "lane", host="h")
+    if retry_same_observation:
+        assert reopened.write_once(first, base + 900)["seq"] == 1
+    else:
+        assert reopened.write({}, ts=base + 1)["seq"] == 2
+    assert len(path.read_bytes().splitlines()) == (1 if retry_same_observation else 2)
+    assert _checkpoints(path) == [(path.stat().st_size, base + 900)]
+    assert committed_envelope_time(path.parent, "lane") == (base + 900, "committed")
+
+
 def test_daily_file_that_predates_its_sidecar_stays_unindexed(tmp_path: Path) -> None:
     """Fails if an index starting mid-file claims a prefix it never saw."""
     base = 1_700_000_000.0
@@ -377,9 +414,10 @@ def test_bounded_writer_cost_fixture_reports_old_and_new_protocol(
     print(
         f"fixture=10 fixed events; host_pressure=not measured; old={before}; new={after}; batched={batched}; fields=(syncs,synced_size_sum,sync_latency_ns,append_latency_ns,index_bytes,logical_bytes); divide by 10 for per_event"
     )
-    assert before[0] == 50  # Four prior syncs plus the high-water checkpoint.
-    assert after[0] == 41  # First counter publication costs two, then one.
-    assert batched[0] == 5  # The same files, each synced once for all ten.
+    day_initialization_syncs = 2  # Publish the empty checkpoint file and its name.
+    assert before[0] == 50 + day_initialization_syncs
+    assert after[0] == 41 + day_initialization_syncs
+    assert batched[0] == 5 + day_initialization_syncs
     assert after[4] == before[4] == batched[4]
 
 
