@@ -142,10 +142,8 @@ otherwise reads name a checkout id from `projects.list`.
   `change.verification: {operation, operation_args}` to enqueue a declared
   operation through the same owner as `operations.run`. The result includes
   the applied checkout identity, diff, and verification job identity/artifact
-  references; use `jobs.get`/`jobs.wait` for completion evidence and retained result/receipt references.
-For a follow-on that depends on one particular invocation, pass `attempt` to
-`jobs.wait` with `target.job_id`. The optional log page then reads the same
-invocation.
+  references. Use `jobs.get` or `jobs.wait` for completion evidence and
+  retained result or receipt references.
   A launch refusal is returned as `verification_error` with `applied: true`;
   the patch remains applied and must not be replayed. HEAD and dirty-hash
   preconditions should both come from the exported manifest.
@@ -166,9 +164,15 @@ last-good persisted contracts are explicitly stale when an owner is offline.
 `operations.run` queues a declared project operation; `shell.run` queues one
 argv confined to a checkout. `jobs.list`, `jobs.get`, `jobs.logs`, `jobs.wait`,
 `jobs.queues`, `jobs.cancel`, `jobs.retry` and `jobs.clean` read and control any
-job. A job has a numeric `task_id` (pueue's queue position) and a stable string `job_id`
-that survives queue reordering; each
-retry is a separate attempt with its own logs and result.
+job. A job has a numeric `task_id` (pueue's queue position) and a stable
+string `job_id` that survives queue reordering. Each retry is a separate
+attempt with its own logs and result.
+
+`jobs.get` reads job details and an optional log or result page from one
+attempt observation. Once an attempt is allocated, pass its number as
+`attempt` along with `target.job_id` to keep later pages on that invocation.
+For a follow-on that depends on one particular invocation, pass both fields
+to `jobs.wait`. Its optional log page reads the same invocation.
 
 `shell.run` picks a pool: `shell-quick` for reads and short commands,
 or `shell-long` for agent CLIs (`claude`, `codex`, `pi`).

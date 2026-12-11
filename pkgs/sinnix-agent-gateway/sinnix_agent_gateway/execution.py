@@ -333,20 +333,53 @@ class LocalJobs:
         return {**job, "queue": queue} if queue is not None else dict(job)
 
     def _get(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        return job_payload(
-            self._with_queue(
-                job_queries.get_job(
-                    _require_int(arguments, "task_id"),
-                    self.config,
-                    _job_id_argument(arguments),
-                    **{
-                        key: arguments[key]
-                        for key in ("attempt", "attempt_offset", "attempt_limit")
-                        if arguments.get(key) is not None
-                    },
-                )
+        projection = arguments.get("projection", "summary")
+        job, output = self._observe(arguments, projection)
+        return {
+            **job_payload(self._with_queue(job)),
+            **({projection: output} if output else {}),
+        }
+
+    def _observe(
+        self, arguments: Mapping[str, Any], projection: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        task_id = _require_int(arguments, "task_id")
+        job_id = _job_id_argument(arguments)
+        selection = {
+            key: arguments[key]
+            for key in ("attempt", "attempt_offset", "attempt_limit")
+            if arguments.get(key) is not None
+        }
+        if projection == "summary":
+            return job_queries.get_job(task_id, self.config, job_id, **selection), {}
+        offset = int(arguments.get("offset") or 0)
+        max_bytes = int(arguments.get("max_bytes") or MAX_LOG_BYTES)
+        if projection == "log":
+            output = job_queries.read_job_artifact(
+                self.config,
+                task_id,
+                job_id,
+                offset=offset,
+                limit=max_bytes,
+                **selection,
             )
-        )
+            return output.job, {
+                **output.page,
+                "content": output.page["text"],
+                "max_bytes": max_bytes,
+                "truncated": output.page["next_offset"] is not None,
+            }
+        if projection == "result":
+            observed = job_queries.result(
+                self.config,
+                task_id,
+                job_id,
+                offset=offset,
+                limit=max_bytes,
+                **selection,
+            )
+            return observed, {key: observed[key] for key in ("kind", "value", "page")}
+        raise _Refusal("invalid_request", f"unknown job projection: {projection!r}")
 
     def _wait(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         task_id = _require_int(arguments, "task_id")
@@ -374,43 +407,12 @@ class LocalJobs:
         return {"queues": [states[name] for name in sorted(states)]}
 
     def _logs(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        task_id = _require_int(arguments, "task_id")
-        job_id = _job_id_argument(arguments)
-        offset = int(arguments.get("offset") or 0)
-        max_bytes = int(arguments.get("max_bytes") or MAX_LOG_BYTES)
-        output = job_queries.read_job_artifact(
-            self.config,
-            task_id,
-            job_id,
-            attempt=arguments.get("attempt"),
-            offset=offset,
-            limit=max_bytes,
-        )
-        page = output.page
-        return {
-            **job_payload(output.job),
-            **page,
-            "content": page["text"],
-            "max_bytes": max_bytes,
-            "truncated": page["next_offset"] is not None,
-        }
+        job, log = self._observe(arguments, "log")
+        return {**job_payload(job), **log}
 
     def _result(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        task_id = _require_int(arguments, "task_id")
-        observed = job_queries.result(
-            self.config,
-            task_id,
-            _job_id_argument(arguments),
-            attempt=arguments.get("attempt"),
-            offset=int(arguments.get("offset") or 0),
-            limit=int(arguments.get("max_bytes") or MAX_LOG_BYTES),
-        )
-        return {
-            **job_payload(observed),
-            "kind": observed.get("kind"),
-            "value": observed.get("value"),
-            "page": observed.get("page"),
-        }
+        job, result = self._observe(arguments, "result")
+        return {**job_payload(job), **result}
 
     def _cancel(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         task_id = _require_int(arguments, "task_id")

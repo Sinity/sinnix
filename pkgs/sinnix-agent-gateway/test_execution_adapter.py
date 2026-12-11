@@ -287,7 +287,10 @@ def test_job_operations_pass_the_job_id_through_to_agentctl(
     monkeypatch.setattr(
         job_queries,
         "result",
-        record("result", {**selected, "kind": "exit", "value": None}),
+        record(
+            "result",
+            {**selected, "kind": "exit", "value": None, "page": {"available": False}},
+        ),
     )
 
     for operation, arguments in (

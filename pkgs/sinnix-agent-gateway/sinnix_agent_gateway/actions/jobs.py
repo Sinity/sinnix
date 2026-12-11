@@ -436,7 +436,7 @@ class GetInput(RequestControls):
     attempt_offset: int = Field(default=0, ge=0)
     attempt_limit: int = Field(default=100, ge=1, le=100)
     projection: Literal["summary", "log", "result"] = "summary"
-    offset: int = Field(default=0, ge=0, description="Log byte offset.")
+    offset: int = Field(default=0, ge=0, description="Output byte offset.")
     max_bytes: int = Field(default=64_000, ge=1, le=262_144)
 
 
@@ -491,6 +491,12 @@ def _log(
         max_bytes=max_bytes,
         **({"attempt": attempt} if attempt is not None else {}),
     )
+    return _log_view(raw, task_id, offset, max_bytes)
+
+
+def _log_view(
+    raw: Mapping[str, Any], task_id: int, offset: int, max_bytes: int
+) -> JobLog:
     content = str(raw.get("content") or "")
     truncated = bool(raw.get("truncated"))
     returned = raw.get("returned_bytes", len(content.encode()))
@@ -522,32 +528,22 @@ def _get(runtime: Runtime, inp: GetInput) -> JobDetail:
         selectors.update(
             attempt_offset=inp.attempt_offset, attempt_limit=inp.attempt_limit
         )
+    if inp.projection != "summary":
+        selectors.update(
+            projection=inp.projection, offset=inp.offset, max_bytes=inp.max_bytes
+        )
     raw = _job(runtime, "job.get", task_id, job_id, **selectors)
     view = _job_view(raw)
-    detail = JobDetail(
+    log = raw.get("log")
+    result = raw.get("result")
+    return JobDetail(
         **view.model_dump(),
         projection=inp.projection,
         queue=_job_queue(raw),
         queue_unavailable=raw.get("queue_unavailable"),
+        log=_log_view(log, task_id, inp.offset, inp.max_bytes) if log else None,
+        result=JobResult.model_validate(result) if result else None,
     )
-    if inp.projection == "log":
-        detail.log = _log(
-            runtime, task_id, inp.offset, inp.max_bytes, job_id, inp.attempt
-        )
-    elif inp.projection == "result":
-        raw = _job(
-            runtime,
-            "job.result",
-            task_id,
-            job_id,
-            max_bytes=inp.max_bytes,
-            offset=inp.offset,
-            **({"attempt": inp.attempt} if inp.attempt is not None else {}),
-        )
-        detail.result = JobResult(
-            kind=raw.get("kind"), value=raw.get("value"), page=raw.get("page")
-        )
-    return detail
 
 
 class LogsInput(RequestControls):
@@ -1142,7 +1138,9 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="Run on a worktree",
                 input={
-                    "checkout": {"path": "/mnt/nvme-1tb/development/worktree/sinnix-example"},
+                    "checkout": {
+                        "path": "/mnt/nvme-1tb/development/worktree/sinnix-example"
+                    },
                     "operation": "lint",
                     "idempotency_key": "lint-worktree-1",
                 },

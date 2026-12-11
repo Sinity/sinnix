@@ -694,13 +694,10 @@ def get_job(
     attempt_offset: int = 0,
     attempt_limit: int = 100,
 ) -> dict[str, Any]:
-    if attempt_offset < 0 or not 1 <= attempt_limit <= 100:
-        raise JobError(
-            "attempt_offset must be nonnegative and attempt_limit must be 1..100"
-        )
-    task = read_task(config, task_id, job_id) if config else task_by_id(task_id, job_id)
     if config is None:
-        return job_view(task)
+        _check_attempt_page(attempt_offset, attempt_limit)
+        return job_view(task_by_id(task_id, job_id))
+    task = read_task(config, task_id, job_id)
     return job_detail(config, task, attempt, attempt_offset, attempt_limit)
 
 
@@ -717,6 +714,13 @@ def launch_selection(launch_input: Mapping[str, Any]) -> dict[str, Any]:
     return selected
 
 
+def _check_attempt_page(offset: int, limit: int) -> None:
+    if offset < 0 or not 1 <= limit <= 100:
+        raise JobError(
+            "attempt_offset must be nonnegative and attempt_limit must be 1..100"
+        )
+
+
 def job_detail(
     config: Config,
     task: Task,
@@ -725,6 +729,7 @@ def job_detail(
     attempt_limit: int = 100,
 ) -> dict[str, Any]:
     """Observe an attempt, its owner result, and its output paths together."""
+    _check_attempt_page(attempt_offset, attempt_limit)
     view = job_view(task)
     launch_input = read_launch_input(config, task) or {}
     view.update(launch_selection(launch_input))
@@ -827,6 +832,8 @@ def read_job_artifact(
     job_id: str | None = None,
     *,
     attempt: int | None = None,
+    attempt_offset: int = 0,
+    attempt_limit: int = 100,
     artifact: str = "log",
     offset: int = 0,
     limit: int = MAX_RESULT_BYTES,
@@ -838,7 +845,7 @@ def read_job_artifact(
     with the returned attempt number to remain on one invocation during retries.
     """
     task = read_task(config, task_id, job_id)
-    view = job_detail(config, task, attempt)
+    view = job_detail(config, task, attempt, attempt_offset, attempt_limit)
     return ArtifactRead(
         view, _read_artifact(config, task, view, artifact, offset, limit)
     )
@@ -918,6 +925,8 @@ def result(
     job_id: str | None = None,
     *,
     attempt: int | None = None,
+    attempt_offset: int = 0,
+    attempt_limit: int = 100,
     offset: int = 0,
     limit: int = MAX_RESULT_BYTES,
 ) -> dict[str, Any]:
@@ -927,6 +936,8 @@ def result(
         task_id,
         job_id,
         attempt=attempt,
+        attempt_offset=attempt_offset,
+        attempt_limit=attempt_limit,
         artifact="result",
         offset=offset,
         limit=limit,

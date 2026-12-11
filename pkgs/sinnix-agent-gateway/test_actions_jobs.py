@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from agentctl import artifacts, job_queries, launch, pueue
+from agentctl.config import Config
 from conftest import DirectJobs, call
 from pydantic import ValidationError
 from sinnix_agent_gateway import server as server_module
 from sinnix_agent_gateway.actions import contexts, jobs, waits
 from sinnix_agent_gateway.app import Runtime, create_server
 from sinnix_agent_gateway.config import GatewayConfig, ProjectConfig
+from sinnix_agent_gateway.execution import LocalJobs
 from sinnix_agent_gateway.locators import JobLocator
 
 OWNED = (*jobs.ACTIONS, *waits.ACTIONS, *contexts.ACTIONS)
@@ -76,7 +82,9 @@ RUNNING = {
         "worker": "fixture-7",
     },
     "group": "agent",
-    "checkout": {"path": "/mnt/nvme-1tb/development/worktree/fixture-feature-packet-fixture-7"},
+    "checkout": {
+        "path": "/mnt/nvme-1tb/development/worktree/fixture-feature-packet-fixture-7"
+    },
     "state": {"phase": "running", "terminal": False, "exit_code": None},
     "enqueued_at": "2026-09-05T10:00:00+00:00",
 }
@@ -153,15 +161,26 @@ def test_get_returns_summary_log_range_and_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, _, fake = make_server(tmp_path, monkeypatch)
-    fake.responses["job.get"] = DONE
-    fake.responses["job.logs"] = lambda args: {
-        "task_id": "41",
-        "content": "abcdef"[args["offset"] : args["offset"] + args["max_bytes"]],
-        "offset": args["offset"],
-        "max_bytes": args["max_bytes"],
-        "truncated": args["offset"] + args["max_bytes"] < 6,
-    }
-    fake.responses["job.result"] = {**DONE, "kind": "artifact", "value": {"passed": 3}}
+
+    def log(args):
+        return {
+            "task_id": "41",
+            "content": "abcdef"[args["offset"] : args["offset"] + args["max_bytes"]],
+            "offset": args["offset"],
+            "max_bytes": args["max_bytes"],
+            "truncated": args["offset"] + args["max_bytes"] < 6,
+        }
+
+    def get(args):
+        projection = args.get("projection")
+        if projection == "log":
+            return {**DONE, "log": log(args)}
+        if projection == "result":
+            return {**DONE, "result": {"kind": "artifact", "value": {"passed": 3}}}
+        return DONE
+
+    fake.responses["job.get"] = get
+    fake.responses["job.logs"] = log
 
     summary = call(server, "jobs.get", {"target": {"task_id": 41}})["data"]
     assert (
@@ -211,14 +230,130 @@ def test_get_returns_summary_log_range_and_result(
         "job.get",
         "job.get",
         "job.logs",
-        "job.logs",
         "job.get",
-        "job.result",
     ]
 
     fake.responses["job.get"] = {**DONE, "task_id": "99"}
     mismatch = call(server, "jobs.get", {"target": {"task_id": 41}})
     assert mismatch["error"]["code"] == "owner_failed"
+
+
+@pytest.mark.parametrize("projection", ["log", "result"])
+@pytest.mark.parametrize("transition", ["retry", "clean", "allocate"])
+def test_get_output_stays_with_observed_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, projection: str, transition: str
+) -> None:
+    server, runtime, _ = make_server(tmp_path, monkeypatch)
+    config = Config(
+        project_roots=(),
+        event_spool=tmp_path / "events.jsonl",
+        state_dir=tmp_path / "agentctl",
+        agentctl_executable="agentctl",
+    )
+    runtime.jobs = LocalJobs(config)
+    job_id = "fixture-job"
+    path = config.inputs_dir / f"{job_id}.json"
+    path.parent.mkdir(parents=True)
+    document = {
+        "job_id": job_id,
+        "queue_task_id": 41,
+        "working_directory": str(tmp_path),
+        "log_path": str(config.jobs_dir / f"{job_id}.log"),
+        "result_path": str(config.jobs_dir / f"{job_id}.result"),
+        "label": "fixture:check",
+        "pool": "normal",
+    }
+    path.write_text(json.dumps(document))
+
+    def write_attempt(content, edition):
+        output = artifacts.begin(document, str(path))
+        Path(output["log_path"]).write_text(content)
+        Path(output["result_path"]).write_text(json.dumps({"edition": edition}))
+
+    has_attempt = transition != "allocate"
+    if has_attempt:
+        write_attempt("previous generation", 1)
+    started = datetime.now(UTC).isoformat()
+    if has_attempt:
+        write_attempt("selected output", 2)
+    current = pueue.Task(
+        task_id=41,
+        label="fixture:check",
+        group="normal",
+        status="Done" if has_attempt else "Running",
+        result="Success" if has_attempt else None,
+        exit_code=0 if has_attempt else None,
+        path=str(tmp_path),
+        dependencies=(),
+        command=f"agentctl-run {path}",
+        started_at=started,
+        ended_at=datetime.now(UTC).isoformat() if has_attempt else None,
+    )
+
+    def remove(ids):
+        nonlocal current
+        assert ids == [41]
+        current = None
+
+    monkeypatch.setattr(
+        pueue, "task", lambda task_id: current if task_id == 41 else None
+    )
+    monkeypatch.setattr(pueue, "remove", remove)
+    monkeypatch.setattr(
+        pueue,
+        "live",
+        lambda: pueue.Status({41: current} if current else {}, {"normal": {}}),
+    )
+    select = job_queries._select_attempt
+    transitioned = False
+
+    def transition_after_observation(config, task, document, attempt):
+        nonlocal current, transitioned
+        selected = select(config, task, document, attempt)
+        if transitioned:
+            return selected
+        transitioned = True
+        if transition == "allocate":
+            write_attempt("later allocation", 1)
+        else:
+            start = datetime.now(UTC).isoformat()
+            if transition == "retry":
+                write_attempt("later retry", 3)
+            current = replace(
+                task,
+                started_at=start,
+                ended_at=datetime.now(UTC).isoformat(),
+                result="Failed",
+                exit_code=23,
+            )
+            if transition == "clean":
+                launch.clean(config, task.task_id, job_id)
+        return selected
+
+    monkeypatch.setattr(job_queries, "_select_attempt", transition_after_observation)
+    request = {
+        "target": {"task_id": 41, "job_id": job_id},
+        "projection": projection,
+        "attempt_limit": 1,
+    }
+    if projection == "log":
+        request.update(offset=1, max_bytes=4)
+    response = call(server, "jobs.get", request)
+    assert response["result"]["outcome"] == "ok", response
+    data = response["data"]
+    assert transitioned and data["attempt"] == (2 if has_attempt else 0)
+    assert data["state"]["phase"] == ("succeeded" if has_attempt else "running")
+    assert [entry["attempt"] for entry in data["attempts"]] == (
+        [1] if has_attempt else []
+    )
+    assert data["next_attempt_offset"] == (1 if has_attempt else None)
+    if projection == "log":
+        assert data["log"]["attempt"] == data["attempt"]
+        assert data["log"]["content"] == ("elec" if has_attempt else "")
+        assert data["log"]["next_offset"] == (5 if has_attempt else None)
+    else:
+        assert data["result"]["page"]["attempt"] == data["attempt"]
+        assert data["result"]["value"] == ({"edition": 2} if has_attempt else None)
 
 
 def test_wait_reports_terminal_running_or_queued_from_the_queue(
