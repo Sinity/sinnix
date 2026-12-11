@@ -143,10 +143,11 @@ let
         mcp_args=(--mcp-config "$MCP_CONFIG" --strict-mcp-config)
       fi
       ${lib.optionalString (!workspaceAccess) ''
+          export POLYLOGUE_HOOK_CONTEXT=off
         if [ ! -r "$MCP_CONFIG" ]; then
-          echo "Managed Shell MCP profile unavailable" >&2
-          exit 1
-        fi
+            echo "Managed Shell MCP profile unavailable" >&2
+            exit 1
+          fi
       ''}
       claude_args=("''${mcp_args[@]}")
     ''

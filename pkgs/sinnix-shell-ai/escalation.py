@@ -64,6 +64,7 @@ async def launch(command, *, interrupt=signal.SIGTERM):
     executable = Path.home() / ".local/bin" / command[0]
     process = await asyncio.create_subprocess_exec(
         executable, *command[1:], cwd="/", limit=MAX_RECORD,
+        env={**os.environ, "POLYLOGUE_HOOK_CONTEXT": "off"},
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
     )
