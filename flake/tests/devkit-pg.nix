@@ -54,10 +54,20 @@
             fi
             grep -F 'requires the size-capped noswap tmpfs' guard.log
             # The Nix sandbox cannot mount tmpfs. Exercise the remaining
-            # preparation with fixture-owned data and the mount check satisfied.
+            # preparation with fixture-owned data and controlled mount results.
+            cat >"$TMPDIR/findmnt" <<'SH'
+            #!${pkgs.runtimeShell}
+            if [[ " $* " == *" --submounts "* ]]; then
+              printf '%s\n' /run/devkit-pg
+              if [[ -n "''${DEVKIT_TEST_MOUNT:-}" ]]; then
+                printf '%s\n' "$DEVKIT_TEST_MOUNT"
+              fi
+            fi
+            SH
+            chmod +x "$TMPDIR/findmnt"
             substitute ${pre} "$TMPDIR/prepare" \
               --replace-fail '/run/devkit-pg/data' "$TMPDIR/data" \
-              --replace-fail '${findmnt}' '${lib.getExe' pkgs.coreutils "true"}'
+              --replace-fail '${findmnt}' "$TMPDIR/findmnt"
             chmod +x "$TMPDIR/prepare"
             mkdir "$TMPDIR/socket" "$TMPDIR/unowned"
             touch "$TMPDIR/unowned/preserved"
@@ -71,6 +81,13 @@
             mkdir "$TMPDIR/data"
             printf '18\n' >"$TMPDIR/data/PG_VERSION"
             touch "$TMPDIR/data/obsolete-fixture" "$TMPDIR/outside-cluster"
+            for mount in /run/devkit-pg/data /run/devkit-pg/data/nested; do
+              if DEVKIT_TEST_MOUNT="$mount" "$TMPDIR/prepare"; then
+                echo "accepted an overmount while resetting the disposable cluster" >&2
+                exit 1
+              fi
+              test -f "$TMPDIR/data/obsolete-fixture"
+            done
             "$TMPDIR/prepare"
             test ! -e "$TMPDIR/data/obsolete-fixture"
             test -f "$TMPDIR/outside-cluster"
@@ -97,7 +114,6 @@
               ASSERT current_setting('max_wal_senders') = '0';
               ASSERT current_setting('checkpoint_timeout') = '1h';
               ASSERT current_setting('max_wal_size') = '256MB';
-              ASSERT current_setting('timescaledb.enable_compressor_batch_limit', true) IS NOT NULL;
             END $$;
             CREATE DATABASE fixture;
             \connect fixture

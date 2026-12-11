@@ -45,6 +45,11 @@ let
     fi
     # The mount guard confines this to the disposable test cluster.
     # Major-version compatibility does not preserve extension SQL versions.
+    if ! mounts=$(${lib.getExe' pkgs.util-linux "findmnt"} --mountpoint ${dataDir} --submounts --raw --noheadings --output TARGET) ||
+       [ "$mounts" != "${dataDir}" ]; then
+      echo "devkit-pg refuses to reset a test cluster with additional mounts" >&2
+      exit 1
+    fi
     ${pkgs.coreutils}/bin/rm -rf --one-file-system -- "$data"
     ${postgres}/bin/initdb --no-sync --no-locale --auth=trust --data-checksums -D "$data" >/dev/null
     ${pkgs.coreutils}/bin/ln -s -- "${postgres}" "$package_marker"
