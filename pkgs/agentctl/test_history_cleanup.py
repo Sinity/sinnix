@@ -1,5 +1,6 @@
-"""Queue cleanup removes terminal entries and keeps each job's retained bytes."""
+"""Queue cleanup preserves terminal results and exact job output."""
 
+import json
 from pathlib import Path
 
 from agentctl import job_queries, launch
@@ -25,13 +26,33 @@ def test_terminal_cleanup_releases_queue_only_preserving_raw_outputs(
     fake_pueue, config, project_root
 ):
     task, log, result = completed(fake_pueue, config, project_root)
-    fake_pueue._set(task.task_id, ended_at="2026-09-03T08:10:00+00:00")
+    ended_at = "2026-09-03T08:10:00+00:00"
+    fake_pueue._set(task.task_id, ended_at=ended_at)
     input_path = job_queries.launch_input_path(task)
-    before = (input_path.read_bytes(), log.read_bytes(), result.read_bytes())
+    before = json.loads(input_path.read_bytes())
+    output_before = (log.read_bytes(), result.read_bytes())
     cleaned = launch.clean_terminal(config)
     assert [row["task_id"] for row in cleaned] == [task.task_id]
     assert fake_pueue.task(task.task_id) is None
-    assert (input_path.read_bytes(), log.read_bytes(), result.read_bytes()) == before
+    retained = json.loads(input_path.read_bytes())
+    assert retained.pop("terminal_without_attempt") == {
+        "phase": "succeeded",
+        "terminal": True,
+        "exit_code": 0,
+        "result": "Success",
+        "started_at": task.started_at,
+        "ended_at": ended_at,
+    }
+    assert retained == before
+    assert (log.read_bytes(), result.read_bytes()) == output_before
+    waited = job_queries.wait(
+        task.task_id, config=config, job_id=job_queries.job_id_of(task)
+    )
+    assert (waited["phase"], waited["attempt"], waited["queue_present"]) == (
+        "succeeded",
+        0,
+        False,
+    )
     assert (
         job_queries.logs(config, task.task_id, job_id=job_queries.job_id_of(task))
         == "original output\n"

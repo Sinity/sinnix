@@ -218,7 +218,8 @@ widths. `job wait` observes completion; an expired wait exits 4 without
 cancelling the job.
 If a queue task ends before the runner allocates an attempt, cleaning it
 retains the final queue outcome. Any preceding run's result is still
-available by its attempt number.
+available by its attempt number. Cleanup can retain the queue identity
+before the submitting client receives its acknowledgement.
 
 Cached operations keep Git observations from the start and end of execution.
 A successful cached result is reused only when both show the requested clean

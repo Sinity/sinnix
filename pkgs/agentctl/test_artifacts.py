@@ -311,6 +311,71 @@ def test_durable_idempotent_request_reconciles_acceptance_and_survives_clean(
         )
 
 
+@pytest.mark.parametrize("overlap", ["initial", "lost", "reconciliation", "scan"])
+def test_cleanup_during_queue_ack_preserves_the_only_terminal_result(
+    config, fake_pueue, project_root, monkeypatch, overlap
+):
+    project = load_project_adapter(project_root)
+    key = "fixture-request"
+    add = pueue.add
+
+    def clean(task_id):
+        observed = launch.clean(config, task_id)
+        assert (observed["phase"], observed["attempt"], observed["exit_code"]) == (
+            "failed",
+            0,
+            23,
+        )
+
+    def finish_before_ack(**kwargs):
+        task_id = add(**kwargs)
+        fake_pueue.fail(task_id, exit_code=23)
+        if overlap in {"initial", "lost"}:
+            clean(task_id)
+        if overlap != "initial":
+            raise pueue.PueueError("acknowledgement lost")
+        return task_id
+
+    monkeypatch.setattr(pueue, "add", finish_before_ack)
+    if overlap == "initial":
+        started = launch.start_operation(
+            config, project, project.operation("verify"), idempotency_key=key
+        )
+        assert (started["phase"], started["attempt"], started["exit_code"]) == (
+            "failed",
+            0,
+            23,
+        )
+    else:
+        with pytest.raises(launch.EnqueueUncertain):
+            launch.start_operation(
+                config, project, project.operation("verify"), idempotency_key=key
+            )
+
+    if overlap in {"reconciliation", "scan"}:
+        tasks = pueue.tasks
+
+        def clean_while_reconciling():
+            snapshot = tasks()
+            if snapshot:
+                clean(next(iter(snapshot)))
+            return snapshot if overlap == "reconciliation" else {}
+
+        monkeypatch.setattr(pueue, "tasks", clean_while_reconciling)
+
+    recovered = launch.start_operation(
+        config, project, project.operation("verify"), idempotency_key=key
+    )
+    assert recovered["reused"] and recovered["queue_present"] is False
+    assert (recovered["task_id"], recovered["attempt"], recovered["exit_code"]) == (
+        1,
+        0,
+        23,
+    )
+    assert recovered["phase"] == "failed"
+    assert len(fake_pueue.added) == 1
+
+
 def test_keyed_shell_launch_reuses_exact_job_and_refuses_changed_request(
     config: Config, fake_pueue: FakePueue, project_root: Path
 ):

@@ -375,8 +375,7 @@ def enqueue(
     except PueueError as error:
         raise EnqueueUncertain(job_id, error) from error
     queued = time.monotonic()
-    launch["queue_task_id"] = task_id
-    write_input(input_path, launch)
+    _acknowledge_launch(config, input_path, task_id)
     acknowledged = time.monotonic()
     if acknowledged - prepare_started >= 5:
         logging.getLogger(__name__).warning(
@@ -391,7 +390,7 @@ def enqueue(
     view = (
         job_queries.job_view(task)
         if task is not None
-        else {"task_id": task_id, "label": label, "job_id": job_id}
+        else job_queries.get_job(task_id, config, job_id)
     )
     view.update(job_queries.launch_selection(launch))
     return view
@@ -497,6 +496,43 @@ def _idempotent_job_id(key: str) -> str:
     return "request-" + hashlib.sha256(key.encode()).hexdigest()
 
 
+def _retained_launch(path: Path) -> dict[str, Any] | None:
+    raw = job_queries.read_bounded(path, job_queries.MAX_LAUNCH_INPUT_BYTES)
+    if raw is None:
+        if path.exists():
+            raise job_queries.JobError(f"unreadable launch {path.stem}")
+        return None
+    try:
+        document = json.loads(raw)
+    except (ValueError, UnicodeDecodeError) as error:
+        raise job_queries.JobError(f"invalid launch {path.stem}") from error
+    if not isinstance(document, dict):
+        raise job_queries.JobError(f"invalid launch {path.stem}")
+    return document
+
+
+def _acknowledge_launch(config: Config, path: Path, task_id: int) -> dict[str, Any]:
+    """Bind the accepted queue entry without overwriting a terminal observation."""
+    log = config.jobs_dir / f"{path.stem}.log"
+    root = artifacts.root_for(log)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / ".allocation.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = _retained_launch(path)
+        if (
+            current is None
+            or current.get("job_id") != path.stem
+            or current.get("log_path") != str(log)
+        ):
+            raise job_queries.JobError(
+                f"cannot acknowledge retained launch {path.stem}"
+            )
+        if "queue_task_id" not in current:
+            current["queue_task_id"] = task_id
+            write_input(path, current)
+    return current
+
+
 def lookup_operation_request(
     config: Config, idempotency_key: str, request_digest: str | None = None
 ) -> dict[str, Any] | None:
@@ -507,22 +543,11 @@ def lookup_operation_request(
     """
     job_id = _idempotent_job_id(idempotency_key)
     path = config.inputs_dir / f"{job_id}.json"
-    raw = job_queries.read_bounded(path, job_queries.MAX_LAUNCH_INPUT_BYTES)
-    if raw is None:
-        if path.exists():
-            raise job_queries.JobError(f"unreadable idempotent launch {job_id}")
+    document = _retained_launch(path)
+    if document is None:
         return None
-    try:
-        document = json.loads(raw)
-    except (ValueError, UnicodeDecodeError) as error:
-        raise job_queries.JobError(f"invalid idempotent launch {job_id}") from error
-    if (
-        not isinstance(document, dict)
-        or document.get("idempotency_key") != idempotency_key
-        or (
-            request_digest is not None
-            and document.get("request_digest") != request_digest
-        )
+    if document.get("idempotency_key") != idempotency_key or (
+        request_digest is not None and document.get("request_digest") != request_digest
     ):
         raise job_queries.JobError(f"idempotent launch identity mismatch for {job_id}")
     task_id = document.get("queue_task_id")
@@ -537,8 +562,10 @@ def lookup_operation_request(
         )
         if task is not None:
             task_id = task.task_id
-            document["queue_task_id"] = task_id
-            write_input(path, document)
+            document = _acknowledge_launch(config, path, task_id)
+        else:
+            # Cleanup may have removed the task after the first input read.
+            document = _retained_launch(path) or document
     else:
         task = pueue.task(task_id) if isinstance(task_id, int) else None
     if task is not None and job_queries.job_id_of(task) != job_id:
@@ -633,21 +660,11 @@ def start_operation(
     with (config.inputs_dir / f"{job_id}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = config.inputs_dir / f"{job_id}.json"
-        raw = job_queries.read_bounded(path, job_queries.MAX_LAUNCH_INPUT_BYTES)
-        if raw is not None:
-            try:
-                previous = json.loads(raw)
-            except (ValueError, UnicodeDecodeError) as error:
-                raise job_queries.JobError(
-                    f"invalid idempotent launch {job_id}"
-                ) from error
-            if (
-                not isinstance(previous, dict)
-                or previous.get("request_digest") != fingerprint
-            ):
-                raise job_queries.JobError(
-                    "idempotency_key was already used for a different launch request"
-                )
+        previous = _retained_launch(path)
+        if previous is not None and previous.get("request_digest") != fingerprint:
+            raise job_queries.JobError(
+                "idempotency_key was already used for a different launch request"
+            )
         existing = lookup_operation_request(config, idempotency_key)
         if existing is not None:
             return existing
@@ -1022,10 +1039,14 @@ def clean(config: Config, task_id: int, job_id: str | None = None) -> dict[str, 
             if path is not None and (
                 document := job_queries.read_launch_input(config, task)
             ):
+                retained = dict(document)
+                # This live terminal entry proves which task was submitted
+                # even if the submitting client lost its acknowledgement.
+                retained.setdefault("queue_task_id", task_id)
                 if view["attempt"] == 0:
                     # The queue is the only owner of this terminal observation.
                     # Retain it even when this launch has no runner receipts.
-                    document["terminal_without_attempt"] = {
+                    retained["terminal_without_attempt"] = {
                         key: view[key]
                         for key in (
                             "phase",
@@ -1036,10 +1057,10 @@ def clean(config: Config, task_id: int, job_id: str | None = None) -> dict[str, 
                             "ended_at",
                         )
                     }
-                    write_input(path, document)
-                elif "terminal_without_attempt" in document:
-                    del document["terminal_without_attempt"]
-                    write_input(path, document)
+                else:
+                    retained.pop("terminal_without_attempt", None)
+                if retained != document:
+                    write_input(path, retained)
             pueue.remove([task_id])
     return {**view, "cleaned": True, "removed": [], "retained": True}
 
