@@ -77,8 +77,9 @@ def test_get_monitors_parses_list() -> None:
     assert monitors == [{"id": 0, "name": "DP-3", "width": 3840, "height": 2160}]
 
 
-def test_get_monitors_empty_on_failure() -> None:
-    assert get_monitors(lambda args: None) == []
+def test_get_monitors_distinguishes_no_outputs_from_query_failure() -> None:
+    assert get_monitors(lambda args: "[]") == []
+    assert get_monitors(lambda args: None) is None
 
 
 def test_monitor_name_for_id_matches() -> None:

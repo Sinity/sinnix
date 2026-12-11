@@ -4,6 +4,26 @@ lib.types.submodule {
   options = {
     name = lib.mkOption { type = lib.types.str; };
     path = lib.mkOption { type = lib.types.str; };
+    committedEnvelope = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Read freshness from the capture writer's post-sync day-file checkpoint.
+        The output name is the native envelope lane name.
+      '';
+    };
+    producerOutcome = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            path = lib.mkOption { type = lib.types.str; };
+            maxAgeSeconds = lib.mkOption { type = lib.types.ints.positive; };
+          };
+        }
+      );
+      default = null;
+      description = "Ephemeral producer attempt outcome, observed separately from committed output.";
+    };
     producerProgressPath = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;

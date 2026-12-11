@@ -77,7 +77,21 @@ def _window_key(window: dict | None) -> str:
 
 
 def run(args: argparse.Namespace) -> int:
+    def record_outcome(outcome: str) -> None:
+        if args.outcome_path is None:
+            return
+        try:
+            write_json_atomic(
+                args.outcome_path, {"ts": time.time(), "outcome": outcome}, mode=0o600
+            )
+        except OSError as exc:
+            print(
+                f"sinnix-capture-screen: cannot report outcome: {exc}", file=sys.stderr
+            )
+
+    record_outcome("starting")
     if not args.runtime_dir or not args.instance_signature:
+        record_outcome("compositor-environment-failed")
         print(
             "sinnix-capture-screen: --runtime-dir/--instance-signature are unset and "
             "XDG_RUNTIME_DIR/HYPRLAND_INSTANCE_SIGNATURE are not in the environment "
@@ -91,6 +105,7 @@ def run(args: argparse.Namespace) -> int:
         sock = hypr.connect_socket2(sock_path)
         sock.setblocking(False)
     except OSError as exc:
+        record_outcome("compositor-connection-failed")
         print(
             f"sinnix-capture-screen: cannot connect to Hyprland socket2 at {sock_path}: {exc}",
             file=sys.stderr,
@@ -122,26 +137,42 @@ def run(args: argparse.Namespace) -> int:
     seq = 0
 
     def do_capture(trigger: str) -> None:
-        nonlocal last_capture_ts, seq, unavailable_monitor
+        nonlocal last_capture_ts
         attempt_now = time.monotonic()
         if not attempt_gate.allow(attempt_now):
             return
         now = time.time()
         last_capture_ts = now
+        try:
+            outcome = capture_frame(trigger, now)
+        except OSError:
+            record_outcome("capture-io-failed")
+            raise
+        if outcome.endswith("-failed"):
+            attempt_gate.record_failure(attempt_now)
+        elif outcome in ("unchanged", "published"):
+            attempt_gate.record_success()
+        record_outcome(outcome)
+
+    def capture_frame(trigger: str, now: float) -> str:
+        nonlocal seq, unavailable_monitor
         if throttle.blocked():
-            return
+            return "throttled"
         window = hypr.get_active_window(read_json)
         monitors = hypr.get_monitors(read_json)
+        if monitors is None:
+            return "monitor-query-failed"
+        if not monitors:
+            return "display-unavailable"
         monitor_name = (
             hypr.monitor_name_for_id(monitors, window.get("monitor_id"))
             if window
             else None
         )
-        if monitor_name is None and monitors:
+        if monitor_name is None:
             monitor_name = monitors[0].get("name")
         if monitor_name is None:
-            attempt_gate.record_failure(attempt_now)
-            return
+            return "monitor-query-failed"
 
         monitor = next(item for item in monitors if item.get("name") == monitor_name)
         if monitor.get("dpmsStatus") is False or monitor.get("disabled") is True:
@@ -153,7 +184,7 @@ def run(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
             unavailable_monitor = monitor_name
-            return
+            return "display-unavailable"
         unavailable_monitor = None
 
         geometry = window.get("geometry") if window else {}
@@ -167,25 +198,23 @@ def run(args: argparse.Namespace) -> int:
             args.grim_bin, monitor_name, grim_geometry
         )
         if png_bytes is None:
-            attempt_gate.record_failure(attempt_now)
             print(
                 f"sinnix-capture-screen: grim capture failed (trigger={trigger} "
                 f"monitor={monitor_name} geometry={grim_geometry}): {grim_error}",
                 file=sys.stderr,
             )
-            return
+            return "screencopy-failed"
 
         im = capture.load_image(png_bytes)
         gray = capture.image_to_phash_array(im)
         if is_degenerate_frame(gray):
-            attempt_gate.record_failure(attempt_now)
             print(
                 f"sinnix-capture-screen: refusing degenerate (flat/black) frame -- "
                 f"trigger={trigger} monitor={monitor_name} window={_window_key(window)}. "
                 "Check the compositor screencopy path before retrying.",
                 file=sys.stderr,
             )
-            return
+            return "frame-validation-failed"
 
         window_key = _window_key(window)
         new_hash = phash64(gray)
@@ -195,8 +224,7 @@ def run(args: argparse.Namespace) -> int:
             threshold=args.dedup_hamming_threshold,
         ):
             last_hash_by_window[window_key] = new_hash
-            attempt_gate.record_success()
-            return
+            return "unchanged"
         webp_bytes = capture.encode_webp(
             im, max_width=args.max_width, quality=args.quality
         )
@@ -212,7 +240,7 @@ def run(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
         if not allowed:
-            return
+            return "throttled"
 
         sha256 = hashlib.sha256(webp_bytes).hexdigest()
         seq += 1
@@ -238,11 +266,10 @@ def run(args: argparse.Namespace) -> int:
             filename=filename,
         )
         if written_path is None:
-            attempt_gate.record_failure(attempt_now)
-        else:
-            # A failed publication must remain eligible for an identical retry.
-            last_hash_by_window[window_key] = new_hash
-            attempt_gate.record_success()
+            return "publication-failed"
+        # A failed publication must remain eligible for an identical retry.
+        last_hash_by_window[window_key] = new_hash
+        return "published"
 
     event_pump = hypr.SocketEventPump(sock)
     try:
@@ -251,6 +278,7 @@ def run(args: argparse.Namespace) -> int:
             if capture_for_event_burst:
                 do_capture("hyprland-event")
             if socket_error is not None:
+                record_outcome("event-stream-failed")
                 print(f"sinnix-capture-screen: {socket_error}", file=sys.stderr)
                 return 1
 
@@ -272,6 +300,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="capture-screen")
     parser.add_argument("--capture-root", required=True, type=Path)
     parser.add_argument("--lane", default="screen-frames")
+    parser.add_argument("--outcome-path", type=Path)
     # Defaults come from the environment a systemd --user service tied to
     # graphical-session.target already inherits (UWSM/Hyprland populate
     # these at session start into the user manager's own environment, the

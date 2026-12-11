@@ -31,7 +31,7 @@ Preserved exactly, because they are contracts other things read:
   * the state file shape at /run/sinnix/health-state.json --
     `{key: {status, pending?, streak?, notified_at?}}`, keyed `service:<manager>:<unit>`,
     `socket:<manager>:<unit>`, `capture:<name>`, `payload:<name>`,
-    `publisher:<name>`, `mount:<path>`;
+    `producer:<name>`, `publisher:<name>`, `mount:<path>`;
   * confirm-2 debounce, the prune that only the full sweep may run, and the
     notification rules (recovery only if the outage was
     announced, everything else critical, an unresolved failure repeated daily).
@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from sinnix_lib.atomic_json import modify_json, read_json
+from sinnix_lib.capture_checkpoint import committed_envelope_time
 from sinnix_lib.ledger import append_jsonl, utc_ts
 from sinnix_lib.notify import notify_desktop, notify_phone
 from sinnix_lib.paths import runtime_dir
@@ -238,6 +239,11 @@ def describe(
         )
     if key == "capture_stale:healthy":
         age = evidence_field(evidence, "age_seconds")
+        if evidence_field(evidence, "freshness_witness") == "committed-envelope":
+            return (
+                f"{unit} has a committed observation",
+                f"Latest confirmed envelope is {humanize_duration(age or 0)} old.",
+            )
         if previous == "unproduced":
             return (
                 f"{unit} lane has produced for the first time",
@@ -249,6 +255,11 @@ def describe(
             f"Newest file is {humanize_duration(age or 0)} old.",
         )
     if key == "capture_stale:unproduced":
+        if evidence_field(evidence, "freshness_witness") == "committed-envelope":
+            return (
+                f"{unit} has no committed observations yet",
+                "Path: " + evidence_field(evidence, "path"),
+            )
         return (
             f"{unit} lane has never produced anything",
             "Its path holds no file at all, so this is not a quiet spell -- "
@@ -273,6 +284,16 @@ def describe(
             "The bounded scan did not find enough evidence to decide. This is "
             "neither a healthy result nor proof that the lane is empty or stale.\n"
             "Path: " + evidence_field(evidence, "path"),
+        )
+    if key == "capture_attempt:failed":
+        return (
+            f"{unit} capture attempt failed",
+            f"Producer outcome: {evidence_field(evidence, 'outcome')}.",
+        )
+    if key == "capture_attempt:healthy":
+        return (
+            f"{unit} capture attempts recovered",
+            "The producer completed an attempt.",
         )
     if key == "capture_payload:degenerate":
         return (
@@ -338,6 +359,10 @@ def _is_quiet(status: str, type_: str) -> bool:
         status == "healthy"
         or status in CALM_STATUSES
         or (type_ == "capture_stale" and status == "unknown")
+        or (
+            type_ == "capture_attempt"
+            and status in {"display-unavailable", "throttled", "unknown"}
+        )
     )
 
 
@@ -634,6 +659,90 @@ def _capture_is_fresh(stamp: float | None, now: float, limits: Sequence[float]) 
     )
 
 
+def _capture_limits(cadence: object, stale_after: object) -> list[float]:
+    # The lane's declared budget takes precedence over the cadence fallback.
+    if isinstance(stale_after, (int, float)):
+        return [stale_after]
+    if isinstance(cadence, (int, float)):
+        return [cadence * 2]
+    return []
+
+
+def _sweep_committed_envelopes(
+    path: str, name: str, lane: dict[str, Any], emitter: Emitter, now: float
+) -> None:
+    stamp, reason = committed_envelope_time(Path(path), name)
+    if stamp is not None and stamp > now:
+        stamp, reason = None, "envelope-time-in-future"
+    status = "unknown"
+    if reason == "committed":
+        limits = _capture_limits(
+            lane.get("expectedCadenceSeconds"), lane.get("expectedStaleAfterSeconds")
+        )
+        status = "healthy" if _capture_is_fresh(stamp, now, limits) else "stale"
+    elif reason == "no-envelope":
+        status = "unproduced"
+    age = "" if stamp is None else int(now) - int(stamp)
+    emitter.emit(
+        f"capture:{name}",
+        "capture_stale",
+        name,
+        status,
+        f"path={path};age_seconds={age};reason={reason};"
+        f"stale_after_seconds={lane.get('expectedStaleAfterSeconds', 'null')};"
+        "freshness_witness=committed-envelope",
+    )
+
+
+def sweep_capture_attempts(
+    captures: Iterable[dict[str, Any]], emitter: Emitter, now: float
+) -> None:
+    for lane in captures:
+        declaration = lane.get("producerOutcome")
+        if not isinstance(declaration, dict):
+            continue
+        path, max_age = declaration.get("path"), declaration.get("maxAgeSeconds")
+        name = str(lane.get("name") or "")
+        if not isinstance(path, str) or not isinstance(max_age, int):
+            continue
+        try:
+            reading = read_json(path)
+        except OSError:
+            reading = None
+        outcome = "unknown"
+        age = None
+        if isinstance(reading, dict):
+            ts = reading.get("ts")
+            if type(ts) in (int, float) and now - max_age <= ts <= now:
+                age = int(now - ts)
+                outcome = reading.get("outcome")
+        status = "unknown"
+        if outcome in ("published", "unchanged"):
+            status = "healthy"
+        elif outcome in ("display-unavailable", "throttled"):
+            status = outcome
+        elif outcome in (
+            "compositor-environment-failed",
+            "compositor-connection-failed",
+            "monitor-query-failed",
+            "screencopy-failed",
+            "frame-validation-failed",
+            "publication-failed",
+            "capture-io-failed",
+            "event-stream-failed",
+        ):
+            status = "failed"
+        else:
+            outcome = "unknown"
+        emitter.emit(
+            f"producer:{name}",
+            "capture_attempt",
+            name,
+            status,
+            f"outcome={outcome};age_seconds={'' if age is None else age}",
+        )
+
+
 def sweep_captures(
     captures: Iterable[dict[str, Any]], emitter: Emitter, now: float
 ) -> None:
@@ -668,6 +777,9 @@ def sweep_captures(
         name = str(lane.get("name") or "")
         if not path:
             continue
+        if lane.get("committedEnvelope") is True:
+            _sweep_committed_envelopes(path, name, lane, emitter, now)
+            continue
         marker_path = lane.get("producerProgressPath")
         scan_budget = PROBE_STAT_BUDGET - int(
             isinstance(marker_path, str) and bool(marker_path)
@@ -691,12 +803,7 @@ def sweep_captures(
         # budget is declared. Applying both let a 20 s cadence override a
         # 30 min budget, so a phone that batches uploads read as stale
         # every few minutes.
-        if isinstance(stale_after, (int, float)):
-            limits = [stale_after]
-        elif isinstance(cadence, (int, float)):
-            limits = [cadence * 2]
-        else:
-            limits = []
+        limits = _capture_limits(cadence, stale_after)
 
         marker_stamp: float | None = None
         marker_reason: str | None = None
@@ -1199,7 +1306,9 @@ def sweep(
     ]
     sockets = observed(inventory, "socket")
     properties = unit_properties([*services, *sockets], prober)
-    sweep_captures(captures, emitter, time.time() if now is None else now)
+    now = time.time() if now is None else now
+    sweep_captures(captures, emitter, now)
+    sweep_capture_attempts(captures, emitter, now)
     sweep_payloads(captures, emitter)
     sweep_probes(captures, emitter)
     sweep_mounts(mounts_of(inventory), emitter)

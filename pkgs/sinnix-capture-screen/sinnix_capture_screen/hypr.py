@@ -161,9 +161,13 @@ def get_active_window(read_json: HyprctlJsonReader) -> dict | None:
     }
 
 
-def get_monitors(read_json: HyprctlJsonReader) -> list[dict]:
+def get_monitors(read_json: HyprctlJsonReader) -> list[dict] | None:
     data = _parse_json(read_json(["monitors"]))
-    return data if isinstance(data, list) else []
+    return (
+        data
+        if isinstance(data, list) and all(isinstance(m, dict) for m in data)
+        else None
+    )
 
 
 def monitor_name_for_id(monitors: list[dict], monitor_id: Any) -> str | None:

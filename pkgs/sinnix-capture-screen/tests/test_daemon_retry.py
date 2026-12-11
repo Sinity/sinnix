@@ -25,6 +25,8 @@ def test_failed_frame_publication_does_not_suppress_identical_retry(
     image.save(png, format="PNG")
     iteration = 0
     now = time.time()
+    outcome_path = tmp_path / "outcome.json"
+    outcomes = []
 
     class Socket:
         closed = False
@@ -46,6 +48,7 @@ def test_failed_frame_publication_does_not_suppress_identical_retry(
 
         def poll(self, timeout):
             nonlocal iteration
+            outcomes.append(json.loads(outcome_path.read_text())["outcome"])
             iteration += 1
             closed = iteration == (5 if unavailable else 4)
             return False, "Hyprland socket2 closed" if closed else None
@@ -134,17 +137,25 @@ def test_failed_frame_publication_does_not_suppress_identical_retry(
             str(tmp_path),
             "--instance-signature",
             "fixture",
+            "--outcome-path",
+            str(outcome_path),
             "--periodic-floor-seconds",
             "1",
         ]
     )
     assert daemon.run(args) == 1  # Controlled socket close ends the loop.
     assert sock.closed
+    assert json.loads(outcome_path.read_text())["outcome"] == "event-stream-failed"
+    assert outcomes[0] == "starting"
     if unavailable.get("budget_blocked"):
+        assert outcomes[1:] == ["throttled"] * 4
         assert not grabs
         assert not writes
         assert "DAILY VOLUME CEILING STILL TRIPPED" in capsys.readouterr().err
         return
+    if unavailable:
+        assert outcomes[1] == "display-unavailable"
+    assert outcomes[-3:] == ["publication-failed", "published", "unchanged"]
     assert len(grabs) == 3
     assert len(writes) == 2  # Failed first write retried; successful frame deduped.
     assert writes[0]["webp_bytes"] == writes[1]["webp_bytes"]

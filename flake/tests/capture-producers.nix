@@ -52,6 +52,11 @@
       notifications =
         enabled.home-manager.users.${enabled.sinnix.user.name}.systemd.user.services.sinnix-capture-notifications;
       poller = enabled.systemd.user.services.sinnix-capture-awair;
+      screen = lib.findFirst (
+        row: row.name == "screen-frames"
+      ) null enabled.sinnix.runtime.inventory.captures;
+      screenService =
+        enabled.home-manager.users.${enabled.sinnix.user.name}.systemd.user.services.sinnix-capture-screen.Service;
       producerServices = lib.mapAttrsToList (
         name: producer:
         if producer.poll != null then
@@ -104,6 +109,11 @@
         assert notifications.Unit.After == [ "default.target" ];
         assert !(notifications.Unit ? PartOf);
         assert notifications.Install.WantedBy == [ "default.target" ];
+        assert screen.producer.unit == "sinnix-capture-screen.service";
+        assert screen.committedEnvelope && screen.expectedCadence == "event-driven";
+        assert !(screen ? expectedStaleAfterSeconds);
+        assert screen.producerOutcome.maxAgeSeconds == 300;
+        assert builtins.any (lib.hasInfix screen.producerOutcome.path) screenService.ExecStart;
         assert
           (builtins.head enabled.sinnix.runtime.units.capture-notifications.captures).staleAfterSeconds
           == 86400;

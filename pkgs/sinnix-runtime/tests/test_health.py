@@ -131,6 +131,59 @@ class CaptureRecorder:
         self.events.append((key, "held", ""))
 
 
+def test_committed_capture_and_attempt_outcome_are_independent(tmp_path):
+    now = 2000
+    directory = tmp_path / "screen-frames"
+    attempt_path = tmp_path / "outcome.json"
+    lanes = [
+        {
+            "name": "screen-frames",
+            "path": str(directory),
+            "committedEnvelope": True,
+            "producerOutcome": {"path": str(attempt_path), "maxAgeSeconds": 300},
+        }
+    ]
+
+    def observe(expected_commit, expected_attempt, expected_age=""):
+        recorder = CaptureRecorder()
+        health.sweep_captures(lanes, recorder, now)
+        health.sweep_capture_attempts(lanes, recorder, now)
+        assert [(key, status) for key, status, _ in recorder.events] == [
+            ("capture:screen-frames", expected_commit),
+            ("producer:screen-frames", expected_attempt),
+        ]
+        assert (
+            health.evidence_field(recorder.events[0][2], "age_seconds") == expected_age
+        )
+
+    observe("unknown", "unknown")
+    (directory / "frames").mkdir(parents=True)
+    (directory / "frames" / "orphan.webp").write_bytes(b"unpaired")
+    (directory / "throttle-state.json").write_text("{}")
+    write_json_atomic(attempt_path, {"ts": now, "outcome": "publication-failed"})
+    observe("unproduced", "failed")
+
+    day = directory / "screen-frames-19700101.jsonl"
+    day.write_bytes(b'{"ts":1000}\n')
+    checkpoint = day.with_suffix(".jsonl.hw")
+    observe("unknown", "failed")  # Legacy or interrupted before checkpoint.
+    checkpoint.write_text(f"{day.stat().st_size:020d} {1000.0:032.9f}\n")
+    for outcome, status in (
+        ("unchanged", "healthy"),
+        ("display-unavailable", "display-unavailable"),
+        ("throttled", "throttled"),
+        ("publication-failed", "failed"),
+    ):
+        write_json_atomic(attempt_path, {"ts": now, "outcome": outcome})
+        observe("healthy", status, "1000")
+
+    write_json_atomic(attempt_path, {"ts": now - 301, "outcome": "unchanged"})
+    observe("healthy", "unknown", "1000")
+    with day.open("ab") as pending:
+        pending.write(b'{"ts":1999}\n')
+    observe("unknown", "unknown", "1000")
+
+
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(health, "mount_usage_percent", lambda path: 96)

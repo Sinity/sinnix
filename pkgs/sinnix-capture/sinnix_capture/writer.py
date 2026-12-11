@@ -39,14 +39,11 @@ from tempfile import TemporaryDirectory
 
 from sinnix_lib import ledger
 from sinnix_lib.atomic import atomic_publish
+from sinnix_lib.capture_checkpoint import HW_FORMAT, HW_WIDTH
 from sinnix_lib.layout import capture_lane_path
 from sinnix_lib.lock import flock
 
 from .envelope import build_envelope
-
-# Readers (the gateway's activity query) parse this exact width; keep in step.
-HW_FORMAT = "{:020d} {:032.9f}\n"
-HW_WIDTH = len(HW_FORMAT.format(0, 0.0))
 
 # Index entries republished per sync when recovering an interrupted batch.
 RECOVERY_CHUNK = 1000

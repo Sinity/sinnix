@@ -10,6 +10,7 @@ from sinnix_capture.envelope import SCHEMA, SCHEMA_VERSION, build_envelope
 from sinnix_capture.writer import HW_WIDTH, RECOVERY_CHUNK, CaptureWriter, _max_ts
 from sinnix_lib import ledger
 from sinnix_lib.atomic import atomic_publish
+from sinnix_lib.capture_checkpoint import committed_envelope_time
 
 
 def test_new_capture_data_is_private_even_with_permissive_umask(tmp_path):
@@ -212,6 +213,7 @@ def test_payload_failure_keeps_allocated_sequence_and_index_behind(
             writer.write({"n": 1}, ts=1_700_000_000.0)
     assert (tmp_path / "lane-f" / "lane-f.seq").read_text() == "1\n"
     assert not writer._index_path.exists()
+    assert committed_envelope_time(writer.lane_dir, "lane-f") == (None, "no-envelope")
     assert (
         CaptureWriter(tmp_path, "lane-f").write({"n": 2}, ts=1_700_000_001.0)["seq"]
         == 2
@@ -233,6 +235,11 @@ def test_index_failure_recovers_retained_payload_before_retry(
         patch.setattr(ledger, "append_jsonl_records", fail_index)
         with pytest.raises(OSError, match="index failure"):
             writer.write({"n": 1}, ts=1_700_000_000.0)
+    assert not writer._index_path.exists()
+    assert committed_envelope_time(writer.lane_dir, "lane-i") == (
+        1_700_000_000.0,
+        "committed",
+    )
     second = CaptureWriter(tmp_path, "lane-i").write({"n": 2}, ts=1_700_000_001.0)
     assert second["seq"] == 2
     assert [entry["seq"] for entry in ledger.iter_jsonl(writer._index_path)] == [1, 2]

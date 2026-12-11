@@ -40,6 +40,12 @@ let
     {
       inherit (capture) name path;
     }
+    // lib.optionalAttrs (capture.committedEnvelope or false) {
+      committedEnvelope = true;
+    }
+    // lib.optionalAttrs ((capture.producerOutcome or null) != null) {
+      inherit (capture) producerOutcome;
+    }
     // lib.optionalAttrs ((capture.producerProgressPath or null) != null) {
       inherit (capture) producerProgressPath;
     }
