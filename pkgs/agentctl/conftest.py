@@ -15,6 +15,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -250,7 +251,7 @@ class FakePueue:
             status="Done",
             result="Success",
             exit_code=exit_code,
-            ended_at="2026-09-03T08:10:00+00:00",
+            ended_at=datetime.now(UTC).isoformat(),
         )
 
     def fail(self, task_id: int, *, exit_code: int) -> None:
@@ -259,7 +260,7 @@ class FakePueue:
             status="Done",
             result="Failed",
             exit_code=exit_code,
-            ended_at="2026-09-03T08:10:00+00:00",
+            ended_at=datetime.now(UTC).isoformat(),
         )
 
     def dependency_fail(self, task_id: int) -> None:

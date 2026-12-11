@@ -967,6 +967,7 @@ def test_clean_all_terminal_leaves_running_and_foreign_tasks_alone(
     )
     fake_pueue.succeed(done["task_id"])
     fake_pueue.succeed(foreign)
+    fake_pueue._set(done["task_id"], ended_at="2026-09-03T08:10:00+00:00")
 
     cleaned = launch.clean_terminal(config)
 

@@ -143,6 +143,9 @@ otherwise reads name a checkout id from `projects.list`.
   operation through the same owner as `operations.run`. The result includes
   the applied checkout identity, diff, and verification job identity/artifact
   references; use `jobs.get`/`jobs.wait` for completion evidence and retained result/receipt references.
+For a follow-on that depends on one particular invocation, pass `attempt` to
+`jobs.wait` with `target.job_id`. The optional log page then reads the same
+invocation.
   A launch refusal is returned as `verification_error` with `applied: true`;
   the patch remains applied and must not be replayed. HEAD and dirty-hash
   preconditions should both come from the exported manifest.

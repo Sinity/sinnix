@@ -45,6 +45,11 @@ recorded runtime budget. Jobs with no known finite budget use one hour.
 When the waited job ends without success, both print its failure lines (nextest
 verdicts, compiler errors, panics with their message, refusals and the
 `recorded as run N` history pointer) and the log's last lines to stderr.
+`job wait TASK --job-id JOB --attempt N` selects a specific allocated
+invocation. Its terminal result comes from that attempt's retained receipt or
+confirmed cancellation, even if the queue has been retried or cleaned. If the
+attempt has no terminal evidence and the queue no longer runs it, the wait
+refuses. A later attempt cannot satisfy the wait.
 The project is `--project`, a leading positional naming a project or checkout
 path, or the checkout around the working directory. Inside a checkout,
 AgentCTL uses its nearest descriptor. A project named by id from inside
@@ -207,6 +212,9 @@ The runner stops a previous unit with the same job name before creating
 scratch or starting the new command. Other job units are left to pueue's group
 widths. `job wait` observes completion; an expired wait exits 4 without
 cancelling the job.
+If a restarted queue task ends before the runner allocates another attempt,
+cleaning it retains the final queue outcome. The preceding run's result is
+still available by its attempt number.
 
 Cached operations keep Git observations from the start and end of execution.
 A successful cached result is reused only when both show the requested clean

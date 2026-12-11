@@ -15,13 +15,14 @@ import pwd
 import re
 import subprocess
 import time
-import tomllib
 import uuid
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+import tomllib
 from sinnix_lib.atomic import atomic_publish
 
 from . import artifacts, gitcmd, job_queries, pueue
@@ -937,7 +938,8 @@ def cancel(
     with (root / ".allocation.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         task = job_queries.task_by_id(task_id, job_id)
-        current = job_queries.artifact_view(config, task)["attempt"]
+        number = artifacts.attempt_for_start(document, task.started_at)
+        current = number if task.started_at is not None else 0
         if expected_attempt is not None and current != expected_attempt:
             raise job_queries.JobError(
                 f"execution attempt changed: expected {expected_attempt}, found {current}"
@@ -953,7 +955,6 @@ def cancel(
             }
         unfinished = job_queries.unfinished_attempt(config, task)
         started = task.started_at is not None or unfinished
-        number = artifacts.attempt_for_start(document, task.started_at)
         request = _record_cancellation(
             document,
             number if task.started_at is not None else 0,
@@ -1030,13 +1031,49 @@ def _record_cancellation(
 def clean(config: Config, task_id: int, job_id: str | None = None) -> dict[str, Any]:
     """Remove a terminal queue entry, keeping its input and output."""
     task = job_queries.read_task(config, task_id, job_id)
-    if task.status != "Archived" and not task.terminal:
-        raise job_queries.JobError(
-            f"task {task_id} is still {task.status.lower()}; cancel it first"
-        )
-    view = job_queries.get_job(task_id, config, job_queries.job_id_of(task))
-    if task.status != "Archived":
-        pueue.remove([task_id])
+    job_id = job_queries.job_id_of(task)
+    path = job_queries.launch_input_path(task)
+    document = job_queries.read_launch_input(config, task)
+    log = document.get("log_path") if document else None
+    root = (
+        artifacts.root_for(Path(log))
+        if log and job_queries.owns_path(config, task, Path(log))
+        else None
+    )
+    if root is not None:
+        root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with (root / ".allocation.lock").open("a") if root else nullcontext() as lock:
+        if lock is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        task = job_queries.read_task(config, task_id, job_id)
+        if task.status != "Archived" and not task.terminal:
+            raise job_queries.JobError(
+                f"task {task_id} is still {task.status.lower()}; cancel it first"
+            )
+        view = job_queries._job_detail(config, task, None)
+        if task.status != "Archived":
+            if path is not None and (
+                document := job_queries.read_launch_input(config, task)
+            ):
+                if view["attempt"] == 0 and view["attempt_count"]:
+                    # This terminal observation would disappear with the queue
+                    # row. An older runner receipt cannot stand in for it.
+                    document["terminal_without_attempt"] = {
+                        key: view[key]
+                        for key in (
+                            "phase",
+                            "terminal",
+                            "exit_code",
+                            "result",
+                            "started_at",
+                            "ended_at",
+                        )
+                    }
+                    write_input(path, document)
+                elif "terminal_without_attempt" in document:
+                    del document["terminal_without_attempt"]
+                    write_input(path, document)
+            pueue.remove([task_id])
     return {**view, "cleaned": True, "removed": [], "retained": True}
 
 
@@ -1139,6 +1176,16 @@ def retry(
             if interrupted_start is not None:
                 _check_reboot_retry(task, document, interrupted_start)
             artifacts.cancellation_path(Path(log), 0).unlink(missing_ok=True)
+            next_number = artifacts.attempt_for_start(document, None)
+            artifacts.cancellation_path(Path(log), next_number).unlink(missing_ok=True)
+            cancel_marker_for(log).unlink(missing_ok=True)
+            path = job_queries.launch_input_path(task)
+            if path is not None and (
+                current := job_queries.read_launch_input(config, task)
+            ):
+                if "terminal_without_attempt" in current:
+                    del current["terminal_without_attempt"]
+                    write_input(path, current)
             pueue.restart(task_id)
     else:
         if not task.terminal:

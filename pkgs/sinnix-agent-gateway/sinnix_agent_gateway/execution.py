@@ -356,6 +356,7 @@ class LocalJobs:
             timeout_seconds=float(timeout_seconds),
             job_id=_job_id_argument(arguments),
             config=self.config,
+            attempt=arguments.get("attempt"),
         )
         return {
             **job_payload(self._with_queue(job)),

@@ -282,6 +282,34 @@ def test_a_wait_passes_the_job_id_as_a_filter(
     assert waited["job"]["job_id"] == "fixture-worker-abcd1234"
 
 
+@pytest.mark.parametrize("requested_attempt", [None, 2])
+def test_wait_pins_the_attempt_for_both_status_and_log(
+    tmp_path, monkeypatch, requested_attempt
+):
+    server, _, fake = make_server(tmp_path, monkeypatch)
+    job_id = "fixture-worker-abcd1234"
+    fake.responses["job.wait"] = {**DONE, "job_id": job_id, "attempt": 2}
+    fake.responses["job.logs"] = {
+        "task_id": "41",
+        "job_id": job_id,
+        "attempt": 2,
+        "content": "complete",
+    }
+    response = call(
+        server,
+        "jobs.wait",
+        {
+            "target": {"task_id": 41, "job_id": job_id},
+            "attempt": requested_attempt,
+            "output_offset": 0,
+        },
+    )["data"]
+    wait, logs = fake.calls[-2:]
+    assert wait.arguments.get("attempt") == requested_attempt
+    assert logs.arguments["attempt"] == 2
+    assert response["job"]["attempt"] == response["output"]["attempt"] == 2
+
+
 def test_an_answer_about_another_job_is_refused_whichever_identity_was_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

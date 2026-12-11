@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -363,6 +364,7 @@ def test_job_logs_reads_only_the_selected_task(
     jobs_dir = adapter.config.jobs_dir
     jobs_dir.mkdir(parents=True, exist_ok=True)
     log_path = jobs_dir / f"{job_id}.log"
+    started_at = datetime.now(UTC).isoformat()
     artifacts.begin({"log_path": str(log_path)}, "fixture-input")
     log_path.write_text(f"log of {job_id}")
     task = pueue.Task(
@@ -375,6 +377,8 @@ def test_job_logs_reads_only_the_selected_task(
         path=str(jobs_dir),
         dependencies=(),
         command=f"agentctl-run {jobs_dir / f'{job_id}.json'}",
+        started_at=started_at,
+        ended_at=datetime.now(UTC).isoformat(),
     )
     monkeypatch.setattr(pueue, "task", lambda task_id: task if task_id == 41 else None)
     monkeypatch.setattr(pueue, "log", lambda _task_id: "")
@@ -410,6 +414,7 @@ def test_job_logs_keeps_the_job_and_page_on_one_attempt(adapter, root, monkeypat
         path=str(root),
         dependencies=(),
         command=f"agentctl-run {path}",
+        started_at=datetime.now(UTC).isoformat(),
     )
     monkeypatch.setattr(pueue, "task", lambda task_id: selected)
     original_view = job_queries.artifact_view

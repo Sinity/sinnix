@@ -25,6 +25,7 @@ def test_terminal_cleanup_releases_queue_only_preserving_raw_outputs(
     fake_pueue, config, project_root
 ):
     task, log, result = completed(fake_pueue, config, project_root)
+    fake_pueue._set(task.task_id, ended_at="2026-09-03T08:10:00+00:00")
     input_path = job_queries.launch_input_path(task)
     before = (input_path.read_bytes(), log.read_bytes(), result.read_bytes())
     cleaned = launch.clean_terminal(config)

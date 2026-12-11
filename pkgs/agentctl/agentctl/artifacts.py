@@ -75,25 +75,39 @@ def attempts(launch: Mapping[str, Any]) -> list[dict[str, Any]]:
 def attempt_for_start(launch: Mapping[str, Any], started_at: str | None) -> int:
     """The invocation allocated since this queue start, or its next number."""
     records = attempts(launch)
-    if not records:
-        return 1
-    latest = records[-1]
-    if started_at is not None:
-        path = Path(latest["artifacts"]["log"]).parent / "attempt.json"
+    selected, _ = queue_attempt(records[-1:], started_at, None)
+    if selected is not None:
+        return selected["attempt"]
+    return records[-1]["attempt"] + 1 if records else 1
+
+
+def queue_attempt(
+    records: list[dict[str, Any]], started_at: str | None, ended_at: str | None
+) -> tuple[dict[str, Any] | None, int]:
+    """Find the attempt inside the observed queue generation's time interval."""
+    start, end = _timestamp(started_at), _timestamp(ended_at)
+    if start is None:
+        return None, records[-1]["attempt"] + 1 if records else 1
+    for record in reversed(records):
+        path = Path(record["artifacts"]["log"]).parent / "attempt.json"
         try:
-            allocated = datetime.fromisoformat(
-                json.loads(path.read_text())["started_at"]
-            )
-            started = datetime.fromisoformat(started_at)
-            if allocated.tzinfo is None:
-                allocated = allocated.replace(tzinfo=timezone.utc)
-            if started.tzinfo is None:
-                started = started.replace(tzinfo=timezone.utc)
-            if allocated >= started:
-                return latest["attempt"]
+            allocated = _timestamp(json.loads(path.read_text())["started_at"])
         except (OSError, ValueError, KeyError, TypeError):
-            pass
-    return latest["attempt"] + 1
+            allocated = None
+        if allocated is None or (end is not None and allocated > end):
+            continue
+        return (record if allocated >= start else None), record["attempt"] + 1
+    return None, 1
+
+
+def _timestamp(value: str | None) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+    if parsed is not None and parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 def begin(launch: Mapping[str, Any], launch_input: str) -> dict[str, Any]:

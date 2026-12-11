@@ -323,6 +323,11 @@ def parser() -> argparse.ArgumentParser:
     wait.add_argument("task_id", type=int)
     _job_id_option(wait)
     wait.add_argument(
+        "--attempt",
+        type=int,
+        help="wait for this allocated invocation's own result (requires --job-id)",
+    )
+    wait.add_argument(
         "--timeout-seconds",
         type=int,
         help="how long to wait (defaults to the operation's runtime budget)",
@@ -427,15 +432,21 @@ def _report_failure(config: Config, job: Mapping[str, Any]) -> None:
     and log tail on stderr, so the caller needs no second read."""
     if not job.get("terminal") or job.get("phase") == "succeeded":
         return
+    attempt = job.get("attempt")
+    if attempt == 0:
+        return
     try:
         task = job_queries.read_task(config, job["task_id"], job.get("job_id"))
-        lines = job_queries.failure_excerpt(config, task)
+        lines = job_queries.failure_excerpt(config, task, attempt=attempt)
     except (JobError, PueueError) as error:
         print(f"(log unavailable: {error})", file=sys.stderr)
         return
     for line in lines:
         print(f"  {line}", file=sys.stderr)
-    print(f"  full log: agentctl job logs {job['task_id']}", file=sys.stderr)
+    selection = (
+        f" --job-id {job['job_id']} --attempt {attempt}" if attempt is not None else ""
+    )
+    print(f"  full log: agentctl job logs {job['task_id']}{selection}", file=sys.stderr)
 
 
 def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
@@ -603,6 +614,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             timeout_seconds=arguments.timeout_seconds,
             job_id=arguments.job_id,
             config=config,
+            attempt=arguments.attempt,
         )
         out.read(
             waited,

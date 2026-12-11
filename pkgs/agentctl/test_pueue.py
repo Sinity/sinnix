@@ -864,6 +864,63 @@ def test_native_priority_is_retained_when_reading_a_task():
     assert pueue.Task.from_entry(payload).priority == 50
 
 
+def test_clean_retains_an_unallocated_retry_failure(live_pueue, config, tmp_path):
+    wrapper = tmp_path / "agentctl-run"
+    wrapper.write_text(
+        f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\n"
+        f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
+        "unset PUEUE_GROUP\n"
+        f'exec {sys.executable} -m agentctl.run "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    job_id = "fixture-retry-before-allocation"
+    path = config.inputs_dir / f"{job_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = {
+        "job_id": job_id,
+        "project_id": "fixture",
+        "label": "fixture:retry",
+        "operation": "retry",
+        "working_directory": str(tmp_path),
+        "argv": [sys.executable, "-c", 'print("first execution")'],
+        "timeout_seconds": 10,
+        "result_kind": "exit",
+        "log_path": str(tmp_path / "retry.log"),
+        "scratch": {"kind": "nvme", "path": str(tmp_path / "nvme" / job_id)},
+        "environment": {"PATH": os.environ["PATH"]},
+    }
+    path.write_text(json.dumps(document))
+    task_id = pueue.add(
+        group="default",
+        label=document["label"],
+        command=(str(wrapper), str(path)),
+        working_directory=tmp_path,
+    )
+    path.write_text(json.dumps({**document, "queue_task_id": task_id}))
+    first = job_queries.wait(task_id, config=config, job_id=job_id, timeout_seconds=10)
+    assert (first["phase"], first["attempt"]) == ("succeeded", 1), pueue.log(task_id)
+
+    wrapper.write_text("#!/bin/sh\nexit 23\n")
+    launch.retry(config, task_id, job_id)
+    failure = job_queries.wait(
+        task_id, config=config, job_id=job_id, timeout_seconds=10
+    )
+    assert (failure["phase"], failure["attempt"], failure["exit_code"]) == (
+        "failed",
+        0,
+        23,
+    )
+    launch.clean(config, task_id, job_id)
+    terminal = job_queries.wait(task_id, config=config, job_id=job_id)
+    pinned = job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)
+    assert (terminal["phase"], terminal["exit_code"], terminal["queue_present"]) == (
+        "failed",
+        23,
+        False,
+    )
+    assert (pinned["phase"], pinned["exit_code"]) == ("succeeded", 0)
+
+
 def test_reordered_queue_requires_the_current_numeric_id(
     live_pueue, config, project_root
 ):

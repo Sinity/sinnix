@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Callable
 
 import pytest
-from agentctl import cli, operator_view, pueue
+from agentctl import artifacts, cli, operator_view, pueue, run
 from agentctl.config import Config
 from conftest import FakePueue, read_launch, write_project
 
@@ -257,8 +257,9 @@ def test_job_get_renders_a_scratch_cleanup_failure(
     assert cli.main(["job", "start", "fixture", "check"]) == 0
     capsys.readouterr()
     job_id = Path(fake_pueue.added[0]["command"][1]).stem
-    outcome = cli_config.jobs_dir / f"{job_id}.attempts" / "1" / "output.outcome"
-    outcome.parent.mkdir(parents=True, exist_ok=True)
+    path = cli_config.inputs_dir / f"{job_id}.json"
+    attempt = artifacts.begin(json.loads(path.read_text()), str(path))
+    outcome = run.outcome_path_for(attempt["log_path"])
     outcome.write_text(
         json.dumps(
             {

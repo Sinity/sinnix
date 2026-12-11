@@ -567,6 +567,11 @@ def _logs(runtime: Runtime, inp: LogsInput) -> JobLog:
 
 class JobWaitInput(RequestControls):
     target: JobLocator
+    attempt: int | None = Field(
+        default=None,
+        ge=1,
+        description="Require this allocated invocation's result. Set target.job_id.",
+    )
     timeout_seconds: int = Field(default=30, ge=1, le=300)
     output_offset: int | None = Field(
         default=None,
@@ -606,13 +611,14 @@ async def _wait(runtime: Runtime, inp: JobWaitInput) -> JobWait:
             task_id,
             job_id,
             timeout_seconds=inp.timeout_seconds,
+            **({"attempt": inp.attempt} if inp.attempt is not None else {}),
         ),
         abandon_on_cancel=True,
     )
     view = _job_view(raw)
     outcome = _progress(view)
     output = None
-    if inp.output_offset is not None:
+    if inp.output_offset is not None and view.attempt != 0:
         output = await anyio.to_thread.run_sync(
             lambda: _log(
                 runtime,
@@ -620,6 +626,7 @@ async def _wait(runtime: Runtime, inp: JobWaitInput) -> JobWait:
                 inp.output_offset or 0,
                 inp.max_output_bytes,
                 view.job_id,
+                view.attempt,
             ),
             abandon_on_cancel=True,
         )

@@ -128,6 +128,92 @@ def test_interrupted_attempt_partial_output_survives_the_next_invocation(
     assert job_queries.get_job(job["task_id"], config)["attempt"] == 2
 
 
+def test_wait_and_result_keep_one_attempt_across_a_retry(
+    config, fake_pueue, project_root, monkeypatch
+):
+    job, document = execute(
+        config, fake_pueue, project_root, stdout='{"probe":1}', exit_code=7
+    )
+    task_id, job_id = job["task_id"], job["job_id"]
+    path = str(job_queries.launch_input_path(fake_pueue.task(task_id)))
+    artifacts.begin(document, path)
+
+    def complete_and_retry(number, *, timeout_seconds):
+        assert number == task_id
+        log_path = artifacts.root_for(Path(document["log_path"])) / "1"
+        (log_path / "output.outcome").write_text(
+            json.dumps({"attempt": 1, "outcome": "failed", "exit_code": 7})
+        )
+        fake_pueue.fail(task_id, exit_code=7)
+        fake_pueue.restart(task_id)
+        document["argv"] = [sys.executable, "-c", "print('{\"probe\":2}')"]
+        assert run.run(document, launch_input=path) == 0
+        fake_pueue.succeed(task_id)
+
+    monkeypatch.setattr(pueue, "wait", complete_and_retry)
+    waited = job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)
+    assert (waited["attempt"], waited["phase"], waited["exit_code"]) == (1, "failed", 7)
+    assert waited["terminal"] is True
+    assert job_queries.result(config, task_id, job_id, attempt=1)["phase"] == "failed"
+    assert job_queries.result(config, task_id, job_id, attempt=2)["value"] == {
+        "probe": 2
+    }
+    assert (
+        job_queries.wait(task_id, config=config, job_id=job_id)["phase"] == "succeeded"
+    )
+
+
+@pytest.mark.parametrize("spawned", [False, True])
+def test_cleaning_an_unallocated_retry_does_not_select_an_older_success(
+    config, fake_pueue, project_root, spawned
+):
+    job, document = execute(config, fake_pueue, project_root, stdout='{"first":true}')
+    task_id, job_id = job["task_id"], job["job_id"]
+    path = str(job_queries.launch_input_path(fake_pueue.task(task_id)))
+    assert run.run(document, launch_input=path) == 0
+    fake_pueue.succeed(task_id)
+    assert job_queries.wait(task_id, config=config, job_id=job_id)["attempt"] == 1
+    launch.retry(config, task_id, job_id)
+    if spawned:
+        fake_pueue.running(task_id)
+        fake_pueue._set(task_id, started_at="2099-01-01T00:00:00+00:00")
+        fake_pueue.kill_directly(task_id)
+    else:
+        fake_pueue.fail_to_spawn(task_id)
+
+    expected = "cancelled" if spawned else "launch-failed"
+    before = job_queries.result(config, task_id, job_id)
+    assert (before["phase"], before["attempt"], before["value"]) == (expected, 0, None)
+    launch.clean(config, task_id, job_id)
+    after = job_queries.wait(task_id, config=config, job_id=job_id)
+    assert (after["phase"], after["attempt"], after["terminal"]) == (expected, 0, True)
+    prior = job_queries.result(config, task_id, job_id, attempt=1)
+    assert (prior["phase"], prior["value"]) == ("succeeded", {"first": True})
+
+
+def test_terminal_queue_observation_excludes_artifacts_from_a_later_retry(
+    config, fake_pueue, project_root, monkeypatch
+):
+    job, document = execute(config, fake_pueue, project_root, stdout='{"first":true}')
+    task_id, job_id = job["task_id"], job["job_id"]
+    path = str(job_queries.launch_input_path(fake_pueue.task(task_id)))
+    assert run.run(document, launch_input=path) == 0
+    fake_pueue.succeed(task_id)
+    observed = fake_pueue.task(task_id)
+
+    launch.retry(config, task_id, job_id)
+    later = artifacts.begin(document, path)
+    Path(later["result_path"]).write_text('{"second":true}')
+    monkeypatch.setattr(pueue, "task", lambda _task_id: observed)
+
+    first = job_queries.result(config, task_id, job_id)
+    assert (first["phase"], first["attempt"], first["value"]) == (
+        "succeeded",
+        1,
+        {"first": True},
+    )
+
+
 def test_durable_idempotent_request_reconciles_acceptance_and_survives_clean(
     config: Config,
     fake_pueue: FakePueue,
@@ -298,8 +384,10 @@ def test_cancel_attempt_guard_rejects_a_newer_retry_before_mutating_queue(
         launch.cancel(config, job["task_id"], job_id=job["job_id"], expected_attempt=0)
     assert not fake_pueue.killed and not fake_pueue.removed
     fake_pueue.queue(job["task_id"])
+    with pytest.raises(job_queries.JobError, match="expected 1, found 0"):
+        launch.cancel(config, job["task_id"], job_id=job["job_id"], expected_attempt=1)
     cancelled = launch.cancel(
-        config, job["task_id"], job_id=job["job_id"], expected_attempt=1
+        config, job["task_id"], job_id=job["job_id"], expected_attempt=0
     )
     assert cancelled["state"] == "removed"
     assert job_queries.result(config, job["task_id"], job["job_id"])["attempt"] == 1
@@ -489,8 +577,9 @@ def test_cancel_preserves_output_already_saved_by_the_same_wrapper(
     )
 
 
+@pytest.mark.parametrize("retry_again", [False, True])
 def test_cancel_before_retry_allocation_targets_the_new_attempt(
-    config, fake_pueue, project_root, recording_systemctl, tmp_path
+    config, fake_pueue, project_root, recording_systemctl, tmp_path, retry_again
 ):
     job, document = execute(config, fake_pueue, project_root)
     task = fake_pueue.task(job["task_id"])
@@ -508,12 +597,28 @@ def test_cancel_before_retry_allocation_targets_the_new_attempt(
     fake_pueue.running(task.task_id)
     fake_pueue._set(task.task_id, started_at="2026-09-03T08:00:02+00:00")
 
+    with pytest.raises(job_queries.JobError, match="expected 1, found 2"):
+        launch.cancel(config, task.task_id, job_id=job["job_id"], expected_attempt=1)
     cancelled = launch.cancel(
-        config, task.task_id, job_id=job["job_id"], finish_seconds=0
+        config, task.task_id, job_id=job["job_id"], expected_attempt=2, finish_seconds=0
     )
     marker = run.cancel_marker_for(document["log_path"])
     assert json.loads(marker.read_text()) == {"attempt": 2}
     assert cancelled["cancellation"]["attempt"] == 2
+    if retry_again:
+        launch.retry(config, task.task_id, job["job_id"])
+        fake_pueue.running(task.task_id)
+        fake_pueue._set(task.task_id, started_at="2026-09-03T08:00:03+00:00")
+        document["argv"] = [sys.executable, "-c", "raise SystemExit(23)"]
+        assert run.run(document, launch_input=str(input_path)) == 23
+        fake_pueue.fail(task.task_id, exit_code=23)
+        result = job_queries.wait(task.task_id, config=config, job_id=job["job_id"])
+        assert (result["phase"], result["attempt"], result["exit_code"]) == (
+            "failed",
+            2,
+            23,
+        )
+        return
     launch.clean(config, task.task_id, job["job_id"])
     archived = job_queries.get_job(task.task_id, config, job["job_id"])
     assert archived["phase"] == "cancelled" and archived["queue_present"] is False
