@@ -116,6 +116,12 @@ in
       };
     };
 
+    programs.zsh.interactiveShellInit = lib.mkIf cfg.executionCapture (
+      lib.mkBefore ''
+        export SINEX_EXECUTION_CAPTURE=1
+      ''
+    );
+
     # Leave the rest of the working set to the kernel page cache. Ordinary
     # shared memory avoids setting aside a huge-page pool at boot. WAL sizing
     # limits checkpoint frequency, and logging large temp files identifies
@@ -192,7 +198,12 @@ in
 
     # The producer retries unacknowledged frames without a start limit; its spool preserves them across restarts.
     systemd.user.services.sinex-session = {
-      environment.TMPDIR = "${config.services.sinex.session.stateDir}/tmp";
+      environment = {
+        TMPDIR = "${config.services.sinex.session.stateDir}/tmp";
+      }
+      // lib.optionalAttrs cfg.executionCapture {
+        SINEX_EXECUTION_CAPTURE = "1";
+      };
       unitConfig.StartLimitIntervalSec = lib.mkForce 0;
       serviceConfig =
         lib.sinnix.mkRuntimeServiceConfig {

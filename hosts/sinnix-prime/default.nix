@@ -189,7 +189,8 @@
         "desktop.notifications"
         "machine.file-watch"
         "media.mpris"
-      ];
+      ]
+      ++ lib.optional config.sinnix.services.sinex.executionCapture "session.integrations";
       selected = sessionSources ++ [
         "analysis.request"
         "browser.chromium-history-api"
@@ -233,7 +234,19 @@
         writeFamily = "sinex";
         attestedHost = config.services.sinex.host;
         writeSourcePrefixes = sessionSources;
-        writeKindPrefixes = lib.unique (lib.concatMap (source: source.eventTypes) sessionDeclarations);
+        writeKindPrefixes = lib.unique (
+          lib.concatMap (
+            source:
+            if source.name == "session.integrations" then
+              [
+                "command.reported"
+                "terminal.reported"
+                "capture.gap"
+              ]
+            else
+              source.eventTypes
+          ) sessionDeclarations
+        );
         writeClasses = lib.unique (map (source: source.class) sessionDeclarations);
       };
       exclude = lib.listToAttrs (

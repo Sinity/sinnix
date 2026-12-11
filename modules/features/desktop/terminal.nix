@@ -1,6 +1,7 @@
 {
   mkFeatureModule,
   config,
+  inputs,
   pkgs,
   ...
 }@args:
@@ -18,7 +19,17 @@ mkFeatureModule {
       user,
       ...
     }:
+    let
+      sinex = config.sinnix.services.sinex;
+      executionCapture = sinex.enable && sinex.executionCapture;
+      executionWatcher = "${inputs.sinex}/integrations/kitty/sinex_execution_watcher.py";
+    in
     {
+      assertions = lib.optional executionCapture {
+        assertion = builtins.pathExists executionWatcher;
+        message = "Enabled Sinex execution capture requires its command-only Kitty watcher.";
+      };
+
       home-manager.users.${user} =
         { config, ... }:
         let
@@ -38,9 +49,9 @@ mkFeatureModule {
 
           programs.kitty = {
             enable = true;
-            # Keep Kitty's shell helpers, but turn off the prompt/title/cursor
-            # subfeatures that collide with the custom zsh prompt pipeline.
-            shellIntegration.mode = "no-prompt-mark no-title no-cursor";
+            # The command watcher uses Kitty's prompt marks to delimit output.
+            shellIntegration.mode =
+              if executionCapture then "no-title no-cursor" else "no-prompt-mark no-title no-cursor";
             settings = {
               font_family = "SauceCodePro Nerd Font Mono";
               bold_font = "auto";
@@ -76,23 +87,27 @@ mkFeatureModule {
               allow_hyperlinks = "yes";
               shell = captureShellCmd;
             };
-            extraConfig = ''
-              # Noctalia owns Kitty colors through its native wallpaper-derived
-              # template: ~/.config/kitty/themes/noctalia.conf.
-              include ~/.config/kitty/themes/noctalia.conf
+            extraConfig =
+              lib.optionalString executionCapture ''
+                watcher ${executionWatcher}
+              ''
+              + ''
+                # Noctalia owns Kitty colors through its native wallpaper-derived
+                # template: ~/.config/kitty/themes/noctalia.conf.
+                include ~/.config/kitty/themes/noctalia.conf
 
-              map ctrl+shift+f12 debug_config
+                map ctrl+shift+f12 debug_config
 
-              # detect_urls only sees one screen line at a time, so a URL a
-              # TUI wrapped itself (newline + indent) opens truncated. This
-              # rejoins those; see the kitten for the heuristic.
-              map ctrl+shift+e kitten hints --customize-processing ~/.config/kitty/unwrap-urls.py --type url --program default
+                # detect_urls only sees one screen line at a time, so a URL a
+                # TUI wrapped itself (newline + indent) opens truncated. This
+                # rejoins those; see the kitten for the heuristic.
+                map ctrl+shift+e kitten hints --customize-processing ~/.config/kitty/unwrap-urls.py --type url --program default
 
-              # Terminal→editor handoff: pick a path[:line] from the screen
-              # (compiler/test/rg output) and open it in nvim at that line,
-              # as an overlay so quitting returns to the scrollback.
-              map ctrl+shift+o kitten hints --type=linenum --linenum-action=overlay nvim +{line} {path}
-            '';
+                # Terminal→editor handoff: pick a path[:line] from the screen
+                # (compiler/test/rg output) and open it in nvim at that line,
+                # as an overlay so quitting returns to the scrollback.
+                map ctrl+shift+o kitten hints --type=linenum --linenum-action=overlay nvim +{line} {path}
+              '';
           };
         };
     };

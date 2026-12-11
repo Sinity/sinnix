@@ -5,6 +5,7 @@
 {
   options.sinnix.services.sinex = {
     enable = lib.mkEnableOption "Sinex: sinexd, its PostgreSQL and NATS, and the session service";
+    executionCapture = lib.mkEnableOption "guarded command execution and its bounded Kitty output through Sinex";
     retainedStores = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
