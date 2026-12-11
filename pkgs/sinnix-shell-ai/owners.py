@@ -15,8 +15,11 @@ class OwnerError(ValueError):
 
 
 async def owner_command(binary, *args, body=None):
+    executable = os.environ.get(f"SINNIX_SHELL_AI_{binary.upper()}", binary)
+    if executable != binary and not os.path.isabs(executable):
+        raise OwnerError("Owner program must use its managed absolute path")
     process = await asyncio.create_subprocess_exec(
-        binary, "--json", *args,
+        executable, "--json", *args,
         stdin=asyncio.subprocess.PIPE if body is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )

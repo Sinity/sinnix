@@ -303,3 +303,20 @@ def test_repair_binds_executed_context_to_archived_proposal(withdrawn):
             assert archive.frames[-1]["event"]["result"]["command"] == "printf %s fixture"
 
     asyncio.run(test())
+
+
+def test_managed_owner_program_wins_over_path(tmp_path, monkeypatch):
+    import sys
+
+    from owners import owner_command
+
+    def fixture(path, value):
+        path.write_text(f"#!{sys.executable}\nprint({json.dumps(json.dumps({'fixture': value}))})\n")
+        path.chmod(0o700)
+
+    managed = tmp_path / "managed-polylogue"
+    fixture(managed, "managed")
+    fixture(tmp_path / "polylogue", "shadow")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("SINNIX_SHELL_AI_POLYLOGUE", str(managed))
+    assert asyncio.run(owner_command("polylogue", "brief")) == {"fixture": "managed"}
