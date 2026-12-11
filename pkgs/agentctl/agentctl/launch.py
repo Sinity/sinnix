@@ -1022,9 +1022,9 @@ def clean(config: Config, task_id: int, job_id: str | None = None) -> dict[str, 
             if path is not None and (
                 document := job_queries.read_launch_input(config, task)
             ):
-                if view["attempt"] == 0 and view["attempt_count"]:
-                    # This terminal observation would disappear with the queue
-                    # row. An older runner receipt cannot stand in for it.
+                if view["attempt"] == 0:
+                    # The queue is the only owner of this terminal observation.
+                    # Retain it even when this launch has no runner receipts.
                     document["terminal_without_attempt"] = {
                         key: view[key]
                         for key in (

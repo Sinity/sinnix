@@ -31,7 +31,9 @@ def cancellation_path(log: Path, attempt: int) -> Path:
     return root_for(log) / f"{attempt}.cancel-request.json"
 
 
-def cancellation(log: Path, attempt: int) -> dict[str, Any] | None:
+def cancellation(
+    log: Path, attempt: int, *, requested_by: str | None = None
+) -> dict[str, Any] | None:
     path = cancellation_path(log, attempt)
     try:
         with path.open("rb") as handle:
@@ -43,6 +45,10 @@ def cancellation(log: Path, attempt: int) -> dict[str, Any] | None:
     record = json.loads(raw)
     if not isinstance(record, dict) or record.get("attempt") != attempt:
         raise ValueError("cancellation request does not name this attempt")
+    if (end := _timestamp(requested_by)) is not None:
+        requested = _timestamp(record.get("requested_at"))
+        if requested is None or requested > end:
+            return None
     return record
 
 

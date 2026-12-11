@@ -6,12 +6,14 @@ import base64
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from agentctl import artifacts, job_queries, launch, pueue, run
 from agentctl.config import Config
 from agentctl.projects import load_project_adapter
+from agentctl.pueue import tasks_by_ids
 from conftest import FakePueue, read_launch
 
 
@@ -212,6 +214,66 @@ def test_terminal_queue_observation_excludes_artifacts_from_a_later_retry(
         1,
         {"first": True},
     )
+
+
+@pytest.mark.parametrize("allocated_before_read", [False, True])
+def test_active_queue_read_does_not_borrow_a_later_retry(
+    config, fake_pueue, project_root, monkeypatch, allocated_before_read
+):
+    job, document = execute(config, fake_pueue, project_root)
+    task_id, job_id = job["task_id"], job["job_id"]
+    task = fake_pueue.task(task_id)
+    path = str(job_queries.launch_input_path(task))
+    if allocated_before_read:
+        first = artifacts.begin(document, path)
+        Path(first["result_path"]).write_text('{"first":true}')
+    requests = []
+
+    def retry_before_status_returns(arguments):
+        assert arguments == ["log", "--json", "--lines", "0", str(task_id)]
+        requests.append(arguments)
+        retry = artifacts.begin(document, path)
+        Path(retry["result_path"]).write_text('{"later":true}')
+        Path(retry["log_path"]).with_name("output.outcome").write_text(
+            json.dumps({"attempt": retry["attempt"], "outcome": "success"})
+        )
+        artifacts.cancellation_path(
+            Path(document["log_path"]), retry["attempt"]
+        ).write_text(
+            json.dumps(
+                {
+                    "attempt": retry["attempt"],
+                    "requested_at": datetime.now(UTC).isoformat(),
+                    "actor": "later request",
+                }
+            )
+        )
+        return json.dumps(
+            {
+                str(task_id): {
+                    "task": {
+                        "id": task_id,
+                        "label": task.label,
+                        "group": task.group,
+                        "path": task.path,
+                        "command": task.command,
+                        "status": {"Running": {"start": task.started_at}},
+                    }
+                }
+            }
+        )
+
+    # Use the native adapter's real log decoder and its request time bound.
+    monkeypatch.setattr(pueue, "_run", retry_before_status_returns)
+    monkeypatch.setattr(pueue, "task", lambda number: tasks_by_ids((number,))[number])
+
+    observed = job_queries.result(config, task_id, job_id)
+    assert len(requests) == 1
+    assert observed["phase"] == "running" and not observed["terminal"]
+    assert observed["attempt"] == (1 if allocated_before_read else 0)
+    assert observed["page"]["attempt"] == observed["attempt"]
+    assert observed["value"] == ({"first": True} if allocated_before_read else None)
+    assert "outcome" not in observed and "cancellation" not in observed
 
 
 def test_durable_idempotent_request_reconciles_acceptance_and_survives_clean(

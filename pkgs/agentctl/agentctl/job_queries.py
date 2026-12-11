@@ -666,7 +666,7 @@ def _select_attempt(
             if owns_path(config, task, Path(value))
         }
     current, unallocated = artifacts.queue_attempt(
-        records, task.started_at, task.ended_at
+        records, task.started_at, task.ended_at or task.observed_before
     )
     if attempt is not None:
         selected = next(
@@ -803,8 +803,21 @@ def job_detail(
             pending = artifacts.cancellation(Path(log), previous + 1)
             if pending and pending.get("stopped"):
                 number = previous + 1
-        request = artifacts.cancellation(Path(log), number)
-        queued = artifacts.cancellation(Path(log), 0) if attempt is None else None
+        # An unallocated or queued observation has no exact invocation to bind
+        # cancellation to. Apply the same queue-time bound to its intent.
+        intent_end = task.ended_at or task.observed_before
+        request = artifacts.cancellation(
+            Path(log),
+            number,
+            requested_by=intent_end
+            if attempt is None and not allocation.record
+            else None,
+        )
+        queued = (
+            artifacts.cancellation(Path(log), 0, requested_by=intent_end)
+            if attempt is None
+            else None
+        )
         request = queued or request
         if request:
             view["cancellation"] = request

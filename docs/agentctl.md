@@ -51,8 +51,9 @@ confirmed cancellation, even if the queue has been retried or cleaned. If the
 attempt has no terminal evidence and the queue no longer runs it, the wait
 refuses. A later attempt cannot satisfy the wait.
 Job details, paged logs and results use the same attempt observation. The
-current queue generation can have no allocated attempt. Select the older
-attempt explicitly when reading its retained output.
+queue can report an active generation before an allocation can be associated
+with it. In that case the observation has attempt 0 and no output. Select
+an older attempt explicitly when reading its retained output.
 The project is `--project`, a leading positional naming a project or checkout
 path, or the checkout around the working directory. Inside a checkout,
 AgentCTL uses its nearest descriptor. A project named by id from inside
@@ -215,9 +216,9 @@ The runner stops a previous unit with the same job name before creating
 scratch or starting the new command. Other job units are left to pueue's group
 widths. `job wait` observes completion; an expired wait exits 4 without
 cancelling the job.
-If a restarted queue task ends before the runner allocates another attempt,
-cleaning it retains the final queue outcome. The preceding run's result is
-still available by its attempt number.
+If a queue task ends before the runner allocates an attempt, cleaning it
+retains the final queue outcome. Any preceding run's result is still
+available by its attempt number.
 
 Cached operations keep Git observations from the start and end of execution.
 A successful cached result is reused only when both show the requested clean

@@ -864,14 +864,21 @@ def test_native_priority_is_retained_when_reading_a_task():
     assert pueue.Task.from_entry(payload).priority == 50
 
 
-def test_clean_retains_an_unallocated_retry_failure(live_pueue, config, tmp_path):
+@pytest.mark.parametrize("prior_success", [False, True])
+def test_clean_retains_an_unallocated_failure(
+    live_pueue, config, tmp_path, prior_success
+):
     wrapper = tmp_path / "agentctl-run"
-    wrapper.write_text(
-        f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\n"
-        f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
-        "unset PUEUE_GROUP\n"
-        f'exec {sys.executable} -m agentctl.run "$@"\n'
-    )
+    failure_script = "#!/bin/sh\nexit 23\n"
+    if prior_success:
+        wrapper.write_text(
+            f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\n"
+            f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
+            "unset PUEUE_GROUP\n"
+            f'exec {sys.executable} -m agentctl.run "$@"\n'
+        )
+    else:
+        wrapper.write_text(failure_script)
     wrapper.chmod(0o755)
     job_id = "fixture-retry-before-allocation"
     path = config.inputs_dir / f"{job_id}.json"
@@ -897,11 +904,15 @@ def test_clean_retains_an_unallocated_retry_failure(live_pueue, config, tmp_path
         working_directory=tmp_path,
     )
     path.write_text(json.dumps({**document, "queue_task_id": task_id}))
-    first = job_queries.wait(task_id, config=config, job_id=job_id, timeout_seconds=10)
-    assert (first["phase"], first["attempt"]) == ("succeeded", 1), pueue.log(task_id)
-
-    wrapper.write_text("#!/bin/sh\nexit 23\n")
-    launch.retry(config, task_id, job_id)
+    if prior_success:
+        first = job_queries.wait(
+            task_id, config=config, job_id=job_id, timeout_seconds=10
+        )
+        assert (first["phase"], first["attempt"]) == ("succeeded", 1), pueue.log(
+            task_id
+        )
+        wrapper.write_text(failure_script)
+        launch.retry(config, task_id, job_id)
     failure = job_queries.wait(
         task_id, config=config, job_id=job_id, timeout_seconds=10
     )
@@ -916,14 +927,19 @@ def test_clean_retains_an_unallocated_retry_failure(live_pueue, config, tmp_path
     assert "first execution" not in job_queries.logs(config, task_id, job_id)
     launch.clean(config, task_id, job_id)
     terminal = job_queries.wait(task_id, config=config, job_id=job_id)
-    pinned = job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)
     assert (terminal["phase"], terminal["exit_code"], terminal["queue_present"]) == (
         "failed",
         23,
         False,
     )
-    assert (pinned["phase"], pinned["exit_code"]) == ("succeeded", 0)
-    assert "first execution" in job_queries.logs(config, task_id, job_id, attempt=1)
+    assert terminal["attempt"] == 0 and terminal["attempt_count"] == int(prior_success)
+    if prior_success:
+        pinned = job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)
+        assert (pinned["phase"], pinned["exit_code"]) == ("succeeded", 0)
+        assert "first execution" in job_queries.logs(config, task_id, job_id, attempt=1)
+    else:
+        with pytest.raises(JobError, match="has no attempt 1"):
+            job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)
 
 
 def test_reordered_queue_requires_the_current_numeric_id(

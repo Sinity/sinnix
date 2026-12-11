@@ -10,7 +10,8 @@ import hashlib
 import json
 import os
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -69,6 +70,9 @@ class Task:
     started_at: str | None = None
     ended_at: str | None = None
     priority: int = 0
+    # An active row has no native end time. Allocations made after the request
+    # began cannot be linked to that row without a later queue observation.
+    observed_before: str | None = field(default=None, compare=False)
 
     @property
     def terminal(self) -> bool:
@@ -79,7 +83,9 @@ class Task:
         return self.result == "Success"
 
     @classmethod
-    def from_entry(cls, entry: Mapping[str, Any]) -> Task:
+    def from_entry(
+        cls, entry: Mapping[str, Any], *, observed_before: str | None = None
+    ) -> Task:
         status, detail = _variant(entry.get("status"))
         result, exit_code = _result(detail.get("result"))
         try:
@@ -100,6 +106,7 @@ class Task:
             started_at=_stamp(detail.get("start")),
             ended_at=_stamp(detail.get("end")),
             priority=int(entry.get("priority") or 0),
+            observed_before=observed_before,
         )
 
 
@@ -245,6 +252,7 @@ def add(
 
 
 def _status(query: Sequence[str]) -> Status:
+    observed_before = datetime.now(UTC).isoformat()
     document = _decode(_run(["status", "--json", *query]), "status")
     if not isinstance(document, Mapping):
         raise PueueError("pueue status did not print an object")
@@ -254,7 +262,10 @@ def _status(query: Sequence[str]) -> Status:
     raw_groups = document.get("groups")
     if not isinstance(raw_groups, Mapping):
         raise PueueError("pueue status published no groups")
-    parsed = (Task.from_entry(entry) for entry in entries.values())
+    parsed = (
+        Task.from_entry(entry, observed_before=observed_before)
+        for entry in entries.values()
+    )
     groups = {
         str(name): dict(detail)
         for name, detail in raw_groups.items()
@@ -270,7 +281,11 @@ def status() -> Status:
 
 def tasks() -> dict[int, Task]:
     """Task-only history without environment payloads or captured output."""
-    return _log_tasks(_decode(_run(["log", "--all", "--json", "--lines", "0"]), "log"))
+    observed_before = datetime.now(UTC).isoformat()
+    return _log_tasks(
+        _decode(_run(["log", "--all", "--json", "--lines", "0"]), "log"),
+        observed_before=observed_before,
+    )
 
 
 def tasks_by_ids(task_ids: Sequence[int]) -> dict[int, Task]:
@@ -284,15 +299,19 @@ def tasks_by_ids(task_ids: Sequence[int]) -> dict[int, Task]:
     identifiers = sorted(set(requested))
     if not identifiers:
         return {}
+    observed_before = datetime.now(UTC).isoformat()
     document = _decode(
         _run(["log", "--json", "--lines", "0", *(str(value) for value in identifiers)]),
         "log",
     )
-    return _log_tasks(document, identifiers)
+    return _log_tasks(document, identifiers, observed_before=observed_before)
 
 
 def _log_tasks(
-    document: Any, identifiers: Sequence[int] | None = None
+    document: Any,
+    identifiers: Sequence[int] | None = None,
+    *,
+    observed_before: str | None = None,
 ) -> dict[int, Task]:
     if not isinstance(document, Mapping):
         raise PueueError("pueue log did not print an object")
@@ -311,7 +330,7 @@ def _log_tasks(
         entry = row.get("task") if isinstance(row, Mapping) else None
         if not isinstance(entry, Mapping):
             raise PueueError("pueue log published no task record")
-        parsed = Task.from_entry(entry)
+        parsed = Task.from_entry(entry, observed_before=observed_before)
         if parsed.task_id != task_id:
             raise PueueError("pueue log task identity does not match the requested id")
         found[task_id] = parsed
