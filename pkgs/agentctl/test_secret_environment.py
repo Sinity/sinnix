@@ -136,10 +136,10 @@ def test_job_log_reads_mask_a_secret_written_before_masking(
 
     assert SECRET not in job_queries.logs(config, started["task_id"])
     split = text.index(SECRET) + 5
-    first = job_queries.read_job_artifact(config, started["task_id"], limit=split)
+    first = job_queries.read_job_artifact(config, started["task_id"], limit=split).page
     second = job_queries.read_job_artifact(
         config, started["task_id"], offset=first["next_offset"], limit=1000
-    )
+    ).page
     joined = first["text"] + second["text"]
     assert SECRET[:5] not in first["text"] and SECRET[5:] not in second["text"]
     assert len(joined) == len(text) and "[REDACTED" in joined

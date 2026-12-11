@@ -417,16 +417,16 @@ def test_job_logs_keeps_the_job_and_page_on_one_attempt(adapter, root, monkeypat
         started_at=datetime.now(UTC).isoformat(),
     )
     monkeypatch.setattr(pueue, "task", lambda task_id: selected)
-    original_view = job_queries.artifact_view
+    original_view = job_queries._select_attempt
 
-    def start_after_view(config, task, attempt=None):
-        view = original_view(config, task, attempt)
-        if not view["attempts"]:
+    def start_after_view(config, task, launch_input, attempt):
+        view = original_view(config, task, launch_input, attempt)
+        if not view.records:
             started = artifacts.begin(document, str(path))
             Path(started["log_path"]).write_text("new attempt output")
         return view
 
-    monkeypatch.setattr(job_queries, "artifact_view", start_after_view)
+    monkeypatch.setattr(job_queries, "_select_attempt", start_after_view)
     first = adapter.logs(task_id=41, job_id=job_id)
     assert first["attempt"] == 0 and first["attempt_count"] == 0
     assert first["available"] is False and first["content"] == ""

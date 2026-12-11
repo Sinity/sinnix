@@ -15,6 +15,7 @@ import pwd
 import re
 import subprocess
 import time
+import tomllib
 import uuid
 from contextlib import nullcontext
 from dataclasses import replace
@@ -22,7 +23,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-import tomllib
 from sinnix_lib.atomic import atomic_publish
 
 from . import artifacts, gitcmd, job_queries, pueue
@@ -103,17 +103,18 @@ def _same_tree(recorded: object, requested: Mapping[str, Any]) -> bool:
     )
 
 
-def _matching_task(
+def _matching_job(
     config: Config,
     project: ProjectAdapter,
     operation: ProjectOperation,
     tree_receipt: Mapping[str, Any],
     environment_receipt: Mapping[str, str],
-) -> Task | None:
+) -> dict[str, Any] | None:
     # The key is the content tree, not the checkout or the commit: another
     # worktree, or another commit with the same tree, builds the same thing.
     label = label_for(project.project_id, operation.name)
-    for task in sorted(pueue.tasks().values(), key=lambda item: item.task_id):
+    queued = pueue.tasks().values()
+    for task in sorted(queued, key=lambda item: item.task_id):
         if task.label != label:
             continue
         launch_input = job_queries.read_launch_input(config, task)
@@ -124,16 +125,29 @@ def _matching_task(
         ) or launch_input.get("environment_receipt") != dict(environment_receipt):
             continue
         if not task.terminal:
-            return task
-        if (
-            task.succeeded
-            and successful_cached_attempt(
-                config, task, tree_receipt, environment_receipt
-            )
-            is not None
+            return _cached_job(job_queries.job_detail(config, task), launch_input)
+        if cached := successful_cached_attempt(
+            config, task, tree_receipt, environment_receipt
         ):
-            return task
-    return _retained_match(config, label, tree_receipt, environment_receipt)
+            return cached
+    queued_jobs = {job_queries.job_id_of(task) for task in queued}
+    return _retained_match(
+        config, label, tree_receipt, environment_receipt, queued_jobs
+    )
+
+
+def _cached_job(
+    view: Mapping[str, Any], launch_input: Mapping[str, Any]
+) -> dict[str, Any]:
+    return {
+        **view,
+        "reused": True,
+        **{
+            key: launch_input[key]
+            for key in ("tree_receipt", "environment_receipt")
+            if key in launch_input
+        },
+    }
 
 
 def _result_key_path(
@@ -167,25 +181,20 @@ def _retained_match(
     label: str,
     tree_receipt: Mapping[str, Any],
     environment_receipt: Mapping[str, str],
-) -> Task | None:
+    queued_jobs: set[str | None],
+) -> dict[str, Any] | None:
     path = _result_key_path(config, label, tree_receipt, environment_receipt)
     raw = job_queries.read_bounded(path, 256)
     job_id = raw.decode("ascii", errors="replace").strip() if raw else ""
-    if not job_queries.JOB_ID.fullmatch(job_id):
+    if not job_queries.JOB_ID.fullmatch(job_id) or job_id in queued_jobs:
         return None
     try:
         task = job_queries.read_task(config, -1, job_id)
     except job_queries.JobError:
         return None
-    if task.label != label or (task.status != "Archived" and not task.terminal):
-        # A live queue entry was already considered by the queue scan.
+    if task.label != label:
         return None
-    return (
-        task
-        if successful_cached_attempt(config, task, tree_receipt, environment_receipt)
-        is not None
-        else None
-    )
+    return successful_cached_attempt(config, task, tree_receipt, environment_receipt)
 
 
 def successful_cached_attempt(
@@ -201,9 +210,6 @@ def successful_cached_attempt(
     must agree before a terminal task can satisfy a cached request. A job whose
     queue entry was cleaned is judged by its retained outcome alone.
     """
-    archived = task.status == "Archived"
-    if not archived and (not task.terminal or not task.succeeded):
-        return None
     launch_path = job_queries.launch_input_path(task)
     launch_input = job_queries.read_launch_input(config, task)
     if (
@@ -218,69 +224,40 @@ def successful_cached_attempt(
         )
     ):
         return None
+    view = job_queries.job_detail(config, task)
+    if view["phase"] != "succeeded" or view["attempt"] < 1:
+        return None
+    outcome = view.get("outcome", {})
+    number = view["attempt"]
+    if outcome.get("attempt") != number or outcome.get("outcome") != "success":
+        return None
+    # The cache additionally requires evidence tying this exact execution to
+    # the requested launch input, environment and clean tree.
+    metadata = artifacts.attempt_metadata(
+        Path(view["artifacts"]["outcome"]).parent, number
+    )
+    if metadata is None or metadata.get("launch_input") != str(launch_path):
+        return None
     expected_environment = hashlib.sha256(
         json.dumps(launch_input.get("environment") or {}, sort_keys=True).encode()
     ).hexdigest()
-    attempts = artifacts.attempts(launch_input)
-    if not attempts:
+    execution = outcome.get("execution_receipt")
+    evidence = outcome.get("execution_evidence")
+    if (
+        not isinstance(execution, Mapping)
+        or execution.get("binding") != "unchanged_endpoints"
+        or not isinstance(evidence, Mapping)
+        or evidence.get("environment_identity") != expected_environment
+    ):
         return None
-    # Pueue's terminal result describes the last execution. A successful older
-    # attempt cannot stand in for a later restart that ran against another tree.
-    for attempt in attempts[-1:]:
-        if not isinstance(attempt, Mapping):
-            return None
-        number = attempt.get("attempt")
-        artifact_map = attempt.get("artifacts")
-        outcome_path = (
-            Path(artifact_map["outcome"])
-            if isinstance(artifact_map, Mapping)
-            and isinstance(artifact_map.get("outcome"), str)
-            else None
-        )
-        if (
-            number is None
-            or outcome_path is None
-            or not job_queries.owns_path(config, task, outcome_path)
-        ):
-            continue
-        # Attempt metadata pins the immutable artifact directory to this exact
-        # launch input. A mutable latest alias alone is not execution evidence.
-        metadata_path = outcome_path.parent / "attempt.json"
-        metadata_raw = job_queries.read_bounded(metadata_path, 16_384)
-        try:
-            metadata = (
-                json.loads(metadata_raw.decode("utf-8")) if metadata_raw else None
-            )
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            metadata = None
-        if (
-            not isinstance(metadata, Mapping)
-            or metadata.get("attempt") != number
-            or metadata.get("launch_input") != str(launch_path)
-        ):
-            continue
-        outcome = job_queries.read_outcome(outcome_path, job_queries.MAX_OUTCOME_BYTES)
-        if not isinstance(outcome, Mapping) or outcome.get("attempt") != number:
-            continue
-        execution = outcome.get("execution_receipt")
-        evidence = outcome.get("execution_evidence")
-        if (
-            outcome.get("outcome") != "success"
-            or not isinstance(execution, Mapping)
-            or execution.get("binding") != "unchanged_endpoints"
-            or not isinstance(evidence, Mapping)
-            or evidence.get("environment_identity") != expected_environment
-        ):
-            continue
-        observations = [execution.get("start"), execution.get("end")]
-        if all(
-            isinstance(observation, Mapping)
-            and observation.get("status") == "observed"
-            and observation.get("tree") == tree_receipt.get("tree")
-            and observation.get("dirty") is False
-            for observation in observations
-        ):
-            return {**dict(outcome), "attempt": number}
+    if all(
+        isinstance(observation, Mapping)
+        and observation.get("status") == "observed"
+        and observation.get("tree") == tree_receipt.get("tree")
+        and observation.get("dirty") is False
+        for observation in (execution.get("start"), execution.get("end"))
+    ):
+        return _cached_job(view, launch_input)
     return None
 
 
@@ -761,7 +738,7 @@ def _start_operation(
             existing = (
                 None
                 if fresh
-                else _matching_task(
+                else _matching_job(
                     config,
                     project,
                     operation,
@@ -770,17 +747,7 @@ def _start_operation(
                 )
             )
             if existing is not None:
-                existing_input = job_queries.read_launch_input(config, existing) or {}
-                return {
-                    **job_queries.job_view(existing),
-                    **job_queries.launch_selection(existing_input),
-                    "reused": True,
-                    **{
-                        key: existing_input[key]
-                        for key in ("tree_receipt", "environment_receipt")
-                        if key in existing_input
-                    },
-                }
+                return existing
     job_id = (
         _idempotent_job_id(idempotency_key)
         if idempotency_key is not None
@@ -991,9 +958,9 @@ def cancel(
             with (root / ".allocation.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 selected = job_queries.task_by_id(task_id, job_id)
-                if (
-                    job_queries.artifact_view(config, selected)["attempt"] > number
-                    or selected.started_at != task.started_at
+                if selected.started_at != task.started_at or any(
+                    record["attempt"] > number
+                    for record in artifacts.attempts(document)
                 ):
                     raise job_queries.JobError(
                         "execution attempt changed during cancellation"
@@ -1050,7 +1017,7 @@ def clean(config: Config, task_id: int, job_id: str | None = None) -> dict[str, 
             raise job_queries.JobError(
                 f"task {task_id} is still {task.status.lower()}; cancel it first"
             )
-        view = job_queries._job_detail(config, task, None)
+        view = job_queries.job_detail(config, task)
         if task.status != "Archived":
             if path is not None and (
                 document := job_queries.read_launch_input(config, task)
@@ -1101,7 +1068,9 @@ def clean_terminal(
     return removed
 
 
-def _check_reboot_retry(task: Task, document: Mapping[str, Any], start: str) -> None:
+def _check_reboot_retry(
+    config: Config, task: Task, document: Mapping[str, Any], start: str
+) -> None:
     if task.result != "Killed" or task.started_at != start:
         raise job_queries.JobError(
             "the captured attempt is no longer a killed queue task"
@@ -1110,18 +1079,15 @@ def _check_reboot_retry(task: Task, document: Mapping[str, Any], start: str) -> 
         raise job_queries.JobError("the launch did not declare retry_after_reboot")
     log = Path(document["log_path"])
     attempt = artifacts.attempt_for_start(document, start)
-    outcome = job_queries.read_outcome(
-        artifacts.root_for(log) / str(attempt) / artifacts.CANONICAL_NAMES["outcome"],
-        job_queries.MAX_OUTCOME_BYTES,
-    )
-    if outcome and outcome.get("outcome") == "success":
-        raise job_queries.JobError(
-            "the captured attempt already completed successfully"
-        )
     if cancel_marker_for(log).exists() or any(
         artifacts.cancellation_path(log, number).exists() for number in (0, attempt)
     ):
         raise job_queries.JobError("the captured attempt was cancelled explicitly")
+    outcome = job_queries.job_detail(config, task).get("outcome")
+    if outcome and outcome.get("outcome") == "success":
+        raise job_queries.JobError(
+            "the captured attempt already completed successfully"
+        )
     if (
         document.get("secret_environment")
         or not Path(document["working_directory"]).is_dir()
@@ -1174,7 +1140,7 @@ def retry(
                     f"task {task_id} is still {task.status.lower()}"
                 )
             if interrupted_start is not None:
-                _check_reboot_retry(task, document, interrupted_start)
+                _check_reboot_retry(config, task, document, interrupted_start)
             artifacts.cancellation_path(Path(log), 0).unlink(missing_ok=True)
             next_number = artifacts.attempt_for_start(document, None)
             artifacts.cancellation_path(Path(log), next_number).unlink(missing_ok=True)

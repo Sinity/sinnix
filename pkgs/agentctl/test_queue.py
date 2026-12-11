@@ -148,10 +148,10 @@ def test_byte_pages_mask_secrets_crossing_page_boundaries(config, monkeypatch):
     original = ("before " + secret + " after\n").encode()
     selected, _, _ = output(config, monkeypatch, content=original)
     split = original.index(secret.encode()) + 5
-    first = job_queries.read_job_artifact(config, selected.task_id, limit=split)
+    first = job_queries.read_job_artifact(config, selected.task_id, limit=split).page
     second = job_queries.read_job_artifact(
         config, selected.task_id, offset=first["next_offset"], limit=1000
-    )
+    ).page
     joined = base64.b64decode(first["base64"]) + base64.b64decode(second["base64"])
     assert first["offset"] == 0 and second["offset"] == split
     assert first["returned_bytes"] == split
@@ -179,7 +179,7 @@ def test_result_pages_pin_the_attempt_and_preserve_all_bytes(config, monkeypatch
             artifact="result",
             offset=offset,
             limit=17,
-        )
+        ).page
         restored.extend(base64.b64decode(page["base64"]))
         if page["next_offset"] is None:
             break
@@ -196,11 +196,11 @@ def test_result_page_uses_the_attempt_selected_before_a_retry_starts(
 ):
     selected = task(config, 1, status="Running")
     monkeypatch.setattr(pueue, "task", lambda number: selected)
-    original_view = job_queries.artifact_view
+    original_view = job_queries._select_attempt
 
-    def start_after_view(config, current, attempt=None):
-        view = original_view(config, current, attempt)
-        if not view["attempts"]:
+    def start_after_view(config, current, launch_input, attempt):
+        view = original_view(config, current, launch_input, attempt)
+        if not view.records:
             document = job_queries.read_launch_input(config, current)
             started = artifacts.begin(
                 document, str(job_queries.launch_input_path(current))
@@ -208,7 +208,7 @@ def test_result_page_uses_the_attempt_selected_before_a_retry_starts(
             Path(started["result_path"]).write_text('{"started": true}')
         return view
 
-    monkeypatch.setattr(job_queries, "artifact_view", start_after_view)
+    monkeypatch.setattr(job_queries, "_select_attempt", start_after_view)
     before = job_queries.result(config, selected.task_id)
     assert before["attempt"] == before["page"]["attempt"] == 0
     assert before["page"]["available"] is False

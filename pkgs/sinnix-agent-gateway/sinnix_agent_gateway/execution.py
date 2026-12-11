@@ -378,19 +378,17 @@ class LocalJobs:
         job_id = _job_id_argument(arguments)
         offset = int(arguments.get("offset") or 0)
         max_bytes = int(arguments.get("max_bytes") or MAX_LOG_BYTES)
-        task = job_queries.read_task(self.config, task_id, job_id)
-        view = job_queries._job_detail(self.config, task, arguments.get("attempt"))
-        page = job_queries._read_artifact(
+        output = job_queries.read_job_artifact(
             self.config,
-            task,
-            view["attempt"],
-            "log",
-            offset,
-            max_bytes,
-            selected_view=view,
+            task_id,
+            job_id,
+            attempt=arguments.get("attempt"),
+            offset=offset,
+            limit=max_bytes,
         )
+        page = output.page
         return {
-            **job_payload(view),
+            **job_payload(output.job),
             **page,
             "content": page["text"],
             "max_bytes": max_bytes,

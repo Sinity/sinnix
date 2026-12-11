@@ -202,16 +202,17 @@ def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
 
     first = launch.start_operation(config, project, project.operation("verify"))
     second = launch.start_operation(config, project, project.operation("verify"))
-    fake_pueue.succeed(first["task_id"])
     _write_execution_attempt(
         config, fake_pueue.task(first["task_id"]), "a" * 40, "b" * 40
     )
+    fake_pueue.succeed(first["task_id"])
     third = launch.start_operation(config, project, project.operation("verify"))
 
     assert len(fake_pueue.added) == 1
     assert second["task_id"] == first["task_id"]
     assert third["task_id"] == first["task_id"]
     assert second["reused"] is True and third["reused"] is True
+    assert (third["phase"], third["attempt"]) == ("succeeded", 1)
     for selected in (first, second, third):
         assert selected["descriptor_path"] == str(descriptor)
         assert selected["project_root"] == str(project_root)
@@ -253,14 +254,21 @@ def test_cached_operation_matches_the_tree_across_commits_and_fresh_reruns(
     )
     project = load_project_adapter(project_root)
     first = launch.start_operation(config, project, project.operation("verify"))
-    fake_pueue.succeed(first["task_id"])
     _write_execution_attempt(
         config, fake_pueue.task(first["task_id"]), "a" * 40, "b" * 40
     )
+    fake_pueue.succeed(first["task_id"])
     # A rebased or recommitted head with the identical tree builds the same thing.
     state["head"] = "c" * 40
     again = launch.start_operation(config, project, project.operation("verify"))
     assert again["task_id"] == first["task_id"] and again["reused"] is True
+    launch.clean(config, first["task_id"], first["job_id"])
+    retained = launch.start_operation(config, project, project.operation("verify"))
+    assert (retained["job_id"], retained["attempt"], retained["queue_present"]) == (
+        first["job_id"],
+        1,
+        False,
+    )
 
     forced = launch.start_operation(
         config, project, project.operation("verify"), fresh=True
@@ -269,15 +277,62 @@ def test_cached_operation_matches_the_tree_across_commits_and_fresh_reruns(
     assert len(fake_pueue.added) == 2
 
 
+@pytest.mark.parametrize("cleaned", [False, True])
+def test_cache_rejects_old_success_after_unallocated_retry(
+    fake_pueue: FakePueue,
+    config: Config,
+    project_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cleaned: bool,
+) -> None:
+    descriptor = project_root / ".agentctl" / "project.toml"
+    descriptor.write_text(
+        descriptor.read_text().replace(
+            '[operations.verify]\ndescription = "Fixture typed verification"',
+            '[operations.verify]\ndescription = "Fixture typed verification"\ncache = "tree+environment"',
+        )
+    )
+    monkeypatch.setattr(
+        launch,
+        "_git",
+        lambda _path, *args: {
+            ("rev-parse", "HEAD"): "a" * 40,
+            ("rev-parse", "HEAD^{tree}"): "b" * 40,
+            ("status", "--porcelain=v1", "--untracked-files=all"): "",
+        }[args],
+    )
+    project = load_project_adapter(project_root)
+    operation = project.operation("verify")
+    first = launch.start_operation(config, project, operation)
+    task_id, job_id = first["task_id"], first["job_id"]
+    _write_execution_attempt(config, fake_pueue.task(task_id), "a" * 40, "b" * 40)
+    fake_pueue.succeed(task_id)
+    cached = launch.start_operation(config, project, operation)
+    assert cached["job_id"] == job_id and cached["reused"] is True
+
+    launch.retry(config, task_id, job_id)
+    fake_pueue.fail_to_spawn(task_id)
+    if cleaned:
+        launch.clean(config, task_id, job_id)
+    assert (
+        job_queries.wait(task_id, config=config, job_id=job_id)["phase"]
+        == "launch-failed"
+    )
+    assert (
+        job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)["phase"]
+        == "succeeded"
+    )
+
+    current = launch.start_operation(config, project, operation)
+    assert current["job_id"] != job_id
+    assert len(fake_pueue.added) == 2
+
+
 def _write_execution_attempt(config: Config, task: Task, head: str, tree: str) -> None:
     launch_input = read_launch(config, task)
     input_path = job_queries.launch_input_path(task)
     assert input_path is not None
-    attempt_dir = artifacts.root_for(Path(launch_input["log_path"])) / "1"
-    attempt_dir.mkdir(parents=True)
-    (attempt_dir / "attempt.json").write_text(
-        json.dumps({"attempt": 1, "launch_input": str(input_path)})
-    )
+    attempt = artifacts.begin(launch_input, str(input_path))
     observation = {
         "status": "observed",
         "head": head,
@@ -287,10 +342,10 @@ def _write_execution_attempt(config: Config, task: Task, head: str, tree: str) -
     environment_identity = hashlib.sha256(
         json.dumps(launch_input["environment"], sort_keys=True).encode()
     ).hexdigest()
-    (attempt_dir / "output.outcome").write_text(
+    outcome_path_for(attempt["log_path"]).write_text(
         json.dumps(
             {
-                "attempt": 1,
+                "attempt": attempt["attempt"],
                 "outcome": "success",
                 "execution_receipt": {
                     "binding": "unchanged_endpoints",
@@ -332,10 +387,10 @@ def test_cached_operation_retries_success_that_executed_on_another_tree(
     )
     project = load_project_adapter(project_root)
     first = launch.start_operation(config, project, project.operation("verify"))
-    fake_pueue.succeed(first["task_id"])
     _write_execution_attempt(
         config, fake_pueue.task(first["task_id"]), "c" * 40, "d" * 40
     )
+    fake_pueue.succeed(first["task_id"])
     attempted = launch.successful_cached_attempt(
         config,
         fake_pueue.task(first["task_id"]),
@@ -1183,17 +1238,17 @@ def test_get_job_keeps_first_attempt_allocation_out_of_its_selected_view(
     input_path = job_queries.launch_input_path(task)
     assert input_path is not None
 
-    original_view = job_queries.artifact_view
+    original_view = job_queries._select_attempt
     views = 0
 
     def allocate_after_view(
-        config: Config, task: Task, attempt: int | None = None
-    ) -> dict:
+        config: Config, task: Task, launch_input, attempt: int | None
+    ):
         nonlocal views
-        view = original_view(config, task, attempt)
+        view = original_view(config, task, launch_input, attempt)
         views += 1
         if views == 1:
-            assert view["attempt"] == 0 and view["artifacts"] == {}
+            assert view.record is None
             allocated = artifacts.begin(document, str(input_path))
             Path(allocated["log_path"]).write_text("attempt one\n")
             outcome_path_for(allocated["log_path"]).write_text(
@@ -1201,7 +1256,7 @@ def test_get_job_keeps_first_attempt_allocation_out_of_its_selected_view(
             )
         return view
 
-    monkeypatch.setattr(job_queries, "artifact_view", allocate_after_view)
+    monkeypatch.setattr(job_queries, "_select_attempt", allocate_after_view)
     first = job_queries.get_job(started["task_id"], config, started["job_id"])
     assert views == 1
     assert first["attempt"] == 0
@@ -1230,22 +1285,22 @@ def test_result_keeps_first_attempt_allocation_out_of_its_selected_view(
     input_path = job_queries.launch_input_path(task)
     assert input_path is not None
 
-    original_view = job_queries.artifact_view
+    original_view = job_queries._select_attempt
     views = 0
 
     def allocate_after_view(
-        config: Config, task: Task, attempt: int | None = None
-    ) -> dict:
+        config: Config, task: Task, launch_input, attempt: int | None
+    ):
         nonlocal views
-        view = original_view(config, task, attempt)
+        view = original_view(config, task, launch_input, attempt)
         views += 1
         if views == 1:
-            assert view["attempt"] == 0 and view["artifacts"] == {}
+            assert view.record is None
             allocated = artifacts.begin(document, str(input_path))
             Path(allocated["result_path"]).write_text('{"passed": 4}')
         return view
 
-    monkeypatch.setattr(job_queries, "artifact_view", allocate_after_view)
+    monkeypatch.setattr(job_queries, "_select_attempt", allocate_after_view)
     first = job_queries.result(config, started["task_id"], started["job_id"])
     assert views == 1
     assert first["attempt"] == first["page"]["attempt"] == 0

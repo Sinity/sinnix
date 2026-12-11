@@ -910,6 +910,10 @@ def test_clean_retains_an_unallocated_retry_failure(live_pueue, config, tmp_path
         0,
         23,
     )
+    current_output = job_queries.read_job_artifact(config, task_id, job_id)
+    assert current_output.job["attempt"] == current_output.page["attempt"] == 0
+    assert current_output.page["available"] is False
+    assert "first execution" not in job_queries.logs(config, task_id, job_id)
     launch.clean(config, task_id, job_id)
     terminal = job_queries.wait(task_id, config=config, job_id=job_id)
     pinned = job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)
@@ -919,6 +923,7 @@ def test_clean_retains_an_unallocated_retry_failure(live_pueue, config, tmp_path
         False,
     )
     assert (pinned["phase"], pinned["exit_code"]) == ("succeeded", 0)
+    assert "first execution" in job_queries.logs(config, task_id, job_id, attempt=1)
 
 
 def test_reordered_queue_requires_the_current_numeric_id(

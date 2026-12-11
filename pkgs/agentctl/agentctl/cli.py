@@ -500,12 +500,13 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                     + launch.announcement_line(row),
                     file=sys.stderr,
                 )
-        if arguments.wait:
+        if arguments.wait and not started.get("terminal"):
             started = job_queries.wait(
                 started["task_id"],
                 timeout_seconds=arguments.wait_seconds,
                 job_id=started.get("job_id"),
                 config=config,
+                attempt=started.get("attempt") or None,
             )
         out.write(started, out.job_line(started))
         _report_failure(config, started)
@@ -554,7 +555,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             attempt=arguments.attempt,
             offset=arguments.offset,
             limit=arguments.limit,
-        )
+        ).page
         out.read(page, page["text"])
         return EXIT_OK
     if verb == "result":

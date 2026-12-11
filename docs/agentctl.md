@@ -50,6 +50,9 @@ invocation. Its terminal result comes from that attempt's retained receipt or
 confirmed cancellation, even if the queue has been retried or cleaned. If the
 attempt has no terminal evidence and the queue no longer runs it, the wait
 refuses. A later attempt cannot satisfy the wait.
+Job details, paged logs and results use the same attempt observation. The
+current queue generation can have no allocated attempt. Select the older
+attempt explicitly when reading its retained output.
 The project is `--project`, a leading positional naming a project or checkout
 path, or the checkout around the working directory. Inside a checkout,
 AgentCTL uses its nearest descriptor. A project named by id from inside
@@ -218,8 +221,10 @@ still available by its attempt number.
 
 Cached operations keep Git observations from the start and end of execution.
 A successful cached result is reused only when both show the requested clean
-tree and the saved environment matches. Operations with `cache = "none"`
-omit those endpoint records. Checkout root and HEAD still reach the command's
+tree and the saved environment matches the completed invocation. A failed
+restart supersedes the earlier success for automatic reuse, including after
+its queue entry is cleaned. Operations with `cache = "none"` omit those
+endpoint records. Checkout root and HEAD still reach the command's
 environment.
 
 Launch inputs may set `unit_properties`, limited to resource limits

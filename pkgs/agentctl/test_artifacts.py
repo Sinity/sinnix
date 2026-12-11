@@ -86,7 +86,7 @@ def test_retry_preserves_complete_outputs_outcomes_and_reads_after_clean(
             attempt=1,
             offset=offset,
             limit=17001,
-        )
+        ).page
         restored.extend(base64.b64decode(page["base64"]))
         if page["next_offset"] is None:
             break

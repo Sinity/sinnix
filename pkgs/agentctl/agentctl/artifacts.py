@@ -9,6 +9,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -20,6 +21,8 @@ CANONICAL_NAMES = {
     "result": "output.result",
     "outcome": "output.outcome",
 }
+
+MAX_ATTEMPT_METADATA_BYTES = 16_384
 
 
 def cancellation_path(log: Path, attempt: int) -> Path:
@@ -81,6 +84,24 @@ def attempt_for_start(launch: Mapping[str, Any], started_at: str | None) -> int:
     return records[-1]["attempt"] + 1 if records else 1
 
 
+def attempt_metadata(path: Path, number: int) -> dict[str, Any] | None:
+    """Read the allocation record written by the wrapper for this directory."""
+    try:
+        descriptor = os.open(
+            path / "attempt.json", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+        )
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(MAX_ATTEMPT_METADATA_BYTES + 1)
+        record = json.loads(raw) if len(raw) <= MAX_ATTEMPT_METADATA_BYTES else None
+    except (OSError, ValueError, RecursionError):
+        return None
+    if isinstance(record, dict) and record.get("attempt") == number:
+        return record
+    return None
+
+
 def queue_attempt(
     records: list[dict[str, Any]], started_at: str | None, ended_at: str | None
 ) -> tuple[dict[str, Any] | None, int]:
@@ -89,11 +110,11 @@ def queue_attempt(
     if start is None:
         return None, records[-1]["attempt"] + 1 if records else 1
     for record in reversed(records):
-        path = Path(record["artifacts"]["log"]).parent / "attempt.json"
-        try:
-            allocated = _timestamp(json.loads(path.read_text())["started_at"])
-        except (OSError, ValueError, KeyError, TypeError):
-            allocated = None
+        log = record["artifacts"].get("log")
+        if log is None:
+            continue
+        metadata = attempt_metadata(Path(log).parent, record["attempt"])
+        allocated = _timestamp(metadata.get("started_at")) if metadata else None
         if allocated is None or (end is not None and allocated > end):
             continue
         return (record if allocated >= start else None), record["attempt"] + 1

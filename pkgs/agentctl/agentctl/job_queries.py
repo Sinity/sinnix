@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import stat
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping, Sequence
@@ -30,7 +31,6 @@ from .run import (
     TIMEOUT_EXIT_CODE,
     VANISHED_EXIT_CODE,
     Outcome,
-    outcome_path_for,
     unit_for,
     unit_pool,
 )
@@ -522,14 +522,11 @@ def _snapshot_row(task: Task, config: Config | None = None) -> dict[str, Any]:
     """One snapshot row with foreign queue strings bounded for transport."""
     row = job_view(task)
     if config is not None:
-        view = artifact_view(config, task)
-        selected, _ = artifacts.queue_attempt(
-            view["attempts"], task.started_at, task.ended_at
-        )
+        document = read_launch_input(config, task) or {}
+        selected = _select_attempt(config, task, document, None).record
         row["attempt"] = selected["attempt"] if selected else 0
         if not task.terminal:
             # What an unfinished job runs and for whom, from its launch input.
-            document = read_launch_input(config, task) or {}
             argv = document.get("argv")
             if isinstance(argv, list):
                 command = " ".join(str(word) for word in argv)
@@ -551,7 +548,7 @@ def _snapshot_row(task: Task, config: Config | None = None) -> dict[str, Any]:
                 row["working_directory"] = document["working_directory"][
                     :MAX_SNAPSHOT_TEXT
                 ]
-            if log := view["artifacts"].get("log"):
+            if selected and (log := selected["artifacts"].get("log")):
                 row["log_path"] = log
     shortened = []
     for key in ("label", "operation", "path", "job_id"):
@@ -641,10 +638,17 @@ def read_task(config: Config, task_id: int, job_id: str | None = None) -> Task:
     )
 
 
-def artifact_view(
-    config: Config, task: Task, attempt: int | None = None
-) -> dict[str, Any]:
-    document = read_launch_input(config, task) or {}
+@dataclass(frozen=True)
+class _AttemptSelection:
+    records: list[dict[str, Any]]
+    record: dict[str, Any] | None
+    is_current: bool
+    unallocated: int
+
+
+def _select_attempt(
+    config: Config, task: Task, document: Mapping[str, Any], attempt: int | None
+) -> _AttemptSelection:
     job_id = job_id_of(task)
     if not document.get("log_path") and job_id is not None:
         # Older queue entries can outlive their input while their conventional
@@ -661,19 +665,24 @@ def artifact_view(
             for key, value in record["artifacts"].items()
             if owns_path(config, task, Path(value))
         }
-    selected = (
-        next((record for record in records if record["attempt"] == attempt), None)
-        if attempt is not None
-        else (records[-1] if records else None)
+    current, unallocated = artifacts.queue_attempt(
+        records, task.started_at, task.ended_at
     )
-    if attempt is not None and selected is None and not (attempt == 0 and not records):
-        raise JobError(f"launch {job_id_of(task)} has no attempt {attempt}")
-    return {
-        "attempt": selected["attempt"] if selected else 0,
-        "artifacts": selected["artifacts"] if selected else {},
-        "attempts": records,
-        "input_path": str(launch_input_path(task)),
-    }
+    if attempt is not None:
+        selected = next(
+            (record for record in records if record["attempt"] == attempt), None
+        )
+        if selected is None and not (attempt == 0 and not records):
+            raise JobError(f"launch {job_id} has no attempt {attempt}")
+    elif task.status != "Archived":
+        selected = current
+    elif document.get("terminal_without_attempt") is not None:
+        selected = None
+    else:
+        selected = records[-1] if records else None
+    return _AttemptSelection(
+        records, selected, selected is not None and selected is current, unallocated
+    )
 
 
 def get_job(
@@ -692,7 +701,7 @@ def get_job(
     task = read_task(config, task_id, job_id) if config else task_by_id(task_id, job_id)
     if config is None:
         return job_view(task)
-    return _job_detail(config, task, attempt, attempt_offset, attempt_limit)
+    return job_detail(config, task, attempt, attempt_offset, attempt_limit)
 
 
 def launch_selection(launch_input: Mapping[str, Any]) -> dict[str, Any]:
@@ -708,36 +717,34 @@ def launch_selection(launch_input: Mapping[str, Any]) -> dict[str, Any]:
     return selected
 
 
-def _job_detail(
+def job_detail(
     config: Config,
     task: Task,
-    attempt: int | None,
+    attempt: int | None = None,
     attempt_offset: int = 0,
     attempt_limit: int = 100,
 ) -> dict[str, Any]:
+    """Observe an attempt, its owner result, and its output paths together."""
     view = job_view(task)
     launch_input = read_launch_input(config, task) or {}
     view.update(launch_selection(launch_input))
     binding = launch_input.get("binding")
     if binding:
         view["binding"] = binding
-    view.update(artifact_view(config, task, attempt))
+    allocation = _select_attempt(config, task, launch_input, attempt)
+    view.update(allocation.record or {"attempt": 0, "artifacts": {}})
+    view["input_path"] = str(launch_input_path(task))
     retained_terminal = launch_input.get("terminal_without_attempt")
     log = launch_input.get("log_path")
-    records = view["attempts"]
-    queue_record, unallocated = artifacts.queue_attempt(
-        records, task.started_at, task.ended_at
-    )
-    if attempt is None:
-        if task.status != "Archived":
-            view.update(queue_record or {"attempt": 0, "artifacts": {}})
-        elif retained_terminal is not None:
-            view.update(attempt=0, artifacts={})
+    records = allocation.records
     selected_outcome = view["artifacts"].get("outcome")
-    outcome_path = Path(selected_outcome).resolve() if selected_outcome else None
-    if outcome_path is not None and not owns_path(config, task, outcome_path):
-        outcome_path = None
-    record = _outcome_from_path(outcome_path).get("outcome") or {}
+    outcome_path = Path(selected_outcome) if selected_outcome else None
+    record = read_outcome(outcome_path, MAX_OUTCOME_BYTES) or {}
+    number = view["attempt"]
+    # Earlier wrappers could omit the number. Their canonical directory
+    # identifies the invocation. A receipt naming another invocation does not.
+    if record.get("attempt", number) != number:
+        record = {}
     view["attempts"] = records[attempt_offset : attempt_offset + attempt_limit]
     view["attempt_count"] = len(records)
     view["next_attempt_offset"] = (
@@ -751,12 +758,7 @@ def _job_detail(
     if attempt is not None:
         # An explicit invocation is identified by its own runner receipt.
         # Pueue's row may now describe a retry of the same job.
-        # Older outcome files can omit the number. The canonical directory
-        # still identifies their invocation.
-        if record.get("attempt", attempt) != attempt:
-            record = {}
-            view.pop("outcome", None)
-        from_queue = queue_record is not None and queue_record["attempt"] == attempt
+        from_queue = allocation.is_current
         active = from_queue and not task.terminal
         view.update(
             phase=(
@@ -784,10 +786,13 @@ def _job_detail(
         )
     if isinstance(record.get("scratch"), dict):
         view["scratch"] = record["scratch"]
-    if log:
-        number = view["attempt"]
-        if attempt is None and task.started_at is not None and queue_record is None:
-            number = unallocated
+    if log and owns_path(config, task, Path(log)):
+        if (
+            attempt is None
+            and task.started_at is not None
+            and not allocation.is_current
+        ):
+            number = allocation.unallocated
         elif attempt is None and task.status == "Archived":
             previous = records[-1]["attempt"] if records else 0
             pending = artifacts.cancellation(Path(log), previous + 1)
@@ -810,19 +815,10 @@ def _job_detail(
     return view
 
 
-def artifact_path(
-    config: Config, task: Task, suffix: str, attempt: int | None = None
-) -> Path | None:
-    key = {".log": "log", ".result": "result"}[suffix]
-    view = artifact_view(config, task, attempt)
-    declared = view["artifacts"].get(key)
-    if declared is None and attempt is None:
-        declared = (read_launch_input(config, task) or {}).get(key + "_path")
-    if isinstance(declared, str) and declared:
-        path = Path(declared)
-        return path.resolve() if owns_path(config, task, path) else None
-    job_id = job_id_of(task)
-    return config.jobs_dir / f"{job_id}{suffix}" if job_id and attempt is None else None
+@dataclass(frozen=True)
+class ArtifactRead:
+    job: dict[str, Any]
+    page: dict[str, Any]
 
 
 def read_job_artifact(
@@ -834,29 +830,27 @@ def read_job_artifact(
     artifact: str = "log",
     offset: int = 0,
     limit: int = MAX_RESULT_BYTES,
-) -> dict[str, Any]:
-    """A bounded byte page and the path to the complete output file.
+) -> ArtifactRead:
+    """The selected job detail and a bounded byte page from that same attempt.
 
     Text decodes this page as UTF-8 with replacement; base64 preserves exact
     bytes, including characters split across byte offsets. Follow next_offset
     with the returned attempt number to remain on one invocation during retries.
     """
     task = read_task(config, task_id, job_id)
-    view = _job_detail(config, task, attempt)
-    return _read_artifact(
-        config, task, view["attempt"], artifact, offset, limit, selected_view=view
+    view = job_detail(config, task, attempt)
+    return ArtifactRead(
+        view, _read_artifact(config, task, view, artifact, offset, limit)
     )
 
 
 def _read_artifact(
     config: Config,
     task: Task,
-    attempt: int | None,
+    view: Mapping[str, Any],
     artifact: str,
     offset: int,
     limit: int,
-    *,
-    selected_view: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     import base64
 
@@ -873,13 +867,8 @@ def _read_artifact(
         raise JobError(
             f"offset must be nonnegative and limit must be 1..{MAX_LOG_BYTES}"
         )
-    view = (
-        selected_view
-        if selected_view is not None
-        else artifact_view(config, task, attempt)
-    )
     declared = view["artifacts"].get(artifact)
-    path = Path(declared).resolve() if declared else None
+    path = Path(declared) if declared else None
     if path is not None and not owns_path(config, task, path):
         path = None
     raw = b""
@@ -933,11 +922,16 @@ def result(
     limit: int = MAX_RESULT_BYTES,
 ) -> dict[str, Any]:
     """Bound the view only; large typed results remain complete valid artifacts."""
-    task = read_task(config, task_id, job_id)
-    view = _job_detail(config, task, attempt)
-    page = _read_artifact(
-        config, task, view["attempt"], "result", offset, limit, selected_view=view
+    output = read_job_artifact(
+        config,
+        task_id,
+        job_id,
+        attempt=attempt,
+        artifact="result",
+        offset=offset,
+        limit=limit,
     )
+    page = output.page
     value: Any = None
     if page["complete"]:
         try:
@@ -945,7 +939,7 @@ def result(
         except json.JSONDecodeError:
             value = page["text"]
     return {
-        **view,
+        **output.job,
         "kind": "artifact" if page["available"] else "exit",
         "value": value,
         "page": page,
@@ -967,10 +961,25 @@ def _secret_values(config: Config, task: Task) -> tuple[bytes, ...]:
 
 
 def task_logs(config: Config, task: Task, *, attempt: int | None = None) -> str:
-    path = artifact_path(config, task, ".log", attempt)
-    raw = read_bounded(path, MAX_LOG_BYTES) if path is not None else None
+    view = job_detail(config, task, attempt)
+    page = _read_artifact(config, task, view, "log", 0, MAX_LOG_BYTES)
+    text = page["text"]
+    if attempt is None and not view["attempt_count"]:
+        # A direct launch can write to its declared path without allocating an
+        # attempt. The bounded read refuses the mutable aliases managed launches
+        # publish, including an alias created after the observation above.
+        declared = (read_launch_input(config, task) or {}).get("log_path")
+        if (
+            isinstance(declared, str)
+            and declared
+            and owns_path(config, task, Path(declared))
+        ):
+            raw = read_bounded(Path(declared), MAX_LOG_BYTES)
+            if raw:
+                text = mask_secret_values(raw, _secret_values(config, task)).decode(
+                    "utf-8", "replace"
+                )
     secrets = _secret_values(config, task)
-    text = mask_secret_values(raw, secrets).decode("utf-8", "replace") if raw else ""
     # Pueue's wrapper capture belongs only to the current queue invocation.
     wrapper = (
         pueue.log(task.task_id) if attempt is None and task.status != "Archived" else ""
@@ -1025,23 +1034,6 @@ def logs(
     attempt: int | None = None,
 ) -> str:
     return task_logs(config, read_task(config, task_id, job_id), attempt=attempt)
-
-
-def outcome(config: Config, task: Task, attempt: int | None = None) -> dict[str, Any]:
-    log = artifact_path(config, task, ".log", attempt)
-    return _outcome_from_path(outcome_path_for(log) if log is not None else None)
-
-
-def _outcome_from_path(path: Path | None) -> dict[str, Any]:
-    record = read_outcome(path, MAX_OUTCOME_BYTES)
-    return {"outcome": record} if record is not None else {}
-
-
-def attempt_count(config: Config, task: Task) -> int:
-    document = read_launch_input(config, task) or {}
-    if not document.get("log_path"):
-        return 0
-    return len(artifacts.attempts(document))
 
 
 def unfinished_attempt(config: Config, task: Task) -> bool:
