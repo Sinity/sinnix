@@ -49,6 +49,11 @@ The coordinator owns any shared status projection. Update it at meaningful
 changes using evidence from the native owners. A relay carries the
 coordinator's account under the same write scope.
 
+When a later step needs a generated artifact, publish it through its owner or
+the job's declared output path before the worker exits. Return its native
+reference or checksum so the next reader can verify the same artifact. Job
+scratch may be retired as soon as the attempt ends.
+
 Integrate the whole change before expensive checks. Verify a stable source
 identity and confirm the intended tests ran. A shared target can contain a
 binary produced from a different checkout. Where source isolation is needed
