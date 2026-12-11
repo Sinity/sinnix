@@ -37,12 +37,22 @@ evidence to determine what happened next. If the command reports an error
 after producing a receipt, reconcile the accepted request with its owner.
 Preserve its request ID and authorship on a replay.
 
+An idle session can accept inbox submissions without having a reachable
+hosted connection. A dry run describes the request and does not prove that
+connection. If a scoped send records a definite refusal, an authorized inbox
+handoff can carry the same exact job and expiry when the recipient can
+enforce them. A queued submission may report unknown. Check the recipient's
+native conversation for the request before treating it as received or
+attempting another route.
+
 The coordinator owns any shared status projection. Update it at meaningful
 changes using evidence from the native owners. A relay carries the
 coordinator's account under the same write scope.
 
 Integrate the whole change before expensive checks. Verify a stable source
-identity and use an isolated verification checkout if writers continue. Use
-the repository's normal delivery, usually one coherent batch. Retire
+identity and confirm the intended tests ran. A shared target can contain a
+binary produced from a different checkout. Where source isolation is needed
+for verification, keep the build target and proof with that source cut.
+Use the repository's normal delivery, usually one coherent batch. Retire
 worktrees and temporary resources when finished. Leave a handoff when work
 needs continuation.
