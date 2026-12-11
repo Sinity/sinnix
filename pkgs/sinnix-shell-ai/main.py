@@ -13,7 +13,7 @@ from escalation import HarnessError, escalate
 from overlay import inspect
 from owners import Journal, OwnerError, compact_recall, execution_context, raw_bytes
 from privacy import contains_credentials
-from provider import Attempt, Provider, ProviderError, command_ok, render_request, request_bytes, safe_text
+from provider import Attempt, Provider, ProviderError, command_ok, encode, render_request, request_bytes, safe_text
 
 ID = re.compile(r"[0-9]{1,10}:[0-9]{1,10}:[0-9]{1,10}", re.ASCII)
 MODES = {"propose", "ask", "diagnose", "recall", "codex", "claude"}
@@ -129,10 +129,13 @@ class Shell:
                 "diagnose": "Explain the failure of the supplied execution.",
             }[request.mode]
             history = [row for cwd, row in self.history if cwd == request.cwd][-2:]
+            while history and len(encode(history)) > 2048:
+                history.pop(0)
             fields = render_request(request.mode, prompt, evidence, history)
             if is_native:
                 provider, model = request.mode, "configured"
-                raw_request = prompt.encode()
+                native_prompt = encode({"request": prompt, "recent_shell_turns": history}).decode()
+                raw_request = native_prompt.encode()
             else:
                 if not self.provider:
                     raise OwnerError("Configured OpenAI credential unavailable")
@@ -152,7 +155,7 @@ class Shell:
             if is_native:
                 key = (request.mode, request.cwd)
                 session, answer = await escalate(
-                    request.mode, prompt, request.cwd, self.native_sessions.get(key),
+                    request.mode, native_prompt, request.cwd, self.native_sessions.get(key),
                     started=native_started,
                 )
                 if not safe_text(answer, 4500):

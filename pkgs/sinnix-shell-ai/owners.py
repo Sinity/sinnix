@@ -28,7 +28,7 @@ async def owner_command(binary, *args, body=None):
         if process.returncode is None:
             process.kill()
             await process.wait()
-    if process.returncode or len(output) > 64 * 1024:
+    if process.returncode not in (0, 5) or len(output) > 64 * 1024:
         raise OwnerError("Owner interface unavailable")
     return decode(output)
 
@@ -52,7 +52,7 @@ class Journal:
         self.last_position = 0
         self.source = None
         self.last_end = 0
-        self.unacknowledged = None
+        self.awaiting_ack = False
 
     async def append(self, kind, **fields):
         identity = {
@@ -66,9 +66,9 @@ class Journal:
             "at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "event": {"kind": kind, **fields},
         })
-        if self.unacknowledged is not None and body != self.unacknowledged:
+        if self.awaiting_ack:
             raise OwnerError("Earlier Polylogue event still requires acknowledgement")
-        self.unacknowledged = body
+        self.awaiting_ack = True
         for _ in range(2):
             try:
                 result = await self.call("assistant-event", "--stdin", body=body)
@@ -100,7 +100,7 @@ class Journal:
                 self.last_end = end
                 self.last_position = position
                 self.sequence += 1
-                self.unacknowledged = None
+                self.awaiting_ack = False
                 return
             except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 continue
@@ -170,5 +170,5 @@ async def compact_recall(cwd, *, call=call_polylogue):
         ]
         missing = bool(coverage.get("missing")) or bool(value["prepared"]["left_out"])
         return ("partial" if missing else "available") if refs else ("partial" if missing else "empty"), refs
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return "unavailable", []
