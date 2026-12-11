@@ -82,7 +82,9 @@ class Archive:
         sequence = frame["sequence"]
         return {"outcome": "ok", "value": {
             "session": f"session:shell-assistant:{frame['session']}",
-            "input": f"shell-assistant:{frame['attempt']}-{sequence}", "hash": "fixture",
+            "input": f"shell-assistant:{frame['session']}", "chain": 1,
+            "event_id": f"shell-assistant:{frame['attempt']}-{sequence}", "hash": "fixture",
+            "start": 20 * (len(self.frames) - 1), "end": 20 * len(self.frames), "bytes": 20,
             "position": {"inputs": len(self.frames)}, "duplicate": False,
             "request": {key: frame[key] for key in ("session", "turn", "attempt", "sequence")},
         }}

@@ -50,7 +50,8 @@ class Journal:
         self.session_ref = None
         self.call = call
         self.last_position = 0
-        self.inputs = set()
+        self.source = None
+        self.last_end = 0
         self.unacknowledged = None
 
     async def append(self, kind, **fields):
@@ -76,19 +77,27 @@ class Journal:
                 result = result["value"]
                 session, input_id = result["session"], result["input"]
                 position = result["position"]["inputs"]
+                chain, event_id = result["chain"], result["event_id"]
+                start, end, size = result["start"], result["end"], result["bytes"]
                 if (
                     result.get("request") != identity
                     or not isinstance(session, str) or not session.startswith("session:shell-assistant:")
                     or (self.session_ref is not None and self.session_ref != session)
                     or not isinstance(input_id, str) or not input_id.startswith("shell-assistant:")
-                    or input_id in self.inputs
+                    or type(chain) is not int or chain <= 0
+                    or (self.source is not None and self.source != (input_id, chain))
+                    or not isinstance(event_id, str) or not event_id
+                    or type(start) is not int or type(end) is not int
+                    or start < self.last_end or end <= start
+                    or type(size) is not int or size != end - start
                     or type(position) is not int or position <= self.last_position
                     or type(result["duplicate"]) is not bool
                     or not isinstance(result["hash"], str) or not result["hash"]
                 ):
                     raise OwnerError("Polylogue returned a mismatched receipt")
                 self.session_ref = session
-                self.inputs.add(input_id)
+                self.source = input_id, chain
+                self.last_end = end
                 self.last_position = position
                 self.sequence += 1
                 self.unacknowledged = None
