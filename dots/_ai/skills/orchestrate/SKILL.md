@@ -29,8 +29,20 @@ Choose stronger models for unresolved design and integration. Check actual
 model availability and routing; use the
 [model notes](references/model-landscape.md) when comparing.
 
-Wait on native outcomes rather than poll repeatedly. Integrate the whole
-change before expensive checks; verify a stable source identity, using an
-isolated verification checkout if writers continue. Use the repository's
-normal delivery, usually one coherent batch. Retire worktrees and temporary
-resources when finished; a handoff is useful only if work must continue.
+Wait on native outcomes. For a completion-driven follow-on, bind the job's
+exact invocation result, the recipient, the allowed action and the expiry.
+Check that the recipient's assignment covers that action. A delivery receipt
+records the handoff. Use the recipient's response or the operation's own
+evidence to determine what happened next. If the command reports an error
+after producing a receipt, reconcile the accepted request with its owner.
+Preserve its request ID and authorship on a replay.
+
+The coordinator owns any shared status projection. Update it at meaningful
+changes using evidence from the native owners. A relay carries the
+coordinator's account under the same write scope.
+
+Integrate the whole change before expensive checks. Verify a stable source
+identity and use an isolated verification checkout if writers continue. Use
+the repository's normal delivery, usually one coherent batch. Retire
+worktrees and temporary resources when finished. Leave a handoff when work
+needs continuation.

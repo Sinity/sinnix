@@ -314,8 +314,12 @@ in
         agentToolsRuntimeConfig.sinnix.features.dev.agentTools.hermesConfigSource;
       agentToolsHermesProfileConfigSources =
         agentToolsRuntimeConfig.sinnix.features.dev.agentTools.hermesProfileConfigSources;
+      codexSkillFixture = pkgs.writeTextDir "_ai/skills/orchestrate/SKILL.md" "# Fixture skill";
       agentToolsCodexSkillsActivation = pkgs.writeText "codex-skills-activation.sh" (
-        agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.codexSkills.data
+        builtins.replaceStrings
+          [ ''declared_skills="${agentToolsRuntimeConfig.sinnix.paths.dotsRoot}/_ai/skills"'' ]
+          [ ''declared_skills="${codexSkillFixture}/_ai/skills"'' ]
+          agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.codexSkills.data
       );
       agentToolsCodexPrivateServersActivation = pkgs.writeText "codex-private-servers-activation.sh" (
         agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.codexPrivateServers.data
@@ -538,7 +542,9 @@ in
             mkdir -p "$dry_home/.codex/skills"
             touch "$dry_home/.codex/skills/app-installed-skill"
             # A link to a declared skill that no longer exists.
-            ln -s ${agentToolsRuntimeConfig.sinnix.paths.dotsRoot}/_ai/skills/retired-skill "$dry_home/.codex/skills/retired-skill"
+            ln -s ${codexSkillFixture}/_ai/skills/retired-skill "$dry_home/.codex/skills/retired-skill"
+            previous_skill=${agentToolsRuntimeConfig.sinnix.paths.realmRoot}/project/sinnix/repo/dots/_ai/skills/orchestrate
+            ln -s "$previous_skill" "$dry_home/.codex/skills/orchestrate"
             ln -s /private/owner/skill "$dry_home/.codex/skills/private-skill"
             (
               export HOME="$dry_home"
@@ -547,6 +553,7 @@ in
             )
             test -f "$dry_home/.codex/skills/app-installed-skill"
             test -L "$dry_home/.codex/skills/retired-skill"
+            test "$(readlink "$dry_home/.codex/skills/orchestrate")" = "$previous_skill"
             (
               export HOME="$dry_home"
               run() { "$@"; }
@@ -555,6 +562,8 @@ in
             test ! -L "$dry_home/.codex/skills/retired-skill"
             test -L "$dry_home/.codex/skills/private-skill"
             test -f "$dry_home/.codex/skills/app-installed-skill"
+            test "$(readlink "$dry_home/.codex/skills/orchestrate")" = ${codexSkillFixture}/_ai/skills/orchestrate
+            cmp "$dry_home/.codex/skills/orchestrate/SKILL.md" ${codexSkillFixture}/_ai/skills/orchestrate/SKILL.md
             # A table in Codex's private config that gives a registry server
             # another command is removed, with its subtables. Tables that
             # agree with the generated config, servers the registry does not

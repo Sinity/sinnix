@@ -54,6 +54,9 @@ mkFeatureModule {
       # Keep the NixOS-level live dots root in this lexical binding so nested
       # activation text cannot accidentally resolve the Home Manager config.
       dotsRoot = config.sinnix.paths.dotsRoot;
+      # Recognize the exact links the generator owned before the live checkout
+      # moved out of Realm, even after their targets have been retired.
+      oldCodexSkillsRoot = "${config.sinnix.paths.realmRoot}/project/sinnix/repo/dots/_ai/skills";
       llmCaptureDir = "${config.sinnix.paths.activityRoot}/shared/direct-llm-api";
       mcpRegistry = helpers.data.mcpRegistry.forDesktop config.sinnix.features.desktop.common-apps.enable;
       # Codex agent roles: one file per role under dots/codex/agents, named by
@@ -186,6 +189,16 @@ mkFeatureModule {
                 codexSkills = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
                   codex_skills="$HOME/.codex/skills"
                   declared_skills="${dotsRoot}/_ai/skills"
+                  previous_skills="${oldCodexSkillsRoot}"
+
+                  managed_codex_skill_link() {
+                    local destination="$1" name="$2" target
+                    [ -L "$destination" ] || return 1
+                    target="$(readlink -m "$destination")" || return 1
+                    [ "$target" = "$(readlink -m "$declared_skills/$name")" ] ||
+                      [ "$target" = "$(readlink -m "$previous_skills/$name")" ]
+                  }
+
                   if [ -L "$codex_skills" ]; then
                     echo "codex: preserving an unrecognised ~/.codex/skills link" >&2
                   else
@@ -193,10 +206,9 @@ mkFeatureModule {
                     for codex_entry in "$codex_skills"/* "$codex_skills"/.[!.]*; do
                       [ -L "$codex_entry" ] || continue
                       codex_name="$(basename "$codex_entry")"
-                      codex_target="$(readlink -m "$codex_entry" || true)"
                       # A declared entry without SKILL.md (a retired skill, the
                       # harness-owned synced/ and .trash/ trees) is not a skill.
-                      if [ "$codex_target" = "$declared_skills/$codex_name" ] && [ ! -e "$declared_skills/$codex_name/SKILL.md" ]; then
+                      if managed_codex_skill_link "$codex_entry" "$codex_name" && [ ! -e "$declared_skills/$codex_name/SKILL.md" ]; then
                         run rm "$codex_entry"
                       fi
                     done
@@ -205,11 +217,11 @@ mkFeatureModule {
                       codex_name="$(basename "$codex_source")"
                       codex_destination="$codex_skills/$codex_name"
                       if [ -e "$codex_destination" ] || [ -L "$codex_destination" ]; then
-                        codex_target="$(readlink -f "$codex_destination" || true)"
-                        if [ "$codex_target" != "$(readlink -f "$codex_source")" ]; then
+                        if ! managed_codex_skill_link "$codex_destination" "$codex_name"; then
                           echo "codex: preserving existing skill $codex_name" >&2
                           continue
                         fi
+                        [ "$(readlink "$codex_destination")" != "$codex_source" ] || continue
                         run rm "$codex_destination"
                       fi
                       run ln -s "$codex_source" "$codex_destination"
