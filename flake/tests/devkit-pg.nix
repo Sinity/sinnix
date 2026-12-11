@@ -10,15 +10,13 @@
       mount = host.fileSystems."/run/devkit-pg";
       manager =
         host.systemd.units."user@${toString host.users.users.${host.sinnix.user.name}.uid}.service";
-      pre = service.ExecStartPre;
+      findmnt = lib.getExe' pkgs.util-linux "findmnt";
+      pre = builtins.head service.ExecStartPre;
       # Preserve the exact server settings, replacing only isolated smoke paths.
       command =
         lib.replaceStrings [ "/run/devkit-pg/data" "%t/devkit/pg" ] [ "$TMPDIR/data" "$TMPDIR/socket" ]
           service.ExecStart;
-      postgres = inputs.self.nixosConfigurations.sinnix-prime.pkgs.postgresql_18.withPackages (p: [
-        p.timescaledb
-        p.pgvector
-      ]);
+      postgres = inputs.sinex.packages.${pkgs.stdenv.hostPlatform.system}.postgresql;
     in
     {
       checks.devkit-pg =
@@ -38,8 +36,9 @@
         assert lib.hasInfix "X-RestartIfChanged=false" manager.text;
         assert lib.hasInfix "tmpfs /run/devkit-pg tmpfs size=2G,noswap" host.environment.etc.fstab.text;
         assert service.Slice == "agent-tool.slice";
+        assert lib.hasPrefix "${postgres}/bin/postgres " service.ExecStart;
         assert lib.hasInfix "-D /run/devkit-pg/data" service.ExecStart;
-        assert builtins.length pre == 2;
+        assert builtins.length service.ExecStartPre == 1;
         pkgs.runCommand "devkit-pg-check"
           {
             nativeBuildInputs = [
@@ -49,13 +48,36 @@
           }
           ''
             # A missing mount must fail before initdb can fall back to disk.
-            if ${builtins.head pre} >guard.log 2>&1; then
+            if ${pre} >guard.log 2>&1; then
               echo "accepted an absent tmpfs" >&2
               exit 1
             fi
             grep -F 'requires the size-capped noswap tmpfs' guard.log
-            mkdir "$TMPDIR/socket"
-            ${lib.replaceStrings [ "/run/devkit-pg/data" ] [ "$TMPDIR/data" ] (builtins.elemAt pre 1)}
+            # The Nix sandbox cannot mount tmpfs. Exercise the remaining
+            # preparation with fixture-owned data and the mount check satisfied.
+            substitute ${pre} "$TMPDIR/prepare" \
+              --replace-fail '/run/devkit-pg/data' "$TMPDIR/data" \
+              --replace-fail '${findmnt}' '${lib.getExe' pkgs.coreutils "true"}'
+            chmod +x "$TMPDIR/prepare"
+            mkdir "$TMPDIR/socket" "$TMPDIR/unowned"
+            touch "$TMPDIR/unowned/preserved"
+            ln -s "$TMPDIR/unowned" "$TMPDIR/data"
+            if "$TMPDIR/prepare"; then
+              echo "accepted a symlink in place of the disposable cluster" >&2
+              exit 1
+            fi
+            test -f "$TMPDIR/unowned/preserved"
+            unlink "$TMPDIR/data"
+            mkdir "$TMPDIR/data"
+            printf '18\n' >"$TMPDIR/data/PG_VERSION"
+            touch "$TMPDIR/data/obsolete-fixture" "$TMPDIR/outside-cluster"
+            "$TMPDIR/prepare"
+            test ! -e "$TMPDIR/data/obsolete-fixture"
+            test -f "$TMPDIR/outside-cluster"
+            test "$(readlink "$TMPDIR/data/.devkit-postgresql")" = "${postgres}"
+            touch "$TMPDIR/data/retained-fixture"
+            "$TMPDIR/prepare"
+            test -f "$TMPDIR/data/retained-fixture"
             ${command} >server.log 2>&1 &
             server=$!
             trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
@@ -75,6 +97,7 @@
               ASSERT current_setting('max_wal_senders') = '0';
               ASSERT current_setting('checkpoint_timeout') = '1h';
               ASSERT current_setting('max_wal_size') = '256MB';
+              ASSERT current_setting('timescaledb.enable_compressor_batch_limit', true) IS NOT NULL;
             END $$;
             CREATE DATABASE fixture;
             \connect fixture

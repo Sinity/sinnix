@@ -19,20 +19,35 @@
   lib,
   pkgs,
   helpers,
+  inputs,
   ...
 }@args:
 let
   inherit (helpers.data) runtimeDefaults;
-  postgres = pkgs.postgresql_18.withPackages (p: [
-    p.timescaledb
-    p.pgvector
-  ]);
-  initdb = pkgs.writeShellScript "sinnix-devkit-pg-initdb" ''
+  # Sinex qualifies its PostgreSQL and extension combination as one package.
+  postgres = inputs.sinex.packages.${pkgs.stdenv.hostPlatform.system}.postgresql;
+  dataDir = "/run/devkit-pg";
+  prepareCluster = pkgs.writeShellScript "sinnix-devkit-pg-prepare" ''
     set -eu
-    data="$1"
-    if [ ! -f "$data/PG_VERSION" ]; then
-      ${postgres}/bin/initdb --no-sync --no-locale --auth=trust --data-checksums -D "$data" >/dev/null
+    if ! ${lib.getExe' pkgs.util-linux "findmnt"} --mountpoint ${dataDir} --types tmpfs --options noswap --noheadings >/dev/null; then
+      echo "devkit-pg requires the size-capped noswap tmpfs at ${dataDir}" >&2
+      exit 1
     fi
+    data="${dataDir}/data"
+    package_marker="$data/.devkit-postgresql"
+    if [ -L "$data" ]; then
+      echo "devkit-pg refuses a symlink at the disposable data directory" >&2
+      exit 1
+    fi
+    if [ -f "$data/PG_VERSION" ] &&
+       [ "$(${pkgs.coreutils}/bin/readlink -- "$package_marker" || true)" = "${postgres}" ]; then
+      exit 0
+    fi
+    # The mount guard confines this to the disposable test cluster.
+    # Major-version compatibility does not preserve extension SQL versions.
+    ${pkgs.coreutils}/bin/rm -rf --one-file-system -- "$data"
+    ${postgres}/bin/initdb --no-sync --no-locale --auth=trust --data-checksums -D "$data" >/dev/null
+    ${pkgs.coreutils}/bin/ln -s -- "${postgres}" "$package_marker"
   '';
 in
 mkServiceModule {
@@ -46,14 +61,7 @@ mkServiceModule {
   configFn =
     { config, ... }:
     let
-      dataDir = "/run/devkit-pg";
       uid = toString config.users.users.${config.sinnix.user.name}.uid;
-      requireTmpfs = pkgs.writeShellScript "sinnix-devkit-pg-require-tmpfs" ''
-        if ! ${pkgs.util-linux}/bin/findmnt --mountpoint ${dataDir} --types tmpfs --options noswap --noheadings >/dev/null; then
-          echo "devkit-pg requires the size-capped noswap tmpfs at ${dataDir}" >&2
-          exit 1
-        fi
-      '';
     in
     {
       environment.systemPackages = [ postgres ];
@@ -86,10 +94,7 @@ mkServiceModule {
             OOMScoreAdjust = runtimeDefaults.agentOomScoreAdjust.work;
             RuntimeDirectory = "devkit/pg";
             RuntimeDirectoryMode = "0700";
-            ExecStartPre = [
-              requireTmpfs
-              "${initdb} ${dataDir}/data"
-            ];
+            ExecStartPre = [ prepareCluster ];
             ExecStart = lib.concatStringsSep " " [
               "${postgres}/bin/postgres"
               "-D ${dataDir}/data"
