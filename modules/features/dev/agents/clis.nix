@@ -288,11 +288,21 @@ mkFeatureModule {
       # `.mcp.json` (project), `$CLAUDE_CONFIG_DIR/.claude.json` (user), or `--mcp-config <file>`
       # recognise stdio servers.
       #
-      claudeMcpConfigFile = jsonFormat.generate "claude-mcp.json" {
-        mcpServers = lib.mapAttrs mcpRegistry.renderClaudeServer (
-          mcpRegistry.selectClientServersForProfile "default" "claude"
-        );
-      };
+      claudeProfiles =
+        agentProfiles.claudeProfiles
+        // lib.optionalAttrs sinnixCfg.services.shell-ai.enable {
+          shell-ai = agentProfiles.claudeShellProfile;
+        };
+      claudeMcpConfigFiles = lib.mapAttrs' (
+        _: profile:
+        lib.nameValuePair "claude/${profile.mcpConfigName}.json" {
+          source = jsonFormat.generate "claude-${profile.mcpConfigName}.json" {
+            mcpServers = lib.mapAttrs mcpRegistry.renderClaudeServer (
+              mcpRegistry.selectClientServersForProfile profile.mcpProfile "claude"
+            );
+          };
+        }
+      ) claudeProfiles;
       backends = import ./backends.nix {
         inherit
           lib
@@ -410,9 +420,7 @@ mkFeatureModule {
                 force = true;
               };
             }
-            // {
-              "claude/mcp.json".source = claudeMcpConfigFile;
-            };
+            // claudeMcpConfigFiles;
 
             home.activation.claudeSymlink = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
               claude_config="$HOME/.config/claude"
@@ -455,14 +463,15 @@ mkFeatureModule {
             # `home.file."x" = ...` bindings in the same attrset literal is a
             # duplicate-definition error, not a merge.
             home.file =
-              # The single managed Claude launcher.
+              # Managed Claude launchers.
               (lib.mapAttrs' (
                 name: profile:
                 lib.nameValuePair ".local/bin/${profile.binName}" (mkClaudeCodeWrapper {
-                  mcpConfigName = "mcp";
+                  inherit (profile) mcpConfigName;
+                  workspaceAccess = profile.workspaceAccess or true;
                   profile = name;
                 })
-              ) agentProfiles.claudeProfiles)
+              ) claudeProfiles)
               # The single managed Codex launcher.
               // (lib.mapAttrs' (
                 _name: profile: lib.nameValuePair ".local/bin/${profile.binName}" mkCodexWrapper

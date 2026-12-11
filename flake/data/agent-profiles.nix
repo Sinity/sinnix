@@ -93,7 +93,17 @@
     default = {
       binName = "claude";
       mcpProfile = "default";
+      mcpConfigName = "mcp";
     };
+  };
+
+  # The Shell profile keeps native account and session ownership without
+  # importing the interactive workspace or its MCP tools.
+  claudeShellProfile = {
+    binName = "claude-shell-ai";
+    mcpProfile = "shell";
+    mcpConfigName = "mcp-shell-ai";
+    workspaceAccess = false;
   };
 
   # The default Codex command reads the generated system config.

@@ -134,34 +134,44 @@ let
       fi
     '';
 
-  mkClaudeLaunchArgs = mcpConfigName: ''
-    mcp_args=()
-    MCP_CONFIG="$HOME/.config/claude/${mcpConfigName}.json"
-    if [ -r "$MCP_CONFIG" ]; then
-      mcp_args=(--mcp-config "$MCP_CONFIG" --strict-mcp-config)
-    fi
-
-    claude_args=("''${mcp_args[@]}")
-    # --add-dir accepts multiple values and would consume a following
-    # subcommand such as `mcp list` when passed as separate words.
-    if [ -d "${sinnixCfg.paths.realmRoot}" ]; then
-      claude_args+=(--add-dir=${lib.escapeShellArg sinnixCfg.paths.realmRoot} --add-dir=/home/${user})
-    else
-      claude_args+=(--add-dir=/home/${user})
-    fi
-    # One debug log per launch: a frozen session leaves a transcript that
-    # simply stops, and this log shows what the process did last (hooks,
-    # messaging, file writes); the investigate skill's freeze checklist reads
-    # it. The claude-* trees are retained and excluded from automatic scratch
-    # cleanup.
-    claude_debug_dir="$CLAUDE_CODE_TMPDIR/claude-debug"
-    ${pkgs.coreutils}/bin/install -d -m 0700 "$claude_debug_dir"
-    claude_args+=(--debug-file="$claude_debug_dir/$(${pkgs.coreutils}/bin/date +%Y%m%dT%H%M%S)-$$.log")
-  '';
+  mkClaudeLaunchArgs =
+    mcpConfigName: workspaceAccess:
+    ''
+      mcp_args=()
+      MCP_CONFIG="$HOME/.config/claude/${mcpConfigName}.json"
+      if [ -r "$MCP_CONFIG" ]; then
+        mcp_args=(--mcp-config "$MCP_CONFIG" --strict-mcp-config)
+      fi
+      ${lib.optionalString (!workspaceAccess) ''
+        if [ ! -r "$MCP_CONFIG" ]; then
+          echo "Managed Shell MCP profile unavailable" >&2
+          exit 1
+        fi
+      ''}
+      claude_args=("''${mcp_args[@]}")
+    ''
+    + lib.optionalString workspaceAccess ''
+      # --add-dir accepts multiple values and would consume a following
+      # subcommand such as `mcp list` when passed as separate words.
+      if [ -d "${sinnixCfg.paths.realmRoot}" ]; then
+        claude_args+=(--add-dir=${lib.escapeShellArg sinnixCfg.paths.realmRoot} --add-dir=/home/${user})
+      else
+        claude_args+=(--add-dir=/home/${user})
+      fi
+      # One debug log per launch: a frozen session leaves a transcript that
+      # simply stops, and this log shows what the process did last (hooks,
+      # messaging, file writes); the investigate skill's freeze checklist reads
+      # it. The claude-* trees are retained and excluded from automatic scratch
+      # cleanup.
+      claude_debug_dir="$CLAUDE_CODE_TMPDIR/claude-debug"
+      ${pkgs.coreutils}/bin/install -d -m 0700 "$claude_debug_dir"
+      claude_args+=(--debug-file="$claude_debug_dir/$(${pkgs.coreutils}/bin/date +%Y%m%dT%H%M%S)-$$.log")
+    '';
 
   mkClaudeCodeWrapper =
     {
       mcpConfigName,
+      workspaceAccess,
       profile,
     }:
     {
@@ -181,7 +191,7 @@ let
         # captures. Its supported override is CLAUDE_CODE_TMPDIR; without it,
         # concurrent subagents accumulate under /tmp/claude-$UID and can
         # exhaust the workstation's bounded /tmp tmpfs.
-        ${mkClaudeScratchPrelude { inherit profile; }}${mkClaudeLaunchArgs mcpConfigName}
+        ${mkClaudeScratchPrelude { inherit profile; }}${mkClaudeLaunchArgs mcpConfigName workspaceAccess}
         exec "$STATE/npm/bin/claude" "''${claude_args[@]}" "$@"
       '';
       executable = true;

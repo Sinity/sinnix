@@ -205,7 +205,10 @@ def cmd_status(args) -> int:
 def interactive_session() -> bool:
     # asyncRewake only runs in the background of an interactive session; a
     # headless run would block its exit on this wait instead.
-    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") == "cli"
+    return (
+        os.environ.get("CLAUDE_CODE_ENTRYPOINT", "cli") == "cli"
+        and os.environ.get("SINNIX_CLAUDE_PROFILE") != "shell-ai"
+    )
 
 
 def cmd_wait_reset(args) -> int:

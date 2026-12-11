@@ -1,0 +1,307 @@
+"""Volatile shell session, cancellation and editor protocol."""
+
+import asyncio
+import base64
+import binascii
+import os
+import re
+import sys
+import uuid
+from dataclasses import dataclass
+
+from escalation import HarnessError, escalate
+from overlay import inspect
+from owners import Journal, OwnerError, compact_recall, execution_context, raw_bytes
+from privacy import contains_credentials
+from provider import Attempt, Provider, ProviderError, command_ok, render_request, request_bytes, safe_text
+
+ID = re.compile(r"[0-9]{1,10}:[0-9]{1,10}:[0-9]{1,10}", re.ASCII)
+MODES = {"propose", "ask", "diagnose", "recall", "codex", "claude"}
+
+
+@dataclass(frozen=True)
+class Request:
+    id: str
+    mode: str
+    execution: str | None
+    cwd: str
+    text: str
+
+    @classmethod
+    def parse(cls, serial, fields):
+        mode, execution, cwd, text = fields
+        if mode not in MODES:
+            raise ValueError("Unknown shell action")
+        cwd, text = (base64.b64decode(value, validate=True).decode() for value in (cwd, text))
+        if not cwd.startswith("/") or not safe_text(cwd, 1536):
+            raise ValueError("Invalid working directory")
+        if (text or mode in {"propose", "codex", "claude"}) and not safe_text(text, 2200):
+            raise ValueError("Type a bounded shell request")
+        if contains_credentials(text) or contains_credentials(cwd):
+            raise ValueError("Request contains credential-shaped text")
+        return cls(serial, mode, None if execution == "-" else str(uuid.UUID(execution)), cwd, text)
+
+
+@dataclass
+class Turn:
+    request: Request
+    journal: Journal
+    task: asyncio.Task | None = None
+    status: str | None = None
+    inspection: str = ""
+    invalidated: bool = False
+    inserted: bool = False
+    proposal: bool = False
+
+
+def emit(serial, kind, text):
+    print(f"{serial}\t{kind}\t{raw_bytes(text.encode())}", flush=True)
+
+
+class Shell:
+    def __init__(self, provider, *, journal=Journal, context=execution_context, send=emit):
+        self.session = str(uuid.uuid4())
+        self.provider = provider
+        self.turn = None
+        self.journal = journal
+        self.context = context
+        self.send = send
+        self.history = []
+        self.native_sessions = {}
+
+    def tell(self, turn, kind, text):
+        if self.turn is turn and not turn.invalidated:
+            self.send(turn.request.id, kind, text)
+
+    def cancel(self):
+        if self.turn and not self.turn.invalidated:
+            self.turn.invalidated = True
+            if not self.turn.status:
+                self.turn.task.cancel()
+
+    async def request(self, request):
+        previous = self.turn
+        self.cancel()
+        # Serialize cleanup and receipt submission before launching the next
+        # paid request. This wait never runs in ZLE.
+        if previous is not None:
+            await asyncio.gather(previous.task, return_exceptions=True)
+        turn = Turn(request, self.journal(self.session))
+        self.turn = turn
+        turn.task = asyncio.create_task(self.run(turn))
+
+    async def run(self, turn):
+        request, journal = turn.request, turn.journal
+        attempt = Attempt()
+        native = None
+        started = None
+        result = None
+        status = "failed"
+        message = "Shell assistant unavailable"
+
+        async def native_started(session):
+            nonlocal native
+            native = f"{request.mode}:{uuid.UUID(session)}"
+
+        try:
+            self.tell(turn, "status", "Preparing shell request")
+            evidence, refs = await self.context(request.execution) if request.mode == "diagnose" else (
+                {"coverage": "not_requested"}, [],
+            )
+            if request.mode == "diagnose" and evidence["coverage"] != "available":
+                self.tell(turn, "need_context", f"Exact execution evidence is {evidence['coverage'].replace('_', ' ')}")
+                turn.inspection = self.view(request.mode, "Exact execution evidence is unavailable", evidence, refs)
+                turn.status = "incomplete"
+                return
+            if request.mode == "recall":
+                coverage, found = await compact_recall(request.cwd)
+                message = f"Polylogue recall: {coverage}"
+                if found:
+                    message += f" · {len(found)} session references · Ctrl-X Ctrl-P inspects"
+                turn.inspection = self.view("recall", message, {"coverage": coverage}, found)
+                turn.status = "completed"
+                self.tell(turn, "answer", message)
+                return
+
+            is_native = request.mode in {"codex", "claude"}
+            prompt = request.text or {
+                "ask": "Clarify the previous shell answer, or ask what help is needed.",
+                "diagnose": "Explain the failure of the supplied execution.",
+            }[request.mode]
+            history = [row for cwd, row in self.history if cwd == request.cwd][-2:]
+            fields = render_request(request.mode, prompt, evidence, history)
+            if is_native:
+                provider, model = request.mode, "configured"
+                raw_request = prompt.encode()
+            else:
+                if not self.provider:
+                    raise OwnerError("Configured OpenAI credential unavailable")
+                provider, model = "openai", fields["model"]
+                raw_request = request_bytes(fields)
+            if contains_credentials(raw_request):
+                raise OwnerError("Context contains credential-shaped text")
+
+            # A cancelled request can race an admission. Shield the native
+            # write, then settle the same attempt with its exact sequence.
+            started = asyncio.create_task(journal.append(
+                "request", prompt=prompt, cwd=request.cwd, provider=provider, model=model,
+                raw_base64=raw_bytes(raw_request), evidence=refs,
+            ))
+            await asyncio.shield(started)
+
+            if is_native:
+                key = (request.mode, request.cwd)
+                session, answer = await escalate(
+                    request.mode, prompt, request.cwd, self.native_sessions.get(key),
+                    started=native_started,
+                )
+                if not safe_text(answer, 4500):
+                    raise ProviderError("invalid", "Native answer exceeds the shell display limit")
+                self.native_sessions[key] = session
+                result = {"kind": "answer", "command": None, "message": answer, "references": []}
+            else:
+                result = await self.provider.complete(
+                    fields, attempt, lambda text: self.tell(turn, "progress", text),
+                    request.mode, {ref["reference"] for ref in refs},
+                )
+            if contains_credentials(result["message"]) or (
+                result["command"] and contains_credentials(result["command"])
+            ):
+                raise ProviderError("invalid", "Model output contains credential-shaped text")
+            if result["kind"] == "command" and not await command_ok(result["command"]):
+                raise ProviderError("invalid", "Model proposal did not pass Zsh syntax checking")
+            status = "completed"
+        except asyncio.CancelledError:
+            status, message = "cancelled", ""
+        except ProviderError as error:
+            status = {"refusal": "refused", "incomplete": "incomplete"}.get(error.status, "failed")
+            message = str(error)
+        except (OwnerError, HarnessError) as error:
+            message = str(error)
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+
+        # From here, cancel invalidates the editor without interrupting the
+        # terminal event. No result is exposed before the archive receipts.
+        turn.status = status
+        try:
+            if started is not None:
+                await started
+            if journal.sequence:
+                await self.finish(journal, attempt, status, result, native)
+        except (OSError, ValueError):
+            self.tell(turn, "error", "Polylogue could not acknowledge this shell interaction")
+            return
+
+        if status != "completed":
+            if message:
+                self.tell(turn, "error", message)
+            return
+
+        turn.proposal = result["kind"] == "command"
+        text = result["command"] if turn.proposal else result["message"]
+        turn.inspection = self.view(request.mode, result["message"], evidence, refs, text, journal.session_ref)
+        self.history.append((request.cwd, {"request": prompt, "response": result["message"]}))
+        self.history = self.history[-4:]
+        self.tell(turn, result["kind"], text)
+
+    async def finish(self, journal, attempt, status, result, native):
+        # Streaming bytes are retained verbatim on completed, failed and
+        # cancelled attempts. Credential-bearing bytes are withheld.
+        if attempt.stream and not contains_credentials(attempt.stream):
+            await journal.append("chunk", raw_base64=raw_bytes(attempt.stream))
+        outcome = {"status": status}
+        if attempt.reported_model:
+            outcome["model"] = attempt.reported_model
+        if isinstance(attempt.usage, dict):
+            def tokens(value):
+                return value if type(value) is int and value >= 0 else None
+
+            input_total = tokens(attempt.usage.get("input_tokens"))
+            output_total = tokens(attempt.usage.get("output_tokens"))
+            cached = tokens((attempt.usage.get("input_tokens_details") or {}).get("cached_tokens"))
+            reasoning = tokens((attempt.usage.get("output_tokens_details") or {}).get("reasoning_tokens"))
+            outcome["usage"] = {
+                "input": input_total - cached if input_total is not None and cached is not None and cached <= input_total else None,
+                "cached_input": cached,
+                "output": output_total - reasoning if output_total is not None and reasoning is not None and reasoning <= output_total else None,
+                "reasoning": reasoning,
+            }
+        if status == "completed":
+            kind = result["kind"]
+            outcome["result"] = {"kind": kind}
+            if kind == "command":
+                outcome["result"]["command"] = result["command"]
+            else:
+                outcome["result"]["text"] = result["message"]
+        await journal.append("outcome", **outcome)
+        if native:
+            await journal.append("escalated", session=native)
+
+    async def accept(self, turn):
+        if turn.proposal and not turn.inserted and not turn.invalidated:
+            turn.inserted = True
+            try:
+                await turn.journal.append("proposal_accepted")
+                self.tell(turn, "status", "Inserted and recorded")
+            except OwnerError:
+                self.tell(turn, "status", "Inserted; Polylogue acknowledgement unavailable")
+
+    @staticmethod
+    def view(mode, message, evidence, refs, text=None, archive=None):
+        parts = [f"Shell assistant / {mode}", message]
+        if text and text != message:
+            parts.append(text)
+        parts.append(f"Evidence coverage: {evidence['coverage']}")
+        if "output" in evidence:
+            parts.append(f"Sinex output: {evidence['output']['state']}")
+        parts.extend(f"{row['reference']}  {row['position']}" for row in refs)
+        if archive:
+            parts.append(f"Polylogue: {archive}")
+        return "\n\n".join(parts) + "\n"
+
+
+async def serve():
+    os.umask(0o077)
+    key = os.environ.get("OPENAI_API_KEY")
+    shell = Shell(Provider(key) if key else None)
+    reader = asyncio.StreamReader(limit=4096)
+    await asyncio.get_running_loop().connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer,
+    )
+    try:
+        while raw := await reader.readline():
+            operation, serial, *fields = raw.decode("ascii").removesuffix("\n").split("\t")
+            if not ID.fullmatch(serial):
+                continue
+            if operation == "request":
+                try:
+                    await shell.request(Request.parse(serial, fields))
+                except (ValueError, binascii.Error) as error:
+                    shell.send(serial, "error", str(error))
+                continue
+            turn = shell.turn
+            if turn is None or turn.request.id != serial:
+                continue
+            if operation == "cancel":
+                shell.cancel()
+            if operation == "accept":
+                await shell.accept(turn)
+            if operation == "inspect" and turn.inspection:
+                if not await inspect(turn.inspection):
+                    shell.tell(turn, "error", "Kitty overlay unavailable")
+    except (ValueError, BrokenPipeError):
+        pass
+    finally:
+        shell.cancel()
+        if shell.turn:
+            try:
+                await shell.turn.task
+            except (asyncio.CancelledError, BrokenPipeError):
+                pass
+        if shell.provider:
+            await shell.provider.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(serve())

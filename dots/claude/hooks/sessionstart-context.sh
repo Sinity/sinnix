@@ -32,6 +32,10 @@
 set -uo pipefail
 
 harness=${1:-claude-code}
+# Explicit Shell turns supply their selected context through the runtime.
+if [ "$harness" = claude-code ] && [ "${SINNIX_CLAUDE_PROFILE:-}" = shell-ai ]; then
+  exit 0
+fi
 payload=$(cat)
 source=$(printf '%s' "$payload" | jq -r '.source // "startup"' 2>/dev/null || true)
 

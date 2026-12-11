@@ -157,6 +157,7 @@ let
   };
 
   profileTiers = {
+    shell = [ ];
     default = [
       "remote-core"
       "recall"

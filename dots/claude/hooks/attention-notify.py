@@ -176,6 +176,8 @@ def main():
     name = sys.argv[1] if len(sys.argv) > 1 else "claude"
     if name not in NON_INTERACTIVE_ARGUMENTS:
         return
+    if name == "claude" and os.environ.get("SINNIX_CLAUDE_PROFILE") == "shell-ai":
+        return
     payload = json.load(sys.stdin)
     if not isinstance(payload, dict) or not attended(name):
         return
