@@ -707,7 +707,6 @@ def test_cancel_waits_for_inflight_service_creation_then_stops_unit(
     task = fake_pueue.task(started["task_id"])
     written = read_launch(config, task)
     marker = cancel_marker_for(written["log_path"])
-    artifacts.root_for(Path(written["log_path"])).mkdir(parents=True)
     unit = job_queries.unit_of(task)
     creation_entered = threading.Event()
     allow_creation = threading.Event()
