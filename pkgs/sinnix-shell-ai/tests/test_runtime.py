@@ -261,15 +261,21 @@ def test_compact_recall_carries_owner_cut_and_stays_local():
 
 
 
-def test_repair_binds_executed_context_to_archived_proposal():
+@pytest.mark.parametrize("withdrawn", (False, True))
+def test_repair_binds_executed_context_to_archived_proposal(withdrawn):
     async def test():
         archive = Archive()
         exact = "01900000-0000-7000-8000-000000000001"
         ref = "sinex:ev/01900000-0000-7000-8000-000000000002"
         output = []
+        reads = 0
 
         async def context(execution):
+            nonlocal reads
             assert execution == exact
+            reads += 1
+            if withdrawn and reads > 1:
+                return {"coverage": "unavailable"}, []
             return {"coverage": "available", "output": {"state": "complete", "reference": ref}}, [
                 {"owner": "sinex", "reference": ref, "position": 10},
             ]
@@ -288,7 +294,12 @@ def test_repair_binds_executed_context_to_archived_proposal():
                       send=lambda *frame: output.append(frame))
         await shell.request(Request("1:1:1", "repair", exact, "/tmp", ""))
         await shell.turn.task
-        assert output[-1] == ("1:1:1", "command", "printf %s fixture")
-        assert archive.frames[-1]["event"]["result"]["command"] == "printf %s fixture"
+        assert reads == 2
+        if withdrawn:
+            assert output[-1] == ("1:1:1", "error", "Execution evidence changed; request it again")
+            assert archive.frames[-1]["event"] == {"kind": "outcome", "status": "failed"}
+        else:
+            assert output[-1] == ("1:1:1", "command", "printf %s fixture")
+            assert archive.frames[-1]["event"]["result"]["command"] == "printf %s fixture"
 
     asyncio.run(test())

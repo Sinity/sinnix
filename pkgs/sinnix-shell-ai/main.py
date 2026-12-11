@@ -170,6 +170,12 @@ class Shell:
                     fields, attempt, lambda text: self.tell(turn, "progress", text),
                     provider_mode, {ref["reference"] for ref in refs},
                 )
+            if requires_execution:
+                current, current_refs = await self.context(request.execution)
+                if current != evidence or [row["reference"] for row in current_refs] != [
+                    row["reference"] for row in refs
+                ]:
+                    raise ProviderError("stale_evidence", "Execution evidence changed; request it again")
             if contains_credentials(result["message"]) or (
                 result["command"] and contains_credentials(result["command"])
             ):
