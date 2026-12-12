@@ -77,7 +77,7 @@ class Journal:
         self.awaiting_ack = True
         for _ in range(2):
             try:
-                result = await self.call("assistant-event", body=body)
+                result = await self.call("assistant-event", "--stdin", body=body)
                 if result.get("outcome") != "ok":
                     raise OwnerError("Polylogue did not acknowledge an event")
                 result = result["value"]

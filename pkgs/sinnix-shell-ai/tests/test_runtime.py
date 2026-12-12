@@ -87,8 +87,8 @@ class Archive:
     def __init__(self):
         self.frames = []
 
-    async def call(self, command, *, body):
-        assert command == "assistant-event"
+    async def call(self, command, stdin_flag, *, body):
+        assert (command, stdin_flag) == ("assistant-event", "--stdin")
         frame = json.loads(body)
         self.frames.append(frame)
         sequence = frame["sequence"]
