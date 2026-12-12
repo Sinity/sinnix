@@ -161,6 +161,7 @@ def report(
     config: Config,
     *,
     roots: Sequence[Path] | None = None,
+    paths: Sequence[Path] | None = None,
     now: datetime | None = None,
     measure: bool = True,
 ) -> dict[str, Any]:
@@ -173,6 +174,12 @@ def report(
         for child in root.iterdir()
         if child.is_dir() and not child.is_symlink()
     )
+    if paths is not None:
+        requested = {path.absolute() for path in paths}
+        available = {child.absolute() for child in checkouts}
+        if unknown := requested - available:
+            raise BuildOutputError(f"not a checkout under the selected roots: {min(unknown)}")
+        checkouts = sorted(requested)
     processes = worktrees.processes_inside([child.resolve() for child in checkouts])
     tasks = [task for task in pueue.tasks().values() if not task.terminal]
     rows = []
@@ -294,6 +301,7 @@ def expire(
     max_total_bytes: int | None = None,
     apply: bool = False,
     roots: Sequence[Path] | None = None,
+    paths: Sequence[Path] | None = None,
     now: datetime | None = None,
     free_bytes: Callable[[], int] = cache_free_bytes,
 ) -> dict[str, Any]:
@@ -310,7 +318,7 @@ def expire(
         raise BuildOutputError("give an idle age, a free-space floor or a ceiling")
     if idle_days is not None and idle_days < 0:
         raise BuildOutputError("--expire-idle-days must not be negative")
-    listing = report(config, roots=roots, now=now, measure=True)
+    listing = report(config, roots=roots, paths=paths, now=now, measure=True)
     rows = [row for row in listing["worktrees"] if row["outputs"]]
     total = sum(row["bytes"] or 0 for row in rows)
     free = free_bytes() if min_free_bytes is not None else None

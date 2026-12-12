@@ -115,6 +115,11 @@ directly inside the checkout when Git ignores them and tracks nothing in them:
 `.mypy_cache`, `.ruff_cache`. Sizes come from `du`, so blocks shared by
 reflink between two targets are counted in each.
 
+Use `--path CHECKOUT` once per finished checkout to limit both the report
+and any expiry to those checkouts. The whole request fails before removal
+if a path is outside the selected roots or missing. This lets a worker
+release build output while keeping its unpublished branch and checkout.
+
 Last use is the newest of the checkout directory, its Git `HEAD`, index and
 reflog, the output directories, and the compiler cache's selection marker and
 profile directories. A checkout is live while a process has its working

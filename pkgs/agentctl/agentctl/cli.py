@@ -175,6 +175,12 @@ def parser() -> argparse.ArgumentParser:
         "registered worktree roots (repeatable)",
     )
     output.add_argument(
+        "--path",
+        type=Path,
+        action="append",
+        help="limit the report and any expiry to this checkout under a worktree root (repeatable)",
+    )
+    output.add_argument(
         "--expire-idle-days",
         type=float,
         metavar="N",
@@ -994,7 +1000,9 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
                         "--apply needs --expire-idle-days, --min-free-gib "
                         "or --max-total-gib"
                     )
-                listing = build_output.report(config, roots=arguments.root)
+                listing = build_output.report(
+                    config, roots=arguments.root, paths=arguments.path
+                )
                 out.read(listing, build_output.render_report(listing))
                 return EXIT_OK
 
@@ -1008,6 +1016,7 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
                 max_total_bytes=gib(arguments.max_total_gib),
                 apply=arguments.apply,
                 roots=arguments.root,
+                paths=arguments.path,
             )
             out.write(expired, build_output.render_expiry(expired))
             return EXIT_OK

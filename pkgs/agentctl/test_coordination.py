@@ -220,6 +220,26 @@ def test_expiry_is_a_dry_run_until_applied_and_removes_only_output(
     assert "under the 30-day limit" in reasons["fresh"]
 
 
+def test_output_paths_limit_both_the_report_and_removal(
+    config: Config, worktrees: Path, tmp_path: Path
+) -> None:
+    chosen = worktrees / "old"
+    sibling = worktrees / "other-old"
+    entry = cache_entry(tmp_path, chosen, 40)
+    listing = build_output.report(config, roots=[worktrees], paths=[chosen, chosen])
+    assert [row["path"] for row in listing["worktrees"]] == [str(chosen)]
+    with pytest.raises(build_output.BuildOutputError, match="under the selected roots"):
+        build_output.expire(
+            config, roots=[worktrees], paths=[chosen, tmp_path], idle_days=0, apply=True
+        )
+    assert entry.exists() and (chosen / "target").exists()
+    build_output.expire(
+        config, roots=[worktrees], paths=[chosen], idle_days=0, apply=True
+    )
+    assert not entry.exists() and not (chosen / "target").exists()
+    assert (chosen / "source.txt").exists() and (sibling / "target").exists()
+
+
 def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(
     config: Config, worktrees: Path, fake_pueue: FakePueue, project_root: Path
 ) -> None:
