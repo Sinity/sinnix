@@ -35,11 +35,25 @@ import time
 
 root = Path(os.environ["TEST_ROOT"])
 output = sys.stdout.buffer
+proposal = os.environ["TEST_PROPOSAL"]
+encoded = base64.b64encode(proposal.encode())
+pending_at_insert = False
 
 for raw in sys.stdin.buffer:
     fields = raw.rstrip(b"\n").decode().split("\t")
     with (root / "requests").open("a") as log:
         log.write(raw.decode())
+    if fields[0] == "insert":
+        if pending_at_insert:
+            (root / "checking-insert").touch()
+            deadline = time.monotonic() + 5
+            while not (root / "release-insert").exists():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        output.write(f"{fields[1]}\tinsert\t".encode() + encoded + b"\n")
+        output.flush()
+        (root / "insert-replied").touch()
+        continue
     if fields[0] == "accept":
         request = fields[1]
         output.write(f"{request}\tstatus\tc3ludGhldGljIHJlY2VpcHQ=\n".encode())
@@ -54,8 +68,7 @@ for raw in sys.stdin.buffer:
         output.write(f"{request}\tanswer\tc3ludGhldGljIGFuc3dlcg==\n".encode())
         output.flush()
         continue
-    proposal = os.environ["TEST_PROPOSAL"]
-    encoded = base64.b64encode(proposal.encode())
+    pending_at_insert = prompt == "insert-pending"
     frame = f"{request}\tcommand\t".encode() + encoded + b"\n"
     if prompt == "wrong":
         frame = b"999:999:999\tcommand\t" + encoded + b"\n"
@@ -197,14 +210,15 @@ def test_insertion_is_explicit_literal_and_undoable(tmp_path, keymap, undo):
         editor.expect(b"Ctrl-X Ctrl-Y inserts")
         editor.buffer("original")
         editor.send(INSPECT + INSERT)
-        editor.buffer(PROPOSAL)
         editor.expect(b"synthetic receipt")
+        editor.buffer(PROPOSAL)
         editor.send(undo)
         editor.buffer("original")
         assert not (tmp_path / "forbidden").exists()
-        editor.wait(lambda: len(editor.records()) >= 3)
-        request, inspect, accepted = editor.records()[:3]
+        editor.wait(lambda: len(editor.records()) >= 4)
+        request, inspect, insert, accepted = editor.records()[:4]
         assert inspect == ["inspect", request[1]]
+        assert insert == ["insert", request[1]]
         assert accepted == ["accept", request[1]]
 
 
@@ -260,3 +274,18 @@ def test_answer_does_not_insert(tmp_path):
         editor.expect(b"synthetic answer")
         editor.send(INSERT)
         editor.buffer("")
+
+
+
+def test_editor_changes_while_insert_is_waiting_for_authorization(tmp_path):
+    with open_editor(tmp_path) as editor:
+        editor.send(b"insert-pending" + PROPOSE)
+        editor.expect(b"Ctrl-X Ctrl-Y inserts")
+        editor.send(INSERT)
+        editor.wait(lambda: (tmp_path / "checking-insert").exists())
+        editor.send(b"-edited")
+        editor.buffer("insert-pending-edited")
+        (tmp_path / "release-insert").touch()
+        editor.wait(lambda: (tmp_path / "insert-replied").exists())
+        editor.buffer("insert-pending-edited")
+        assert not any(row[0] == "accept" for row in editor.records())

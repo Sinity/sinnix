@@ -36,7 +36,9 @@ assistant's event receipts stay with their owners.
 
 Sinex diagnosis is bound to the exact execution UUID. Pending, excluded and
 unavailable evidence are shown as coverage states. By default the request
-can carry bounded execution metadata under the current Sinex grant.
+can carry bounded execution metadata under the current Sinex grant. Shell
+checks the grant and evidence again before displaying, inspecting or inserting
+the result. A change withdraws the offer and leaves the buffer intact.
 `sinnix.services.shell-ai.allowExecutionContents` opts in to projecting small,
 credential-filtered command and output excerpts for explicit diagnosis.
 History recall shows local references. Check the native references for full

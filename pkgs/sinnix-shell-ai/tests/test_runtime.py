@@ -115,6 +115,10 @@ def test_shell_archives_before_offer_and_only_records_explicit_insertion():
         assert [row["event"]["kind"] for row in archive.frames] == ["request", "outcome"]
         assert output[-1][1] == "command"
         await shell.accept(turn)
+        assert archive.frames[-1]["event"]["kind"] == "outcome"
+        await shell.authorize_insert(turn)
+        assert output[-1][1] == "insert"
+        await shell.accept(turn)
         await shell.accept(turn)
         assert [row["event"]["kind"] for row in archive.frames] == ["request", "outcome", "proposal_accepted"]
 
@@ -261,20 +265,28 @@ def test_compact_recall_carries_owner_cut_and_stays_local():
 
 
 
-@pytest.mark.parametrize("withdrawn", (False, True))
-def test_repair_binds_executed_context_to_archived_proposal(withdrawn):
+@pytest.mark.parametrize("revoke_at", (None, "provider", "outcome_ack", "insert", "inspect"))
+def test_repair_checks_current_grant_after_archiving_the_completed_result(revoke_at):
     async def test():
         archive = Archive()
         exact = "01900000-0000-7000-8000-000000000001"
         ref = "sinex:ev/01900000-0000-7000-8000-000000000002"
         output = []
         reads = 0
+        granted = True
+
+        async def admit(*args, body):
+            nonlocal granted
+            reply = await archive.call(*args, body=body)
+            if revoke_at == "outcome_ack" and json.loads(body)["event"]["kind"] == "outcome":
+                granted = False
+            return reply
 
         async def context(execution):
             nonlocal reads
             assert execution == exact
             reads += 1
-            if withdrawn and reads > 1:
+            if not granted:
                 return {"coverage": "unavailable"}, []
             return {"coverage": "available", "output": {"state": "complete", "reference": ref}}, [
                 {"owner": "sinex", "reference": ref, "position": 10},
@@ -282,25 +294,42 @@ def test_repair_binds_executed_context_to_archived_proposal(withdrawn):
 
         class Fixture:
             async def complete(self, fields, attempt, progress, mode, references):
+                nonlocal granted
                 assert mode == "propose" and references == {ref}
                 assert json.loads(fields["input"])["evidence"]["output"]["reference"] == ref
                 assert archive.frames[-1]["event"]["evidence"] == [
                     {"owner": "sinex", "reference": ref, "position": 10},
                 ]
+                if revoke_at == "provider":
+                    granted = False
                 return {"kind": "command", "command": "printf %s fixture",
                         "message": "Print fixture", "references": [ref]}
 
-        shell = Shell(Fixture(), context=context, journal=lambda session: Journal(session, archive.call),
+        shell = Shell(Fixture(), context=context, journal=lambda session: Journal(session, admit),
                       send=lambda *frame: output.append(frame))
         await shell.request(Request("1:1:1", "repair", exact, "/tmp", ""))
         await shell.turn.task
         assert reads == 2
-        if withdrawn:
+        assert archive.frames[-1]["event"] == {
+            "kind": "outcome", "status": "completed",
+            "result": {"kind": "command", "command": "printf %s fixture"},
+        }
+        if revoke_at in {"provider", "outcome_ack"}:
             assert output[-1] == ("1:1:1", "error", "Execution evidence changed; request it again")
-            assert archive.frames[-1]["event"] == {"kind": "outcome", "status": "failed"}
+            assert not any(frame[1] == "command" for frame in output)
         else:
             assert output[-1] == ("1:1:1", "command", "printf %s fixture")
-            assert archive.frames[-1]["event"]["result"]["command"] == "printf %s fixture"
+            if revoke_at == "insert":
+                granted = False
+                await shell.authorize_insert(shell.turn)
+            elif revoke_at == "inspect":
+                granted = False
+                await shell.inspect(shell.turn)
+            if revoke_at:
+                assert output[-1] == ("1:1:1", "withdraw", "Execution evidence changed; request it again")
+                assert not shell.turn.inspection
+        await shell.accept(shell.turn)
+        assert archive.frames[-1]["event"]["kind"] == "outcome"
 
     asyncio.run(test())
 

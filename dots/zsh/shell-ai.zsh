@@ -7,6 +7,7 @@ autoload -Uz add-zle-hook-widget add-zsh-hook
 
 typeset -gi _sinnix_ai_epoch=0 _sinnix_ai_generation=0 _sinnix_ai_serial=0
 typeset -gi _sinnix_ai_read=-1 _sinnix_ai_write=-1 _sinnix_ai_done=0
+typeset -gi _sinnix_ai_insert_pending=0
 typeset -g _sinnix_ai_seen= _sinnix_ai_wire= _sinnix_ai_id= _sinnix_ai_offer= _sinnix_ai_receipt=
 
 _sinnix_ai_send() {
@@ -21,6 +22,7 @@ _sinnix_ai_invalidate() {
   _sinnix_ai_id=
   _sinnix_ai_offer=
   _sinnix_ai_done=0
+  _sinnix_ai_insert_pending=0
 }
 
 _sinnix_ai_sync() {
@@ -76,7 +78,8 @@ _sinnix_ai_frame() {
     [[ -n $_sinnix_ai_id && $identity == "$_sinnix_ai_id" ]] || return 0
   fi
   case $kind in
-    status) ;;
+    status|withdraw) ;;
+    insert) (( _sinnix_ai_insert_pending )) || return 0 ;;
     progress|command|answer|need_context|error)
       (( ! _sinnix_ai_done )) || return 0 ;;
     *) return 0 ;;
@@ -94,6 +97,12 @@ _sinnix_ai_frame() {
     _sinnix_ai_receipt=
   fi
   case $kind in
+    withdraw) _sinnix_ai_invalidate ;;
+    insert)
+      if [[ -n $_sinnix_ai_offer && $decoded == "$_sinnix_ai_offer" ]]; then
+        _sinnix_ai_insert
+      fi
+      return 0 ;;
     command)
       [[ -n $decoded ]] || return 0
       _sinnix_ai_offer=$decoded
@@ -199,6 +208,18 @@ _sinnix_ai_accept() {
     zle -M 'No current Shell AI proposal'
     return 0
   fi
+  if (( _sinnix_ai_insert_pending )); then
+    return 0
+  fi
+  if _sinnix_ai_send $'insert\t'"$_sinnix_ai_id"; then
+    _sinnix_ai_insert_pending=1
+    zle -M 'Shell AI · Checking proposal'
+  else
+    zle -M 'Shell AI connection unavailable'
+  fi
+}
+
+_sinnix_ai_insert() {
   # Use separate undo boundaries on both sides of the explicit insertion.
   # The regular accept-line widget is never called here.
   zle .split-undo
@@ -214,6 +235,7 @@ _sinnix_ai_accept() {
   _sinnix_ai_id=
   _sinnix_ai_offer=
   _sinnix_ai_done=0
+  _sinnix_ai_insert_pending=0
   zle -R
 }
 

@@ -47,11 +47,14 @@ class Turn:
     request: Request
     journal: Journal
     task: asyncio.Task | None = None
+    action: asyncio.Task | None = None
     status: str | None = None
     inspection: str = ""
     invalidated: bool = False
     inserted: bool = False
-    proposal: bool = False
+    proposal: str | None = None
+    insertion_authorized: bool = False
+    disclosure: tuple[dict, list[str]] | None = None
 
 
 def emit(serial, kind, text):
@@ -78,6 +81,8 @@ class Shell:
             self.turn.invalidated = True
             if not self.turn.status:
                 self.turn.task.cancel()
+            if self.turn.action is not None:
+                self.turn.action.cancel()
 
     async def request(self, request):
         previous = self.turn
@@ -170,12 +175,6 @@ class Shell:
                     fields, attempt, lambda text: self.tell(turn, "progress", text),
                     provider_mode, {ref["reference"] for ref in refs},
                 )
-            if requires_execution:
-                current, current_refs = await self.context(request.execution)
-                if current != evidence or [row["reference"] for row in current_refs] != [
-                    row["reference"] for row in refs
-                ]:
-                    raise ProviderError("stale_evidence", "Execution evidence changed; request it again")
             if contains_credentials(result["message"]) or (
                 result["command"] and contains_credentials(result["command"])
             ):
@@ -210,11 +209,22 @@ class Shell:
                 self.tell(turn, "error", message)
             return
 
-        turn.proposal = result["kind"] == "command"
-        text = result["command"] if turn.proposal else result["message"]
+        if requires_execution:
+            turn.disclosure = evidence, [row["reference"] for row in refs]
+        # Admission settles the attempt independently of whether its result is
+        # eligible for the editor under the current grant.
+        if not await self.check_disclosure(turn):
+            return
+
+        if result["kind"] == "command":
+            turn.proposal = result["command"]
+        text = turn.proposal or result["message"]
         turn.inspection = self.view(request.mode, result["message"], evidence, refs, text, journal.session_ref)
-        self.history.append((request.cwd, {"request": prompt, "response": result["message"]}))
-        self.history = self.history[-4:]
+        # Follow-ups can reuse ordinary advice. Execution evidence is scoped
+        # to an explicit diagnosis or repair and its own current grant.
+        if not requires_execution:
+            self.history.append((request.cwd, {"request": prompt, "response": result["message"]}))
+            self.history = self.history[-4:]
         self.tell(turn, result["kind"], text)
 
     async def finish(self, journal, attempt, status, result, native):
@@ -250,8 +260,41 @@ class Shell:
         if native:
             await journal.append("escalated", session=native)
 
+    async def check_disclosure(self, turn, *, offered=False):
+        if turn.invalidated:
+            return False
+        if turn.disclosure is not None:
+            evidence, references = turn.disclosure
+            current, refs = await self.context(turn.request.execution)
+            if turn.invalidated:
+                return False
+            if current != evidence or [row["reference"] for row in refs] != references:
+                turn.proposal = None
+                turn.inspection = ""
+                turn.insertion_authorized = False
+                self.tell(turn, "withdraw" if offered else "error", "Execution evidence changed; request it again")
+                return False
+        return True
+
+    def start_action(self, turn, action):
+        if turn.action is not None and not turn.action.done():
+            if action == self.inspect:
+                return
+            turn.action.cancel()
+        turn.action = asyncio.create_task(action(turn))
+
+    async def authorize_insert(self, turn):
+        if turn.proposal and not turn.insertion_authorized and await self.check_disclosure(turn, offered=True):
+            turn.insertion_authorized = True
+            self.tell(turn, "insert", turn.proposal)
+
+    async def inspect(self, turn):
+        if turn.inspection and await self.check_disclosure(turn, offered=True):
+            if not await inspect(turn.inspection):
+                self.tell(turn, "status", "Kitty overlay unavailable")
+
     async def accept(self, turn):
-        if turn.proposal and not turn.inserted and not turn.invalidated:
+        if turn.insertion_authorized and not turn.inserted and not turn.invalidated:
             turn.inserted = True
             try:
                 await turn.journal.append("proposal_accepted")
@@ -297,18 +340,22 @@ async def serve():
                 continue
             if operation == "cancel":
                 shell.cancel()
+            if operation == "insert":
+                shell.start_action(turn, shell.authorize_insert)
             if operation == "accept":
                 await shell.accept(turn)
-            if operation == "inspect" and turn.inspection:
-                if not await inspect(turn.inspection):
-                    shell.tell(turn, "error", "Kitty overlay unavailable")
+            if operation == "inspect":
+                shell.start_action(turn, shell.inspect)
     except (ValueError, BrokenPipeError):
         pass
     finally:
         shell.cancel()
         if shell.turn:
             try:
-                await shell.turn.task
+                await asyncio.gather(
+                    *(task for task in (shell.turn.task, shell.turn.action) if task is not None),
+                    return_exceptions=True,
+                )
             except (asyncio.CancelledError, BrokenPipeError):
                 pass
         if shell.provider:
