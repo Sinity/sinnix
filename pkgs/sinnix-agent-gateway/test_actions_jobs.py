@@ -341,9 +341,9 @@ def test_get_output_stays_with_observed_attempt(
     select = job_queries._select_attempt
     transitioned = False
 
-    def transition_after_observation(config, task, document, attempt):
+    def transition_after_observation(config, task, *args, **kwargs):
         nonlocal current, transitioned
-        selected = select(config, task, document, attempt)
+        selected = select(config, task, *args, **kwargs)
         if transitioned:
             return selected
         transitioned = True

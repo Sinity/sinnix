@@ -442,8 +442,8 @@ def test_job_logs_keeps_the_job_and_page_on_one_attempt(runtime, root, monkeypat
     monkeypatch.setattr(pueue, "task", lambda task_id: selected)
     original_view = job_queries._select_attempt
 
-    def start_after_view(config, task, launch_input, attempt):
-        view = original_view(config, task, launch_input, attempt)
+    def start_after_view(*args, **kwargs):
+        view = original_view(*args, **kwargs)
         if not view.records:
             started = artifacts.begin(document, str(path))
             Path(started["log_path"]).write_text("new attempt output")
