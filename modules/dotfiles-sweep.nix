@@ -1,9 +1,7 @@
 # Dotfile sweep
 #
-# Walks every enabled capability under `config.sinnix.features.*.*` and
-# `config.sinnix.services.*`, collects `meta.dotfiles.{configFile,dataFile}`
-# entries, and materializes them as Home Manager `xdg.{configFile,dataFile}`
-# symlinks pointing into `${sinnix.paths.dotsRoot}/<rel>`.
+# Enabled modules contribute meta.dotfiles under their capability name.
+# Render these as Home Manager symlinks into ${sinnix.paths.dotsRoot}.
 #
 # Schema:
 #   meta.dotfiles.configFile = {
@@ -45,45 +43,30 @@ let
   pathParts = path: builtins.filter (part: part != "" && part != ".") (lib.splitString "/" path);
   canonicalPath = path: "/" + lib.concatStringsSep "/" (pathParts path);
 
-  hasDotfileMeta =
-    capability:
-    let
-      cap = capability.value;
-    in
-    (cap.enable or false) && (cap ? meta) && (cap.meta ? dotfiles) && (cap.meta.dotfiles or { }) != { };
-
-  featureCaps = lib.concatMap (
-    domain:
-    lib.mapAttrsToList (name: value: {
-      owner = "sinnix.features.${domain}.${name}";
-      inherit value;
-    }) (config.sinnix.features.${domain} or { })
-  ) (builtins.attrNames (config.sinnix.features or { }));
-
-  serviceCaps = lib.mapAttrsToList (name: value: {
-    owner = "sinnix.services.${name}";
-    inherit value;
-  }) (config.sinnix.services or { });
-
-  eligible = builtins.filter hasDotfileMeta (featureCaps ++ serviceCaps);
-
+  dotfiles = config.sinnix.dotfiles;
   slotEntries =
     slot:
-    lib.concatMap (
-      capability:
-      lib.mapAttrsToList (target: spec: {
-        inherit (capability) owner;
-        inherit slot target spec;
-        canonicalTarget = canonicalPath (
-          if slot == "configFile" then
-            "${configHome}/${target}"
-          else if slot == "dataFile" then
-            "${dataHome}/${target}"
-          else
-            "${homeDirectory}/${target}"
-        );
-      }) (capability.value.meta.dotfiles.${slot} or { })
-    ) eligible;
+    lib.concatLists (
+      lib.mapAttrsToList (
+        owner: files:
+        lib.mapAttrsToList (target: spec: {
+          inherit
+            owner
+            slot
+            target
+            spec
+            ;
+          canonicalTarget = canonicalPath (
+            if slot == "configFile" then
+              "${configHome}/${target}"
+            else if slot == "dataFile" then
+              "${dataHome}/${target}"
+            else
+              "${homeDirectory}/${target}"
+          );
+        }) (files.${slot} or { })
+      ) dotfiles
+    );
 
   entries = lib.concatMap slotEntries supportedSlots;
   entriesFor = slot: builtins.filter (entry: entry.slot == slot) entries;
@@ -99,11 +82,8 @@ let
   );
 
   unknownSlots = lib.concatMap (
-    capability:
-    lib.filter (slot: !(lib.elem slot supportedSlots)) (
-      builtins.attrNames capability.value.meta.dotfiles
-    )
-  ) eligible;
+    files: lib.filter (slot: !(lib.elem slot supportedSlots)) (builtins.attrNames files)
+  ) (builtins.attrValues dotfiles);
 
   invalidEntries = builtins.filter (
     entry:
@@ -142,7 +122,14 @@ let
   normalize = v: if builtins.isString v then defaults // { source = v; } else defaults // v;
 in
 {
-  assertions = [
+  options.sinnix.dotfiles = lib.mkOption {
+    internal = true;
+    type = lib.types.attrsOf lib.types.raw;
+    default = { };
+    description = "Dotfile declarations by enabled capability, before target validation.";
+  };
+
+  config.assertions = [
     {
       assertion = duplicates == [ ];
       message =
@@ -187,7 +174,7 @@ in
         );
     }
   ];
-  home-manager.users.${user} =
+  config.home-manager.users.${user} =
     { config, ... }:
     let
       renderEntry =

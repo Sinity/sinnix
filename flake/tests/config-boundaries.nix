@@ -26,6 +26,11 @@ in
             {
               imports = [
                 (mkServiceModule {
+                  name = "disabled-dotfile-fixture";
+                  description = "Disabled dotfile owner";
+                  meta.dotfiles.configFile.disabledFixture = "fixture";
+                })
+                (mkServiceModule {
                   name = "dotfile-fixture";
                   description = "Dotfile renderer fixture";
                   meta.dotfiles.configFile.fixture = {
@@ -43,10 +48,11 @@ in
         assertions = config: [
           {
             assertion =
-              config.home-manager.users.sinity.xdg.configFile.fixture.force
+              !(config.home-manager.users.sinity.xdg.configFile ? disabledFixture)
+              && config.home-manager.users.sinity.xdg.configFile.fixture.force
               && config.home-manager.users.sinity.xdg.configFile.fixture.onChange == "echo changed"
               && config.home-manager.users.sinity.xdg.configFile.fixture.executable;
-            message = "dotfile renderer must preserve supported onChange, executable, and force metadata";
+            message = "only enabled owners should render files with their onChange, executable, and force metadata";
           }
         ];
       };
@@ -218,7 +224,7 @@ in
                 (mkServiceModule {
                   name = "factory-collision";
                   description = "Capability collision fixture";
-                  extraOptions.meta = lib.mkOption {
+                  extraOptions.enable = lib.mkOption {
                     type = lib.types.str;
                     default = "invalid";
                   };

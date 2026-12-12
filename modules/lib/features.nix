@@ -11,21 +11,6 @@ let
       };
     }) subFeatures;
 
-  # Static capability metadata slot. Consumed by sweep modules
-  # (modules/dotfiles-sweep.nix, etc.) to centralize cross-cutting concerns:
-  #   meta.dotfiles.configFile = { "rel/in/xdg" = "rel/in/dots"; ... };
-  #   meta.dotfiles.dataFile = { ... };
-  # Entries may be strings (simple recursive symlink) or attrsets with
-  # source/recursive/force/onChange/executable keys (full HM file declaration).
-  mkMetaOption =
-    metaValue:
-    lib.mkOption {
-      type = lib.types.attrsOf lib.types.unspecified;
-      default = metaValue;
-      description = "Static capability metadata consumed by sweep modules.";
-      internal = true;
-    };
-
   # Both user-facing features and fixed services are capabilities.  Keep the
   # common option ownership and enable semantics here so the two public
   # factories cannot drift in their treatment of metadata or nested options.
@@ -41,29 +26,30 @@ let
     }:
     args@{ config, ... }:
     let
-      reservedOptionNames = [
-        "enable"
-        "meta"
-      ];
-      conflictingOptions = lib.filter (name: extraOptions ? ${name}) reservedOptionNames;
       capabilityName = builtins.concatStringsSep "." capabilityPath;
       optionsForPath =
-        if conflictingOptions != [ ] then
-          throw "${capabilityName}: extraOptions must not define generated option(s): ${builtins.concatStringsSep ", " conflictingOptions}"
+        if extraOptions ? enable then
+          throw "${capabilityName}: extraOptions must not define the generated enable option"
         else
           lib.recursiveUpdate extraOptions generatedOptions
           // {
             enable = (lib.mkEnableOption description) // {
               default = enableDefault config;
             };
-            meta = mkMetaOption meta;
           };
       cfg = lib.getAttrFromPath capabilityPath config;
       user = config.sinnix.user.name;
     in
     {
       options = lib.setAttrByPath capabilityPath optionsForPath;
-      config = lib.mkIf cfg.enable (configFn (args // { inherit cfg user; }));
+      config = lib.mkIf cfg.enable (
+        lib.mkMerge [
+          (configFn (args // { inherit cfg user; }))
+          (lib.optionalAttrs (meta ? dotfiles) {
+            sinnix.dotfiles.${capabilityName} = meta.dotfiles;
+          })
+        ]
+      );
     };
 
   mkFeatureModule =
@@ -172,7 +158,6 @@ let
       requiresCuda ? false,
       browserRequests ? "loopback",
       extraOptions ? { },
-      meta ? { },
       configFn,
     }:
     mkServiceModule {
@@ -180,7 +165,6 @@ let
         name
         description
         extraOptions
-        meta
         ;
       surface = {
         inherit unit activation;
