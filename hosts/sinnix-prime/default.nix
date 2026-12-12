@@ -124,10 +124,9 @@
       # subtree as machine-telemetry and activitywatch captures.
       storeDir = "/realm/state/below";
     };
-    sinex = {
-      enable = true;
-      executionCapture = true;
-    };
+    sinex.enable = true;
+    # Exact diagnosis stays off until the command-only Sinex producer can
+    # negotiate its narrow capability without stalling other session sources.
     shell-ai.enable = true;
     polylogue.enable = true;
     # Disposable PostgreSQL for Polylogue and Sinex development (devkit).
