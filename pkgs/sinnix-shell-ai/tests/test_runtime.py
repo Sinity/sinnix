@@ -87,8 +87,8 @@ class Archive:
     def __init__(self):
         self.frames = []
 
-    async def call(self, command, opt, body):
-        assert (command, opt) == ("assistant-event", "--stdin")
+    async def call(self, command, *, body):
+        assert command == "assistant-event"
         frame = json.loads(body)
         self.frames.append(frame)
         sequence = frame["sequence"]
@@ -165,20 +165,25 @@ def test_cancelled_attempt_gets_terminal_receipt_and_new_request_remains_current
     asyncio.run(test())
 
 
-def test_admission_retry_reuses_identical_input():
+def test_admission_retry_accepts_duplicate_receipt_for_identical_input():
     async def test():
         archive = Archive()
         request_bodies = []
+        receipt = None
 
         async def lost_reply(*args, body):
+            nonlocal receipt
             request_bodies.append(body)
-            if len(request_bodies) == 1:
+            if receipt is None:
+                receipt = await archive.call(*args, body=body)
                 raise OwnerError("lost acknowledgement")
-            return await archive.call(*args, body=body)
+            return {"outcome": "ok", "value": {**receipt["value"], "duplicate": True}}
 
         journal = Journal("fixture", lost_reply)
         await journal.append("request", prompt="synthetic prompt")
-        assert request_bodies[0] == request_bodies[1]
+        first, retry = request_bodies
+        assert first == retry
+        assert journal.sequence == 1
 
     asyncio.run(test())
 
