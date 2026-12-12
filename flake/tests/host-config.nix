@@ -40,6 +40,7 @@
         assert exported.SCCACHE_SERVER_UDS == unit.environment.SCCACHE_SERVER_UDS;
         assert exported.SCCACHE_DIR == unit.environment.SCCACHE_DIR;
         assert unit.environment.SCCACHE_IDLE_TIMEOUT == "0";
+        assert unit.serviceConfig.StandardOutput == "null" && unit.serviceConfig.StandardError == "null";
         assert lib.elem "default.target" unit.wantedBy;
         pkgs.runCommandCC "compiler-cache-server-check"
           {
@@ -52,7 +53,7 @@
               lib.mapAttrsToList (name: value: "export ${name}=${lib.escapeShellArg value}") environment
             )}
             export SCCACHE_DIR="$PWD/cache" TMPDIR="$PWD/tmp" SCCACHE_SERVER_UDS=./sccache.sock
-            ${unit.serviceConfig.ExecStart} &
+            ${unit.serviceConfig.ExecStart} >/dev/null 2>&1 &
             server=$!
             trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
             for _ in $(seq 100); do test -S "$SCCACHE_SERVER_UDS" && break; sleep 0.1; done
@@ -70,6 +71,11 @@
             done
             ${exported.SCCACHE_CLIENT} --show-stats --stats-format json > stats.json
             ${pkgs.jq}/bin/jq -e '.stats | .cache_hits.counts.Rust == 1 and .cache_misses.counts.Rust == 1' stats.json
+            echo 'compile_error!("diagnostic reached client");' > broken.rs
+            if ${exported.SCCACHE_CLIENT} rustc --crate-type lib broken.rs 2>compiler.err; then
+              exit 1
+            fi
+            grep -Fq 'diagnostic reached client' compiler.err
             kill -0 "$server"
             touch "$out"
           '';

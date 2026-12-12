@@ -7,13 +7,8 @@
 mkServiceModule {
   name = "shell-ai";
   description = "Interactive shell assistance in Kitty and Zsh";
-  extraOptions.allowExecutionContents = lib.mkEnableOption ''
-    cloud disclosure of credential-filtered Sinex excerpts for explicit shell
-    assistance. Requires separate authority for retaining the exact request
-    and result in Polylogue. Shell AI currently supports execution metadata only
-  '';
   configFn =
-    { config, cfg, ... }:
+    { config, ... }:
     let
       runtime = pkgs.callPackage ../../pkgs/sinnix-shell-ai/pkg.nix { };
       polylogue = config.system.build.polylogueCli or null;
@@ -39,10 +34,6 @@ mkServiceModule {
     in
     {
       assertions = [
-        {
-          assertion = !cfg.allowExecutionContents;
-          message = "Sinnix Shell cannot send Sinex excerpts without separate Polylogue retention authority.";
-        }
         {
           assertion = polylogue != null && config.sinnix.services.polylogue.enable;
           message = "Sinnix Shell requires the managed Polylogue CLI and archive service.";

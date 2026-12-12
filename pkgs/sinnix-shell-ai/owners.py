@@ -193,8 +193,7 @@ async def execution_context(execution, *, command=owner_command):
     if execution is None:
         return None
     try:
-        # This route has existing metadata and receipt authority. The cloud
-        # excerpt opt-in supplied no authority for an independent archive copy.
+        # Only execution metadata is authorized for the request and its receipt.
         reply = await command("sinexctl", "execution", execution)
         return Execution.parse(execution, reply)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):

@@ -129,10 +129,6 @@ mkFeatureModule {
             SCCACHE_CACHE_SIZE = "16G";
             # Temporary files beside the cache, on the same filesystem.
             TMPDIR = "${sccacheDir}-tmp";
-            # Errors and warnings to the journal: a client's "server looks
-            # like it shut down unexpectedly" means the server dropped the
-            # connection mid-compile, and only its own log says why.
-            SCCACHE_LOG = "warn";
             # glibc keeps a heap arena per busy thread and rarely returns
             # them; the server held 1.5 GiB in swap after a day. One fresh
             # check build of polylogue-store left 153-173 MiB peak and
@@ -143,6 +139,10 @@ mkFeatureModule {
           serviceConfig = {
             ExecStartPre = "${pkgs.coreutils}/bin/mkdir -p ${sccacheDir} ${sccacheDir}-tmp";
             ExecStart = sccacheClient;
+            # Server errors can include a compiler's complete environment.
+            # Clients still receive compiler diagnostics and cache statistics.
+            StandardOutput = "null";
+            StandardError = "null";
             Slice = "agent.slice";
             Restart = "on-failure";
             RestartSec = "2s";
