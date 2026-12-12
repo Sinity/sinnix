@@ -25,7 +25,7 @@
       # The shared compiler cache server runs as the host's user unit, and a
       # client given only what the host exports reaches it: the unit's own
       # command and environment, with its paths moved into the build
-      # directory, serve two identical compilations, the second from cache.
+      # directory, serve Cargo-style Rust requests with artifact notifications.
       checks.compiler-cache-server =
         let
           inherit (inputs.nixpkgs) lib;
@@ -36,16 +36,14 @@
             name: _: lib.hasPrefix "SCCACHE_" name && name != "SCCACHE_DIR" && name != "SCCACHE_SERVER_UDS"
           ) unit.environment;
         in
+        assert exported.SCCACHE_CLIENT == unit.serviceConfig.ExecStart;
         assert exported.SCCACHE_SERVER_UDS == unit.environment.SCCACHE_SERVER_UDS;
         assert exported.SCCACHE_DIR == unit.environment.SCCACHE_DIR;
         assert unit.environment.SCCACHE_IDLE_TIMEOUT == "0";
         assert lib.elem "default.target" unit.wantedBy;
         pkgs.runCommandCC "compiler-cache-server-check"
           {
-            nativeBuildInputs = [
-              pkgs.rustc
-              pkgs.sccache
-            ];
+            nativeBuildInputs = [ pkgs.rustc ];
           }
           ''
             export HOME="$PWD/home"
@@ -53,9 +51,10 @@
             ${lib.concatStringsSep "\n" (
               lib.mapAttrsToList (name: value: "export ${name}=${lib.escapeShellArg value}") environment
             )}
-            export SCCACHE_DIR="$PWD/cache" TMPDIR="$PWD/tmp" SCCACHE_SERVER_UDS="$PWD/sccache.sock"
+            export SCCACHE_DIR="$PWD/cache" TMPDIR="$PWD/tmp" SCCACHE_SERVER_UDS=./sccache.sock
             ${unit.serviceConfig.ExecStart} &
             server=$!
+            trap 'kill "$server" 2>/dev/null || true; wait "$server" || true' EXIT
             for _ in $(seq 100); do test -S "$SCCACHE_SERVER_UDS" && break; sleep 0.1; done
             test -S "$SCCACHE_SERVER_UDS"
             # The client must not start a server of its own.
@@ -63,13 +62,15 @@
             echo "pub fn answer() -> u32 { 42 }" > main.rs
             for round in 1 2; do
               mkdir -p "out$round"
-              sccache rustc --crate-name main --crate-type lib --emit=dep-info,metadata,link -C opt-level=0 main.rs --out-dir "out$round"
+              ${exported.SCCACHE_CLIENT} rustc --crate-name main --crate-type lib \
+                --error-format=json --json=artifacts --emit=dep-info,metadata,link \
+                -C opt-level=0 main.rs --out-dir "out$round" 2>"artifacts$round.json"
+              ${pkgs.jq}/bin/jq -se 'any(.[]; .emit == "metadata")' "artifacts$round.json"
+              test -s "out$round/libmain.rlib"
             done
-            sccache --show-stats --stats-format json > stats.json
-            hits="$(${pkgs.jq}/bin/jq '[.stats.cache_hits.counts[]] | add // 0' stats.json)"
-            test "$hits" -ge 1 || { cat stats.json; exit 1; }
+            ${exported.SCCACHE_CLIENT} --show-stats --stats-format json > stats.json
+            ${pkgs.jq}/bin/jq -e '.stats | .cache_hits.counts.Rust == 1 and .cache_misses.counts.Rust == 1' stats.json
             kill -0 "$server"
-            kill "$server"
             touch "$out"
           '';
 
