@@ -255,7 +255,7 @@ def _start_service(
             if _marker_targets(marker, attempt):
                 return None
             properties = _unit_snapshot(unit)
-            if properties is not None and properties.get("LoadState") != "not-found":
+            if properties is not None and not _unit_is_absent(properties):
                 note("startup unit is not confirmed absent; service not resubmitted")
                 return client
             if time.monotonic() < deadline and properties is not None:
@@ -432,13 +432,8 @@ class _Scratch:
     def release_unit(self) -> str | None:
         if self.unit is None:
             return None
-        if _systemctl("stop", self.unit) is None:
-            observed = _unit_snapshot(self.unit)
-            if observed is None or (
-                observed.get("LoadState") != "not-found"
-                and not _unit_is_terminal(observed)
-            ):
-                return "unit termination unconfirmed; cleanup deferred"
+        if not stop_unit(self.unit):
+            return "unit termination unconfirmed; cleanup deferred"
         _systemctl("reset-failed", self.unit)
         self.unit = None
         return None
@@ -486,14 +481,16 @@ def systemd_environment() -> dict[str, str]:
     return environment
 
 
-def _systemctl(*arguments: str) -> str | None:
+def _systemctl(
+    *arguments: str, timeout_seconds: float = SYSTEMCTL_TIMEOUT_SECONDS
+) -> str | None:
     try:
         completed = subprocess.run(
             ["systemctl", "--user", *arguments],
             capture_output=True,
             text=True,
             check=False,
-            timeout=SYSTEMCTL_TIMEOUT_SECONDS,
+            timeout=timeout_seconds,
             env=systemd_environment(),
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -512,6 +509,26 @@ def _unit_snapshot(unit: str) -> dict[str, str] | None:
     if shown is None:
         return None
     return dict(line.partition("=")[::2] for line in shown.splitlines() if "=" in line)
+
+
+def _unit_is_absent(properties: Mapping[str, str]) -> bool:
+    return properties.get("LoadState") == "not-found" and properties.get("Job", "") in {
+        "",
+        "0",
+    }
+
+
+def stop_unit(unit: str, *, timeout_seconds: float = SYSTEMCTL_TIMEOUT_SECONDS) -> bool:
+    """Confirm a stop, including when the service went away before the request."""
+    if _systemctl("stop", unit, timeout_seconds=timeout_seconds) is not None:
+        return True
+    observed = _unit_snapshot(unit) or {}
+    # RemainAfterExit can retain a service with descendants even after the
+    # main process exits. Its result is available before its cgroup is stopped.
+    return _unit_is_absent(observed) or (
+        observed.get("ActiveState") in {"inactive", "failed"}
+        and _unit_is_terminal(observed)
+    )
 
 
 def unit_properties(unit: str) -> dict[str, str]:
@@ -898,11 +915,14 @@ def _run(
         root = _attempt_root_for_marker(marker)
         with (root / ".allocation.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            scratch_owner.unit = unit
-            error = scratch_owner.release_unit()
-            if error is not None:
-                log_path.write_text(f"could not stop previous unit {unit}\n")
-                return refused(scratch_error=error)
+            # A retry may find the service left by a dead wrapper. A confirmed
+            # absent service needs neither a stop nor a reset of failed state.
+            if not _unit_is_absent(_unit_snapshot(unit) or {}):
+                scratch_owner.unit = unit
+                error = scratch_owner.release_unit()
+                if error is not None:
+                    log_path.write_text(f"could not stop previous unit {unit}\n")
+                    return refused(scratch_error=error)
     if not Path(launch["working_directory"]).is_dir():
         log_path.write_text(
             f"working directory is gone: {launch['working_directory']}\n"
@@ -1081,12 +1101,14 @@ def _run(
                         # Stop also ends retained verifier descendants.
                         release_error = scratch_owner.release_unit()
                         if release_error is not None:
-                            log.write((release_error + "\n").encode())
+                            log.write(
+                                f"could not stop {unit}: {release_error}\n".encode()
+                            )
                             outcome, status = (
                                 Outcome.VANISHED,
                                 VANISHED_EXIT_CODE,
                             )
-                        if outcome is Outcome.VANISHED:
+                        elif outcome is Outcome.VANISHED:
                             log.write(
                                 f"unit {unit} vanished (rc {return_code}): systemd no "
                                 "longer knows it, as after a stop from outside the job\n".encode()

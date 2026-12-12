@@ -885,10 +885,10 @@ def test_native_deadline_extension_does_not_stop_an_active_unit(
             "ExecMainCode": "exited",
         }
 
-    def control(*args: str):
+    def control(*args: str, **kwargs: Any):
         if args[0] == "stop" and state["active"]:
             early_stops.append(args[-1])
-        return original_control(*args)
+        return original_control(*args, **kwargs)
 
     monkeypatch.setattr(run_module, "_start_service", started)
     monkeypatch.setattr(run_module, "_unit_snapshot", snapshot)

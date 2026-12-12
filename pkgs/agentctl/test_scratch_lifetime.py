@@ -70,10 +70,10 @@ def test_failed_unit_observation_stops_before_cleanup_or_retains_ownership(
     def fail_observation(*_args):
         raise OSError("synthetic observation failure")
 
-    def ctl(*args):
+    def ctl(*args, **kwargs):
         if not can_stop and args[0] == "stop" and args[-1] == unit:
             return None
-        return original_ctl(*args)
+        return original_ctl(*args, **kwargs)
 
     monkeypatch.setattr(run, "_start_service", start)
     monkeypatch.setattr(run, "_wait_for_unit", fail_observation)
@@ -95,6 +95,49 @@ def test_failed_unit_observation_stops_before_cleanup_or_retains_ownership(
     finally:
         original_ctl("stop", unit)
         original_ctl("reset-failed", unit)
+
+
+def test_exited_main_without_confirmed_stop_keeps_descendant_scratch(
+    tmp_path, monkeypatch
+):
+    user_manager()
+    child = tmp_path / "child.pid"
+    scratch, launch = scratch_launch(
+        tmp_path,
+        monkeypatch,
+        pool="fixture",
+        argv=[
+            "sh",
+            "-c",
+            'touch "$TMPDIR/fixture"; sleep 60 & printf "%s" "$!" > "$1"',
+            "fixture",
+            str(child),
+        ],
+    )
+    unit = run.unit_for(launch, "fixture")
+    original_ctl = run._systemctl
+
+    def ctl(*args, **kwargs):
+        if args == ("stop", unit):
+            return None
+        return original_ctl(*args, **kwargs)
+
+    monkeypatch.setattr(run, "_systemctl", ctl)
+    try:
+        assert run.main([str(launch)]) == run.VANISHED_EXIT_CODE
+        properties = run.unit_properties(unit)
+        assert (properties["ActiveState"], properties["SubState"]) == (
+            "active",
+            "exited",
+        )
+        assert Path(f"/proc/{child.read_text()}").exists()
+        assert (scratch / "fixture").exists()
+        assert f"could not stop {unit}" in (tmp_path / "job-a.log").read_text()
+        assert "cleanup_error" in outcome_of(tmp_path)["scratch"]
+    finally:
+        original_ctl("stop", unit)
+        original_ctl("reset-failed", unit)
+    assert not scratch.exists()
 
 
 @pytest.mark.parametrize("exit_code", [0, 7])

@@ -150,11 +150,12 @@ instead of resubmitting.
 `agentctl-run` runs the argv as a transient unit
 `agentctl-<group>-<stem>-<digest>.service` in `agent-ctl-<group>.slice`
 (`ExitType=main`, `KillMode=control-group`, `RuntimeMaxSec=<timeout>`). The
-job ends when its command exits; the wrapper then reads the unit's status and
-stops the unit, which ends any process the command left behind, so a stray
-child never holds the pool slot or its memory. Systemd owns the queued execution deadline; the wrapper waits
-for an actual terminal or missing-unit observation rather than caching a second
-runtime timer. It follows systemd pending and stop-grace states. Temporary
+job ends when its command exits. The wrapper then reads the unit's status and
+stops the unit and any processes the command left behind. Before launch, it checks
+for a service left by a previous attempt and stops it when present. The wrapper
+releases scratch after the unit's stop is confirmed. Systemd owns the queued
+execution deadline. The wrapper waits for a terminal or missing-unit observation
+and follows systemd pending and stop-grace states. Temporary
 property-query failures retain ownership and do not end the
 command; cancellation remains available outside the allocation lock. Bare
 foreground commands still enforce their own declared execution timeout.
@@ -192,7 +193,7 @@ attempt 1. A retry never overwrites an earlier attempt.
 | `failed`        | n    | the command's exit status                                              |
 | `timeout`       | 124  | `RuntimeMaxSec` expired                                                |
 | `cancelled`     | 130  | the job was cancelled                                                  |
-| `vanished`      | 126  | the unit's terminal status could not be observed                       |
+| `vanished`      | 126  | the unit's terminal status or stop could not be confirmed              |
 | (refused)       | 125  | refused before starting (vanished workdir, unresolvable command)       |
 | `out-of-memory` | 121  | the kernel killed the unit (`Result=oom-kill`)                         |
 | `incomplete`    | 122  | the command exited 0, but a declared assignment has no finished result |

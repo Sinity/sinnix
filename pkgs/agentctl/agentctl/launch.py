@@ -13,7 +13,6 @@ import logging
 import os
 import pwd
 import re
-import subprocess
 import time
 import tomllib
 import uuid
@@ -28,7 +27,7 @@ from sinnix_lib.atomic import atomic_publish
 from . import artifacts, gitcmd, job_queries, pueue
 from .config import Config
 from .launch_input import scratch_path, write_input
-from .limits import CALL_TIMEOUT_SECONDS, SHORT_ID, SYSTEMCTL_TIMEOUT_SECONDS
+from .limits import CALL_TIMEOUT_SECONDS, SHORT_ID
 from .projects import (
     ProjectAdapter,
     ProjectConfigError,
@@ -36,10 +35,7 @@ from .projects import (
     load_project_adapter,
 )
 from .pueue import PueueError, PueueGroupError, PueueTimeout, Task
-from .run import (
-    cancel_marker_for,
-    systemd_environment,
-)
+from .run import cancel_marker_for, stop_unit
 
 # Give the wrapper time to save output after its unit stops.
 CANCEL_FINISH_SECONDS = 15.0
@@ -820,50 +816,8 @@ def active_tasks(project: ProjectAdapter, operation: ProjectOperation) -> list[i
 
 
 def _stop_unit(unit: str) -> None:
-    try:
-        completed = subprocess.run(
-            ["systemctl", "--user", "stop", unit],
-            capture_output=True,
-            check=False,
-            timeout=CALL_TIMEOUT_SECONDS,
-            env=systemd_environment(),
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise job_queries.JobError(f"could not stop {unit}: {error}") from error
-    if completed.returncode != 0 and _unit_state(unit) != "stopped":
+    if not stop_unit(unit, timeout_seconds=CALL_TIMEOUT_SECONDS):
         raise job_queries.JobError(f"could not stop {unit}")
-
-
-def _unit_state(unit: str) -> str:
-    """Classify the exact service; a failed query leaves cancellation unknown."""
-    try:
-        completed = subprocess.run(
-            ["systemctl", "--user", "show", "-p", "LoadState,ActiveState", unit],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=SYSTEMCTL_TIMEOUT_SECONDS,
-            env=systemd_environment(),
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return "unresolved"
-    if completed.returncode != 0:
-        return "unresolved"
-    properties = dict(
-        line.partition("=")[::2]
-        for line in (completed.stdout or "").splitlines()
-        if "=" in line
-    )
-    if properties.get("LoadState") == "not-found":
-        return "stopped"
-    if properties.get("LoadState") != "loaded":
-        return "unresolved"
-    active = properties.get("ActiveState")
-    if active in {"inactive", "failed"}:
-        return "stopped"
-    if active in {"active", "activating", "deactivating", "reloading"}:
-        return "failed"
-    return "unresolved"
 
 
 def cancel(

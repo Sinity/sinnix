@@ -815,7 +815,7 @@ def test_failed_unit_stop_preserves_the_queue_task(
             )
         return original(command, **kwargs)
 
-    monkeypatch.setattr(launch.subprocess, "run", control)
+    monkeypatch.setattr(subprocess, "run", control)
     with pytest.raises(JobError, match="could not stop"):
         launch.cancel(config, started["task_id"], finish_seconds=0)
     assert fake_pueue.task(started["task_id"]).status == "Running"
@@ -825,24 +825,26 @@ def test_failed_unit_stop_preserves_the_queue_task(
 @pytest.mark.parametrize(
     ("properties", "expected"),
     [
-        ("LoadState=not-found\n", "stopped"),
-        ("LoadState=loaded\nActiveState=inactive\n", "stopped"),
-        ("LoadState=loaded\nActiveState=active\n", "failed"),
-        ("", "unresolved"),
+        ("LoadState=not-found\n", True),
+        ("LoadState=loaded\nActiveState=inactive\n", True),
+        ("LoadState=loaded\nActiveState=failed\n", True),
+        ("LoadState=loaded\nActiveState=inactive\nJob=17\n", False),
+        ("LoadState=loaded\nActiveState=active\nSubState=exited\n", False),
+        ("", False),
     ],
 )
-def test_cancel_unit_state_requires_observed_inactivity(
-    monkeypatch: pytest.MonkeyPatch, properties: str, expected: str
+def test_stop_requires_observed_inactivity_when_acknowledgement_fails(
+    monkeypatch: pytest.MonkeyPatch, properties: str, expected: bool
 ) -> None:
     monkeypatch.setattr(
-        launch.subprocess,
+        subprocess,
         "run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess(
-            args=[], returncode=0, stdout=properties
+        lambda command, **_kwargs: subprocess.CompletedProcess(
+            command, 1 if command[2] == "stop" else 0, stdout=properties
         ),
     )
 
-    assert launch._unit_state("fixture.service") == expected
+    assert run_module.stop_unit("fixture.service") is expected
 
 
 def test_cancel_waits_for_the_wrapper_to_save_its_output(

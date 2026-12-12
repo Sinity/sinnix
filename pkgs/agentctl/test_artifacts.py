@@ -553,7 +553,7 @@ def test_cancel_allows_the_wrapper_to_finish_saving_its_output(
 
     monkeypatch.setattr(run, "_run_bare", workload)
     monkeypatch.setattr(run, "git_observation", lambda *_a: {"status": "unavailable"})
-    monkeypatch.setattr(launch.subprocess, "run", systemctl)
+    monkeypatch.setattr(subprocess, "run", systemctl)
 
     def wrapper():
         try:
@@ -648,7 +648,7 @@ def test_cancel_can_kill_only_the_same_running_wrapper(
     task = fake_pueue.task(job["task_id"])
     artifacts.begin(document, str(job_queries.launch_input_path(task)))
     monkeypatch.setattr(
-        launch.subprocess,
+        subprocess,
         "run",
         lambda command, **_kw: subprocess.CompletedProcess(
             command, 0, stdout="", stderr=""
@@ -679,7 +679,7 @@ def test_cancel_preserves_output_already_saved_by_the_same_wrapper(
     previous = b'{"attempt":1,"outcome":"cancelled","exit_code":130}'
     path.write_bytes(previous)
     monkeypatch.setattr(
-        launch.subprocess,
+        subprocess,
         "run",
         lambda command, **_kw: subprocess.CompletedProcess(
             command, 0, stdout="", stderr=""
