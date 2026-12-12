@@ -44,7 +44,6 @@ let
     pname = "sinex-execution-session";
     patches = (old.patches or [ ]) ++ [ ./execution-publication.patch ];
     cargoExtraArgs = "--locked -p sinex-session --bin sinex-session";
-    preBuild = "";
   });
   scopedSinex = pkgs.runCommand "sinex-with-scoped-execution-session" { } ''
     mkdir -p "$out/bin"
