@@ -70,7 +70,7 @@ mkFeatureModule {
       };
     };
   };
-  meta.dotfiles.configFile = {
+  dotfiles.configFile = {
     "yazi/opener.toml" = {
       source = "yazi/opener.toml";
       force = true;

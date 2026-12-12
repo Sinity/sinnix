@@ -11,7 +11,7 @@ mkFeatureModule {
     "terminal"
   ];
   description = "Kitty terminal emulator";
-  meta.dotfiles.configFile."kitty/unwrap-urls.py" = "kitty/unwrap-urls.py";
+  dotfiles.configFile."kitty/unwrap-urls.py" = "kitty/unwrap-urls.py";
   configFn =
     {
       config,

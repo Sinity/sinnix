@@ -28,12 +28,12 @@ in
                 (mkServiceModule {
                   name = "disabled-dotfile-fixture";
                   description = "Disabled dotfile owner";
-                  meta.dotfiles.configFile.disabledFixture = "fixture";
+                  dotfiles.configFile.disabledFixture = "fixture";
                 })
                 (mkServiceModule {
                   name = "dotfile-fixture";
                   description = "Dotfile renderer fixture";
-                  meta.dotfiles.configFile.fixture = {
+                  dotfiles.configFile.fixture = {
                     source = "fixture";
                     force = true;
                     onChange = "echo changed";
@@ -95,12 +95,12 @@ in
                 (mkServiceModule {
                   name = "dotfile-first";
                   description = "First dotfile owner";
-                  meta.dotfiles.configFile.fixture = "fixture";
+                  dotfiles.configFile.fixture = "fixture";
                 })
                 (mkServiceModule {
                   name = "dotfile-second";
                   description = "Second dotfile owner";
-                  meta.dotfiles.homeFile.".config//./fixture" = "fixture";
+                  dotfiles.homeFile.".config//./fixture" = "fixture";
                 })
               ];
               sinnix.services.dotfile-first.enable = true;
@@ -121,7 +121,7 @@ in
                 (mkServiceModule {
                   name = "invalid-dotfile-renderer";
                   description = "Invalid dotfile renderer fixture";
-                  meta.dotfiles.configFile.fixture = {
+                  dotfiles.configFile.fixture = {
                     source = "fixture";
                     unsupported = true;
                   };

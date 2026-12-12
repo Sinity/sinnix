@@ -16,7 +16,7 @@ mkFeatureModule {
     "mcp-servers"
   ];
   description = "MCP servers and AI tool integration";
-  meta.dotfiles = {
+  dotfiles = {
     configFile = {
       "ripgrep-all/config.jsonc" = "ripgrep-all/config.jsonc";
       "marimo/marimo.toml" = "marimo/marimo.toml";

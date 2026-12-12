@@ -13,14 +13,14 @@ let
 
   # Both user-facing features and fixed services are capabilities.  Keep the
   # common option ownership and enable semantics here so the two public
-  # factories cannot drift in their treatment of metadata or nested options.
+  # factories cannot drift in their treatment of dotfiles or nested options.
   mkCapabilityModule =
     {
       capabilityPath,
       description,
       extraOptions ? { },
       generatedOptions ? { },
-      meta ? { },
+      dotfiles ? null,
       enableDefault,
       configFn,
     }:
@@ -45,8 +45,8 @@ let
       config = lib.mkIf cfg.enable (
         lib.mkMerge [
           (configFn (args // { inherit cfg user; }))
-          (lib.optionalAttrs (meta ? dotfiles) {
-            sinnix.dotfiles.${capabilityName} = meta.dotfiles;
+          (lib.optionalAttrs (dotfiles != null) {
+            sinnix.dotfiles.${capabilityName} = dotfiles;
           })
         ]
       );
@@ -60,7 +60,7 @@ let
       # Declarative sub-features
       # subFeatures = { vscode = { description = "VSCode"; default = true; }; ... }
       subFeatures ? { },
-      meta ? { },
+      dotfiles ? null,
       # CLI, development, and system features are part of every host. Desktop
       # features follow the machine role unless a host declares an exception.
       defaultOnDesktop ? builtins.head path == "desktop",
@@ -77,7 +77,7 @@ let
       inherit
         description
         extraOptions
-        meta
+        dotfiles
         configFn
         ;
     };
@@ -92,7 +92,7 @@ let
       # the function form exists so a surface can reference config-derived
       # paths without being pushed down into configFn.
       surface ? null,
-      meta ? { },
+      dotfiles ? null,
       defaultOnDesktop ? false,
       # Declarative scheduled-oneshot job: sugar over
       # lib.sinnix.mkScheduledJob (modules/lib/scheduled-job.nix, where the
@@ -118,7 +118,7 @@ let
       inherit
         description
         extraOptions
-        meta
+        dotfiles
         ;
       configFn =
         moduleArgs:

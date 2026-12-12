@@ -27,7 +27,7 @@ mkFeatureModule {
       '';
     };
   };
-  meta.dotfiles = {
+  dotfiles = {
     configFile = {
       "qutebrowser/config.py" = "qutebrowser/config.py";
       "qutebrowser/user.css" = "qutebrowser/user.css";

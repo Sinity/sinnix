@@ -7,7 +7,7 @@
 # Config follows the repo's dots/ convention: config.toml, plugins.toml, and
 # hooks.toml are curated fragments, while settings.toml is app-owned state.
 # local user templates are OUT-OF-STORE symlinks into dots/noctalia/ via
-# meta.dotfiles below. Noctalia reads AND writes config.toml, so the GUI
+# dotfiles below. Noctalia reads AND writes config.toml, so the GUI
 # settings panel works and persists back into the repo — not a read-only store
 # file. The pinned plugin trees are immutable Nix path sources.
 {
@@ -23,7 +23,7 @@ mkFeatureModule {
     "noctalia"
   ];
   description = "Noctalia Wayland shell (bar, launcher, notifications, lock, OSD, wallpaper, dynamic color)";
-  meta.dotfiles.configFile = {
+  dotfiles.configFile = {
     "noctalia/config.toml" = "noctalia/config.toml";
     "noctalia/plugins.toml" = "noctalia/plugins.toml";
     "noctalia/hooks.toml" = "noctalia/hooks.toml";
@@ -69,7 +69,7 @@ mkFeatureModule {
         {
           # No `settings` here on purpose: setting programs.noctalia.settings
           # would serialize a read-only store config.toml and fight the GUI.
-          # config.toml is provided as a writable dots/ symlink (meta.dotfiles).
+          # config.toml is provided as a writable dots/ symlink (dotfiles).
           # Home Manager's own module, with nixpkgs' cached, unpatched build.
           programs.noctalia = {
             enable = true;

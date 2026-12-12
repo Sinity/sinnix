@@ -10,12 +10,12 @@ mkFeatureModule {
     "editors"
   ];
   description = "Developer editors (VS Code, Antigravity)";
-  # Antigravity's vscode/User/* symlinks only; meta.dotfiles is gated by the
+  # Antigravity's vscode/User/* symlinks only; dotfiles is gated by the
   # top-level enable (not the antigravity subFeature), so hosts that leave
   # antigravity off still get these two inert symlinks. The
   # .antigravity/extensions symlink stays hand-rolled below since it targets
-  # ~/.vscode/extensions, outside dots/, which meta.dotfiles cannot express.
-  meta.dotfiles.configFile = {
+  # ~/.vscode/extensions, outside dots/, which dotfiles cannot express.
+  dotfiles.configFile = {
     "Antigravity/User/settings.json" = {
       source = "vscode/User/settings.json";
       force = true;

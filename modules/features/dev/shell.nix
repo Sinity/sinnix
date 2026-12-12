@@ -16,7 +16,7 @@ mkFeatureModule {
   # below defaults to true and no host disables one individually, so this
   # matches current behavior; if that ever changes, a disabled subFeature's
   # dotfile symlink would still be created (harmless but unused).
-  meta.dotfiles.configFile = {
+  dotfiles.configFile = {
     "zsh/init.zsh" = "zsh/init.zsh";
     "zsh/agent-tool-scope.zsh" = "zsh/agent-tool-scope.zsh";
     "atuin/config.toml" = "atuin/config.toml";
@@ -108,7 +108,7 @@ mkFeatureModule {
 
               # Pure-config init (aliases-adjacent shell setup, fzf preview
               # helpers, terminal title hooks) lives in dots/zsh/init.zsh as a
-              # live out-of-store symlink (meta.dotfiles above) so edits take
+              # live out-of-store symlink (dotfiles above) so edits take
               # effect in new shells without a rebuild. Keep this literal
               # (no Nix interpolation) so the sourced path never depends on a
               # store hash.

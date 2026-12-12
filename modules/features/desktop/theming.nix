@@ -10,7 +10,7 @@ mkFeatureModule {
     "theming"
   ];
   description = "Desktop theming (GTK/Qt overrides)";
-  meta.dotfiles.configFile = {
+  dotfiles.configFile = {
     "qt5ct/qt5ct.conf" = "qt5ct/qt5ct.conf";
     "qt6ct/qt6ct.conf" = "qt6ct/qt6ct.conf";
   };

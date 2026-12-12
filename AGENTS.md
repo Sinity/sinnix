@@ -22,7 +22,8 @@ reproducible, and host changes verified through live behavior.
   its own options; plain imported helpers stay outside auto-import sets.
 - Registries describe capabilities and reject duplicate identities, not
   mirror effective unit policy. Each generated file has one source and
-  renderer. Edit that source; managed dotfiles use module metadata.
+  renderer. Edit that source. Declare managed links with the module
+  factory's `dotfiles` argument.
   Scripts declare `@sinnix-package` or its skip marker; Python imports
   belong in `pythonPackages`, not `runtimeInputs`.
 - Keep pinned inputs and overrides explicit. Product pins move through

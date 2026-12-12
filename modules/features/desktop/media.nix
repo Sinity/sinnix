@@ -36,7 +36,7 @@ mkFeatureModule {
       default = true;
     };
   };
-  meta.dotfiles.configFile."mpv/scripts/video-projection" = "mpv/scripts/video-projection";
+  dotfiles.configFile."mpv/scripts/video-projection" = "mpv/scripts/video-projection";
   configFn =
     {
       config,

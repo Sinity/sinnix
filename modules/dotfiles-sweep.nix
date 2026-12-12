@@ -1,20 +1,20 @@
 # Dotfile sweep
 #
-# Enabled modules contribute meta.dotfiles under their capability name.
+# Enabled modules contribute dotfiles under their capability name.
 # Render these as Home Manager symlinks into ${sinnix.paths.dotsRoot}.
 #
 # Schema:
-#   meta.dotfiles.configFile = {
+#   dotfiles.configFile = {
 #     "foo/foorc" = "foo/foorc";                     # string ⇒ simple symlink, recursive=false
 #     "nvim" = { source = "nvim"; recursive = true; force = true; };
 #   };
-#   meta.dotfiles.dataFile = { "foo/hooks/on-add.py" = "foo/hooks/on-add.py"; };
-#   meta.dotfiles.homeFile = { ".agents/skills" = "_ai/skills"; };  # arbitrary $HOME path
+#   dotfiles.dataFile = { "foo/hooks/on-add.py" = "foo/hooks/on-add.py"; };
+#   dotfiles.homeFile = { ".agents/skills" = "_ai/skills"; };  # arbitrary $HOME path
 #
 # String value ⇒ `{ source = <str>; recursive = false; force = false; }` (HM defaults).
 # Attrset value ⇒ merged onto the same defaults; only `source` is required.
 # The renderer accepts `recursive`, `force`, `onChange`, and `executable`,
-# which are the source-backed Home Manager file settings this metadata owns.
+# which are the source-backed Home Manager file settings the renderer owns.
 {
   config,
   lib,
