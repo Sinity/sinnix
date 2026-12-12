@@ -390,6 +390,12 @@ def test_job_logs_reads_only_the_selected_task(
     assert answer["job_id"] == job_id
     assert answer["task_id"] == "41"
     assert answer["content"] == f"log of {job_id}"
+    tail = adapter.logs(task_id=41, job_id=job_id, offset=-8)
+    assert (tail["content"], tail["offset"], tail["next_offset"]) == (
+        job_id[-8:],
+        len(f"log of {job_id}") - 8,
+        None,
+    )
 
     with pytest.raises(JobOwnerError):
         adapter.logs(task_id=41, job_id="fixture-other-0badc0de")

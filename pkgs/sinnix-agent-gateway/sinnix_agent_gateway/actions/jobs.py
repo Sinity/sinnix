@@ -436,7 +436,9 @@ class GetInput(RequestControls):
     attempt_offset: int = Field(default=0, ge=0)
     attempt_limit: int = Field(default=100, ge=1, le=100)
     projection: Literal["summary", "log", "result"] = "summary"
-    offset: int = Field(default=0, ge=0, description="Output byte offset.")
+    offset: int = Field(
+        default=0, description="Output byte offset. Negative counts from the end."
+    )
     max_bytes: int = Field(default=64_000, ge=1, le=262_144)
 
 
@@ -500,6 +502,7 @@ def _log_view(
     content = str(raw.get("content") or "")
     truncated = bool(raw.get("truncated"))
     returned = raw.get("returned_bytes", len(content.encode()))
+    offset = int(raw.get("offset", offset))
     task_id = int(raw.get("task_id", task_id))
     return JobLog(
         ref=job_ref(task_id),
@@ -549,7 +552,9 @@ def _get(runtime: Runtime, inp: GetInput) -> JobDetail:
 class LogsInput(RequestControls):
     target: JobLocator
     attempt: int | None = Field(default=None, ge=1)
-    offset: int = Field(default=0, ge=0)
+    offset: int = Field(
+        default=0, description="Log byte offset. Negative counts from the end."
+    )
     max_bytes: int = Field(default=64_000, ge=1, le=262_144)
 
 
@@ -571,9 +576,8 @@ class JobWaitInput(RequestControls):
     timeout_seconds: int = Field(default=30, ge=1, le=300)
     output_offset: int | None = Field(
         default=None,
-        ge=0,
-        description="Also return the log from this byte offset; pass the "
-        "previous answer's output.next_offset to read only what is new.",
+        description="Return the log from this byte offset. Negative counts from the end. "
+        "Use output.next_offset to resume at the absolute position.",
     )
     max_output_bytes: int = Field(default=64_000, ge=1, le=262_144)
 

@@ -54,6 +54,10 @@ Job details, paged logs and results use the same attempt observation. The
 queue can report an active generation before an allocation can be associated
 with it. In that case the observation has attempt 0 and no output. Select
 an older attempt explicitly when reading its retained output.
+Use `agentctl job logs TASK --offset -4096` to read the last 4 KiB directly.
+For logs and results, negative offsets count from the observed end, clamped
+at the beginning. Returned byte positions are absolute. A smaller `--limit`
+still bounds the page.
 The project is `--project`, a leading positional naming a project or checkout
 path, or the checkout around the working directory. Inside a checkout,
 AgentCTL uses its nearest descriptor. A project named by id from inside

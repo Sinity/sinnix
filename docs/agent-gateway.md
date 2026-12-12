@@ -173,6 +173,9 @@ attempt observation. Once an attempt is allocated, pass its number as
 `attempt` along with `target.job_id` to keep later pages on that invocation.
 For a follow-on that depends on one particular invocation, pass both fields
 to `jobs.wait`. Its optional log page reads the same invocation.
+For the last 4 KiB, set `offset` to `-4096` in `jobs.get` or `jobs.logs`,
+or use `output_offset=-4096` in `jobs.wait`. Returned offsets are absolute,
+so resuming with `next_offset` also works when the log grows.
 
 `shell.run` picks a pool: `shell-quick` for reads and short commands,
 or `shell-long` for agent CLIs (`claude`, `codex`, `pi`).

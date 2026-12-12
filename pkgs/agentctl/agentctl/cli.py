@@ -302,7 +302,10 @@ def parser() -> argparse.ArgumentParser:
             one.add_argument("--attempt-limit", type=int, default=100)
         if name in {"logs", "result"}:
             one.add_argument(
-                "--offset", type=int, default=0, help="byte offset in the artifact"
+                "--offset",
+                type=int,
+                default=0,
+                help="byte offset in the artifact, e.g. -4096 for the last 4 KiB",
             )
             one.add_argument(
                 "--limit", type=int, default=65536, help="maximum bytes in this page"

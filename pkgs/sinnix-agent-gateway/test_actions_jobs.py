@@ -906,6 +906,17 @@ def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(
     assert resumed["outcome"] == "running"
     assert resumed["output"]["content"] == "abc"
     assert resumed["output"]["next_offset"] == 4_099
+    fake.responses["job.logs"]["offset"] = 4096
+    tail = call(
+        server,
+        "jobs.wait",
+        {
+            "target": {"task_id": 61, "job_id": "fixture-shell-bbbb2222"},
+            "output_offset": -3,
+        },
+    )["data"]["output"]
+    assert fake.calls[-1].arguments["offset"] == -3
+    assert tail["offset"] == 4096 and tail["next_offset"] == 4099
     assert "jobs.queues" in waited["next_actions"]
 
 

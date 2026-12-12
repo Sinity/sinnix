@@ -159,6 +159,45 @@ def test_byte_pages_mask_secrets_crossing_page_boundaries(config, monkeypatch):
     assert len(joined) == len(original) and b"[REDACTED" in joined
     assert secret[:5].encode() not in joined and secret[5:].encode() not in joined
     assert first["text"].encode() + second["text"].encode() == joined
+    tail = job_queries.read_job_artifact(
+        config, selected.task_id, offset=split - len(original)
+    ).page
+    assert tail == second
+
+
+def test_tail_uses_one_observed_size_and_resumes_at_absolute_bytes(config, monkeypatch):
+    selected, _, path = output(config, monkeypatch, content=b"before\nfirst")
+    read = job_queries.masked_window
+
+    def append_before_read(*args):
+        with path.open("ab") as stream:
+            stream.write(b" second")
+        return read(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(job_queries, "masked_window", append_before_read)
+        tail = job_queries.read_job_artifact(config, selected.task_id, offset=-5).page
+    assert tail["text"] == "first"
+    assert (tail["offset"], tail["size_bytes"], tail["next_offset"]) == (7, 12, None)
+    assert not tail["complete"]
+    resumed = job_queries.read_job_artifact(
+        config, selected.task_id, offset=tail["offset"] + tail["returned_bytes"]
+    ).page
+    assert resumed["text"] == " second"
+    page = job_queries.read_job_artifact(
+        config, selected.task_id, offset=-99, limit=3
+    ).page
+    assert (page["offset"], page["text"], page["next_offset"]) == (0, "bef", 3)
+
+
+def test_failure_excerpt_includes_the_end_of_a_large_log(config, monkeypatch):
+    selected, _, _ = output(
+        config, monkeypatch, content=b"prefix\n" * 20 + b"error: final\n"
+    )
+    monkeypatch.setattr(job_queries, "MAX_LOG_BYTES", 48)
+    assert (
+        job_queries.failure_excerpt(config, selected, attempt=1)[-1] == "error: final"
+    )
 
 
 def test_result_pages_pin_the_attempt_and_preserve_all_bytes(config, monkeypatch):
@@ -185,6 +224,12 @@ def test_result_pages_pin_the_attempt_and_preserve_all_bytes(config, monkeypatch
             break
         offset = page["next_offset"]
     assert bytes(restored) == original
+    end = job_queries.result(config, selected.task_id, attempt=1, offset=-4)
+    assert end["value"] is None
+    assert base64.b64decode(end["page"]["base64"]) == original[-4:]
+    assert job_queries.result(config, selected.task_id, offset=-100)["value"] == {
+        "next": True
+    }
     assert job_queries.result(config, selected.task_id)["value"] == {"next": True}
     assert job_queries.result(config, selected.task_id, attempt=1)[
         "value"
@@ -219,7 +264,7 @@ def test_result_page_uses_the_attempt_selected_before_a_retry_starts(
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"offset": -1},
+        {"offset": 0.5},
         {"offset": True},
         {"limit": 0},
         {"limit": True},

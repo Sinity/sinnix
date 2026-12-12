@@ -853,7 +853,9 @@ def read_job_artifact(
 ) -> ArtifactRead:
     """The selected job detail and a bounded byte page from that same attempt.
 
-    Text decodes this page as UTF-8 with replacement; base64 preserves exact
+    Negative offsets count back from the observed end. Returned offsets are
+    absolute, even for a growing log. Text decodes this page as UTF-8 with
+    replacement. Base64 preserves exact
     bytes, including characters split across byte offsets. Follow next_offset
     with the returned attempt number to remain on one invocation during retries.
     """
@@ -879,13 +881,12 @@ def _read_artifact(
     if (
         isinstance(offset, bool)
         or not isinstance(offset, int)
-        or offset < 0
         or isinstance(limit, bool)
         or not isinstance(limit, int)
         or not 1 <= limit <= MAX_LOG_BYTES
     ):
         raise JobError(
-            f"offset must be nonnegative and limit must be 1..{MAX_LOG_BYTES}"
+            f"offset must be an integer and limit must be 1..{MAX_LOG_BYTES}"
         )
     declared = view["artifacts"].get(artifact)
     path = Path(declared) if declared else None
@@ -905,16 +906,22 @@ def _read_artifact(
                 if stat.S_ISREG(status.st_mode):
                     size = status.st_size
                     available = True
-                    raw = masked_window(
-                        lambda start, length, fd=descriptor: os.pread(
-                            fd, length, start
-                        ),
-                        offset,
-                        limit,
-                        _secret_values(config, task),
-                    )
+                    # Resolve and read against one descriptor. An append
+                    # after fstat belongs to a later page.
+                    if offset < 0:
+                        offset = max(0, size + offset)
+                    if offset < size:
+                        raw = masked_window(
+                            lambda start, length, fd=descriptor: os.pread(
+                                fd, length, start
+                            ),
+                            offset,
+                            min(limit, size - offset),
+                            _secret_values(config, task),
+                        )
             finally:
                 os.close(descriptor)
+    offset = max(0, offset)  # An unavailable artifact has no end to seek from.
     next_offset = offset + len(raw)
     return {
         "job_id": job_id_of(task),
@@ -986,7 +993,7 @@ def _secret_values(config: Config, task: Task) -> tuple[bytes, ...]:
 
 def task_logs(config: Config, task: Task, *, attempt: int | None = None) -> str:
     view = job_detail(config, task, attempt)
-    page = _read_artifact(config, task, view, "log", 0, MAX_LOG_BYTES)
+    page = _read_artifact(config, task, view, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES)
     text = page["text"]
     if attempt is None and not view["attempt_count"]:
         # A direct launch can write to its declared path without allocating an
