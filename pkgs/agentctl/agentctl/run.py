@@ -695,6 +695,9 @@ def _service_command(
         "systemd-run",
         "--user",
         "--quiet",
+        # argv is already final. Only a shell in the command itself may
+        # interpret a dollar sign or split a value into more arguments.
+        "--expand-environment=no",
         f"--unit={unit}",
         f"--slice={pool_slice(pool)}",
         f"--description={description}",

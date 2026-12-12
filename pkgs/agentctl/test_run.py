@@ -546,6 +546,7 @@ def test_a_declared_pool_runs_the_child_as_a_service(
     assert unit.endswith(".service")
     assert f"--unit={unit}" in argv
     assert "--slice=agent-ctl-normal.slice" in argv
+    assert "--expand-environment=no" in argv
     assert "--collect" not in argv
     for setting in (
         "ExitType=main",
@@ -1405,6 +1406,25 @@ def test_the_environment_is_exactly_what_the_descriptor_declared(
 
     assert "DECLARED=yes" in log_of(tmp_path)
     assert "MUST_NOT_INHERIT" not in log_of(tmp_path)
+
+
+def test_transient_service_preserves_the_recorded_arguments(tmp_path: Path) -> None:
+    user_manager()
+    arguments = ["$WORDS", "${WORDS}", 'print("${args[@]}")', "$$", "", "a b"]
+    launch = write_launch(
+        tmp_path,
+        pool="fixture",
+        argv=[
+            sys.executable,
+            "-c",
+            "import json,sys; print(json.dumps(sys.argv[1:]))",
+            *arguments,
+        ],
+        environment={"PATH": os.environ["PATH"], "WORDS": "two words"},
+    )
+
+    assert main([str(launch)]) == 0
+    assert json.loads(log_of(tmp_path)) == arguments
 
 
 @pytest.mark.parametrize("unset", [False, True], ids=["control", "unset"])

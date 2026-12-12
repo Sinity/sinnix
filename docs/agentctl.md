@@ -147,7 +147,9 @@ the jobs holding the pool), `priority-order` or `ready`.
 a replay reuses the accepted launch, and an unprovable submission raises
 instead of resubmitting.
 
-`agentctl-run` runs the argv as a transient unit
+`agentctl-run` passes the recorded arguments literally, including dollar
+signs and empty strings. Only a command that invokes a shell gets shell
+expansion. The runner uses a transient unit
 `agentctl-<group>-<stem>-<digest>.service` in `agent-ctl-<group>.slice`
 (`ExitType=main`, `KillMode=control-group`, `RuntimeMaxSec=<timeout>`). The
 job ends when its command exits. The wrapper then reads the unit's status and
