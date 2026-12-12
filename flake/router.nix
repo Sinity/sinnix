@@ -119,11 +119,13 @@ _: {
           check_fail "wan interface missing"
         fi
 
-        WAN_IP=$(ip -4 addr show wan 2>/dev/null | grep -o 'inet [0-9.]*' | cut -d' ' -f2 || echo "")
-        if [ -n "$WAN_IP" ]; then
-          check_pass "WAN IP: $WAN_IP"
+        UPLINK=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1; i<NF; i++) if ($i=="dev") print $(i+1)}')
+        if [ "$UPLINK" = wan ]; then
+          check_pass "Using wired WAN"
+        elif [ -n "$UPLINK" ] && [ "$UPLINK" = "$(ifstatus wwan 2>/dev/null | jsonfilter -e '@.l3_device')" ]; then
+          check_warn "Using Wi-Fi backup instead of wired WAN"
         else
-          check_fail "WAN has no IPv4 address"
+          check_fail "No IPv4 route through wired WAN or Wi-Fi backup"
         fi
 
         # ── WAN connectivity ──

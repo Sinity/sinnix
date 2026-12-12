@@ -238,6 +238,14 @@ in
         proto = "dhcp";
       };
 
+      # The upstream SSID and key stay in the router-local station profile.
+      # Prefer the wired DHCP route (metric 0) whenever it has a lease.
+      wwan = mkSection "interface" {
+        proto = "dhcp";
+        metric = 50;
+        mtu = 1492;
+      };
+
       wan6 = mkSection "interface" {
         device = "wan";
         proto = "dhcpv6";
@@ -436,6 +444,7 @@ in
         network = [
           "wan"
           "wan6"
+          "wwan"
         ];
         input = "REJECT";
         output = "ACCEPT";
