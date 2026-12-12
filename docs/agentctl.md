@@ -49,6 +49,7 @@ read establishes a terminal outcome for the selected job or attempt.
 When the waited job ends without success, both print its failure lines (nextest
 verdicts, compiler errors, panics with their message, refusals and the
 `recorded as run N` history pointer) and the log's last lines to stderr.
+
 `job wait TASK --job-id JOB --attempt N` selects a specific allocated
 invocation. Its terminal result comes from that attempt's retained receipt or
 confirmed cancellation, even if the queue has been retried or cleaned. If the
@@ -75,6 +76,11 @@ Use `agentctl job logs TASK --offset -4096` to read the last 4 KiB directly.
 For logs and results, negative offsets count from the observed end, clamped
 at the beginning. Returned byte positions are absolute. A smaller `--limit`
 still bounds the page.
+
+For developer verification history, run `cargo xtask history runs` from
+the product checkout. Devkit records the run, and AgentCTL records the
+execution attempt. Use `agentctl job get TASK --job-id JOB --attempt N` to
+inspect a specific attempt.
 Plain `job logs` writes the page text to stdout and reports an unavailable log
 or a command for the next page on stderr. Plain `job result` prints a complete
 value when it fits in one page. If the selected result page is partial, it

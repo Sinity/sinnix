@@ -193,16 +193,6 @@ def render_human(report: dict[str, Any]) -> str:
                 f"{row.get('name') or row.get('workload_id')} gaps={gap_count}"
             )
 
-    section("sinex xtask history")
-    sinex = report.get("sinex_xtask_history", {})
-    lines.append(f"db={sinex.get('db')} available={sinex.get('available')}")
-    for row in sinex.get("rows", [])[:10]:
-        lines.append(
-            f"  {row.get('id')} {row.get('command')} {row.get('status')} "
-            f"{row.get('started_at')} secs={row.get('duration_secs')} "
-            f"job={row.get('agentctl_job')}"
-        )
-
     section("polylogue daemon")
     poly = report.get("polylogue_status", {})
     lines.append(

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from .util import normalize_timestamp
-
 
 def project_for_unit(unit: str) -> str | None:
     if unit.startswith("sinex") or unit == "postgresql.service":
@@ -52,7 +50,6 @@ def match_below(name: str, cgroup: str | None, below: dict[str, Any]) -> dict[st
 
 def build_workload_rows(
     systemd_units: list[dict[str, Any]],
-    sinex: dict[str, Any],
     polylogue: dict[str, Any],
     below: dict[str, Any],
 ) -> list[dict[str, Any]]:
@@ -75,39 +72,6 @@ def build_workload_rows(
                 "status": f"{unit.get('active_state')}/{unit.get('sub_state')}",
                 "metrics": {"policy": unit.get("policy", {})},
                 "below": match_below(unit["unit"], unit.get("control_group"), below),
-                "gaps": gaps,
-            }
-        )
-
-    for row in sinex.get("rows", []):
-        gaps = [
-            "sinex.invocation.lacks_recorded_unit",
-            "sinex.invocation.lacks_cgroup",
-            "sinex.invocation.lacks_io_bytes",
-            "sinex.invocation.lacks_psi_window",
-        ]
-        command = " ".join(str(v) for v in [row.get("command"), row.get("args")] if v)
-        rows.append(
-            {
-                "workload_id": f"sinex.xtask:{row.get('id')}",
-                "source": "sinex.xtask",
-                "project": "sinex",
-                "kind": "project-ledger",
-                "name": command or "xtask",
-                "command": command,
-                "started_at": normalize_timestamp(row.get("started_at")),
-                "finished_at": normalize_timestamp(row.get("finished_at")),
-                "duration_secs": row.get("duration_secs"),
-                "status": row.get("status"),
-                "pid": row.get("pid"),
-                "unit": None,
-                "cgroup": None,
-                "metrics": {
-                    "agentctl_job": row.get("agentctl_job"),
-                    "cwd": row.get("cwd"),
-                    "failure": row.get("failure"),
-                },
-                "below": match_below("sinex", None, below),
                 "gaps": gaps,
             }
         )

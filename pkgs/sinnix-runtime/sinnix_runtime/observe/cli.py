@@ -20,7 +20,6 @@ from .sources.chrome import collect_chrome_io
 from .sources.generation import collect_system_generation
 from .sources.polylogue import collect_polylogue_status
 from .sources.pressure import collect_blocked_tasks, collect_pressure
-from .sources.sqlite_util import clear_sqlite_errors, sqlite_errors
 from .sources.storage import collect_storage
 from .sources.systemd import (
     collect_current_units,
@@ -28,7 +27,6 @@ from .sources.systemd import (
     collect_runtime_inventory,
     collect_systemd_units,
 )
-from .sources.xtask import collect_sinex_xtask
 
 DEFAULT_BEGIN = os.environ.get("SINNIX_OBSERVE_BEGIN", "10 min ago")
 DEFAULT_DURATION = os.environ.get("SINNIX_OBSERVE_DURATION", "10 min")
@@ -44,16 +42,11 @@ def _report_header(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _sources(
-    sinex: dict[str, Any],
     polylogue: dict[str, Any],
     system_generation: dict[str, Any] | None = None,
     below: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     sources = {
-        "sinex_xtask_history": {
-            "path": sinex.get("db"),
-            "available": sinex.get("available"),
-        },
         "polylogue_status": {
             "unit": polylogue.get("unit"),
             "available": polylogue.get("available"),
@@ -70,7 +63,6 @@ def _sources(
             "gaps": below.get("gaps", []),
             "errors": below.get("errors", {}),
         }
-    sources["sqlite_errors"] = sqlite_errors()
     return sources
 
 
@@ -92,7 +84,6 @@ def _page(rows: list[dict[str, Any]], args: argparse.Namespace) -> dict[str, Any
 
 
 def collect_report(args: argparse.Namespace) -> dict[str, Any]:
-    clear_sqlite_errors()
     section = getattr(args, "section", None)
     if section is not None and section != "overview":
         report = _report_header(args)
@@ -147,15 +138,14 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
                 report["chrome_io"] = collect_chrome_io(args.offline, below, args.limit)
             else:
                 systemd_units = collect_systemd_units(args.offline)
-                sinex = collect_sinex_xtask(args.limit)
                 polylogue = collect_polylogue_status()
                 gateway = collect_agent_gateway(args.limit, below)
                 workload_rows = build_workload_rows(
-                    systemd_units, sinex, polylogue, below
+                    systemd_units, polylogue, below
                 ) + build_gateway_rows(gateway, below)
                 report.update(
                     {
-                        "sources": _sources(sinex, polylogue, below=below),
+                        "sources": _sources(polylogue, below=below),
                         "workload_rows": _page(workload_rows, args),
                         "gaps_summary": dict(
                             Counter(
@@ -167,12 +157,10 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
                     }
                 )
         elif section == "ingestion":
-            sinex = collect_sinex_xtask(args.limit)
             polylogue = collect_polylogue_status()
             report.update(
                 {
-                    "sources": _sources(sinex, polylogue),
-                    "sinex_xtask_history": sinex,
+                    "sources": _sources(polylogue),
                     "polylogue_status": polylogue,
                 }
             )
@@ -185,18 +173,17 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
     storage = collect_storage(args.offline)
     systemd_units = collect_systemd_units(args.offline)
     slices = collect_resource_slices(args.offline)
-    sinex = collect_sinex_xtask(args.limit)
     polylogue = collect_polylogue_status()
     below = collect_below(args.since, args.duration, args.limit, args.offline)
     chrome_io = collect_chrome_io(args.offline, below, args.limit)
     gateway = collect_agent_gateway(args.limit, below)
     system_generation = collect_system_generation()
     workload_rows = build_workload_rows(
-        systemd_units, sinex, polylogue, below
+        systemd_units, polylogue, below
     ) + build_gateway_rows(gateway, below)
     return {
         **_report_header(args),
-        "sources": _sources(sinex, polylogue, system_generation, below),
+        "sources": _sources(polylogue, system_generation, below),
         "live_pressure": pressure,
         "blocked_tasks": blocked,
         "storage": storage,
@@ -205,7 +192,6 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
         "system_generation": system_generation,
         "resource_slices": slices,
         "chrome_io": chrome_io,
-        "sinex_xtask_history": sinex,
         "polylogue_status": polylogue,
         "below": below,
         "agent_gateway": gateway,

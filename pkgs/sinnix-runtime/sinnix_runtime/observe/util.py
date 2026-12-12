@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
-import time
 from pathlib import Path
 from typing import Any
 
@@ -44,18 +42,6 @@ def parse_counts(raw: Any) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
     except json.JSONDecodeError:
         return {}
-
-
-def normalize_timestamp(value: Any) -> str | None:
-    if value is None:
-        return None
-    text = str(value)
-    if re.fullmatch(r"\d+(\.\d+)?", text):
-        try:
-            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(text)))
-        except (OSError, ValueError, OverflowError):
-            return text
-    return text
 
 
 def words(value: str | None) -> list[str]:

@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import re
-import sqlite3
 
 import pytest
 from sinnix_lib.process import Result
@@ -17,10 +16,8 @@ from sinnix_runtime.observe.sources import (
     chrome,
     pressure,
     proc,
-    sqlite_util,
     storage,
     systemd,
-    xtask,
 )
 
 
@@ -31,9 +28,6 @@ def test_util_happy_path() -> None:
     assert util.words(None) == []
     assert util.parse_counts('{"a": 1}') == {"a": 1}
     assert util.parse_counts(None) == {}
-    assert util.normalize_timestamp(None) is None
-    assert util.normalize_timestamp("2026-01-01T00:00:00Z") == "2026-01-01T00:00:00Z"
-    assert util.normalize_timestamp("1767225600") == "2026-01-01T00:00:00Z"
     assert util.split_props("A=1\nB=2") == {"A": "1", "B": "2"}
 
 
@@ -224,18 +218,6 @@ def test_chrome_offline_returns_marker() -> None:
     assert chrome.is_chrome_process("bash", "echo hi") is False
 
 
-def test_sqlite_util_handles_missing(tmp_path) -> None:
-    db = tmp_path / "missing.db"
-    assert sqlite_util.table_exists(db, "x") is False
-    assert sqlite_util.sqlite_columns(db, "x") == set()
-    assert sqlite_util.sqlite_rows(db, "select 1") == []
-
-
-def test_xtask_missing_db_reports_gap() -> None:
-    out = xtask.collect_sinex_xtask(limit=5)
-    assert "gaps" in out or out.get("available") is True
-
-
 def test_below_offline_reports_gap() -> None:
     out = below.collect_below("10 min ago", "10 min", 10, offline=True)
     assert out["gaps"] == ["below.history.unavailable_offline"]
@@ -269,7 +251,6 @@ def test_workload_rows_keep_unit_and_cgroup_placement() -> None:
     )
     managed, child, other, missing = joins.build_workload_rows(
         systemd_units=[unit],
-        sinex={"rows": []},
         polylogue={"available": False},
         below={
             "process_peaks": [
@@ -305,7 +286,6 @@ def test_render_human_minimal() -> None:
         "systemd_units": [],
         "resource_slices": [],
         "chrome_io": {},
-        "sinex_xtask_history": {"db": None, "rows": []},
         "polylogue_status": {"unit": "polylogue-live.service", "available": False},
         "below": {"cgroup_peaks": [], "process_peaks": []},
         "workload_rows": [],
@@ -483,47 +463,6 @@ def test_gateway_rows_use_agentctl_snapshot_fields() -> None:
     assert rows[0]["metrics"]["group"] == "agent"
 
 
-def test_sqlite_failure_is_recorded_not_swallowed(tmp_path):
-    """An unreadable database must not look like an empty one.
-
-    sqlite_rows returns [] on failure so one bad database cannot take the
-    whole observation down -- which is right, and was also the entire bug:
-    the empty list was the only signal, so a query that could not run and a
-    table with no rows produced identical output.
-    """
-    from sinnix_runtime.observe.sources import sqlite_util
-
-    sqlite_util.clear_sqlite_errors()
-    missing = tmp_path / "not-a-database.db"
-    missing.write_text("this is not sqlite")
-
-    rows = sqlite_util.sqlite_rows(missing, "select 1")
-
-    assert rows == []
-    errors = sqlite_util.sqlite_errors()
-    assert len(errors) == 1
-    assert str(missing) in errors[0]["db"]
-    assert errors[0]["error"]
-
-
-def test_successful_read_records_no_error(tmp_path):
-    """Anti-vacuity for the test above: the accumulator must stay empty on
-    the happy path, or 'errors is empty' would mean nothing."""
-
-    from sinnix_runtime.observe.sources import sqlite_util
-
-    db = tmp_path / "real.db"
-    with sqlite3.connect(db) as conn:
-        conn.execute("create table t (a integer)")
-        conn.execute("insert into t values (7)")
-
-    sqlite_util.clear_sqlite_errors()
-    rows = sqlite_util.sqlite_rows(db, "select a from t")
-
-    assert rows == [{"a": 7}]
-    assert sqlite_util.sqlite_errors() == []
-
-
 def test_gateway_failure_surfaces_as_a_gap_category() -> None:
     rows = joins.build_gateway_rows(
         {
@@ -538,20 +477,10 @@ def test_gateway_failure_surfaces_as_a_gap_category() -> None:
 def test_report_header_stamps_one_utc_grammar_through_the_shared_helper(
     monkeypatch,
 ) -> None:
-    """``generated_at`` and the epoch-derived row stamps share one grammar.
-
-    The report is read as one document -- the header's stamp is compared
-    against the row stamps ``normalize_timestamp`` mints from epoch seconds --
-    so both are ``%Y-%m-%dT%H:%M:%SZ``, and the header's comes from the
-    estate's helper rather than a local copy.
-    """
     args = argparse.Namespace(since="10 min ago", duration="10 min")
     assert re.fullmatch(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",
         cli._report_header(args)["generated_at"],
-    )
-    assert re.fullmatch(
-        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", util.normalize_timestamp("1767225600")
     )
 
     monkeypatch.setattr(cli, "utc_ts", lambda: "SENTINEL-UTC-TS")
@@ -584,7 +513,6 @@ def test_current_profile_never_fans_out_expensive_collectors(monkeypatch):
         "collect_blocked_tasks",
         "collect_systemd_units",
         "collect_resource_slices",
-        "collect_sinex_xtask",
         "collect_polylogue_status",
         "collect_agent_gateway",
     ):
@@ -605,29 +533,6 @@ def test_current_profile_never_fans_out_expensive_collectors(monkeypatch):
     assert report["sections"]["live_pressure"]["available"] is True
     assert report["sections"]["systemd_units"]["available"] is False
     assert report["runtime_inventory"] == {"units": {}}
-
-
-def test_sqlite_read_helpers_close_their_connections(tmp_path, monkeypatch):
-    db = tmp_path / "read.db"
-    with sqlite3.connect(db) as conn:
-        conn.execute("create table sample(value integer)")
-        conn.execute("insert into sample values(7)")
-    conn.close()
-    opened = []
-    connect = sqlite3.connect
-
-    def tracked_connect(*args, **kwargs):
-        connection = connect(*args, **kwargs)
-        opened.append(connection)
-        return connection
-
-    monkeypatch.setattr(sqlite_util.sqlite3, "connect", tracked_connect)
-    assert sqlite_util.sqlite_columns(db, "sample") == {"value"}
-    assert sqlite_util.sqlite_rows(db, "select value from sample") == [{"value": 7}]
-    assert sqlite_util.table_exists(db, "sample") is True
-    for connection in opened:
-        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-            connection.execute("select 1")
 
 
 def test_storage_includes_declared_mounts_without_duplicate_or_empty_paths(
@@ -966,42 +871,6 @@ def test_chrome_profile_discovery_uses_config_home_and_preserves_explicit_overri
     monkeypatch.setenv("SINNIX_CHROME_PROFILE", str(override))
     monkeypatch.setattr(chrome.glob, "glob", lambda pattern: [])
     assert chrome.chrome_profile_candidates() == [override, configured / "chrome-ws"]
-
-
-@pytest.mark.parametrize("helper", ["rows", "columns", "table"])
-def test_sqlite_filesystem_failure_is_recorded_without_aborting(
-    tmp_path, monkeypatch, helper
-):
-    db = tmp_path / "database.sqlite"
-    method = "stat" if helper == "table" else "resolve"
-    original = getattr(type(db), method)
-
-    def inaccessible(self, *args, **kwargs):
-        if self == db:
-            raise PermissionError("synthetic database lookup denial")
-        return original(self, *args, **kwargs)
-
-    monkeypatch.setattr(type(db), method, inaccessible)
-    sqlite_util.clear_sqlite_errors()
-    try:
-        if helper == "rows":
-            assert sqlite_util.sqlite_rows(db, "select 1") == []
-        elif helper == "columns":
-            assert sqlite_util.sqlite_columns(db, "history") == set()
-        else:
-            assert sqlite_util.table_exists(db, "history") is False
-        errors = sqlite_util.sqlite_errors()
-        assert len(errors) == 1
-        assert errors[0]["db"] == str(db)
-        assert "PermissionError" in errors[0]["error"]
-    finally:
-        sqlite_util.clear_sqlite_errors()
-
-
-def test_missing_optional_sqlite_table_probe_is_not_an_access_failure(tmp_path):
-    sqlite_util.clear_sqlite_errors()
-    assert not sqlite_util.table_exists(tmp_path / "missing.sqlite", "history")
-    assert sqlite_util.sqlite_errors() == []
 
 
 def test_compiler_cache_counts_targets_and_sizes_them(tmp_path):
