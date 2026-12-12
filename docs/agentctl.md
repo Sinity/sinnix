@@ -417,11 +417,11 @@ requires one of these exact checks:
 - A merged pull request has exactly this HEAD and its merge commit is in the
   fetched default branch's history.
 
-Tracked changes and untracked nonignored files prevent removal. An unfinished
-queue job whose working directory is this checkout or inside it also prevents
-removal; the reason names the task and job. Immediately before Git removes
-the checkout, agentctl checks for visible process paths and open descriptors
-in it. A refusal names a process ID. Ignored files go with the checkout.
+An unfinished Git operation, tracked changes or untracked nonignored files
+prevent removal. A queue job in the checkout or a subdirectory also keeps
+it until the job finishes. The reason names the task and job.
+Immediately before removal, AgentCTL checks for visible process paths
+and open descriptors in the checkout. A refusal names a process ID. Ignored files go with the checkout.
 
 Before removal, a Git ref under `refs/agentctl/recovery/checkouts/` saves HEAD.
 Agentctl calls `git worktree remove`, deletes the checkout's Cargo cache
@@ -440,10 +440,9 @@ keeping its branch for later work. Supply `--path` once per checkout.
 agentctl worktree clean polylogue --checkout-only --path /mnt/nvme-1tb/development/worktree/local-design
 ```
 
-The checkout must be on a local branch that still names its exact HEAD. A
-pending Git operation keeps the checkout even when Git reports a clean working
-tree. The same checkout, activity and cache checks apply. Both local and remote
-branches stay in place, and the command needs no remote or forge. The recovery
+The local branch must still name the exact HEAD. The same checkout,
+activity and cache checks apply. Both local and remote branches stay in place.
+The command needs no remote or forge. The recovery
 ref also keeps the exact commit if the branch later moves. Recreate the checkout
 on the branch with `git worktree add <path> <branch>`.
 

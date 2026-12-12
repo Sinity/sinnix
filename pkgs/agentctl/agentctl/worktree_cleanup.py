@@ -179,9 +179,7 @@ def _checkout_changes(project: ProjectAdapter, path: Path) -> str | None:
     return None
 
 
-def _check_checkout_only(path: Path, branch: str | None, head: str) -> None:
-    if branch is None:
-        raise CleanupError("--checkout-only requires a named local branch")
+def _check_removal(path: Path, branch: str | None, head: str) -> None:
     git_dir = Path(_git(path, "rev-parse", "--absolute-git-dir"))
     for name in _GIT_OPERATION_STATE:
         try:
@@ -198,6 +196,10 @@ def _check_checkout_only(path: Path, branch: str | None, head: str) -> None:
         ok_statuses=(0, 1),
         error=CleanupError,
     )
+    if branch is None:
+        if ref or _git(path, "rev-parse", "HEAD") != head:
+            raise CleanupError("detached checkout changed before removal")
+        return
     if ref != f"refs/heads/{branch}":
         raise CleanupError(f"checkout is no longer on local branch {branch}")
     if _git(path, "rev-parse", "--verify", ref + "^{commit}") != head:
@@ -269,9 +271,7 @@ def _unfinished_jobs(path: Path, tasks: Sequence[pueue.Task]) -> list[str]:
     ]
 
 
-def _remove(
-    project: ProjectAdapter, tree: Worktree, head: str, *, checkout_only: bool = False
-) -> None:
+def _remove(project: ProjectAdapter, tree: Worktree, head: str) -> None:
     path = tree.path
     assert path is not None
     with worktrees.repository_locked(project.root):
@@ -281,8 +281,6 @@ def _remove(
         if reason:
             raise CleanupError(reason)
         _recovery_ref(project.root, path, head)
-        if _git(path, "rev-parse", "HEAD") != head:
-            raise CleanupError("checkout HEAD changed before removal")
         jobs = _unfinished_jobs(path, list(pueue.tasks().values()))
         if jobs:
             raise CleanupError("unfinished job: " + jobs[0])
@@ -290,8 +288,7 @@ def _remove(
         processes = worktrees.processes_inside([resolved], descriptors=True)
         if pids := processes.get(resolved):
             raise CleanupError(f"checkout is in use by process {min(pids)}")
-        if checkout_only:
-            _check_checkout_only(path, tree.branch, head)
+        _check_removal(path, tree.branch, head)
         # Git enforces checkout ownership, lock and cleanliness at removal.
         _git(project.root, "worktree", "remove", "--", str(path))
         if path.exists() or path.is_symlink():
@@ -347,10 +344,10 @@ def clean(
                 reason = reason or _checkout_changes(project, path)
                 if reason:
                     raise CleanupError(reason)
-                if checkout_only:
-                    _check_checkout_only(path, tree.branch, head)
+                if checkout_only and tree.branch is None:
+                    raise CleanupError("--checkout-only requires a named local branch")
                 cache = _external_cache(path)
-                _remove(project, tree, head, checkout_only=checkout_only)
+                _remove(project, tree, head)
                 removed.append(name)
                 if cache:
                     if _external_cache(path) != cache:

@@ -308,23 +308,25 @@ def test_checkout_only_refuses_main_unregistered_and_detached_paths(owned, tmp_p
     assert all(item.is_dir() for item in (project.root, unregistered, path))
 
 
-def test_checkout_only_keeps_clean_worktree_with_pending_merge(owned):
+@pytest.mark.parametrize("checkout_only", [False, True])
+def test_keeps_clean_worktree_with_pending_merge(owned, checkout_only):
     _, project, path = owned
     git(project.root, "commit", "--allow-empty", "-qm", "empty merge source")
     git(path, "merge", "--no-ff", "--no-commit", "master")
     assert git(path, "status", "--porcelain") == ""
-    assert drop(owned, checkout_only=True) == (
+    assert drop(owned, checkout_only=checkout_only) == (
         "checkout has unfinished Git state (MERGE_HEAD)"
     )
     assert path.is_dir()
     git(path, "merge", "--abort")
-    assert drop(owned, checkout_only=True) is None
+    assert drop(owned, checkout_only=checkout_only) is None
     assert not path.exists()
 
 
 @pytest.mark.parametrize("change_branch", [False, True])
-def test_checkout_only_rechecks_branch_and_commit_before_removal(
-    owned, monkeypatch, change_branch
+@pytest.mark.parametrize("checkout_only", [False, True])
+def test_rechecks_branch_and_commit_before_removal(
+    owned, monkeypatch, change_branch, checkout_only
 ):
     _, project, path = owned
     head = git(path, "rev-parse", "HEAD")
@@ -338,7 +340,7 @@ def test_checkout_only_rechecks_branch_and_commit_before_removal(
         return pending_tasks()
 
     monkeypatch.setattr(cleanup.pueue, "tasks", checkout_changed)
-    reason = drop(owned, checkout_only=True)
+    reason = drop(owned, checkout_only=checkout_only)
     if change_branch:
         assert reason == "checkout is no longer on local branch candidate"
         assert git(path, "rev-parse", "HEAD") == head

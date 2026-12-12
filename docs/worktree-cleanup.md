@@ -10,7 +10,8 @@ exactly this HEAD and its merge commit is in the default branch's history.
 The command fetches the default branch before these checks. A merged pull
 request for an older head does not publish later commits on the same branch.
 
-Tracked changes and untracked files that Git does not ignore prevent removal.
+An unfinished Git operation, tracked changes or untracked files that Git
+does not ignore prevent removal.
 Ignored files are removed with the checkout. An unfinished queue job whose
 working directory is the checkout or one of its subdirectories also prevents
 removal; the result names its task ID, job label and state. Agentctl checks the
