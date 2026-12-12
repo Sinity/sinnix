@@ -1035,35 +1035,29 @@ def test_wait_archived_cancellation_retains_job_failure_exit(
     assert "no task" not in output.err
 
 
-def test_worktree_cleanup_uses_the_selected_project(cli_config, monkeypatch, capsys):
+@pytest.mark.parametrize("select_path", [False, True])
+def test_worktree_cleanup_uses_the_selected_project(
+    cli_config, monkeypatch, capsys, tmp_path, select_path
+):
     selected = []
 
-    def clean(config, project, *, paths):
-        selected.append((project.project_id, paths))
-        return {"project": project.project_id, "removed": [], "kept": []}
-
-    monkeypatch.setattr(cli.worktree_cleanup, "clean", clean)
-    assert cli.main(["worktree", "clean", "fixture", "--json"]) == cli.EXIT_OK
-    assert selected == [("fixture", None)]
-    assert json.loads(capsys.readouterr().out)["project"] == "fixture"
-
-
-def test_worktree_cleanup_can_target_one_completed_checkout(
-    cli_config, monkeypatch, capsys, tmp_path
-):
-    calls = []
-
-    def clean(config, project, *, paths):
-        calls.append((project.project_id, paths))
+    def clean(config, project, *, paths, checkout_only):
+        selected.append((project.project_id, paths, checkout_only))
         return {"project": project.project_id, "removed": [], "kept": []}
 
     monkeypatch.setattr(cli.worktree_cleanup, "clean", clean)
     target = tmp_path / "completed"
-    assert (
-        cli.main(["worktree", "clean", "fixture", "--path", str(target), "--json"])
-        == cli.EXIT_OK
-    )
-    assert calls == [("fixture", [target])]
+    paths = ["--path", str(target)] if select_path else []
+    assert cli.main(["worktree", "clean", "fixture", "--json", *paths]) == cli.EXIT_OK
+    assert selected == [("fixture", [target] if select_path else None, False)]
+    assert json.loads(capsys.readouterr().out)["project"] == "fixture"
+
+
+def test_worktree_checkout_only_requires_explicit_paths(capsys):
+    with pytest.raises(SystemExit) as error:
+        cli.main(["worktree", "clean", "--checkout-only"])
+    assert error.value.code == cli.EXIT_USAGE
+    assert "--checkout-only requires at least one --path" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("timeouts", [(900, 1800), (0, 0)])

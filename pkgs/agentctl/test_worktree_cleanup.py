@@ -1,5 +1,6 @@
-"""Publication checks, recovery refs and cache removal for completed worktrees."""
+"""Publication checks, recovery refs and cache removal for idle worktrees."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import threading
 import time
 
 import pytest
+from agentctl import cli
 from agentctl import worktree_cleanup as cleanup
 from agentctl import worktrees
 
@@ -43,16 +45,20 @@ def checkout(config, project_root, tmp_path, monkeypatch, fake_pueue):
     path = tmp_path / "candidate checkout"
     git(project_root, "worktree", "add", "-qb", "candidate", str(path))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
+    monkeypatch.setenv("SINNIX_CARGO_CACHE_ROOT", str(tmp_path / "compiler-cache"))
     return config, load_project_adapter(project_root), path
 
 
-def drop(checkout):
+def drop(checkout, *, checkout_only=False):
     config, project, path = checkout
-    result = cleanup.clean(config, project, paths=[path])
+    result = cleanup.clean(config, project, paths=[path], checkout_only=checkout_only)
     return result["kept"][0]["reason"] if result["kept"] else None
 
 
-def test_cleanup_refuses_reused_foreign_checkout_path(checkout, tmp_path, monkeypatch):
+@pytest.mark.parametrize("checkout_only", [False, True])
+def test_cleanup_refuses_reused_foreign_checkout_path(
+    checkout, tmp_path, monkeypatch, checkout_only
+):
     _, project, path = checkout
     shutil.rmtree(path)
     git(tmp_path, "clone", "-q", str(project.root), str(path))
@@ -65,7 +71,7 @@ def test_cleanup_refuses_reused_foreign_checkout_path(checkout, tmp_path, monkey
         raise AssertionError("foreign checkout must refuse before removal")
 
     monkeypatch.setattr(cleanup, "_remove", no_remove)
-    reason = drop(checkout)
+    reason = drop(checkout, checkout_only=checkout_only)
     assert reason and "another Git repository" in reason
     assert retained.read_bytes() == b"foreign repository content"
 
@@ -149,8 +155,14 @@ def cache(path):
     return target
 
 
-def clean(owned):
-    return cleanup.clean(owned[0], owned[1])
+def clean(owned, *, checkout_only=False):
+    config, project, path = owned
+    return cleanup.clean(
+        config,
+        project,
+        paths=[path] if checkout_only else None,
+        checkout_only=checkout_only,
+    )
 
 
 def test_ancestor_removes_checkout_cache_and_branch_with_recovery(owned):
@@ -195,6 +207,145 @@ def test_unique_unpublished_change_is_kept(owned):
     assert reason.startswith("publication not proved: HEAD ")
     assert "no merged PR for branch candidate" in reason
     assert (path / "feature").read_text() == "unpublished\n"
+
+
+def external_cache(path, root):
+    parent = root / str(os.getuid()) / hashlib.sha256(os.fsencode(path)).hexdigest()[:32]
+    target = parent / "target"
+    target.mkdir(parents=True)
+    (target / "CACHEDIR.TAG").write_bytes(CACHE_TAG + b"\n")
+    (target / "object").write_bytes(b"compiled")
+    (parent / "checkout").write_bytes(os.fsencode(path) + b"\n")
+    return parent
+
+
+@pytest.mark.parametrize("with_origin", [False, True])
+def test_checkout_only_releases_unpublished_paths_and_restores_source(
+    owned, monkeypatch, tmp_path, capsys, with_origin
+):
+    config, project, path = owned
+    (path / "feature").write_bytes(b"unpublished\n")
+    git(path, "add", "feature")
+    git(path, "commit", "-qm", "feature")
+    head = git(path, "rev-parse", "HEAD")
+    root = tmp_path / "compiler-cache"
+    candidate_cache = external_cache(path, root)
+    second, sibling = tmp_path / "second", tmp_path / "sibling"
+    git(project.root, "worktree", "add", "-qb", "second", str(second))
+    git(project.root, "worktree", "add", "-qb", "sibling", str(sibling))
+    sibling_cache = external_cache(sibling, root)
+    if with_origin:
+        remote = origin(owned)
+        git(path, "push", "-q", "origin", "candidate")
+    else:
+        assert git(project.root, "remote") == ""
+    assert "publication not proved" in drop(owned)
+    assert path.is_dir() and candidate_cache.is_dir()
+
+    trace = tmp_path / "checkout-only-trace.jsonl"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+
+    def no_forge(*args, **kwargs):
+        pytest.fail("checkout-only cleanup must not ask the forge")
+
+    monkeypatch.setattr(cleanup.github, "gh_json", no_forge)
+    monkeypatch.setattr(cli, "load_config", lambda *_: config)
+    assert (
+        cli.main(
+            [
+                "worktree",
+                "clean",
+                "fixture",
+                "--checkout-only",
+                "--json",
+                "--path",
+                str(path),
+                "--path",
+                str(second),
+            ]
+        )
+        == cli.EXIT_OK
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert set(result["removed"]) == {"candidate", "second"} and not result["kept"]
+    assert not path.exists() and not second.exists() and not candidate_cache.exists()
+    assert sibling.is_dir()
+    assert (sibling_cache / "target/object").read_bytes() == b"compiled"
+    assert git(project.root, "rev-parse", "refs/heads/candidate") == head
+    assert git(project.root, "rev-parse", "refs/heads/second")
+    if with_origin:
+        assert git(remote, "rev-parse", "refs/heads/candidate") == head
+    commands = [json.loads(line) for line in trace.read_text().splitlines()]
+    assert not any(
+        {"fetch", "ls-remote", "push", "remote"}.intersection(event["argv"])
+        for event in commands
+        if event["event"] == "start"
+    )
+    token = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+    ref = f"refs/agentctl/recovery/checkouts/{token}/{head}"
+    assert git(project.root, "rev-parse", "--verify", ref + "^{commit}") == head
+    git(project.root, "worktree", "add", "-q", str(path), "candidate")
+    assert git(path, "rev-parse", "HEAD") == head
+    assert git(path, "status", "--porcelain") == ""
+    assert (path / "feature").read_bytes() == b"unpublished\n"
+    assert (path / "tracked.txt").read_bytes() == b"committed"
+
+
+def test_checkout_only_refuses_main_unregistered_and_detached_paths(owned, tmp_path):
+    config, project, path = owned
+    git(path, "checkout", "-q", "--detach")
+    unregistered = tmp_path / "unregistered"
+    unregistered.mkdir()
+    result = cleanup.clean(
+        config, project, paths=[project.root, unregistered, path], checkout_only=True
+    )
+    assert not result["removed"]
+    assert {row["branch"]: row["reason"] for row in result["kept"]} == {
+        str(unregistered): "checkout is not registered",
+        "master": "checkout is locked or is the project's main checkout",
+        str(path): "--checkout-only requires a named local branch",
+    }
+    assert all(item.is_dir() for item in (project.root, unregistered, path))
+
+
+def test_checkout_only_keeps_clean_worktree_with_pending_merge(owned):
+    _, project, path = owned
+    git(project.root, "commit", "--allow-empty", "-qm", "empty merge source")
+    git(path, "merge", "--no-ff", "--no-commit", "master")
+    assert git(path, "status", "--porcelain") == ""
+    assert drop(owned, checkout_only=True) == (
+        "checkout has unfinished Git state (MERGE_HEAD)"
+    )
+    assert path.is_dir()
+    git(path, "merge", "--abort")
+    assert drop(owned, checkout_only=True) is None
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("change_branch", [False, True])
+def test_checkout_only_rechecks_branch_and_commit_before_removal(
+    owned, monkeypatch, change_branch
+):
+    _, project, path = owned
+    head = git(path, "rev-parse", "HEAD")
+    pending_tasks = cleanup.pueue.tasks
+
+    def checkout_changed():
+        if change_branch:
+            git(path, "switch", "-q", "-c", "other")
+        else:
+            git(path, "commit", "--allow-empty", "-qm", "later commit")
+        return pending_tasks()
+
+    monkeypatch.setattr(cleanup.pueue, "tasks", checkout_changed)
+    reason = drop(owned, checkout_only=True)
+    if change_branch:
+        assert reason == "checkout is no longer on local branch candidate"
+        assert git(path, "rev-parse", "HEAD") == head
+        assert git(project.root, "rev-parse", "refs/heads/candidate") == head
+    else:
+        assert reason == "local branch no longer names the checked HEAD"
+        assert git(path, "rev-parse", "HEAD") != head
 
 
 def origin(owned):
@@ -386,20 +537,9 @@ def test_exact_external_cache_is_removed_with_its_checkout(
     owned, monkeypatch, tmp_path
 ):
     _, _, path = owned
-    import hashlib
-    import os
 
     root = tmp_path / "compiler-cache"
-    parent = (
-        root
-        / str(os.getuid())
-        / hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:32]
-    )
-    target = parent / "target"
-    target.mkdir(parents=True)
-    (target / "CACHEDIR.TAG").write_bytes(CACHE_TAG + b"\n")
-    (target / "object").write_bytes(b"compiled")
-    (parent / "checkout").write_text(str(path.resolve()) + "\n")
+    parent = external_cache(path, root)
     other = root / "untouched"
     other.mkdir()
     (other / "private").write_bytes(b"other cache")
@@ -465,12 +605,10 @@ def test_a_new_commit_after_publication_check_is_not_removed(owned, monkeypatch)
 @pytest.mark.parametrize(
     "marker", [b"other checkout\n", b"", b"extra\nlines\n", b"\xff"]
 )
+@pytest.mark.parametrize("checkout_only", [False, True])
 def test_external_cache_with_wrong_checkout_marker_is_kept(
-    owned, monkeypatch, tmp_path, marker
+    owned, monkeypatch, tmp_path, marker, checkout_only
 ):
-    import hashlib
-    import os
-
     _, _, path = owned
     root = tmp_path / "cache"
     parent = (
@@ -483,7 +621,7 @@ def test_external_cache_with_wrong_checkout_marker_is_kept(
     (target / "CACHEDIR.TAG").write_bytes(CACHE_TAG + b"\n")
     (parent / "checkout").write_bytes(marker)
     monkeypatch.setenv("SINNIX_CARGO_CACHE_ROOT", str(root))
-    result = clean(owned)
+    result = clean(owned, checkout_only=checkout_only)
     assert result["kept"] and path.exists() and target.exists()
     assert (parent / "checkout").read_bytes() == marker
 
@@ -491,9 +629,6 @@ def test_external_cache_with_wrong_checkout_marker_is_kept(
 def test_external_cache_with_symlinked_checkout_marker_is_kept(
     owned, monkeypatch, tmp_path
 ):
-    import hashlib
-    import os
-
     _, _, path = owned
     root = tmp_path / "cache"
     parent = (
@@ -530,7 +665,10 @@ def test_equal_default_tree_removes_squashed_checkout(owned):
 
 
 @pytest.mark.parametrize("change", ["locked", "dirty"])
-def test_git_rejects_last_minute_checkout_changes(owned, monkeypatch, change):
+@pytest.mark.parametrize("checkout_only", [False, True])
+def test_git_rejects_last_minute_checkout_changes(
+    owned, monkeypatch, change, checkout_only
+):
     _, project, path = owned
     head = git(path, "rev-parse", "HEAD")
     pending_tasks = cleanup.pueue.tasks
@@ -543,7 +681,7 @@ def test_git_rejects_last_minute_checkout_changes(owned, monkeypatch, change):
         return pending_tasks()
 
     monkeypatch.setattr(cleanup.pueue, "tasks", checkout_changed)
-    result = clean(owned)
+    result = clean(owned, checkout_only=checkout_only)
     assert not result["removed"] and path.is_dir()
     reason = result["kept"][0]["reason"]
     expected = (
@@ -557,8 +695,9 @@ def test_git_rejects_last_minute_checkout_changes(owned, monkeypatch, change):
 
 @pytest.mark.parametrize("state", ["Queued", "Running", "Paused"])
 @pytest.mark.parametrize("nested", [False, True])
-def test_unfinished_queue_job_keeps_published_checkout(
-    owned, fake_pueue, state, nested
+@pytest.mark.parametrize("checkout_only", [False, True])
+def test_unfinished_queue_job_keeps_checkout(
+    owned, fake_pueue, state, nested, checkout_only
 ):
     from dataclasses import replace
 
@@ -571,7 +710,7 @@ def test_unfinished_queue_job_keeps_published_checkout(
         working_directory=working_directory,
     )
     fake_pueue._tasks[task_id] = replace(fake_pueue._tasks[task_id], status=state)
-    result = clean(owned)
+    result = clean(owned, checkout_only=checkout_only)
     assert not result["removed"] and path.is_dir()
     assert result["kept"] == [
         {
@@ -607,17 +746,18 @@ def test_published_checkout_stays_while_a_process_uses_a_subdirectory(owned):
     assert clean(owned)["removed"] == ["candidate"]
 
 
-def test_published_checkout_stays_while_a_file_is_open(owned):
+@pytest.mark.parametrize("checkout_only", [False, True])
+def test_checkout_stays_while_a_file_is_open(owned, checkout_only):
     _, _, path = owned
     with (path / "tracked.txt").open("rb") as held:
-        assert clean(owned)["kept"] == [
+        assert clean(owned, checkout_only=checkout_only)["kept"] == [
             {
                 "branch": "candidate",
                 "reason": f"checkout is in use by process {os.getpid()}",
             }
         ]
         assert held.read() == b"committed"
-    assert clean(owned)["removed"] == ["candidate"]
+    assert clean(owned, checkout_only=checkout_only)["removed"] == ["candidate"]
 
 
 def test_git_keeps_a_checkout_with_an_initialized_submodule(owned):

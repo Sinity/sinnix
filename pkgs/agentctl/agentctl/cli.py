@@ -151,14 +151,19 @@ def parser() -> argparse.ArgumentParser:
     worktree_verbs = worktree.add_subparsers(dest="worktree_verb", required=True)
     clean = worktree_verbs.add_parser(
         "clean",
-        help="remove completed published checkouts, keeping any with unpublished work",
+        help="retire published worktrees or release selected checkouts with branches intact",
     )
     clean.add_argument("selector", nargs="?", metavar="project", help=PROJECT_HELP)
     clean.add_argument(
         "--path",
         action="append",
         type=Path,
-        help="retire only this completed checkout (repeatable)",
+        help="select this registered checkout (repeatable)",
+    )
+    clean.add_argument(
+        "--checkout-only",
+        action="store_true",
+        help="remove the checkout and its cache while keeping its branch (requires --path)",
     )
     _project_option(clean)
     _output_arguments(clean)
@@ -1010,7 +1015,12 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
     if verb == "worktree":
         if arguments.worktree_verb == "clean":
             project = _select_project(config, arguments.project, arguments.selector)
-            cleaned = worktree_cleanup.clean(config, project, paths=arguments.path)
+            cleaned = worktree_cleanup.clean(
+                config,
+                project,
+                paths=arguments.path,
+                checkout_only=arguments.checkout_only,
+            )
             kept = [f"{row['branch']}: {row['reason']}" for row in cleaned["kept"]]
             out.write(
                 cleaned,
@@ -1090,6 +1100,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = command_parser.parse_args(words)
     if extra and not (arguments.verb == "job" and arguments.job_verb == "start"):
         command_parser.error("arguments after -- are only supported by job start")
+    if (
+        arguments.verb == "worktree"
+        and arguments.worktree_verb == "clean"
+        and arguments.checkout_only
+        and not arguments.path
+    ):
+        command_parser.error("--checkout-only requires at least one --path")
     arguments.extra = extra
     out = Output(as_json=arguments.json)
     try:
