@@ -5,7 +5,9 @@ Reads select attempts and mask secrets. Waiting observes completion.
 
 from __future__ import annotations
 
+import base64
 import json
+import math
 import os
 import re
 import shlex
@@ -644,10 +646,16 @@ class _AttemptSelection:
     record: dict[str, Any] | None
     is_current: bool
     unallocated: int
+    explicit: bool
 
 
 def _select_attempt(
-    config: Config, task: Task, document: Mapping[str, Any], attempt: int | None
+    config: Config,
+    task: Task,
+    document: Mapping[str, Any],
+    attempt: int | None,
+    *,
+    previous_attempt: int | None = None,
 ) -> _AttemptSelection:
     job_id = job_id_of(task)
     if not document.get("log_path") and job_id is not None:
@@ -668,20 +676,32 @@ def _select_attempt(
     current, unallocated = artifacts.queue_attempt(
         records, task.started_at, task.ended_at or task.observed_before
     )
+    if task.status != "Archived":
+        selected = current
+    elif document.get("terminal_without_attempt") is not None:
+        selected = None
+    else:
+        selected = records[-1] if records else None
+    # A retry may replace the queue's row before the wait can recheck it.
+    # Read the already observed invocation's evidence in that case.
+    if (
+        attempt is None
+        and previous_attempt
+        and (selected is None or selected["attempt"] != previous_attempt)
+    ):
+        attempt = previous_attempt
     if attempt is not None:
         selected = next(
             (record for record in records if record["attempt"] == attempt), None
         )
         if selected is None and not (attempt == 0 and not records):
             raise JobError(f"launch {job_id} has no attempt {attempt}")
-    elif task.status != "Archived":
-        selected = current
-    elif document.get("terminal_without_attempt") is not None:
-        selected = None
-    else:
-        selected = records[-1] if records else None
     return _AttemptSelection(
-        records, selected, selected is not None and selected is current, unallocated
+        records,
+        selected,
+        selected is not None and selected is current,
+        unallocated,
+        attempt is not None,
     )
 
 
@@ -727,6 +747,8 @@ def job_detail(
     attempt: int | None = None,
     attempt_offset: int = 0,
     attempt_limit: int = 100,
+    *,
+    previous_attempt: int | None = None,
 ) -> dict[str, Any]:
     """Observe an attempt, its owner result, and its output paths together."""
     _check_attempt_page(attempt_offset, attempt_limit)
@@ -736,7 +758,9 @@ def job_detail(
     binding = launch_input.get("binding")
     if binding:
         view["binding"] = binding
-    allocation = _select_attempt(config, task, launch_input, attempt)
+    allocation = _select_attempt(
+        config, task, launch_input, attempt, previous_attempt=previous_attempt
+    )
     view.update(allocation.record or {"attempt": 0, "artifacts": {}})
     view["input_path"] = str(launch_input_path(task))
     retained_terminal = launch_input.get("terminal_without_attempt")
@@ -760,7 +784,7 @@ def job_detail(
     if record:
         view["outcome"] = record
     view["queue_present"] = task.status != "Archived"
-    if attempt is not None:
+    if allocation.explicit:
         # An explicit invocation is identified by its own runner receipt.
         # Pueue's row may now describe a retry of the same job.
         from_queue = allocation.is_current
@@ -793,12 +817,12 @@ def job_detail(
         view["scratch"] = record["scratch"]
     if log and owns_path(config, task, Path(log)):
         if (
-            attempt is None
+            not allocation.explicit
             and task.started_at is not None
             and not allocation.is_current
         ):
             number = allocation.unallocated
-        elif attempt is None and task.status == "Archived":
+        elif not allocation.explicit and task.status == "Archived":
             previous = records[-1]["attempt"] if records else 0
             pending = artifacts.cancellation(Path(log), previous + 1)
             if pending and pending.get("stopped"):
@@ -809,20 +833,22 @@ def job_detail(
         request = artifacts.cancellation(
             Path(log),
             number,
-            requested_by=intent_end
-            if attempt is None and not allocation.record
-            else None,
+            requested_by=(
+                intent_end
+                if not allocation.explicit and not allocation.record
+                else None
+            ),
         )
         queued = (
             artifacts.cancellation(Path(log), 0, requested_by=intent_end)
-            if attempt is None
+            if not allocation.explicit
             else None
         )
         request = queued or request
         if request:
             view["cancellation"] = request
             if request.get("stopped") and (
-                attempt is not None or task.terminal or task.status == "Archived"
+                allocation.explicit or task.terminal or task.status == "Archived"
             ):
                 view.update(
                     phase="cancelled",
@@ -874,8 +900,6 @@ def _read_artifact(
     offset: int,
     limit: int,
 ) -> dict[str, Any]:
-    import base64
-
     if artifact not in {"log", "result", "outcome"}:
         raise JobError(f"unknown artifact {artifact!r}")
     if (
@@ -950,31 +974,48 @@ def result(
     offset: int = 0,
     limit: int = MAX_RESULT_BYTES,
 ) -> dict[str, Any]:
-    """Bound the view only; large typed results remain complete valid artifacts."""
-    output = read_job_artifact(
-        config,
-        task_id,
-        job_id,
-        attempt=attempt,
-        attempt_offset=attempt_offset,
-        attempt_limit=attempt_limit,
-        artifact="result",
-        offset=offset,
-        limit=limit,
-    )
-    page = output.page
+    task = read_task(config, task_id, job_id)
+    view = job_detail(config, task, attempt, attempt_offset, attempt_limit)
+    return result_view(config, task, view, offset=offset, limit=limit)
+
+
+def result_view(
+    config: Config,
+    task: Task,
+    view: Mapping[str, Any],
+    *,
+    offset: int = 0,
+    limit: int = MAX_RESULT_BYTES,
+) -> dict[str, Any]:
+    """Project one page from the already selected attempt's result artifact."""
+    page = _read_artifact(config, task, view, "result", offset, limit)
     value: Any = None
+    value_format = None
     if page["complete"]:
         try:
-            value = json.loads(page["text"])
-        except json.JSONDecodeError:
+            value = json.loads(
+                base64.b64decode(page["base64"]).decode("utf-8"),
+                parse_float=_finite_result_float,
+                parse_constant=_finite_result_float,
+            )
+            value_format = "json"
+        except (ValueError, RecursionError):
             value = page["text"]
+            value_format = "text"
     return {
-        **output.job,
+        **view,
         "kind": "artifact" if page["available"] else "exit",
         "value": value,
+        "value_format": value_format,
         "page": page,
     }
+
+
+def _finite_result_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("non-finite number in result")
+    return number
 
 
 def _secret_values(config: Config, task: Task) -> tuple[bytes, ...]:
@@ -1036,11 +1077,21 @@ FAILURE_TAIL_LINES = 8
 
 
 def failure_excerpt(
-    config: Config, task: Task, *, attempt: int | None = None
+    config: Config,
+    task: Task,
+    *,
+    attempt: int | None = None,
+    observed: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """What a person needs from a failed job's log without paging it: the
     matching failure lines, then the log's last lines, each kept once."""
-    lines = task_logs(config, task, attempt=attempt).splitlines()
+    if observed is None:
+        text = task_logs(config, task, attempt=attempt)
+    else:
+        text = _read_artifact(
+            config, task, observed, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES
+        )["text"]
+    lines = text.splitlines()
     tail = lines[-FAILURE_TAIL_LINES:]
     matched: list[str] = []
     for index, line in enumerate(lines[: len(lines) - len(tail)]):
@@ -1083,6 +1134,12 @@ def unfinished_attempt(config: Config, task: Task) -> bool:
     return not (isinstance(outcome, str) and Path(outcome).exists())
 
 
+@dataclass(frozen=True)
+class JobObservation:
+    task: Task
+    job: dict[str, Any]
+
+
 def wait(
     task_id: int,
     *,
@@ -1092,18 +1149,33 @@ def wait(
     attempt: int | None = None,
 ) -> dict[str, Any]:
     """Wait on a job, or require the completion of one allocated invocation."""
+    return observe_wait(
+        task_id,
+        timeout_seconds=timeout_seconds,
+        job_id=job_id,
+        config=config,
+        attempt=attempt,
+    ).job
+
+
+def observe_wait(
+    task_id: int,
+    *,
+    timeout_seconds: float | None = None,
+    job_id: str | None = None,
+    config: Config | None = None,
+    attempt: int | None = None,
+) -> JobObservation:
+    """Keep the queue row and attempt detail together for follow-up artifact reads."""
     if attempt is not None and (attempt < 1 or not job_id or config is None):
         raise JobError("waiting for an attempt requires a positive attempt and job id")
 
-    def observe(previous_attempt: int | None = None) -> dict[str, Any]:
+    def observe(previous_attempt: int | None = None) -> JobObservation:
         if config is None:
-            return job_view(task_by_id(task_id, job_id))
+            task = task_by_id(task_id, job_id)
+            return JobObservation(task, job_view(task))
         task = read_task(config, task_id, job_id)
-        view = job_detail(config, task, attempt)
-        # An in-place retry keeps the numeric task ID. If this wait saw an
-        # allocation, a newer generation cannot answer for it.
-        if previous_attempt and view["attempt"] != previous_attempt:
-            view = job_detail(config, task, previous_attempt)
+        view = job_detail(config, task, attempt, previous_attempt=previous_attempt)
         if (attempt is not None or previous_attempt) and view["phase"] == "unknown":
             raise JobError(
                 f"job {job_id} attempt {view['attempt']} has no terminal result "
@@ -1111,11 +1183,12 @@ def wait(
             )
         if not view["terminal"] and not view["queue_present"]:
             raise JobError(f"job {job_id} has no terminal result")
-        return view
+        return JobObservation(task, view)
 
-    view = observe()
+    observation = observe()
+    view = observation.job
     if view["terminal"]:
-        return view
+        return observation
     job_id = view["job_id"]
     previous_attempt = view.get("attempt") if attempt is None else None
     if timeout_seconds is None:
@@ -1128,11 +1201,12 @@ def wait(
         pueue.wait_for_completion(task_id, timeout_seconds=timeout_seconds)
     except PueueError as error:
         wait_error = error
-    view = observe(previous_attempt)
-    if view["terminal"]:
-        return view
+    observation = observe(previous_attempt)
+    if observation.job["terminal"]:
+        return observation
     if isinstance(wait_error, PueueTimeout):
-        return {**view, "wait_timed_out": True}
+        observation.job["wait_timed_out"] = True
+        return observation
     if wait_error is not None:
         raise wait_error
     raise PueueError(

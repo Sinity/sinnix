@@ -65,6 +65,7 @@ EXIT_SUBSTRATE = 3
 EXIT_JOB_NOT_SUCCEEDED = 4
 
 DEFAULT_EVENT_LINES = 40
+DEFAULT_ARTIFACT_PAGE_BYTES = 65_536
 FOLLOW_POLL_SECONDS = 1.0
 MAX_EVENT_LINE_BYTES = 1024 * 1024
 
@@ -314,7 +315,10 @@ def parser() -> argparse.ArgumentParser:
                 help="byte offset in the artifact, e.g. -4096 for the last 4 KiB",
             )
             one.add_argument(
-                "--limit", type=int, default=65536, help="maximum bytes in this page"
+                "--limit",
+                type=int,
+                default=DEFAULT_ARTIFACT_PAGE_BYTES,
+                help="maximum bytes in this page",
             )
         _output_arguments(one)
     clean = job_verbs.add_parser(
@@ -340,6 +344,11 @@ def parser() -> argparse.ArgumentParser:
         "--timeout-seconds",
         type=int,
         help="how long to wait (defaults to the operation's runtime budget)",
+    )
+    wait.add_argument(
+        "--result",
+        action="store_true",
+        help="include the first result page for the observed terminal attempt",
     )
     _output_arguments(wait)
 
@@ -447,7 +456,9 @@ def _job_read_command(
     return shlex.join([*command, *options])
 
 
-def _report_failure(config: Config, job: Mapping[str, Any]) -> None:
+def _report_failure(
+    config: Config, job: Mapping[str, Any], *, task: pueue.Task | None = None
+) -> None:
     """After a wait, a job that ended without success gets its failure lines
     and log tail on stderr, so the caller needs no second read."""
     if not job.get("terminal") or job.get("phase") == "succeeded":
@@ -456,8 +467,11 @@ def _report_failure(config: Config, job: Mapping[str, Any]) -> None:
     if attempt == 0:
         return
     try:
-        task = job_queries.read_task(config, job["task_id"], job.get("job_id"))
-        lines = job_queries.failure_excerpt(config, task, attempt=attempt)
+        if task is None:
+            task = job_queries.read_task(config, job["task_id"], job.get("job_id"))
+            lines = job_queries.failure_excerpt(config, task, attempt=attempt)
+        else:
+            lines = job_queries.failure_excerpt(config, task, observed=job)
     except (JobError, PueueError) as error:
         print(f"(log unavailable: {error})", file=sys.stderr)
         return
@@ -659,21 +673,37 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         out.write(job, out.job_line(job))
         return EXIT_OK
     if verb == "wait":
-        waited = job_queries.wait(
+        observed = job_queries.observe_wait(
             arguments.task_id,
             timeout_seconds=arguments.timeout_seconds,
             job_id=arguments.job_id,
             config=config,
             attempt=arguments.attempt,
         )
-        out.read(
-            waited,
-            out.job_line(waited)
-            + (" (wait timed out)" if waited.get("wait_timed_out") else ""),
-        )
-        _report_failure(config, waited)
+        waited = observed.job
+        text = out.job_line(waited)
+        if waited.get("wait_timed_out"):
+            text += " (wait timed out)"
+        if arguments.result and waited["terminal"]:
+            waited = job_queries.result_view(
+                config, observed.task, waited, limit=DEFAULT_ARTIFACT_PAGE_BYTES
+            )
+            if not out.as_json:
+                text = _wait_result_text(waited, text)
+        out.read(waited, text)
+        _report_failure(config, waited, task=observed.task)
         return EXIT_OK if waited.get("phase") == "succeeded" else EXIT_JOB_NOT_SUCCEEDED
     raise AssertionError(verb)
+
+
+def _wait_result_text(result: Mapping[str, Any], summary: str) -> str:
+    page = result["page"]
+    if not page["available"]:
+        return f"{summary}\nResult unavailable."
+    if page["complete"]:
+        return f"{summary}\n{page['text']}"
+    command = _job_read_command("result", result["task_id"], page, "--json")
+    return f"{summary}\nResult page is partial. Read it with `{command}`."
 
 
 def _event_line(event: Mapping[str, Any]) -> str:

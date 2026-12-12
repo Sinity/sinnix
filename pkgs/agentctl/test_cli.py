@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Callable
 
 import pytest
-from agentctl import artifacts, cli, operator_view, pueue, run
+from agentctl import artifacts, cli, job_queries, operator_view, pueue, run
 from agentctl.config import Config
 from conftest import FakePueue, read_launch, write_project
 
@@ -66,6 +66,149 @@ def test_job_start_get_logs_and_wait_round_trip(
     assert cli.main(["job", "get", "1"]) == 0
     line = capsys.readouterr().out
     assert line.startswith("job 1 fixture:check succeeded finished ")
+
+
+@pytest.mark.parametrize(
+    "payload, value_format, value",
+    [
+        (b'{"passed": 1}', "json", {"passed": 1}),
+        (b"null", "json", None),
+        (b'{"passed":', "text", '{"passed":'),
+        (b'"\xff"', "text", '"\ufffd"'),
+        (b"NaN", "text", "NaN"),
+        (None, None, None),
+        (b'"' + b"x" * cli.DEFAULT_ARTIFACT_PAGE_BYTES + b'"', None, None),
+    ],
+    ids=["json", "null", "malformed", "encoding", "nonfinite", "missing", "large"],
+)
+def test_wait_result_matches_the_bounded_result_view(
+    payload, value_format, value, fake_pueue, cli_config, capsys
+):
+    assert cli.main(["job", "start", "fixture", "verify"]) == 0
+    job_id = json.loads(capsys.readouterr().out)["job_id"]
+    task = fake_pueue.task(1)
+    invocation = artifacts.begin(read_launch(cli_config, task), "")
+    if payload is not None:
+        Path(invocation["result_path"]).write_bytes(payload)
+    Path(run.outcome_path_for(Path(invocation["log_path"]))).write_text(
+        json.dumps({"attempt": 1, "outcome": "success", "exit_code": 0})
+    )
+    fake_pueue.succeed(1)
+    selection = ["1", "--job-id", job_id, "--attempt", "1", "--json"]
+
+    assert cli.main(["job", "wait", *selection, "--result"]) == cli.EXIT_OK
+    waited = json.loads(capsys.readouterr().out)
+    assert cli.main(["job", "result", *selection]) == cli.EXIT_OK
+    assert waited == json.loads(capsys.readouterr().out)
+    assert (waited["value_format"], waited["value"]) == (value_format, value)
+    page = waited["page"]
+    assert page["available"] == (payload is not None)
+    assert page["complete"] == (value_format is not None)
+    if payload and len(payload) > cli.DEFAULT_ARTIFACT_PAGE_BYTES:
+        assert page["returned_bytes"] == page["next_offset"]
+        assert page["returned_bytes"] == cli.DEFAULT_ARTIFACT_PAGE_BYTES
+        assert cli.main(["job", "wait", *selection[:-1], "--result"]) == cli.EXIT_OK
+        assert f"agentctl job result 1 --job-id {job_id} --attempt 1 --json" in (
+            capsys.readouterr().out
+        )
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_wait_result_keeps_the_attempt_and_failure_log_when_a_retry_finishes(
+    explicit, fake_pueue, cli_config, monkeypatch, capsys
+):
+    assert cli.main(["job", "start", "fixture", "verify"]) == 0
+    job_id = json.loads(capsys.readouterr().out)["job_id"]
+    launch = read_launch(cli_config, fake_pueue.task(1))
+    first = artifacts.begin(launch, "")
+    observations = []
+    receipt_reads = []
+    read_outcome = job_queries.read_outcome
+
+    def task(task_id):
+        observations.append(task_id)
+        assert len(observations) <= 2
+        return fake_pueue.task(task_id)
+
+    def receipt(path, limit):
+        receipt_reads.append(path.parent.name)
+        return read_outcome(path, limit)
+
+    def retry(fake):
+        Path(first["result_path"]).write_text('{"passed": 0}')
+        Path(first["log_path"]).write_text("error: first attempt failed\n")
+        run.outcome_path_for(Path(first["log_path"])).write_text(
+            json.dumps({"attempt": 1, "outcome": "failed", "exit_code": 7})
+        )
+        fake.fail(1, exit_code=7)
+        fake.restart(1)
+        fake._set(1, status="Running", started_at=datetime.now(UTC).isoformat())
+        second = artifacts.begin(launch, "")
+        Path(second["result_path"]).write_text('{"passed": 1}')
+        run.outcome_path_for(Path(second["log_path"])).write_text(
+            json.dumps({"attempt": 2, "outcome": "success", "exit_code": 0})
+        )
+        fake.succeed(1)
+
+    fake_pueue.finish_when_waited(1, retry)
+    monkeypatch.setattr(pueue, "task", task)
+    monkeypatch.setattr(job_queries, "read_outcome", receipt)
+    command = ["job", "wait", "1", "--job-id", job_id, "--result", "--json"]
+    if explicit:
+        command += ["--attempt", "1"]
+    assert cli.main(command) == cli.EXIT_JOB_NOT_SUCCEEDED
+    output = capsys.readouterr()
+    job = json.loads(output.out)
+    assert (job["attempt"], job["phase"], job["exit_code"]) == (1, "failed", 7)
+    assert job["value"] == {"passed": 0}
+    assert "error: first attempt failed" in output.err
+    assert observations == [1, 1]
+    assert receipt_reads == ["1", "1"]
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_wait_result_projects_only_terminal_output_at_wait_deadline(
+    terminal, fake_pueue, cli_config, monkeypatch, capsys
+):
+    assert cli.main(["job", "start", "fixture", "verify"]) == 0
+    job_id = json.loads(capsys.readouterr().out)["job_id"]
+    invocation = artifacts.begin(read_launch(cli_config, fake_pueue.task(1)), "")
+    Path(invocation["result_path"]).write_text('{"passed": 1}')
+
+    def wait(task_id, *, timeout_seconds):
+        assert timeout_seconds == 1
+        if terminal:
+            run.outcome_path_for(Path(invocation["log_path"])).write_text(
+                json.dumps({"attempt": 1, "outcome": "success", "exit_code": 0})
+            )
+            fake_pueue.succeed(task_id)
+        raise pueue.PueueTimeout("fixture deadline")
+
+    monkeypatch.setattr(pueue, "wait_for_completion", wait)
+    command = [
+        "job",
+        "wait",
+        "1",
+        "--job-id",
+        job_id,
+        "--attempt",
+        "1",
+        "--timeout-seconds",
+        "1",
+        "--result",
+        "--json",
+    ]
+    assert cli.main(command) == (
+        cli.EXIT_OK if terminal else cli.EXIT_JOB_NOT_SUCCEEDED
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["attempt"] == 1
+    if terminal:
+        assert result["value"] == {"passed": 1}
+        assert "wait_timed_out" not in result
+    else:
+        assert result["wait_timed_out"] is True
+        assert "page" not in result and "value" not in result
 
 
 def test_partial_result_requires_json_with_the_selected_attempt(
@@ -715,15 +858,18 @@ def test_wait_reports_elapsed_age_after_blocking(
         nonlocal clock
         started = clock.isoformat()
         clock += timedelta(minutes=10)
-        return {
-            "task_id": 1,
-            "label": "fixture:check",
-            "phase": "running",
-            "started_at": started,
-            "wait_timed_out": True,
-        }
+        return job_queries.JobObservation(
+            fake_pueue.task(1),
+            {
+                "task_id": 1,
+                "label": "fixture:check",
+                "phase": "running",
+                "started_at": started,
+                "wait_timed_out": True,
+            },
+        )
 
-    monkeypatch.setattr(cli.job_queries, "wait", wait)
+    monkeypatch.setattr(cli.job_queries, "observe_wait", wait)
     assert (
         cli.main(["job", "wait", "1", "--job-id", "fixture-job"])
         == cli.EXIT_JOB_NOT_SUCCEEDED
@@ -804,7 +950,7 @@ def test_job_launch_wait_timeout_is_not_success(
     assert fake_pueue.task(observed["task_id"]).status == "Running"
 
 
-@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("mode", ["start", "wait", "wait-result"])
 @pytest.mark.parametrize(
     "failure, message",
     [
@@ -814,15 +960,17 @@ def test_job_launch_wait_timeout_is_not_success(
     ],
 )
 def test_wait_reports_observation_failure(
-    existing, failure, message, fake_pueue, cli_config, monkeypatch, capsys
+    mode, failure, message, fake_pueue, cli_config, monkeypatch, capsys
 ):
     command = ["job", "start", "fixture", "check"]
-    if existing:
+    if mode == "start":
+        command += ["--wait"]
+    else:
         assert cli.main(command) == cli.EXIT_OK
         started = json.loads(capsys.readouterr().out)
         command = ["job", "wait", str(started["task_id"])]
-    else:
-        command += ["--wait"]
+        if mode == "wait-result":
+            command += ["--result"]
 
     def wait(task_id, *, timeout_seconds):
         assert fake_pueue.task(task_id).status == "Running"

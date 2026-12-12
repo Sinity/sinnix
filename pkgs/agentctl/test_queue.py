@@ -243,8 +243,8 @@ def test_result_page_uses_the_attempt_selected_before_a_retry_starts(
     monkeypatch.setattr(pueue, "task", lambda number: selected)
     original_view = job_queries._select_attempt
 
-    def start_after_view(config, current, launch_input, attempt):
-        view = original_view(config, current, launch_input, attempt)
+    def start_after_view(config, current, launch_input, attempt, **selection):
+        view = original_view(config, current, launch_input, attempt, **selection)
         if not view.records:
             document = job_queries.read_launch_input(config, current)
             started = artifacts.begin(

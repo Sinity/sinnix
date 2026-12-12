@@ -55,6 +55,18 @@ confirmed cancellation, even if the queue has been retried or cleaned. If the
 attempt has no terminal evidence and the queue no longer runs it, the wait
 refuses. A job wait that already observed an allocation also keeps that
 attempt if a retry starts before the final read.
+
+`agentctl job wait TASK --job-id JOB --attempt N --result --json` adds the
+same first 64 KiB result page as `job result` to the terminal observation.
+It reads the observed attempt's files directly. A wait expiry returns only
+the unfinished job observation. The exit code still describes the wait and
+the job's execution. For a JSON report, require a successful job,
+`page.complete`, and `value_format: "json"`, then validate `value` against the
+report schema. `value_format` is `text` for a complete raw value and `null`
+when the result is missing or the page is partial. Plain
+`job wait --result` prints the job summary and the complete result text when
+available.
+
 Job details, paged logs and results use the same attempt observation. The
 queue can report an active generation before an allocation can be associated
 with it. In that case the observation has attempt 0 and no output. Select

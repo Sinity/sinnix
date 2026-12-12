@@ -1243,10 +1243,10 @@ def test_get_job_keeps_first_attempt_allocation_out_of_its_selected_view(
     views = 0
 
     def allocate_after_view(
-        config: Config, task: Task, launch_input, attempt: int | None
+        config: Config, task: Task, launch_input, attempt: int | None, **selection
     ):
         nonlocal views
-        view = original_view(config, task, launch_input, attempt)
+        view = original_view(config, task, launch_input, attempt, **selection)
         views += 1
         if views == 1:
             assert view.record is None
@@ -1290,10 +1290,10 @@ def test_result_keeps_first_attempt_allocation_out_of_its_selected_view(
     views = 0
 
     def allocate_after_view(
-        config: Config, task: Task, launch_input, attempt: int | None
+        config: Config, task: Task, launch_input, attempt: int | None, **selection
     ):
         nonlocal views
-        view = original_view(config, task, launch_input, attempt)
+        view = original_view(config, task, launch_input, attempt, **selection)
         views += 1
         if views == 1:
             assert view.record is None
