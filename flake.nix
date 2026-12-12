@@ -32,6 +32,13 @@
       inputs.nixpkgs-lib.follows = "nixpkgs";
     };
 
+    # The host commands override this empty public input with the evaluated
+    # source revision and encrypted store references for this deployment.
+    host-input = {
+      url = "path:./flake/host-input.json";
+      flake = false;
+    };
+
     # User environment management
     home-manager.url = "github:nix-community/home-manager/master";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";

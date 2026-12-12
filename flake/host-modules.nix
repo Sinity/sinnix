@@ -10,20 +10,12 @@ let
 
   baseModules = mkBaseModules inputs;
 
-  # Stamp the running generation with the sinnix repo commit so
-  # `nixos-version --configuration-revision` supports the live-drift
-  # tripwire (AGENTS.md). Without this it falls back to the NIXPKGS
-  # revision, which reads like a plausible sinnix commit and invites a wrong
-  # drift diagnosis. A devshell switch builds its immutable evaluated source,
-  # which lacks Git metadata, and passes that source's evaluated revision.
-  # Builds from a dirty tree get the `<rev>-dirty` marker; treat that as
-  # "commits since <rev> may or may not be live".
+  # A store snapshot has no Git metadata. Preserve its captured revision,
+  # including the dirty suffix, in nixos-version --configuration-revision.
+  hostInput = builtins.fromJSON (builtins.readFile inputs.host-input);
   revisionModule = {
     system.configurationRevision =
-      let
-        shellRevision = builtins.getEnv "SINNIX_ACTIVATION_SOURCE_REV";
-      in
-      if shellRevision != "" then shellRevision else inputs.self.rev or inputs.self.dirtyRev or "unknown";
+      hostInput.revision or inputs.self.rev or inputs.self.dirtyRev or "unknown";
   };
 in
 {
@@ -33,10 +25,11 @@ in
   # mkServiceModule, helpers.data, and the sinnix-extended `lib`).
   specialArgs = mkSharedSpecialArgs inputs // {
     lib = extendedLib;
-    # Pure public evaluation receives no private declarations. The activation
-    # wrappers set SINNIX_SECRET_DECLARATIONS to the established private
-    # agenix manifest and evaluate impurely.
-    secretDeclarations = import ./secret-declarations.nix { };
+    secretDeclarations =
+      if hostInput ? files then
+        (import ./host-input.nix).declarations hostInput.files
+      else
+        import ./secret-declarations.nix { };
   };
 
   hosts = {
