@@ -99,11 +99,9 @@ rec {
     work = 800;
   };
 
-  # Every slice here without settings stays declared because
-  # switch-to-configuration stops a unit whose definition disappears, and a
-  # stopped slice ends everything in it. Removing one of these names is a
-  # `boot` activation followed by a reboot, never a `switch`; the switch
-  # operation refuses it (flake/activation-guard.py).
+  # Removing an active slice stops everything inside it. The activation
+  # guard refuses that switch. Retire active slices with boot and a reboot.
+  # A retired, inactive slice has no processes to stop.
   slices = {
     system = {
       system.MemoryLow = "${toString systemSliceMemoryLowMiB}M";
