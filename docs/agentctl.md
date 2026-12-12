@@ -76,17 +76,18 @@ Use `agentctl job logs TASK --offset -4096` to read the last 4 KiB directly.
 For logs and results, negative offsets count from the observed end, clamped
 at the beginning. Returned byte positions are absolute. A smaller `--limit`
 still bounds the page.
-
-For developer verification history, run `cargo xtask history runs` from
-the product checkout. Devkit records the run, and AgentCTL records the
-execution attempt. Use `agentctl job get TASK --job-id JOB --attempt N` to
-inspect a specific attempt.
 Plain `job logs` writes the page text to stdout and reports an unavailable log
 or a command for the next page on stderr. Plain `job result` prints a complete
 value when it fits in one page. If the selected result page is partial, it
 exits with status 1 and prints a command to read the page with `--json` on
 stderr. Use `page.next_offset` with the same `--job-id` and `--attempt` to
 continue. Use `page.base64` to assemble an exact result across byte boundaries.
+
+For developer verification history, run `cargo xtask history runs` from
+the product checkout. Devkit records the run, and AgentCTL records the
+execution attempt. Use `agentctl job get TASK --job-id JOB --attempt N` to
+inspect a specific attempt.
+
 The project is `--project`, a leading positional naming a project or checkout
 path, or the checkout around the working directory. Inside a checkout,
 AgentCTL uses its nearest descriptor. A project named by id from inside

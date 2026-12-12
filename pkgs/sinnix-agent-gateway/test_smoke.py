@@ -618,7 +618,6 @@ def test_machine_query_selects_and_pages_large_collector_report(tmp_path: Path) 
         "agent_gateway": {"available": True},
         "chrome_io": {"available": True},
         "polylogue_status": {"available": False},
-        "sinex_xtask_history": {"available": False},
     }
     collector = tmp_path / "observe-fixture"
     collector.write_text(
@@ -652,11 +651,13 @@ print(json.dumps(report))
     runtime = Runtime.create(cfg)
 
     overview = runtime.observe.machine_query("overview")
+    ingestion = runtime.observe.machine_query("ingestion")
     units = runtime.observe.machine_query("units", cursor=20, limit=3)
 
     assert overview["available"] is True
     assert overview["source"]["schema"] == "sinnix.observe.v1"
     assert overview["sections"]["live_pressure"] == {"state": "quiet"}
+    assert ingestion["sections"] == {"polylogue_status": {"available": False}}
     assert units["total"] == 100
     assert units["cursor"] == 20
     assert units["next_cursor"] == 23
