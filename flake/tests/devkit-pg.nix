@@ -36,6 +36,7 @@
         assert lib.hasInfix "X-RestartIfChanged=false" manager.text;
         assert lib.hasInfix "tmpfs /run/devkit-pg tmpfs size=2G,noswap" host.environment.etc.fstab.text;
         assert service.Slice == "agent-tool.slice";
+        assert host.services.postgresql.finalPackage.outPath == postgres.outPath;
         assert lib.hasPrefix "${postgres}/bin/postgres " service.ExecStart;
         assert lib.hasInfix "-D /run/devkit-pg/data" service.ExecStart;
         assert builtins.length service.ExecStartPre == 1;
@@ -48,7 +49,8 @@
           }
           ''
             # A missing mount must fail before initdb can fall back to disk.
-            if ${pre} >guard.log 2>&1; then
+            substitute ${pre} "$TMPDIR/guard" --replace-fail '/run/devkit-pg' "$TMPDIR/absent"
+            if ${pkgs.runtimeShell} "$TMPDIR/guard" >guard.log 2>&1; then
               echo "accepted an absent tmpfs" >&2
               exit 1
             fi
@@ -80,6 +82,7 @@
             unlink "$TMPDIR/data"
             mkdir "$TMPDIR/data"
             printf '18\n' >"$TMPDIR/data/PG_VERSION"
+            ln -s "$TMPDIR/other-postgresql-18" "$TMPDIR/data/.devkit-postgresql"
             touch "$TMPDIR/data/obsolete-fixture" "$TMPDIR/outside-cluster"
             for mount in /run/devkit-pg/data /run/devkit-pg/data/nested; do
               if DEVKIT_TEST_MOUNT="$mount" "$TMPDIR/prepare"; then
@@ -107,6 +110,7 @@
             pg_isready
             psql -X -v ON_ERROR_STOP=1 <<'SQL'
             DO $$ BEGIN
+              ASSERT current_setting('server_encoding') = 'UTF8';
               ASSERT current_setting('fsync') = 'off';
               ASSERT current_setting('synchronous_commit') = 'off';
               ASSERT current_setting('full_page_writes') = 'off';
@@ -129,6 +133,29 @@
             UPDATE sample SET value = 7;
             \connect wal_clone
             DO $$ BEGIN ASSERT (SELECT value FROM sample) = 42; END $$;
+            -- Exercise the service default in a fresh connection. A stock
+            -- compressor or a disabled byte limit leaves all six rows together.
+            CREATE TABLE events (at timestamptz NOT NULL, payload jsonb NOT NULL);
+            SELECT create_hypertable('events', by_range('at', INTERVAL '1 day'));
+            ALTER TABLE events SET (timescaledb.compress, timescaledb.compress_orderby = 'at ASC');
+            INSERT INTO events
+            SELECT timestamptz '2026-01-01 00:00:00+00' + n * interval '1 second',
+                   CASE WHEN n = 1 THEN jsonb_build_object('text', repeat('a', 65 * 1024 * 1024))
+                        ELSE jsonb_build_object('n', n) END
+            FROM generate_series(1, 6) n;
+            SELECT compress_chunk(c) FROM show_chunks('events') c;
+            DO $$
+            DECLARE
+              chunk regclass;
+              batches int[];
+            BEGIN
+              SELECT oid INTO STRICT chunk FROM pg_class
+              WHERE relnamespace = '_timescaledb_internal'::regnamespace
+                AND relname LIKE '%chunk_compressed' AND relkind = 'r';
+              EXECUTE format('SELECT array_agg(_ts_meta_count ORDER BY _ts_meta_count) FROM %s', chunk)
+                INTO batches;
+              ASSERT batches = ARRAY[1, 5], format('Unexpected compression batches: %s', batches);
+            END $$;
             \connect fixture
             DO $$ BEGIN ASSERT (SELECT value FROM sample) = 42; END $$;
             \connect postgres
