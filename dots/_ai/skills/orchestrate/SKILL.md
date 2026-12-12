@@ -9,13 +9,13 @@ Use the standing instructions' completion and delegation principles. Divide
 work by independent context and interfaces, not by a fixed roster of roles.
 The coordinator owns the combined result.
 
-Choose source isolation deliberately. Use a shared integration checkout for
-coupled changes when edit overlap is manageable; isolate competing designs
-or independent changes in worktrees. Integrate local commits frequently when
-interfaces change. Worktrees, workers, Beads and PRs need not have the same
-granularity. No per-worker publication requirement. Stage explicit changes,
-preserve others' edits, use context-sensitive patches and coordinate genuine
-overlap. Avoid new lock or orchestration infrastructure.
+Default to one integration checkout per product. Reserve the decisions and
+exact files each worker owns. Coordinate overlaps before editing and stage
+only the assigned changes. Change connected producers and consumers together
+and remove the old paths. Workers return local commits and focused checks.
+The coordinator qualifies the combined tree and delivers the matched set.
+Delegate publication explicitly when needed. Follow the operator's source
+and delivery instructions for the campaign.
 
 Give project workers their native harness cwd and a focused assignment.
 Reuse a useful session when it helps; do not inherit an enormous unrelated
