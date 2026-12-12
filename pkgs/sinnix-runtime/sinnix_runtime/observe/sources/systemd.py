@@ -9,13 +9,7 @@ from sinnix_lib.process import run
 from sinnix_lib.systemd import show_units
 from sinnix_lib.values import int_or_none
 
-from ..runtime_inventory import (
-    load_inventory,
-    managed_units,
-    observed_slices,
-    resource_class_for_unit,
-    workload_for_unit,
-)
+from ..runtime_inventory import load_inventory, managed_units, observed_slices
 from ..util import words
 
 UNIT_PROPERTIES = (
@@ -91,8 +85,6 @@ def unit_row(unit: str, manager: str, props: dict[str, str]) -> dict[str, Any]:
         "main_pid": int_or_none(props.get("MainPID")),
         "control_group": props.get("ControlGroup") or None,
         "slice": props.get("Slice") or None,
-        "resource_class": resource_class_for_unit(unit),
-        "workload": workload_for_unit(unit),
         "policy": {
             "memory_current": props.get("MemoryCurrent"),
             "memory_swap_current": props.get("MemorySwapCurrent"),

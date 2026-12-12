@@ -108,7 +108,7 @@ def render_human(report: dict[str, Any]) -> str:
         policy = unit.get("policy", {})
         lines.append(
             f"{unit.get('unit'):<34} active={unit.get('active_state')}/{unit.get('sub_state')} "
-            f"pid={unit.get('main_pid')} class={unit.get('resource_class')} "
+            f"pid={unit.get('main_pid')} slice={unit.get('slice')} "
             f"cgroup={unit.get('control_group')} high={policy.get('memory_high')} "
             f"max={policy.get('memory_max')}"
         )
@@ -183,13 +183,13 @@ def render_human(report: dict[str, Any]) -> str:
         lines.append("none")
     else:
         lines.append(
-            f"{'source':<18} {'project':<10} {'class':<22} {'status':<18} {'name'}"
+            f"{'source':<18} {'project':<10} {'slice':<22} {'status':<18} {'name'}"
         )
         for row in rows[:60]:
             gap_count = len(row.get("gaps", []))
             lines.append(
                 f"{row.get('source', ''):<18} {str(row.get('project') or ''):<10} "
-                f"{str(row.get('resource_class') or ''):<22} {str(row.get('status') or ''):<18} "
+                f"{str(row.get('slice') or ''):<22} {str(row.get('status') or ''):<18} "
                 f"{row.get('name') or row.get('workload_id')} gaps={gap_count}"
             )
 

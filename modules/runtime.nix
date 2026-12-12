@@ -57,20 +57,7 @@ let
   systemFailureSurfaces = lib.filterAttrs (
     _: surface: surface.manager == "system" && surface.kind == "service" && surface.notifyOnFailure
   ) units;
-  surfaceRows = lib.mapAttrsToList (name: surface: {
-    inherit name;
-    inherit (surface)
-      kind
-      manager
-      unit
-      ;
-  }) units;
-  surfaceUnitKeys = map (surface: "${surface.manager}:${surface.unit}") surfaceRows;
-  duplicateSurfaceUnitKeys = lib.unique (
-    builtins.filter (
-      key: (builtins.length (builtins.filter (candidate: candidate == key) surfaceUnitKeys)) > 1
-    ) surfaceUnitKeys
-  );
+  surfaceUnitKeys = lib.mapAttrsToList (_: surface: "${surface.manager}:${surface.unit}") units;
 
   # Capture outputs share one shape, inline on their owning unit or standalone
   # in sinnix.runtime.captures when their writer is not a systemd unit.
@@ -92,7 +79,7 @@ in
   options.sinnix.runtime.units = lib.mkOption {
     type = lib.types.attrsOf (
       lib.types.submodule (
-        { name, config, ... }:
+        { config, ... }:
         {
           options = {
             unit = lib.mkOption {
@@ -119,43 +106,6 @@ in
               readOnly = true;
               default = lib.last (lib.splitString "." config.unit);
               description = "systemd unit type, taken from the suffix of `unit`.";
-            };
-            resources = {
-              Slice = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              TimeoutStartSec = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-              TimeoutStopSec = lib.mkOption {
-                type = lib.types.nullOr lib.types.str;
-                default = null;
-              };
-            };
-            workload = {
-              class = lib.mkOption {
-                type = lib.types.enum [
-                  "interactive"
-                  "protected"
-                  "sacrificial"
-                  "substrate"
-                  "unclassified"
-                ];
-                default = "unclassified";
-                description = "Workload policy class for runtime, telemetry, and pressure decisions.";
-              };
-              rationale = lib.mkOption {
-                type = lib.types.str;
-                default = "";
-                description = "Reason this surface has its workload class.";
-              };
-              processMatchers = lib.mkOption {
-                type = lib.types.listOf lib.types.str;
-                default = [ ];
-                description = "Bounded fallback matchers for children without their own unit identity.";
-              };
             };
             notifyOnFailure = lib.mkOption {
               type = lib.types.bool;
@@ -332,7 +282,6 @@ in
     (lib.mkIf cfg.machine.isDesktop (
       lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "sinnix-health-sweep";
           description = "Judge every runtime surface's health once";
           surface = config.sinnix.runtime.units.health-sweep;
@@ -370,10 +319,10 @@ in
         in
         [
           {
-            assertion = duplicateSurfaceUnitKeys == [ ];
+            assertion = duplicates surfaceUnitKeys == [ ];
             message =
               "sinnix.runtime.units must not declare duplicate manager/unit pairs: "
-              + lib.concatStringsSep ", " duplicateSurfaceUnitKeys;
+              + lib.concatStringsSep ", " (duplicates surfaceUnitKeys);
           }
           {
             assertion = duplicates ids == [ ];

@@ -110,8 +110,10 @@
               (.workload_rows | any(.source == "sinex.xtask" and .project == "sinex" and (.gaps | index("sinex.invocation.lacks_cgroup")))) and
               (.workload_rows | any(.source == "sinex.xtask" and .metrics.agentctl_job == "sinex-check-fixture")) and
               (.workload_rows | any(.source == "polylogue.daemon" and .project == "polylogue" and .unit == "polylogue-live.service" and .metrics.last_pass_messages_written == 5)) and
-              (.workload_rows | any(.source == "below.process" and .project == "sinex")) and
-              (.workload_rows | any(.source == "below.process" and .project == "polylogue")) and
+              (.workload_rows | any(.source == "below.process" and .project == "sinex" and
+                .slice == "build.slice" and .unit == "sinex.scope" and (.cgroup | endswith("/sinex.scope")))) and
+              (.workload_rows | any(.source == "below.process" and .project == "polylogue" and
+                .slice == "live.slice" and .unit == "polylogue-live.service")) and
               (.gaps_summary."sinex.invocation.lacks_io_bytes" >= 1)
             ' "$TMPDIR/report.json" >/dev/null
 
@@ -123,6 +125,7 @@
                 > "$TMPDIR/report.txt"
 
             grep -q '== workload rows ==' "$TMPDIR/report.txt"
+            grep -Eq 'below.process +sinex +build\.slice' "$TMPDIR/report.txt"
             grep -q 'sinex.invocation.lacks_cgroup' "$TMPDIR/report.txt"
             grep -q 'polylogue daemon' "$TMPDIR/report.txt"
 

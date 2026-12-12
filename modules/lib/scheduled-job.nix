@@ -6,7 +6,6 @@
 #
 # Usage (direct form):
 #   lib.sinnix.mkScheduledJob {
-#     inherit config;              # module config (runtime inventory lookup)
 #     unitName = "sinnix-foo";     # unit base name (service + timer share it)
 #     description = "...";         # service Description= default
 #     surface = surfaceValue;      # optional: the job's own registered surface,
@@ -38,11 +37,7 @@
 #                         service (after, requires, unitConfig,
 #                         restartIfChanged, ...)
 { lib }:
-let
-  systemdLib = import ./systemd.nix { inherit lib; };
-in
 {
-  config,
   unitName,
   description,
   surface ? null,
@@ -93,7 +88,7 @@ let
       AccuracySec = j.timer.accuracySec or null;
     }
   );
-  overrides =
+  serviceConfig =
     assert lib.assertMsg (
       (j ? execStart) != (j ? script)
     ) "mkScheduledJob ${unitName}: exactly one of execStart or script";
@@ -109,26 +104,15 @@ let
   # job's own surface already carries it -- modules/runtime.nix attaches the
   # same template to every observed surface, and a unit naming one dependency
   # twice is noise.
-  # A job may register its surface on the timer rather than the service (a
-  # submission job's policy belongs to the schedule). Only this service's own
-  # surface can answer a unit lookup for it.
-  surfaceIsThisService =
+  # A surface on the timer does not cover failure of its service.
+  surfaceCoversFailure =
     surface != null
     && (surface.unit or null) == "${unitName}.service"
-    && (surface.manager or "system") == manager;
-  surfaceCoversFailure = surfaceIsThisService && (surface.notifyOnFailure or false);
+    && (surface.manager or "system") == manager
+    && (surface.notifyOnFailure or false);
   serviceBody = {
     description = j.description or description;
-    serviceConfig =
-      if surfaceIsThisService then
-        systemdLib.mkRuntimeServiceConfig {
-          runtimeInventory = config.sinnix.runtime.inventory;
-          unit = "${unitName}.service";
-          inherit manager;
-          inherit overrides;
-        }
-      else
-        overrides;
+    inherit serviceConfig;
   }
   // lib.optionalAttrs (!surfaceCoversFailure) {
     onFailure = lib.mkDefault [ "sinnix-unit-failure-notify@%n.service" ];

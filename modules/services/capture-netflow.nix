@@ -170,36 +170,32 @@ mkServiceModule {
         # churning the journal forever.
         startLimitIntervalSec = 300;
         startLimitBurst = 5;
-        serviceConfig = lib.sinnix.mkRuntimeServiceConfig {
-          runtimeInventory = config.sinnix.runtime.inventory;
-          unit = "sinnix-capture-netflow.service";
-          overrides = {
-            Type = "simple";
-            User = username;
-            Group = "users";
-            UMask = "0077";
-            # `+` runs this one step as root: the unit itself stays unprivileged.
-            ExecStartPre = "+${requireAccounting}/bin/capture-netflow-require-accounting";
-            ExecStart = lib.concatStringsSep " " [
-              "${streamer}/bin/capture-netflow-stream"
-              "${scriptPkgs.sinnix-capture}/bin/sinnix-capture"
-              lakeRoot
-            ];
-            Restart = "on-failure";
-            RestartSec = "10s";
-            # systemd defaults this to true, which is what let the lane sit
-            # "active (running)" while writing nothing: when the reader end of
-            # the pipeline died, conntrack kept running and kept failing every
-            # write() with EPIPE instead of dying on SIGPIPE. Let the signal
-            # through so a broken pipeline is a unit failure that restarts,
-            # not a silent one that looks healthy.
-            IgnoreSIGPIPE = false;
-            # conntrack -E needs CAP_NET_ADMIN to open the netlink conntrack
-            # socket; granted as an ambient capability to the operator user
-            # rather than running the whole unit as root.
-            AmbientCapabilities = [ "CAP_NET_ADMIN" ];
-            NoNewPrivileges = true;
-          };
+        serviceConfig = {
+          Type = "simple";
+          User = username;
+          Group = "users";
+          UMask = "0077";
+          # `+` runs this one step as root: the unit itself stays unprivileged.
+          ExecStartPre = "+${requireAccounting}/bin/capture-netflow-require-accounting";
+          ExecStart = lib.concatStringsSep " " [
+            "${streamer}/bin/capture-netflow-stream"
+            "${scriptPkgs.sinnix-capture}/bin/sinnix-capture"
+            lakeRoot
+          ];
+          Restart = "on-failure";
+          RestartSec = "10s";
+          # systemd defaults this to true, which is what let the lane sit
+          # "active (running)" while writing nothing: when the reader end of
+          # the pipeline died, conntrack kept running and kept failing every
+          # write() with EPIPE instead of dying on SIGPIPE. Let the signal
+          # through so a broken pipeline is a unit failure that restarts,
+          # not a silent one that looks healthy.
+          IgnoreSIGPIPE = false;
+          # conntrack -E needs CAP_NET_ADMIN to open the netlink conntrack
+          # socket; granted as an ambient capability to the operator user
+          # rather than running the whole unit as root.
+          AmbientCapabilities = [ "CAP_NET_ADMIN" ];
+          NoNewPrivileges = true;
         };
       };
     };

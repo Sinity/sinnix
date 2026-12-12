@@ -182,7 +182,6 @@ mkServiceModule {
       # so neither step repeats and neither needs a deadline.
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "machine-telemetry-seal";
           description = "Seal the active telemetry file; archive and check sealed files once";
           surface = config.sinnix.runtime.units.machine-telemetry-seal;
@@ -248,7 +247,6 @@ mkServiceModule {
       # mkServiceModule's single-unit `job` sugar.
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "machine-telemetry-sqlite-backup";
           description = "Back up machine telemetry SQLite database";
           surface = config.sinnix.runtime.units.machine-telemetry-sqlite-backup;
@@ -457,10 +455,6 @@ mkServiceModule {
             ExecStart = "${machineTelemetry}/bin/machine-telemetry --db ${dbPath} --manifest ${manifestPath} --host ${hostName} --cgroups ${cgroupArgs} --units ${unitArgs} --user-name ${username}";
             Restart = "on-failure";
             RestartSec = "5s";
-          }
-          // lib.sinnix.mkRuntimeServiceConfig {
-            runtimeInventory = config.sinnix.runtime.inventory;
-            unit = "machine-telemetry.service";
           };
         };
 

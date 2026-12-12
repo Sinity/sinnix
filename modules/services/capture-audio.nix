@@ -130,7 +130,6 @@ mkServiceModule {
       # block below.
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "sinnix-audio-index";
           description = "Sinnix audio capture: Silero VAD index pass over recently-closed Opus segments";
           surface = config.sinnix.runtime.units.capture-audio-index;
@@ -231,34 +230,29 @@ mkServiceModule {
                   StartLimitIntervalSec = 300;
                   StartLimitBurst = 5;
                 };
-                Service = lib.sinnix.mkRuntimeServiceConfig {
-                  runtimeInventory = config.sinnix.runtime.inventory;
-                  unit = "sinnix-audio-recorder-devices.service";
-                  manager = "user";
-                  overrides = {
-                    Type = "simple";
-                    ExecStart = lib.concatStringsSep " " (
-                      [
-                        "${audioPkg}/bin/sinnix-audio-capture"
-                        "record-devices"
-                        "--capture-root ${lakeRoot}"
-                        "--pw-record-bin ${pwRecordBin}"
-                        "--pw-dump-bin ${pwDumpBin}"
-                        "--opusenc-bin ${opusencBin}"
-                      ]
-                      ++ lib.optional (excludeArgs != "") excludeArgs
-                      ++ lib.optionals (cfg.asrSourcePattern != null) [
-                        "--asr-source ${lib.escapeShellArg cfg.asrSourcePattern}"
-                        # RuntimeDirectory below provides %t/sinnix/audio.
-                        "--tee-socket %t/sinnix/audio/asr.pcm"
-                      ]
-                    );
-                    Restart = "on-failure";
-                    RestartSec = "5s";
-                    RuntimeDirectory = "sinnix/audio";
-                  }
-                  // hardening;
-                };
+                Service = {
+                  Type = "simple";
+                  ExecStart = lib.concatStringsSep " " (
+                    [
+                      "${audioPkg}/bin/sinnix-audio-capture"
+                      "record-devices"
+                      "--capture-root ${lakeRoot}"
+                      "--pw-record-bin ${pwRecordBin}"
+                      "--pw-dump-bin ${pwDumpBin}"
+                      "--opusenc-bin ${opusencBin}"
+                    ]
+                    ++ lib.optional (excludeArgs != "") excludeArgs
+                    ++ lib.optionals (cfg.asrSourcePattern != null) [
+                      "--asr-source ${lib.escapeShellArg cfg.asrSourcePattern}"
+                      # RuntimeDirectory below provides %t/sinnix/audio.
+                      "--tee-socket %t/sinnix/audio/asr.pcm"
+                    ]
+                  );
+                  Restart = "on-failure";
+                  RestartSec = "5s";
+                  RuntimeDirectory = "sinnix/audio";
+                }
+                // hardening;
                 Install.WantedBy = [ "graphical-session.target" ];
               };
 
@@ -273,18 +267,13 @@ mkServiceModule {
                   StartLimitIntervalSec = 300;
                   StartLimitBurst = 5;
                 };
-                Service = lib.sinnix.mkRuntimeServiceConfig {
-                  runtimeInventory = config.sinnix.runtime.inventory;
-                  unit = "sinnix-audio-topology.service";
-                  manager = "user";
-                  overrides = {
-                    Type = "simple";
-                    ExecStart = "${audioPkg}/bin/sinnix-audio-capture topology --capture-root ${lakeRoot} --pw-mon-bin ${pwMonBin}";
-                    Restart = "on-failure";
-                    RestartSec = "5s";
-                  }
-                  // hardening;
-                };
+                Service = {
+                  Type = "simple";
+                  ExecStart = "${audioPkg}/bin/sinnix-audio-capture topology --capture-root ${lakeRoot} --pw-mon-bin ${pwMonBin}";
+                  Restart = "on-failure";
+                  RestartSec = "5s";
+                }
+                // hardening;
                 Install.WantedBy = [ "graphical-session.target" ];
               };
             };

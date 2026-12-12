@@ -245,7 +245,6 @@ in
         timer:
         (mkScheduledJob
           {
-            config = { };
             unitName = "sinnix-cadence-fixture";
             description = "Cadence fixture";
           }

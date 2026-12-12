@@ -3,9 +3,8 @@
 # WHY THIS FILE EXISTS. Ports written as literals at each use site collide
 # silently: nothing at eval time knows both numbers exist, so the first
 # symptom is an activation-time `Address already in use` on whichever unit
-# loses the race. Declared once as data and asserted over at eval time (the
-# same shape as runtime-defaults.nix's resource classes), a duplicate fails
-# the build instead of the machine, and modules consume ports by name.
+# loses the race. Modules consume ports by name. Checking this table at evaluation
+# time makes duplicate allocations fail the build.
 #
 # CONVENTION. Every entry is a loopback port unless a comment says otherwise.
 # Socket-activated AI backends follow the docs/local-ai-activation.md pattern:

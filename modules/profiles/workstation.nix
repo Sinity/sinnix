@@ -66,7 +66,6 @@ in
     lib.mkMerge [
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "sinnix-tmp-sweep";
           description = "Remove abandoned scratch with process and Git custody checks";
         }

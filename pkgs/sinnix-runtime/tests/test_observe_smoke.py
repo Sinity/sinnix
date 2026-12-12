@@ -197,7 +197,6 @@ def test_runtime_inventory_missing_is_explicitly_unavailable(monkeypatch) -> Non
         "reason": "runtime inventory missing",
     }
     assert runtime_inventory.observed_slices() == []
-    assert runtime_inventory.resource_class_for_unit("sshd.service") is None
 
 
 def test_runtime_inventory_malformed_is_explicitly_unavailable(
@@ -210,35 +209,6 @@ def test_runtime_inventory_malformed_is_explicitly_unavailable(
         "available": False,
         "reason": "runtime inventory malformed",
     }
-
-
-def test_workload_identity_prefers_registered_unit(monkeypatch, tmp_path) -> None:
-    inventory_path = tmp_path / "runtime-inventory.json"
-    inventory_path.write_text(
-        json.dumps(
-            {
-                "units": {
-                    "shell": {
-                        "unit": "shell.service",
-                        "workload": {
-                            "class": "interactive",
-                        },
-                    }
-                }
-            }
-        )
-    )
-    monkeypatch.setenv("SINNIX_RUNTIME_INVENTORY_FILE", str(inventory_path))
-    assert (
-        runtime_inventory.workload_for_cgroup(
-            "/system.slice/shell.service/process.scope"
-        )["source"]
-        == "unit"
-    )
-    assert (
-        runtime_inventory.workload_for_cgroup("/user.slice/unknown.scope")["class"]
-        == "unknown"
-    )
 
 
 def test_storage_offline_returns_marker() -> None:
@@ -264,8 +234,6 @@ def test_sqlite_util_handles_missing(tmp_path) -> None:
 def test_xtask_missing_db_reports_gap() -> None:
     out = xtask.collect_sinex_xtask(limit=5)
     assert "gaps" in out or out.get("available") is True
-    assert xtask.infer_sinex_resource_class({"command": "check"}) == "developer-build"
-    assert xtask.infer_sinex_resource_class({"command": "run"}) is None
 
 
 def test_below_offline_reports_gap() -> None:
@@ -280,17 +248,6 @@ def test_joins_classifiers() -> None:
     assert joins.project_for_unit("btrbk.service") == "backup"
     assert joins.project_for_unit("unknown.service") is None
     assert joins.project_for_text("running xtask check") == "sinex"
-    assert joins.infer_resource_class_from_cgroup("/sys/fs/cgroup/build.slice") is None
-    assert joins.infer_resource_class_from_cgroup("/sys/fs/cgroup/agent.slice") is None
-    assert (
-        joins.infer_resource_class_from_cgroup("/sys/fs/cgroup/system.slice")
-        == "system"
-    )
-    assert (
-        joins.infer_resource_class_from_cgroup("/sys/fs/cgroup/notbuild.slice") is None
-    )
-    assert joins.infer_resource_class_from_cgroup("/sys/fs/cgroup/app.slice") is None
-    assert joins.infer_resource_class_from_cgroup("") is None
     matched = joins.match_below(
         "polylogue-live.service",
         "/polylogue",
@@ -299,24 +256,37 @@ def test_joins_classifiers() -> None:
     assert matched["cgroup_peaks"]
 
 
-def test_joins_build_workload_rows_minimal() -> None:
-    rows = joins.build_workload_rows(
-        systemd_units=[
-            {
-                "manager": "system",
-                "unit": "x.service",
-                "control_group": "/x",
-                "resource_class": "obs",
-                "active_state": "active",
-                "sub_state": "running",
-                "policy": {},
-            }
-        ],
+def test_workload_rows_keep_unit_and_cgroup_placement() -> None:
+    cgroup = "/user.slice/desktop.slice/desktop-shell.slice/shell.service"
+    unit = systemd.unit_row(
+        "shell.service",
+        "user",
+        {
+            "ControlGroup": cgroup,
+            "Slice": "desktop-shell.slice",
+            "TimeoutStopUSec": "10s",
+        },
+    )
+    managed, child, other, missing = joins.build_workload_rows(
+        systemd_units=[unit],
         sinex={"rows": []},
         polylogue={"available": False},
-        below={"process_peaks": []},
+        below={
+            "process_peaks": [
+                {"pid": 1, "cgroup": f"{cgroup}/child.scope"},
+                {"pid": 2, "cgroup": "/system.slice/other-shell.service"},
+                {"pid": 3},
+            ]
+        },
     )
-    assert any(r["source"] == "systemd" for r in rows)
+    assert managed["unit_scope"] == "user"
+    assert managed["metrics"]["policy"]["timeout_stop"] == "10s"
+    assert managed["slice"] == child["slice"] == "desktop-shell.slice"
+    assert child["unit"] == "shell.service"
+    assert child["cgroup"] == f"{cgroup}/child.scope"
+    assert other["unit"] == "other-shell.service" and other["slice"] == "system.slice"
+    assert missing["unit"] is None and missing["slice"] is None
+    assert missing["gaps"] == ["below.process.lacks_cgroup"]
 
 
 def test_render_human_minimal() -> None:

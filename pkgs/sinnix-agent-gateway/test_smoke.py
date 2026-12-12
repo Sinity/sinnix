@@ -611,7 +611,7 @@ def test_machine_query_selects_and_pages_large_collector_report(tmp_path: Path) 
         "sources": {"observe": "live"},
         "below": {"available": True},
         "systemd_units": [{"unit": f"fixture-{index}.service"} for index in range(100)],
-        "workload_rows": [{"workload": "fixture"}],
+        "workload_rows": [{"workload_id": "fixture"}],
         "resource_slices": [{"slice": "agent.slice"}],
         "blocked_tasks": [],
         "runtime_inventory": {"units": []},

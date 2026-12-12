@@ -174,7 +174,6 @@ in
           # newest cut once, so a boot catch-up after a run changes nothing.
           (lib.sinnix.mkScheduledJob
             {
-              inherit config;
               unitName = "polylogue-restic-backup";
               description = "Back up Polylogue's archive from its newest btrbk cut into restic";
               surface = config.sinnix.runtime.units.polylogue-restic-backup;
@@ -188,7 +187,6 @@ in
           )
           (lib.sinnix.mkScheduledJob
             {
-              inherit config;
               unitName = "polylogue-restic-restore-check";
               description = "Restore Polylogue's newest restic snapshot to scratch and compare it with its cut";
               surface = config.sinnix.runtime.units.polylogue-restic-restore-check;

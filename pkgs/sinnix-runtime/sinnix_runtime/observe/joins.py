@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from .runtime_inventory import resource_class_from_cgroup, workload_for_cgroup
-from .sources.xtask import infer_sinex_resource_class
 from .util import normalize_timestamp
 
 
@@ -28,10 +26,6 @@ def project_for_text(text: str) -> str | None:
     if "borg" in lower or "btrbk" in lower:
         return "backup"
     return None
-
-
-def infer_resource_class_from_cgroup(cgroup: str) -> str | None:
-    return resource_class_from_cgroup(cgroup)
 
 
 def match_below(name: str, cgroup: str | None, below: dict[str, Any]) -> dict[str, Any]:
@@ -77,7 +71,7 @@ def build_workload_rows(
                 "unit": unit["unit"],
                 "unit_scope": unit["manager"],
                 "cgroup": unit.get("control_group"),
-                "resource_class": unit.get("resource_class"),
+                "slice": unit.get("slice"),
                 "status": f"{unit.get('active_state')}/{unit.get('sub_state')}",
                 "metrics": {"policy": unit.get("policy", {})},
                 "below": match_below(unit["unit"], unit.get("control_group"), below),
@@ -91,7 +85,6 @@ def build_workload_rows(
             "sinex.invocation.lacks_cgroup",
             "sinex.invocation.lacks_io_bytes",
             "sinex.invocation.lacks_psi_window",
-            "sinex.invocation.lacks_declared_resource_class",
         ]
         command = " ".join(str(v) for v in [row.get("command"), row.get("args")] if v)
         rows.append(
@@ -109,7 +102,6 @@ def build_workload_rows(
                 "pid": row.get("pid"),
                 "unit": None,
                 "cgroup": None,
-                "resource_class": infer_sinex_resource_class(row),
                 "metrics": {
                     "agentctl_job": row.get("agentctl_job"),
                     "cwd": row.get("cwd"),
@@ -134,7 +126,6 @@ def build_workload_rows(
                 "unit": polylogue.get("unit"),
                 "unit_source": "sinnix-declared",
                 "cgroup": None,
-                "resource_class": "capture-runtime",
                 "metrics": {
                     "uptime_seconds": polylogue.get("uptime_seconds"),
                     "passes": polylogue.get("passes"),
@@ -149,7 +140,14 @@ def build_workload_rows(
             }
         )
 
+    managed = {row["unit"] for row in systemd_units}
     for proc in below.get("process_peaks", []):
+        # Prefer a managed ancestor of a nested scope. Offline, the cgroup
+        # still records the service or scope and its enclosing slice.
+        parts = (proc.get("cgroup") or "").split("/")[::-1]
+        owner = next((part for part in parts if part in managed), None)
+        if owner is None:
+            owner = next((p for p in parts if p.endswith((".service", ".scope"))), None)
         gaps = []
         if not proc.get("cgroup"):
             gaps.append("below.process.lacks_cgroup")
@@ -164,10 +162,8 @@ def build_workload_rows(
                 "name": proc.get("comm"),
                 "pid": proc.get("pid"),
                 "cgroup": proc.get("cgroup"),
-                "resource_class": infer_resource_class_from_cgroup(
-                    proc.get("cgroup") or ""
-                ),
-                "workload": workload_for_cgroup(proc.get("cgroup") or ""),
+                "unit": owner,
+                "slice": next((part for part in parts if part.endswith(".slice")), None),
                 "metrics": proc,
                 "gaps": gaps,
             }
@@ -193,7 +189,6 @@ def build_gateway_rows(
                 "status": job.get("phase"),
                 "unit": None,
                 "cgroup": None,
-                "resource_class": None,
                 "below": match_below(str(job.get("task_id")), None, below),
                 "metrics": {
                     "group": job.get("group"),

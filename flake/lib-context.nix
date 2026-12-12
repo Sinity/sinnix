@@ -44,7 +44,6 @@ let
         inherit (featureLib) mkAutoImports;
         mkScheduledJob = scheduledJobLib;
         systemd = systemdLib;
-        inherit (systemdLib) mkRuntimeServiceConfig;
         overlay = overlayLib;
       };
     }

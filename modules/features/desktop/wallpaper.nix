@@ -106,7 +106,6 @@ mkFeatureModule {
       # standard OnFailure path.
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "sinnix-wallpaper-timeofday";
           description = "Retarget ~/wallpaper/{dark,light} to the current time-of-day set";
           surface = null;

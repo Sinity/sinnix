@@ -137,14 +137,13 @@ let
       configFn =
         moduleArgs:
         let
-          inherit (moduleArgs) config;
           resolve = v: if builtins.isFunction v then v moduleArgs else v;
           surfaceValue = resolve surface;
           jobValue = resolve job;
           mkJobConfig =
             j:
             mkScheduledJob {
-              inherit config description;
+              inherit description;
               unitName = j.unitName or "sinnix-${name}";
               surface = surfaceValue;
             } (builtins.removeAttrs j [ "unitName" ]);

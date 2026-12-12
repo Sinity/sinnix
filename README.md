@@ -43,12 +43,14 @@ roles and settings; profiles supply workstation and cloud defaults.
 
 ## Runtime and recovery
 
-Runtime declarations name systemd units, resource classes, failure monitoring,
-and capture outputs. Modules apply resource defaults to units and export their
-inventory to `/etc/sinnix/runtime-inventory.json` for telemetry and inspection.
-`sinnix-observe` inspects live state. Evaluation checks include duplicate unit
-identities, duplicate capture names and paths, and unapplied service resource
-classes. Named AgentCTL operations schedule heavy and recurring work. Rebuild
+Runtime declarations identify systemd units, failure monitoring, activation
+endpoints and capture outputs. Sinnix checks for duplicate unit identities,
+capture names and paths, then exports the inventory to
+`/etc/sinnix/runtime-inventory.json`. Set slices, timeouts and other resource
+settings directly on each unit. `sinnix-observe` reports the live systemd
+settings and process cgroups.
+
+Named AgentCTL operations schedule heavy and recurring work. Rebuild
 commands share a lock to prevent competing system builds.
 
 Login sessions and the user manager put temporary work on NVMe at

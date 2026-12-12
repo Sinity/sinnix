@@ -111,10 +111,6 @@ mkServiceModule {
                 ];
               }
           )
-          (lib.sinnix.mkRuntimeServiceConfig {
-            runtimeInventory = config.sinnix.runtime.inventory;
-            unit = "${name}.service";
-          })
           (lib.sinnix.systemd.mkRestartPolicy {
             strategy = "on-failure";
             delaySec = if profile.dynamicUser then 300 else 30;

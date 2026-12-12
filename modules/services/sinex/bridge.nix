@@ -73,12 +73,6 @@ let
     "a+- ${path}-shm - - - - u:${config.services.sinex.user}:rw,m::rw"
     "a+- ${path}-wal - - - - u:${config.services.sinex.user}:rw,m::rw"
   ]) sqlitePaths;
-  runtimeServiceConfig =
-    unit:
-    lib.sinnix.mkRuntimeServiceConfig {
-      runtimeInventory = config.sinnix.runtime.inventory;
-      inherit unit;
-    };
   # Retry indefinitely with backoff after I/O stalls or startup failures while producers spool frames.
   restartForever = {
     StartLimitIntervalSec = 0;
@@ -219,15 +213,7 @@ in
         SINEX_EXECUTION_CAPTURE = "1";
       };
       unitConfig.StartLimitIntervalSec = lib.mkForce 0;
-      serviceConfig =
-        lib.sinnix.mkRuntimeServiceConfig {
-          runtimeInventory = config.sinnix.runtime.inventory;
-          unit = "sinex-session.service";
-          manager = "user";
-        }
-        // {
-          RestartSec = lib.mkForce "10s";
-        };
+      serviceConfig.RestartSec = lib.mkForce "10s";
     };
 
     systemd.services = {
@@ -240,7 +226,7 @@ in
 
       postgresql = {
         unitConfig.RequiresMountsFor = [ root ];
-        serviceConfig = runtimeServiceConfig "postgresql.service" // {
+        serviceConfig = {
           # Shutdown and recovery checkpoints can write gigabytes of WAL; the timeout must cover both.
           TimeoutSec = lib.mkForce 1800;
         };
@@ -250,7 +236,7 @@ in
           RequiresMountsFor = [ root ];
           StartLimitIntervalSec = lib.mkForce restartForever.StartLimitIntervalSec;
         };
-        serviceConfig = runtimeServiceConfig "sinexd.service" // {
+        serviceConfig = {
           RestartSec = lib.mkForce restartForever.RestartSec;
           inherit (restartForever) RestartSteps RestartMaxDelaySec;
         };
@@ -260,24 +246,22 @@ in
           RequiresMountsFor = [ root ];
           StartLimitIntervalSec = lib.mkForce restartForever.StartLimitIntervalSec;
         };
-        serviceConfig = runtimeServiceConfig "sinex-nats.service" // {
+        serviceConfig = {
           RestartSec = lib.mkForce restartForever.RestartSec;
           inherit (restartForever) RestartSteps RestartMaxDelaySec;
         };
       };
       sinex-capture-journald = {
         unitConfig.RequiresMountsFor = [ root ];
-        serviceConfig = runtimeServiceConfig "sinex-capture-journald.service";
       };
     }
-    // lib.genAttrs backupUnits (name: {
+    // lib.genAttrs backupUnits (_: {
       requires = [ "restic-layout.service" ];
       after = [ "restic-layout.service" ];
       unitConfig.RequiresMountsFor = [
         root
         config.services.sinex.backup.artifactDir
       ];
-      serviceConfig = runtimeServiceConfig "${name}.service";
     });
     # A run missed while the machine was off starts at the next boot.
     systemd.timers = lib.mkIf restic.enable { sinex-backup.timerConfig.Persistent = true; };

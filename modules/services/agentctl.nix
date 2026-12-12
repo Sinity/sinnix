@@ -120,7 +120,6 @@ mkServiceModule {
     lib.mkMerge [
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "agentctl-clean-queue";
           description = "Remove finished queue tasks";
         }
@@ -149,7 +148,6 @@ mkServiceModule {
       # reseeds dependencies from another target and sccache.
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "agentctl-build-output";
           description = "Release idle checkouts' build output within the space bound";
         }
@@ -174,7 +172,6 @@ mkServiceModule {
       )
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "agentctl-pools";
           description = "Apply the declared parallelism of every pueue group";
         }

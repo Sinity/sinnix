@@ -88,45 +88,40 @@ mkServiceModule {
       systemd.user.services.sinnix-devkit-pg = {
         description = "Disposable PostgreSQL for devkit (socket in %t/devkit/pg)";
         wantedBy = [ "default.target" ];
-        serviceConfig = lib.sinnix.mkRuntimeServiceConfig {
-          runtimeInventory = config.sinnix.runtime.inventory;
-          unit = "sinnix-devkit-pg.service";
-          manager = "user";
-          overrides = {
-            Type = "notify";
-            # Test databases are agent work: agent priority, killed first.
-            Slice = "agent-tool.slice";
-            OOMScoreAdjust = runtimeDefaults.agentOomScoreAdjust.work;
-            RuntimeDirectory = "devkit/pg";
-            RuntimeDirectoryMode = "0700";
-            ExecStartPre = [ prepareCluster ];
-            ExecStart = lib.concatStringsSep " " [
-              "${postgres}/bin/postgres"
-              "-D ${dataDir}/data"
-              "-k %t/devkit/pg"
-              "-c listen_addresses="
-              "-c fsync=off"
-              "-c synchronous_commit=off"
-              "-c full_page_writes=off"
-              # No replication or archive consumers exist for disposable tests.
-              "-c wal_level=minimal"
-              "-c max_wal_senders=0"
-              "-c archive_mode=off"
-              "-c checkpoint_timeout=1h"
-              "-c checkpoint_completion_target=0.9"
-              "-c min_wal_size=64MB"
-              "-c max_wal_size=256MB"
-              "-c wal_init_zero=off"
-              "-c wal_recycle=off"
-              "-c shared_buffers=64MB"
-              "-c max_connections=300"
-              "-c shared_preload_libraries=timescaledb"
-              "-c timescaledb.telemetry_level=off"
-              "-c timescaledb.enable_chunk_skipping=on"
-            ];
-            Restart = "on-failure";
-            RestartSec = "5s";
-          };
+        serviceConfig = {
+          Type = "notify";
+          # Test databases are agent work: agent priority, killed first.
+          Slice = "agent-tool.slice";
+          OOMScoreAdjust = runtimeDefaults.agentOomScoreAdjust.work;
+          RuntimeDirectory = "devkit/pg";
+          RuntimeDirectoryMode = "0700";
+          ExecStartPre = [ prepareCluster ];
+          ExecStart = lib.concatStringsSep " " [
+            "${postgres}/bin/postgres"
+            "-D ${dataDir}/data"
+            "-k %t/devkit/pg"
+            "-c listen_addresses="
+            "-c fsync=off"
+            "-c synchronous_commit=off"
+            "-c full_page_writes=off"
+            # No replication or archive consumers exist for disposable tests.
+            "-c wal_level=minimal"
+            "-c max_wal_senders=0"
+            "-c archive_mode=off"
+            "-c checkpoint_timeout=1h"
+            "-c checkpoint_completion_target=0.9"
+            "-c min_wal_size=64MB"
+            "-c max_wal_size=256MB"
+            "-c wal_init_zero=off"
+            "-c wal_recycle=off"
+            "-c shared_buffers=64MB"
+            "-c max_connections=300"
+            "-c shared_preload_libraries=timescaledb"
+            "-c timescaledb.telemetry_level=off"
+            "-c timescaledb.enable_chunk_skipping=on"
+          ];
+          Restart = "on-failure";
+          RestartSec = "5s";
         };
       };
     };

@@ -15,34 +15,6 @@
       StartLimitIntervalSec = lib.mkDefault 300;
     };
 
-  mkRuntimeServiceConfig =
-    {
-      runtimeInventory,
-      unit ? null,
-      manager ? "system",
-      overrides ? { },
-      omit ? [ ],
-    }:
-    let
-      surfaceForUnit =
-        if unit == null then
-          null
-        else
-          let
-            matchingSurfaces = lib.filterAttrs (
-              _: surface: surface.unit == unit && (surface.manager or "system") == manager
-            ) runtimeInventory.units;
-            surfaceNames = builtins.attrNames matchingSurfaces;
-          in
-          if surfaceNames == [ ] then
-            throw "unknown Sinnix runtime surface unit: ${manager}:${unit}"
-          else
-            matchingSurfaces.${builtins.head surfaceNames};
-      serviceConfig = if surfaceForUnit != null then surfaceForUnit.effectiveResources else { };
-      defaults = lib.mapAttrs (_: lib.mkDefault) serviceConfig;
-    in
-    lib.removeAttrs (defaults // overrides) omit;
-
   mkGraphicalUserService =
     {
       description,

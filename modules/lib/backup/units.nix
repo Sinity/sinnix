@@ -45,7 +45,7 @@ let
   sinexStorePaths = backupConfig.jobs.sinex_store_paths;
 
   # Activation never restarts a job: a switch mid-run would abandon a bind
-  # mount and a held Borg lock. Resources come from the unit's own surface.
+  # mount and a held Borg lock.
   # With archive backups off, only btrbk (snapshots and their deletion by
   # count) keeps its timer; every other timer is disabled, so its job starts
   # only by hand. The switch is a disabled timer rather than a missing one:
@@ -56,7 +56,7 @@ let
     lib.mkMerge [
       (lib.sinnix.mkScheduledJob
         {
-          inherit config description;
+          inherit description;
           unitName = name;
           surface = config.sinnix.runtime.units.${name};
         }

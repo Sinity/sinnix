@@ -69,17 +69,14 @@ let
         notifyOnFailure = !judgedByFreshness;
         captures = producer.outputs;
       };
-      overrides = {
-        ExecStart = producer.execStart;
+      serviceConfig = {
         # Observation recorders, timer pollers included, belong in the
         # user manager's standard background slice.
         Slice = "background.slice";
         NoNewPrivileges = true;
-      }
-      // lib.optionalAttrs (producer.environment != [ ]) { Environment = producer.environment; }
-      // {
         UMask = "0077";
-      };
+      }
+      // lib.optionalAttrs (producer.environment != [ ]) { Environment = producer.environment; };
     in
     {
       inherit surface;
@@ -90,13 +87,13 @@ let
         else
           (lib.sinnix.mkScheduledJob
             {
-              inherit config unitName surface;
+              inherit unitName surface;
               description = producer.description;
             }
             {
               manager = "user";
               inherit (producer) execStart;
-              serviceConfig = builtins.removeAttrs overrides [ "ExecStart" ];
+              inherit serviceConfig;
               timer = lib.filterAttrs (_: v: v != null) producer.poll.timer;
               unit = {
                 after = producer.poll.after;
@@ -119,15 +116,11 @@ let
                 StartLimitIntervalSec = producer.stream.startLimit.intervalSec;
                 StartLimitBurst = producer.stream.startLimit.burst;
               };
-              Service = lib.sinnix.mkRuntimeServiceConfig {
-                runtimeInventory = config.sinnix.runtime.inventory;
-                manager = "user";
-                inherit unit;
-                overrides = overrides // {
-                  Type = "simple";
-                  Restart = "on-failure";
-                  RestartSec = "5s";
-                };
+              Service = serviceConfig // {
+                ExecStart = producer.execStart;
+                Type = "simple";
+                Restart = "on-failure";
+                RestartSec = "5s";
               };
               Install.WantedBy =
                 if producer.stream.wantedBy != null then producer.stream.wantedBy else [ producer.stream.target ];

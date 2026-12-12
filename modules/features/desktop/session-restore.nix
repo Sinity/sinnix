@@ -35,7 +35,6 @@ mkFeatureModule {
         lib.mkMerge [
           (lib.sinnix.mkScheduledJob
             {
-              inherit config;
               unitName = snapshot;
               description = "Save the desktop working session";
             }

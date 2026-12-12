@@ -1,4 +1,4 @@
-# Runtime inventory schema checks: per-surface unit settings, captures and failure notification.
+# Runtime inventory, service placement, capture ownership and failure notification.
 { inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
@@ -14,11 +14,10 @@ in
         name = "runtime-surface-policy";
         feature = "sinnix.features.cli.polylogue.enable";
         extraModules = [
-          ({ config, lib, ... }: {
+          {
             sinnix.runtime.units = {
               runtime-policy-system = {
                 unit = "runtime-policy-system.service";
-                resources.TimeoutStopSec = "7s";
                 notifyOnFailure = true;
                 captures = [
                   {
@@ -30,7 +29,6 @@ in
               runtime-policy-user = {
                 unit = "runtime-policy-user.service";
                 manager = "user";
-                resources.Slice = "background.slice";
                 notifyOnFailure = true;
                 captures = [
                   {
@@ -46,19 +44,12 @@ in
                 path = "/srv/fixture-standalone";
               }
             ];
-            # Applied the way a real owning module does; the assertions below
-            # also read the inventory's own projection of the same surface.
-            systemd.services.runtime-policy-system.serviceConfig =
-              (lib.sinnix.mkRuntimeServiceConfig {
-                runtimeInventory = config.sinnix.runtime.inventory;
-                unit = "runtime-policy-system.service";
-              })
-              // {
-                User = "nobody";
-                Restart = "on-failure";
-              };
+            systemd.services.runtime-policy-system.serviceConfig = {
+              User = "nobody";
+              Restart = "on-failure";
+            };
             home-manager.users.sinity.systemd.user.services.runtime-policy-user = { };
-          })
+          }
           (
             { mkServiceModule, ... }:
             {
@@ -86,20 +77,15 @@ in
             }
           )
         ];
-        # Provably fails when a surface's own unit settings stop reaching its
-        # unit, or an observed surface loses its failure-notify attachment.
         assertions =
           config:
           let
-            surfaces = config.sinnix.runtime.inventory.units;
+            captures = config.sinnix.runtime.inventory.captures;
+            capture = name: lib.findFirst (row: row.name == name) { producer = "missing"; } captures;
           in
           [
             {
               assertion =
-                let
-                  captures = config.sinnix.runtime.inventory.captures;
-                  capture = name: lib.findFirst (row: row.name == name) { producer = "missing"; } captures;
-                in
                 (capture "fixture-system-capture").producer == {
                   surface = "runtime-policy-system";
                   unit = "runtime-policy-system.service";
@@ -113,15 +99,6 @@ in
                   }
                 && (capture "fixture-standalone-capture").producer == null;
               message = "flattened captures must preserve declared manager/unit ownership and leave standalone producers unknown";
-            }
-            {
-              assertion =
-                surfaces.runtime-policy-system.effectiveResources == {
-                  TimeoutStopSec = "7s";
-                }
-                && config.systemd.services.runtime-policy-system.serviceConfig.TimeoutStopSec == "7s"
-                && surfaces.runtime-policy-user.effectiveResources == { Slice = "background.slice"; };
-              message = "a surface's own unit settings must reach the inventory and its unit, and nothing else";
             }
             {
               assertion =
@@ -603,16 +580,23 @@ in
         groupEvaluated.config.home-manager.users.sinity.xdg.configFile."hypr/sinnix-startup.lua".text;
     in
     {
-      # Provably fails when a surface's own unit settings stop reaching its
-      # unit, or an observed surface stops receiving the failure-notify
-      # attachment. Those claims live in the spec's
-      # assertions (forced by evalTestSpec); this derivation exists to force
-      # the evaluation and to publish the rendered inventory.
-      checks.runtime-surface-policy = pkgs.runCommand "runtime-surface-policy-check" { } ''
-        cat > "$out" <<'EOF_INVENTORY'
-        ${inventoryJson}
-        EOF_INVENTORY
-      '';
+      checks.runtime-surface-policy =
+        let
+          services =
+            (testLib.hmFor inputs.self.nixosConfigurations.sinnix-prime.config).systemd.user.services;
+          gateway = services.sinnix-agent-gateway-mcp.Service;
+        in
+        assert lib.assertMsg (
+          services.noctalia.Service.Slice == "desktop-shell.slice"
+        ) "The desktop shell must run under desktop.slice";
+        assert lib.assertMsg (
+          gateway.Slice == "agent-tool.slice" && gateway.TimeoutStopSec == "10s"
+        ) "The gateway MCP server must run with agent tools and have time to drain";
+        pkgs.runCommand "runtime-surface-policy-check" { } ''
+          cat > "$out" <<'EOF_INVENTORY'
+          ${inventoryJson}
+          EOF_INVENTORY
+        '';
       checks.open-webui-tts-provider = pkgs.runCommand "open-webui-tts-provider-check" { } ''
         cat > "$out" <<'EOF_TTS'
         ${builtins.toJSON {

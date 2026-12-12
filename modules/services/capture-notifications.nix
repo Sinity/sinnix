@@ -1,7 +1,7 @@
 # Desktop notification capture lane
 #
 # Reference instance of the event-capture-lane template: mkServiceModule
-# desktop-default, user-manager daemon, capture resource class, writing
+# desktop-default, user-manager daemon in background.slice, writing
 # through the shared sinnix-capture envelope library (pkgs/sinnix-capture).
 # New lanes should copy this file's shape rather than re-derive it.
 #

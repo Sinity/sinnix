@@ -154,7 +154,6 @@ mkFeatureModule {
       (lib.mkIf cfg.wivrn.enable (
         lib.sinnix.mkScheduledJob
           {
-            inherit config;
             unitName = "sinnix-quest-media-prune";
             description = "Prune Quest recordings safely archived and backed up for 30 days";
             surface = config.sinnix.runtime.units.quest-media-prune;

@@ -44,12 +44,6 @@ mkFeatureModule {
       sinnix.runtime.units.noctalia = {
         unit = "noctalia.service";
         manager = "user";
-        resources.Slice = "desktop-shell.slice";
-        workload = {
-          class = "interactive";
-          rationale = "Visible desktop shell must remain responsive while remaining cgroup-containable.";
-          processMatchers = [ "noctalia" ];
-        };
         notifyOnFailure = true;
       };
 
@@ -85,21 +79,16 @@ mkFeatureModule {
           # Noctalia owns the Wayland session lock. Replacing its process
           # during activation strands a locked session until recovery.
           systemd.user.services.noctalia.Unit.X-SwitchMethod = "keep-old";
-          systemd.user.services.noctalia.Service =
-            (lib.sinnix.mkRuntimeServiceConfig {
-              runtimeInventory = nixosConfig.sinnix.runtime.inventory;
-              unit = "noctalia.service";
-              manager = "user";
-            })
-            // {
-              # A lost Wayland connection can exit successfully; restore the shell
-              # while the graphical session remains active. Explicit stops stay stopped.
-              Restart = lib.mkForce "always";
-              RestartSec = 2;
-              # The vendor loader override belongs to this service and its
-              # future descendants, not the global graphics configuration.
-              Environment = lib.optional usesNvidia nvidiaEgl.environment;
-            };
+          systemd.user.services.noctalia.Service = {
+            Slice = lib.mkDefault "desktop-shell.slice";
+            # A lost Wayland connection can exit successfully; restore the shell
+            # while the graphical session remains active. Explicit stops stay stopped.
+            Restart = lib.mkForce "always";
+            RestartSec = 2;
+            # The vendor loader override belongs to this service and its
+            # future descendants, not the global graphics configuration.
+            Environment = lib.optional usesNvidia nvidiaEgl.environment;
+          };
 
           home.file.".local/share/noctalia/pinned/official/timer".source = "${officialPlugins}/timer";
           home.file.".local/share/noctalia/local/sinnix-bar".source =

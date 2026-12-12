@@ -249,11 +249,6 @@ mkServiceModule {
           lib.nameValuePair (beadsServeUnit project) {
             unit = "${beadsServeUnit project}.service";
             manager = "user";
-            workload = {
-              class = "sacrificial";
-              rationale = "On-demand task-store HTTP API; the next gateway call starts it again.";
-              processMatchers = [ "bd" ];
-            };
             activation = {
               mode = "socket-proxy";
               publicEndpoint = (beadsServeEndpoints project).public;
@@ -268,11 +263,6 @@ mkServiceModule {
             unit = "sinnix-agent-gateway.service";
             manager = "user";
             notifyOnFailure = true;
-            workload = {
-              class = "protected";
-              rationale = "Outbound operator control path; independently bounded and restartable.";
-              processMatchers = [ "tunnel-client" ];
-            };
             activation = {
               publicEndpoint = "127.0.0.1:${toString cfg.healthPort}";
             };
@@ -281,20 +271,6 @@ mkServiceModule {
             unit = "sinnix-agent-gateway-mcp.service";
             manager = "user";
             notifyOnFailure = true;
-            workload = {
-              class = "protected";
-              rationale = "Loopback MCP server for the operator tunnel.";
-              processMatchers = [ "sinnix-agent-gateway" ];
-            };
-            # The server runs a remote agent's tools in process (git and
-            # content reads over checkouts, owner subprocesses, brokered MCP
-            # children), so it runs as agent tool work, under the agent
-            # ceiling. TimeoutStopSec covers the server's own 8 s drain
-            # deadline.
-            resources = {
-              Slice = "agent-tool.slice";
-              TimeoutStopSec = "10s";
-            };
           };
         };
 
@@ -374,29 +350,23 @@ mkServiceModule {
                 Wants = [ "${beadsDoltUnit project}.service" ];
                 After = [ "${beadsDoltUnit project}.service" ];
               };
-              Service =
-                lib.sinnix.mkRuntimeServiceConfig {
-                  runtimeInventory = config.sinnix.runtime.inventory;
-                  unit = "${beadsServeUnit project}.service";
-                  manager = "user";
-                }
-                // {
-                  Type = "simple";
-                  WorkingDirectory = entry.taskAuthority.workspace;
-                  Environment = [
-                    "BEADS_DIR=${entry.taskAuthority.workspace}"
-                    "PATH=${
-                      lib.makeBinPath [
-                        scriptPkgs.beads
-                        pkgs.git
-                        pkgs.coreutils
-                      ]
-                    }"
-                  ];
-                  ExecStart = "${beadsBin} serve --addr ${(beadsServeEndpoints project).backend} --auth-token-file ${beadsServeToken project}";
-                  Restart = "on-failure";
-                  RestartSec = "2s";
-                };
+              Service = {
+                Type = "simple";
+                WorkingDirectory = entry.taskAuthority.workspace;
+                Environment = [
+                  "BEADS_DIR=${entry.taskAuthority.workspace}"
+                  "PATH=${
+                    lib.makeBinPath [
+                      scriptPkgs.beads
+                      pkgs.git
+                      pkgs.coreutils
+                    ]
+                  }"
+                ];
+                ExecStart = "${beadsBin} serve --addr ${(beadsServeEndpoints project).backend} --auth-token-file ${beadsServeToken project}";
+                Restart = "on-failure";
+                RestartSec = "2s";
+              };
             };
           }) servedStores
           // {
@@ -454,32 +424,30 @@ mkServiceModule {
                 StartLimitIntervalSec = 300;
                 StartLimitBurst = 8;
               };
-              Service =
-                lib.sinnix.mkRuntimeServiceConfig {
-                  runtimeInventory = config.sinnix.runtime.inventory;
-                  unit = "sinnix-agent-gateway-mcp.service";
-                  manager = "user";
-                }
-                // {
-                  Type = "simple";
-                  RuntimeDirectory = "sinnix-agent-gateway";
-                  RuntimeDirectoryMode = "0700";
-                  ExecStartPre = [
-                    stateScaffold
-                    manifestGate
-                    selfTest
-                  ];
-                  ExecStart = ''
-                    ${gatewayBin} --config ${configFile} serve-http --socket %t/sinnix-agent-gateway/mcp.sock
-                  '';
-                  Restart = "always";
-                  RestartSec = "5s";
-                  UMask = "0077";
-                  Environment = [
-                    "PATH=${gatewayPath}"
-                    "GI_TYPELIB_PATH=${giTypelibPath}"
-                  ];
-                };
+              Service = {
+                # The server runs remote agent tools under the agent ceiling.
+                Slice = lib.mkDefault "agent-tool.slice";
+                # Allow the server's eight-second drain to complete.
+                TimeoutStopSec = lib.mkDefault "10s";
+                Type = "simple";
+                RuntimeDirectory = "sinnix-agent-gateway";
+                RuntimeDirectoryMode = "0700";
+                ExecStartPre = [
+                  stateScaffold
+                  manifestGate
+                  selfTest
+                ];
+                ExecStart = ''
+                  ${gatewayBin} --config ${configFile} serve-http --socket %t/sinnix-agent-gateway/mcp.sock
+                '';
+                Restart = "always";
+                RestartSec = "5s";
+                UMask = "0077";
+                Environment = [
+                  "PATH=${gatewayPath}"
+                  "GI_TYPELIB_PATH=${giTypelibPath}"
+                ];
+              };
               Install.WantedBy = lib.optionals cfg.autoStart [ "default.target" ];
             };
           };

@@ -2,35 +2,6 @@
 let
   surfaceType = surface: if surface.manager == "user" then "user" else surface.kind;
 
-  normalizeSurface =
-    surface:
-    let
-      normalized = {
-        manager = "system";
-        kind = lib.last (lib.splitString "." surface.unit);
-        notifyOnFailure = false;
-        captures = [ ];
-        activation = {
-          mode = "direct";
-          publicEndpoint = null;
-          backendEndpoint = null;
-          idleTimeout = null;
-          exclusiveResource = null;
-        };
-        workload = {
-          class = "unclassified";
-          rationale = "";
-          processMatchers = [ ];
-        };
-        resources = { };
-      }
-      // surface;
-    in
-    normalized
-    // {
-      effectiveResources = lib.filterAttrs (_: value: value != null) normalized.resources;
-    };
-
   # One lane, normalized for the inventory. Split out of captureRows so the
   # shared capture fields are preserved for both surface-owned and standalone
   # lanes. captureRows adds the declared producer binding without guessing
@@ -80,27 +51,22 @@ let
             };
           }
         ) surface.captures
-      ) (lib.mapAttrs (_: normalizeSurface) surfaces)
+      ) surfaces
     ))
     ++ map (capture: (captureRow capture) // { producer = null; }) standalone;
 
   observedServiceRows =
     surfaces:
-    lib.mapAttrsToList
-      (name: surface: {
-        inherit name;
-        inherit (surface)
-          kind
-          manager
-          unit
-          ;
-        workload = surface.workload;
-        type = surfaceType surface;
-        activationMode = surface.activation.mode;
-      })
-      (
-        lib.filterAttrs (_: surface: surface.notifyOnFailure) (lib.mapAttrs (_: normalizeSurface) surfaces)
-      );
+    lib.mapAttrsToList (name: surface: {
+      inherit name;
+      inherit (surface)
+        kind
+        manager
+        unit
+        ;
+      type = surfaceType surface;
+      activationMode = surface.activation.mode;
+    }) (lib.filterAttrs (_: surface: surface.notifyOnFailure) surfaces);
 in
 rec {
   # Memory protection and priority (docs/resource-control.md gives each
@@ -213,9 +179,12 @@ rec {
     }:
     {
       schema = "sinnix-runtime-inventory-v2";
-      inherit hostname slices;
-      units = lib.mapAttrs (_: normalizeSurface) units;
-      inherit mounts;
+      inherit
+        hostname
+        slices
+        units
+        mounts
+        ;
       observedServices = observedServiceRows units;
       captures = captureRows units captures;
     };

@@ -183,17 +183,12 @@ in
     # away from whoever is typing and can leave keys stuck. A changed remapper
     # applies at boot or at a chosen restart.
     restartIfChanged = false;
-    serviceConfig =
-      (lib.sinnix.mkRuntimeServiceConfig {
-        runtimeInventory = config.sinnix.runtime.inventory;
-        unit = "interception-tools.service";
-      })
-      // {
-        ExecStartPre = [
-          (pkgs.writeShellScript "interception-tools-init-keylog" ''
-            install -d -m 0700 -o ${username} -g users ${keylogRoot} ${keylogRoot}/events ${keylogRoot}/logs
-          '')
-        ];
-      };
+    serviceConfig = {
+      ExecStartPre = [
+        (pkgs.writeShellScript "interception-tools-init-keylog" ''
+          install -d -m 0700 -o ${username} -g users ${keylogRoot} ${keylogRoot}/events ${keylogRoot}/logs
+        '')
+      ];
+    };
   };
 }

@@ -203,7 +203,7 @@ The reranker is the llama.cpp endpoint at `127.0.0.1:8081` and answers `/v1/rera
 
 Container-backed AI services enable the shared Podman runtime through the AI service factory. NVIDIA CDI is enabled only when an enabled container backend declares `requiresCuda`; CPU-only Kokoro does not require an NVIDIA driver. OCI layers stay under the managed service-state root.
 
-The runtime inventory at `/etc/sinnix/runtime-inventory.json` records the declared endpoints, activation modes, resource class, idle windows, and GPU admission relationships for these services.
+The runtime inventory at `/etc/sinnix/runtime-inventory.json` records the declared endpoints, activation modes, idle windows, and GPU admission relationships for these services.
 
 ### Browser protection
 

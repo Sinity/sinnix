@@ -93,7 +93,6 @@ mkServiceModule {
           operation = "capture_webhistory";
           # Covers the queue wait plus the operation's own 30 min budget.
           timeoutStartSec = "1h";
-          rationale = "Daily bounded browser-history capture before Chrome expires visits.";
           # The webhistory capture belongs to the unit that fills it, so a schedule backs its freshness budget.
           captures = [
             {
@@ -157,10 +156,6 @@ mkServiceModule {
               sinnix.runtime.units = lib.mapAttrs (unitName: job: {
                 unit = "${unitName}.service";
                 notifyOnFailure = true;
-                workload = {
-                  class = "sacrificial";
-                  inherit (job) rationale;
-                };
                 captures = job.captures or [ ];
               }) materializeJobs;
             }
@@ -169,7 +164,7 @@ mkServiceModule {
             unitName: job:
             lib.sinnix.mkScheduledJob
               {
-                inherit config unitName;
+                inherit unitName;
                 inherit (job) description;
                 surface = config.sinnix.runtime.units.${unitName};
               }

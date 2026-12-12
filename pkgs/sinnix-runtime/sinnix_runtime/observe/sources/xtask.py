@@ -128,15 +128,3 @@ def resolve_running(
     job = row.get("agentctl_job")
     status = "timeout" if job and timed_out(str(job)) else "interrupted"
     return {**row, "status": status}
-
-
-def infer_sinex_resource_class(row: dict[str, Any]) -> str | None:
-    if str(row.get("command") or "") in {
-        "check",
-        "compile",
-        "test",
-        "warm",
-        "coverage",
-    }:
-        return "developer-build"
-    return None

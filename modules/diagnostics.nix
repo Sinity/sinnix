@@ -57,10 +57,8 @@ let
 in
 {
   config = lib.mkMerge [
-    # The background class and standard failure notification apply to this boot-triggered job.
     (lib.sinnix.mkScheduledJob
       {
-        inherit config;
         unitName = "sinnix-capture-boot-metrics";
         description = "Capture boot metrics";
         surface = config.sinnix.runtime.units.sinnix-capture-boot-metrics;

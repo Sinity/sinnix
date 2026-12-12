@@ -129,10 +129,6 @@ mkServiceModule {
               "+${pkgs.findutils}/bin/find ${torrentDownloadDir} -xdev ( -type f -o -type d ) ! -perm -g+w -exec ${pkgs.coreutils}/bin/chmod g+w {} +"
             ];
           }
-          (lib.sinnix.mkRuntimeServiceConfig {
-            runtimeInventory = config.sinnix.runtime.inventory;
-            unit = "transmission.service";
-          })
           (lib.sinnix.systemd.mkRestartPolicy {
             strategy = "on-failure";
             delaySec = 10;

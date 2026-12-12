@@ -45,7 +45,6 @@ mkAiService {
       # slot, and this is a second, independent oneshot+timer pair.
       (lib.sinnix.mkScheduledJob
         {
-          inherit config;
           unitName = "sinnix-stt-recordings";
           description = "Transcribe newly captured recordings";
           surface = config.sinnix.runtime.units.stt-recordings;
@@ -80,9 +79,6 @@ mkAiService {
 
         environment.systemPackages = [ scriptPkgs.sinnix-stt ];
 
-        # The hub's own surface comes from mkAiService; the recordings pass is a
-        # second unit and needs its own registration, or mkRuntimeServiceConfig
-        # throws on an unknown unit (which is the contract working as intended).
         sinnix.runtime.units.stt-recordings = {
           unit = "sinnix-stt-recordings.service";
           notifyOnFailure = true;
@@ -125,10 +121,6 @@ mkAiService {
                 "SINNIX_STT_PUBLIC_ENDPOINT=${config.sinnix.runtime.units.stt.activation.publicEndpoint}"
               ];
             }
-            (lib.sinnix.mkRuntimeServiceConfig {
-              runtimeInventory = config.sinnix.runtime.inventory;
-              unit = "sinnix-stt.service";
-            })
             (lib.sinnix.systemd.mkRestartPolicy {
               strategy = "on-failure";
               delaySec = 10;

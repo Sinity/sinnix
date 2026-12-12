@@ -97,10 +97,6 @@ mkServiceModule {
             ExecStart = "${pkgs.below}/bin/below record --collect-io-stat --compress --dict-compress-chunk-size 16 --interval-s ${toString cfg.collectIntervalSec}";
             Restart = "on-failure";
             RestartSec = "5s";
-          }
-          // lib.sinnix.mkRuntimeServiceConfig {
-            runtimeInventory = config.sinnix.runtime.inventory;
-            unit = "below.service";
           };
         };
 
