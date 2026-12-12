@@ -48,7 +48,10 @@ endpoints and capture outputs. Sinnix checks for duplicate unit identities,
 capture names and paths, then exports the inventory to
 `/etc/sinnix/runtime-inventory.json`. Set slices, timeouts and other resource
 settings directly on each unit. `sinnix-observe` reports the live systemd
-settings and process cgroups.
+settings and process cgroups. Its JSON `ingestion` section also reports
+aggregate Polylogue daemon status and archive counters. A degraded reply
+can still provide metrics. If the client cannot provide a usable reply,
+the section reports it as unavailable with a gap code.
 
 Named AgentCTL operations schedule heavy and recurring work. Rebuild
 commands share a lock to prevent competing system builds.

@@ -77,7 +77,7 @@ def build_workload_rows(
         )
 
     if polylogue.get("available"):
-        last = polylogue.get("last_pass") or {}
+        last = polylogue.get("last_report") or {}
         rows.append(
             {
                 "workload_id": f"polylogue.daemon:{polylogue.get('pid')}",
@@ -87,20 +87,22 @@ def build_workload_rows(
                 "name": "polylogue daemon",
                 "pid": polylogue.get("pid"),
                 "status": "busy" if polylogue.get("busy") else "idle",
+                "outcome": polylogue.get("outcome"),
                 "unit": polylogue.get("unit"),
                 "unit_source": "sinnix-declared",
                 "cgroup": None,
                 "metrics": {
                     "uptime_seconds": polylogue.get("uptime_seconds"),
-                    "passes": polylogue.get("passes"),
-                    "last_pass_seconds": last.get("seconds"),
-                    "last_pass_inputs_changed": last.get("inputs_changed"),
-                    "last_pass_bytes_read": last.get("bytes_read"),
-                    "last_pass_messages_written": last.get("messages_written"),
-                    "last_pass_errors": len(last.get("errors") or []),
+                    "full_scans": polylogue.get("full_scans"),
+                    "caught_up": polylogue.get("caught_up"),
+                    "last_report_seconds": last.get("seconds"),
+                    "last_report_inputs_changed": last.get("inputs_changed"),
+                    "last_report_bytes_read": last.get("bytes_read"),
+                    "last_report_messages_written": last.get("messages_written"),
+                    "last_report_error_count": last.get("error_count"),
                 },
                 "below": match_below("polylogue", None, below),
-                "gaps": [],
+                "gaps": polylogue.get("gaps", []),
             }
         )
 

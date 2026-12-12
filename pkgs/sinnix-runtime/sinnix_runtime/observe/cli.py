@@ -50,6 +50,7 @@ def _sources(
         "polylogue_status": {
             "unit": polylogue.get("unit"),
             "available": polylogue.get("available"),
+            "outcome": polylogue.get("outcome"),
         },
     }
     if system_generation is not None:

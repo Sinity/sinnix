@@ -3,8 +3,8 @@
 # drops a source from the merged report, or changes the report schema without
 # the consumers being updated.
 #
-# sinnix-observe offline-report runtime check using Polylogue daemon status
-# and `below` cgroup and process fixtures.
+# sinnix-observe packaged CLI check with Polylogue status outcomes and
+# `below` cgroup and process fixtures.
 { inputs, ... }:
 {
   perSystem =
@@ -58,9 +58,25 @@
 
             cat > "$TMPDIR/polylogue" <<'EOF'
             #!/bin/sh
-            echo '{"pid":1002,"uptime_seconds":60,"busy":false,"passes":3,"mode":{"state":"standalone"},"last_pass":{"inputs_seen":10,"inputs_changed":2,"bytes_read":4096,"messages_written":5,"seconds":0.5,"errors":[]},"store":{"sessions":7,"messages":70}}'
+            [ "$*" = "status --json" ] || exit 2
+            status='{"pid":1002,"uptime_seconds":60,"busy":false,"caught_up":true,"full_scans":3,"last_report":{"inputs_seen":10,"inputs_changed":2,"bytes_read":4096,"messages_written":5,"seconds":0.5,"errors":[]},"store":{"sessions":7,"messages":70,"stored_bytes":4096},"running":{"sessions":[{"cwd":"/fixture/private-detail"}]}}'
+            case "$POLYLOGUE_FIXTURE" in
+              ok)
+                printf '{"outcome":"ok","value":%s}\n' "$status"
+                ;;
+              failed)
+                printf '{"outcome":"error","error":{"kind":"not_running","message":"private-detail"}}\n'
+                echo 'private-detail' >&2
+                exit 6
+                ;;
+              *)
+                printf '{"outcome":"degraded","value":%s,"missing":["private-detail"]}\n' "$status"
+                exit 5
+                ;;
+            esac
             EOF
             chmod +x "$TMPDIR/polylogue"
+            export SINNIX_OBSERVE_POLYLOGUE="$TMPDIR/polylogue"
 
             cat > "$TMPDIR/below-cgroup.tsv" <<'EOF'
             2026-05-03T12:00:10Z	worker	/user.slice/user-1000.slice/user@1000.service/build.slice/worker.scope	120.0	536870912	104857600	7.5	0.0
@@ -72,7 +88,6 @@
             2026-05-03T12:00:12Z	1003	worker	S		0	1048576	1.0	worker inspect
             EOF
 
-            SINNIX_OBSERVE_POLYLOGUE="$TMPDIR/polylogue" \
             SINNIX_OBSERVE_BELOW_CGROUP_TSV="$TMPDIR/below-cgroup.tsv" \
             SINNIX_OBSERVE_BELOW_PROCESS_TSV="$TMPDIR/below-process.tsv" \
               ${sinnixObserve}/bin/sinnix-observe \
@@ -81,15 +96,19 @@
 
             jq -e '
               .schema == "sinnix-observe-v1" and
-              (.workload_rows | any(.source == "polylogue.daemon" and .project == "polylogue" and .unit == "polylogue-live.service" and .metrics.last_pass_messages_written == 5)) and
+              (.workload_rows | any(.source == "polylogue.daemon" and .project == "polylogue" and
+                .unit == "polylogue-live.service" and .outcome == "degraded" and
+                .metrics.last_report_messages_written == 5 and
+                (.below.process_peaks | any(.pid == 1002)) and
+                (.below.cgroup_peaks | any(.cgroup | endswith("/polylogue-live.service"))))) and
               (.workload_rows | any(.source == "below.process" and .pid == 1001 and
                 .slice == "build.slice" and .unit == "worker.scope" and (.cgroup | endswith("/worker.scope")))) and
               (.workload_rows | any(.source == "below.process" and .project == "polylogue" and
                 .slice == "live.slice" and .unit == "polylogue-live.service")) and
-              (.gaps_summary."below.process.lacks_cgroup" == 1)
+              (.gaps_summary."below.process.lacks_cgroup" == 1) and
+              (.gaps_summary."polylogue.status.degraded" == 1)
             ' "$TMPDIR/report.json" >/dev/null
 
-            SINNIX_OBSERVE_POLYLOGUE="$TMPDIR/polylogue" \
             SINNIX_OBSERVE_BELOW_CGROUP_TSV="$TMPDIR/below-cgroup.tsv" \
             SINNIX_OBSERVE_BELOW_PROCESS_TSV="$TMPDIR/below-process.tsv" \
               ${sinnixObserve}/bin/sinnix-observe \
@@ -99,11 +118,27 @@
             grep -q '== workload rows ==' "$TMPDIR/report.txt"
             grep -Eq 'below.process +build\.slice +worker gaps=0' "$TMPDIR/report.txt"
             grep -q 'below.process.lacks_cgroup' "$TMPDIR/report.txt"
-            grep -q 'polylogue daemon' "$TMPDIR/report.txt"
+            grep -q 'unit=polylogue-live.service outcome=degraded' "$TMPDIR/report.txt"
+            grep -q 'last report: .*messages_written=5' "$TMPDIR/report.txt"
 
-            SINNIX_OBSERVE_POLYLOGUE="$TMPDIR/polylogue" \
-              ${sinnixObserve}/bin/sinnix-observe --offline --format json --section ingestion |
-              jq -e '.sources.polylogue_status.available and .polylogue_status.store.sessions == 7' >/dev/null
+            for fixture in ok degraded failed; do
+              POLYLOGUE_FIXTURE="$fixture" \
+                ${sinnixObserve}/bin/sinnix-observe --offline --format json --section ingestion \
+                > "$TMPDIR/ingestion.json"
+              jq -e --arg fixture "$fixture" '
+                .polylogue_status as $status |
+                if $fixture == "failed" then
+                  $status.available == false and $status.outcome == "unavailable" and
+                  $status.returncode == 6 and $status.gaps == ["polylogue.status.failed"]
+                else
+                  $status.available and $status.outcome == $fixture and
+                  $status.store.sessions == 7 and $status.last_report.messages_written == 5
+                end
+              ' "$TMPDIR/ingestion.json" >/dev/null
+              if grep -q 'private-detail' "$TMPDIR/ingestion.json"; then
+                exit 1
+              fi
+            done
 
             touch "$out"
           '';

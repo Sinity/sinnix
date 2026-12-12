@@ -93,16 +93,6 @@ def render_human(report: dict[str, Any]) -> str:
             "  " + line for line in storage["iostat_xz"].rstrip().splitlines()[:40]
         )
 
-    archive = report.get("polylogue_status", {}).get("archive", {})
-    if archive:
-        section("polylogue archive")
-        lines.append(f"root={archive.get('root')}")
-        for row in archive.get("files", []):
-            lines.append(
-                f"  {row.get('name'):<16} {row.get('state')} "
-                f"bytes={format_number(row.get('bytes'), precision=0)}"
-            )
-
     section("managed workload units")
     for unit in report.get("systemd_units", []):
         policy = unit.get("policy", {})
@@ -196,13 +186,24 @@ def render_human(report: dict[str, Any]) -> str:
     section("polylogue daemon")
     poly = report.get("polylogue_status", {})
     lines.append(
-        f"unit={poly.get('unit')} available={poly.get('available')} "
-        f"pid={poly.get('pid')} busy={poly.get('busy')} passes={poly.get('passes')}"
+        f"unit={poly.get('unit')} outcome={poly.get('outcome', 'unavailable')}"
     )
-    last = poly.get("last_pass") or {}
+    if poly.get("available"):
+        lines.append(
+            f"  pid={poly.get('pid')} busy={poly.get('busy')} "
+            f"caught_up={poly.get('caught_up')} full_scans={poly.get('full_scans')}"
+        )
+    totals = poly.get("store") or {}
+    if totals:
+        lines.append(
+            f"  archive totals: sessions={totals.get('sessions')} "
+            f"messages={totals.get('messages')} stored_bytes={totals.get('stored_bytes')} "
+            f"search_pending={totals.get('search_pending')}"
+        )
+    last = poly.get("last_report") or {}
     if last:
         lines.append(
-            f"  last pass: inputs_seen={last.get('inputs_seen')} "
+            f"  last report: inputs_seen={last.get('inputs_seen')} "
             f"inputs_changed={last.get('inputs_changed')} bytes_read={last.get('bytes_read')} "
             f"messages_written={last.get('messages_written')} seconds={last.get('seconds')}"
         )
