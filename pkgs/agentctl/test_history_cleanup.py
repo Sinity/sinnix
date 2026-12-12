@@ -1,9 +1,14 @@
 """Queue cleanup preserves terminal results and exact job output."""
 
+import fcntl
 import json
+import shlex
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agentctl import job_queries, launch
+import pytest
+from agentctl import artifacts, job_queries, launch, pueue
 from agentctl.projects import load_project_adapter
 from conftest import read_launch
 
@@ -62,9 +67,6 @@ def test_terminal_cleanup_releases_queue_only_preserving_raw_outputs(
 def test_hourly_cleanup_keeps_recent_ids_and_tasks_without_a_known_finish(
     fake_pueue, config, project_root
 ):
-    from dataclasses import replace
-    from datetime import UTC, datetime
-
     old, _, _ = completed(fake_pueue, config, project_root)
     recent, _, _ = completed(fake_pueue, config, project_root)
     boundary, _, _ = completed(fake_pueue, config, project_root)
@@ -100,3 +102,168 @@ def test_hourly_cleanup_keeps_recent_ids_and_tasks_without_a_known_finish(
     project = load_project_adapter(project_root)
     next_job = launch.start_operation(config, project, project.operation("verify"))
     assert next_job["task_id"] > running.task_id
+
+
+def test_mass_cleanup_batches_calls_and_skips_locked_or_unattributable_rows(
+    fake_pueue, config, project_root, monkeypatch
+):
+    tasks = [completed(fake_pueue, config, project_root) for _ in range(7)]
+    old = "2026-09-03T08:10:00+00:00"
+    for task, _, _ in tasks:
+        fake_pueue._set(task.task_id, ended_at=old)
+    busy, busy_log, _ = tasks[0]
+    missing, _, _ = tasks[1]
+    job_queries.launch_input_path(missing).unlink()
+    wrong_id, _, _ = tasks[2]
+    path = job_queries.launch_input_path(wrong_id)
+    launch.write_input(path, {**read_launch(config, wrong_id), "queue_task_id": 999})
+    # Simulate a native identity change after the initial scan. The replacement
+    # names a different input with the same basename and the same queue ID.
+    replaced, _, _ = tasks[4]
+    logs = {task.task_id: log for task, log, _ in tasks}
+    ids_read = []
+    removals = []
+    flock = fcntl.flock
+
+    def read(ids):
+        ids_read.append(tuple(ids))
+        if replaced.task_id in ids:
+            other_path = project_root / job_queries.launch_input_path(replaced).name
+            fake_pueue._set(
+                replaced.task_id, command=shlex.join(("agentctl-run", str(other_path)))
+            )
+        return fake_pueue.tasks_by_ids(ids)
+
+    def remove(ids):
+        for task_id in ids:
+            allocation_lock = artifacts.root_for(logs[task_id]) / ".allocation.lock"
+            with (
+                allocation_lock.open("a") as retry_lock,
+                pytest.raises(BlockingIOError),
+            ):
+                flock(retry_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        removals.append(tuple(ids))
+        fake_pueue.remove(ids)
+
+    monkeypatch.setattr(pueue, "tasks_by_ids", read)
+    monkeypatch.setattr(pueue, "remove", remove)
+    monkeypatch.setattr(launch, "CLEAN_BATCH_SIZE", 3)
+    root = artifacts.root_for(busy_log)
+    root.mkdir(exist_ok=True)
+    with (root / ".allocation.lock").open("a") as held_by_retry:
+        flock(held_by_retry, fcntl.LOCK_EX)
+
+        def require_nonblocking_lock(file, flags):
+            assert flags == fcntl.LOCK_EX | fcntl.LOCK_NB
+            flock(file, flags)
+
+        monkeypatch.setattr(fcntl, "flock", require_nonblocking_lock)
+        result = launch.clean_terminal(config, now=datetime(2026, 9, 5, tzinfo=UTC))
+
+    expected = [tasks[i][0].task_id for i in (3, 5, 6)]
+    assert [row["task_id"] for row in result] == expected
+    assert removals == [tuple(expected[:2]), tuple(expected[2:])]
+    assert max(map(len, ids_read)) == 3
+    assert set(fake_pueue.tasks()) == {
+        busy.task_id,
+        missing.task_id,
+        wrong_id.task_id,
+        replaced.task_id,
+    }
+
+
+def _native_completed(config, tmp_path, name):
+    wrapper = tmp_path / "agentctl-run"
+    wrapper.write_text("#!/bin/sh\nexit 23\n")
+    wrapper.chmod(0o700)
+    path = config.inputs_dir / f"fixture-{name}.json"
+    log = config.jobs_dir / f"fixture-{name}.log"
+    launch.write_input(path, {"job_id": path.stem, "log_path": str(log)})
+    task_id = pueue.add(
+        group="default",
+        label=f"fixture:{name}",
+        command=(str(wrapper), str(path)),
+        working_directory=tmp_path,
+    )
+    return pueue.wait(task_id, timeout_seconds=5)
+
+
+def test_mass_cleanup_rechecks_native_restarts_and_id_reuse(
+    live_pueue, config, tmp_path, monkeypatch
+):
+    stashed = _native_completed(config, tmp_path, "stashed")
+    retried = _native_completed(config, tmp_path, "retried")
+    stable = _native_completed(config, tmp_path, "stable")
+    replaced = _native_completed(config, tmp_path, "replaced")
+    read = pueue.tasks_by_ids
+    write = launch.write_input
+
+    def change_before_locked_read(ids):
+        if stashed.task_id in ids:
+            pueue._run(["restart", "--in-place", "--stashed", str(stashed.task_id)])
+            pueue.remove([replaced.task_id])
+            reused = pueue.add(
+                group="default",
+                label="fixture:foreign",
+                command=("true",),
+                stashed=True,
+                working_directory=tmp_path,
+            )
+            assert reused == replaced.task_id
+        return read(ids)
+
+    def retry_during_evidence_write(path, document):
+        if path == job_queries.launch_input_path(retried):
+            pueue.restart(retried.task_id)
+            pueue.wait(retried.task_id, timeout_seconds=5)
+        write(path, document)
+
+    monkeypatch.setattr(pueue, "tasks_by_ids", change_before_locked_read)
+    monkeypatch.setattr(launch, "write_input", retry_during_evidence_write)
+    result = launch.clean_terminal(config, now=datetime.now(UTC) + timedelta(days=2))
+    monkeypatch.setattr(pueue, "tasks_by_ids", read)
+
+    assert [row["task_id"] for row in result] == [stable.task_id]
+    assert pueue.task(stashed.task_id).status == "Stashed"
+    retry = pueue.task(retried.task_id)
+    assert retry.terminal and retry.ended_at != retried.ended_at
+    assert pueue.task(replaced.task_id).label == "fixture:foreign"
+    assert pueue.task(stable.task_id) is None
+    retained = job_queries.get_job(
+        stable.task_id, config, job_queries.job_id_of(stable)
+    )
+    assert (retained["attempt"], retained["exit_code"], retained["queue_present"]) == (
+        0,
+        23,
+        False,
+    )
+
+
+def test_mass_cleanup_reports_only_removals_accepted_by_native_daemon(
+    live_pueue, config, tmp_path, monkeypatch
+):
+    blocked = _native_completed(config, tmp_path, "blocked")
+    stable = _native_completed(config, tmp_path, "stable")
+    remove = pueue.remove
+    dependent = None
+
+    def add_dependent_then_remove(ids):
+        nonlocal dependent
+        dependent = pueue.add(
+            group="default",
+            label="fixture:dependent",
+            command=("true",),
+            after=(blocked.task_id,),
+            stashed=True,
+            working_directory=tmp_path,
+        )
+        remove(ids)
+
+    monkeypatch.setattr(pueue, "remove", add_dependent_then_remove)
+    now = datetime.now(UTC) + timedelta(days=2)
+    result = launch.clean_terminal(config, now=now)
+
+    assert [row["task_id"] for row in result] == [stable.task_id]
+    assert set(pueue.tasks()) == {blocked.task_id, dependent}
+    # A dependency visible at scan time keeps its prerequisite out of the batch.
+    assert launch.clean_terminal(config, now=now) == []

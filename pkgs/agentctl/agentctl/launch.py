@@ -16,9 +16,10 @@ import re
 import time
 import tomllib
 import uuid
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -39,6 +40,8 @@ from .run import cancel_marker_for, stop_unit
 
 # Give the wrapper time to save output after its unit stops.
 CANCEL_FINISH_SECONDS = 15.0
+# Bound the number of allocation locks held and the size of each native request.
+CLEAN_BATCH_SIZE = 128
 
 
 class EnqueueUncertain(job_queries.JobError):
@@ -999,30 +1002,98 @@ def clean(config: Config, task_id: int, job_id: str | None = None) -> dict[str, 
             if path is not None and (
                 document := job_queries.read_launch_input(config, task)
             ):
-                retained = dict(document)
-                # This live terminal entry proves which task was submitted
-                # even if the submitting client lost its acknowledgement.
-                retained.setdefault("queue_task_id", task_id)
-                if view["attempt"] == 0:
-                    # The queue is the only owner of this terminal observation.
-                    # Retain it even when this launch has no runner receipts.
-                    retained["terminal_without_attempt"] = {
-                        key: view[key]
-                        for key in (
-                            "phase",
-                            "terminal",
-                            "exit_code",
-                            "result",
-                            "started_at",
-                            "ended_at",
-                        )
-                    }
-                else:
-                    retained.pop("terminal_without_attempt", None)
-                if retained != document:
-                    write_input(path, retained)
+                _retain_terminal(path, document, view)
             pueue.remove([task_id])
     return {**view, "cleaned": True, "removed": [], "retained": True}
+
+
+def _retain_terminal(
+    path: Path, document: Mapping[str, Any], view: Mapping[str, Any]
+) -> None:
+    retained = dict(document)
+    # The live terminal entry proves which task was submitted even if the
+    # submitting client lost its acknowledgement.
+    retained.setdefault("queue_task_id", view["task_id"])
+    if view["attempt"] == 0:
+        # The queue is the only owner of this terminal observation.
+        retained["terminal_without_attempt"] = {
+            key: view[key]
+            for key in (
+                "phase",
+                "terminal",
+                "exit_code",
+                "result",
+                "started_at",
+                "ended_at",
+            )
+        }
+    else:
+        retained.pop("terminal_without_attempt", None)
+    if retained != document:
+        write_input(path, retained)
+
+
+def _clean_terminal_batch(
+    config: Config, candidates: Sequence[Task]
+) -> list[dict[str, Any]]:
+    with ExitStack() as locks:
+        locked = {}
+        for task in candidates:
+            document = job_queries.read_launch_input(config, task) or {}
+            log = document.get("log_path")
+            if (
+                not isinstance(log, str)
+                or not log
+                or not job_queries.owns_path(config, task, Path(log))
+            ):
+                continue
+            root = artifacts.root_for(Path(log))
+            root.mkdir(parents=True, mode=0o700, exist_ok=True)
+            lock = locks.enter_context((root / ".allocation.lock").open("a"))
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock.close()
+                continue
+            locked[task.task_id] = (task, log)
+
+        current = pueue.tasks_by_ids(tuple(locked))
+        prepared = {}
+        for task_id, (task, log) in locked.items():
+            if current.get(task_id) != task:
+                continue
+            path = job_queries.launch_input_path(task)
+            document = job_queries.read_launch_input(config, task) or {}
+            if (
+                path is None
+                or document.get("job_id") != path.stem
+                or document.get("log_path") != log
+                or document.get("queue_task_id", task_id) != task_id
+            ):
+                continue
+            view = job_queries.job_detail(config, task)
+            _retain_terminal(path, document, view)
+            prepared[task_id] = view
+
+        # Retry, launch acknowledgement and runner allocation share these locks.
+        # Direct Pueue changes bypass them, so recheck after the disk writes too.
+        current = pueue.tasks_by_ids(tuple(prepared))
+        selected = [
+            task_id
+            for task_id in prepared
+            if current.get(task_id) == locked[task_id][0]
+        ]
+        if not selected:
+            return []
+        pueue.remove(selected)
+        # Pueue can accept only part of a removal request, e.g. when a new
+        # dependent prevents one of the selected rows from being removed.
+        remaining = pueue.tasks_by_ids(selected)
+        return [
+            {**prepared[task_id], "cleaned": True, "removed": [], "retained": True}
+            for task_id in selected
+            if task_id not in remaining
+        ]
 
 
 def clean_terminal(
@@ -1030,11 +1101,19 @@ def clean_terminal(
 ) -> list[dict[str, Any]]:
     """Remove jobs finished more than 24 hours ago; keep recent task IDs."""
     moment = now or datetime.now(UTC)
-    removed = []
-    for task in sorted(pueue.tasks().values(), key=lambda item: item.task_id):
+    tasks = pueue.tasks()
+    dependencies = {
+        dependency
+        for task in tasks.values()
+        if not task.terminal
+        for dependency in task.dependencies
+    }
+    candidates = []
+    for task_id, task in sorted(tasks.items()):
         if (
             not task.terminal
             or not task.ended_at
+            or task_id in dependencies
             or job_queries.launch_input_path(task) is None
         ):
             continue
@@ -1045,8 +1124,12 @@ def clean_terminal(
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
         if (moment - ended).total_seconds() > 24 * 60 * 60:
-            removed.append(clean(config, task.task_id, job_queries.job_id_of(task)))
-    return removed
+            candidates.append(task)
+    return [
+        view
+        for batch in batched(candidates, CLEAN_BATCH_SIZE)
+        for view in _clean_terminal_batch(config, batch)
+    ]
 
 
 def _check_reboot_retry(
