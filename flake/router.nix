@@ -60,6 +60,13 @@ _: {
         uci commit firewall
         echo "✓ Anonymous firewall sections cleared."
 
+        # The stock anonymous dnsmasq competes with dhcp.dnsmasq for port 53.
+        # Remove anonymous instances in reverse index order, keeping named ones.
+        uci show dhcp | sed -n 's/^dhcp\.@dnsmasq\[\([0-9]*\)\]=dnsmasq$/\1/p' |
+          sort -rn | while read -r index; do
+            uci delete "dhcp.@dnsmasq[$index]"
+          done
+
         # ── UCI configuration ──
         echo "[ 1/2 ] Applying UCI configuration..."
         ${uciScript}
@@ -131,6 +138,12 @@ _: {
         # ── DNS resolution ──
         echo ""
         echo "DNS:"
+        if [ "$(uci show dhcp | grep '=dnsmasq$')" = "dhcp.dnsmasq=dnsmasq" ]; then
+          check_pass "Single managed dnsmasq instance"
+        else
+          check_fail "Expected only dhcp.dnsmasq to provide DNS and DHCP"
+        fi
+
         if nslookup example.com 127.0.0.1 >/dev/null 2>&1; then
           check_pass "DNS resolution via dnsmasq"
         else
