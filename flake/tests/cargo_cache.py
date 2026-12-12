@@ -450,8 +450,10 @@ class CargoCache(unittest.TestCase):
             self.enter(lane, "cargo", "build", CARGO_TARGET_DIR="target").splitlines(),
             ["target", "target", "build"],
         )
-        output = self.enter(lane, "env", "CARGO_TARGET_DIR=lease", "cargo", "test")
-        self.assertEqual(output.splitlines(), [str(target), "lease", "test"])
+        for prefix in (["env"], ["env", "env"], ["env", "CI=true", "env", "--"]):
+            output = self.enter(lane, *prefix, "CARGO_TARGET_DIR=lease", "cargo", "test")
+            self.assertEqual(output.splitlines(), [str(target), "lease", "test"])
+            self.enter(lane, *prefix, "cargo", "metadata")
         self.assertFalse(target.parent.exists())
         self.enter(lane, "cargo", "xtask", "--help", CARGO_TARGET_DIR=str(target))
         self.assertTrue((target / outputs[0]).exists())

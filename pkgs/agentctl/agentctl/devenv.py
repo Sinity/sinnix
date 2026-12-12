@@ -156,9 +156,11 @@ def _sweep(directory: Path) -> None:
 
 def _target_arguments(command: Sequence[str]) -> Sequence[str]:
     """Pass only Cargo's arguments to the selector. Never interpret shell text."""
-    # The descriptor's pass-through operation is simply `env COMMAND ...`.
-    if Path(command[0]).name == "env":
+    # A descriptor's pass-through `env` can wrap the caller's own `env`.
+    while command and Path(command[0]).name == "env":
         command = command[1:]
+        if command and command[0] == "--":
+            command = command[1:]
         while command and "=" in command[0]:
             if command[0].startswith("CARGO_TARGET_DIR="):
                 return ("--select-only",)
