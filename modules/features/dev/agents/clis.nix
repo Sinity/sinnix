@@ -204,7 +204,7 @@ mkFeatureModule {
             enabled = voiceEnabled;
             provider = "openai";
             openai = {
-              base_url = "http://127.0.0.1:8090/v1";
+              base_url = "http://127.0.0.1:${toString helpers.data.ports.stt.public}/v1";
               api_key = "sk-local";
               model = "parakeet-tdt-0.6b-v3";
             };
@@ -216,7 +216,7 @@ mkFeatureModule {
           tts = {
             provider = "openai";
             openai = {
-              base_url = "http://127.0.0.1:8890/v1";
+              base_url = "http://127.0.0.1:${toString helpers.data.ports.kokoro.public}/v1";
               api_key = "sk-local";
               model = "kokoro";
               voice = "af_bella";

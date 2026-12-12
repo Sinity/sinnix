@@ -55,7 +55,7 @@ in
       polylogueSentinelDataDir = "/tmp/sinnix-polylogue-agent-tools-sentinel";
       runtimeDefaults = import ../data/runtime-defaults.nix { inherit lib; };
       mcpRegistry = import ../data/mcp-registry.nix { inherit lib; };
-      agentProfiles = import ../data/agent-profiles.nix;
+      inherit (testLib.sharedSpecialArgs.helpers.data) agentProfiles ports;
       # Every registry profile and Pi preset must produce an installed wrapper.
       piPresetNames = map (name: lib.removeSuffix ".json" name) (
         lib.filter (name: lib.hasSuffix ".json" name) (
@@ -575,6 +575,9 @@ in
             assert re.search(r"mode: ['\"]off['\"]", config)
             local_profile = (pathlib.Path.home() / '.hermes/profiles/local/config.yaml').read_text()
             assert 'provider: custom' in local_profile
+            assert 'base_url: http://127.0.0.1:${toString ports.litellm.public}/v1' in local_profile
+            for port in (${toString ports.stt.public}, ${toString ports.kokoro.public}):
+                assert f'base_url: http://127.0.0.1:{port}/v1' in config
             for profile, required, forbidden in (
                 ('research', ('web', 'browser', 'delegation'), ('terminal',)),
                 ('mirror', ('memory', 'session_search', 'tts'), ('terminal', 'web', 'browser', 'delegation')),

@@ -16,8 +16,11 @@ let
   data = {
     mcpRegistry = import ./data/mcp-registry.nix { inherit lib; };
     runtimeDefaults = import ./data/runtime-defaults.nix { inherit lib; };
-    localModels = import ./data/local-models.nix { inherit lib; };
-    agentProfiles = import ./data/agent-profiles.nix;
+    localModels = import ./data/local-models.nix {
+      inherit lib;
+      ports = checkedPorts;
+    };
+    agentProfiles = import ./data/agent-profiles.nix { ports = checkedPorts; };
     # checkedPorts, not the raw table: consuming the data is what forces the
     # uniqueness assertion below, so a duplicate cannot slip through by being
     # lazily never evaluated.

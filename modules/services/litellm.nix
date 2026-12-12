@@ -50,6 +50,7 @@ mkServiceModule {
   configFn =
     {
       cfg,
+      config,
       lib,
       helpers,
       ...
@@ -71,12 +72,7 @@ mkServiceModule {
         # The public port is reserved for the socket-activated proxy.
         port = helpers.data.ports.litellm.backend;
         settings = {
-          # Model names exposed to the agents, backed by the Ollama hub on
-          # :11434. Sourced from flake/data/local-models.nix (the roster
-          # shared with ollama.nix's loadModels and open-webui.nix's
-          # RAG_EMBEDDING_MODEL) — edit the roster there, not here. The
-          # `*-local` wrappers default to `local-chat`.
-          model_list = helpers.data.localModels.litellmModelList;
+          model_list = helpers.data.localModels.litellmModelList config.sinnix.services.llama-cpp.profiles;
           litellm_settings = {
             # Silently drop sampling params the local backend doesn't support
             # instead of 400-ing the whole request (Claude Code/Codex send a

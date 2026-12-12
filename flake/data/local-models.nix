@@ -1,10 +1,9 @@
 # Local model roster. Ollama renders pull tags, LiteLLM renders routes,
 # Open WebUI selects embeddings, and aichat selects the default chat model.
 # Model names, fit arguments, and notes belong here; consumers render them.
-{ lib }:
+{ lib, ports }:
 let
-  # Loopback endpoint every local-model consumer targets.
-  ollamaApiBase = "http://127.0.0.1:11434";
+  ollamaApiBase = "http://127.0.0.1:${toString ports.ollama.public}";
 
   # Ollama pull order. A null litellmName keeps a model out of the chat
   # gateway; embedding consumers use Ollama directly.
@@ -112,8 +111,7 @@ let
       litellmName = "local-qwen38-vram";
       role = "general-flagship-vram";
       expectedBytes = null;
-      litellmModel = "openai/qwen38-vram";
-      litellmApiBase = "http://127.0.0.1:8085/v1";
+      llamaProfile = "qwen38-vram";
       litellmApiKey = "sk-local";
       notes = ''
         Text-only Qwen3.8 27B UD-IQ2_XXS through the dedicated llama.cpp
@@ -157,8 +155,7 @@ let
       litellmName = "local-glimmer";
       role = "general-reasoning-hybrid-dense";
       expectedBytes = null;
-      litellmModel = "openai/muse-glimmer";
-      litellmApiBase = "http://127.0.0.1:8083/v1";
+      llamaProfile = "muse-glimmer";
       litellmApiKey = "sk-local";
       notes = ''
         Abliterated Muse Glimmer 30B Q4_K_M deployment (about 16.9 GB), served
@@ -324,22 +321,31 @@ rec {
   ollamaLoadModels = map (m: m.ollamaTag) (lib.filter (m: m.ollamaTag != null) models);
 
   # modules/services/litellm.nix `settings.model_list`.
-  litellmModelList = map (
-    name:
-    let
-      m = byLitellmName.${name};
-    in
-    {
-      model_name = name;
-      litellm_params = {
-        model = if m ? litellmModel then m.litellmModel else "ollama_chat/${m.ollamaTag}";
-        api_base = if m ? litellmApiBase then m.litellmApiBase else ollamaApiBase;
+  litellmModelList =
+    profiles:
+    map (
+      name:
+      let
+        m = byLitellmName.${name};
+        # Keep routes available when a host omits a profile, but follow any
+        # explicit portKey selection on the service it actually declares.
+        profile = profiles.${m.llamaProfile} or llamaCppProfiles.${m.llamaProfile};
+      in
+      {
+        model_name = name;
+        litellm_params = {
+          model = if m ? llamaProfile then "openai/${m.llamaProfile}" else "ollama_chat/${m.ollamaTag}";
+          api_base =
+            if m ? llamaProfile then
+              "http://127.0.0.1:${toString ports.${profile.portKey}.public}/v1"
+            else
+              ollamaApiBase;
+        }
+        // lib.optionalAttrs (m ? litellmApiKey) {
+          api_key = m.litellmApiKey;
+        };
       }
-      // lib.optionalAttrs (m ? litellmApiKey) {
-        api_key = m.litellmApiKey;
-      };
-    }
-  ) litellmOrder;
+    ) litellmOrder;
 
   # modules/services/open-webui.nix `RAG_EMBEDDING_MODEL`.
   ragEmbeddingOllamaTag = (lib.findFirst (m: m.role == "rag-embedding") null models).ollamaTag;

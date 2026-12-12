@@ -1,5 +1,6 @@
 # Agent launcher profile registry. Renderers and wrapper mechanics live in
 # modules/features/dev/agents/; this file owns only their variants.
+{ ports }:
 let
   research = {
     toolsets = [
@@ -29,7 +30,7 @@ let
     model = {
       default = model;
       provider = "custom";
-      base_url = "http://127.0.0.1:4000/v1";
+      base_url = "http://127.0.0.1:${toString ports.litellm.public}/v1";
     };
     apiKeyLiteral = "sk-local";
   };

@@ -177,10 +177,12 @@ in
       };
       evaluated = evalTestSpec system spec;
       inventoryJson = builtins.toJSON evaluated.config.sinnix.runtime.inventory;
-      localModels = import ../data/local-models.nix { inherit lib; };
+      inherit (testLib.sharedSpecialArgs.helpers.data) localModels;
+      litellmModelList = aiActivationEvaluated.config.services.litellm.settings.model_list;
       localModelRosterJson = builtins.toJSON {
         models = localModels.models;
-        inherit (localModels) ollamaLoadModels litellmModelList;
+        inherit (localModels) ollamaLoadModels;
+        inherit litellmModelList;
       };
       cpuContainerSpec = mkFeatureTest {
         name = "cpu-ai-container-runtime";
@@ -650,14 +652,19 @@ in
       # agreements; the port literal is deliberately not restated here.
       checks.local-model-roster =
         let
-          glimmerEntry = lib.findFirst (
-            entry: entry.model_name == "local-glimmer"
-          ) null localModels.litellmModelList;
+          glimmerEntry = lib.findFirst (entry: entry.model_name == "local-glimmer") null litellmModelList;
           gemma26AbliteratedEntry = lib.findFirst (
             entry: entry.model_name == "local-gemma4-26b-abliterated"
-          ) null localModels.litellmModelList;
-          glimmerEndpoint =
-            aiActivationEvaluated.config.sinnix.runtime.inventory.units.muse-glimmer.activation.publicEndpoint;
+          ) null litellmModelList;
+          units = aiActivationEvaluated.config.sinnix.runtime.inventory.units;
+          expectedBase =
+            entry:
+            if entry.model_name == "local-glimmer" then
+              "http://${units.muse-glimmer.activation.publicEndpoint}/v1"
+            else if entry.model_name == "local-qwen38-vram" then
+              "http://${units.qwen38-vram.activation.publicEndpoint}/v1"
+            else
+              "http://${units.ollama.activation.publicEndpoint}";
         in
         assert lib.assertMsg (
           !lib.elem "muse-glimmer" localModels.ollamaLoadModels
@@ -665,8 +672,9 @@ in
         assert lib.assertMsg (
           glimmerEntry != null
         ) "The local model roster must expose Muse Glimmer to LiteLLM as local-glimmer";
-        assert lib.assertMsg (glimmerEntry.litellm_params.api_base == "http://${glimmerEndpoint}/v1")
-          "LiteLLM's local-glimmer api_base must be the muse-glimmer-proxy endpoint the runtime inventory advertises";
+        assert lib.assertMsg (lib.all (entry: entry.litellm_params.api_base == expectedBase entry)
+          litellmModelList
+        ) "LiteLLM routes must target the public endpoints advertised by the runtime inventory";
         assert lib.assertMsg (glimmerEntry.litellm_params.api_key == "sk-local")
           "LiteLLM's local-glimmer entry must carry the loopback backend credential required by the OpenAI provider";
         assert lib.assertMsg (
