@@ -1,9 +1,9 @@
 # Agent gateway
 
 The agent gateway is one MCP server (official Python SDK) that gives the
-operator's ChatGPT typed access to this machine. Every action is one MCP tool;
-its input and output schemas are generated from pydantic models, so the schema
-a client sees in `tools/list` is the one the handler validates.
+operator's ChatGPT typed access to this machine. Every action is one MCP tool.
+The input schema in `tools/list` comes from the Pydantic model used to validate
+requests. The action's output model validates its result inside the gateway.
 
 ```text
 ChatGPT operator connector
@@ -47,12 +47,25 @@ escapes.
 Each action in `sinnix_agent_gateway/actions/` declares its input and output
 models, handler, verb family and examples. Use named tools from the standard
 MCP `tools/list` response. For a local schema lookup, run
-`sinnix-agent-gateway catalog <action> --schema`.
+`sinnix-agent-gateway manifest --tool <action>`.
 
 The family (`status`, `catalog`, `query`, `get`, `context`, `events`, `wait`,
 `change`, `operate`, `run`) sets the MCP annotations and the effect class.
 
-Session search, reads and status use the rewrite's MCP tools through `mcp.tools` and `mcp.call`. Discover `server=polylogue`, then pass arguments matching the returned input schema. The gateway preserves the upstream response, references and cursors; read-only admission comes from the owner's tool annotations. For example, call `query` with `{"query":"messages where written_by:human hydrus"}`, then follow the returned message reference with `read` using its discovered schema.
+For session search, reads and status, use `mcp.tools` with `server=polylogue`
+to discover `polylogue_read`, then pass its returned `ref` as `target.ref` to
+`mcp.call`. The gateway preserves the upstream response, references and cursors.
+For example, this is the `arguments` object for a search.
+
+```json
+{
+  "operation": "rows",
+  "arguments": {"selection": "messages where written_by:human example"}
+}
+```
+
+Read a returned message by using its reference as `selection` and adding
+`"steps": [{"verb":"read"}]` to the inner `arguments` object.
 
 - **Reads** are audited and side-effect free.
 - **Effects** (`change`, `operate`, `run`) require an `idempotency_key` and
@@ -69,11 +82,10 @@ Session search, reads and status use the rewrite's MCP tools through `mcp.tools`
 - **Preconditions** are best-effort checks unless the owner guarantees an
   atomic compare-and-write (Beads `expected_version` in `beads.changeset`, file `expected_sha256`).
 
-**Locators.** Wherever a `sinnix://` ref is accepted, a host path, project id,
-bead id or title fragment, window title, kitty id, page URL fragment or unit
-name also works. Resolution yields exactly one ref, `not_found`, or `conflict`
-with the candidates; an effectful action never guesses. A ref is also an MCP
-resource: `resources/read` returns what the owning action returns.
+**Locators.** Use the fields declared by each target's schema. File targets,
+for example, accept a host path, and job targets accept a numeric task ID.
+Locator searches reject missing or ambiguous matches. Supported canonical
+MCP resources also have an owner-backed reader through `resources/read`.
 
 **Binary content.** `files.read`, `desktop.screenshot`, `browser.screenshot`
 and `artifacts.read` return images as MCP image blocks and other binary,
@@ -161,12 +173,14 @@ last-good persisted contracts are explicitly stale when an owner is offline.
 
 ## Jobs
 
-`operations.run` queues a declared project operation; `shell.run` queues one
-argv confined to a checkout. `jobs.list`, `jobs.get`, `jobs.logs`, `jobs.wait`,
-`jobs.queues`, `jobs.cancel`, `jobs.retry` and `jobs.clean` read and control any
-job. A job has a numeric `task_id` (pueue's queue position) and a stable
-string `job_id` that survives queue reordering. Each retry is a separate
-attempt with its own logs and result.
+`operations.run` queues a declared project operation. `shell.run` queues a
+command with its working directory in the selected checkout. `jobs.list`,
+`jobs.get`, `jobs.logs`, `jobs.wait`, `jobs.queues`, `jobs.cancel`, `jobs.retry`
+and `jobs.clean` read and control jobs. A job has a numeric pueue `task_id`
+and a stable AgentCTL string `job_id`. Job targets accept exactly one of
+`task_id` or `ref`. Add `job_id` to check that the selected task names the
+expected launch, and retain it to read that launch after queue cleanup. Each
+retry is a separate attempt with its own logs and result.
 
 `jobs.get` reads job details and an optional log or result page from one
 attempt observation. Once an attempt is allocated, pass its number as
@@ -205,10 +219,10 @@ returns only new log bytes.
   atomic batch. Guard it with `expected_version`, the issue's `revision`
   string from `beads.get`; a stale guard refuses the whole batch with
   `precondition_failed` and stock's problem object. Add to notes with
-  `append_notes`. The HTTP API has no historical read or history include;
-  `bd show --as-of` and `bd history` serve those on the command line. The
-  configured checkout redirect and project UUID are compared with the store
-  before task authority status is reported.
+  `patch.append_notes` in an update item. Use `bd show --as-of` or `bd history`
+  on the command line for historical reads. The configured checkout redirect
+  and project UUID are compared with the store before task authority status
+  is reported.
 - **Provenance.** Write `split_from` or `residual_of` as metadata on the new
   task (`bd update <id> --set-metadata 'split_from=<ref>'`).
   `discovered-from` and `supersedes` are native dependency edges.
@@ -230,12 +244,13 @@ returns only new log bytes.
   remains separate from task claims, with its native continuation. Closed tasks
   and successful jobs do not prove delivery or acceptance. Those assessments
   remain unknown, as does an exact scope delta without complete owner evidence.
-  `verification.regression` and `project.trajectory` use this evidence for
-  explicit roots, or the native project overview when roots are omitted. The
-  latter refuses historical selectors. Neither route infers a regression or
-  historical trajectory from a current observation. Refresh-generation inputs
-  are unsupported because the native owners are read directly. Every composed
-  context retains the full observation behind its immutable snapshot reference.
+  The `context.compose` intents `verification.regression` and
+  `project.trajectory` use this evidence for explicit roots or the native
+  project overview when roots are omitted. That overview requires current
+  evidence. Neither intent infers a regression or historical trajectory from a
+  current observation. Refresh-generation inputs are unsupported because the
+  native owners are read directly. Every composed context retains the full
+  observation behind its immutable snapshot reference.
 - **Machine.** `machine.snapshot` and `machine.query` delegate to
   `sinnix-observe`; the `machine.units.*` actions read systemd and the journal.
 

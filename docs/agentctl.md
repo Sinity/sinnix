@@ -58,6 +58,12 @@ Use `agentctl job logs TASK --offset -4096` to read the last 4 KiB directly.
 For logs and results, negative offsets count from the observed end, clamped
 at the beginning. Returned byte positions are absolute. A smaller `--limit`
 still bounds the page.
+Plain `job logs` writes the page text to stdout and reports an unavailable log
+or a command for the next page on stderr. Plain `job result` prints a complete
+value when it fits in one page. If the selected result page is partial, it
+exits with status 1 and prints a command to read the page with `--json` on
+stderr. Use `page.next_offset` with the same `--job-id` and `--attempt` to
+continue. Use `page.base64` to assemble an exact result across byte boundaries.
 The project is `--project`, a leading positional naming a project or checkout
 path, or the checkout around the working directory. Inside a checkout,
 AgentCTL uses its nearest descriptor. A project named by id from inside
@@ -126,7 +132,9 @@ input. Launch summaries and `job get` show the retained `descriptor_path`,
 `project_root` (the descriptor root), `working_directory` (the workspace), and
 `timeout_seconds`. Human output labels all four; JSON includes the same fields.
 Historical inputs lacking a field do not reconstruct it from today's descriptor.
-Environment values and credentials are not part of this public selection view.
+The selected launch's invocation arguments and environment are kept in its
+private input. The existing queue view separately describes unfinished jobs
+in the pool.
 
 The launch input also records when the job was enqueued and, when the
 launching process can say, who started it: `caller.harness` and

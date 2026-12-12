@@ -26,6 +26,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -103,8 +104,7 @@ def _project_option(target: argparse.ArgumentParser) -> None:
 def _job_id_option(target: argparse.ArgumentParser) -> None:
     target.add_argument(
         "--job-id",
-        help="the job's stable id; addresses the job itself rather than "
-        "whatever task id the queue currently keeps it at",
+        help="require the task ID to name this AgentCTL job",
     )
 
 
@@ -430,6 +430,17 @@ def _operation(project: ProjectAdapter, name: str) -> ProjectOperation:
         raise JobError(str(error.args[0])) from error
 
 
+def _job_read_command(
+    verb: str, task_id: int, selected: Mapping[str, Any], *options: str
+) -> str:
+    command = ["agentctl", "job", verb, str(task_id)]
+    if job_id := selected.get("job_id"):
+        command.extend(("--job-id", job_id))
+    if attempt := selected.get("attempt"):
+        command.extend(("--attempt", str(attempt)))
+    return shlex.join([*command, *options])
+
+
 def _report_failure(config: Config, job: Mapping[str, Any]) -> None:
     """After a wait, a job that ended without success gets its failure lines
     and log tail on stderr, so the caller needs no second read."""
@@ -446,10 +457,8 @@ def _report_failure(config: Config, job: Mapping[str, Any]) -> None:
         return
     for line in lines:
         print(f"  {line}", file=sys.stderr)
-    selection = (
-        f" --job-id {job['job_id']} --attempt {attempt}" if attempt is not None else ""
-    )
-    print(f"  full log: agentctl job logs {job['task_id']}{selection}", file=sys.stderr)
+    command = _job_read_command("logs", job["task_id"], job)
+    print(f"  job log: {command}", file=sys.stderr)
 
 
 def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
@@ -560,6 +569,24 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             limit=arguments.limit,
         ).page
         out.read(page, page["text"])
+        if not out.as_json:
+            next_offset = page["next_offset"]
+            if not page["available"] or next_offset is not None:
+                message = "Next log page"
+                if not page["available"]:
+                    message = "Log unavailable"
+                    if page["attempt"] == 0:
+                        message += " (no attempt selected)"
+                command = _job_read_command(
+                    verb,
+                    arguments.task_id,
+                    page,
+                    "--offset",
+                    str(next_offset if next_offset is not None else arguments.offset),
+                    "--limit",
+                    str(arguments.limit),
+                )
+                print(f"{message}. Run `{command}`.", file=sys.stderr)
         return EXIT_OK
     if verb == "result":
         result = job_queries.result(
@@ -570,6 +597,19 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             offset=arguments.offset,
             limit=arguments.limit,
         )
+        page = result["page"]
+        if not out.as_json and page["available"] and not page["complete"]:
+            command = _job_read_command(
+                verb,
+                arguments.task_id,
+                page,
+                "--offset",
+                str(page["offset"]),
+                "--limit",
+                str(arguments.limit),
+                "--json",
+            )
+            raise JobError(f"Result page is partial. Read it with `{command}`.")
         value = result.get("value")
         text = (
             out.job_line(result)

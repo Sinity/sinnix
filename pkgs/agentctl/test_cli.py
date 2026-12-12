@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -65,6 +66,69 @@ def test_job_start_get_logs_and_wait_round_trip(
     assert cli.main(["job", "get", "1"]) == 0
     line = capsys.readouterr().out
     assert line.startswith("job 1 fixture:check succeeded finished ")
+
+
+def test_partial_result_requires_json_with_the_selected_attempt(
+    fake_pueue: FakePueue, cli_config: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["job", "start", "fixture", "verify"]) == 0
+    started = json.loads(capsys.readouterr().out)
+    task = fake_pueue.task(started["task_id"])
+    launch = read_launch(cli_config, task)
+    execution = artifacts.begin(launch, "")
+    result = Path(execution["result_path"])
+    result.write_text('{"accepted": true}')
+
+    assert cli.main(["job", "result", "1", "--limit", "4"]) == 1
+    partial = capsys.readouterr()
+    assert partial.out == ""
+    selection = f"--job-id {started['job_id']} --attempt 1"
+    command = f"agentctl job result 1 {selection} --offset 0 --limit 4 --json"
+    assert command in partial.err
+    assert str(result) not in partial.err
+
+    assert cli.main(shlex.split(command)[1:]) == 0
+    page = json.loads(capsys.readouterr().out)["page"]
+    assert page["text"] == '{"ac' and page["next_offset"] == 4
+
+    result.write_text("null")
+    assert cli.main(["job", "result", "1", "--limit", "4"]) == 0
+    assert capsys.readouterr().out == "null\n"
+
+
+def test_log_page_names_the_selected_attempt_and_continuation(
+    fake_pueue: FakePueue, cli_config: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["job", "start", "fixture", "verify"]) == 0
+    started = json.loads(capsys.readouterr().out)
+
+    assert cli.main(["job", "logs", "1"]) == 0
+    pending = capsys.readouterr()
+    assert "no attempt selected" in pending.err
+    assert f"agentctl job logs 1 --job-id {started['job_id']}" in pending.err
+
+    task = fake_pueue.task(started["task_id"])
+    launch = read_launch(cli_config, task)
+    execution = artifacts.begin(launch, "")
+    log = Path(execution["log_path"])
+    log.write_text("one\ntwo\n")
+    assert cli.main(["job", "logs", "1", "--limit", "4"]) == 0
+    first = capsys.readouterr()
+    selection = f"--job-id {started['job_id']} --attempt 1"
+    assert first.out.strip() == "one"
+    command = f"agentctl job logs 1 {selection} --offset 4 --limit 4"
+    assert command in first.err
+    assert str(log) not in first.err
+
+    assert cli.main(["job", "logs", "1", "--limit", "4", "--json"]) == 0
+    machine = capsys.readouterr()
+    assert machine.err == ""
+    assert json.loads(machine.out)["next_offset"] == 4
+
+    retry = artifacts.begin(launch, "")
+    Path(retry["log_path"]).write_text("new\nlog\n")
+    assert cli.main(shlex.split(command)[1:]) == 0
+    assert capsys.readouterr().out.strip() == "two"
 
 
 @pytest.mark.parametrize("verb", ["cancel", "retry"])
