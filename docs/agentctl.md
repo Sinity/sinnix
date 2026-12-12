@@ -414,8 +414,16 @@ between jobs with `git worktree lock --reason "owner and purpose" <path>`;
 release it with `git worktree unlock <path>` before requesting retirement.
 
 Hourly `job clean --all-terminal` removes queue tasks finished more than 24
-hours ago, keeping recent IDs and saved output. Worktree retirement runs only
-when explicitly requested through `worktree clean`.
+hours ago, keeping recent IDs and saved output. It scans once and removes
+eligible entries in bounded batches. It skips jobs whose input cannot be
+verified, jobs with busy allocation locks, and prerequisites of unfinished
+tasks. The allocation locks cover the evidence writes and removal so
+`agentctl job retry` cannot restart a selected job in between. Cleanup checks
+the task again just before removing it, then confirms which entries are gone.
+Direct Pueue edits and restarts bypass those locks, and Pueue removes by
+numeric ID without checking the job or attempt at removal time.
+
+Worktree retirement runs only when explicitly requested through `worktree clean`.
 
 ## Descriptors
 
