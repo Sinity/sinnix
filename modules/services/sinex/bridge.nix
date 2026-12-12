@@ -34,32 +34,6 @@ let
   operator = config.sinnix.user.name;
   secrets = config.sinnix.secrets.paths;
   shellExecution = cfg.executionCapture && config.sinnix.services.shell-ai.enable;
-  # The published pin advertises all session-socket kinds even in its
-  # restricted execution mode. Patch only the session binary until the
-  # upstream fix ships; every other binary stays on the signed product pin.
-  patchExecutionProducer =
-    shellExecution && (inputs.sinex.rev or "") == "5541bec3b4d4595f51bee0fabcb98b7875ff98dd";
-  pinnedSinex = inputs.sinex.packages.${pkgs.stdenv.hostPlatform.system}.default;
-  scopedSession = pinnedSinex.overrideAttrs (old: {
-    pname = "sinex-execution-session";
-    patches = (old.patches or [ ]) ++ [ ./execution-publication.patch ];
-    cargoExtraArgs = "--locked -p sinex-session --bin sinex-session";
-  });
-  scopedSinex = pkgs.runCommand "sinex-with-scoped-execution-session" { } ''
-    mkdir -p "$out/bin"
-    for entry in ${pinnedSinex}/*; do
-      if [ "''${entry##*/}" != bin ]; then
-        ln -s "$entry" "$out/"
-      fi
-    done
-    for entry in ${pinnedSinex}/bin/*; do
-      if [ "''${entry##*/}" != sinex-session ]; then
-        ln -s "$entry" "$out/bin/"
-      fi
-    done
-    ln -s ${scopedSession}/bin/sinex-session "$out/bin/sinex-session"
-  '';
-
   root = "/var/lib/sinex-current";
   restic = config.sinnix.backup.restic;
   # Sinex's module declares these only when a backup repository is set.
@@ -114,11 +88,8 @@ in
       message = "Sinnix Shell execution capture requires its dedicated Sinex reader credential.";
     };
 
-    system.build.scopedSinexSession = lib.mkIf patchExecutionProducer scopedSession;
-
     services.sinex = {
       enable = true;
-      package = lib.mkIf patchExecutionProducer scopedSinex;
       stateDir = "${root}/daemon";
       # The PostgreSQL build and extensions Sinex's package is tested with.
       database.package = inputs.sinex.packages.${pkgs.stdenv.hostPlatform.system}.postgresql;
