@@ -8,15 +8,17 @@ import re
 import sys
 import uuid
 from dataclasses import dataclass
+from json import dumps
 
 from escalation import HarnessError, escalate
 from overlay import inspect
-from owners import Journal, OwnerError, compact_recall, execution_context, raw_bytes
+from owners import Execution, Journal, OwnerError, compact_recall, execution_context, raw_bytes
 from privacy import contains_credentials
 from provider import Attempt, Provider, ProviderError, command_ok, encode, render_request, request_bytes, safe_text
 
 ID = re.compile(r"[0-9]{1,10}:[0-9]{1,10}:[0-9]{1,10}", re.ASCII)
 MODES = {"propose", "ask", "diagnose", "repair", "recall", "codex", "claude"}
+EVIDENCE_CHANGED = "Execution evidence changed. Request it again."
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,7 @@ class Turn:
     inserted: bool = False
     proposal: str | None = None
     insertion_authorized: bool = False
-    disclosure: tuple[dict, list[str]] | None = None
+    evidence: Execution | None = None
 
 
 def emit(serial, kind, text):
@@ -108,26 +110,46 @@ class Shell:
             nonlocal native
             native = f"{request.mode}:{uuid.UUID(session)}"
 
+        async def before_transfer():
+            current = await self.evidence_is_current(turn)
+            if turn.invalidated:
+                raise asyncio.CancelledError
+            if not current:
+                raise ProviderError("failed", EVIDENCE_CHANGED)
+
         try:
             self.tell(turn, "status", "Preparing shell request")
-            requires_execution = request.mode in {"diagnose", "repair"}
-            evidence, refs = await self.context(request.execution) if requires_execution else (
-                {"coverage": "not_requested"}, [],
-            )
-            if requires_execution and evidence["coverage"] != "available":
-                self.tell(turn, "need_context", f"Exact execution evidence is {evidence['coverage'].replace('_', ' ')}")
-                turn.inspection = self.view(request.mode, "Exact execution evidence is unavailable", evidence, refs)
-                turn.status = "incomplete"
-                return
             if request.mode == "recall":
-                coverage, found = await compact_recall(request.cwd)
-                message = f"Polylogue recall: {coverage}"
-                if found:
-                    message += f" · {len(found)} session references · Ctrl-X Ctrl-P inspects"
-                turn.inspection = self.view("recall", message, {"coverage": coverage}, found)
-                turn.status = "completed"
-                self.tell(turn, "answer", message)
+                await self.recall(turn)
                 return
+
+            evidence = {"coverage": "not_requested"}
+            refs = ()
+            requires_execution = request.mode in {"diagnose", "repair"}
+            if requires_execution:
+                execution = await self.context(request.execution)
+                if turn.invalidated:
+                    return
+                turn.evidence = execution
+                if execution is None or execution.command.state != "reported":
+                    if request.execution is None:
+                        reason = "no execution was supplied"
+                    elif execution is None:
+                        reason = "scoped Sinex evidence is unavailable"
+                    else:
+                        reason = ("pending" if execution.command.state == "unobserved"
+                                  else execution.command.state)
+                    message = f"Exact execution evidence: {reason}"
+                    turn.inspection = self.view(request.mode, message, execution)
+                    turn.status = "incomplete"
+                    self.tell(turn, "need_context", message)
+                    return
+                evidence = {
+                    "coverage": "available",
+                    "command": execution.command.metadata(),
+                    "output": execution.output.metadata(),
+                }
+                refs = execution.references
 
             is_native = request.mode in {"codex", "claude"}
             prompt = request.text or {
@@ -156,7 +178,10 @@ class Shell:
             # write, then settle the same attempt with its exact sequence.
             started = asyncio.create_task(journal.append(
                 "request", prompt=prompt, cwd=request.cwd, provider=provider, model=model,
-                raw_base64=raw_bytes(raw_request), evidence=refs,
+                raw_base64=raw_bytes(raw_request), evidence=[
+                    {"owner": "sinex", "reference": ref, "position": turn.evidence.read_position}
+                    for ref in refs
+                ],
             ))
             await asyncio.shield(started)
 
@@ -172,8 +197,8 @@ class Shell:
                 result = {"kind": "answer", "command": None, "message": answer, "references": []}
             else:
                 result = await self.provider.complete(
-                    fields, attempt, lambda text: self.tell(turn, "progress", text),
-                    provider_mode, {ref["reference"] for ref in refs},
+                    fields, raw_request, attempt, lambda text: self.tell(turn, "progress", text),
+                    provider_mode, set(refs), before_transfer=before_transfer if requires_execution else None,
                 )
             if contains_credentials(result["message"]) or (
                 result["command"] and contains_credentials(result["command"])
@@ -209,8 +234,6 @@ class Shell:
                 self.tell(turn, "error", message)
             return
 
-        if requires_execution:
-            turn.disclosure = evidence, [row["reference"] for row in refs]
         # Admission settles the attempt independently of whether its result is
         # eligible for the editor under the current grant.
         if not await self.check_disclosure(turn):
@@ -219,7 +242,7 @@ class Shell:
         if result["kind"] == "command":
             turn.proposal = result["command"]
         text = turn.proposal or result["message"]
-        turn.inspection = self.view(request.mode, result["message"], evidence, refs, text, journal.session_ref)
+        turn.inspection = self.view(request.mode, result["message"], turn.evidence, text, journal.session_ref)
         # Follow-ups can reuse ordinary advice. Execution evidence is scoped
         # to an explicit diagnosis or repair and its own current grant.
         if not requires_execution:
@@ -260,21 +283,26 @@ class Shell:
         if native:
             await journal.append("escalated", session=native)
 
-    async def check_disclosure(self, turn, *, offered=False):
+    async def evidence_is_current(self, turn):
         if turn.invalidated:
             return False
-        if turn.disclosure is not None:
-            evidence, references = turn.disclosure
-            current, refs = await self.context(turn.request.execution)
-            if turn.invalidated:
-                return False
-            if current != evidence or [row["reference"] for row in refs] != references:
-                turn.proposal = None
-                turn.inspection = ""
-                turn.insertion_authorized = False
-                self.tell(turn, "withdraw" if offered else "error", "Execution evidence changed; request it again")
-                return False
-        return True
+        original = turn.evidence
+        if original is None:
+            return True
+        current = await self.context(original.execution)
+        return (
+            not turn.invalidated and current is not None and current == original
+            and current.read_position >= original.read_position
+        )
+
+    async def check_disclosure(self, turn, *, offered=False):
+        if await self.evidence_is_current(turn):
+            return True
+        turn.proposal = None
+        turn.inspection = ""
+        turn.insertion_authorized = False
+        self.tell(turn, "withdraw" if offered else "error", EVIDENCE_CHANGED)
+        return False
 
     def start_action(self, turn, action):
         if turn.action is not None and not turn.action.done():
@@ -302,17 +330,45 @@ class Shell:
             except OwnerError:
                 self.tell(turn, "status", "Inserted; Polylogue acknowledgement unavailable")
 
+    async def recall(self, turn):
+        recall = await compact_recall(turn.request.cwd)
+        if turn.invalidated:
+            return
+        if recall is None:
+            message = "Polylogue recall unavailable · scoped brief could not be read"
+            details = []
+        else:
+            status, position, refs, missing, left_out = recall
+            coverage = "degraded" if status == "degraded" or missing or left_out else (
+                "available" if refs else "empty"
+            )
+            message = f"Polylogue recall {coverage} · {len(refs)} references · Ctrl-X Ctrl-P inspects"
+            details = [f"Polylogue position: {dumps(position)}"]
+            details.extend(f"Reference: {dumps(ref)}" for ref in refs)
+            details.extend(f"Missing: {dumps(item)}" for item in missing)
+            details.extend(f"Left out: {dumps(item)}" for item in left_out)
+        turn.inspection = "\n\n".join(["Shell assistant / recall", message, *details]) + "\n"
+        turn.status = "incomplete" if recall is None else "completed"
+        self.tell(turn, "answer", message)
+
     @staticmethod
-    def view(mode, message, evidence, refs, text=None, archive=None):
+    def view(mode, message, execution, text=None, archive=None):
         parts = [f"Shell assistant / {mode}", message]
         if text and text != message:
             parts.append(text)
-        parts.append(f"Evidence coverage: {evidence['coverage']}")
-        if "output" in evidence:
-            parts.append(f"Sinex output: {evidence['output']['state']}")
-        parts.extend(f"{row['reference']}  {row['position']}" for row in refs)
+        if execution is not None:
+            parts.append(f"Sinex execution {execution.execution} at position {execution.read_position}")
+            if execution.source_state:
+                parts.append(f"Sinex source: {execution.source_state}")
+            parts.append(f"Sinex command: {execution.command.state}")
+            if execution.command.origin:
+                parts.append(f"Sinex command origin: {execution.command.origin}")
+            parts.append(f"Sinex output: {execution.output.state}")
+            if execution.output.excerpt_truncated:
+                parts.append("Sinex marked the output excerpt as truncated")
+            parts.extend(execution.references)
         if archive:
-            parts.append(f"Polylogue: {archive}")
+            parts.append(f"Polylogue: {dumps(archive)}")
         return "\n\n".join(parts) + "\n"
 
 

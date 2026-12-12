@@ -185,18 +185,22 @@ class Provider:
             raise ProviderError("failed", "Model temporarily unavailable")
         raise ProviderError("failed", f"Model request failed (HTTP {response.status_code})")
 
-    async def complete(self, fields, attempt, progress, mode, references):
+    async def complete(self, fields, body, attempt, progress, mode, references, *, before_transfer=None):
         if time.monotonic() < self.retry_after:
             raise ProviderError("failed", "Model is cooling down")
         try:
             async with asyncio.timeout(22):
-                counted = await self.client.post("responses/input_tokens", content=encode(fields))
+                count_body = encode(fields)
+                if before_transfer is not None:
+                    await before_transfer()
+                counted = await self.client.post("responses/input_tokens", content=count_body)
                 self.check_status(counted)
                 count = decode(counted.content).get("input_tokens")
                 if type(count) is not int or not 0 < count <= MAX_INPUT:
                     raise ProviderError("failed", "Model context exceeds the shell budget")
                 attempt.input_tokens = count
-                body = request_bytes(fields)
+                if before_transfer is not None:
+                    await before_transfer()
                 async with self.client.stream("POST", "responses", content=body) as response:
                     self.check_status(response)
                     return await self._stream(response, attempt, progress, mode, references)

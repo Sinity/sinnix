@@ -38,6 +38,7 @@ output = sys.stdout.buffer
 proposal = os.environ["TEST_PROPOSAL"]
 encoded = base64.b64encode(proposal.encode())
 pending_at_insert = False
+withdraw_at_insert = False
 
 for raw in sys.stdin.buffer:
     fields = raw.rstrip(b"\n").decode().split("\t")
@@ -50,7 +51,11 @@ for raw in sys.stdin.buffer:
             while not (root / "release-insert").exists():
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
-        output.write(f"{fields[1]}\tinsert\t".encode() + encoded + b"\n")
+        if withdraw_at_insert:
+            reason = base64.b64encode(b"Execution evidence changed")
+            output.write(f"{fields[1]}\twithdraw\t".encode() + reason + b"\n")
+        else:
+            output.write(f"{fields[1]}\tinsert\t".encode() + encoded + b"\n")
         output.flush()
         (root / "insert-replied").touch()
         continue
@@ -69,6 +74,7 @@ for raw in sys.stdin.buffer:
         output.flush()
         continue
     pending_at_insert = prompt == "insert-pending"
+    withdraw_at_insert = prompt == "insert-withdrawn"
     frame = f"{request}\tcommand\t".encode() + encoded + b"\n"
     if prompt == "wrong":
         frame = b"999:999:999\tcommand\t" + encoded + b"\n"
@@ -116,7 +122,8 @@ for map in emacs viins vicmd; do
 done
 """)
         env = {
-            **os.environ,
+            "PATH": os.environ["PATH"],
+            **{key: os.environ[key] for key in ("TEST_AUTOSUGGEST", "TEST_HIGHLIGHT") if key in os.environ},
             "HOME": str(root),
             "ZDOTDIR": str(root),
             "TERM": "xterm-256color",
@@ -277,15 +284,28 @@ def test_answer_does_not_insert(tmp_path):
 
 
 
-def test_editor_changes_while_insert_is_waiting_for_authorization(tmp_path):
+@pytest.mark.parametrize("edit,buffer", [(b"-edited", "insert-pending-edited"), (b"x\x7f", "insert-pending")])
+def test_editor_changes_while_insert_is_waiting_for_authorization(tmp_path, edit, buffer):
     with open_editor(tmp_path) as editor:
         editor.send(b"insert-pending" + PROPOSE)
         editor.expect(b"Ctrl-X Ctrl-Y inserts")
         editor.send(INSERT)
         editor.wait(lambda: (tmp_path / "checking-insert").exists())
-        editor.send(b"-edited")
-        editor.buffer("insert-pending-edited")
+        editor.send(edit)
+        editor.buffer(buffer)
         (tmp_path / "release-insert").touch()
         editor.wait(lambda: (tmp_path / "insert-replied").exists())
-        editor.buffer("insert-pending-edited")
+        editor.buffer(buffer)
+        assert not any(row[0] == "accept" for row in editor.records())
+
+
+def test_withdrawn_proposal_cannot_insert(tmp_path):
+    with open_editor(tmp_path) as editor:
+        editor.send(b"insert-withdrawn" + PROPOSE)
+        editor.expect(b"Ctrl-X Ctrl-Y inserts")
+        editor.send(INSERT)
+        editor.expect(b"Execution evidence changed")
+        editor.send(INSERT)
+        editor.expect(b"No current Shell AI proposal")
+        editor.buffer("insert-withdrawn")
         assert not any(row[0] == "accept" for row in editor.records())

@@ -1,26 +1,38 @@
 import asyncio
 import base64
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from main import Request, Shell
-from owners import Journal, OwnerError
-from provider import MODEL, Attempt, Provider, ProviderError, encode, render_request
+import main
+import privacy
+from main import EVIDENCE_CHANGED, Request, Shell
+from owners import Journal, OwnerError, compact_recall, execution_context
+from provider import MODEL, Attempt, Provider, ProviderError, encode, render_request, request_bytes
+
+
+@pytest.fixture(autouse=True)
+def credential_environment(monkeypatch):
+    environ = {}
+    monkeypatch.setattr(privacy, "os", SimpleNamespace(environ=environ))
+    return environ
+
+
+def fixture_provider(handler):
+    provider = Provider.__new__(Provider)
+    provider.retry_after = 0
+    provider.client = httpx.AsyncClient(base_url="http://fixture/v1/", transport=httpx.MockTransport(handler))
+    return provider
 
 
 async def run_with_provider(handler, mode="propose"):
-    provider = Provider("fixture")
-    await provider.client.aclose()
-    provider.client = httpx.AsyncClient(
-        base_url="https://fixture/v1/", transport=httpx.MockTransport(handler),
-    )
+    provider = fixture_provider(handler)
     attempt = Attempt()
     try:
-        answer = await provider.complete(
-            render_request(mode, "synthetic question", {}, []), attempt, lambda _: None, mode, set(),
-        )
+        fields = render_request(mode, "synthetic question", {}, [])
+        answer = await provider.complete(fields, request_bytes(fields), attempt, lambda _: None, mode, set())
         return answer, attempt
     finally:
         await provider.close()
@@ -96,10 +108,11 @@ def test_shell_archives_before_offer_and_only_records_explicit_insertion():
         output = []
 
         class Fixture:
-            async def complete(self, fields, attempt, progress, mode, references):
+            async def complete(self, fields, body, attempt, progress, mode, references, *, before_transfer):
                 assert archive.frames[-1]["event"]["kind"] == "request"
                 raw = base64.b64decode(archive.frames[-1]["event"]["raw_base64"])
-                assert json.loads(raw)["stream"]
+                assert raw == body and json.loads(raw)["stream"]
+                assert before_transfer is None
                 return {"kind": "command", "command": "printf '%s\\n' fixture",
                         "message": "Print fixture", "references": []}
 
@@ -132,7 +145,7 @@ def test_cancelled_attempt_gets_terminal_receipt_and_new_request_remains_current
         output = []
 
         class Fixture:
-            async def complete(self, fields, attempt, progress, mode, references):
+            async def complete(self, fields, body, attempt, progress, mode, references, *, before_transfer):
                 if not active.is_set():
                     active.set()
                     await asyncio.Future()
@@ -170,60 +183,91 @@ def test_admission_retry_reuses_identical_input():
     asyncio.run(test())
 
 
-def test_secret_prefilter(monkeypatch):
-    monkeypatch.setenv("SYNTHETIC_TOKEN", "fixture-secret-abcdefghijkl")
+def test_secret_prefilter(credential_environment):
+    credential_environment["SYNTHETIC_TOKEN"] = "fixture-secret-abcdefghijkl"
     fields = ["propose", "-", "L3RtcA==", base64.b64encode(b"print fixture-secret-abcdefghijkl").decode()]
     with pytest.raises(ValueError, match="credential-shaped"):
         Request.parse("1:1:1", fields)
 
 
-def test_exact_execution_projection_withholds_ungranted_contents(monkeypatch):
-    from owners import execution_context
+EXECUTION = "01900000-0000-7000-8000-000000000001"
+COMMAND_REF = "sinex:ev/01900000-0000-7000-8000-000000000002"
+OUTPUT_REF = "sinex:ev/01900000-0000-7000-8000-000000000003"
+REPLACEMENT_REF = "sinex:ev/01900000-0000-7000-8000-000000000004"
 
-    exact = "01900000-0000-7000-8000-000000000001"
-    reference = "sinex:ev/01900000-0000-7000-8000-000000000002"
-    monkeypatch.delenv("SINNIX_SHELL_AI_EXECUTION_CONTENTS", raising=False)
 
-    async def command(binary, mode, execution, *options):
-        assert (binary, mode, execution, options) == ("sinexctl", "execution", exact, ())
-        return {
-            "execution": exact, "read_position": 7,
-            "command": {"state": "reported", "exit_code": 1, "reference": reference,
-                        "text": "Contents erroneously returned without a grant"},
-            "output": {"state": "partial", "text": "Output must stay local"},
-        }
-
-    evidence, refs = asyncio.run(execution_context(exact, command=command))
-    assert evidence["command"] == {
-        "state": "reported", "reference": reference, "exit_code": 1, "contents": "withheld",
+def execution_reply():
+    return {
+        "execution": EXECUTION, "read_position": 7, "source_state": None,
+        "command": {"state": "reported", "exit_code": -9, "reference": COMMAND_REF, "origin": "unknown"},
+        "output": {"state": "partial", "reference": OUTPUT_REF},
     }
-    assert evidence["output"] == {"state": "partial", "contents": "withheld"}
-    assert refs == [{"owner": "sinex", "reference": reference, "position": 7}]
 
 
-def test_wrong_execution_and_credential_output(monkeypatch):
-    from owners import execution_context
-
-    exact = "01900000-0000-7000-8000-000000000001"
+def test_execution_projection_keeps_origin_and_withholds_excerpt_retention(monkeypatch):
+    # The previous cloud excerpt opt-in has no independent retention authority.
     monkeypatch.setenv("SINNIX_SHELL_AI_EXECUTION_CONTENTS", "1")
 
-    async def command(binary, mode, execution, *options):
-        assert options == ("--include-contents",)
+    async def command(*args):
+        assert args == ("sinexctl", "execution", EXECUTION)
+        reply = execution_reply()
+        reply["command"].update(text="synthetic command", cwd="/fixture")
+        reply["output"].update(text="secret=SYNTHETIC_CREDENTIAL", excerpt_truncated=True)
+        return reply
+
+    observed = asyncio.run(execution_context(EXECUTION, command=command))
+    assert observed.execution == EXECUTION
+    assert observed.read_position == 7
+    assert observed.command.origin == "unknown"
+    assert observed.output.excerpt_truncated is True
+    assert observed.references == (COMMAND_REF, OUTPUT_REF)
+    assert observed.command.metadata() == {
+        "state": "reported", "reference": COMMAND_REF, "exit_code": -9, "contents": "withheld",
+    }
+    assert observed.output.metadata() == {
+        "state": "partial", "reference": OUTPUT_REF, "contents": "withheld",
+    }
+
+
+@pytest.mark.parametrize("state,position", [
+    ("unobserved", 0), ("excluded", 0), ("incomplete", 37), ("conflict", 37),
+])
+def test_negative_execution_coverage_keeps_its_cut_and_source_state(state, position):
+    source = "excluded" if state == "excluded" else None
+
+    async def command(*_):
         return {
-            "execution": exact, "read_position": 7,
-            "command": {"state": "reported", "text": "false",
-                        "reference": "sinex:ev/01900000-0000-7000-8000-000000000002"},
-            "output": {"state": "complete", "text": "secret=SYNTHETIC_CREDENTIAL",
-                       "reference": "sinex:ev/01900000-0000-7000-8000-000000000003"},
+            "execution": EXECUTION, "read_position": position, "source_state": source,
+            "command": {"state": state}, "output": {"state": state},
         }
 
-    evidence, _ = asyncio.run(execution_context(exact, command=command))
-    assert evidence["command"]["text"] == "false"
-    assert evidence["output"]["state"] == "complete"
-    assert evidence["output"]["contents"] == "withheld"
-    assert "text" not in evidence["output"]
-    sibling = "01900000-0000-7000-8000-000000000009"
-    assert asyncio.run(execution_context(sibling, command=command)) == ({"coverage": "unavailable"}, [])
+    observed = asyncio.run(execution_context(EXECUTION, command=command))
+    assert observed.read_position == position
+    assert observed.references == ()
+    assert observed.source_state == source
+    assert observed.command.state == observed.output.state == state
+
+
+@pytest.mark.parametrize("section,field,value", [
+    (None, "execution", "01900000-0000-7000-8000-000000000009"),
+    (None, "read_position", 0),
+    (None, "source_state", "excluded"),
+    ("command", "reference", None),
+    ("command", "origin", "human"),
+    ("command", "state", "partial"),
+    ("output", "state", "reported"),
+    ("output", "reference", None),
+    ("output", "reference", "sinex:ev/not-an-observation"),
+    ("output", "reference", COMMAND_REF),
+    ("output", "excerpt_truncated", "false"),
+])
+def test_malformed_execution_arms_fail_closed(section, field, value):
+    async def command(*_):
+        reply = execution_reply()
+        (reply if section is None else reply[section])[field] = value
+        return reply
+
+    assert asyncio.run(execution_context(EXECUTION, command=command)) is None
 
 
 def test_reject_sibling_archive_receipt():
@@ -244,92 +288,218 @@ def test_reject_sibling_archive_receipt():
 
 
 
-def test_compact_recall_carries_owner_cut_and_stays_local():
-    from owners import compact_recall
+BRIEF_POSITION = {"index_instance": "fixture", "index": 7, "inputs": 3, "authored": 2, "queries": 1}
+BRIEF_MISSING = [{"kind": "files_not_read", "count": 4, "at_least": True}]
+BRIEF_LEFT_OUT = [{"item": "older sessions", "reason": "outside compact selection"}]
+
+
+def brief_envelope(refs, missing, left_out):
+    brief = {
+        "coverage": {"position": BRIEF_POSITION, "missing": missing},
+        "prepared": {"refs": refs, "left_out": left_out, "text": "synthetic brief body"},
+    }
+    step = {"verb": "brief", "outcome": {"status": "done", "reply": {"kind": "brief", "reply": brief}}}
+    return {"outcome": "degraded", "value": {"kind": "steps", "reply": {"steps": [step]}}}
+
+
+@pytest.mark.parametrize("missing_only", [False, True])
+def test_compact_recall_carries_owner_cut_and_stays_local(monkeypatch, missing_only):
+    refs = [] if missing_only else [f"session:codex:fixture-{i}" for i in range(9)] + [
+        "session:codex:" + "long" * 150 + "\x1b[31m",
+    ]
+    left_out = [] if missing_only else BRIEF_LEFT_OUT
 
     async def call(*args):
         assert args == ("brief", "--cwd", "/tmp", "--compact", "--budget", "512")
-        brief = {
-            "coverage": {"position": {"inputs": 3}, "missing": [{"reason": "fixture gap"}]},
-            "prepared": {"refs": ["session:codex:fixture"], "left_out": [], "text": "private source"},
-        }
-        return {
-            "outcome": "ok", "value": {"reply": {"steps": [
-                {"outcome": {"reply": {"reply": brief}}},
-            ]}},
-        }
+        return brief_envelope(refs, BRIEF_MISSING, left_out)
 
-    coverage, refs = asyncio.run(compact_recall("/tmp", call=call))
-    assert coverage == "partial"
-    assert refs == [{"owner": "polylogue", "reference": "session:codex:fixture", "position": {"inputs": 3}}]
+    async def recall(cwd):
+        return await compact_recall(cwd, call=call)
+
+    async def test():
+        assert await recall("/tmp") == ("degraded", BRIEF_POSITION, refs, BRIEF_MISSING, left_out)
+        archive, output, views = Archive(), [], []
+
+        async def overlay(text):
+            views.append(text)
+            return True
+
+        monkeypatch.setattr(main, "compact_recall", recall)
+        monkeypatch.setattr(main, "inspect", overlay)
+        shell = Shell(object(), context=object(), journal=lambda session: Journal(session, archive.call),
+                      send=lambda *frame: output.append(frame))
+        await shell.request(Request("1:1:1", "recall", None, "/tmp", ""))
+        await shell.turn.task
+        assert output[-1][1] == "answer"
+        assert f"degraded · {len(refs)} references" in output[-1][2]
+        await shell.inspect(shell.turn)
+        [view] = views
+        assert view.count(json.dumps(BRIEF_POSITION)) == 1
+        assert json.dumps(BRIEF_MISSING[0]) in view
+        if refs:
+            assert json.dumps(BRIEF_LEFT_OUT[0]) in view
+            assert all(json.dumps(ref) in view for ref in refs)
+        assert "\x1b" not in view and "synthetic brief body" not in view
+        assert archive.frames == []
+
+    asyncio.run(test())
 
 
+def test_recall_distinguishes_unavailable_from_empty(monkeypatch):
+    async def wrong_arm(*_):
+        envelope = brief_envelope([], [], [])
+        envelope["value"]["reply"]["steps"][0]["outcome"]["reply"]["kind"] = "read"
+        return envelope
 
-@pytest.mark.parametrize("revoke_at", (None, "provider", "outcome_ack", "insert", "inspect"))
-def test_repair_checks_current_grant_after_archiving_the_completed_result(revoke_at):
+    async def recall(cwd):
+        return await compact_recall(cwd, call=wrong_arm)
+
+    async def test():
+        monkeypatch.setattr(main, "compact_recall", recall)
+        output = []
+        shell = Shell(object(), send=lambda *frame: output.append(frame))
+        await shell.request(Request("1:1:1", "recall", None, "/tmp", ""))
+        await shell.turn.task
+        assert output[-1][2] == "Polylogue recall unavailable · scoped brief could not be read"
+        assert shell.turn.status == "incomplete"
+
+    asyncio.run(test())
+
+
+@pytest.mark.parametrize("change,calls,outcome", [
+    (None, ["count", "inference"], "completed"),
+    ("admission", [], "failed"),
+    ("lost_admission", [], None),
+    ("count", ["count"], "failed"),
+    ("inference", ["count", "inference"], "completed"),
+    ("outcome_ack", ["count", "inference"], "completed"),
+    ("inspect", ["count", "inference"], "completed"),
+    ("insert", ["count", "inference"], "completed"),
+    ("changed_origin", ["count"], "failed"),
+    ("late_terminal", ["count"], "failed"),
+    ("replacement", ["count"], "failed"),
+    ("earlier_position", ["count"], "failed"),
+])
+def test_repair_rechecks_after_waits_before_transfer_and_editor_access(change, calls, outcome, monkeypatch):
     async def test():
         archive = Archive()
-        exact = "01900000-0000-7000-8000-000000000001"
-        ref = "sinex:ev/01900000-0000-7000-8000-000000000002"
-        output = []
+        output, calls_made, views, admission_bodies = [], [], [], []
         reads = 0
         granted = True
+        original = execution_reply()
 
         async def admit(*args, body):
             nonlocal granted
+            kind = json.loads(body)["event"]["kind"]
+            if kind == "request":
+                admission_bodies.append(body)
+            await asyncio.sleep(0)
+            if kind == "request" and change == "lost_admission":
+                raise OwnerError("synthetic lost receipt")
             reply = await archive.call(*args, body=body)
-            if revoke_at == "outcome_ack" and json.loads(body)["event"]["kind"] == "outcome":
+            if (change, kind) in {("admission", "request"), ("outcome_ack", "outcome")}:
                 granted = False
             return reply
 
-        async def context(execution):
+        async def scoped_read(*args):
             nonlocal reads
-            assert execution == exact
+            assert args == ("sinexctl", "execution", EXECUTION)
             reads += 1
             if not granted:
-                return {"coverage": "unavailable"}, []
-            return {"coverage": "available", "output": {"state": "complete", "reference": ref}}, [
-                {"owner": "sinex", "reference": ref, "position": 10},
+                raise OwnerError("synthetic grant withdrawn")
+            reply = execution_reply()
+            # Every successful check sees an unrelated head advance.
+            reply["read_position"] = original["read_position"] + reads - 1
+            if change == "late_terminal" and not calls_made:
+                reply["output"] = {"state": "unobserved"}
+            if "count" in calls_made:
+                if change == "changed_origin":
+                    reply["command"]["origin"] = "automation"
+                if change == "replacement":
+                    reply["output"]["reference"] = REPLACEMENT_REF
+                if change == "earlier_position":
+                    reply["read_position"] = 6
+            return reply
+
+        async def transport(request):
+            nonlocal granted
+            event = archive.frames[-1]["event"]
+            assert event["kind"] == "request"
+            archived = base64.b64decode(event["raw_base64"])
+            count = request.url.path.endswith("/input_tokens")
+            if count:
+                count_body = json.loads(archived)
+                for key in ("stream", "store", "max_output_tokens"):
+                    del count_body[key]
+                assert request.content == encode(count_body)
+            else:
+                assert request.content == archived
+            evidence = json.loads(json.loads(request.content)["input"])["evidence"]
+            assert evidence["command"]["reference"] == COMMAND_REF
+            assert "origin" not in evidence["command"]
+            refs = [COMMAND_REF] if change == "late_terminal" else [COMMAND_REF, OUTPUT_REF]
+            assert event["evidence"] == [
+                {"owner": "sinex", "reference": ref, "position": original["read_position"]} for ref in refs
             ]
-
-        class Fixture:
-            async def complete(self, fields, attempt, progress, mode, references):
-                nonlocal granted
-                assert mode == "propose" and references == {ref}
-                assert json.loads(fields["input"])["evidence"]["output"]["reference"] == ref
-                assert archive.frames[-1]["event"]["evidence"] == [
-                    {"owner": "sinex", "reference": ref, "position": 10},
-                ]
-                if revoke_at == "provider":
-                    granted = False
-                return {"kind": "command", "command": "printf %s fixture",
-                        "message": "Print fixture", "references": [ref]}
-
-        shell = Shell(Fixture(), context=context, journal=lambda session: Journal(session, admit),
-                      send=lambda *frame: output.append(frame))
-        await shell.request(Request("1:1:1", "repair", exact, "/tmp", ""))
-        await shell.turn.task
-        assert reads == 2
-        assert archive.frames[-1]["event"] == {
-            "kind": "outcome", "status": "completed",
-            "result": {"kind": "command", "command": "printf %s fixture"},
-        }
-        if revoke_at in {"provider", "outcome_ack"}:
-            assert output[-1] == ("1:1:1", "error", "Execution evidence changed; request it again")
-            assert not any(frame[1] == "command" for frame in output)
-        else:
-            assert output[-1] == ("1:1:1", "command", "printf %s fixture")
-            if revoke_at == "insert":
+            assert evidence["output"]["state"] == ("unobserved" if change == "late_terminal" else "partial")
+            operation = "count" if count else "inference"
+            calls_made.append(operation)
+            await asyncio.sleep(0)
+            if change == operation:
                 granted = False
-                await shell.authorize_insert(shell.turn)
-            elif revoke_at == "inspect":
+            return fixture_model(request, references=refs)
+
+        async def overlay(text):
+            views.append(text)
+            return True
+
+        monkeypatch.setattr(main, "inspect", overlay)
+        provider = fixture_provider(transport)
+        try:
+            shell = Shell(provider, context=lambda execution: execution_context(execution, command=scoped_read),
+                          journal=lambda session: Journal(session, admit), send=lambda *frame: output.append(frame))
+            await shell.request(Request("1:1:1", "repair", EXECUTION, "/tmp", ""))
+            await shell.turn.task
+            assert calls_made == calls
+            assert reads == (1 if outcome is None else len(calls) + 2)
+            events = [row["event"] for row in archive.frames]
+            if outcome is None:
+                assert not events and len(admission_bodies) == 2
+                assert admission_bodies[0] == admission_bodies[1]
+                assert output[-1][1] == "error"
+                return
+            assert events[-1]["status"] == outcome
+            assert any(event["kind"] == "chunk" for event in events) == ("inference" in calls)
+            if outcome == "failed" or change in {"inference", "outcome_ack"}:
+                assert output[-1][1:] == ("error", EVIDENCE_CHANGED)
+                assert not any(kind == "command" for _, kind, _ in output)
+                return
+
+            assert output[-1][1] == "command"
+            await shell.accept(shell.turn)
+            assert archive.frames[-1]["event"]["kind"] == "outcome"
+            if change == "inspect":
                 granted = False
-                await shell.inspect(shell.turn)
-            if revoke_at:
-                assert output[-1] == ("1:1:1", "withdraw", "Execution evidence changed; request it again")
+            await shell.inspect(shell.turn)
+            assert len(views) == (0 if change == "inspect" else 1)
+            if views:
+                assert f"{EXECUTION} at position 7" in views[0]
+                assert "Sinex command origin: unknown" in views[0]
+                assert COMMAND_REF in views[0] and OUTPUT_REF in views[0]
+            if change == "insert":
+                granted = False
+            await shell.authorize_insert(shell.turn)
+            await shell.accept(shell.turn)
+            if change:
+                assert output[-1][1:] == ("withdraw", EVIDENCE_CHANGED)
                 assert not shell.turn.inspection
-        await shell.accept(shell.turn)
-        assert archive.frames[-1]["event"]["kind"] == "outcome"
+                assert archive.frames[-1]["event"]["kind"] == "outcome"
+            else:
+                assert output[-2][1] == "insert"
+                assert archive.frames[-1]["event"]["kind"] == "proposal_accepted"
+                assert reads == 6
+        finally:
+            await provider.close()
 
     asyncio.run(test())
 
@@ -355,8 +525,6 @@ def test_managed_owner_program_wins_over_path(tmp_path, monkeypatch):
 def test_execution_read_has_no_ambient_http_fallback(tmp_path, monkeypatch):
     import sys
 
-    from owners import execution_context
-
     marker = tmp_path / "started"
     executable = tmp_path / "sinexctl"
     executable.write_text(
@@ -367,5 +535,5 @@ def test_execution_read_has_no_ambient_http_fallback(tmp_path, monkeypatch):
     monkeypatch.setenv("SINEX_ENDPOINT", "http://127.0.0.1:1")
     monkeypatch.delenv("SINNIX_SHELL_AI_SINEXCTL", raising=False)
     exact = "01900000-0000-7000-8000-000000000001"
-    assert asyncio.run(execution_context(exact)) == ({"coverage": "unavailable"}, [])
+    assert asyncio.run(execution_context(exact)) is None
     assert not marker.exists()
