@@ -33,9 +33,11 @@ The host's `sinnix-cargo-cache.service` checks that `/mnt/nvme-1tb/development/c
 `sinnix-cargo-target` selects a stable target per real checkout path there. Its installed
 default and the provisioning unit use the same configured Realm root. Polylogue and
 Sinex devshells use it when installed; other hosts retain the ordinary `target/`
-fallback. An explicit `CARGO_TARGET_DIR` selects a deliberate distinct target. Direnv
-uses the same selection for both projects, and AgentCTL forwards their declared
-inherited target through `nix develop --command`. Devkit resolves Cargo's actual
+fallback. Direnv uses the same selection for both projects. AgentCTL leaves a
+parent shell's managed `CARGO_TARGET_DIR` behind when entering a project's
+Nix shell. The job selects its own checkout's target, even when the caller
+already selected it but has yet to seed it. Custom paths and explicit
+descriptor overrides keep their usual precedence. Devkit resolves Cargo's actual
 target for test/report handling. Durable run history, Sinex service/test state
 and independently retained historical binaries keep their current owners.
 

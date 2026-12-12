@@ -1948,6 +1948,48 @@ def test_a_lane_descriptor_without_a_workspace_table_reads_origin_master(
     assert fake_pueue.task(started["task_id"]).group == "compile"
 
 
+@pytest.mark.parametrize("same_checkout", [True, False])
+def test_nix_job_reselects_its_managed_cargo_target(
+    fake_pueue, config, project_root, tmp_path, monkeypatch, same_checkout
+):
+    descriptor = project_root / ".agentctl/project.toml"
+    descriptor.write_text(
+        descriptor.read_text()
+        .replace('kind = "plain"', 'kind = "nix-develop"\ncache_inputs = ["marker"]')
+        .replace('inherit = ["PATH"]', 'inherit = ["PATH", "CARGO_TARGET_DIR"]')
+    )
+    project = load_project_adapter(project_root)
+    workspace = tmp_path / "worktree"
+    workspace.mkdir()
+    cache = tmp_path / "cargo"
+    config = replace(
+        config, inherited_environment={"SINNIX_CARGO_CACHE_ROOT": str(cache)}
+    )
+    parent = workspace if same_checkout else project_root
+    key = hashlib.sha256(os.fsencode(parent)).hexdigest()[:32]
+    slot = cache / str(os.getuid()) / key
+    if not same_checkout:
+        (slot / "target").mkdir(parents=True)
+        (slot / "checkout").write_text(f"{parent}\n")
+    monkeypatch.setenv("CARGO_TARGET_DIR", str(slot / "target"))
+    monkeypatch.setenv("CODEX_THREAD_ID", "fixture-thread")
+
+    started = launch.start_operation(
+        config, project, project.operation("check"), workspace=workspace
+    )
+    written = read_launch(config, fake_pueue.task(started["task_id"]))
+
+    assert written["working_directory"] == str(workspace)
+    assert written["caller"] == {"harness": "codex", "session": "fixture-thread"}
+    assert written["argv"] == ["agentctl-devenv", "--input=marker", "--", "true"]
+    assert "CARGO_TARGET_DIR" not in written["environment"]
+    assert os.environ["CARGO_TARGET_DIR"] == str(slot / "target")
+    if same_checkout:
+        assert not slot.exists()  # Selection and seeding stay with the job shell.
+    else:
+        assert (slot / "checkout").read_text() == f"{parent}\n"
+
+
 @pytest.mark.parametrize("cached", [False, True])
 def test_operation_environment_reaches_shell_entry_without_changing_other_operations(
     fake_pueue, config, project_root, tmp_path, cached, monkeypatch

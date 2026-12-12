@@ -21,6 +21,7 @@ from typing import Any, Callable, Sequence
 
 from . import gitcmd, pueue, worktrees
 from .config import Config
+from .environment import cargo_cache_root
 
 # Directory names, directly inside a checkout, that hold regenerable output.
 IN_TREE_OUTPUT = (
@@ -57,7 +58,7 @@ def cargo_cache_entries(path: Path) -> list[Path]:
     `sinnix-cargo-target` keys the entry by the checkout's real path. A
     removal that was interrupted leaves it under the `.evicting.` name.
     """
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
+    root = cargo_cache_root()
     key = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:32]
     parent = root / str(os.getuid())
     entries = []
@@ -261,7 +262,7 @@ def cache_free_bytes() -> int:
     commits; `sync -f` commits this filesystem alone, so a removal shows in
     the next reading instead of half a minute later.
     """
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
+    root = cargo_cache_root()
     subprocess.run(["sync", "-f", str(root)], check=False, timeout=120)
     stat = os.statvfs(root)
     return stat.f_bavail * stat.f_frsize

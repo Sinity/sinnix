@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from agentctl.config import Config, ConfigError, load_config, resolve_project
 from agentctl.projects import (
     ProjectCatalog,
     ProjectConfigError,
+    ProjectEnvironment,
     ProjectEnvironmentError,
     load_project_adapter,
 )
@@ -476,9 +478,42 @@ def test_operation_environment_rejects_invalid_values(project_root, value):
         )
 
 
-def test_operation_values_override_project_policy_and_satisfy_required_values():
-    from agentctl.projects import ProjectEnvironment
+def test_only_automatic_cargo_slots_are_local_to_a_nix_shell(tmp_path, monkeypatch):
+    environment = ProjectEnvironment(
+        kind="nix-develop",
+        command=("nix", "develop", "--command"),
+        inherit=("CARGO_TARGET_DIR",),
+        unset=(),
+    )
+    cache = tmp_path / "cargo"
+    monkeypatch.setenv("SINNIX_CARGO_CACHE_ROOT", str(cache))
+    key = "a" * 32
+    parent = cache / str(os.getuid())
+    for custom in (
+        "target",
+        str(tmp_path / key / "target"),
+        str(parent / "custom" / "target"),
+        str(parent / key / "bench"),
+    ):
+        monkeypatch.setenv("CARGO_TARGET_DIR", custom)
+        assert environment.values()["CARGO_TARGET_DIR"] == custom
 
+    selected = str(parent / key / "target")
+    monkeypatch.setenv("CARGO_TARGET_DIR", selected)
+    moved = {"SINNIX_CARGO_CACHE_ROOT": str(tmp_path / "new-cache")}
+    assert "CARGO_TARGET_DIR" not in environment.values(host_values=moved)
+    direct = replace(environment, kind="direct", command=("env",))
+    assert direct.values()["CARGO_TARGET_DIR"] == selected
+    required = replace(environment, require=("CARGO_TARGET_DIR",))
+    with pytest.raises(ProjectEnvironmentError, match="CARGO_TARGET_DIR"):
+        required.values()
+    declared = replace(required, declared=(("CARGO_TARGET_DIR", "project"),))
+    assert declared.values()["CARGO_TARGET_DIR"] == "project"
+    override = required.values(operation_values={"CARGO_TARGET_DIR": "target"})
+    assert override["CARGO_TARGET_DIR"] == "target"
+
+
+def test_operation_values_override_project_policy_and_satisfy_required_values():
     environment = ProjectEnvironment(
         kind="plain",
         command=("env",),

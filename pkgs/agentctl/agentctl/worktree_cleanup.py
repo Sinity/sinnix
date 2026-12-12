@@ -12,6 +12,7 @@ from typing import Any, Iterator, Sequence
 
 from . import gitcmd, github, pueue, worktrees
 from .config import Config
+from .environment import cargo_cache_root
 from .projects import ProjectAdapter
 from .worktrees import Worktree, WorktreeError
 
@@ -165,7 +166,7 @@ def _checkout_changes(project: ProjectAdapter, path: Path) -> str | None:
 
 def _external_cache(path: Path) -> Path | None:
     """The compiler selector's exact directory for this checkout."""
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
+    root = cargo_cache_root()
     key = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:32]
     parent = root / str(os.getuid()) / key
     if not parent.exists() and not parent.is_symlink():

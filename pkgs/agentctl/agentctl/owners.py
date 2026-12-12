@@ -22,6 +22,7 @@ from typing import Any
 
 from . import build_output, pueue
 from .config import Config
+from .environment import cargo_cache_root
 from .job_queries import job_id_of
 from .launch_input import scratch_root
 
@@ -260,7 +261,7 @@ def worktree_rows(roots: Iterable[Path]) -> list[dict[str, Any]]:
 
 
 def cargo_rows() -> list[dict[str, Any]]:
-    root = Path(os.environ.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo"))
+    root = cargo_cache_root()
     rows = []
     directory = root / str(os.getuid())
     for entry in sorted(directory.iterdir()) if directory.is_dir() else []:

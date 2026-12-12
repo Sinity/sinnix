@@ -464,6 +464,10 @@ For `kind = "nix-develop"`, `cache_inputs` lists the repository-relative
 files and directories that determine the default development shell.
 AgentCTL reuses the evaluated environment for the checkout until one of
 those inputs or the Nix version changes. Its shell hook runs on each entry.
+For these Nix shells, an inherited `CARGO_TARGET_DIR` in the host selector's
+`<cache>/<uid>/<checkout hash>/target` slot is local to the parent shell.
+The job shell selects and prepares [its own target](worktree-cleanup.md#compiler-targets).
+Custom inherited paths and explicit project or operation values still apply.
 
 `[workspace]` optionally declares `root` and `default_base`. Operations choose their
 own resources and argument requirements; a caller picks the checkout with

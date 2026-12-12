@@ -1,9 +1,29 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 
 DEFAULT_PATH = "/run/current-system/sw/bin"
+
+
+def cargo_cache_root(source: Mapping[str, str] = os.environ) -> Path:
+    return Path(
+        source.get("SINNIX_CARGO_CACHE_ROOT", "/mnt/nvme-1tb/development/cargo")
+    )
+
+
+def managed_cargo_target(source: Mapping[str, str]) -> bool:
+    """Recognize the selector's per-checkout slot even before its first build."""
+    target = Path(source.get("CARGO_TARGET_DIR", ""))
+    if target.name != "target" or not re.fullmatch("[0-9a-f]{32}", target.parent.name):
+        return False
+    # A long-lived caller can still have the previous host root.
+    return any(
+        target.parent.parent == cargo_cache_root(env) / str(os.getuid())
+        for env in (source, os.environ)
+    )
 
 
 def build_environment(

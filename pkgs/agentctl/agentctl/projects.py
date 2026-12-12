@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from .environment import build_environment
+from .environment import build_environment, managed_cargo_target
 from .launch_input import supported_unit_property
 from .limits import (
     DECLARABLE_RESULT_KINDS,
@@ -122,6 +122,11 @@ class ProjectEnvironment:
         # descriptor values still select custom deployments.
         source = dict(os.environ)
         source.update(host_values or {})
+        # A parent shell's selection belongs to that checkout. Even in the
+        # same checkout inheriting it as an override skips lazy preparation.
+        # Let the job's shell select again before Cargo takes its build lock.
+        if self.kind == NIX_DEVELOP_KIND and managed_cargo_target(source):
+            del source["CARGO_TARGET_DIR"]
         environment = build_environment(
             inherit=self.inherit,
             unset=self.unset,
