@@ -1,0 +1,83 @@
+diff --git a/crates/sinex-session/src/main.rs b/crates/sinex-session/src/main.rs
+index dd70931d2..d5b2a438e 100644
+--- a/crates/sinex-session/src/main.rs
++++ b/crates/sinex-session/src/main.rs
+@@ -427,3 +427 @@ async fn produce(
+-                source
+-                    .spec()
+-                    .event_types
++                live::publication_kinds(source.spec(), &context)
+diff --git a/crates/sinex-sources/src/live.rs b/crates/sinex-sources/src/live.rs
+index ddae8b70b..4bc1be8c1 100644
+--- a/crates/sinex-sources/src/live.rs
++++ b/crates/sinex-sources/src/live.rs
+@@ -362 +362,14 @@ fn extend(
+-fn declaration(lives: &[Live]) -> sinex_protocol::ProducerHello {
++/// Producer hello must describe the active profile, not every kind the
++/// installed parser is capable of reading.
++pub fn publication_kinds<'a>(
++    spec: &'a sinex_source_core::registry::SourceSpec,
++    context: &DiscoveryContext,
++) -> &'a [&'static str] {
++    if spec.name == sources::session_socket::SPEC.name {
++        sources::session_socket::publication_kinds(context)
++    } else {
++        spec.event_types
++    }
++}
++
++fn declaration(lives: &[Live], context: &DiscoveryContext) -> sinex_protocol::ProducerHello {
+@@ -367,3 +380 @@ fn declaration(lives: &[Live]) -> sinex_protocol::ProducerHello {
+-            live.source
+-                .spec()
+-                .event_types
++            publication_kinds(live.source.spec(), context)
+@@ -397 +408 @@ where
+-    let mut declaration = declaration(lives);
++    let mut declaration = declaration(lives, context);
+@@ -418 +429 @@ where
+-                        declaration = self::declaration(lives);
++                        declaration = self::declaration(lives, context);
+diff --git a/crates/sinex-sources/src/sources/session_socket.rs b/crates/sinex-sources/src/sources/session_socket.rs
+index 184325284..8fa4d8e19 100644
+--- a/crates/sinex-sources/src/sources/session_socket.rs
++++ b/crates/sinex-sources/src/sources/session_socket.rs
+@@ -67,3 +67,2 @@ sinex_model::payload_enum! {
+-/// `$SINEX_SESSION_SOCKET`, or `$XDG_RUNTIME_DIR/sinex/session.sock`.
+-pub fn default_path(context: &sinex_source_core::discovery::DiscoveryContext) -> Option<PathBuf> {
+-    let executions = context
++fn execution_only(context: &sinex_source_core::discovery::DiscoveryContext) -> bool {
++    context
+@@ -72,2 +71,17 @@ pub fn default_path(context: &sinex_source_core::discovery::DiscoveryContext) ->
+-        .is_some_and(|mode| mode == "1");
+-    let (variable, name) = if executions {
++        .is_some_and(|mode| mode == "1")
++}
++
++/// Kinds offered to ingress by the selected session-socket profile.
++pub(crate) fn publication_kinds(
++    context: &sinex_source_core::discovery::DiscoveryContext,
++) -> &'static [&'static str] {
++    if execution_only(context) {
++        &["terminal.reported", "command.reported", "capture.gap"]
++    } else {
++        SPEC.event_types
++    }
++}
++
++/// `$SINEX_SESSION_SOCKET`, or `$XDG_RUNTIME_DIR/sinex/session.sock`.
++pub fn default_path(context: &sinex_source_core::discovery::DiscoveryContext) -> Option<PathBuf> {
++    let (variable, name) = if execution_only(context) {
+diff --git a/crates/sinex-sources/src/sources/session_socket/tests.rs b/crates/sinex-sources/src/sources/session_socket/tests.rs
+index eec774fb6..c69223582 100644
+--- a/crates/sinex-sources/src/sources/session_socket/tests.rs
++++ b/crates/sinex-sources/src/sources/session_socket/tests.rs
+@@ -184,0 +185,8 @@ fn scoped_execution_capture_ignores_the_general_socket_and_pending_directory() {
++    assert_eq!(
++        crate::live::publication_kinds(&SPEC, &context),
++        &["terminal.reported", "command.reported", "capture.gap"]
++    );
++    assert_eq!(
++        crate::live::publication_kinds(&SPEC, &Default::default()),
++        SPEC.event_types
++    );
