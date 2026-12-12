@@ -190,17 +190,16 @@ operation, `AGENTCTL_CHECKOUT_ID` and `AGENTCTL_CHECKOUT_HEAD`.
 The same authoritative job identity is exported through the runner-neutral
 `DEVKIT_JOB_RUNNER=agentctl` and `DEVKIT_JOB_ID` interfaces for product tooling.
 
-The wrapper itself is a child of pueued and stays in `pueued.service`, in
-`app.slice` and so outside agent work: an out-of-memory kill takes the job's
-unit, whose score ranks it first ([resource control](resource-control.md)),
-and leaves the wrapper to record it and the daemon to keep every other
-task. The wrapper holds no job output. The unit writes stdout and
-stderr straight to the attempt's files, and the wrapper masks secret values
-in those files in place, one 1 MiB block at a time, so its memory is the
-Python interpreter's (about 25 MiB at most per running job) whatever the job
-prints. A command queued with a bare `pueue add`, without `agentctl-run`,
-runs in `pueued.service` too, outside agent work; an agent CLI started that
-way moves itself to `agent-cli.slice`.
+The wrapper is a child of pueued and stays in `pueued.service` in
+`app.slice`. An out-of-memory kill at the job's own limit or at the shared
+`agent.slice` ceiling is confined to that cgroup. The wrapper can record
+the job's outcome and the daemon can keep serving the queue
+([resource control](resource-control.md)). The job unit writes stdout and
+stderr directly to the attempt's files. The wrapper masks secret values
+in place, reading 1 MiB at a time and keeping enough overlap to match
+across blocks. A command queued with a bare `pueue add` runs in
+`pueued.service` too. An agent CLI started that way moves itself to
+`agent-cli.slice`.
 
 Each invocation gets `jobs/<ref>.attempts/<n>/`:
 

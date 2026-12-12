@@ -103,9 +103,7 @@ rec {
   # switch-to-configuration stops a unit whose definition disappears, and a
   # stopped slice ends everything in it. Removing one of these names is a
   # `boot` activation followed by a reboot, never a `switch`; the switch
-  # operation refuses it (flake/activation-guard.py). agent-ctl-work held
-  # the queue daemon until it moved out of agent.slice; a daemon started
-  # before that move is still in it.
+  # operation refuses it (flake/activation-guard.py).
   slices = {
     system = {
       system.MemoryLow = "${toString systemSliceMemoryLowMiB}M";
@@ -117,7 +115,6 @@ rec {
         "agent-cli"
         "agent-tool"
         "agent-ctl"
-        "agent-ctl-work"
         "agent-ctl-shell"
         "desktop-shell"
         "background"
