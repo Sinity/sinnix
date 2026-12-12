@@ -283,6 +283,41 @@ agentctl job start sinnix agy -- 'Review the last commit in this checkout.'
 
 AgentCTL retains the streamed JSON output and diagnostics with the job.
 
+### Codex workers
+
+The `codex` operation launches one fresh [non-interactive Codex turn](https://developers.openai.com/codex/noninteractive)
+in the selected checkout. Supply task-specific context in the prompt file.
+The launcher sets [`memories.use_memories=false`](https://developers.openai.com/codex/config-reference)
+for this invocation to skip the personal Codex memory prefix. It loads the
+normal user and checkout instructions, hooks, command rules and tools.
+Codex handles request retries within the same invocation.
+
+Use a private output directory per worker. `agentctl job logs TASK` shows
+timestamped launch, turn, first action and later action notices, capacity
+and reconnect notices, terminal status and token totals when reported.
+The output directory holds raw `events.jsonl`, `stderr.log` and the
+structured `final.md`. Read `final.md` after AgentCTL reports success.
+The launcher publishes it only after Codex reports a completed turn and
+exits successfully. Reusing the directory replaces those worker artifacts.
+
+To validate the installed launcher, run one small regression on a disposable
+checkout with a neutral prompt, absolute file paths and an explicit model.
+
+```sh
+agentctl job start sinnix codex --workspace "$checkout" -- "$effort" "$prompt" "$schema" "$out" "$model"
+agentctl job logs "$task" --offset -4096
+agentctl job wait "$task"
+```
+
+Read the logs while the job runs. If Codex encounters a capacity error, check
+that the notice appears before the job ends. Check the final response against
+the schema and run the regression independently. For a memory comparison,
+use fresh turns with the same starting revision, prompt, model, effort and
+check, with memory injection enabled for the baseline. Compare the first
+request's input and cached token counts from native session usage metadata
+where available, then compare whole-turn totals and time to the first
+action. Whole-turn usage also includes later requests and tool results.
+
 ### Reboot recovery
 
 Desktop restore records the task ID, job ID and start timestamp of running

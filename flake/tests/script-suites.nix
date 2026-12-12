@@ -67,6 +67,17 @@
     in
     {
       checks = {
+        codex-worker-suite =
+          pkgs.runCommand "sinnix-codex-worker-suite-check"
+            {
+              nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pytest ])) ];
+              CODEX_WORKER_TEST_EXECUTABLE = "${sinnixScriptRegistry.packageSet.codex-worker}/bin/codex-worker";
+            }
+            ''
+              cp -r ${../../scripts/tests/codex-worker} tests
+              HOME="$TMPDIR/home" python3 -m pytest -q tests
+              touch "$out"
+            '';
         borg-local-dumps-suite = mkScriptSuite {
           name = "sinnix-borg-prune-dumps";
           suiteDir = ../../pkgs/sinnix-borg-prune-dumps/tests;
