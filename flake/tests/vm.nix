@@ -74,13 +74,13 @@ in
             machine.wait_for_unit(f"user@{uid}.service")
             machine.wait_for_unit("polylogue-live.service", "sinity")
             machine.succeed(f"{as_user} systemctl --user is-active --quiet polylogue-live.service")
-            # The CLI exits 6 until the daemon answers on its socket.
-            machine.wait_until_succeeds(
-                f"{as_user} sh -c '/etc/profiles/per-user/sinity/bin/polylogue status --json > /tmp/polylogue-status.json'",
-                timeout=120,
-            )
-            machine.succeed("jq -e 'type == \"object\"' /tmp/polylogue-status.json >/dev/null")
-            machine.succeed("test -S /realm/state/polylogue-live/data/polylogue/daemon.sock")
+            # Type=notify means the first status call can already reach the archive.
+            machine.succeed(f"{as_user} systemctl --user show polylogue-live.service -P Type | grep -Fx notify")
+            machine.succeed(f"{as_user} systemctl --user show polylogue-live.service -P WatchdogUSec | grep -Fx 30s")
+            machine.succeed(f"{as_user} /etc/profiles/per-user/sinity/bin/polylogue status --json > /tmp/polylogue-status.json")
+            machine.succeed("jq -e '.outcome == \"ok\"' /tmp/polylogue-status.json >/dev/null")
+            machine.succeed("test -d /realm/state/polylogue-live/data/polylogue/archive")
+            machine.succeed(f"test -S /run/user/{uid}/polylogue-mcp.sock")
           '';
         };
         transmission-vm = mkVmCheck system {

@@ -33,7 +33,7 @@ let
   genomeSnapshots = "${neoOuterRealm}/.btrfs/genome-snapshots";
 
   # A nested subvolume outside the /realm snapshots, dumped and archived directly.
-  polylogueStateRoot = config.sinnix.services.polylogue.dataDir;
+  inherit (backupCfg) polylogueStateRoot;
   polylogueDbNames = [
     "source.db"
     "embeddings.db"
@@ -683,6 +683,11 @@ in
         and archive freshness and destination capacity alerts are paused. btrbk snapshots and their
         deletion by count stay scheduled either way.
       '';
+    };
+    polylogueStateRoot = lib.mkOption {
+      type = lib.types.str;
+      default = "${config.users.users.${username}.home}/.local/share/polylogue";
+      description = "Retained Polylogue databases and inbox covered by the polylogue-state backup.";
     };
     polylogueArchive = lib.mkOption {
       type = lib.types.nullOr (

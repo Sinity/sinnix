@@ -1,13 +1,5 @@
-# Polylogue service module evaluation checks.
-#
-# The live wrapper is the daemon's command and the browser host, and the
-# user's polylogue.toml names the archive for both; the host manifest allows
-# the packaged extension ID.
-#
-# Provably fails when: the unit's ExecStart or the host manifest stops going
-# through the polylogue wrapper, the wrapper overrides its caller's XDG
-# directories, the deployment file stops naming the archive under liveRoot,
-# or the configured extension and manifest disagree.
+# Run the installed CLI, MCP launcher and no-sources daemon in an isolated
+# XDG home. Check the login unit and the Chrome registration separately.
 { inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
@@ -31,8 +23,8 @@ in
         service = "polylogue";
         extraModules = [
           (_: {
-            sinnix.services.polylogue.dataDir = sentinelDataDir;
-            sinnix.services.polylogue.liveRoot = liveRoot;
+            sinnix.backup.polylogueStateRoot = sentinelDataDir;
+            sinnix.services.polylogue.dataHome = "${liveRoot}/data";
             sinnix.features.desktop.browser.enable = true;
           })
         ];
@@ -41,6 +33,31 @@ in
       liveEvaluated = evalTestSpec system liveSpec;
       hm = hmFor liveEvaluated.config;
       liveService = hm.systemd.user.services.polylogue-live;
+      cli = liveEvaluated.config.system.build.polylogueCli;
+      manual =
+        hmFor
+          (evalTestSpec system (mkServiceTest {
+            name = "polylogue-manual";
+            service = "polylogue";
+            extraModules = [
+              {
+                sinnix.services.polylogue = {
+                  startDaemon = false;
+                  readSources = false;
+                };
+                # Keep other public runtime contracts. The manual daemon must
+                # start with no readable Voyage file, before a login shell.
+                sinnix.secrets.paths = lib.mkOverride 40 (
+                  liveEvaluated.config.sinnix.secrets.paths
+                  // {
+                    voyage-api-key = "/nonexistent/fixture-voyage";
+                  }
+                );
+              }
+            ];
+            assertions = _: [ ];
+          })).config;
+      manualService = manual.systemd.user.services.polylogue-live;
       extension = inputs.polylogue-rewrite.packages.${system}.polylogue-extension;
       linkedExtension = hm.xdg.dataFile."polylogue/extension";
       hostManifest =
@@ -61,10 +78,6 @@ in
               test "$1" = mcp
               test "$2" = 'one argument'
             '';
-            wrapper = import ../../modules/lib/polylogue-cli.nix {
-              inherit lib pkgs;
-              inputs.polylogue-rewrite.packages.${system}.polylogue = probe;
-            };
             mcp =
               cli: mcpSocket:
               (import ../../modules/features/dev/agents/mcp-tools.nix {
@@ -73,36 +86,50 @@ in
                 config.system.build.polylogueCli = cli;
                 config.sinnix.services.polylogue.mcpSocket = mcpSocket;
               }).mcpPolylogueBin;
-            endpoint = "/run/user/1234/polylogue-mcp.sock";
+            endpoint = "/tmp/polylogue-session/polylogue-mcp.sock";
           in
-          pkgs.runCommand "polylogue-command-binding" { } ''
-            # The command passes its caller's directories through: a caller
-            # with its own XDG directories never reaches the live ones.
-            export XDG_DATA_HOME=/caller/data XDG_STATE_HOME=/caller/state XDG_CONFIG_HOME=/caller/config
-            ${wrapper}/bin/polylogue mcp 'one argument'
-            EXPECTED_MCP_SOCKET=${endpoint} ${(mcp wrapper endpoint)}/bin/mcp-polylogue 'one argument'
-            # Polylogue reads /etc/machine-id at start-up and the build sandbox
-            # has none: run the MCP check with a copy of /etc that has one.
-            mkdir etc
-            cp -r /etc/. etc/
-            echo 00000000000000000000000000000001 > etc/machine-id
-            ${pkgs.util-linux}/bin/unshare --user --map-root-user --mount ${pkgs.bash}/bin/sh -c \
-              '${pkgs.util-linux}/bin/mount --bind "$PWD/etc" /etc && exec "$0" "$@"' \
-              ${pkgs.python3}/bin/python ${./polylogue-mcp.py} ${(mcp liveEvaluated.config.system.build.polylogueCli liveEvaluated.config.sinnix.services.polylogue.mcpSocket)}/bin/mcp-polylogue
-            touch "$out"
-          '';
+          assert manualService.Install.WantedBy == [ ];
+          pkgs.runCommand "polylogue-command-binding"
+            {
+              start = lib.head manualService.Service.ExecStart;
+              deployment = hm.xdg.configFile."polylogue/polylogue.toml".source;
+            }
+            ''
+              XDG_DATA_HOME=/caller/data XDG_STATE_HOME=/caller/state XDG_CONFIG_HOME=/caller/config \
+                EXPECTED_MCP_SOCKET=${endpoint} ${(mcp probe endpoint)}/bin/mcp-polylogue 'one argument'
+              # Polylogue reads /etc/machine-id at start-up and the build sandbox
+              # has none: run the MCP check with a copy of /etc that has one.
+              mkdir etc
+              cp -r /etc/. etc/
+              echo 00000000000000000000000000000001 > etc/machine-id
+              export HOME="$PWD/home" XDG_CONFIG_HOME="$PWD/config" XDG_RUNTIME_DIR="$PWD/run"
+              export XDG_DATA_HOME="$PWD/data" XDG_STATE_HOME="$PWD/state" TZ=UTC
+              mkdir -p "$HOME" "$XDG_CONFIG_HOME/polylogue"
+              mkdir -m 0700 "$XDG_RUNTIME_DIR" ${dirOf endpoint}
+              ln -s "$deployment" "$XDG_CONFIG_HOME/polylogue/polylogue.toml"
+              ${pkgs.util-linux}/bin/unshare --user --map-root-user --mount ${pkgs.bash}/bin/sh -c \
+                '${pkgs.util-linux}/bin/mount --bind "$PWD/etc" /etc && exec "$0" "$@"' \
+                ${pkgs.python3}/bin/python ${./polylogue-mcp.py} ${(mcp cli endpoint)}/bin/mcp-polylogue \
+                "$start" ${cli}/bin/polylogue ${endpoint}
+              touch "$out"
+            '';
         polylogue-live =
           assert liveService.Unit.X-SwitchMethod == "keep-old";
+          assert liveService.Install.WantedBy == [ "default.target" ];
+          assert liveService.Service.Type == "notify" && liveService.Service.NotifyAccess == "main";
+          assert liveService.Service.WatchdogSec == 30;
+          assert liveService.Service.Restart == "always" && liveService.Service.RestartSec == "5s";
+          assert liveService.Service.RestartPreventExitStatus == "74 78";
+          assert liveService.Service.TimeoutStopSec == "15min";
           assert linkedExtension.recursive;
           assert toString linkedExtension.source == "${extension}/share/polylogue/extension";
           pkgs.runCommand "sinnix-polylogue-live-check"
             {
               nativeBuildInputs = [ pkgs.jq ];
-              execStart = liveService.Service.ExecStart;
+              execStart = lib.head liveService.Service.ExecStart;
               deployment = hm.xdg.configFile."polylogue/polylogue.toml".source;
               archiveRoot = "${liveRoot}/data/polylogue";
-              cli = liveEvaluated.config.system.build.polylogueCli;
-              wantedBy = builtins.toJSON liveService.Install.WantedBy;
+              inherit cli;
               servicePolicy = builtins.toJSON liveService.Service;
               endpoint = liveEvaluated.config.sinnix.services.polylogue.mcpSocket;
               inherit extension hostManifest;
@@ -114,12 +141,9 @@ in
               # The user's deployment file is the only archive binding.
               test "$(cat "$deployment")" = "archive = \"$archiveRoot\""
               id="$(cat "$extension/share/polylogue/extension-id")"
-              wrapper="''${execStart% daemon}"
-              test "$execStart" = "$cli/bin/polylogue daemon"
-              case "$wrapper" in */bin/polylogue) ;; *) exit 1 ;; esac
-              jq -e 'index("default.target") != null' <<<"$wantedBy" >/dev/null
-              jq -e --arg wrapper "$wrapper" --arg id "$id" '
-                .path == $wrapper and
+              grep -Fxq "exec $cli/bin/polylogue daemon" "$execStart"
+              jq -e --arg program "$cli/bin/polylogue" --arg id "$id" '
+                .path == $program and
                 .allowed_origins == ["chrome-extension://\($id)/"]
               ' "$hostManifest" >/dev/null
               touch "$out"

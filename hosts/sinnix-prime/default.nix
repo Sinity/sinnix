@@ -131,12 +131,7 @@
       storeDir = "/realm/state/below";
     };
     sinex.enable = true;
-    polylogue = {
-      enable = true;
-      # The Python archive lives on the realm NVMe volume, not in the
-      # impermanent home-directory default.
-      dataDir = "/realm/state/polylogue";
-    };
+    polylogue.enable = true;
     # Disposable PostgreSQL for Polylogue and Sinex development (devkit).
     devkit-pg.enable = true;
     lynchpin = {

@@ -37,7 +37,7 @@ in
         service = "polylogue";
         extraModules = [
           ({ config, lib, ... }: {
-            sinnix.services.polylogue.liveRoot = sentinelDataDir;
+            sinnix.services.polylogue.dataHome = "${sentinelDataDir}/data";
             users.users.${config.sinnix.user.name}.home = lib.mkForce "${sentinelDataDir}/home";
             home-manager.users.${config.sinnix.user.name}.home.homeDirectory =
               lib.mkForce "${sentinelDataDir}/home";
@@ -173,7 +173,7 @@ in
             require_row $'Stop\tcodex' codex-writers codex-stop
             require_row $'UserPromptSubmit\tcodex' codex-writers codex-prompt
 
-            # The user's deployment file names the archive under liveRoot;
+            # The user's deployment file names the live archive;
             # the command itself binds no directory, so the hook smoke below
             # writes where its caller's XDG_STATE_HOME points.
             require_text "archive = \"$sentinelDataDir/data/polylogue\"" "$polylogueDeployment" live-archive

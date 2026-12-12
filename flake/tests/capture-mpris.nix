@@ -25,7 +25,7 @@
             sinnix.services.machine-telemetry.enable = true;
             sinnix.services.below.enable = true;
             sinnix.services.below.storeDir = "/sinnix-test-below";
-            sinnix.services.polylogue.dataDir = "/sinnix-test-polylogue";
+            sinnix.backup.polylogueStateRoot = "/sinnix-test-polylogue";
             sinnix.paths.healthRoot = "/sinnix-test-health";
             sinnix.paths.documentsRoot = "/sinnix-test-documents";
             sinnix.services.lynchpin.enable = true;
@@ -78,7 +78,7 @@
           {
             assertion =
               let
-                root = config.sinnix.services.polylogue.dataDir;
+                root = config.sinnix.backup.polylogueStateRoot;
                 user = config.sinnix.user.name;
                 expected = [
                   "d ${root} 0700 ${user} ${config.users.users.${user}.group} -"

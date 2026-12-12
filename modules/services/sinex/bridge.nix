@@ -204,7 +204,8 @@ in
       notifyOnFailure = true;
     });
 
-    # The producer retries unacknowledged frames without a start limit; its spool preserves them across restarts.
+    # services.sinex.session owns the user unit, including unlimited retries.
+    # Slow retries on this host and stage files on the store filesystem.
     systemd.user.services.sinex-session = {
       environment = {
         TMPDIR = "${config.services.sinex.session.stateDir}/tmp";
@@ -212,7 +213,6 @@ in
       // lib.optionalAttrs cfg.executionCapture {
         SINEX_EXECUTION_CAPTURE = "1";
       };
-      unitConfig.StartLimitIntervalSec = lib.mkForce 0;
       serviceConfig.RestartSec = lib.mkForce "10s";
     };
 

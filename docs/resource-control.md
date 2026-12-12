@@ -283,10 +283,18 @@ client work from workers such as autovacuum.
 
 ### Live archive activation
 
-Home Manager uses sd-switch's keep-old policy for Polylogue: switching
-the workstation installs the unit configuration but never restarts its
-existing process. For an intentional product or archive upgrade, verify
-the live status, prepare the new archive and explicitly restart
-polylogue-live.service only at the chosen cutover. Do not treat successful
-activation alone as evidence of a running daemon upgrade. The service keeps
-normal automatic recovery after an unexpected exit.
+Home Manager's `keep-old` policy leaves an existing Polylogue daemon running
+through a switch, including while it rebuilds its index. Restart
+`polylogue-live.service` explicitly at the chosen cutover. The daemon extends
+its start timeout while opening the archive and signals readiness after
+its socket answers. The product's 30-second watchdog then monitors the
+serving loop. Exit 74 (failed disk sync) and 78 (refused archive) stop
+automatic restarts.
+
+The CLI, daemon, browser host and hooks share the native command and
+`$XDG_CONFIG_HOME/polylogue/polylogue.toml`. The archive runs standalone.
+The daemon publishes the session's MCP link only when started without
+explicit archive or configuration flags. Passing those flags or using a
+private XDG home must remain possible for isolated runs. The separate
+`polylogue-state` backup still covers the previous databases on the XDG
+bind mount, which also holds Chrome's registered unpacked extension.

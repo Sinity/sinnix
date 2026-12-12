@@ -13,21 +13,16 @@ mkFeatureModule {
   configFn =
     {
       user,
-      lib,
       pkgs,
       inputs,
       config,
       ...
     }:
     let
-      cli = import ../../lib/polylogue-cli.nix {
-        inherit
-          lib
-          pkgs
-          inputs
-          config
-          ;
-      };
+      # The pinned package already ships the native executable. Its archive
+      # wrappers force HOME, XDG directories and --archive/--config, which
+      # would bind scratch invocations to live state and bypass the MCP socket.
+      cli = inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue;
       # A command given no `--archive`, `--config` or XDG_CONFIG_HOME of its
       # own selects the live archive through this file.
       deployment = (pkgs.formats.toml { }).generate "polylogue.toml" {

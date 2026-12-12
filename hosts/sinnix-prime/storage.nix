@@ -65,8 +65,9 @@ let
   username = config.sinnix.user.name;
   home = config.users.users.${username}.home;
   primaryGroupName = config.users.users.${username}.group;
-  # CLI, daemon, and XDG consumers share one archive directory.
-  polylogueDbRoot = config.sinnix.services.polylogue.dataDir;
+  # The old databases and Chrome's unpacked extension share the XDG mount.
+  # The live archive has its own subvolumes on the Kingston.
+  polylogueDbRoot = "${realmRoot}/state/polylogue";
   polylogueShareMount = "/home/${username}/.local/share/polylogue";
 
   realmFsUuid = "43701cf7-7880-4e0c-9725-b6e12d91898a";
@@ -91,7 +92,6 @@ let
       "x-systemd.before=systemd-tmpfiles-setup.service"
     ];
   };
-  polylogueRoot = "${kingstonMount}/state/polylogue";
   polylogueScratch = "${kingstonMount}/polylogue-scratch";
   polylogueHome = "${config.sinnix.services.polylogue.dataHome}/polylogue";
   polylogueIndex = "${polylogueHome}/index";
@@ -134,8 +134,9 @@ in
     taskStateRoot = "${kingstonMount}/state/tasks";
   };
   sinnix.runtime.monitoredMounts = [ { path = kingstonMount; } ];
-  sinnix.services.polylogue.liveRoot = polylogueRoot;
+  sinnix.services.polylogue.dataHome = "${kingstonMount}/state/polylogue/data";
   sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
+  sinnix.backup.polylogueStateRoot = polylogueDbRoot;
   sinnix.backup.polylogueArchive = {
     volume = kingstonMount;
     subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
@@ -417,7 +418,6 @@ in
     tmpfiles.rules = lib.mkAfter [
       "d /swap 0750 root root -"
       "h ${config.nix.settings.build-dir} - - - - +C"
-      "d ${polylogueDbRoot} 0700 ${username} ${primaryGroupName} -"
       "d /home/${username}/.local/share 0700 ${username} ${primaryGroupName} -"
       "d ${polylogueShareMount} 0700 ${username} ${primaryGroupName} -"
       # The session producer fsyncs small appends; on CoW each one rewrote whole
@@ -430,8 +430,7 @@ in
       "h ${realmRoot}/state/stashbox - - - - +C"
     ];
 
-    # XDG consumers use the same archive as the configured daemon and MCP.
-    # The bind mount keeps writes on the existing NVMe subvolume.
+    # Preserve the registered unpacked directory under XDG_DATA_HOME.
     mounts = [
       {
         what = polylogueDbRoot;

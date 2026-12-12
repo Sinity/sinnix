@@ -102,7 +102,7 @@ in
           (_: {
             sinnix.features.dev.shell.enable = true;
             sinnix.features.dev.mcp-servers.enable = true;
-            sinnix.services.polylogue.liveRoot = polylogueSentinelDataDir;
+            sinnix.services.polylogue.dataHome = "${polylogueSentinelDataDir}/data";
           })
         ];
         assertions =

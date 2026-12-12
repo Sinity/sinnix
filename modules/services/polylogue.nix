@@ -1,17 +1,7 @@
-# Polylogue: the Rust rewrite's daemon, its CLI and its browser capture.
-#
-# The CLI, daemon, hooks, MCP and browser host use one command, and the user's
-# polylogue.toml names the archive under liveRoot.
-# The Python predecessor's archive at dataDir stays under its backup policy.
-#
-# `sinex.mode` chooses where the archive lives. Standalone keeps it under
-# `dataHome` (default `liveRoot/data`). Primary stores it in the host's Sinex
-# as the `polylogue` producer, over a separate, initially empty archive under
-# `liveRoot/sinex-data`, so the standalone archive stays as it was. Moving to primary follows
-# "Moving to primary mode" in the rewrite's docs/architecture.md; the switch is
-# the operator's call. The operator's systemd user manager needs the sinex
-# group (granted by the Sinex session), so it must have started after that
-# grant.
+# The CLI, daemon, MCP and native host read the same XDG deployment.
+# Explicit --archive/--config suppress the MCP socket in Polylogue's client.
+# The pinned Home Manager module forces both flags and the user's XDG homes,
+# so use the lifecycle declaration shared with its NixOS module directly.
 {
   mkServiceModule,
   lib,
@@ -22,54 +12,25 @@
 }@args:
 let
   userName = config.sinnix.user.name;
-  homeDir = config.users.users.${userName}.home;
+  product = inputs.polylogue-rewrite;
+  deployment = import "${product}/nix/lib/deployment.nix" {
+    inherit lib pkgs;
+    packageFor = system: product.packages.${system};
+  };
+  lifecycle = deployment.serviceConfig {
+    watchdogSec = deployment.options.watchdogSec.default;
+  };
 in
 mkServiceModule {
   name = "polylogue";
-  description = "Polylogue: the rewrite's live daemon, CLI and browser capture";
+  description = "Polylogue daemon, CLI and browser capture";
   extraOptions = {
-    sinex = {
-      mode = lib.mkOption {
-        type = lib.types.enum [
-          "standalone"
-          "primary"
-        ];
-        default = "standalone";
-        description = "Whether the live archive is Polylogue's own (standalone) or held by this host's Sinex (primary).";
-      };
-    };
-
-    dataDir = lib.mkOption {
-      type = lib.types.str;
-      default = "${homeDir}/.local/share/polylogue";
-      description = ''
-        The Python predecessor's archive root, retained for backups.
-        The live CLI uses liveRoot.
-      '';
-    };
-
-    liveRoot = lib.mkOption {
-      type = lib.types.str;
-      default = "${config.sinnix.paths.stateRoot}/polylogue-live";
-      description = ''
-        The archive's data home (``dataHome``). The spools are under ``~/.local/state/polylogue`` on
-        the root disk, persisted by modules/persistence.nix.
-      '';
-    };
-
     dataHome = lib.mkOption {
-      type = lib.types.str;
-      default =
-        if config.sinnix.services.polylogue.sinex.mode == "primary" then
-          "${config.sinnix.services.polylogue.liveRoot}/sinex-data"
-        else
-          "${config.sinnix.services.polylogue.liveRoot}/data";
-      defaultText = lib.literalExpression ''"''${liveRoot}/data"'';
+      type = lib.types.strMatching "/.*";
+      default = "${config.sinnix.paths.stateRoot}/polylogue-live/data";
       description = ''
-        The directory whose ``polylogue`` subdirectory is the live archive,
-        named by ``archive`` in ``~/.config/polylogue/polylogue.toml``. A new
-        archive is built in a new data home beside the old one and the
-        switch is this option.
+        The directory whose ``polylogue`` subdirectory is the standalone archive.
+        Spools remain under ``~/.local/state/polylogue`` on the root disk.
       '';
     };
 
@@ -91,34 +52,12 @@ mkServiceModule {
       '';
     };
 
-    startDaemon = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = ''
-        Whether polylogue-live is wanted by the user session, so that login
-        and installation start it. Activation keeps an existing process alive;
-        changing the daemon or archive requires a deliberate restart. Off,
-        the unit stays installed but only a
-        manual `systemctl --user start polylogue-live` runs it.
-      '';
-    };
+    startDaemon = deployment.options.autoStart;
   };
   configFn =
-    {
-      cfg,
-      lib,
-      pkgs,
-      inputs,
-      ...
-    }:
+    { cfg, ... }:
     let
-      rewriteSource = inputs.polylogue-rewrite;
-
-      primary = cfg.sinex.mode == "primary";
-      # Polylogue reads only the archive mode from this file.
-      sinexSettings = (pkgs.formats.toml { }).generate "sinex.toml" {
-        inherit (cfg.sinex) mode;
-      };
+      inherit (config.sinnix.backup) polylogueStateRoot;
       cli = config.system.build.polylogueCli;
       voyageKey = config.sinnix.secrets.paths.voyage-api-key or null;
       startDaemon = pkgs.writeShellScript "start-polylogue-live" ''
@@ -131,7 +70,7 @@ mkServiceModule {
         exec ${cli}/bin/polylogue daemon${lib.optionalString (!cfg.readSources) " --no-sources"}
       '';
 
-      extension = rewriteSource.packages.${pkgs.stdenv.hostPlatform.system}.polylogue-extension;
+      extension = product.packages.${pkgs.stdenv.hostPlatform.system}.polylogue-extension;
       browser = config.sinnix.features.desktop.browser;
       hostName = "com.polylogue.browser_capture";
 
@@ -139,9 +78,11 @@ mkServiceModule {
     {
       sinnix.features.cli.polylogue.enable = true;
 
+      # The retained databases and inbox must stay private even on a host
+      # with backups switched off.
       systemd.tmpfiles.rules = [
-        "d ${cfg.dataDir} 0700 ${userName} ${config.users.users.${userName}.group} -"
-        "d ${cfg.dataDir}/inbox 0700 ${userName} users -"
+        "d ${polylogueStateRoot} 0700 ${userName} ${config.users.users.${userName}.group} -"
+        "d ${polylogueStateRoot}/inbox 0700 ${userName} users -"
       ];
 
       home-manager.users.${userName} =
@@ -153,14 +94,11 @@ mkServiceModule {
             source <(${cli}/bin/polylogue install zsh --dry-run --program polylogue)
           '';
 
-          # Without this file the archive is standalone.
-          xdg.configFile."polylogue/sinex.toml" = lib.mkIf primary { source = sinexSettings; };
-
           # Chrome reads the native host manifest from its profile directory.
           home.file = lib.optionalAttrs browser.enable {
             "${browser.chromeUserDataDir}/NativeMessagingHosts/${hostName}.json" = {
               force = true;
-              source = rewriteSource.lib.browserHostManifest pkgs {
+              source = product.lib.browserHostManifest pkgs {
                 inherit extension;
                 program = "${cli}/bin/polylogue";
               };
@@ -184,12 +122,17 @@ mkServiceModule {
             Service = {
               ExecStart = "${startDaemon}";
               Environment = [ "POLYLOGUE_MCP_SOCKET=${cfg.mcpSocket}" ];
-              # Restart even after a clean stop: a SIGTERM from the OOM response counts as clean.
-              Restart = "always";
-              RestartSec = "5s";
-              # The daemon exits 78 when it refuses the archive (a schema it
-              # cannot migrate); restarting cannot change that.
-              RestartPreventExitStatus = 78;
+              # Keep the host's scheduling, stop policy and failure notifier.
+              # The product owns readiness, the watchdog and fatal exit codes
+              # (including a failed disk sync, which must not restart).
+              inherit (lifecycle)
+                Type
+                NotifyAccess
+                WatchdogSec
+                Restart
+                RestartSec
+                RestartPreventExitStatus
+                ;
               # A clean stop drains queued writes. After interruption the
               # next start also resumes from the last committed work.
               TimeoutStopSec = "15min";
@@ -197,13 +140,6 @@ mkServiceModule {
             Install.WantedBy = lib.optional cfg.startDaemon "default.target";
           };
         };
-
-      assertions = [
-        {
-          assertion = !primary || (config.services ? sinex && config.services.sinex.enable);
-          message = "sinnix.services.polylogue.sinex.mode = \"primary\" needs this host's Sinex";
-        }
-      ];
 
       sinnix.runtime.units.polylogue-live = {
         unit = "polylogue-live.service";

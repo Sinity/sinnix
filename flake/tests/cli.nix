@@ -84,6 +84,7 @@ in
               [[ "$LYNCHPIN_LOCAL_ROOT" = /fixture/lynchpin/repo/.lynchpin ]]
               [[ "$SINEX_ROOT" = /fixture/sinex/repo ]]
               [[ "$POLYLOGUE_ROOT" = /fixture/polylogue/repo ]]
+              [[ "$SINNIX_ROOT" = /fixture/sinnix/repo ]]
               [[ "$RAWLOG_FILE" = /fixture/journal/raw-log.md ]]
               [[ "$1" = -m && "$2" = lynchpin.mcp.cli && "$3" = fixture-argument ]]
             '';
@@ -95,9 +96,9 @@ in
                   LYNCHPIN_REPO_ROOT = "/fixture/lynchpin/repo";
                   SINEX_ROOT = "/fixture/sinex/repo";
                   POLYLOGUE_ROOT = "/fixture/polylogue/repo";
+                  SINNIX_ROOT = "/fixture/sinnix/repo";
                   RAWLOG_FILE = "/fixture/journal/raw-log.md";
                 };
-                sinnix.services.polylogue.dataDir = "/fixture/archive";
               };
             };
           in
@@ -106,6 +107,7 @@ in
             export LYNCHPIN_LOCAL_ROOT=/retired/lynchpin/.lynchpin
             export SINEX_ROOT=/retired/sinex
             export POLYLOGUE_ROOT=/retired/polylogue
+            export SINNIX_ROOT=/retired/sinnix
             export RAWLOG_FILE=/retired/journal.md
             ${wrappers.mcpLynchpinBin}/bin/mcp-lynchpin fixture-argument
             touch "$out"

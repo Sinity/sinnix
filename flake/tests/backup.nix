@@ -101,7 +101,7 @@ assert lib.assertMsg (
               storeDir = "/var/lib/sinex/daemon/store";
               nats.daemonPasswordFile = "/run/agenix/sinex-nats-daemon";
             };
-            sinnix.services.polylogue.dataDir = "/tmp/sentinel-polylogue-root";
+            sinnix.backup.polylogueStateRoot = "/tmp/sentinel-polylogue-root";
           })
         ];
         assertions =
@@ -252,7 +252,7 @@ assert lib.assertMsg (
               storeDir = "/var/lib/sinex/daemon/store";
               nats.daemonPasswordFile = "/run/agenix/sinex-nats-daemon";
             };
-            sinnix.services.polylogue.dataDir = "/tmp/sentinel-polylogue-root";
+            sinnix.backup.polylogueStateRoot = "/tmp/sentinel-polylogue-root";
             sinnix.projects.entries.sinex.taskAuthority = {
               workspace = "/realm/authority/sinex/.beads";
               database = "/realm/authority/sinex/.beads/dolt";
