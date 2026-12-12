@@ -2,7 +2,12 @@
 { inputs, ... }:
 {
   perSystem =
-    { pkgs, system, ... }:
+    {
+      pkgs,
+      system,
+      sinnixCommandRegistry,
+      ...
+    }:
     let
       fakeEvalJobs = pkgs.writeShellScriptBin "nix-eval-jobs" ''
         echo eval >> "$EVALUATION_LOG"
@@ -69,8 +74,19 @@
             ];
           };
           nix = pkgs.writeShellScriptBin "nix" ''
-            echo unexpected-nix >> "$ACTIVATION_LOG"
-            exit 99
+            if [[ "$1" = eval ]]; then
+              echo "/nix/store/fixture-$SINNIX_DEV_SHELL_REV"
+            else
+              echo unexpected-nix >> "$ACTIVATION_LOG"
+              exit 99
+            fi
+          '';
+          nh = pkgs.writeShellScriptBin "nh" ''
+            set -eu
+            test "$1 $2" = "os build"
+            test "$4" = --no-rom
+            test "$5" = --out-link
+            ln -s "$TMPDIR/wrong-target" "$6"
           '';
         };
         sinnixScriptRegistry.packageSet = {
@@ -110,6 +126,80 @@
           ];
     in
     {
+      checks.host-build-input =
+        let
+          build = sinnixCommandRegistry.mkAppCommand "build-system" sinnixCommandRegistry.appCommands.build-system;
+        in
+        pkgs.runCommand "host-build-input"
+          {
+            nativeBuildInputs = [
+              (pkgs.lib.getBin pkgs.nix)
+              build
+            ];
+          }
+          ''
+            # A separate local store and a tiny flake exercise the rendered
+            # command and Nix's evaluation cache without a host or daemon.
+            export HOME="$TMPDIR/home" NIX_REMOTE=local NIX_STORE_DIR="$TMPDIR/store"
+            export NIX_STATE_DIR="$TMPDIR/state" NIX_LOG_DIR="$TMPDIR/log"
+            export NIX_CONFIG="experimental-features = nix-command flakes
+            substituters =
+            build-users-group =
+            sandbox = false"
+            mkdir -p "$HOME" source
+            export SINNIX_DEV_SHELL_SOURCE="$PWD/source" SINNIX_DEV_SHELL_REV=first
+            export SINNIX_FLAKE_DIR="$PWD/other" SINNIX_SECRET_DECLARATIONS="$PWD/private.nix"
+            echo '{ fixture.file = ./fixture.age; }' > private.nix
+            echo original > fixture.age
+            cp ${../host-input.nix} source/host-input.nix
+            cp ${../host-input.json} source/host-input.json
+            cat >source/flake.nix <<'EOF'
+            {
+              inputs.host-input = { url = "path:./host-input.json"; flake = false; };
+              outputs = { self, host-input }:
+                let
+                  input = builtins.fromJSON (builtins.readFile host-input);
+                  files = if input ? files then (import ./host-input.nix).declarations input.files
+                    else import (builtins.getEnv "SINNIX_SECRET_DECLARATIONS");
+                in {
+                  nixosConfigurations.sinnix-prime.config.system.build.toplevel =
+                    builtins.trace "evaluating fixture" (builtins.derivation {
+                      name = "generation";
+                      system = "${system}";
+                      builder = "/bin/sh";
+                      revision = input.revision or (builtins.getEnv "SINNIX_DEV_SHELL_REV");
+                      inherit (files.fixture) file;
+                      args = [ "-c" "read data < $file; echo $revision $data > $out" ];
+                    });
+                };
+            }
+            EOF
+            nix flake lock "$PWD/source"
+            SINNIX_DEV_SHELL_SOURCE="$(nix flake archive --json "$PWD/source" | ${pkgs.jq}/bin/jq -er .path)"
+            first=$(build-system 2>first.log) || { cat first.log; exit 1; }
+            grep -Fq 'evaluating fixture' first.log
+            test "$(cat "$first")" = "first original"
+            nix-store -q --references "$(nix-store -q --deriver "$first")" | grep -q -- "-fixture.age$"
+            # Exercise nh's actual switch build invocation on the same store
+            # source. Keep the fixture entirely outside the activation phase.
+            ${sinnixCommandRegistry.hostBuildArgs}
+            check_target() {
+              ${pkgs.nh}/bin/nh os build "$_invoke_flake_dir#sinnix-prime" --no-rom --diff=never \
+                --out-link "$PWD/result" -- "$@" >nh.log 2>&1 || { cat nh.log; exit 1; }
+              test "$first" = "$(readlink -f result)"
+            }
+            check_target "''${nix_override_args[@]}"
+            if grep -Fq 'evaluating fixture' nh.log; then exit 1; fi
+            # Control: the former impure invocation evaluates again and must
+            # produce exactly the same derivation and output.
+            check_target --impure
+            grep -Fq 'evaluating fixture' nh.log
+            export SINNIX_DEV_SHELL_REV=next
+            test "$(cat "$(build-system)")" = "next original"
+            echo rotated > fixture.age
+            test "$(cat "$(build-system)")" = "next rotated"
+            touch "$out"
+          '';
       checks.check-discovery =
         pkgs.runCommand "check-discovery" { REBUILD_GUARD = toString registry.rebuildGuard; }
           ''
@@ -266,6 +356,15 @@
             source_revision="$(${pkgs.git}/bin/git -C "$TMPDIR/source" rev-parse HEAD)"
             SINNIX_FLAKE_DIR= NH_FLAKE="$TMPDIR/other" SINNIX_DEV_SHELL_REV="$source_revision" SINNIX_DEV_SHELL_FLAKE="$TMPDIR/source" SINNIX_DEV_SHELL_SOURCE="$TMPDIR/source" ACTIVATION_STATUS=7 "${activationExecutables.switch}" || test "$?" = 7
             grep -Fq "$TMPDIR/source#sinnix-prime" "$ACTIVATION_LOG"
+            grep -Fq -- "--override-input host-input path:/nix/store/fixture-$source_revision" "$ACTIVATION_LOG"
+            grep -Fq -- "--setenv=SINNIX_ACTIVATION_SOURCE_REV=$source_revision" "$ACTIVATION_LOG"
+            if grep -Fq -- '--impure' "$ACTIVATION_LOG"; then exit 1; fi
+            mkdir -p "$TMPDIR/wrong-target/sw/bin"
+            ln -s ${pkgs.writeShellScript "wrong-version" "echo wrong-revision"} "$TMPDIR/wrong-target/sw/bin/nixos-version"
+            status=0
+            SINNIX_ACTIVATION_SOURCE_REV="$source_revision" ${activationRegistry.guardedActivate} switch fixture#sinnix-prime > target.log || status=$?
+            test "$status" = 65
+            grep -Fq "target $TMPDIR/wrong-target at wrong-revision" target.log
             ${pkgs.git}/bin/git clone -q "$TMPDIR/source" "$TMPDIR/other"
             for caller_revision in same ahead; do
               shell_checkout="$TMPDIR/other"

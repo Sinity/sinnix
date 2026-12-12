@@ -623,6 +623,18 @@
         "type": "github"
       }
     },
+    "host-input": {
+      "flake": false,
+      "locked": {
+        "path": "./flake/host-input.json",
+        "type": "path"
+      },
+      "original": {
+        "path": "./flake/host-input.json",
+        "type": "path"
+      },
+      "parent": []
+    },
     "impermanence": {
       "inputs": {
         "home-manager": "home-manager_2",
@@ -1285,6 +1297,7 @@
         "disko": "disko",
         "flake-parts": "flake-parts",
         "home-manager": "home-manager",
+        "host-input": "host-input",
         "impermanence": "impermanence",
         "intercept-bounce": "intercept-bounce",
         "lanzaboote": "lanzaboote",

@@ -203,7 +203,7 @@ timeout_seconds = 1800
 [operations.build_system]
 retry_after_reboot = true
 description = "Build the declared workstation configuration without activation"
-exec = ["env", "SINNIX_SECRET_DECLARATIONS=/realm/state/secrets/sinnix/runtime.nix", "nix", "build", "--impure", "--no-link", ".#nixosConfigurations.sinnix-prime.config.system.build.toplevel"]
+exec = ["build-system"]
 pool = "system-build"
 timeout_seconds = 14400
 

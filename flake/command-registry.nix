@@ -97,9 +97,25 @@ let
       echo "sinnix: secret declaration manifest is not readable: $SINNIX_SECRET_DECLARATIONS" >&2
       exit 66
     fi
-    nh_extra_args=(-- --impure)
-    if [ "''${#nix_override_args[@]}" -gt 0 ]; then
-      nh_extra_args+=("''${nix_override_args[@]}")
+  '';
+  # Both jobs use the shell's immutable source. Only reading the deployment
+  # input needs impure evaluation. Nix keys its normal flake evaluation cache
+  # on the source and every locked/overridden input, and realizes the output
+  # again if it was collected between commands.
+  hostBuildArgs = ''
+    ${localInputOverrideArgs}
+    if [[ -n "''${SINNIX_DEV_SHELL_SOURCE:-}" ]]; then
+      : "''${SINNIX_DEV_SHELL_REV:?devshell source has no revision}"
+      _invoke_flake_dir="$SINNIX_DEV_SHELL_SOURCE"
+      _host_input=$(${pkgs.nix}/bin/nix eval --impure --raw --expr '
+        (import ${./host-input.nix}).snapshot
+          (builtins.getEnv "SINNIX_DEV_SHELL_REV")
+          (import ${./secret-declarations.nix} { })
+      ')
+      append_override_arg host-input "path:$_host_input"
+      echo "sinnix: source $_invoke_flake_dir at $SINNIX_DEV_SHELL_REV" >&2
+    else
+      nix_override_args+=(--impure)
     fi
   '';
   rebuildDefaultArgs = ''
@@ -151,12 +167,16 @@ let
     set -euo pipefail
     action="$1" flake="$2"
     shift 2
-    source_dir="''${flake%%#*}"
-    echo "sinnix $action: checkout $source_dir at $(${pkgs.git}/bin/git -C "$source_dir" rev-parse HEAD 2>/dev/null || echo 'no Git revision')"
     link_dir="$(${pkgs.coreutils}/bin/mktemp -d)"
     trap '${pkgs.coreutils}/bin/rm -rf "$link_dir"' EXIT
-    ${pkgs.nh}/bin/nh os build "$flake" --no-nom --out-link "$link_dir/result" "$@"
+    ${pkgs.nh}/bin/nh os build "$flake" --no-rom --out-link "$link_dir/result" "$@"
     new="$(${pkgs.coreutils}/bin/readlink -f "$link_dir/result")"
+    revision="$("$new/sw/bin/nixos-version" --configuration-revision)"
+    echo "sinnix $action: target $new at $revision"
+    if [[ "$action" = switch && -n "''${SINNIX_ACTIVATION_SOURCE_REV:-}" && "$revision" != "$SINNIX_ACTIVATION_SOURCE_REV" ]]; then
+      echo "sinnix switch: target revision differs from $SINNIX_ACTIVATION_SOURCE_REV; refusing" >&2
+      exit 65
+    fi
     ${pkgs.python3}/bin/python3 ${./activation-guard.py} "$new" "/run/current-system" "$link_dir/ways-in"
     if [ "$action" = switch ]; then
       sudo /run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set "$new"
@@ -272,7 +292,7 @@ let
     };
 
     test-system = {
-      description = "Build and activate a temporary host configuration (nh os test)";
+      description = "Build and test a temporary workstation generation";
       script = ''
         ${activationGuard "test-system"}
         ${resolveFlakeDir}
@@ -293,7 +313,7 @@ let
             ${guardedActivate} test \
             "''${_invoke_flake_dir}#sinnix-prime" \
             "''${rebuild_args[@]}" \
-            "''${nh_extra_args[@]}" &
+            -- --impure "''${nix_override_args[@]}" &
         ${rebuildWait}
         exit "$_rebuild_status"
       '';
@@ -321,16 +341,16 @@ let
           ${pkgs.coreutils}/bin/env -u FLAKE NH_FLAKE="$_invoke_flake_dir" \
             ${pkgs.nh}/bin/nh os boot \
             "''${_invoke_flake_dir}#sinnix-prime" \
-            --no-nom \
+            --no-rom \
             "''${rebuild_args[@]}" \
-            "''${nh_extra_args[@]}" &
+            -- --impure "''${nix_override_args[@]}" &
         ${rebuildWait}
         exit "$_rebuild_status"
       '';
     };
 
     switch = {
-      description = "Apply configuration changes to the system (nh os switch)";
+      description = "Build, check for disruption and activate the workstation generation";
       script = ''
         ${activationGuard "switch"}
         if [ -n "''${SINNIX_DEV_SHELL_FLAKE:-}" ]; then
@@ -353,13 +373,10 @@ let
           echo "sinnix switch: devshell source has no revision" >&2
           exit 64
         fi
-        ${switchSourceGuard}
         ${rebuildLock "switch"}
+        ${switchSourceGuard}
         ${avoidRepoCwdForActivation}
-        if [ -n "''${SINNIX_DEV_SHELL_SOURCE:-}" ]; then
-          _invoke_flake_dir="$SINNIX_DEV_SHELL_SOURCE"
-        fi
-        ${localInputOverrideArgs}
+        ${hostBuildArgs}
         ${rebuildDefaultArgs}
         ${scriptPkgs.sinnix-preflight}/bin/sinnix-preflight switch
         ${rebuildOwner "switch" false}
@@ -376,7 +393,7 @@ let
             ${guardedActivate} switch \
             "''${_invoke_flake_dir}#sinnix-prime" \
             "''${rebuild_args[@]}" \
-            "''${nh_extra_args[@]}" &
+            -- "''${nix_override_args[@]}" &
         ${rebuildWait}
         exit "$_rebuild_status"
       '';
@@ -600,15 +617,28 @@ in
     rebuildLock
     rebuildContainmentFlags
     rebuildGuard
+    guardedActivate
     rebuildDefaultArgs
     rebuildServicePath
-    localInputOverrideArgs
+    hostBuildArgs
     avoidRepoCwdForActivation
     activationCommands
     activationPackages
     ;
 
   appCommands = activationCommands // {
+    build-system = {
+      description = "Build the workstation generation without activation";
+      script = ''
+        ${resolveFlakeDir}
+        _invoke_flake_dir="$_flake_dir"
+        ${hostBuildArgs}
+        ${rebuildDefaultArgs}
+        exec ${pkgs.nix}/bin/nix build --no-link --print-out-paths \
+          "$_invoke_flake_dir#nixosConfigurations.sinnix-prime.config.system.build.toplevel" \
+          "''${rebuild_args[@]}" "''${nix_override_args[@]}"
+      '';
+    };
     check = {
       description = "Run the default semantic check tier, or evaluate it with --no-build";
       script = ''
@@ -797,6 +827,11 @@ in
       name = "check";
       category = "Core";
       description = "Validate flake outputs and config assertion tests";
+    }
+    {
+      name = "build-system";
+      category = "Core";
+      description = "Build the workstation generation without activation";
     }
     {
       name = "format";
