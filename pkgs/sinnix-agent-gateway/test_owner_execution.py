@@ -161,7 +161,13 @@ def test_owner_execution_allows_a_stream_consumer_to_stop_a_command_early() -> N
         return False
 
     result = OwnerExecution().run(
-        [sys.executable, "-u", "-c", "import time; print('first'); time.sleep(60)"],
+        # The consumer stops on the first chunk. Unbuffered print can send
+        # its newline in a second write, after the consumer has stopped.
+        [
+            sys.executable,
+            "-c",
+            r"import os, time; os.write(1, b'first\n'); time.sleep(60)",
+        ],
         ExecutionProfile(route=OwnerRoute("fixture"), timeout_seconds=2),
         stdout_chunk_callback=stop_after_first,
     )

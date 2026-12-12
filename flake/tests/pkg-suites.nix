@@ -18,6 +18,7 @@
           beforeTests ? "",
           pytestArgs ? "",
           testSource ? null,
+          suiteName ? "${name}-suite",
         }:
         let
           module = builtins.replaceStrings [ "-" ] [ "_" ] name;
@@ -39,7 +40,7 @@
             ps.pytest-timeout
           ]);
         in
-        pkgs.runCommand "${name}-suite"
+        pkgs.runCommand suiteName
           {
             nativeBuildInputs = [
               python
@@ -115,26 +116,33 @@
           SINNIX_PKG_TEST_BEFORE = testEnvironment + beforeTests;
           SINNIX_PKG_TEST_DEFAULT_ARGS = pytestArgs;
         };
-      # Each suite's inputs and environment, shared by its check and its
-      # iteration shell.
+      gatewayInputs = [
+        pkgs.fd
+        pkgs.file
+        pkgs.git
+        pkgs.ripgrep
+      ];
+      gatewayEnvironment = ''
+        export SINNIX_GATEWAY_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-agent-gateway}/bin/sinnix-agent-gateway"
+      '';
+      captureEnvironment = ''
+        export SINNIX_CAPTURE_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-capture}/bin/sinnix-capture"
+      '';
+      polylogueEnvironment = ''
+        export SINNIX_POLYLOGUE_TEST_EXECUTABLE="${
+          inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue
+        }/bin/polylogue"
+      '';
+
+      # The checkout shell runs every file in one pytest invocation.
       suiteSpecs = {
         sinnix-agent-gateway = {
           name = "sinnix-agent-gateway";
-          extraInputs = [
-            pkgs.fd
-            pkgs.file
-            pkgs.git
-            pkgs.ripgrep
+          extraInputs = gatewayInputs ++ [
             pkgs.util-linux
             sinnixScriptRegistry.packageSet.beads
           ];
-          testEnvironment = ''
-            export SINNIX_CAPTURE_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-capture}/bin/sinnix-capture"
-            export SINNIX_POLYLOGUE_TEST_EXECUTABLE="${
-              inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue
-            }/bin/polylogue"
-            export SINNIX_GATEWAY_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-agent-gateway}/bin/sinnix-agent-gateway"
-          '';
+          testEnvironment = gatewayEnvironment + captureEnvironment + polylogueEnvironment;
         };
         machine-telemetry = {
           name = "machine-telemetry";
@@ -185,7 +193,90 @@
             beforeTests = (spec.testEnvironment or "") + (spec.beforeTests or "");
           }
         );
-      gatewaySuite = pytestArgs: suite (suiteSpecs.sinnix-agent-gateway // { inherit pytestArgs; });
+      # The default and heavy checks share the same installed product and
+      # Polylogue results. Keep each external executable with its callers.
+      gatewayRoot = ../../pkgs/sinnix-agent-gateway;
+      gatewayFiles = files: lib.fileset.unions (map (file: gatewayRoot + "/${file}") files);
+      productTests = [
+        "test_actions_activity.py"
+        "test_actions_products.py"
+        "test_actions_contexts.py"
+        "test_actions_mcp_tools.py"
+        "test_gateway_resilience.py"
+      ];
+      nativeTests = [
+        "test_beads.py"
+        "test_captures.py"
+      ];
+      polylogueTests = [ "test_polylogue_mcp.py" ];
+      gatewaySuite =
+        part: fileset:
+        {
+          extraInputs,
+          testEnvironment ? "",
+          pytestArgs ? "",
+        }:
+        pythonSuite {
+          inherit extraInputs;
+          name = "sinnix-agent-gateway";
+          suiteName = "sinnix-agent-gateway-${part}";
+          testSource = lib.fileset.toSource {
+            root = gatewayRoot;
+            fileset = lib.fileset.union fileset (gatewayFiles [
+              "conftest.py"
+              "pyproject.toml"
+            ]);
+          };
+          # The sandbox's private tmpfs keeps disposable fixture writes off
+          # disk without stubbing SQLite FULL commits or file/directory syncs.
+          beforeTests = ''
+            scratch=$(mktemp -d /dev/shm/gw.XXXXXX)
+            trap 'rm -rf "$scratch"' EXIT
+          ''
+          + testEnvironment;
+          pytestArgs = ''--basetemp="$scratch/t" --durations=10 ${pytestArgs}'';
+        };
+      gatewayTests = lib.fileset.fileFilter (
+        file: file.hasExt "py" && lib.hasPrefix "test_" file.name
+      ) gatewayRoot;
+      coreTests = lib.fileset.difference gatewayTests (
+        gatewayFiles (productTests ++ nativeTests ++ polylogueTests)
+      );
+      gatewayCore = gatewaySuite "core" coreTests {
+        extraInputs = gatewayInputs;
+        testEnvironment = gatewayEnvironment;
+      };
+      gatewayNative = gatewaySuite "native" (gatewayFiles nativeTests) {
+        extraInputs = [
+          pkgs.git
+          sinnixScriptRegistry.packageSet.beads
+        ];
+        testEnvironment = captureEnvironment;
+      };
+      gatewayIntegration = {
+        products =
+          gatewaySuite "products"
+            (gatewayFiles (
+              productTests
+              ++ [
+                # Imported fixtures, collected by their own suites.
+                "test_actions_jobs.py"
+                "test_actions_machine.py"
+                "test_captures.py"
+                "test_contexts.py"
+                "test_mcp_broker.py"
+                "test_snapshot_retrieval.py"
+              ]
+            ))
+            {
+              extraInputs = [ pkgs.git ];
+              pytestArgs = lib.escapeShellArgs productTests;
+            };
+        polylogue = gatewaySuite "polylogue" (gatewayFiles polylogueTests) {
+          extraInputs = [ pkgs.util-linux ];
+          testEnvironment = polylogueEnvironment;
+        };
+      };
       # Exercise the real registry entries and renderer without realizing
       # unrelated commands (including their unfree runtime dependencies).
       xiaomiDispatcher = import ../cli-dispatcher.nix {
@@ -231,7 +322,13 @@
         # resolved.parents` -> `False`) in projects.py -- caught by
         # test_project_tree_and_read_reject_symlink_escape ("DID NOT RAISE
         # ProjectError"; 1 failed, 23 passed); reverted after confirming red.
-        sinnix-agent-gateway-suite = gatewaySuite "";
+        sinnix-agent-gateway-suite = pkgs.linkFarm "sinnix-agent-gateway-suite" (
+          gatewayIntegration
+          // {
+            core = gatewayCore;
+            native = gatewayNative;
+          }
+        );
         machine-telemetry-suite = suite (
           suiteSpecs.machine-telemetry
           // {
@@ -354,15 +451,6 @@
         name: spec: lib.nameValuePair "pkg-test-${name}" (packageTestShell spec)
       ) suiteSpecs;
 
-      heavyChecks.polylogue-gateway = gatewaySuite (
-        lib.escapeShellArgs [
-          "test_actions_activity.py"
-          "test_actions_products.py"
-          "test_actions_contexts.py"
-          "test_actions_mcp_tools.py"
-          "test_polylogue_mcp.py"
-          "test_gateway_resilience.py"
-        ]
-      );
+      heavyChecks.polylogue-gateway = pkgs.linkFarm "polylogue-gateway" gatewayIntegration;
     };
 }

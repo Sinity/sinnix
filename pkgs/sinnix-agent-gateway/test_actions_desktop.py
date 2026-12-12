@@ -13,7 +13,6 @@ from mcp.types import CallToolResult, ImageContent
 from sinnix_agent_gateway.actions import desktop as desktop_actions
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig
-from sinnix_agent_gateway.tooling import build_tool
 from test_actions import call, structured, tiny_png
 
 CLIENTS = [
@@ -91,12 +90,6 @@ SNAPSHOT = {
 }
 
 
-def register(server, actions) -> None:
-    runtime = server._sinnix_revision_publisher.runtime
-    for action in actions:
-        server._tool_manager._tools[action.name] = build_tool(action, runtime)
-
-
 def fake_desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     captured = tmp_path / "commands.jsonl"
     runner = tmp_path / "desktop-control"
@@ -144,7 +137,6 @@ def fake_desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         screenshot_control_command=str(runner),
     )
     server = create_server(config)
-    register(server, desktop_actions.ACTIONS)
     return server, captured
 
 
@@ -260,6 +252,37 @@ def test_window_locator_ambiguity_lists_candidates(tmp_path, monkeypatch) -> Non
     assert bad["error"]["code"] == "invalid_request"
 
 
+def test_close_rechecks_the_window_until_the_deadline(tmp_path, monkeypatch) -> None:
+    server, captured = fake_desktop(tmp_path, monkeypatch)
+    # The owner never removes the window. Let the second poll land exactly
+    # on the ten-second deadline without sleeping or changing other clocks.
+    ticks = iter((0, 0, 10))
+    sleeps = []
+    monkeypatch.setattr(
+        desktop_actions,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(ticks), sleep=sleeps.append),
+    )
+    response = structured(
+        call(
+            server,
+            "desktop.operate",
+            {
+                "action": {"operation": "close", "window": {"address": "0xb"}},
+                "idempotency_key": "k-close",
+            },
+        )
+    )
+    assert response["error"]["code"] == "deadline"
+    assert sleeps == [0.2]
+    assert commands(captured) == [
+        ["clients", "--json"],
+        ["window", "address:0xb", "close"],
+        ["clients", "--json"],
+        ["clients", "--json"],
+    ]
+
+
 def test_operate_reports_active_window_after_each_operation(
     tmp_path, monkeypatch
 ) -> None:
@@ -280,10 +303,6 @@ def test_operate_reports_active_window_after_each_operation(
     assert ["focus-window", "address:0xc"] in commands(captured)
 
     for action, expected in [
-        (
-            {"operation": "close", "window": {"address": "0xb"}},
-            ["window", "address:0xb", "close"],
-        ),
         (
             {
                 "operation": "move",
@@ -345,10 +364,7 @@ def test_operate_reports_active_window_after_each_operation(
             {"action": action, "idempotency_key": f"k-{action['operation']}"},
         )
         payload = structured(response)
-        if action["operation"] == "close":
-            # the fake never removes the window, so close reports a deadline
-            assert payload["error"]["code"] == "deadline"
-        elif action["operation"] == "scroll":
+        if action["operation"] == "scroll":
             assert payload["error"]["code"] == "unavailable"
             assert "ydotool" in payload["error"]["message"]
         else:

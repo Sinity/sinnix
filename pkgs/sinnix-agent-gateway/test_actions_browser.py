@@ -9,11 +9,10 @@ from pathlib import Path
 
 import pytest
 from mcp.types import CallToolResult, ImageContent
-from sinnix_agent_gateway.actions import browser as browser_actions
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig
 from test_actions import call, structured, tiny_png
-from test_actions_desktop import commands, register
+from test_actions_desktop import commands
 
 PAGES = [
     {
@@ -142,7 +141,6 @@ def fake_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         chrome_control_command=str(runner),
     )
     server = create_server(config)
-    register(server, browser_actions.ACTIONS)
     return server, captured
 
 

@@ -328,6 +328,26 @@ unlink, and never an overwrite. Cross-filesystem moves copy, verify, then remove
 the source. If removal fails, both paths remain and the receipt says so. A batch
 returns a partial receipt; there is no batch rollback.
 
+## Package tests
+
+For checkout feedback, use `agentctl job start sinnix test_package -- sinnix-agent-gateway`
+with optional pytest arguments. Its shell supplies all the external programs
+so a single invocation can run every test.
+
+For installed coverage, run
+`agentctl job start sinnix check_focused -- --max-jobs 1 -L .#checks.x86_64-linux.sinnix-agent-gateway-suite`.
+The result links four separately cached pytest runs. Each records the exact
+Gateway output and module origins before and after testing. Disposable test
+directories use the Nix sandbox's private tmpfs.
+
+- `core` covers the Gateway itself, including installed CLI and transport tests.
+- `native` exercises Capture and a private stock Beads server.
+- `products` covers product adapters, broker contracts and resilience.
+- `polylogue` runs the pinned daemon and reads synthetic history through MCP.
+
+`heavyChecks.x86_64-linux.polylogue-gateway` uses the same `products` and
+`polylogue` results. A Polylogue pin alone reruns only the daemon test.
+
 ## Configuration and deployment
 
 ```nix

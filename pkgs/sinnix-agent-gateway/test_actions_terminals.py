@@ -7,11 +7,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from sinnix_agent_gateway.actions import terminals as terminal_actions
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig
 from test_actions import call, structured
-from test_actions_desktop import commands, register
+from test_actions_desktop import commands
 
 LISTING = [
     {
@@ -147,7 +146,6 @@ def fake_terminals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         kitty_control_command=str(runner),
     )
     server = create_server(config)
-    register(server, terminal_actions.ACTIONS)
     return server, captured
 
 

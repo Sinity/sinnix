@@ -1,4 +1,4 @@
-"""Session products keep the owner's MCP schemas, annotations and references."""
+"""Exercise the pinned Polylogue daemon through the Gateway's MCP server."""
 
 from __future__ import annotations
 
@@ -9,106 +9,13 @@ import sys
 import time
 from pathlib import Path
 
-from sinnix_agent_gateway.actions import mcp_tools
+from conftest import call
+from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig
-from sinnix_agent_gateway.runtime import Runtime
-from test_actions_machine import call
-from test_mcp_broker import write_stdio_fixture
-
-ACTIONS = {action.name: action for action in mcp_tools.ACTIONS}
-
-
-def test_discovered_query_hit_reads_its_exact_message_over_stdio(tmp_path):
-    fixture = write_stdio_fixture(
-        tmp_path,
-        """import json, sys
-for line in sys.stdin:
-    request = json.loads(line)
-    method = request["method"]
-    if method == "initialize":
-        result = {"protocolVersion": request["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "polylogue", "version": "fixture"}}
-    elif method == "tools/list":
-        result = {"tools": [
-            {"name": name, "description": name, "inputSchema": {"type": "object", "properties": fields, "required": list(fields)}, "annotations": {"readOnlyHint": read}}
-            for name, fields, read in [
-                ("query", {"query": {"type": "string"}}, True),
-                ("read", {"session": {"type": "string"}, "message": {"type": "string"}}, True),
-                ("status", {}, True), ("note_add", {}, False)]]}
-    elif method == "tools/call":
-        params = request["params"]
-        if params["name"] == "query":
-            assert params["arguments"] == {"query": "messages where written_by:human hydrus"}
-            data = {"rows": [{"id": "fixture:m1", "session": "fixture:s1"}], "next": "owner-cursor"}
-        else:
-            assert params["name"] == "read"
-            assert params["arguments"] == {"session": "fixture:s1", "message": "fixture:m1"}
-            data = {"text": "Synthetic hydrus prompt", "message_id": "fixture:m1", "next": None}
-        result = {"content": [{"type": "text", "text": json.dumps(data)}], "isError": False}
-    else:
-        continue
-    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
-""",
-    )
-    runtime = Runtime.create(
-        GatewayConfig(
-            projects={},
-            state_dir=tmp_path / "state",
-            mcp_broker_servers={
-                "polylogue": {
-                    "description": "Fixture archive",
-                    "transport": "stdio",
-                    "tier": "recall",
-                    "brokered": True,
-                    "command": sys.executable,
-                    "args": [str(fixture)],
-                    "env": {},
-                }
-            },
-        )
-    )
-    catalog = call(
-        runtime, "mcp.tools", {"server": "polylogue", "effect": "read"}, ACTIONS
-    )
-    tools = catalog["data"]["tools"]
-    assert {tool["name"] for tool in tools} == {"query", "read", "status"}
-    query = next(tool for tool in tools if tool["name"] == "query")
-    assert query["input_schema"]["required"] == ["query"]
-    result = call(
-        runtime,
-        "mcp.call",
-        {
-            "target": {"ref": query["ref"]},
-            "arguments": {"query": "messages where written_by:human hydrus"},
-        },
-        ACTIONS,
-    )
-    response = result["data"]["response"]
-    page = json.loads(response["content"][0]["text"])
-    assert page["next"] == "owner-cursor"
-    hit = page["rows"][0]
-    result = call(
-        runtime,
-        "mcp.call",
-        {
-            "target": {"server": "polylogue", "tool": "read"},
-            "arguments": {"session": hit["session"], "message": hit["id"]},
-        },
-        ACTIONS,
-    )
-    message = json.loads(result["data"]["response"]["content"][0]["text"])
-    assert message == {
-        "text": "Synthetic hydrus prompt",
-        "message_id": hit["id"],
-        "next": None,
-    }
 
 
 def test_packaged_rewrite_search_read_and_consumer_queries(tmp_path):
-    import pytest
-
-    executable = os.environ.get("SINNIX_POLYLOGUE_TEST_EXECUTABLE")
-    if executable is None:
-        pytest.skip("the package check supplies the rewrite executable")
+    executable = os.environ["SINNIX_POLYLOGUE_TEST_EXECUTABLE"]
     # Run the entire fixture in one namespace so Polylogue can inspect its
     # callers through /proc. The Nix sandbox has no /etc/machine-id.
     run = subprocess.run(
@@ -204,7 +111,7 @@ def exercise_packaged_polylogue(tmp_path: Path, executable: str) -> None:
                 check=False,
             )
             assert imported.returncode == 0, imported.stderr
-            runtime = Runtime.create(
+            server = create_server(
                 GatewayConfig(
                     projects={},
                     state_dir=tmp_path / "gateway",
@@ -221,7 +128,7 @@ def exercise_packaged_polylogue(tmp_path: Path, executable: str) -> None:
                     },
                 )
             )
-            catalog = call(runtime, "mcp.tools", {"server": "polylogue"}, ACTIONS)
+            catalog = call(server, "mcp.tools", {"server": "polylogue"})
             tools = {tool["name"]: tool for tool in catalog["data"]["tools"]}
             assert {
                 "polylogue_read",
@@ -234,13 +141,12 @@ def exercise_packaged_polylogue(tmp_path: Path, executable: str) -> None:
 
             def request(operation, arguments):
                 result = call(
-                    runtime,
+                    server,
                     "mcp.call",
                     {
                         "target": {"ref": tools["polylogue_read"]["ref"]},
                         "arguments": {"operation": operation, "arguments": arguments},
                     },
-                    ACTIONS,
                 )
                 assert result["result"]["outcome"] == "ok", result
                 response = result["data"]["response"]

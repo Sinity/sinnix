@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +15,7 @@ from sinnix_agent_gateway.locators import McpToolLocator
 from sinnix_agent_gateway.runtime import ProtocolError, Runtime
 from sinnix_agent_gateway.server import create_server
 from test_actions_machine import call
-from test_mcp_broker import FakeSession, FakeTransport
+from test_mcp_broker import FakeSession, FakeTransport, write_stdio_fixture
 from test_snapshot_retrieval import read_resource
 
 BY_NAME = {action.name: action for action in mcp_tools.ACTIONS}
@@ -374,3 +376,88 @@ def test_server_catalog_preserves_native_owner_metadata(tmp_path, monkeypatch):
     result = call(rt, "mcp.servers", {"servers": ["fixture"]}, BY_NAME)["data"]
     assert result["servers"][0]["owner_extension"] == {"protocol": "fixture-v2"}
     assert result["servers"][0]["session_policy"] == "per-call"
+
+
+def test_discovered_query_hit_reads_its_exact_message_over_stdio(tmp_path):
+    fixture = write_stdio_fixture(
+        tmp_path,
+        """import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request["method"]
+    if method == "initialize":
+        result = {"protocolVersion": request["params"]["protocolVersion"], "capabilities": {"tools": {}}, "serverInfo": {"name": "polylogue", "version": "fixture"}}
+    elif method == "tools/list":
+        result = {"tools": [
+            {"name": name, "description": name, "inputSchema": {"type": "object", "properties": fields, "required": list(fields)}, "annotations": {"readOnlyHint": read}}
+            for name, fields, read in [
+                ("query", {"query": {"type": "string"}}, True),
+                ("read", {"session": {"type": "string"}, "message": {"type": "string"}}, True),
+                ("status", {}, True), ("note_add", {}, False)]]}
+    elif method == "tools/call":
+        params = request["params"]
+        if params["name"] == "query":
+            assert params["arguments"] == {"query": "messages where written_by:human hydrus"}
+            data = {"rows": [{"id": "fixture:m1", "session": "fixture:s1"}], "next": "owner-cursor"}
+        else:
+            assert params["name"] == "read"
+            assert params["arguments"] == {"session": "fixture:s1", "message": "fixture:m1"}
+            data = {"text": "Synthetic hydrus prompt", "message_id": "fixture:m1", "next": None}
+        result = {"content": [{"type": "text", "text": json.dumps(data)}], "isError": False}
+    else:
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+""",
+    )
+    runtime = Runtime.create(
+        GatewayConfig(
+            projects={},
+            state_dir=tmp_path / "state",
+            mcp_broker_servers={
+                "polylogue": {
+                    "description": "Fixture archive",
+                    "transport": "stdio",
+                    "tier": "recall",
+                    "brokered": True,
+                    "command": sys.executable,
+                    "args": [str(fixture)],
+                    "env": {},
+                }
+            },
+        )
+    )
+    catalog = call(
+        runtime, "mcp.tools", {"server": "polylogue", "effect": "read"}, BY_NAME
+    )
+    tools = catalog["data"]["tools"]
+    assert {tool["name"] for tool in tools} == {"query", "read", "status"}
+    query = next(tool for tool in tools if tool["name"] == "query")
+    assert query["input_schema"]["required"] == ["query"]
+    result = call(
+        runtime,
+        "mcp.call",
+        {
+            "target": {"ref": query["ref"]},
+            "arguments": {"query": "messages where written_by:human hydrus"},
+        },
+        BY_NAME,
+    )
+    response = result["data"]["response"]
+    page = json.loads(response["content"][0]["text"])
+    assert page["next"] == "owner-cursor"
+    hit = page["rows"][0]
+    result = call(
+        runtime,
+        "mcp.call",
+        {
+            "target": {"server": "polylogue", "tool": "read"},
+            "arguments": {"session": hit["session"], "message": hit["id"]},
+        },
+        BY_NAME,
+    )
+    message = json.loads(result["data"]["response"]["content"][0]["text"])
+    assert message == {
+        "text": "Synthetic hydrus prompt",
+        "message_id": hit["id"],
+        "next": None,
+    }
