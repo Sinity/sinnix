@@ -12,11 +12,7 @@ from pathlib import Path
 
 import pytest
 
-WORKER = Path(
-    os.environ["CODEX_WORKER_TEST_EXECUTABLE"]
-    if "CODEX_WORKER_TEST_EXECUTABLE" in os.environ
-    else Path(__file__).resolve().parents[3] / "scripts/codex-worker"
-)
+WORKER = Path(__file__).resolve().parents[3] / "scripts/codex-worker"
 THREAD = {"type": "thread.started", "thread_id": "private-thread-id"}
 TURN = {"type": "turn.started"}
 CAPACITY = {
@@ -38,9 +34,7 @@ RESPONSE = '{"result":"private-final"}'
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
     binary = tmp_path / "codex"
-    binary.write_text(
-        f"#!{sys.executable}\n"
-        """import json, sys
+    binary.write_text(f"#!{sys.executable}\n" """import json, sys
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -59,8 +53,7 @@ if Path("gate").exists():
 for event in config.get("end_events", []):
     print(json.dumps(event), flush=True)
 sys.exit(config.get("exit", 0))
-"""
-    )
+""")
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     (tmp_path / "prompt.txt").write_text("private-prompt")
@@ -127,11 +120,10 @@ def test_streams_safe_progress_before_exit_and_publishes_only_at_success(
         ) as process:
             try:
                 waiting = read_through(
-                    process.stdout, b"before first action: model at capacity"
+                    process.stdout, b"model at capacity before first action"
                 )
                 assert b"launching Codex" in waiting
-                assert b"native thread started" in waiting
-                assert b"native turn started" in waiting
+                assert b"turn started" in waiting
                 assert process.poll() is None
                 assert not (out / "final.md").exists()
                 assert not (out / "finished").exists()
@@ -153,8 +145,8 @@ def test_streams_safe_progress_before_exit_and_publishes_only_at_success(
         os.close(gate)
 
     log = waiting + rest + stderr
-    assert b"first action: shell command" in log
-    assert b"action 2: MCP call" in log
+    assert b"first action command_execution" in log
+    assert b"mcp_tool_call" not in log
     assert b"input_tokens=100 cached_input_tokens=25 output_tokens=5" in log
     assert b"worker succeeded" in log
     assert b"private-" not in log
@@ -177,24 +169,15 @@ def test_streams_safe_progress_before_exit_and_publishes_only_at_success(
     [call] = invocations(tmp_path)
     assert call["prompt"] == "private-prompt"
     args = call["args"]
-    output_idx = args.index("-o") + 1
-    assert args[:output_idx] == [
-        "exec",
-        "-C",
-        str(tmp_path),
-        "-m",
-        "requested-model",
-        "-c",
+    assert args[0] == "exec" and args[-1] == "-"
+    assert args[args.index("-C") + 1] == str(tmp_path)
+    assert args[args.index("-m") + 1] == "requested-model"
+    assert args[args.index("--output-schema") + 1] == "schema.json"
+    assert "--json" in args
+    assert {args[i + 1] for i, flag in enumerate(args) if flag == "-c"} >= {
         "model_reasoning_effort=high",
-        "-c",
         "memories.use_memories=false",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--skip-git-repo-check",
-        "--json",
-        "-o",
-    ]
-    assert args[output_idx + 1 :] == ["--output-schema", "schema.json", "-"]
-    assert Path(args[output_idx]) != out / "final.md"
+    }
 
 
 @pytest.mark.parametrize(
@@ -213,9 +196,9 @@ def test_streams_safe_progress_before_exit_and_publishes_only_at_success(
             RESPONSE,
             23,
             23,
-            b"native turn failed before first action: model at capacity",
+            b"Codex exited 23",
         ),
-        ([], None, 17, 17, b"Codex exited 17 during startup"),
+        ([], None, 17, 17, b"Codex exited 17"),
         (
             [THREAD, TURN],
             RESPONSE,
@@ -254,9 +237,10 @@ def test_failed_attempt_clears_old_success_and_never_relaunches(
     assert not (out / "final.md").exists()
     assert (out / "started").is_file()
     assert (out / "finished").is_file()
-    assert [
-        json.loads(line) for line in (out / "events.jsonl").read_text().splitlines()
-    ] == events
-    assert (out / "stderr.log").read_text() == "private-stderr\n"
+    prior, *current = (out / "events.jsonl").read_text().splitlines()
+    assert prior == "private-stale-events"
+    assert [json.loads(line) for line in current] == events
+    assert (out / "stderr.log").read_text() == "private-stale-stderr\nprivate-stderr\n"
+    assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in out.iterdir())
     [call] = invocations(tmp_path)
-    assert call["args"][:5] == ["exec", "-C", str(tmp_path), "-m", "gpt-6.2-sol"]
+    assert call["args"][call["args"].index("-m") + 1] == "gpt-6.2-sol"

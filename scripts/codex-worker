@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # @sinnix-package
-# description: Run one non-interactive Codex worker with private artifacts and live job progress
-"""The declared AgentCTL codex operation. Codex owns request retries."""
+# description: Run one Codex worker with private artifacts and live job progress
+"""One invocation per AgentCTL attempt. Codex owns request retries."""
 
 import fcntl
 import json
@@ -12,132 +12,104 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-ACTIONS = {
-    "command_execution": "shell command",
-    "file_change": "file change",
-    "mcp_tool_call": "MCP call",
-    "web_search": "web search",
-}
 
-
-def timestamp():
+def now():
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def log(message):
-    print(f"{timestamp()} codex-worker: {message}", flush=True)
+    print(f"{now()} codex-worker: {message}", flush=True)
 
 
-def private_file(path):
-    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
-
-
-def error_category(error):
-    message = error.get("message") if isinstance(error, dict) else None
-    message = message.lower() if isinstance(message, str) else ""
-    if "at capacity" in message:
-        return "model at capacity"
-    if "reconnecting" in message:
-        return "connection retry"
-    return "harness error"
-
-
-def run_codex(command, prompt, stderr, events):
-    with subprocess.Popen(
-        command, stdin=prompt, stderr=stderr, stdout=subprocess.PIPE
-    ) as process:
-        phase = "during startup"
-        completed = False
-        count = 0
+def observe(stream, events):
+    """Save the exact stream. Only fixed labels and numeric counts go to the job."""
+    started = completed = False
+    for line in stream:
+        events.write(line)
         try:
-            for line in process.stdout:
-                events.write(line)
-                events.flush()
-                try:
-                    event = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(event, dict):
-                    continue
-                kind = event.get("type")
-                if kind == "thread.started":
-                    log("native thread started")
-                    phase = "during thread setup"
-                elif kind == "turn.started":
-                    log("native turn started, awaiting first action")
-                    phase = "before first action"
-                    completed = False
-                elif kind == "item.started":
-                    item = event.get("item")
-                    item_type = item.get("type") if isinstance(item, dict) else None
-                    action = (
-                        ACTIONS.get(item_type) if isinstance(item_type, str) else None
-                    )
-                    if action:
-                        count += 1
-                        progress = "first action" if count == 1 else f"action {count}"
-                        log(f"{progress}: {action}")
-                        phase = "after first action"
-                elif kind == "error":
-                    log(f"native event {phase}: {error_category(event)}")
-                elif kind == "turn.failed":
-                    completed = False
-                    log(
-                        f"native turn failed {phase}: {error_category(event.get('error'))}"
-                    )
-                elif kind == "turn.completed":
-                    completed = True
-                    usage = event.get("usage")
-                    fields = (
-                        f"{key}={usage[key]}"
-                        for key in (
-                            "input_tokens",
-                            "cached_input_tokens",
-                            "output_tokens",
-                        )
-                        if isinstance(usage, dict) and type(usage.get(key)) is int
-                    )
-                    log(" ".join(("native turn completed", *fields)))
-        except BaseException:
-            process.terminate()
-            raise
-
-    return process.returncode, completed, phase
+            event = json.loads(line)
+        except ValueError:
+            continue
+        match event:
+            case {"type": "turn.started"}:
+                log("turn started, waiting for first action")
+                completed = False
+            case {"type": "item.started", "item": {"type": action}} if not started:
+                if action in (
+                    "command_execution",
+                    "file_change",
+                    "mcp_tool_call",
+                    "web_search",
+                ):
+                    started = True
+                    log(f"first action {action}")
+            case {"type": "error" | "turn.failed"}:
+                phase = "after first action" if started else "before first action"
+                error = event.get("error", event)
+                message = (
+                    str(error.get("message", "")).lower()
+                    if isinstance(error, dict)
+                    else ""
+                )
+                if "at capacity" in message:
+                    reason = "model at capacity"
+                elif "reconnecting" in message:
+                    reason = "reconnecting"
+                else:
+                    reason = "harness error"
+                log(f"{reason} {phase}")
+                completed = False
+            case {"type": "turn.completed"}:
+                completed = True
+                usage = event.get("usage") or {}
+                counts = (
+                    f"{k}={usage[k]}"
+                    for k in ("input_tokens", "cached_input_tokens", "output_tokens")
+                    if isinstance(usage, dict) and type(usage.get(k)) is int
+                )
+                log(" ".join(("turn completed", *counts)))
+    return completed
 
 
-def worker(effort, prompt, schema, out, model=""):
-    # Hold the directory lock across cleanup and publication, including retries
-    # of the same AgentCTL job that reuse its output path.
-    out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    directory = os.open(out, os.O_RDONLY | os.O_DIRECTORY)
-    try:
+def append_private(path):
+    descriptor = os.open(
+        path, os.O_APPEND | os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600
+    )
+    os.fchmod(descriptor, 0o600)
+    return os.fdopen(descriptor, "ab", buffering=0)
+
+
+def run(effort, prompt, schema, out, model=None):
+    child_mask = os.umask(0o077)
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    # A retry appends its native events. Never serve an earlier turn's answer.
+    with append_private(out / "events.jsonl") as events:
         try:
-            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(events, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log("output directory is in use by another worker")
+            log("output directory is in use")
             return 1
-
-        for name in ("final.md", "finished", "started", "events.jsonl", "stderr.log"):
-            (out / name).unlink(missing_ok=True)
-        with private_file(out / "started") as started:
-            started.write((timestamp() + "\n").encode())
+        final, finished = out / "final.md", out / "finished"
+        final.unlink(missing_ok=True)
+        finished.unlink(missing_ok=True)
+        (out / "started").unlink(missing_ok=True)
+        (out / "started").write_text(now() + "\n")
         log("launching Codex")
         try:
             with (
-                TemporaryDirectory(dir=out, prefix=".codex-worker-") as staging,
-                private_file(out / "events.jsonl") as events,
-                private_file(out / "stderr.log") as stderr,
+                TemporaryDirectory(dir=out) as stage,
                 open(prompt, "rb") as task,
+                append_private(out / "stderr.log") as errors,
             ):
-                final = Path(staging) / "final.md"
-                model = model or "gpt-6.2-sol"
+                answer = Path(stage) / "final.md"
                 command = [
                     "codex",
                     "exec",
                     "-C",
                     os.getcwd(),
                     "-m",
-                    model,
+                    model or "gpt-6.2-sol",
                     "-c",
                     f"model_reasoning_effort={effort}",
                     "-c",
@@ -146,46 +118,45 @@ def worker(effort, prompt, schema, out, model=""):
                     "--skip-git-repo-check",
                     "--json",
                     "-o",
-                    str(final),
+                    str(answer),
                     "--output-schema",
                     schema,
                     "-",
                 ]
-                rc, completed, phase = run_codex(command, task, stderr, events)
-                if rc:
-                    status = rc if rc > 0 else 128 - rc
-                    log(
-                        f"Codex exited {status} {phase}. See private artifacts for diagnostics."
-                    )
-                    return status
-                if not completed or not final.is_file() or not final.stat().st_size:
+                with subprocess.Popen(
+                    command,
+                    stdin=task,
+                    stderr=errors,
+                    stdout=subprocess.PIPE,
+                    umask=child_mask,
+                ) as child:
+                    try:
+                        completed = observe(child.stdout, events)
+                    except BaseException:
+                        child.terminate()
+                        raise
+                if rc := child.returncode:
+                    log(f"Codex exited {rc}")
+                    return rc if rc > 0 else 128 - rc
+                if not completed or not answer.is_file() or not answer.stat().st_size:
                     log("Codex exited without a completed turn and final response")
                     return 1
-                final.chmod(0o600)
-                final.replace(out / "final.md")
-                log("worker succeeded. Final response saved to private final.md.")
+                answer.chmod(0o600)
+                answer.replace(final)
+                log("worker succeeded, response in final.md")
                 return 0
         finally:
-            with private_file(out / "finished") as finished:
-                finished.write((timestamp() + "\n").encode())
-    finally:
-        os.close(directory)
+            finished.write_text(now() + "\n")
 
 
-def main(args):
-    if len(args) not in (4, 5):
+if __name__ == "__main__":
+    if len(sys.argv) not in (5, 6):
         print(
             "usage: codex-worker <effort> <prompt-file> <output-schema> <output-dir> [model]",
             file=sys.stderr,
         )
-        return 2
-    effort, prompt, schema, out, *model = args
+        sys.exit(2)
     try:
-        return worker(effort, prompt, schema, Path(out), *model)
+        sys.exit(run(*sys.argv[1:]))
     except OSError:
-        log("could not launch Codex or access worker files")
-        return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+        sys.exit("codex-worker: could not launch Codex or access worker files")
