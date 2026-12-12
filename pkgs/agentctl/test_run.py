@@ -685,7 +685,9 @@ def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
             "ReadOnlyPaths=/fixture",
         ):
             assert argv[argv.index(setting) - 1] == "-p"
-        assert argv[boundary + 1 :] == ["env", "printf", "%s", "proof"]
+        # The installed runner resolves coreutils at build time.
+        assert Path(argv[boundary + 1]).name == "env"
+        assert argv[boundary + 2 :] == ["printf", "%s", "proof"]
         log = config.jobs_dir / f"{started['job_id']}.log"
         outcome = json.loads(outcome_path_for(log).read_text())
         assert (outcome["outcome"], outcome["attempt"]) == ("success", attempt)
