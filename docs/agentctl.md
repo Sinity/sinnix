@@ -42,6 +42,10 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 only the caller's wait; a job's runtime limit is always its operation's
 declared `timeout_seconds`. Without an explicit limit, callers wait for one
 recorded runtime budget. Jobs with no known finite budget use one hour.
+If that budget expires while the job is still observable and unfinished,
+the wait reports `wait_timed_out` and exits 4. If Pueue fails to observe
+completion, both commands report the error and exit 3 unless a follow-up
+read establishes a terminal outcome for the selected job or attempt.
 When the waited job ends without success, both print its failure lines (nextest
 verdicts, compiler errors, panics with their message, refusals and the
 `recorded as run N` history pointer) and the log's last lines to stderr.
@@ -49,7 +53,8 @@ verdicts, compiler errors, panics with their message, refusals and the
 invocation. Its terminal result comes from that attempt's retained receipt or
 confirmed cancellation, even if the queue has been retried or cleaned. If the
 attempt has no terminal evidence and the queue no longer runs it, the wait
-refuses. A later attempt cannot satisfy the wait.
+refuses. A job wait that already observed an allocation also keeps that
+attempt if a retry starts before the final read.
 Job details, paged logs and results use the same attempt observation. The
 queue can report an active generation before an allocation can be associated
 with it. In that case the observation has attempt 0 and no output. Select

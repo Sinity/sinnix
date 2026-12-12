@@ -1095,33 +1095,46 @@ def wait(
     if attempt is not None and (attempt < 1 or not job_id or config is None):
         raise JobError("waiting for an attempt requires a positive attempt and job id")
 
-    def observe() -> dict[str, Any]:
-        view = get_job(task_id, config, job_id, attempt=attempt)
-        if attempt is not None and view["phase"] == "unknown":
+    def observe(previous_attempt: int | None = None) -> dict[str, Any]:
+        if config is None:
+            return job_view(task_by_id(task_id, job_id))
+        task = read_task(config, task_id, job_id)
+        view = job_detail(config, task, attempt)
+        # An in-place retry keeps the numeric task ID. If this wait saw an
+        # allocation, a newer generation cannot answer for it.
+        if previous_attempt and view["attempt"] != previous_attempt:
+            view = job_detail(config, task, previous_attempt)
+        if (attempt is not None or previous_attempt) and view["phase"] == "unknown":
             raise JobError(
-                f"job {job_id} attempt {attempt} has no terminal result "
+                f"job {job_id} attempt {view['attempt']} has no terminal result "
                 "and is no longer observable"
             )
+        if not view["terminal"] and not view["queue_present"]:
+            raise JobError(f"job {job_id} has no terminal result")
         return view
 
     view = observe()
     if view["terminal"]:
         return view
-    if view.get("queue_present") is False:
-        raise JobError(f"job {job_id} has no terminal result")
+    job_id = view["job_id"]
+    previous_attempt = view.get("attempt") if attempt is None else None
     if timeout_seconds is None:
         configured = view.get("timeout_seconds")
         timeout_seconds = (
             configured if isinstance(configured, int) and configured > 0 else 3_600
         )
-    detail = None
+    wait_error = None
     try:
-        pueue.wait(task_id, timeout_seconds=timeout_seconds)
-    except PueueTimeout:
-        pass
+        pueue.wait_for_completion(task_id, timeout_seconds=timeout_seconds)
     except PueueError as error:
-        detail = str(error)
-    view = observe()
+        wait_error = error
+    view = observe(previous_attempt)
     if view["terminal"]:
         return view
-    return {**view, "wait_timed_out": True, **({"detail": detail} if detail else {})}
+    if isinstance(wait_error, PueueTimeout):
+        return {**view, "wait_timed_out": True}
+    if wait_error is not None:
+        raise wait_error
+    raise PueueError(
+        f"pueue wait returned without a terminal result for task {task_id}"
+    )

@@ -409,10 +409,15 @@ def log(task_id: int) -> str:
     return str(entry.get("output") or "")
 
 
-def wait(task_id: int, *, timeout_seconds: float) -> Task:
-    """Block until the task is terminal, then return its final state."""
-    # Status is read below; discarded progress output can panic on a closed pipe.
+def wait_for_completion(task_id: int, *, timeout_seconds: float) -> None:
+    """Block in pueue's wait command without a separate status read."""
+    # Discarded progress output can panic on a closed pipe.
     _run(["wait", "--quiet", str(task_id)], timeout=timeout_seconds)
+
+
+def wait(task_id: int, *, timeout_seconds: float) -> Task:
+    """Block in pueue's wait command, then read the task's state."""
+    wait_for_completion(task_id, timeout_seconds=timeout_seconds)
     final = task(task_id)
     if final is None:
         raise PueueError(f"pueue forgot task {task_id} while waiting for it")

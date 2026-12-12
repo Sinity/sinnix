@@ -933,7 +933,7 @@ def cancel(
         task = selected
     if not removed and not task.terminal:
         try:
-            pueue.wait(task_id, timeout_seconds=finish_seconds)
+            pueue.wait_for_completion(task_id, timeout_seconds=finish_seconds)
         except PueueTimeout:
             with (root / ".allocation.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)

@@ -804,6 +804,44 @@ def test_job_launch_wait_timeout_is_not_success(
     assert fake_pueue.task(observed["task_id"]).status == "Running"
 
 
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize(
+    "failure, message",
+    [
+        ("wait", "fixture daemon disconnected"),
+        ("status", "pueue log timed out"),
+        ("no-terminal", "pueue wait returned without a terminal result for task 1"),
+    ],
+)
+def test_wait_reports_observation_failure(
+    existing, failure, message, fake_pueue, cli_config, monkeypatch, capsys
+):
+    command = ["job", "start", "fixture", "check"]
+    if existing:
+        assert cli.main(command) == cli.EXIT_OK
+        started = json.loads(capsys.readouterr().out)
+        command = ["job", "wait", str(started["task_id"])]
+    else:
+        command += ["--wait"]
+
+    def wait(task_id, *, timeout_seconds):
+        assert fake_pueue.task(task_id).status == "Running"
+        if failure == "wait":
+            raise pueue.PueueError(message)
+        if failure == "status":
+            fake_pueue.succeed(task_id)
+
+            def unavailable(_task_id):
+                raise pueue.PueueTimeout(message)
+
+            monkeypatch.setattr(pueue, "task", unavailable)
+
+    monkeypatch.setattr(pueue, "wait_for_completion", wait)
+    assert cli.main([*command, "--json"]) == cli.EXIT_SUBSTRATE
+    assert json.loads(capsys.readouterr().out) == {"error": message}
+    assert fake_pueue.killed == []
+
+
 @pytest.mark.parametrize("flags", [[], ["--if-idle"]])
 def test_job_launch_wait_success_is_success(
     flags: list[str],

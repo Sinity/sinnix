@@ -130,8 +130,10 @@ def test_interrupted_attempt_partial_output_survives_the_next_invocation(
     assert job_queries.get_job(job["task_id"], config)["attempt"] == 2
 
 
+@pytest.mark.parametrize("attempt", [None, 1])
+@pytest.mark.parametrize("retain_outcome", [False, True])
 def test_wait_and_result_keep_one_attempt_across_a_retry(
-    config, fake_pueue, project_root, monkeypatch
+    config, fake_pueue, project_root, monkeypatch, attempt, retain_outcome
 ):
     job, document = execute(
         config, fake_pueue, project_root, stdout='{"probe":1}', exit_code=7
@@ -143,17 +145,24 @@ def test_wait_and_result_keep_one_attempt_across_a_retry(
     def complete_and_retry(number, *, timeout_seconds):
         assert number == task_id
         log_path = artifacts.root_for(Path(document["log_path"])) / "1"
-        (log_path / "output.outcome").write_text(
-            json.dumps({"attempt": 1, "outcome": "failed", "exit_code": 7})
-        )
+        if retain_outcome:
+            (log_path / "output.outcome").write_text(
+                json.dumps({"attempt": 1, "outcome": "failed", "exit_code": 7})
+            )
         fake_pueue.fail(task_id, exit_code=7)
         fake_pueue.restart(task_id)
         document["argv"] = [sys.executable, "-c", "print('{\"probe\":2}')"]
         assert run.run(document, launch_input=path) == 0
         fake_pueue.succeed(task_id)
 
-    monkeypatch.setattr(pueue, "wait", complete_and_retry)
-    waited = job_queries.wait(task_id, config=config, job_id=job_id, attempt=1)
+    monkeypatch.setattr(pueue, "wait_for_completion", complete_and_retry)
+    if not retain_outcome:
+        with pytest.raises(
+            job_queries.JobError, match="attempt 1 has no terminal result"
+        ):
+            job_queries.wait(task_id, config=config, job_id=job_id, attempt=attempt)
+        return
+    waited = job_queries.wait(task_id, config=config, job_id=job_id, attempt=attempt)
     assert (waited["attempt"], waited["phase"], waited["exit_code"]) == (1, "failed", 7)
     assert waited["terminal"] is True
     assert job_queries.result(config, task_id, job_id, attempt=1)["phase"] == "failed"
@@ -571,7 +580,7 @@ def test_cancel_allows_the_wrapper_to_finish_saving_its_output(
         assert not thread.is_alive(), repr(failures)
         return fake_pueue.task(task_id)
 
-    monkeypatch.setattr(pueue, "wait", wait_for_wrapper)
+    monkeypatch.setattr(pueue, "wait_for_completion", wait_for_wrapper)
     thread.start()
     try:
         assert running.wait(5), repr(failures)
@@ -621,7 +630,7 @@ def test_cancel_does_not_kill_a_newer_retry(
             )
         raise pueue.PueueTimeout("fixture wrapper did not finish")
 
-    monkeypatch.setattr(pueue, "wait", restart)
+    monkeypatch.setattr(pueue, "wait_for_completion", restart)
     with pytest.raises(
         job_queries.JobError, match="attempt changed during cancellation"
     ):

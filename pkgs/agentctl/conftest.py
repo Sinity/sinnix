@@ -387,6 +387,7 @@ def fake_pueue(monkeypatch: pytest.MonkeyPatch) -> FakePueue:
         "log",
     ):
         monkeypatch.setattr(pueue_module, name, getattr(fake, name))
+    monkeypatch.setattr(pueue_module, "wait_for_completion", fake.wait)
     monkeypatch.setattr(pueue_module, "groups", lambda: dict(fake.groups))
     return fake
 

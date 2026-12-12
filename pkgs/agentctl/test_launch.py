@@ -1721,23 +1721,42 @@ def test_every_queued_task_carries_the_config_the_launch_was_started_with(
     assert written["environment"]["AGENTCTL_CONFIG"] == str(location)
 
 
-def test_wait_rechecks_terminal_state_at_observer_timeout(
+@pytest.mark.parametrize("error", [pueue.PueueTimeout, pueue.PueueError])
+def test_wait_rechecks_terminal_state_after_wait_error(
     fake_pueue: FakePueue,
     config: Config,
     project_root: Path,
     monkeypatch: pytest.MonkeyPatch,
+    error: type[pueue.PueueError],
 ) -> None:
     project = load_project_adapter(project_root)
     started = launch.start_operation(config, project, project.operation("check"))
 
     def wait(task_id: int, *, timeout_seconds: float) -> None:
         fake_pueue.succeed(task_id)
-        raise pueue.PueueTimeout("observer expired as the task finished")
+        raise error("observation ended as the task finished")
 
-    monkeypatch.setattr(pueue, "wait", wait)
+    monkeypatch.setattr(pueue, "wait_for_completion", wait)
     observed = job_queries.wait(started["task_id"], timeout_seconds=5)
     assert observed["phase"] == "succeeded"
     assert "wait_timed_out" not in observed
+
+
+def test_wait_does_not_follow_a_reused_task_id(fake_pueue, config, project_root):
+    project = load_project_adapter(project_root)
+    own = launch.start_operation(config, project, project.operation("check"))
+
+    def replace_task(fake):
+        fake.reset_state()
+        replacement = launch.start_operation(
+            config, project, project.operation("check")
+        )
+        assert replacement["task_id"] == own["task_id"]
+        fake.succeed(replacement["task_id"])
+
+    fake_pueue.finish_when_waited(own["task_id"], replace_task)
+    with pytest.raises(JobError, match="does not match job"):
+        job_queries.wait(own["task_id"], config=config)
 
 
 @pytest.mark.parametrize(
