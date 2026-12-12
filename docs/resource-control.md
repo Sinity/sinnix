@@ -281,7 +281,7 @@ with the unit's physical device reads. PostgreSQL buffer misses also count
 reads supplied by the kernel page cache. Use `pg_stat_io` to distinguish
 client work from workers such as autovacuum.
 
-### Live archive activation
+## Polylogue live archive activation
 
 Home Manager's `keep-old` policy leaves an existing Polylogue daemon running
 through a switch, including while it rebuilds its index. Restart
@@ -289,12 +289,17 @@ through a switch, including while it rebuilds its index. Restart
 its start timeout while opening the archive and signals readiness after
 its socket answers. The product's 30-second watchdog then monitors the
 serving loop. Exit 74 (failed disk sync) and 78 (refused archive) stop
-automatic restarts.
+automatic restarts. Other restarts back off to five minutes, and restarting
+the daemon leaves hosted sessions running. Sinnix's unit failure hook
+handles desktop and phone notices.
 
-The CLI, daemon, browser host and hooks share the native command and
+Polylogue's Home Manager module installs the native CLI, daemon, browser
+host and Zsh completion. The CLI, daemon, browser host and hooks share
 `$XDG_CONFIG_HOME/polylogue/polylogue.toml`. The archive runs standalone.
-The daemon publishes the session's MCP link only when started without
-explicit archive or configuration flags. Passing those flags or using a
-private XDG home must remain possible for isolated runs. The separate
-`polylogue-state` backup still covers the previous databases on the XDG
-bind mount, which also holds Chrome's registered unpacked extension.
+The daemon publishes its MCP link as `%t/polylogue-mcp.sock`. Managed agent
+launchers use that link under the user's systemd runtime directory. For
+isolated tests, use an explicit `--config` and `--no-sources` or give the
+daemon its own `--state-home`. An explicit `--archive` still reads the
+caller's XDG configuration. The `polylogue-state` backup covers the previous
+databases on the XDG bind mount, which also holds Chrome's registered
+unpacked extension.

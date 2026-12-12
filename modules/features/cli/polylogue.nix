@@ -16,24 +16,28 @@ mkFeatureModule {
       pkgs,
       inputs,
       config,
+      lib,
       ...
     }:
     let
-      # The pinned package already ships the native executable. Its archive
-      # wrappers force HOME, XDG directories and --archive/--config, which
-      # would bind scratch invocations to live state and bypass the MCP socket.
-      cli = inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue;
-      # A command given no `--archive`, `--config` or XDG_CONFIG_HOME of its
-      # own selects the live archive through this file.
-      deployment = (pkgs.formats.toml { }).generate "polylogue.toml" {
-        archive = "${config.sinnix.services.polylogue.dataHome}/polylogue";
-      };
+      managed = config.sinnix.services.polylogue.enable;
+      cli =
+        if managed then
+          config.home-manager.users.${user}.services.polylogue.package
+        else
+          inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue;
     in
     {
       system.build.polylogueCli = cli;
-      home-manager.users.${user} = {
+
+      # CLI-only hosts keep their archive selection without defining a service.
+      home-manager.users.${user} = lib.mkIf (!managed) {
         home.packages = [ cli ];
-        xdg.configFile."polylogue/polylogue.toml".source = deployment;
+        xdg.configFile."polylogue/polylogue.toml".source =
+          (pkgs.formats.toml { }).generate "polylogue.toml"
+            {
+              archive = "${config.sinnix.services.polylogue.dataHome}/polylogue";
+            };
       };
     };
 } args
