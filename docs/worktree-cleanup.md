@@ -24,6 +24,13 @@ then removes the checkout's exact Cargo cache directory. It deletes the local
 and remote branches only if they still name the published HEAD. A failure
 leaves its reason in the command's result. See [the command contract](agentctl.md).
 
+`agentctl worktree clean PROJECT --checkout-only --path CHECKOUT` releases the
+named checkout and its exact Cargo cache while keeping its local and remote
+branches. Repeat `--path` to select multiple checkouts. Each must be on a named
+local branch at the checked commit and free of pending Git operations. The
+usual checkout, activity and cache checks apply, and the same recovery ref keeps
+HEAD. This mode works with local commits and without a remote or forge.
+
 ## Compiler targets
 
 On sinnix-prime, the worktree and scratch roots, Cargo targets and shared compiler cache, and Nix build scratch use dedicated subvolumes on the Kingston SSD. They keep their established paths under `/realm` and `/var/cache/nix-build`. The root backups exclude these workspaces and caches. Git keeps the registered paths of individual checkouts.

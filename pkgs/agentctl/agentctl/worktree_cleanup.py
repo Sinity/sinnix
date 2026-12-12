@@ -1,4 +1,4 @@
-"""Remove published worktrees after saving their commit in a recovery ref."""
+"""Remove idle worktrees after saving their commit in a recovery ref."""
 
 from __future__ import annotations
 
@@ -15,6 +15,21 @@ from .config import Config
 from .environment import cargo_cache_root
 from .projects import ProjectAdapter
 from .worktrees import Worktree, WorktreeError
+
+
+# Porcelain status can be empty while these per-worktree Git states exist.
+_GIT_OPERATION_STATE = (
+    "MERGE_HEAD",
+    "MERGE_AUTOSTASH",
+    "SQUASH_MSG",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-apply",
+    "rebase-merge",
+    "sequencer",
+    "BISECT_START",
+    "index.lock",
+)
 
 
 class CleanupError(RuntimeError):
@@ -164,6 +179,31 @@ def _checkout_changes(project: ProjectAdapter, path: Path) -> str | None:
     return None
 
 
+def _check_checkout_only(path: Path, branch: str | None, head: str) -> None:
+    if branch is None:
+        raise CleanupError("--checkout-only requires a named local branch")
+    git_dir = Path(_git(path, "rev-parse", "--absolute-git-dir"))
+    for name in _GIT_OPERATION_STATE:
+        try:
+            (git_dir / name).lstat()
+        except FileNotFoundError:
+            continue
+        raise CleanupError(f"checkout has unfinished Git state ({name})")
+    ref = gitcmd.git(
+        path,
+        "symbolic-ref",
+        "--quiet",
+        "--no-recurse",
+        "HEAD",
+        ok_statuses=(0, 1),
+        error=CleanupError,
+    )
+    if ref != f"refs/heads/{branch}":
+        raise CleanupError(f"checkout is no longer on local branch {branch}")
+    if _git(path, "rev-parse", "--verify", ref + "^{commit}") != head:
+        raise CleanupError("local branch no longer names the checked HEAD")
+
+
 def _external_cache(path: Path) -> Path | None:
     """The compiler selector's exact directory for this checkout."""
     root = cargo_cache_root()
@@ -229,18 +269,20 @@ def _unfinished_jobs(path: Path, tasks: Sequence[pueue.Task]) -> list[str]:
     ]
 
 
-def _remove(project: ProjectAdapter, tree: Worktree, head: str) -> None:
+def _remove(
+    project: ProjectAdapter, tree: Worktree, head: str, *, checkout_only: bool = False
+) -> None:
     path = tree.path
     assert path is not None
     with worktrees.repository_locked(project.root):
         if _git(path, "rev-parse", "HEAD") != head:
-            raise CleanupError("checkout HEAD changed after the publication check")
+            raise CleanupError("checkout HEAD changed before removal")
         reason = _checkout_changes(project, path)
         if reason:
             raise CleanupError(reason)
         _recovery_ref(project.root, path, head)
         if _git(path, "rev-parse", "HEAD") != head:
-            raise CleanupError("checkout HEAD changed after the publication check")
+            raise CleanupError("checkout HEAD changed before removal")
         jobs = _unfinished_jobs(path, list(pueue.tasks().values()))
         if jobs:
             raise CleanupError("unfinished job: " + jobs[0])
@@ -248,17 +290,24 @@ def _remove(project: ProjectAdapter, tree: Worktree, head: str) -> None:
         processes = worktrees.processes_inside([resolved], descriptors=True)
         if pids := processes.get(resolved):
             raise CleanupError(f"checkout is in use by process {min(pids)}")
-        # Git enforces checkout ownership, lock and cleanliness. The caller
-        # already proved publication and handles branch deletion separately.
+        if checkout_only:
+            _check_checkout_only(path, tree.branch, head)
+        # Git enforces checkout ownership, lock and cleanliness at removal.
         _git(project.root, "worktree", "remove", "--", str(path))
         if path.exists() or path.is_symlink():
             raise CleanupError(f"checkout path remains after removal: {path}")
 
 
 def clean(
-    config: Config, project: ProjectAdapter, *, paths: Sequence[Path] | None = None
+    config: Config,
+    project: ProjectAdapter,
+    *,
+    paths: Sequence[Path] | None = None,
+    checkout_only: bool = False,
 ) -> dict[str, Any]:
-    """Remove published registered worktrees, or only the requested paths."""
+    """Retire published worktrees or release explicit checkouts with branches intact."""
+    if checkout_only and not paths:
+        raise CleanupError("--checkout-only requires at least one --path")
     selected = {path.absolute() for path in paths} if paths is not None else None
     removed: list[str] = []
     kept: list[dict[str, str]] = []
@@ -268,7 +317,7 @@ def clean(
             tree
             for tree in registry
             if tree.path is not None
-            and not tree.main
+            and (checkout_only or not tree.main)
             and (selected is None or tree.path in selected)
         ]
         registered = {tree.path for tree in registry}
@@ -276,16 +325,17 @@ def clean(
             kept.append({"branch": str(path), "reason": "checkout is not registered"})
         if not candidates:
             return {"project": project.project_id, "removed": removed, "kept": kept}
-        published = Published(project)
+        published = None if checkout_only else Published(project)
         for tree in candidates:
             path = tree.path
             assert path is not None
             name = tree.branch or str(path)
             try:
                 if (
-                    tree.locked
-                    or tree.branch == published.default
+                    tree.main
+                    or tree.locked
                     or path == project.root
+                    or (published is not None and tree.branch == published.default)
                 ):
                     raise CleanupError(
                         "checkout is locked or is the project's main checkout"
@@ -293,13 +343,14 @@ def clean(
                 if path.is_symlink() or not path.is_dir():
                     raise CleanupError("checkout path is a symlink or is unavailable")
                 head = _git(path, "rev-parse", "HEAD")
-                reason = published.missing(head, tree.branch) or _checkout_changes(
-                    project, path
-                )
+                reason = published.missing(head, tree.branch) if published else None
+                reason = reason or _checkout_changes(project, path)
                 if reason:
                     raise CleanupError(reason)
+                if checkout_only:
+                    _check_checkout_only(path, tree.branch, head)
                 cache = _external_cache(path)
-                _remove(project, tree, head)
+                _remove(project, tree, head, checkout_only=checkout_only)
                 removed.append(name)
                 if cache:
                     if _external_cache(path) != cache:
@@ -307,6 +358,8 @@ def clean(
                             f"compiler cache changed before removal: {cache}"
                         )
                     shutil.rmtree(cache)
+                if published is None:
+                    continue
                 if tree.branch:
                     if any(
                         other.branch == tree.branch

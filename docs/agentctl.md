@@ -32,7 +32,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `job snapshot [--limit N]`                                                                    | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                   | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
 | `job clean <id> \| --all-terminal`                                                            | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; inputs and output stay                                                                                                                                                                                  |
-| `worktree clean [p] [--path P]`                                                               | retire completed checkouts whose work is published, keeping any with unpublished or uncommitted work                                                                                                                                                                                                 |
+| `worktree clean [p] [--path P] [--checkout-only]`                                             | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                               |
 | `worktree build-output [--root D] [BOUNDS] [--apply]`                                         | what each checkout's build output occupies and when it was last used; BOUNDS (`--expire-idle-days N`, `--min-free-gib N`, `--max-total-gib N`) remove that output for checkouts that are not live, least recently used first (a dry run without `--apply`)                                           |
 | `view [p]`                                                                                    | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
 | `events tail [--lines N] [--follow] [--project p]`                                            | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
@@ -425,6 +425,20 @@ the push checks that exact commit. Errors and retained branches are reported.
 The recovery ref preserves committed source; output needed after retirement
 belongs outside the checkout. Job input, attempts and output in agentctl's
 state directory remain available.
+
+Use `--checkout-only` to release a finished checkout and its Cargo cache while
+keeping its branch for later work. Supply `--path` once per checkout.
+
+```sh
+agentctl worktree clean polylogue --checkout-only --path /mnt/nvme-1tb/development/worktree/local-design
+```
+
+The checkout must be on a local branch that still names its exact HEAD. A
+pending Git operation keeps the checkout even when Git reports a clean working
+tree. The same checkout, activity and cache checks apply. Both local and remote
+branches stay in place, and the command needs no remote or forge. The recovery
+ref also keeps the exact commit if the branch later moves. Recreate the checkout
+on the branch with `git worktree add <path> <branch>`.
 
 See [compiler targets](worktree-cleanup.md#compiler-targets) for per-checkout
 Cargo caches, dependency seeding and their release with the checkout. Reserve a checkout
