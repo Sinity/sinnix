@@ -73,8 +73,8 @@ let
     );
   };
 
-  # Sourced by the launcher, and by the check that holds it against the key
-  # names pi's own source reads. Everything that names an API key goes, not
+  # The launcher is checked against the key names pi's own source reads.
+  # Everything that names an API key goes, not
   # only pi's list: the web-access package reads a further thirty. The
   # documentation server's key stays; it is a tool-server credential that
   # the rendered mcp.json refers to, not a model key.
@@ -148,10 +148,6 @@ let
 in
 {
   inherit
-    settings
-    settingsFile
-    mcpConfigFile
-    unsetProviderKeys
     wrapper
     presetLaunchers
     activation

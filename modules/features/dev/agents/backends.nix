@@ -113,26 +113,24 @@ let
   '';
 
   # Claude Code's scratch location and selected profile.
-  mkClaudeScratchPrelude =
-    { profile }:
-    ''
-      ${claudeConfigPrelude}
-      if [ -z "''${CLAUDE_CODE_TMPDIR:-}" ]; then
-        export CLAUDE_CODE_TMPDIR="''${TMPDIR:-/tmp}"
-      fi
-      ${pkgs.coreutils}/bin/install -d -m 0700 "$CLAUDE_CODE_TMPDIR"
+  mkClaudeScratchPrelude = profile: ''
+    ${claudeConfigPrelude}
+    if [ -z "''${CLAUDE_CODE_TMPDIR:-}" ]; then
+      export CLAUDE_CODE_TMPDIR="''${TMPDIR:-/tmp}"
+    fi
+    ${pkgs.coreutils}/bin/install -d -m 0700 "$CLAUDE_CODE_TMPDIR"
 
-      export SINNIX_CLAUDE_PROFILE=${lib.escapeShellArg profile}
-      # Tool commands and MCP servers run in their own scopes in
-      # agent-tool.slice, stopped with the session that started them.
-      export CLAUDE_CODE_SHELL_PREFIX=${lib.escapeShellArg "${scriptPkgs.agent-tool-command}/bin/agent-tool-command"}
-      # Print mode stops background tasks (workflows, background agents) a
-      # fixed time after the last turn and still exits 0. Inside an agentctl
-      # job the job's declared deadline is the one deadline, so wait for them.
-      if [ -n "''${AGENTCTL_JOB_ID:-}" ] && [ -z "''${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-}" ]; then
-        export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0
-      fi
-    '';
+    export SINNIX_CLAUDE_PROFILE=${lib.escapeShellArg profile}
+    # Tool commands and MCP servers run in their own scopes in
+    # agent-tool.slice, stopped with the session that started them.
+    export CLAUDE_CODE_SHELL_PREFIX=${lib.escapeShellArg "${scriptPkgs.agent-tool-command}/bin/agent-tool-command"}
+    # Print mode stops background tasks (workflows, background agents) a
+    # fixed time after the last turn and still exits 0. Inside an agentctl
+    # job the job's declared deadline is the one deadline, so wait for them.
+    if [ -n "''${AGENTCTL_JOB_ID:-}" ] && [ -z "''${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS:-}" ]; then
+      export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0
+    fi
+  '';
 
   mkClaudeLaunchArgs =
     mcpConfigName: workspaceAccess:
@@ -192,7 +190,7 @@ let
         # captures. Its supported override is CLAUDE_CODE_TMPDIR; without it,
         # concurrent subagents accumulate under /tmp/claude-$UID and can
         # exhaust the workstation's bounded /tmp tmpfs.
-        ${mkClaudeScratchPrelude { inherit profile; }}${mkClaudeLaunchArgs mcpConfigName workspaceAccess}
+        ${mkClaudeScratchPrelude profile}${mkClaudeLaunchArgs mcpConfigName workspaceAccess}
         exec "$STATE/npm/bin/claude" "''${claude_args[@]}" "$@"
       '';
       executable = true;
@@ -200,7 +198,7 @@ let
     };
   # The default Codex command reads the generated system config and reaches
   # OpenAI through the host's egress proxy when one is declared.
-  mkCodexWrapper = {
+  codexWrapper = {
     text = ''
       #!/usr/bin/env bash
       set -euo pipefail
@@ -288,14 +286,11 @@ let
 in
 {
   inherit
-    mkNpmBootstrap
     agentScopePrelude
     mkAgentScopePrelude
     codexHelperInvocations
-    mkClaudeScratchPrelude
-    mkClaudeLaunchArgs
     mkClaudeCodeWrapper
-    mkCodexWrapper
+    codexWrapper
     scratchTmpPrelude
     hermesBootstrap
     ensureHermes

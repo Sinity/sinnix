@@ -6,9 +6,7 @@
 # shell tool as `Bash`). The attention hook raises a desktop
 # notification when an attended session asks for permission or ends a turn
 # longer than ten minutes; the prompt hook stamps the turn's start for it.
-# Plain helper (not a NixOS module) imported directly by mcp.nix's configFn,
-# which installs the file as /etc/codex/hooks.json; it is also exposed via the
-# mcp-servers.codexHooksSource option for tests.
+# Plain helper imported by mcp.nix, which installs the file as /etc/codex/hooks.json.
 { pkgs, dotsRoot }:
 let
   jsonFormat = pkgs.formats.json { };

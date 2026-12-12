@@ -16,20 +16,6 @@ mkFeatureModule {
     "mcp-servers"
   ];
   description = "MCP servers and AI tool integration";
-  extraOptions = {
-    # Internal: exposes the generated Codex config derivation for test assertions
-    # so tests can read its content without re-instantiating nixpkgs.
-    codexConfigSource = lib.mkOption {
-      type = lib.types.path;
-      internal = true;
-      description = "Path to the generated Codex config derivation (for tests)";
-    };
-    codexHooksSource = lib.mkOption {
-      type = lib.types.path;
-      internal = true;
-      description = "Path to the generated Codex hooks derivation (for tests)";
-    };
-  };
   meta.dotfiles = {
     configFile = {
       "ripgrep-all/config.jsonc" = "ripgrep-all/config.jsonc";
@@ -39,7 +25,6 @@ mkFeatureModule {
   configFn =
     {
       config,
-      cfg,
       lib,
       pkgs,
       inputs,
@@ -63,12 +48,10 @@ mkFeatureModule {
       # an [agents.<role>] table in dots/codex/config.toml. Each is linked
       # live beside the system config, which resolves `config_file` relative
       # to itself, and into the Codex home.
-      codexAgentRoles = [
-        "explorer"
-        "implementer"
-        "review"
-      ];
-      codexAgentRoleFile = role: "codex/agents/${role}.toml";
+      codexDefaults = builtins.fromTOML (builtins.readFile (inputs.self + "/dots/codex/config.toml"));
+      codexRoleFiles = lib.mapAttrsToList (_: role: "codex/${role.config_file}") (
+        lib.filterAttrs (_: role: builtins.isAttrs role && role ? config_file) codexDefaults.agents
+      );
       # Browser control goes through sinnix-chrome-control, which attaches
       # to the operator's running Chrome and opens its own agent window.
       # Live dots path, not `inputs.self + ...`: a store copy would mean a
@@ -102,14 +85,13 @@ mkFeatureModule {
         projects = config.sinnix.projects.entries;
         inherit
           lib
-          inputs
+          codexDefaults
           mcpRegistry
           tomlFormat
           ;
       };
       codexHooksFile = import ./hooks.nix {
-        inherit pkgs;
-        inherit dotsRoot;
+        inherit pkgs dotsRoot;
       };
       inherit (mcpTools)
         mcpFirecrawlBin
@@ -131,11 +113,9 @@ mkFeatureModule {
           # exact definition in `/hooks`, again after every change.
           "codex/hooks.json".source = codexHooksFile;
         }
-        // lib.genAttrs (map codexAgentRoleFile codexAgentRoles) (file: {
+        // lib.genAttrs codexRoleFiles (file: {
           source = "${dotsRoot}/${file}";
         });
-        sinnix.features.dev.mcp-servers.codexConfigSource = codexSystemConfigFile;
-        sinnix.features.dev.mcp-servers.codexHooksSource = codexHooksFile;
 
         home-manager.users.${user} =
           {
@@ -250,14 +230,14 @@ mkFeatureModule {
                   direct_link "$HOME/.agents/skills" "${dotsRoot}/_ai/skills"
                   direct_link "$HOME/.local/bin/sinnix-llm" "${dotsRoot}/_ai/skills/direct-llm-api/scripts/sinnix-llm"
                   ${lib.concatMapStringsSep "\n" (
-                    role: ''direct_link "$HOME/.${codexAgentRoleFile role}" "${dotsRoot}/${codexAgentRoleFile role}"''
-                  ) codexAgentRoles}
+                    file: ''direct_link "$HOME/.${file}" "${dotsRoot}/${file}"''
+                  ) codexRoleFiles}
                 '';
               };
             };
 
             home.file =
-              lib.genAttrs (map (role: ".${codexAgentRoleFile role}") codexAgentRoles) (file: {
+              lib.genAttrs (map (file: ".${file}") codexRoleFiles) (file: {
                 source = mkDotsFile "/${lib.removePrefix "." file}";
                 force = true;
               })

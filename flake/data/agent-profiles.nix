@@ -1,31 +1,46 @@
 # Agent launcher profile registry. Renderers and wrapper mechanics live in
 # modules/features/dev/agents/; this file owns only their variants.
+let
+  research = {
+    toolsets = [
+      "web"
+      "browser"
+      "file"
+      "skills"
+      "todo"
+      "memory"
+      "session_search"
+      "code_execution"
+      "delegation"
+      "clarify"
+    ];
+    mcpProfile = "browser";
+    reasoningEffort = "high";
+    delegation = {
+      max_iterations = 60;
+      max_concurrent_children = 6;
+    };
+    voiceEnabled = false;
+  };
+
+  # Local models through LiteLLM; names live in local-models.nix.
+  localHermes = model: {
+    toolsets = [ "hermes-cli" ];
+    model = {
+      default = model;
+      provider = "custom";
+      base_url = "http://127.0.0.1:4000/v1";
+    };
+    apiKeyLiteral = "sk-local";
+  };
+in
 {
   # Profile config and matching `hermes-<name>` wrapper. The base `hermes`
   # command is fixed in clis.nix. Builder defaults stay with the builder.
   hermesProfiles = {
-    research = {
-      toolsets = [
-        "web"
-        "browser"
-        "file"
-        "skills"
-        "todo"
-        "memory"
-        "session_search"
-        "code_execution"
-        "delegation"
-        "clarify"
-      ];
-      mcpProfile = "browser";
-      reasoningEffort = "high";
-      delegation = {
-        max_iterations = 60;
-        max_concurrent_children = 6;
-        max_spawn_depth = 1;
-      };
-      voiceEnabled = false;
-    };
+    inherit research;
+    # Keep a separate interactive profile name with the research behavior.
+    oracle = research;
 
     mirror = {
       toolsets = [
@@ -38,51 +53,10 @@
       ];
     };
 
-    # Local models through LiteLLM; names live in local-models.nix.
-    local = {
-      toolsets = [ "hermes-cli" ];
-      model = {
-        default = "local-chat";
-        provider = "custom";
-        base_url = "http://127.0.0.1:4000/v1";
-      };
-      apiKeyLiteral = "sk-local";
-    };
+    local = localHermes "local-chat";
 
     # Completion sampler, deliberately without web, file, or delegation tools.
-    sampler = {
-      toolsets = [ "hermes-cli" ];
-      model = {
-        default = "local-thinker";
-        provider = "custom";
-        base_url = "http://127.0.0.1:4000/v1";
-      };
-      apiKeyLiteral = "sk-local";
-      voiceEnabled = false;
-    };
-
-    oracle = {
-      # Same tools and delegation limits as research, retained as a named
-      # interactive profile.
-      toolsets = [
-        "web"
-        "browser"
-        "file"
-        "skills"
-        "todo"
-        "memory"
-        "session_search"
-        "code_execution"
-        "delegation"
-        "clarify"
-      ];
-      mcpProfile = "browser";
-      reasoningEffort = "high";
-      delegation = {
-        max_iterations = 60;
-        max_concurrent_children = 6;
-        max_spawn_depth = 1;
-      };
+    sampler = localHermes "local-thinker" // {
       voiceEnabled = false;
     };
   };
@@ -92,7 +66,6 @@
   claudeProfiles = {
     default = {
       binName = "claude";
-      mcpProfile = "default";
       mcpConfigName = "mcp";
     };
   };
@@ -105,14 +78,4 @@
     mcpConfigName = "mcp-shell-ai";
     workspaceAccess = false;
   };
-
-  # The default Codex command reads the generated system config.
-  codexProfiles = {
-    default = {
-      binName = "codex";
-      mcpProfile = "default";
-    };
-  };
-
-  # Fixed, non-variant wrappers stay in clis.nix.
 }

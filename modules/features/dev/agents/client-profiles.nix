@@ -2,7 +2,7 @@
 # Imported by mcp.nix.
 {
   lib,
-  inputs,
+  codexDefaults,
   mcpRegistry,
   tomlFormat,
   paths,
@@ -13,7 +13,6 @@ let
     selectClientServersForProfile
     renderCodexServer
     ;
-  codexDefaults = builtins.fromTOML (builtins.readFile (inputs.self + "/dots/codex/config.toml"));
   trusted =
     lib.genAttrs
       ([

@@ -56,9 +56,7 @@ in
       runtimeDefaults = import ../data/runtime-defaults.nix { inherit lib; };
       mcpRegistry = import ../data/mcp-registry.nix { inherit lib; };
       agentProfiles = import ../data/agent-profiles.nix;
-      # Derived from the profile registry rather than hand-listed: every declared
-      # profile must produce an installed wrapper, and adding or retiring a profile
-      # must not require editing this file in several places.
+      # Every registry profile and Pi preset must produce an installed wrapper.
       piPresetNames = map (name: lib.removeSuffix ".json" name) (
         lib.filter (name: lib.hasSuffix ".json" name) (
           lib.attrNames (builtins.readDir ../../dots/pi/presets)
@@ -66,48 +64,30 @@ in
       );
       laneWrapperFiles = map (binName: ".local/bin/${binName}") (
         (map (profile: profile.binName) (lib.attrValues agentProfiles.claudeProfiles))
-        ++ (map (profile: profile.binName) (lib.attrValues agentProfiles.codexProfiles))
         ++ (map (name: "hermes-${name}") (lib.attrNames agentProfiles.hermesProfiles))
-        ++ [ "pi" ]
+        ++ [
+          "codex"
+          "pi"
+          "hermes"
+        ]
         ++ (map (name: "pi-${name}") piPresetNames)
       );
       # Each profile's wrapper must honour the registry entry it was rendered
       # from: the MCP config file its profile selects and the profile marker
-      # the hooks branch on. Derived here so a profile rename needs no edit in
-      # this file, and so a wrapper that stops following the registry fails
-      # rather than a literal that only this test and the renderer know.
+      # the hooks branch on.
       claudeLaneWrapperChecks = lib.concatStringsSep "\n" (
         lib.mapAttrsToList (
-          _: profile:
+          name: profile:
           let
             wrapper = ''"$HOME/.local/bin/${profile.binName}"'';
-            mcpFile = "mcp";
           in
           ''
-            grep -Fq 'MCP_CONFIG="$HOME/.config/claude/${mcpFile}.json"' ${wrapper}
-            grep -Fq 'export SINNIX_CLAUDE_PROFILE=${profile.mcpProfile}' ${wrapper}
+            grep -Fq 'MCP_CONFIG="$HOME/.config/claude/${profile.mcpConfigName}.json"' ${wrapper}
+            grep -Fq 'export SINNIX_CLAUDE_PROFILE=${name}' ${wrapper}
             grep -Fq 'export CLAUDE_CONFIG_DIR="''${CLAUDE_CONFIG_DIR:-$HOME/.config/claude}"' ${wrapper}
           ''
         ) agentProfiles.claudeProfiles
       );
-      codexLaneWrapperChecks = lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (_: profile: ''
-          grep -Fq 'exec "$STATE/npm/bin/codex" "$@"' "$HOME/.local/bin/${profile.binName}"
-        '') agentProfiles.codexProfiles
-      );
-      expectedProfileServers =
-        client: profiles:
-        builtins.toJSON (
-          lib.genAttrs profiles (
-            profile: lib.attrNames (mcpRegistry.selectClientServersForProfile profile client)
-          )
-        );
-      expectedClaudeProfileServersJson = expectedProfileServers "claude" [
-        "default"
-      ];
-      expectedCodexProfileServersJson = expectedProfileServers "codex" [
-        "default"
-      ];
       testLib = import ../test-lib.nix { inherit inputs lib; };
       inherit (testLib)
         evalTestSpec
@@ -129,6 +109,7 @@ in
           config:
           let
             hm = config.home-manager.users.${config.sinnix.user.name};
+            inherit (config.environment) etc;
             codexWrapperText = hm.home.file.".local/bin/codex".text or "";
           in
           [
@@ -154,10 +135,8 @@ in
               message = "Claude agent definitions must be linked as one directory from the shared dots tree.";
             }
             {
-              assertion =
-                (config.environment.etc."codex/config.toml".source or null)
-                == config.sinnix.features.dev.mcp-servers.codexConfigSource;
-              message = "Codex defaults and MCP servers must share the generated system config.";
+              assertion = etc."codex/config.toml".enable && etc."codex/config.toml".target == "codex/config.toml";
+              message = "Codex defaults and MCP servers must be installed as /etc/codex/config.toml.";
             }
             {
               assertion = lib.all (rule: builtins.elem rule config.systemd.tmpfiles.rules) [
@@ -197,8 +176,8 @@ in
             }
             {
               assertion =
-                (config.environment.etc."codex/hooks.json".source or null)
-                == config.sinnix.features.dev.mcp-servers.codexHooksSource
+                etc."codex/hooks.json".enable
+                && etc."codex/hooks.json".target == "codex/hooks.json"
                 && !(hm.home.file ? ".codex/hooks.json");
               message = "Codex hooks must load from the system layer alone: there they are managed policy, and a second copy in the Codex home would run every hook twice once trusted.";
             }
@@ -233,7 +212,6 @@ in
         evaluated = agentToolsRuntimeEvaluated;
         nativeBuildInputs = [
           pkgs.coreutils
-          pkgs.expect
           pkgs.findutils
           pkgs.gnugrep
           pkgs.jq
@@ -241,7 +219,6 @@ in
           pkgs.zsh
         ];
         homeFiles = laneWrapperFiles ++ [
-          ".local/bin/hermes"
           ".local/bin/mcp-firecrawl"
           ".local/bin/mcp-polylogue"
           ".local/bin/mcp-sinex"
@@ -281,9 +258,11 @@ in
 
         ];
         xdgConfigFiles = [
-          "claude/mcp.json"
           "claude/skills"
-        ];
+        ]
+        ++ map (profile: "claude/${profile.mcpConfigName}.json") (
+          lib.attrValues agentProfiles.claudeProfiles
+        );
         useHmZshrc = true;
         zshrcPreamble = ''
           autoload -Uz compinit
@@ -308,38 +287,24 @@ in
       };
       agentToolsRuntimeEvaluated = evalTestSpec system devAgentToolsRuntimeSpec;
       agentToolsRuntimeConfig = agentToolsRuntimeEvaluated.config;
-      agentToolsCodexConfigSource =
-        agentToolsRuntimeConfig.sinnix.features.dev.mcp-servers.codexConfigSource;
-      agentToolsHermesConfigSource =
-        agentToolsRuntimeConfig.sinnix.features.dev.agentTools.hermesConfigSource;
-      agentToolsHermesProfileConfigSources =
-        agentToolsRuntimeConfig.sinnix.features.dev.agentTools.hermesProfileConfigSources;
+      inherit (agentToolsRuntimeConfig.environment) etc;
+      hm = agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name};
+      activationScript = name: pkgs.writeText "${name}-activation.sh" hm.home.activation.${name}.data;
       codexSkillFixture = pkgs.writeTextDir "_ai/skills/orchestrate/SKILL.md" "# Fixture skill";
       agentToolsCodexSkillsActivation = pkgs.writeText "codex-skills-activation.sh" (
         builtins.replaceStrings
           [ ''declared_skills="${agentToolsRuntimeConfig.sinnix.paths.dotsRoot}/_ai/skills"'' ]
           [ ''declared_skills="${codexSkillFixture}/_ai/skills"'' ]
-          agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.codexSkills.data
-      );
-      agentToolsCodexPrivateServersActivation = pkgs.writeText "codex-private-servers-activation.sh" (
-        agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.codexPrivateServers.data
-      );
-      agentToolsPiSources = agentToolsRuntimeConfig.sinnix.features.dev.agentTools.piSources;
-      agentToolsPiActivation = pkgs.writeText "pi-config-activation.sh" (
-        agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.piConfig.data
+          hm.home.activation.codexSkills.data
       );
       piPackage = inputs.pi.packages.${system}.pi;
-      agentToolsClaudeStateActivation = pkgs.writeText "claude-state-activation.sh" (
-        agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.home.activation.claudeSymlink.data
-      );
 
       # Note: this is an eval-time assert, so it takes down the whole checks
       # attribute rather than one derivation.
       agentResourcePolicy =
         let
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
-          queueDaemon =
-            agentToolsRuntimeConfig.home-manager.users.${agentToolsRuntimeConfig.sinnix.user.name}.systemd.user.services.pueued;
+          queueDaemon = hm.systemd.user.services.pueued;
         in
         # Agent work is what reclaim takes first: no agent slice carries a
         # memory protection (docs/resource-control.md).
@@ -463,47 +428,10 @@ in
             touch "$out"
           '';
 
-      # Provably fails when: the wrapper renderer stops following the profile
-      # registry (verified by hardcoding MCP_CONFIG to mcp.json in
-      # backends.nix, which breaks every non-full profile), a rendered MCP
-      # profile's server set diverges from the registry's own selection, a
-      # Hermes profile gains a toolset its capability boundary forbids.
-      #
-      # Note: changing flake/data/agent-profiles.nix alone does NOT fail this
-      # check, and should not -- both the renderer and these expectations
-      # derive from that registry, which is the point.
       devAgentToolsRuntime = mkHmRuntimeCheck system (
         agentToolsFixture
         // {
           name = "dev-agent-tools-runtime-check";
-          nativeBuildInputs = builtins.filter (pkg: pkg != pkgs.expect) agentToolsFixture.nativeBuildInputs;
-          setup = agentToolsFixture.setup + ''
-            mkdir -p "$HOME/.hermes"
-            cp ${agentToolsHermesConfigSource} "$HOME/.hermes/config.yaml"
-            chmod 600 "$HOME/.hermes/config.yaml"
-            ${lib.concatStringsSep "\n" (
-              lib.mapAttrsToList (name: source: ''
-                mkdir -p "$HOME/.hermes/profiles/${name}"
-                ln -s ../../auth.json "$HOME/.hermes/profiles/${name}/auth.json"
-                ln -s ../../.env "$HOME/.hermes/profiles/${name}/.env"
-                ln -s ../../SOUL.md "$HOME/.hermes/profiles/${name}/SOUL.md"
-                cp ${source} "$HOME/.hermes/profiles/${name}/config.yaml"
-                chmod 600 "$HOME/.hermes/profiles/${name}/config.yaml"
-              '') agentToolsHermesProfileConfigSources
-            )}
-            ${pkgs.python3}/bin/python - <<'PY'
-            import tomllib
-            from pathlib import Path
-
-            config = tomllib.loads(Path("${agentToolsCodexConfigSource}").read_text())
-            assert "model_catalog_json" not in config
-            # The harness, not prose in a skill, keeps waits long and goals off.
-            waits = config["features"]["multi_agent_v2"]
-            assert waits["enabled"] is True
-            assert waits["min_wait_timeout_ms"] >= 300000
-            assert config["features"]["goals"] is False
-            PY
-          '';
           script = ''
             trap 'echo "dev-agent-tools-runtime failed at line $LINENO" >&2' ERR
             # mkHmRuntimeCheck renders declared files but deliberately does
@@ -516,7 +444,7 @@ in
             (
               export HOME="$claude_home"
               run() { "$@"; }
-              source ${agentToolsClaudeStateActivation}
+              source ${activationScript "claudeSymlink"}
             )
             cmp "$claude_home/.config/claude/settings.json" ${../../dots/claude/settings-seed.json}
             test "$(stat -c '%a' "$claude_home/.config/claude/settings.json")" = 600
@@ -525,7 +453,7 @@ in
             (
               export HOME="$claude_home"
               run() { "$@"; }
-              source ${agentToolsClaudeStateActivation}
+              source ${activationScript "claudeSymlink"}
             )
             grep -Fq '"kept"' "$claude_home/.config/claude/settings.json"
 
@@ -568,6 +496,7 @@ in
             # another command is removed, with its subtables. Tables that
             # agree with the generated config, servers the registry does not
             # have, and the rest of the file keep their bytes.
+            grep -Fq '"$HOME/.codex/config.toml" ${etc."codex/config.toml".source}' ${activationScript "codexPrivateServers"}
             codex_home="$TMPDIR/codex-private-servers"
             mkdir -p "$codex_home/.codex"
             {
@@ -596,13 +525,13 @@ in
             (
               export HOME="$codex_home"
               run() { :; }
-              source ${agentToolsCodexPrivateServersActivation}
+              source ${activationScript "codexPrivateServers"}
             )
             grep -Fq '/opt/elsewhere/libexec/mcp-sinex' "$codex_home/.codex/config.toml"
             (
               export HOME="$codex_home"
               run() { "$@"; }
-              source ${agentToolsCodexPrivateServersActivation}
+              source ${activationScript "codexPrivateServers"}
             )
             cmp "$codex_home/.codex/config.toml" "$TMPDIR/codex-private-expected.toml"
             test "$(stat -c '%a' "$codex_home/.codex/config.toml")" = 600
@@ -614,15 +543,24 @@ in
             (
               export HOME="$codex_home"
               run() { "$@"; }
-              source ${agentToolsCodexPrivateServersActivation}
+              source ${activationScript "codexPrivateServers"}
               cmp "$HOME/.codex/config.toml" "$TMPDIR/codex-private-broken.toml"
               rm "$HOME/.codex/config.toml"
-              source ${agentToolsCodexPrivateServersActivation}
+              source ${activationScript "codexPrivateServers"}
               test ! -e "$HOME/.codex/config.toml"
             )
 
-            test -L "$HOME/.config/claude/mcp.json"
             test -L "$HOME/.config/hermes/skills"
+            source ${activationScript "hermesConfig"}
+            test "$(stat -c '%a' "$HOME/.hermes/config.yaml")" = 600
+            for name in ${lib.escapeShellArgs (lib.attrNames agentProfiles.hermesProfiles)}; do
+              profile="$HOME/.hermes/profiles/$name"
+              test "$(stat -c '%a' "$profile/config.yaml")" = 600
+              for file in auth.json .env SOUL.md; do
+                test "$(readlink "$profile/$file")" = "../../$file"
+              done
+            done
+            cmp "$HOME/.hermes/profiles/research/config.yaml" "$HOME/.hermes/profiles/oracle/config.yaml"
             python3 - "$HOME/.hermes/config.yaml" <<'PYCODE'
             import pathlib, re, sys
             config = pathlib.Path(sys.argv[1]).read_text()
@@ -643,9 +581,6 @@ in
             ):
                 path = pathlib.Path.home() / '.hermes' / 'profiles' / profile / 'config.yaml'
                 assert path.is_file(), path
-                assert (path.parent / 'auth.json').is_symlink()
-                assert (path.parent / '.env').is_symlink()
-                assert (path.parent / 'SOUL.md').is_symlink()
                 profile_config = path.read_text()
                 for toolset in required:
                     assert f'- {toolset}' in profile_config, (profile, toolset)
@@ -655,10 +590,7 @@ in
             assert 'firecrawl:' in research
             PYCODE
 
-            for wrapper in \
-              ${lib.concatMapStringsSep " \\\n              " (f: ''"$HOME/${f}"'') laneWrapperFiles} \
-              "$HOME/.local/bin/pi" \
-              "$HOME/.local/bin/hermes"; do
+            for wrapper in ${lib.concatMapStringsSep " " (f: ''"$HOME/${f}"'') laneWrapperFiles}; do
               test -x "$wrapper"
               bash -n "$wrapper"
             done
@@ -670,57 +602,52 @@ in
                 | any(contains("sessionstart-context.sh"))) and
               ([.hooks.Stop[].hooks[].command]
                 | any(. == "polylogue internal hook Stop"))
-            ' ${
-              agentToolsRuntimeEvaluated.config.environment.etc."claude-code/managed-settings.json".source
-            } >/dev/null
-            sed 's|@dotsRoot@|${agentToolsRuntimeEvaluated.config.sinnix.paths.dotsRoot}|g' \
+            ' ${etc."claude-code/managed-settings.json".source} >/dev/null
+            sed 's|@dotsRoot@|${agentToolsRuntimeConfig.sinnix.paths.dotsRoot}|g' \
               ${inputs.self}/dots/claude/managed-settings.json > expected-claude-managed-settings.json
-            cmp ${
-              agentToolsRuntimeEvaluated.config.environment.etc."claude-code/managed-settings.json".source
-            } expected-claude-managed-settings.json
+            cmp ${etc."claude-code/managed-settings.json".source} expected-claude-managed-settings.json
 
-            # Rendered profile configs must match the registry's own computed
-            # selection -- membership is derived from mcp-registry.nix at eval
-            # time, never frozen as literals.
-            for pair in \
-              "mcp.json default"; do
-              file="''${pair%% *}"; profile="''${pair##* }"
-              rendered="$(jq -r '.mcpServers | keys | sort | join(",")' "$HOME/.config/claude/$file")"
-              expected="$(jq -r --arg p "$profile" '.[$p] | sort | join(",")' <<'EOF_EXPECTED'
-            ${expectedClaudeProfileServersJson}
-            EOF_EXPECTED
-            )"
-              if [ "$rendered" != "$expected" ]; then
-                echo "claude $file servers ($rendered) != registry selection ($expected)" >&2
-                exit 1
-              fi
-            done
+            ${lib.concatStringsSep "\n" (
+              lib.mapAttrsToList (name: profile: ''
+                file="$HOME/.config/claude/${profile.mcpConfigName}.json"
+                test -L "$file"
+                jq -e --argjson expected '${
+                  builtins.toJSON (
+                    lib.attrNames (mcpRegistry.selectClientServersForProfile (profile.mcpProfile or name) "claude")
+                  )
+                }' '(.mcpServers | keys) == $expected' "$file" >/dev/null
+              '') agentProfiles.claudeProfiles
+            )}
 
             python3 - <<'PYCODE'
-            import pathlib, tomllib
+            import json, pathlib, tomllib
 
-            system_config = tomllib.loads(pathlib.Path('${agentToolsCodexConfigSource}').read_text())
+            system_config = tomllib.loads(pathlib.Path('${etc."codex/config.toml".source}').read_text())
+            assert 'model_catalog_json' not in system_config
+            waits = system_config['features']['multi_agent_v2']
+            assert waits['enabled'] is True
+            assert waits['min_wait_timeout_ms'] >= 300000
+            assert system_config['features']['goals'] is False
             assert system_config['features']['hooks'] is True
             assert system_config['log_dir'] == '${agentToolsRuntimeConfig.sinnix.paths.codexStateRoot}/logs'
             assert system_config['sqlite_home'] == '${agentToolsRuntimeConfig.sinnix.paths.codexStateRoot}/sqlite'
             assert system_config['projects']['${agentToolsRuntimeConfig.sinnix.projects.entries.polylogue.path}']['trust_level'] == 'trusted'
 
             default = set(system_config['mcp_servers'])
-            import json
-            expected = json.loads('${expectedCodexProfileServersJson}')
-            assert default == set(expected['default']) == {'context7', 'polylogue', 'sinex'}
+            expected = json.loads('${builtins.toJSON (lib.attrNames (mcpRegistry.selectClientServersForProfile "default" "codex"))}')
+            assert default == set(expected) == {'context7', 'polylogue', 'sinex'}
             PYCODE
 
             jq -e '
               [.hooks.Stop[].hooks[].command]
               | any(. == "polylogue internal hook Stop --harness codex")
-            ' ${agentToolsRuntimeEvaluated.config.environment.etc."codex/hooks.json".source} >/dev/null
+            ' ${etc."codex/hooks.json".source} >/dev/null
             jq -e '
               [.hooks.SessionStart[].hooks[].command] | any(contains("sessionstart-context.sh"))
-            ' ${agentToolsRuntimeEvaluated.config.environment.etc."codex/hooks.json".source} >/dev/null
+            ' ${etc."codex/hooks.json".source} >/dev/null
             ${claudeLaneWrapperChecks}
             grep -Fq 'claude_args+=(--add-dir=' "$HOME/.local/bin/claude"
-            ${codexLaneWrapperChecks}
+            grep -Fq 'exec "$STATE/npm/bin/codex" "$@"' "$HOME/.local/bin/codex"
 
             # Every outer agent wrapper must enter agent-cli.slice before its
             # bootstrap runs. A missing scope launch leaves npm/bootstrap work
@@ -753,47 +680,55 @@ in
             grep -Fq '@anthropic-ai/claude-code' "$HOME/.local/bin/claude"
             grep -Fq '@openai/codex' "$HOME/.local/bin/codex"
 
-            # Pi runs the pinned upstream package with the caller's arguments
-            # and nothing else: its provider, instructions and packages come
-            # from the settings and links checked below.
-            grep -Fxq 'exec ${piPackage}/bin/pi "$@"' "$HOME/.local/bin/pi"
-            grep -Fq 'source ${agentToolsPiSources.unsetProviderKeys}' "$HOME/.local/bin/pi"
             grep -Fq 'export TMPDIR=' "$HOME/.local/bin/pi"
             grep -Fq 'PI_CLAUDE_CODE_COMMAND="$HOME/.local/state/claude-code/npm/bin/claude"' "$HOME/.local/bin/pi"
 
-            # No key pi's own source reads from the environment survives the
-            # launcher, so no provider is selected by an ambient key. The
-            # names come from the pinned source, so a release that reads a
-            # new one fails here until the launcher removes it.
+            # Intercept only the launcher's final exec to check its arguments
+            # and the environment Pi would inherit, without starting Pi.
             pi_key_names="$(grep -oE '"[A-Z][A-Z0-9_]*(API_KEY|TOKEN)[A-Z0-9_]*"' \
               ${inputs.pi}/packages/ai/src/env-api-keys.ts | tr -d '"' | sort -u)"
             test "$(wc -l <<<"$pi_key_names")" -ge 40
             (
-              for name in $pi_key_names AWS_PROFILE AWS_ACCESS_KEY_ID EXA_API_KEY; do
+              export scrubbed_names="$pi_key_names AWS_PROFILE AWS_ACCESS_KEY_ID EXA_API_KEY"
+              for name in $scrubbed_names; do
                 export "$name=stray"
               done
               export CONTEXT7_API_KEY=kept GITHUB_TOKEN=kept
-              source ${agentToolsPiSources.unsetProviderKeys}
-              for name in $pi_key_names AWS_PROFILE AWS_ACCESS_KEY_ID EXA_API_KEY; do
-                if [ -n "''${!name:-}" ]; then
-                  echo "pi launcher leaves $name in the environment" >&2
-                  exit 1
-                fi
-              done
-              test "$CONTEXT7_API_KEY" = kept
-              test "$GITHUB_TOKEN" = kept
+              exec() {
+                test "$#" = 2 && test "$1" = ${piPackage}/bin/pi && test "$2" = --help || return 1
+                for name in $scrubbed_names; do
+                  if [[ -v "$name" ]]; then
+                    echo "pi launcher leaves $name in the environment" >&2
+                    return 1
+                  fi
+                done
+                test "$CONTEXT7_API_KEY" = kept && test "$GITHUB_TOKEN" = kept || return 1
+                printf '%s\n' checked
+              }
+              export -f exec
+              test "$(bash "$HOME/.local/bin/pi" --help)" = checked
             )
+
+            activate_pi() (
+              export HOME="$1"
+              run() { "$@"; }
+              source ${activationScript "piConfig"}
+            )
+            activate_pi "$HOME"
+            pi_mcp="$HOME/.pi/agent/mcp.json"
+            pi_settings="$HOME/.pi/agent/settings.json"
 
             # The tool-server file lists exactly the registry's servers for
             # pi, each found by search instead of declared up front.
-            rendered="$(jq -r '.mcpServers | keys | sort | join(",")' ${agentToolsPiSources.mcpConfigFile})"
+            test -L "$pi_mcp"
+            rendered="$(jq -r '.mcpServers | keys | join(",")' "$pi_mcp")"
             test "$rendered" = '${lib.concatStringsSep "," (lib.attrNames (mcpRegistry.selectClientServersForProfile "default" "pi"))}'
             jq -e '
               (.mcpServers | keys) == ["context7", "polylogue", "sinex"] and
               ([.mcpServers[] | .exposure] | all(. == "deferred")) and
               ([.mcpServers[] | .description | length > 0] | all) and
               (.mcpServers.context7.url | startswith("https://"))
-            ' ${agentToolsPiSources.mcpConfigFile} >/dev/null
+            ' "$pi_mcp" >/dev/null
 
             # Declared settings: the ChatGPT sign-in as default, Sinnix's own
             # package first and read from the checkout, the rest store paths.
@@ -804,8 +739,8 @@ in
               .packages[0] == $own and
               (.packages[1:] | length) == 4 and
               ([.packages[1:][] | startswith("/nix/store/")] | all)
-            ' ${agentToolsPiSources.settingsFile} >/dev/null
-            for package in $(jq -r '.packages[1:][]' ${agentToolsPiSources.settingsFile}); do
+            ' "$pi_settings" >/dev/null
+            for package in $(jq -r '.packages[1:][]' "$pi_settings"); do
               test -e "$package"
             done
 
@@ -815,26 +750,19 @@ in
             mkdir -p "$pi_home/.pi/agent"
             printf '{"deviceId": "kept", "defaultProvider": "deepseek", "packages": ["npm:stale"]}\n' \
               > "$pi_home/.pi/agent/settings.json"
-            (
-              export HOME="$pi_home"
-              run() { "$@"; }
-              source ${agentToolsPiActivation}
-            )
-            jq -e --slurpfile declared ${agentToolsPiSources.settingsFile} '
+            activate_pi "$pi_home"
+            jq -e --slurpfile declared "$pi_settings" '
               .deviceId == "kept" and
               .defaultProvider == "openai" and
               .packages == $declared[0].packages
             ' "$pi_home/.pi/agent/settings.json" >/dev/null
             test "$(stat -c '%a' "$pi_home/.pi/agent/settings.json")" = 600
             test "$(readlink "$pi_home/.pi/agent/AGENTS.md")" = "$pi_home/.config/claude/CLAUDE.md"
-            test "$(readlink "$pi_home/.pi/agent/mcp.json")" = ${agentToolsPiSources.mcpConfigFile}
+            test "$(readlink "$pi_home/.pi/agent/mcp.json")" = "$(readlink "$pi_mcp")"
             rm "$pi_home/.pi/agent/settings.json"
-            (
-              export HOME="$pi_home"
-              run() { "$@"; }
-              source ${agentToolsPiActivation}
-            )
-            cmp "$pi_home/.pi/agent/settings.json" ${agentToolsPiSources.settingsFile}
+            activate_pi "$pi_home"
+            cmp "$pi_home/.pi/agent/settings.json" "$pi_settings"
+            test "$(stat -c '%a' "$pi_home/.pi/agent/settings.json")" = 600
             grep -Fq 'npm ci --prefix "$staged" --global=false --omit=dev' '${../../scripts/sinnix-agent-npm-bootstrap}'
             grep -Fq 'export npm_config_prefix="$STATE/npm"' '${../../scripts/sinnix-agent-npm-bootstrap}'
 
@@ -1321,7 +1249,7 @@ in
             chmod +x "$hooks"/*.sh "$hooks"/*.py
             patchShebangs "$hooks"
             ${pkgs.bash}/bin/bash ${../../flake/tests/hooks-harness.sh} "$hooks" "$settings" \
-              ${agentToolsRuntimeConfig.sinnix.features.dev.mcp-servers.codexHooksSource}
+              ${etc."codex/hooks.json".source}
             touch "$out"
           '';
       agentDefinitionsFixture =

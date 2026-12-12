@@ -14,21 +14,6 @@ mkFeatureModule {
     "agentTools"
   ];
   description = "AI agent CLIs, shared skills, and runtime state";
-  extraOptions.hermesConfigSource = lib.mkOption {
-    type = lib.types.path;
-    internal = true;
-    description = "Path to the generated default Hermes configuration (for tests)";
-  };
-  extraOptions.piSources = lib.mkOption {
-    type = lib.types.attrsOf lib.types.path;
-    internal = true;
-    description = "Paths to the generated pi settings, tool-server config and key-removal script (for tests)";
-  };
-  extraOptions.hermesProfileConfigSources = lib.mkOption {
-    type = lib.types.attrsOf lib.types.path;
-    internal = true;
-    description = "Paths to generated mode-specific Hermes configurations (for tests)";
-  };
   configFn =
     {
       config,
@@ -125,19 +110,11 @@ mkFeatureModule {
             }
         ) (mcpRegistry.selectClientServersForProfile "default" "antigravity");
       };
-      hermesMcpServersForProfile =
-        mcpProfile:
-        lib.mapAttrs mcpRegistry.renderHermesServer (
-          mcpRegistry.selectClientServersForProfile mcpProfile "hermes"
-        );
-      # Default MCP tier for the base (non-profile) `hermes` config and any
-      # registry profile that doesn't override `mcpProfile`.
-      hermesMcpServers = hermesMcpServersForProfile "evidence";
       mkHermesConfig =
+        name:
         {
-          name,
           toolsets,
-          mcpServers ? hermesMcpServers,
+          mcpProfile ? "evidence",
           reasoningEffort ? "medium",
           delegation ? { },
           voiceEnabled ? true,
@@ -204,7 +181,9 @@ mkFeatureModule {
           }
           // delegation;
           platform_toolsets.cli = toolsets;
-          mcp_servers = mcpServers;
+          mcp_servers = lib.mapAttrs mcpRegistry.renderHermesServer (
+            mcpRegistry.selectClientServersForProfile mcpProfile "hermes"
+          );
           voice = {
             record_key = "ctrl+b";
             max_recording_seconds = 120;
@@ -250,32 +229,20 @@ mkFeatureModule {
           };
         };
       # Base (non-profile) `hermes` config — not a registry profile.
-      hermesConfigFile = mkHermesConfig {
-        name = "default";
+      hermesConfigFile = mkHermesConfig "default" {
         toolsets = [ "hermes-cli" ];
       };
       # One mkHermesConfig call per flake/data/agent-profiles.nix hermesProfiles
       # entry, keyed by profile name (research/mirror/local/...).
       hermesProfileConfigFiles = lib.mapAttrs (
-        name: profile:
-        mkHermesConfig (
-          {
-            inherit name;
-            toolsets = profile.toolsets;
-            mcpServers = hermesMcpServersForProfile (profile.mcpProfile or "evidence");
-          }
-          // lib.optionalAttrs (profile ? reasoningEffort) { inherit (profile) reasoningEffort; }
-          // lib.optionalAttrs (profile ? delegation) { inherit (profile) delegation; }
-          // lib.optionalAttrs (profile ? voiceEnabled) { inherit (profile) voiceEnabled; }
-          // lib.optionalAttrs (profile ? model) { inherit (profile) model; }
-        )
+        name: profile: mkHermesConfig name (removeAttrs profile [ "apiKeyLiteral" ])
       ) agentProfiles.hermesProfiles;
       # Extra launch-time shell for hermes-<name> wrappers whose model uses a
       # custom endpoint: OPENAI_BASE_URL comes from the profile's own
       # `model.base_url`; OPENAI_API_KEY from a static loopback token
       # (`apiKeyLiteral`).
       hermesWrapperExtraPrelude =
-        _name: profile:
+        profile:
         if profile ? apiKeyLiteral then
           ''
             export OPENAI_BASE_URL="${profile.model.base_url}"
@@ -287,18 +254,17 @@ mkFeatureModule {
       # Claude Code 2.x does NOT read `mcpServers` from settings.json — only
       # `.mcp.json` (project), `$CLAUDE_CONFIG_DIR/.claude.json` (user), or `--mcp-config <file>`
       # recognise stdio servers.
-      #
       claudeProfiles =
         agentProfiles.claudeProfiles
         // lib.optionalAttrs sinnixCfg.services.shell-ai.enable {
           shell-ai = agentProfiles.claudeShellProfile;
         };
       claudeMcpConfigFiles = lib.mapAttrs' (
-        _: profile:
+        name: profile:
         lib.nameValuePair "claude/${profile.mcpConfigName}.json" {
           source = jsonFormat.generate "claude-${profile.mcpConfigName}.json" {
             mcpServers = lib.mapAttrs mcpRegistry.renderClaudeServer (
-              mcpRegistry.selectClientServersForProfile profile.mcpProfile "claude"
+              mcpRegistry.selectClientServersForProfile (profile.mcpProfile or name) "claude"
             );
           };
         }
@@ -317,7 +283,7 @@ mkFeatureModule {
       };
       inherit (backends)
         mkClaudeCodeWrapper
-        mkCodexWrapper
+        codexWrapper
         agentScopePrelude
         hermesBootstrap
         ensureHermes
@@ -339,11 +305,6 @@ mkFeatureModule {
     in
     lib.mkMerge [
       {
-        sinnix.features.dev.agentTools.hermesConfigSource = hermesConfigFile;
-        sinnix.features.dev.agentTools.hermesProfileConfigSources = hermesProfileConfigFiles;
-        sinnix.features.dev.agentTools.piSources = {
-          inherit (pi) settingsFile mcpConfigFile unsetProviderKeys;
-        };
         environment.etc."claude-code/managed-settings.json".source = claudeManagedSettings;
         systemd.tmpfiles.rules = [
           "d ${codexStateRoot} 0700 ${user} users -"
@@ -456,12 +417,7 @@ mkFeatureModule {
               ln -sfn "$HOME/.config/claude/CLAUDE.md" "$HOME/.gemini/GEMINI.md"
             '';
 
-            # A single merged home.file set: static entries below plus one
-            # generated entry per flake/data/agent-profiles.nix profile
-            # (claude/codex/hermes). It must stay one `//`-merged
-            # assignment: a direct `home.file = {...}` alongside sibling
-            # `home.file."x" = ...` bindings in the same attrset literal is a
-            # duplicate-definition error, not a merge.
+            # Generated profile launchers and fixed commands share home.file.
             home.file =
               # Managed Claude launchers.
               (lib.mapAttrs' (
@@ -472,16 +428,12 @@ mkFeatureModule {
                   profile = name;
                 })
               ) claudeProfiles)
-              # The single managed Codex launcher.
-              // (lib.mapAttrs' (
-                _name: profile: lib.nameValuePair ".local/bin/${profile.binName}" mkCodexWrapper
-              ) agentProfiles.codexProfiles)
               # One entry per hermesProfiles entry.
               // (lib.mapAttrs' (
                 name: profile:
                 lib.nameValuePair ".local/bin/hermes-${name}" (mkHermesWrapper {
                   profile = name;
-                  extraPrelude = hermesWrapperExtraPrelude name profile;
+                  extraPrelude = hermesWrapperExtraPrelude profile;
                 })
               ) agentProfiles.hermesProfiles)
               // (lib.mapAttrs' (
@@ -506,6 +458,7 @@ mkFeatureModule {
                 };
 
                 ".local/bin/pi" = pi.wrapper;
+                ".local/bin/codex" = codexWrapper;
 
                 ".config/hermes/skills" = {
                   source = mkDotsFile "/_ai/skills";
