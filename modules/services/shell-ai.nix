@@ -17,6 +17,24 @@ mkServiceModule {
       runtime = pkgs.callPackage ../../pkgs/sinnix-shell-ai/pkg.nix { };
       polylogue = config.system.build.polylogueCli or null;
       sinex = config.services.sinex.package or null;
+      nats = config.services.sinex.nats or { };
+      passwordFile = nats.producers.sinnix-shell.passwordFile or null;
+      executionReader =
+        if sinex == null || passwordFile == null then
+          null
+        else
+          pkgs.writeShellScript "sinnix-shell-execution" ''
+            exec ${sinex}/bin/sinexctl "$@" ${
+              lib.escapeShellArgs [
+                "--nats"
+                "nats://${nats.address}:${toString nats.port}"
+                "--subject-root"
+                nats.subjectRoot
+                "--password-file"
+                (toString passwordFile)
+              ]
+            }
+          '';
     in
     {
       assertions = [
@@ -39,9 +57,16 @@ mkServiceModule {
               ${lib.optionalString (polylogue != null) ''
                 export SINNIX_SHELL_AI_POLYLOGUE=${polylogue}/bin/polylogue
               ''}
-              ${lib.optionalString (sinex != null) ''
-                export SINNIX_SHELL_AI_SINEXCTL=${sinex}/bin/sinexctl
-              ''}
+              ${
+                if executionReader == null then
+                  ''
+                    unset SINNIX_SHELL_AI_SINEXCTL
+                  ''
+                else
+                  ''
+                    export SINNIX_SHELL_AI_SINEXCTL=${executionReader}
+                  ''
+              }
               export SINNIX_SHELL_AI_EXECUTION_CONTENTS=${if cfg.allowExecutionContents then "1" else "0"}
               source ${../../dots/zsh/shell-ai.zsh}
             fi

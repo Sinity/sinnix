@@ -349,3 +349,23 @@ def test_managed_owner_program_wins_over_path(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("SINNIX_SHELL_AI_POLYLOGUE", str(managed))
     assert asyncio.run(owner_command("polylogue", "brief")) == {"fixture": "managed"}
+
+
+
+def test_execution_read_has_no_ambient_http_fallback(tmp_path, monkeypatch):
+    import sys
+
+    from owners import execution_context
+
+    marker = tmp_path / "started"
+    executable = tmp_path / "sinexctl"
+    executable.write_text(
+        f"#!{sys.executable}\nfrom pathlib import Path\nPath({str(marker)!r}).touch()\n"
+    )
+    executable.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("SINEX_ENDPOINT", "http://127.0.0.1:1")
+    monkeypatch.delenv("SINNIX_SHELL_AI_SINEXCTL", raising=False)
+    exact = "01900000-0000-7000-8000-000000000001"
+    assert asyncio.run(execution_context(exact)) == ({"coverage": "unavailable"}, [])
+    assert not marker.exists()

@@ -15,9 +15,12 @@ class OwnerError(ValueError):
 
 
 async def owner_command(binary, *args, body=None):
-    executable = os.environ.get(f"SINNIX_SHELL_AI_{binary.upper()}", binary)
-    if executable != binary and not os.path.isabs(executable):
+    executable = os.environ.get(f"SINNIX_SHELL_AI_{binary.upper()}")
+    if executable and not os.path.isabs(executable):
         raise OwnerError("Owner program must use its managed absolute path")
+    if not executable and binary == "sinexctl":
+        raise OwnerError("Scoped Sinex execution reader unavailable")
+    executable = executable or binary
     process = await asyncio.create_subprocess_exec(
         executable, "--json", *args,
         stdin=asyncio.subprocess.PIPE if body is not None else asyncio.subprocess.DEVNULL,

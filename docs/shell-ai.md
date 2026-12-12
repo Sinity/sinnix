@@ -34,8 +34,10 @@ managed native sessions with tools disabled. Follow-ups in the same shell
 can carry a bounded recent exchange. Native harness transcripts and the
 assistant's event receipts stay with their owners.
 
-Sinex diagnosis is bound to the exact execution UUID. Pending, excluded and
-unavailable evidence are shown as coverage states. By default the request
+Sinex diagnosis is bound to the exact execution UUID. It uses the managed
+Sinex `sinnix-shell` NATS identity. Without that scoped declaration the shell
+reports execution evidence as unavailable. Pending and excluded coverage
+are shown separately. By default the request
 can carry bounded execution metadata under the current Sinex grant. Shell
 checks the grant and evidence again before displaying, inspecting or inserting
 the result. A change withdraws the offer and leaves the buffer intact.
