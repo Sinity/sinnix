@@ -208,8 +208,8 @@ exited 0 on the stop, and the record's `reason` says so.
 
 An `out-of-memory` job records a kernel kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
 The kernel log (`journalctl -k`) names the cgroup whose limit was hit in
-`oom_memcg=` (the job's own `unit_properties`, or `agent.slice` while its
-stage-one ceiling stands); a line without it means the whole machine ran out
+`oom_memcg=` (the job's own `unit_properties`, or `agent.slice` at its
+shared ceiling); a line without it means the whole machine ran out
 ([resource control](resource-control.md)). Job units carry `OOMPolicy=kill`
 and `OOMScoreAdjust=800`, so the kernel picks a job first and the whole unit
 ends with the killed process.
@@ -366,11 +366,10 @@ group while its running jobs finish. `pueue start --group <pool>` resumes it.
   one-slot `measure` pool, and full system builds, including `switch` and
   `boot`, in the one-slot `system-build` pool, so neither occupies a `bulk` slot
   a check is waiting for and an activation never waits behind a product check.
-- **Rust type and lint checks** (the Rust projects' `compile` operations and
-  their Clippy operations) run in the one-slot `compile` pool. They write only
-  metadata, so they neither wait behind test builds nor stop when `normal`
-  and `bulk` are paused, and an agent learns within minutes whether its head
-  compiles. Focused test builds run in `normal`.
+- **Rust type and lint checks** run in `compile`. Like `normal` and `bulk`,
+  it starts every ready job. Pausing either test pool leaves `compile`
+  running. Jobs in one checkout can still wait for Cargo's target lock.
+  Focused test builds run in `normal`.
 
 ## Worktrees
 
@@ -415,8 +414,10 @@ Cargo caches, dependency seeding and their release with the checkout. Reserve a 
 between jobs with `git worktree lock --reason "owner and purpose" <path>`;
 release it with `git worktree unlock <path>` before requesting retirement.
 
-Hourly `job clean --all-terminal` removes queue tasks finished more than 24
-hours ago, keeping recent IDs and saved output. It scans once and removes
+The hourly `job clean --all-terminal` removes queue tasks finished more
+than 24 hours ago, keeping recent IDs and saved output. The timer journals
+only the count and errors. Direct callers receive the full JSON result
+on stdout. Cleanup scans once and removes
 eligible entries in bounded batches. It skips jobs whose input cannot be
 verified, jobs with busy allocation locks, and prerequisites of unfinished
 tasks. The allocation locks cover the evidence writes and removal so

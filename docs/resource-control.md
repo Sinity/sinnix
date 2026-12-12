@@ -1,11 +1,9 @@
 # Resource control
 
-Agent work may use whatever the machine has free and yields first when
-anything else needs it. Sinnix expresses that as priority, not as caps:
-memory protection for what must stay responsive, a CPU weight on agent work,
-and an order in which the kernel's out-of-memory killer chooses. The
-settings below are the complete list; anything not named here is the
-kernel's and systemd's default. An operation's descriptor may also give its
+Agent work can use idle cores. Under contention the host gives interactive
+work more CPU weight, protects its working set and limits aggregate agent
+memory and swap. The kernel's out-of-memory killer also has an order of
+preference. Unlisted settings use kernel and systemd defaults. An operation's descriptor may also give its
 job unit `unit_properties` ([agentctl](agentctl.md)). Sinnix's own
 declare two: the filesystem index's scan and restore run in 3 GiB without
 swap because DuckDB sizes itself from the host otherwise
@@ -48,14 +46,13 @@ its builders run in `nix-daemon.service` with Nix's default parallelism.
 
 ## Memory protection
 
-Under memory pressure the kernel reclaims first from memory that is not
-protected: agent work and file cache. A cgroup's `memory.low` protects its
-usage up to that figure, and it counts only if every ancestor carries
-protection as well; the cgroup mount has `memory_recursiveprot`, so a
-parent's protection that its children do not claim explicitly is shared
-among them in proportion to their use. Each protection is therefore declared
-down its whole path (`flake/data/runtime-defaults.nix`,
-`modules/profiles/workstation.nix`, `hosts/sinnix-prime/default.nix`):
+A cgroup's `memory.low` gives its working set a preference during reclaim.
+The effective protection depends on the allowance along the whole path.
+With `memory_recursiveprot`, children share the part of their parent's
+protection they do not claim explicitly, in proportion to their use.
+The declarations in `flake/data/runtime-defaults.nix`,
+`modules/profiles/workstation.nix` and `hosts/sinnix-prime/default.nix`
+cover the whole path for each group.
 
 | cgroup                                               | `MemoryLow`                      | what it covers                                                                                                        | measurement                                                                                                                                                                                                              |
 | ---------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -66,13 +63,18 @@ down its whole path (`flake/data/runtime-defaults.nix`,
 | `desktop.slice`                                      | 512 MiB                          | desktop shell                                                                                                         | peak 0.41 GiB                                                                                                                                                                                                            |
 | `system.slice`                                       | 2.5 GiB, shared by use           | PostgreSQL (1 GiB of shared buffers; 1.2 GiB resident and 0.6 GiB swapped at the time) and the Sinex daemon (0.4 GiB) | system swap 0.2 to 1.2 GiB over three days; the nightly backup and telemetry reach 9.8 GiB, mostly file cache, and stay unprotected                                                                                      |
 
-Protected memory totals 14 GiB of 31 GiB. Agent work, the kernel and zram's
-own RAM share the rest, and agent work is what reclaim takes from first.
+The protection figures total 14 GiB on a 31 GiB machine.
 `agent.slice` carries no protection (`flake/tests/agent-tools.nix` checks it).
-A figure should change when the cgroup's resident set at its busiest, read
-from Below, moves well past it or stays far below it; `memory.events` `low`
-counting up means the cgroup was reclaimed inside its protection, so the
-machine as a whole ran short.
+Use Below to compare each claim with that group's busy working set.
+
+With the [multi-generation LRU](https://github.com/gregkh/linux/blob/v7.3.6/mm/vmscan.c#L4784-L4815),
+global reclaim can defer a group below its low boundary and then revisit
+it. The kernel counts a low event before it tries to evict pages. Use
+[`memory.events.local`](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory)
+to distinguish a group's events from those of its descendants. Check actual
+reclaim, anonymous refaults and full stalls in `memory.stat` and
+`memory.pressure` over the same interval. The event count alone cannot
+tell how many pages were lost or how long an application waited.
 
 Explicit claims inside a parent that add up to more than the parent's
 protection are scaled down together, so an approved exception gets no
@@ -106,14 +108,15 @@ sizes its engine's memory budget from the limit it finds (three quarters,
 9 GiB), so this is how it learns its allowance. When Polylogue takes the
 allowance as a setting, `MemoryMax` goes and that setting carries 9 GiB.
 
-## Stage-one ceiling
+## Agent memory ceiling
 
-`agent.slice` still carries `MemoryMax=16G` and `MemorySwapMax=3G`. They are
-removed once the protections above are observed live under a real build
-(the daemon's anon refaults and the desktop slices' `memory.events` `low`
-stay flat while a test build runs). Until then the kernel reclaims, swaps
-and finally kills inside agent work at 16 GiB, and a kill there names
-`oom_memcg=` ending in `agent.slice` in the kernel log.
+`agent.slice` carries `MemoryMax=16G` and `MemorySwapMax=3G`. Reclaim at
+that ceiling acts within the agent subtree. A kill there names
+`oom_memcg=` ending in `agent.slice` in the kernel log. Global reclaim
+can also affect the desktop and services while agent usage is below the
+ceiling. When evaluating a change, compare service latency, anonymous
+refaults and full stalls during comparable builds with the same measures
+at idle. Check the agent subtree's `max` and `oom_kill` counters separately.
 
 ## CPU and I/O
 

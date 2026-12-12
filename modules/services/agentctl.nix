@@ -130,6 +130,10 @@ mkServiceModule {
           execStart = "${scriptPkgs.agentctl}/bin/agentctl job clean --all-terminal";
           serviceConfig = {
             TimeoutStartSec = "5min";
+            # Job records already live in AgentCTL. Keep the summary and
+            # failures on stderr without copying every record to journald.
+            StandardOutput = "null";
+            StandardError = "journal";
           };
           timer = {
             onCalendar = "hourly";

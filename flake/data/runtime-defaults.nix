@@ -141,8 +141,8 @@ rec {
         # operator's applications and session.
         agent = {
           CPUWeight = 20;
-          # Stage-one ceiling, removed once the protections above are
-          # observed live (docs/resource-control.md).
+          # The siblings' MemoryLow is best effort under global reclaim.
+          # Bound the agent subtree separately (docs/resource-control.md).
           MemoryMax = "16G";
           MemorySwapMax = "3G";
         };
