@@ -550,7 +550,10 @@ them. An explicit operation value takes precedence over `unset`.
 For `kind = "nix-develop"`, `cache_inputs` lists the repository-relative
 files and directories that determine the default development shell.
 AgentCTL reuses the evaluated environment for the checkout until one of
-those inputs or the Nix version changes. Its shell hook runs on each entry.
+those inputs or the Nix version changes. Concurrent jobs in one checkout
+share the first evaluation. Nix must be able to evaluate the locked inputs
+without updating them. A change to a declared input during evaluation
+discards the result. The shell hook runs on each entry.
 For these Nix shells, an inherited `CARGO_TARGET_DIR` in the host selector's
 `<cache>/<uid>/<checkout hash>/target` slot is local to the parent shell.
 When the launch supplies no target, the job shell selects and prepares

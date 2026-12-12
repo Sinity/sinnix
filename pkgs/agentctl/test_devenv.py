@@ -9,6 +9,8 @@ import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,7 @@ def _fake_nix(bin_dir: Path, log: Path) -> None:
     script.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "--version" ]; then echo "nix (Nix) 9.9"; exit 0; fi\n'
+        'case " $* " in *" --no-update-lock-file "*) ;; *) exit 25 ;; esac\n'
         f'echo realized >> "{log}"\n'
         'while [ "$1" != --profile ]; do shift; done\n'
         'ln -sfn "$0" "$2-1-link"\n'
@@ -46,6 +49,44 @@ def workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
 
 
 INPUTS = ("flake.nix", "flake.lock", "nix")
+
+
+def test_parallel_jobs_realize_one_locked_environment(workdir, monkeypatch):
+    tree, log = workdir
+    # All four call sites have observed the initial miss before any
+    # evaluation starts. Independent handles exercise the actual file lock.
+    meet = Barrier(4, timeout=10)
+    flock = devenv.fcntl.flock
+
+    def arrive(handle, mode):
+        meet.wait()
+        flock(handle, mode)
+
+    monkeypatch.setattr(devenv.fcntl, "flock", arrive)
+    with ThreadPoolExecutor(max_workers=4) as jobs:
+        paths = list(jobs.map(lambda _: devenv.realize(tree, INPUTS), range(4)))
+    assert len(set(paths)) == 1
+    assert log.read_text().splitlines() == ["realized"]
+
+
+def test_a_concurrent_input_edit_cannot_poison_the_old_key(workdir, monkeypatch):
+    tree, log = workdir
+    evaluate = devenv._print_environment
+    lock = tree / "flake.lock"
+    original = lock.read_bytes()
+
+    def change_input(*args):
+        lock.write_text("different")
+        return evaluate(*args)
+
+    with monkeypatch.context() as change:
+        change.setattr(devenv, "_print_environment", change_input)
+        with pytest.raises(devenv.DevenvError, match="inputs changed"):
+            devenv.realize(tree, INPUTS)
+    assert not list(devenv.cache_dir().iterdir())
+    lock.write_bytes(original)
+    assert devenv.realize(tree, INPUTS).is_file()
+    assert log.read_text().splitlines() == ["realized", "realized"]
 
 
 def test_an_undeclared_file_edit_reuses_the_realization(

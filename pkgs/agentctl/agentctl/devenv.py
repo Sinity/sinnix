@@ -19,6 +19,7 @@ job's scratch, which agentctl removes when the job ends.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import os
 import shutil
@@ -106,22 +107,49 @@ def _nix_version() -> str:
 def realize(workdir: Path, inputs: Sequence[str]) -> Path:
     """Return the cached environment script for ``workdir``, realizing it on a miss."""
     directory = cache_dir()
-    key = cache_key(workdir, inputs, _nix_version())
-    script = directory / f"{key}.sh"
-    profile = directory / f"{key}.profile"
-    if script.is_file() and profile.exists():
+    version = _nix_version()
+    key = cache_key(workdir, inputs, version)
+    # Older entries could have been realized after Nix changed the lock.
+    script = directory / f"locked-{key}.sh"
+    profile = script.with_suffix(".profile")
+
+    def reusable() -> bool:
+        if not profile.exists():
+            return False
         try:
             os.utime(script)
         except FileNotFoundError:
-            pass
-        else:
-            return script
-    directory.mkdir(parents=True, exist_ok=True)
+            return False
+        return True
+
+    if reusable():
+        return script
+    # Coalesce cold misses only within this checkout. No lock files to
+    # sweep, and commands run independently after the environment exists.
+    with (workdir / "flake.nix").open("rb") as flake:
+        fcntl.flock(flake, fcntl.LOCK_EX)
+        if not reusable():
+            directory.mkdir(parents=True, exist_ok=True)
+            script.unlink(missing_ok=True)
+            try:
+                shell = _print_environment(workdir, profile)
+                if key != cache_key(workdir, inputs, version):
+                    raise DevenvError("shell inputs changed during Nix evaluation")
+                atomic_publish(script, shell, fsync=False)
+            except BaseException:
+                _release(profile)
+                raise
+            _sweep(directory)
+    return script
+
+
+def _print_environment(workdir: Path, profile: Path) -> bytes:
     completed = subprocess.run(
         [
             "nix",
             "print-dev-env",
             "--accept-flake-config",
+            "--no-update-lock-file",
             "--profile",
             str(profile),
             str(workdir),
@@ -135,9 +163,13 @@ def realize(workdir: Path, inputs: Sequence[str]) -> Path:
             "nix print-dev-env failed: "
             + completed.stderr.decode(errors="replace").strip()[-2000:]
         )
-    atomic_publish(script, completed.stdout, fsync=False)
-    _sweep(directory)
-    return script
+    return completed.stdout
+
+
+def _release(profile: Path) -> None:
+    profile.unlink(missing_ok=True)
+    for generation in profile.parent.glob(f"{profile.name}-*-link"):
+        generation.unlink(missing_ok=True)
 
 
 def _sweep(directory: Path) -> None:
@@ -146,10 +178,7 @@ def _sweep(directory: Path) -> None:
         try:
             if entry.stat().st_mtime < cutoff:
                 entry.unlink()
-                profile = entry.with_suffix(".profile")
-                profile.unlink(missing_ok=True)
-                for generation in directory.glob(f"{profile.name}-*-link"):
-                    generation.unlink(missing_ok=True)
+                _release(entry.with_suffix(".profile"))
         except FileNotFoundError:
             continue
 
