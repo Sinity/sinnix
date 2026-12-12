@@ -55,6 +55,7 @@ let
     };
     "sinex-nats-session".exportEnv = false;
     "sinex-nats-polylogue".exportEnv = false;
+    "sinex-nats-shell".exportEnv = false;
     ${userPasswordSecret} = {
       owner = "root";
       group = "root";

@@ -33,6 +33,7 @@ let
   cfg = config.sinnix.services.sinex;
   operator = config.sinnix.user.name;
   secrets = config.sinnix.secrets.paths;
+  shellExecution = cfg.executionCapture && config.sinnix.services.shell-ai.enable;
   root = "/var/lib/sinex-current";
   restic = config.sinnix.backup.restic;
   # Sinex's module declares these only when a backup repository is set.
@@ -88,6 +89,11 @@ let
 in
 {
   config = lib.mkIf (options.services ? sinex && cfg.enable) {
+    assertions = lib.optional shellExecution {
+      assertion = config.age.secrets ? sinex-nats-shell;
+      message = "Sinnix Shell execution capture requires its dedicated Sinex reader credential.";
+    };
+
     services.sinex = {
       enable = true;
       stateDir = "${root}/daemon";
@@ -100,6 +106,14 @@ in
       nats = {
         daemonPasswordFile = secrets.sinex-nats-daemon;
         producers.polylogue.passwordFile = secrets.sinex-nats-polylogue;
+        producers.sinnix-shell = lib.mkIf shellExecution {
+          passwordFile = secrets.sinex-nats-shell;
+          readKindPrefixes = [
+            "command.reported"
+            "terminal.reported"
+          ];
+          readClasses = [ "guarded" ];
+        };
       };
       session = {
         user = operator;
