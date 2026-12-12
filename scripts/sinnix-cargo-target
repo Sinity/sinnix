@@ -23,8 +23,8 @@ cargo_needs_target() {
       shift 2
       ;;
     --color=* | --config=* | -C?* | -Z?*) shift ;;
-    --help | -h | --version | -V | --list | help | version | metadata | locate-project | read-manifest | pkgid | tree | verify-project) return 1 ;;
-    nextest)
+    --help | -h | --version | -V | --list | help | version | metadata | fmt | update | fetch | generate-lockfile | locate-project | read-manifest | pkgid | tree | verify-project) return 1 ;;
+    build | check | run | test | clippy | bench | doc | nextest)
       case "${2:-}" in
       --help | -h | --version | -V) return 1 ;;
       *) return 0 ;;
@@ -210,13 +210,17 @@ if [ -L "$cache_root" ] || [ ! -d "$cache_root" ] ||
   exit 1
 fi
 target_of() {
-  printf '%s/%s/%s/target' "$cache_root" "$(id -u)" "$(hash_of "$1")"
+  printf '%s/%s/%s/target' "$cache_root" "$UID" "$(hash_of "$1")"
 }
 
 checkout="$(git rev-parse --show-toplevel)"
 checkout="$(realpath "$checkout")"
 # Different checkouts keep independent writable targets, even on one branch.
 target="$(target_of "$checkout")"
+if [ -L "$cache_root/$UID" ] || [ -L "${target%/target}" ] || [ -L "$target" ]; then
+  echo "Refusing symlinked Cargo target: $target" >&2
+  exit 1
+fi
 if [ "$populate" -eq 0 ]; then
   printf '%s\n' "$target"
   exit 0
@@ -231,10 +235,10 @@ mkdir -p "$target"
 # All source profiles are locked together, and every output is copied before
 # any fingerprint. Path packages remain local to this checkout.
 seed_target() {
-  local seed="$1" paths="$2"
+  local seed="$1" packages="$2"
   flock --nonblock "$target/.sinnix-seed.lock" \
     bash -euo pipefail -c '
-      seed="$1" dest="$2" paths="$3"
+      seed="$1" dest="$2" packages="$3"
       shopt -s nullglob
       profiles=()
       for fingerprints in "$seed"/*/.fingerprint "$seed"/*/*/.fingerprint; do
@@ -257,9 +261,9 @@ seed_target() {
       : >"$work/fingerprints"
       for profile in "${profiles[@]}"; do
         cd "$seed/$profile"
-        ls -1 -f .fingerprint | awk -v paths="$paths" '\''
-          BEGIN { n = split(paths, p, "\n"); for (i = 1; i <= n; i++) path[p[i]] = 1 }
-          /^.+-[0-9a-f]{16}$/ { if (!(substr($0, 1, length($0) - 17) in path)) print }
+        ls -1 -f .fingerprint | awk -v packages="$packages" '\''
+          BEGIN { n = split(packages, p, "\n"); for (i = 1; i <= n; i++) dependency[p[i]] = 1 }
+          /^.+-[0-9a-f]{16}$/ { if (substr($0, 1, length($0) - 17) in dependency) print }
         '\'' >"$work/units"
         {
           [ ! -d build ] || ls -1 -f build \
@@ -279,46 +283,48 @@ seed_target() {
           | xargs -0 -r cp -a --parents --reflink=always --update=none --target-directory="$dest/" --
       done
       wc -l <"$work/fingerprints"
-    ' bash "$seed" "$target" "$paths"
+    ' bash "$seed" "$target" "$packages"
 }
 
-path_packages() {
-  local lock
-  for lock in "$@"; do
-    [ -f "$lock" ] || continue
-    awk '
-      /^\[\[package\]\]/ { if (name != "" && !source) print name; name = ""; source = 0 }
-      /^name = / { name = $3; gsub(/"/, "", name) }
-      /^source = / { source = 1 }
-      END { if (name != "" && !source) print name }
-    ' "$lock"
-  done | sort -u
+# A warm target can still contain workspace units removed on another branch.
+# Require a dependency name in both generated locks, with no local namesake.
+dependency_packages() {
+  awk '
+    /^name = / { name = $3; gsub(/"/, "", name); total[name]++ }
+    /^source = "(registry|git)\+/ { external[name]++; seen[name, ARGIND] = 1 }
+    END {
+      for (name in external)
+        if (external[name] == total[name] && seen[name, 1] && seen[name, 2]) print name
+    }
+  ' "$1" "$2"
 }
 
 if [ -f "$checkout/Cargo.lock" ] &&
   [ -z "$(find "$target" -type f ! -name .cargo-lock ! -name CACHEDIR.TAG \
     ! -name .sinnix-seed.lock -print -quit)" ]; then
-  sources=()
-  recent=()
+  # Match existing targets against Git's worktrees in one pass. Hash only
+  # candidates, not every checkout (including those that never built).
+  declare -A siblings=()
   while IFS= read -r other; do
-    [ -d "$other" ] || continue
-    other="$(realpath "$other")"
-    [ "$other" != "$checkout" ] || continue
-    [ -d "$(target_of "$other")/debug" ] || continue
-    recent+=("$(stat -c %Y "$(target_of "$other")/debug") $other")
+    [ "$other" != "$checkout" ] && siblings["$other"]=1
   done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
-  while IFS= read -r line; do [ -n "$line" ] && sources+=("$line"); done \
-    < <([ "${#recent[@]}" -eq 0 ] || printf '%s\n' "${recent[@]}" | sort -rn | head -n 3 | cut -d' ' -f2-)
 
-  for source in ${sources[@]+"${sources[@]}"}; do
-    seed="$(target_of "$source")"
-    [ "$seed" != "$target" ] || continue
-    paths="$(path_packages "$checkout/Cargo.lock" "$source/Cargo.lock")"
-    if count="$(seed_target "$seed" "$paths" 2>/dev/null)"; then
+  tried=0
+  while IFS= read -r debug; do
+    seed="${debug%/debug}"
+    marker="${seed%/target}/checkout"
+    [ -f "$marker" ] && [ ! -L "$marker" ] && [ ! -L "$seed" ] && [ ! -L "${seed%/target}" ] || continue
+    IFS= read -r source <"$marker" || continue
+    [[ "$source" = /* && -n ${siblings[$source]:-} ]] || continue
+    [ -f "$source/Cargo.lock" ] && [ "$seed" = "$(target_of "$source")" ] || continue
+    ((++tried <= 3)) || break
+    packages="$(dependency_packages "$checkout/Cargo.lock" "$source/Cargo.lock")" || continue
+    [ -n "$packages" ] || continue
+    if count="$(seed_target "$seed" "$packages" 2>/dev/null)"; then
       echo "sinnix-cargo-target: seeded $count units into $target from $source" >&2
       break
     fi
-  done
+  done < <(ls -1dt -- "$cache_root/$UID"/*/target/debug 2>/dev/null)
 fi
 
 # Release reads the checkout from this marker; `agentctl worktree build-output`

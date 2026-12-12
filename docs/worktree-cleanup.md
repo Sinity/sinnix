@@ -30,52 +30,54 @@ On sinnix-prime, the worktree and scratch roots, Cargo targets and shared compil
 
 The host's `sinnix-cargo-cache.service` checks that `/mnt/nvme-1tb/development/cargo` is provisioned as a Btrfs subvolume before the compiler cache is used. It refuses an existing ordinary path or symlink.
 
-`sinnix-cargo-target` selects a stable target per real checkout path there. Its installed
-default and the provisioning unit use the same configured Realm root. Polylogue and
-Sinex devshells use it when installed; other hosts retain the ordinary `target/`
-fallback. Direnv uses the same selection for both projects. AgentCTL leaves a
-parent shell's managed `CARGO_TARGET_DIR` behind when entering a project's
-Nix shell. The job selects its own checkout's target, even when the caller
-already selected it but has yet to seed it. Custom paths and explicit
-descriptor overrides keep their usual precedence. Devkit resolves Cargo's actual
-target for test/report handling. Durable run history, Sinex service/test state
-and independently retained historical binaries keep their current owners.
+The host selects one writable target per real Git checkout with a root
+`Cargo.toml`. Product shells leave `CARGO_TARGET_DIR` alone and call Cargo
+directly. A custom inherited path or explicit operation value still wins.
+A path in the host's `<cache>/<uid>/<checkout hash>/target` namespace belongs
+to the originating checkout. Nested host shells discard it and select again,
+even if the first shell only inspected the project.
 
-Writable targets belong to one real checkout. Even sequential reuse of a whole
-target across checkouts is unsafe: Cargo's relative dep-info paths and source
-mtimes can make another checkout's stale path-package build appear current.
-Dependency-only seeding below preserves independent writable targets.
+- `agentctl-devenv` serves both cached `nix-develop` operations and direct
+  commands that enter through `dev/shell`. It selects before the shell hook
+  runs, inside the job, on each invocation. Pass `cargo …` or `env cargo …`
+  directly for command-aware preparation. The host passes Cargo's arguments
+  to `sinnix-cargo-target --cargo`. Metadata, inspection, formatting, lockfile
+  updates, help, version and explicit `--target-dir` skip preparation. Builds,
+  aliases and `xtask` prepare before Cargo takes its locks.
+- Simple probes such as `true` and `printenv` use `--select-only`, which writes
+  no marker or artifacts. Opaque scripts and interactive shells may build,
+  so the host prepares on entry. It does not interpret shell text.
+- Direnv prepares after a successful `use flake`. It has no command arguments
+  and exports the target for plain Cargo and its children without changing
+  the toolchain. Set a custom target before `use flake` to bypass preparation.
+  A standalone `nix develop` outside these routes follows Cargo's defaults
+  and inherited environment. Re-enter through direnv or `agentctl-devenv`
+  when changing checkouts.
 
-`--select-only` resolves the same checkout target without creating directories,
-markers or compiler units. Product shell entry can use it before the requested
-command is known. Immediately before invoking Cargo, `--cargo ARGS...` prepares
-that target only when the direct arguments may build. Known metadata, project
-location, package/tree inspection, version and help commands only select it;
-unknown commands, aliases and `xtask` retain normal preparation. An explicit
-`CARGO_TARGET_DIR` is returned unchanged, and Cargo's `--target-dir` override
-never populates the unused managed target. These modes do not infer commands
-from process ancestry. The no-argument selector keeps its existing preparation
-behavior for callers that already know they need a build target.
+Even sequential reuse of a writable target across checkouts is unsafe.
+Cargo's relative dep-info paths and source mtimes can make another checkout's
+stale path-package build appear current. Dependency-only seeding preserves
+independent writable targets.
 
-An empty target is seeded once, by reflink, from one idle target: the selector
-tries the three most recently built targets of other worktrees and uses the
-first idle one. Once the target contains build artifacts, Cargo owns
-it: later selections neither add another source's units nor replace its files.
+An empty target is seeded once by reflink. The selector matches checkout
+markers against Git's worktrees, tries the three most recently built sibling
+targets and uses the first idle one with eligible dependencies. Once the
+target contains artifacts, only Cargo updates them.
 
 Artifact filenames are not content hashes. Builds can produce the same filename
 with different metadata and dependency requirements, so independently merging
 units can pair a crate with an incompatible dependency build. Seeding takes all
 source and destination profile locks together and copies every output before
-any fingerprint. Only registry and Git package units are copied. Path packages
-(workspace members and local patches, without `source` in either `Cargo.lock`)
-stay local, because another checkout's newer dep-info could otherwise make
-outdated code appear current. Incremental state, uplifted outputs, test scratch
-in `target/tmp/` and `.rustc_info.json` are not copied.
+any fingerprint. Only names identified as registry or Git dependencies in
+both lockfiles qualify. A local namesake in either checkout excludes the
+whole name. This also skips stale units absent from the current lockfiles.
+Incremental state, uplifted outputs, test scratch in `target/tmp/` and
+`.rustc_info.json` stay local.
 
-Without reflinks or an idle source the target keeps what it has. The selector writes the target's
-`CACHEDIR.TAG` (Cargo tags only a target directory it creates, and this one
-exists first), and on every selection rewrites `checkout` beside the target
-with the checkout path. That marker's mtime is the target's last selection.
+Without reflinks or an idle source the target keeps what it has. The selector
+writes `CACHEDIR.TAG` because Cargo tags only directories it creates. Each
+preparation writes the checkout path to `checkout` beside the target. That
+marker's mtime records the last preparation.
 
 A target goes with its checkout. `sinnix-cargo-target --release CHECKOUT`
 removes the target of a checkout path that is gone; worktrunk's user
@@ -99,7 +101,7 @@ AgentCTL operations. Workspace manifests own debuginfo settings.
 
 Rustc names each incremental directory after its crate and a hash of the
 unit, so a changed `Cargo.lock`, feature set or flag set starts a new
-directory and leaves the old one. Each selection of an existing target
+directory and leaves the old one. Each preparation of an existing target
 starts `sinnix-cargo-target --prune-incremental` in the background, which
 keeps the six most recently used incremental directories per crate in each
 profile and removes the rest, skipping a profile whose build lock is held.

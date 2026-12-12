@@ -2,6 +2,7 @@
 
 import fcntl
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -39,10 +40,19 @@ class CargoCache(unittest.TestCase):
         )
         # Provisioning may change only the new cache root, never its contents.
         (self.bin / "chown").write_text(f"#!{shutil.which('bash')}\nexit 0\n")
+        (self.bin / "sinnix-cargo-target").write_text(
+            f'#!{shutil.which("bash")}\nexec bash "{SELECTOR}" "$@"\n'
+        )
         for p in self.bin.iterdir():
             p.chmod(0o755)
         self.env = dict(
             os.environ,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            CARGO_HOME=str(self.root / "cargo-home"),
+            CARGO_BUILD_JOBS="1",
+            RUSTC_WRAPPER="",
+            XDG_CACHE_HOME=str(self.root / "xdg-cache"),
             PATH=f"{self.bin}:{os.environ['PATH']}",
             CARGO_CACHE_ROOT=str(self.cache),
             CARGO_CACHE_USER="fixture",
@@ -54,7 +64,9 @@ class CargoCache(unittest.TestCase):
         self.direnv.write_text(DIRENV.read_text())
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
-        subprocess.run(["git", "init", "-q", str(self.checkout)], check=True)
+        subprocess.run(
+            ["git", "init", "-q", str(self.checkout)], env=self.env, check=True
+        )
 
     def run_bash(self, script, *, env=None, check=True):
         return subprocess.run(
@@ -204,14 +216,18 @@ class CargoCache(unittest.TestCase):
             "-c",
             "user.email=fixture@example.invalid",
         ]
-        (self.checkout / "Cargo.lock").write_text(self.LOCK)
-        subprocess.run([*git, "add", "Cargo.lock"], check=True)
-        subprocess.run([*git, "commit", "-qm", "fixture"], check=True)
+        if not (self.checkout / "Cargo.lock").exists():
+            (self.checkout / "Cargo.lock").write_text(self.LOCK)
+            (self.checkout / "Cargo.toml").touch()
+        subprocess.run([*git, "add", "."], env=self.env, check=True)
+        subprocess.run([*git, "commit", "-qm", "fixture"], env=self.env, check=True)
 
         def worktree(name):
             path = self.root / name
             subprocess.run(
-                [*git, "worktree", "add", "-q", "--detach", str(path)], check=True
+                [*git, "worktree", "add", "-q", "--detach", str(path)],
+                env=self.env,
+                check=True,
             )
             return path
 
@@ -248,6 +264,119 @@ class CargoCache(unittest.TestCase):
         os.utime(root / ".fingerprint", None)
         return [p.relative_to(target) for p in outputs]
 
+    def enter(self, checkout, *argv, **extra):
+        """Real AgentCTL entry, including its shell hook, with Nix stubbed."""
+        nix = self.bin / "nix"
+        nix.write_text(
+            f"#!{shutil.which('bash')}\n"
+            'if [ "$1" = --version ]; then echo fixture; exit; fi\n'
+            'test "$1" = print-dev-env && test "$3" = --profile || exit 1\n'
+            'ln -s "$0" "$4"\n'
+            "echo 'export HOOK_TARGET=\"$CARGO_TARGET_DIR\"'\n"
+        )
+        nix.chmod(0o755)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "agentctl.devenv",
+                "--input=Cargo.toml",
+                "--",
+                *argv,
+            ],
+            cwd=checkout,
+            env=dict(self.env, **extra),
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_cargo_reuses_git_dependency_and_rebuilds_only_the_checkout(self):
+        # Cargo itself judges freshness. No registry, remote or product inputs.
+        dep = self.root / "dep"
+        for path in (self.checkout, dep):
+            (path / "src").mkdir(parents=True)
+            (path / "Cargo.toml").write_text(
+                f'[package]\nname = "{path.name}"\nversion = "0.1.0"\nedition = "2021"\n'
+            )
+        (dep / "src/lib.rs").write_text("pub fn value() -> usize { 42 }")
+        git = [
+            "git",
+            "-C",
+            str(dep),
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=f@example.invalid",
+        ]
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "dependency"]):
+            subprocess.run([*git, *args], env=self.env, check=True)
+        with (self.checkout / "Cargo.toml").open("a") as manifest:
+            manifest.write(f'[dependencies]\ndep = {{ git = "{dep.as_uri()}" }}\n')
+        (self.checkout / "src/lib.rs").write_text("pub use dep::value;")
+        self.run_bash("cargo generate-lockfile")
+        worktree, select_in = self.lanes()
+        # Use real reflinks on Btrfs and the fixture copy in the Nix sandbox.
+        if (
+            subprocess.check_output(
+                ["stat", "-f", "-c", "%T", self.root], text=True
+            ).strip()
+            == "btrfs"
+        ):
+            (self.bin / "cp").unlink()
+
+        def build(path, *prefix, **env):
+            start = time.monotonic()
+            output = self.enter(
+                path,
+                *prefix,
+                "cargo",
+                "build",
+                "--frozen",
+                "--message-format=json",
+                **env,
+            )
+            freshness = {
+                message["target"]["name"]: message["fresh"]
+                for message in map(json.loads, output.splitlines())
+                if message["reason"] == "compiler-artifact"
+            }
+            print(
+                f"Cargo {path.name} {freshness} in {time.monotonic() - start:.3f}s",
+                file=sys.stderr,
+            )
+            return freshness
+
+        self.assertEqual(build(self.checkout), {"dep": False, "checkout": False})
+        warm = select_in(self.checkout, "--select-only")
+        lane = worktree("second checkout")
+        target = select_in(lane, "--select-only")
+        parent = {"CARGO_TARGET_DIR": str(warm)}
+        metadata = self.enter(
+            lane,
+            "env",
+            "cargo",
+            "metadata",
+            "--no-deps",
+            "--format-version=1",
+            **parent,
+        )
+        self.assertEqual(json.loads(metadata)["target_directory"], str(target))
+        self.assertFalse(target.exists())
+        self.assertEqual(build(lane, "env", **parent), {"dep": True, "checkout": False})
+        self.assertEqual(build(lane), {"dep": True, "checkout": True})
+        (lane / "src/lib.rs").write_text(
+            "pub fn changed() -> usize { dep::value() + 1 }"
+        )
+        self.assertEqual(build(lane), {"dep": True, "checkout": False})
+        self.assertEqual(build(self.checkout), {"dep": True, "checkout": True})
+        self.assertNotEqual(warm, target)
+        library = next((target / "debug/deps").glob("libdep-*.rlib"))
+        self.assertFalse(library.samefile(warm / library.relative_to(target)))
+        self.assertEqual((target.parent / "checkout").read_text(), f"{lane}\n")
+
     def test_shell_selection_and_cargo_introspection_do_not_populate_targets(self):
         worktree, select_in = self.lanes()
         seed = select_in(worktree("warm"))
@@ -272,6 +401,9 @@ class CargoCache(unittest.TestCase):
             ["--cargo", "read-manifest"],
             ["--cargo", "verify-project"],
             ["--cargo", "--version"],
+            ["--cargo", "build", "--help"],
+            ["--cargo", "fmt", "--all"],
+            ["--cargo", "update", "-p", "dep"],
             ["--cargo", "nextest", "--version"],
             ["--cargo", "nextest", "--help"],
             ["--cargo", "help", "xtask"],
@@ -291,6 +423,98 @@ class CargoCache(unittest.TestCase):
                 self.assertEqual(prepared, target)
                 for path in outputs:
                     self.assertEqual((target / path).read_bytes(), b"compiled")
+
+    def test_devenv_selects_before_the_hook_and_prepares_only_the_build(self):
+        worktree, select_in = self.lanes()
+        warm = select_in(self.checkout)
+        outputs = self.build_unit(warm, "dep-0123456789abcdef")
+        lane = worktree("nested")
+        target = select_in(lane, "--select-only")
+        # A stand-in prints the actual hook environment and unmodified argv.
+        cargo = self.bin / "cargo"
+        cargo.write_text(
+            f'#!{shutil.which("bash")}\nprintf "%s\\n" "$HOOK_TARGET" "$CARGO_TARGET_DIR" "$@"\n'
+        )
+        cargo.chmod(0o755)
+        for parent in (warm, target):
+            inherited = {"CARGO_TARGET_DIR": str(parent)}
+            self.enter(lane, "true", **inherited)
+            self.assertEqual(
+                self.enter(lane, "printenv", "HOOK_TARGET", **inherited).strip(),
+                str(target),
+            )
+            for args in (["nextest", "--help"], ["build", "--target-dir=custom dir"]):
+                output = self.enter(lane, "env", "cargo", *args, **inherited)
+                self.assertEqual(output.splitlines(), [str(target), str(target), *args])
+        self.assertEqual(
+            self.enter(lane, "cargo", "build", CARGO_TARGET_DIR="target").splitlines(),
+            ["target", "target", "build"],
+        )
+        output = self.enter(lane, "env", "CARGO_TARGET_DIR=lease", "cargo", "test")
+        self.assertEqual(output.splitlines(), [str(target), "lease", "test"])
+        self.assertFalse(target.parent.exists())
+        self.enter(lane, "cargo", "xtask", "--help", CARGO_TARGET_DIR=str(target))
+        self.assertTrue((target / outputs[0]).exists())
+        self.assertEqual((target.parent / "checkout").read_text(), f"{lane}\n")
+
+    def test_direnv_prepares_fresh_checkout_and_drops_parent_slot(self):
+        worktree, select_in = self.lanes()
+        warm = select_in(worktree("warm"))
+        outputs = self.build_unit(warm, "dep-0123456789abcdef")
+        target = select_in(self.checkout, "--select-only")
+        script = f"""
+            use_flake() {{ test -z "${{CARGO_TARGET_DIR:-}}" || return 1; }}
+            source "{self.direnv}"
+            use_flake || exit 1
+            printf '%s' "$CARGO_TARGET_DIR"
+        """
+        result = self.run_bash(script, env=dict(self.env, CARGO_TARGET_DIR=str(warm)))
+        self.assertEqual(result.stdout, str(target))
+        self.assertTrue((target / outputs[0]).exists())
+        self.assertFalse((target / outputs[0]).samefile(warm / outputs[0]))
+
+    def test_direnv_preserves_profile_and_batches_input_roots_per_nested_call(self):
+        (self.checkout / "Cargo.toml").touch()
+        self.provision()
+        store = self.bin / "nix-store"
+        store.write_text(
+            f'#!{shutil.which("bash")}\necho "batch $*" >&2\nexit "$FAIL_BATCH"\n'
+        )
+        store.chmod(0o755)
+        script = f"""
+            set -eu
+            _nix_direnv_nix="{self.bin}/nix"
+            _nix() {{ echo "inline $*" >&2; }}
+            direnv_layout_dir() {{ echo "/$layout"; }}
+            use_flake() {{
+                _nix_add_gcroot "/$layout/tmp" "/$layout/profile"
+                _nix_add_gcroot "/store/$layout" "/$layout/flake-inputs/$layout"
+                _nix_add_gcroot "/store/$layout" "/$layout/flake-inputs/$layout"
+                if [ "$layout" = outer ]; then
+                    layout=inner use_flake || test "$?" = 7
+                fi
+                return 7
+            }}
+            source "{self.direnv}"
+            layout=outer
+            use_flake || test "$?" = 7
+        """
+        for failure in ("0", "1"):
+            result = self.run_bash(script, env=dict(self.env, FAIL_BATCH=failure))
+            expected = [
+                f"inline build --out-link /{name}/profile /{name}/tmp"
+                for name in ("outer", "inner")
+            ]
+            for name in ("inner", "outer"):
+                expected.append(
+                    f"batch --add-root /{name}/flake-inputs/input --indirect --realise /store/{name}"
+                )
+                if failure == "1":
+                    expected.append(
+                        f"inline build --out-link /{name}/flake-inputs/{name} /store/{name}"
+                    )
+            self.assertEqual(result.stderr.splitlines(), expected)
+            self.assertFalse((self.cache / str(os.getuid())).exists())
 
     def test_build_aliases_and_xtask_keep_dependency_preparation(self):
         worktree, select_in = self.lanes()
@@ -332,6 +556,7 @@ class CargoCache(unittest.TestCase):
         # Path packages are fresh by mtime, so another checkout's build of
         # them is never offered; neither is state outside the units.
         member = self.build_unit(seed, "member-3333333333333333")
+        removed = self.build_unit(seed, "old-member-4444444444444444")
         (seed / "debug" / "incremental" / "member-x").mkdir(parents=True)
         (seed / "debug" / "libmember.rlib").write_bytes(b"uplifted")
         (seed / ".rustc_info.json").write_text("stale probe")
@@ -352,6 +577,8 @@ class CargoCache(unittest.TestCase):
         self.assertEqual(empty.stat().st_mode & 0o777, 0o750)
         for path in [
             *member,
+            *removed,
+            Path("debug/.fingerprint/old-member-4444444444444444"),
             Path("debug/.fingerprint/member-3333333333333333"),
             Path("debug/incremental"),
             Path("debug/libmember.rlib"),
@@ -410,6 +637,29 @@ class CargoCache(unittest.TestCase):
         have = {p.name for p in (fallback / "debug" / ".fingerprint").iterdir()}
         self.assertEqual(have, {"dep-0000000000000004"})
 
+    def test_a_newer_target_from_an_unrelated_repository_is_not_a_donor(self):
+        worktree, select_in = self.lanes()
+        sibling = select_in(worktree("sibling"))
+        outputs = self.build_unit(sibling, "dep-0123456789abcdef")
+        unrelated = self.root / "unrelated"
+        unrelated.mkdir()
+        (unrelated / "Cargo.lock").write_text(self.LOCK)
+        other = self.make_target(unrelated) / "target"
+        self.build_unit(other, "dep-0123456789abcdef", content=b"unrelated")
+        os.utime(sibling / "debug", (1_000_000_000,) * 2)
+        target = select_in(self.checkout)
+        self.assertEqual((target / outputs[0]).read_bytes(), b"compiled")
+
+    def test_a_slot_cannot_redirect_writes_into_another_checkout(self):
+        worktree, select_in = self.lanes()
+        sibling = select_in(worktree("sibling"))
+        target = select_in(self.checkout, "--select-only")
+        target.parent.mkdir()
+        target.symlink_to(sibling)
+        self.assertNotEqual(self.select("--cargo", "build", check=False).returncode, 0)
+        self.assertNotEqual(self.select("--select-only", check=False).returncode, 0)
+        self.assertFalse((target.parent / "checkout").exists())
+
     def test_a_busy_source_or_empty_destination_is_not_seeded_until_idle(self):
         worktree, select_in = self.lanes()
         master = worktree("master")
@@ -467,10 +717,6 @@ class CargoCache(unittest.TestCase):
     def test_direnv_routes_cargo_checkouts_and_preserves_shell_environment(self):
         self.provision()
         (self.checkout / "Cargo.toml").touch()
-        (self.bin / "sinnix-cargo-target").write_text(
-            f'#!{shutil.which("bash")}\nexec bash "{SELECTOR}"\n'
-        )
-        (self.bin / "sinnix-cargo-target").chmod(0o755)
         # Exercise the real use_flake wrapper before and after a product shell.
         script = f"""
             use_flake() {{

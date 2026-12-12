@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -32,6 +33,8 @@ from types import FrameType
 from typing import Sequence
 
 from sinnix_lib.atomic import atomic_publish
+
+from .environment import managed_cargo_target
 
 # A cache entry is ~80 KB; entries for abandoned worktrees are swept after
 # this long without use.
@@ -151,6 +154,50 @@ def _sweep(directory: Path) -> None:
             continue
 
 
+def _target_arguments(command: Sequence[str]) -> Sequence[str]:
+    """Pass only Cargo's arguments to the selector. Never interpret shell text."""
+    # The descriptor's pass-through operation is simply `env COMMAND ...`.
+    if Path(command[0]).name == "env":
+        command = command[1:]
+        while command and "=" in command[0]:
+            if command[0].startswith("CARGO_TARGET_DIR="):
+                return ("--select-only",)
+            command = command[1:]
+    if not command or Path(command[0]).name in {
+        "true",
+        "false",
+        "echo",
+        "pwd",
+        "printenv",
+        "git",
+        "nix",
+    }:
+        return ("--select-only",)
+    if Path(command[0]).name == "cargo":
+        return ("--cargo", *command[1:])
+    # An opaque script or interactive shell may itself build.
+    return ()
+
+
+def _cargo_environment(environment: dict[str, str], command: Sequence[str]) -> None:
+    # Both cached jobs and direct invocations of agentctl-devenv enter here.
+    # A nested shell may inherit an unprepared slot, even for this checkout.
+    if managed_cargo_target(environment):
+        del environment["CARGO_TARGET_DIR"]
+    if environment.get("CARGO_TARGET_DIR") or not Path("Cargo.toml").is_file():
+        return
+    selector = shutil.which("sinnix-cargo-target")
+    if selector:
+        result = subprocess.run(
+            [selector, *_target_arguments(command)],
+            env=environment,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        if result.returncode == 0:
+            environment["CARGO_TARGET_DIR"] = result.stdout.rstrip("\n")
+
+
 def _run_command(script: Path, command: Sequence[str]) -> int:
     """Own the temporary build environment until its command has exited."""
     child: subprocess.Popen[bytes] | None = None
@@ -174,6 +221,9 @@ def _run_command(script: Path, command: Sequence[str]) -> int:
             if interrupted is not None:
                 return 128 + interrupted
             environment = dict(os.environ, TMPDIR=temporary)
+            _cargo_environment(environment, command)
+            if interrupted is not None:
+                return 128 + interrupted
             child = subprocess.Popen(
                 [
                     "bash",

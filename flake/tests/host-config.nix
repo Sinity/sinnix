@@ -97,6 +97,8 @@
         pkgs.runCommand "cargo-cache-check"
           {
             nativeBuildInputs = [
+              pkgs.cargo
+              pkgs.rustc
               pkgs.python3
               pkgs.bash
               pkgs.coreutils
@@ -107,7 +109,8 @@
             provision = pkgs.writeText "cargo-cache-provision" unit.script;
           }
           ''
-            python ${./cargo_cache.py} "$provision" ${../../scripts/sinnix-cargo-target} ${../../scripts/sinnix-direnvrc}
+            PYTHONPATH=${../../pkgs/agentctl}:${../../pkgs/sinnix-lib} \
+              python ${./cargo_cache.py} "$provision" ${../../scripts/sinnix-cargo-target} ${../../scripts/sinnix-direnvrc}
             explicit="$TMPDIR/explicit-target"
             test "$(CARGO_TARGET_DIR="$explicit" sinnix-cargo-target)" = "$explicit"
             test ! -e "$explicit"

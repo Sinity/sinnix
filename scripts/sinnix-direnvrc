@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # @sinnix-package: skip
 
-# Product shells own their service, state, and database environment.
-# Route compiler output for Cargo checkouts through the shared cache selector.
+# Direnv exports an environment, with no command to inspect. Prepare once on
+# successful entry so plain Cargo and every child see the same writable target.
 _sinnix_project_environment_setup() {
   local project_root cargo_target
-  project_root="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
-  [ -f "$project_root/Cargo.toml" ] || return 0
   [ -z "${CARGO_TARGET_DIR:-}" ] || return 0
   command -v sinnix-cargo-target >/dev/null 2>&1 || return 0
+  project_root="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
+  [ -f "$project_root/Cargo.toml" ] || return 0
   if cargo_target="$(sinnix-cargo-target)"; then
     export CARGO_TARGET_DIR="$cargo_target"
   fi
@@ -28,8 +28,6 @@ _sinnix_project_environment_setup() {
 # inline by the fallback branch below.
 if declare -F use_flake >/dev/null 2>&1 && ! declare -F _sinnix_original_use_flake >/dev/null 2>&1; then
   eval "$(declare -f use_flake | sed '1s/use_flake/_sinnix_original_use_flake/')"
-
-  declare -A _sinnix_flake_input_roots=()
 
   # The queue is a set, not a list: upstream names each link after its store
   # path so repeated inputs collapse, and a batched call has to dedupe
@@ -56,17 +54,19 @@ if declare -F use_flake >/dev/null 2>&1 && ! declare -F _sinnix_original_use_fla
         _nix build --out-link "$(direnv_layout_dir)/flake-inputs/${root##*/}" "$root"
       done
     fi
-    _sinnix_flake_input_roots=()
   }
 
   use_flake() {
-    # Reset per call: a repeated or nested `use flake` in the same shell
-    # (direnv reload, a .envrc that calls it more than once) must not flush
-    # a previous call's leftover queue against this call's layout dir.
-    _sinnix_flake_input_roots=()
-    _sinnix_project_environment_setup
-    _sinnix_original_use_flake "$@"
-    local status=$?
+    # Dynamic scope gives nested flakes independent batches of input roots.
+    local -A _sinnix_flake_input_roots=()
+    local status=0
+    # A nested shell can carry another checkout's slot, even before its
+    # marker exists. Leave custom paths and the flake's own overrides alone.
+    if [[ -n ${SINNIX_CARGO_CACHE_ROOT:-} &&
+      ${CARGO_TARGET_DIR:-} =~ ^"$SINNIX_CARGO_CACHE_ROOT/$UID/"[0-9a-f]{32}/target/?$ ]]; then
+      unset CARGO_TARGET_DIR
+    fi
+    _sinnix_original_use_flake "$@" || status=$?
     _sinnix_flush_flake_input_roots
     if [ "$status" -eq 0 ]; then
       _sinnix_project_environment_setup
