@@ -3,8 +3,7 @@
 # ========================================
 #
 # Use overlays when:
-# - Overriding existing nixpkgs packages (e.g., chromium with custom flags)
-# - Patching upstream packages (e.g., aw-server-rust with fix)
+# - Overriding or patching upstream packages (e.g., aw-server-rust)
 # - Integrating external flake outputs into pkgs namespace
 #
 # Don't use overlays for:
@@ -17,8 +16,7 @@
 #
 # Overlay expiry — "# recheck:" convention:
 # - Any overlay that works around a nixpkgs/upstream defect (as opposed to a
-#   permanent architecture choice — e.g. chromium.nix's cache-hit
-#   engineering, or sinex/yt-polisher re-exporting the project's
+#   permanent architecture choice — e.g. sinex/yt-polisher re-exporting the project's
 #   own flake inputs) carries a `# recheck: <condition>` comment next to the
 #   workaround.
 # - Format: `# recheck: <concrete, checkable condition>`, for example:
