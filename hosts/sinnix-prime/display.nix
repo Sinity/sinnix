@@ -1,9 +1,5 @@
-# Host-specific display configuration for sinnix-prime
-# GPU mode is controlled by a single toggle in default.nix:
-#   sinnix.gpu.mode = "nvidia"       → proprietary NVIDIA kernel module
-#   sinnix.gpu.mode = "nvidia-open"  → NVIDIA open kernel module
-#   sinnix.gpu.mode = "igpu"         → Intel UHD 770 (discrete GPU absent)
-#   sinnix.gpu.mode = "dual"         → both i915 (mobo) and NVIDIA (dGPU) active
+# Host-specific display configuration for sinnix-prime.
+# The host can override the default proprietary NVIDIA mode with sinnix.gpu.mode.
 {
   pkgs,
   config,
@@ -59,7 +55,7 @@ lib.mkMerge [
 
   }
 
-  # ── NVIDIA (both modes) ──────────────────────────────────────────────────────
+  # Modes using NVIDIA
   (lib.mkIf discrete {
     services.xserver = {
       videoDrivers = [ "nvidia" ]; # loads NVIDIA kernel modules even without X11
@@ -68,8 +64,7 @@ lib.mkMerge [
     hardware.nvidia = {
       package = config.boot.kernelPackages.nvidiaPackages.production;
       modesetting.enable = true;
-      # open / powerManagement driven by mode — see below
-      nvidiaSettings = true;
+      open = nvidiaOpen;
     };
 
     home-manager.users.${user} = {
@@ -130,25 +125,14 @@ lib.mkMerge [
 
   # ── NVIDIA proprietary ───────────────────────────────────────────────────────
   # Applies to both pure NVIDIA and dual-GPU mode.
-  (lib.mkIf (mode == "nvidia" || mode == "dual") {
+  (lib.mkIf (discrete && !nvidiaOpen) {
     boot.extraModprobeConfig = ''
       options nvidia NVreg_EnableGpuFirmware=0
     '';
-
-    hardware.nvidia = {
-      open = false;
-    };
   })
 
-  # ── NVIDIA open kernel module ────────────────────────────────────────────────
-  (lib.mkIf nvidiaOpen {
-    hardware.nvidia = {
-      open = true;
-    };
-  })
-
-  # ── Dual (both i915 + NVIDIA active, either port works) ─────────────────────
-  # NVIDIA drives dGPU outputs (DP-3); i915 drives mobo outputs (DP-1).
+  # Dual mode keeps both the Intel iGPU and NVIDIA active.
+  # NVIDIA drives DP-3 and the Intel iGPU drives DP-1.
   # Hyprland enumerates both DRM devices. Catch-all monitor rule picks up
   # whichever output is physically connected — run `hyprctl monitors` to confirm.
   # No monitorv2 override: connector names are session-dependent; prefer the
@@ -159,13 +143,6 @@ lib.mkMerge [
     ];
 
     home-manager.users.${user} = {
-      home.sessionVariables = {
-        LIBVA_DRIVER_NAME = "nvidia";
-        GBM_BACKEND = "nvidia-drm";
-        __GLX_VENDOR_LIBRARY_NAME = "nvidia";
-        WLR_NO_HARDWARE_CURSORS = "1";
-      };
-
       # Catch-all: any connected output at preferred mode, auto position.
       # Covers both DP-1 (mobo/iGPU) and DP-3 (dGPU) without hardcoding.
       wayland.windowManager.hyprland.settings.monitor = [

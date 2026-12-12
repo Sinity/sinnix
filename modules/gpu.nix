@@ -1,6 +1,6 @@
 # GPU mode option — single toggle controlling the full driver stack.
 #
-# Set in host config; consumed by hosts/sinnix-prime/{display,boot}.nix.
+# Hosts can override the default. Used by hosts/sinnix-prime/{display,boot}.nix.
 {
   lib,
   ...

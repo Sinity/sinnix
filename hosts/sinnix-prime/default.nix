@@ -37,12 +37,6 @@
   # authorized client identity in the system configuration.
   services.openssh.authorizedKeysFiles = lib.mkAfter [ "/run/sinnix/authorized_keys/%u" ];
 
-  # ── GPU mode ── single toggle, flip and rebuild ──────────────────────────────
-  # "nvidia"      = proprietary driver
-  # "nvidia-open" = open NVIDIA kernel module
-  # "igpu"        = Intel UHD 770, discrete GPU physically absent
-  sinnix.gpu.mode = "nvidia";
-
   # Desktop features and workstation resource policy follow the default
   # isDesktop=true machine role. Keep only host-specific choices here.
   sinnix.features.dev.editors.vscode.enable = true;
