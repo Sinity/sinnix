@@ -4,10 +4,10 @@ import asyncio
 import base64
 import os
 import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from privacy import contains_credentials
-from provider import decode, encode, safe_text
+from provider import decode, encode
 
 
 class OwnerError(ValueError):
@@ -77,7 +77,7 @@ class Journal:
         self.awaiting_ack = True
         for _ in range(2):
             try:
-                result = await self.call("assistant-event", "--stdin", body=body)
+                result = await self.call("assistant-event", body=body)
                 if result.get("outcome") != "ok":
                     raise OwnerError("Polylogue did not acknowledge an event")
                 result = result["value"]
@@ -113,68 +113,119 @@ class Journal:
         raise OwnerError("Polylogue event could not be acknowledged")
 
 
+@dataclass(frozen=True)
+class Observation:
+    state: str
+    reference: str | None
+    origin: str | None = None
+    exit_code: int | None = None
+    excerpt_truncated: bool | None = None
+
+    def metadata(self):
+        item = {"state": self.state}
+        if self.reference is not None:
+            item["reference"] = self.reference
+        if self.exit_code is not None:
+            item["exit_code"] = self.exit_code
+        if self.state in {"reported", "complete", "partial"}:
+            item["contents"] = "withheld"
+        return item
+
+
+@dataclass(frozen=True)
+class Execution:
+    execution: str
+    # An unrelated advance of the owner head does not change the selected evidence.
+    read_position: int = field(compare=False)
+    source_state: str | None
+    command: Observation
+    output: Observation
+
+    @property
+    def references(self):
+        return tuple(row.reference for row in (self.command, self.output) if row.reference is not None)
+
+    @classmethod
+    def parse(cls, execution, reply):
+        position = reply["read_position"]
+        source_state = reply["source_state"]
+        if reply["execution"] != execution or type(position) is not int or not 0 <= position < 2**63:
+            raise OwnerError("Invalid Sinex execution or read position")
+
+        command, output = reply["command"], reply["output"]
+        cmd_state, out_state = command["state"], output["state"]
+        cmd_ref, out_ref = command.get("reference"), output.get("reference")
+        if cmd_state != "reported":
+            if (
+                cmd_state not in {"unobserved", "excluded", "conflict", "incomplete"}
+                or out_state != cmd_state or cmd_ref is not None or out_ref is not None
+                or source_state != ("excluded" if cmd_state == "excluded" else None)
+            ):
+                raise OwnerError("Invalid Sinex execution coverage")
+            return cls(execution, position, source_state, Observation(cmd_state, None), Observation(out_state, None))
+
+        observed_output = out_state in {"complete", "empty", "partial"}
+        origin, code = command["origin"], command.get("exit_code")
+        truncated = output.get("excerpt_truncated")
+        if (
+            position == 0 or source_state is not None or cmd_ref is None or cmd_ref == out_ref
+            or origin not in {"automation", "assisted", "unknown"}
+            or (code is not None and (type(code) is not int or not -(2**63) <= code < 2**63))
+            or (truncated is not None and (type(truncated) is not bool or not observed_output))
+            or (observed_output and out_ref is None)
+            or (out_state in {"unobserved", "conflict"} and out_ref is not None)
+            or out_state not in {"complete", "empty", "partial", "unobserved", "unavailable", "conflict"}
+        ):
+            raise OwnerError("Invalid Sinex execution observations")
+        for reference in (cmd_ref, out_ref):
+            if reference is not None:
+                event = reference.removeprefix("sinex:ev/")
+                if reference == event or str(uuid.UUID(event)) != event:
+                    raise OwnerError("Invalid Sinex event reference")
+        return cls(
+            execution, position, source_state,
+            Observation(cmd_state, cmd_ref, origin, code),
+            Observation(out_state, out_ref, excerpt_truncated=truncated),
+        )
+
+
 async def execution_context(execution, *, command=owner_command):
     if execution is None:
-        return {"coverage": "no_execution"}, []
-    include = os.environ.get("SINNIX_SHELL_AI_EXECUTION_CONTENTS") == "1"
+        return None
     try:
-        args = ("--include-contents",) if include else ()
-        reply = await command("sinexctl", "execution", execution, *args)
-        if reply.get("execution") != execution:
-            raise OwnerError("Sinex evidence execution mismatch")
-        position = reply["read_position"]
-        if type(position) is not int or position <= 0:
-            raise OwnerError("No pinned Sinex read position")
-
-        cmd, output = reply["command"], reply["output"]
-        status = cmd["state"]
-        if status in {"unobserved", "excluded", "conflict", "incomplete", "unavailable"}:
-            return {"coverage": "pending" if status == "unobserved" else status}, []
-        if status != "reported" or not cmd.get("reference"):
-            raise OwnerError("No referenced Sinex command observation")
-        refs = []
-        projected = {}
-        for name, row in (("command", cmd), ("output", output)):
-            states = {"reported", "complete", "empty", "partial", "unobserved", "unavailable", "conflict"}
-            if row["state"] not in states:
-                raise OwnerError("Unknown Sinex coverage")
-            item = {"state": row["state"]}
-            reference = row.get("reference")
-            if reference:
-                prefix = "sinex:ev/"
-                if not reference.startswith(prefix) or str(uuid.UUID(reference[len(prefix):])) != reference[len(prefix):]:
-                    raise OwnerError("Invalid Sinex reference")
-                refs.append({"owner": "sinex", "reference": reference, "position": position})
-                item["reference"] = reference
-            text = row.get("text") if include and reference else None
-            if text and safe_text(text, 3000) and not contains_credentials(text):
-                item["text"] = text
-                item["excerpt_truncated"] = row.get("excerpt_truncated") is True
-            elif row["state"] in {"reported", "complete", "partial"}:
-                item["contents"] = "withheld"
-            projected[name] = item
-        code = cmd.get("exit_code")
-        if type(code) is int and 0 <= code <= 255:
-            projected["command"]["exit_code"] = code
-        return {"coverage": "available", **projected}, refs
-    except (OSError, ValueError, TimeoutError, TypeError, KeyError, AttributeError):
-        return {"coverage": "unavailable"}, []
+        # Only execution metadata is authorized for the request and its receipt.
+        reply = await command("sinexctl", "execution", execution)
+        return Execution.parse(execution, reply)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
 
 
 async def compact_recall(cwd, *, call=call_polylogue):
     try:
         envelope = await call("brief", "--cwd", cwd, "--compact", "--budget", "512")
-        if envelope.get("outcome") not in {"ok", "empty", "degraded"}:
+        status, line = envelope["outcome"], envelope["value"]
+        if status not in {"ok", "empty", "degraded"} or line["kind"] != "steps":
             raise OwnerError("Polylogue brief could not be read")
-        value = envelope["value"]["reply"]["steps"][0]["outcome"]["reply"]["reply"]
-        coverage = value["coverage"]
+        step, = line["reply"]["steps"]
+        outcome = step["outcome"]
+        if step["verb"] != "brief" or outcome["status"] != "done" or outcome["reply"]["kind"] != "brief":
+            raise OwnerError("Unexpected Polylogue brief reply")
+        value = outcome["reply"]["reply"]
+        coverage, prepared = value["coverage"], value["prepared"]
         position = coverage["position"]
-        refs = [
-            {"owner": "polylogue", "reference": ref, "position": position}
-            for ref in value["prepared"]["refs"][:8]
-            if safe_text(ref, 500) and ref.startswith("session:")
-        ]
-        missing = bool(coverage.get("missing")) or bool(value["prepared"]["left_out"])
-        return ("partial" if missing else "available") if refs else ("partial" if missing else "empty"), refs
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
-        return "unavailable", []
+        instance = position["index_instance"]
+        refs, missing, left_out = prepared["refs"], coverage.get("missing", []), prepared["left_out"]
+        if (
+            not isinstance(instance, str) or not instance or any(c == ":" or c.isspace() for c in instance)
+            or any(type(position[key]) is not int or not 0 <= position[key] < 2**63
+                   for key in ("index", "inputs", "authored", "queries"))
+            or not isinstance(refs, list) or any(not isinstance(ref, str) or not ref for ref in refs)
+            or not isinstance(missing, list) or any(not isinstance(item["kind"], str) for item in missing)
+            or not isinstance(left_out, list) or any(
+                not isinstance(item["item"], str) or not isinstance(item["reason"], str) for item in left_out
+            )
+        ):
+            raise OwnerError("Invalid Polylogue brief coverage")
+        return status, position, refs, missing, left_out
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None

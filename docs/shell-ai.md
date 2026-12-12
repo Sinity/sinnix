@@ -37,11 +37,10 @@ assistant's event receipts stay with their owners.
 Sinex diagnosis is bound to the exact execution UUID. It uses the managed
 Sinex `sinnix-shell` NATS identity. Without that scoped declaration the shell
 reports execution evidence as unavailable. Pending and excluded coverage
-are shown separately. By default the request
-can carry bounded execution metadata under the current Sinex grant. Shell
-checks the grant and evidence again before displaying, inspecting or inserting
-the result. A change withdraws the offer and leaves the buffer intact.
-`sinnix.services.shell-ai.allowExecutionContents` opts in to projecting small,
-credential-filtered command and output excerpts for explicit diagnosis.
+are shown separately. Sinex supplies bounded metadata about the command
+and output. The shell rechecks the grant and the execution evidence before
+remote token counting, inference, display, inspection and insertion.
+A change withdraws the offer and leaves the buffer intact. The shell
+excludes diagnosis and repair exchanges from later prompt history.
 History recall shows local references. Check the native references for full
 evidence and use the normal owner permissions to access it.

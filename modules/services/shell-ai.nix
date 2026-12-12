@@ -7,12 +7,8 @@
 mkServiceModule {
   name = "shell-ai";
   description = "Interactive shell assistance in Kitty and Zsh";
-  extraOptions.allowExecutionContents = lib.mkEnableOption ''
-    sending credential-filtered Sinex command and output excerpts to the
-    cloud for an explicitly requested diagnosis
-  '';
   configFn =
-    { config, cfg, ... }:
+    { config, ... }:
     let
       runtime = pkgs.callPackage ../../pkgs/sinnix-shell-ai/pkg.nix { };
       polylogue = config.system.build.polylogueCli or null;
@@ -67,7 +63,6 @@ mkServiceModule {
                     export SINNIX_SHELL_AI_SINEXCTL=${executionReader}
                   ''
               }
-              export SINNIX_SHELL_AI_EXECUTION_CONTENTS=${if cfg.allowExecutionContents then "1" else "0"}
               source ${../../dots/zsh/shell-ai.zsh}
             fi
           '';
