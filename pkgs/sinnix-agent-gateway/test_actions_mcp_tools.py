@@ -5,13 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import anyio
 import pytest
 from sinnix_agent_gateway.actions import mcp_tools
 from sinnix_agent_gateway.config import GatewayConfig
 from sinnix_agent_gateway.locators import McpToolLocator
-from sinnix_agent_gateway.runtime import Runtime
+from sinnix_agent_gateway.runtime import ProtocolError, Runtime
+from sinnix_agent_gateway.server import create_server
 from test_actions_machine import call
 from test_mcp_broker import FakeSession, FakeTransport
+from test_snapshot_retrieval import read_resource
 
 BY_NAME = {action.name: action for action in mcp_tools.ACTIONS}
 
@@ -220,6 +223,57 @@ def test_tools_filters_complete_server_catalog_before_page_limit(
     assert result["data"]["total"] == 1
     assert [row["name"] for row in result["data"]["tools"]] == ["tool_0119"]
     assert result["data"]["truncated"] is False
+
+    # This tool is beyond the bounded catalog's visible prefix.
+    server = create_server(rt.config)
+    ref = "sinnix://mcp/fixture/tools/tool_0119"
+    payload = read_resource(server, ref)
+    assert payload["ref"] == ref and payload["kind"] == "mcp_tool"
+    assert payload["tool"]["name"] == "tool_0119"
+    assert payload["tool"]["availability"] == "available"
+    assert payload["tool"]["schema_stale"] is False
+
+
+def test_tool_resource_probes_one_owner_and_discloses_last_good_schema(
+    tmp_path, monkeypatch
+):
+    rt = runtime(tmp_path, monkeypatch)
+    rt.config.mcp_broker_servers["unrelated"] = dict(
+        rt.config.mcp_broker_servers["fixture"]
+    )
+    monkeypatch.setattr(Runtime, "create", classmethod(lambda cls, cfg: rt))
+    server = create_server(rt.config)
+    probes = []
+    probe = rt.mcp_broker._probe
+
+    async def observe(config, name, *args):
+        probes.append(name)
+        if len(probes) == 1:
+            return await probe(config, name, *args)
+        return {"availability": "unavailable", "reason": "offline"}
+
+    async def aggregate(**kwargs):
+        pytest.fail("a resource lookup must not build the aggregate catalog")
+
+    monkeypatch.setattr(rt.mcp_broker, "catalog", aggregate)
+    monkeypatch.setattr(rt.mcp_broker, "_probe", observe)
+    ref = "sinnix://mcp/fixture/tools/lookup"
+    live = read_resource(server, ref)["tool"]
+    stale = read_resource(server, ref)["tool"]
+    assert probes == ["fixture", "fixture"]
+    assert live["server"] == stale["server"] == "fixture"
+    assert (
+        live["schema_observed_at"]
+        and stale["schema_observed_at"] == live["schema_observed_at"]
+    )
+    assert stale["schema_stale"] and stale["availability"] == "unavailable"
+    assert stale["input_schema"] == live["input_schema"]
+    rt.config.mcp_broker_servers["fixture"]["brokered"] = False
+    for name in ("missing", "blocked", "fixture"):
+        with pytest.raises(ProtocolError) as refused:
+            anyio.run(mcp_tools.read_tool, rt, name, "lookup")
+        assert refused.value.code == "not_found"
+    assert probes == ["fixture", "fixture"]
 
 
 def test_tools_reports_incomplete_upstream_coverage_for_no_match(

@@ -75,15 +75,14 @@ class DirectJobs:
     """Typed owner double matching LocalJobs' direct operation methods."""
 
     default: dict[str, Any] = field(default_factory=lambda: {"job_id": "41"})
+    config: Any = None
     calls: list[JobCall] = field(default_factory=list)
     responses: dict[str, Any] = field(default_factory=dict)
     errors: dict[str, tuple[Any, ...]] = field(default_factory=dict)
 
     _operations = {
         "start": "job.start",
-        "get": "job.get",
         "wait": "job.wait",
-        "logs": "job.logs",
         "result": "job.result",
         "cancel": "job.cancel",
         "list": "job.list",

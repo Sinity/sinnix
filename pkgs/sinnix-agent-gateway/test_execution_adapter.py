@@ -9,7 +9,10 @@ import pytest
 from agentctl import artifacts, job_queries, launch, pueue
 from agentctl.config import Config
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
+from sinnix_agent_gateway.actions.jobs import GetInput, LogsInput, _get, _logs
+from sinnix_agent_gateway.config import GatewayConfig
 from sinnix_agent_gateway.execution import JobOwnerError, LocalJobs
+from sinnix_agent_gateway.runtime import Runtime
 
 DESCRIPTOR = """
 schema = 1
@@ -46,9 +49,7 @@ def _call(
 ) -> dict[str, Any]:
     methods = {
         "job.start": adapter.start,
-        "job.get": adapter.get,
         "job.wait": adapter.wait,
-        "job.logs": adapter.logs,
         "job.result": adapter.result,
         "job.cancel": adapter.cancel,
         "job.list": adapter.list,
@@ -278,7 +279,6 @@ def test_job_operations_pass_the_job_id_through_to_agentctl(
         return call
 
     monkeypatch.setattr(job_queries, "wait", record("wait"))
-    monkeypatch.setattr(job_queries, "get_job", record("get"))
     monkeypatch.setattr(launch, "cancel", record("cancel"))
     monkeypatch.setattr(launch, "retry", record("retry"))
     monkeypatch.setattr(
@@ -295,7 +295,6 @@ def test_job_operations_pass_the_job_id_through_to_agentctl(
 
     for operation, arguments in (
         ("job.wait", {"timeout_seconds": 5}),
-        ("job.get", {}),
         ("job.cancel", {}),
         ("job.retry", {}),
         ("job.clean", {}),
@@ -308,8 +307,12 @@ def test_job_operations_pass_the_job_id_through_to_agentctl(
         )
         assert answer["job_id"] == job_id
         assert answer["task_id"] == "41"
+        if operation == "job.result":
+            assert answer["kind"] == "exit" and answer["value"] is None
+            assert answer["page"] == {"available": False}
+            assert answer["state"]["phase"] == "queued"
 
-    for name in ("wait", "get", "cancel", "retry", "clean", "result"):
+    for name in ("wait", "cancel", "retry", "clean", "result"):
         args, kwargs = seen[name]
         assert job_id in (*args, *kwargs.values()), name
     assert seen["retry"][0][0] is adapter.config
@@ -354,17 +357,24 @@ def test_a_job_id_that_is_a_path_is_refused(adapter: LocalJobs) -> None:
     with pytest.raises(JobOwnerError) as refused:
         _call(
             adapter,
-            "job.get",
+            "job.result",
             {"task_id": 41, "job_id": "../../etc/passwd"},
         )
     assert refused.value.code == "invalid_request"
 
 
+@pytest.fixture
+def runtime(tmp_path, adapter):
+    runtime = Runtime.create(GatewayConfig(projects={}, state_dir=tmp_path / "gateway"))
+    runtime.jobs = adapter
+    return runtime
+
+
 def test_job_logs_reads_only_the_selected_task(
-    adapter: LocalJobs, monkeypatch: pytest.MonkeyPatch
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job_id = "fixture-verify-3f9a21c8"
-    jobs_dir = adapter.config.jobs_dir
+    jobs_dir = runtime.jobs.config.jobs_dir
     jobs_dir.mkdir(parents=True, exist_ok=True)
     log_path = jobs_dir / f"{job_id}.log"
     started_at = datetime.now(UTC).isoformat()
@@ -386,22 +396,26 @@ def test_job_logs_reads_only_the_selected_task(
     monkeypatch.setattr(pueue, "task", lambda task_id: task if task_id == 41 else None)
     monkeypatch.setattr(pueue, "log", lambda _task_id: "")
 
-    answer = adapter.logs(task_id=41, job_id=job_id)
-    assert answer["job_id"] == job_id
-    assert answer["task_id"] == "41"
-    assert answer["content"] == f"log of {job_id}"
-    tail = adapter.logs(task_id=41, job_id=job_id, offset=-8)
-    assert (tail["content"], tail["offset"], tail["next_offset"]) == (
+    target = {"task_id": 41, "job_id": job_id}
+    answer = _logs(runtime, LogsInput(target=target))
+    assert answer.task_id == 41
+    assert answer.content == f"log of {job_id}"
+    tail = _logs(runtime, LogsInput(target=target, offset=-8))
+    assert (tail.content, tail.offset, tail.next_offset) == (
         job_id[-8:],
         len(f"log of {job_id}") - 8,
         None,
     )
 
-    with pytest.raises(JobOwnerError):
-        adapter.logs(task_id=41, job_id="fixture-other-0badc0de")
+    with pytest.raises(JobOwnerError, match="does not match"):
+        _logs(
+            runtime,
+            LogsInput(target={"task_id": 41, "job_id": "fixture-other-0badc0de"}),
+        )
 
 
-def test_job_logs_keeps_the_job_and_page_on_one_attempt(adapter, root, monkeypatch):
+def test_job_logs_keeps_the_job_and_page_on_one_attempt(runtime, root, monkeypatch):
+    adapter = runtime.jobs
     job_id = "fixture-verify-output-race"
     adapter.config.inputs_dir.mkdir(parents=True)
     path = adapter.config.inputs_dir / f"{job_id}.json"
@@ -436,13 +450,14 @@ def test_job_logs_keeps_the_job_and_page_on_one_attempt(adapter, root, monkeypat
         return view
 
     monkeypatch.setattr(job_queries, "_select_attempt", start_after_view)
-    first = adapter.logs(task_id=41, job_id=job_id)
-    assert first["attempt"] == 0 and first["attempt_count"] == 0
-    assert first["available"] is False and first["content"] == ""
-    assert first["checkout"]["path"] == str(root)
-    second = adapter.logs(task_id=41, job_id=job_id)
-    assert second["attempt"] == 1 and second["content"] == "new attempt output"
-    assert second["checkout"]["path"] == str(root)
+    request = LogsInput(target={"task_id": 41, "job_id": job_id})
+    first = _logs(runtime, request)
+    assert first.attempt == 0 and first.content == "" and first.path is None
+    second = _logs(runtime, request)
+    assert second.attempt == 1 and second.content == "new attempt output"
+    assert second.path == str(
+        adapter.config.jobs_dir / f"{job_id}.attempts/1/output.log"
+    )
 
 
 def _task(
@@ -463,7 +478,7 @@ def _task(
 
 
 def test_an_unfinished_job_answers_with_its_place_in_the_queue(
-    adapter: LocalJobs, monkeypatch: pytest.MonkeyPatch
+    runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Red if a queued job's answer omits who holds its group's slots."""
     busy = pueue.Status(
@@ -479,15 +494,14 @@ def test_an_unfinished_job_answers_with_its_place_in_the_queue(
     queued = {**JOB_ROW, "group": "shell-long", "task_id": 41}
     monkeypatch.setattr(job_queries, "get_job", lambda *args, **kwargs: queued)
 
-    answer = _call(adapter, "job.get", {"task_id": 41})
+    request = GetInput(target={"task_id": 41})
+    queue = _get(runtime, request).queue
+    assert queue.group == "shell-long" and queue.parallel == 1
+    assert queue.position == 1 and queue.queued_count == 1
+    assert [entry.task_id for entry in queue.occupied_by] == [40]
+    assert queue.occupied_by[0].seconds > 0
 
-    queue = answer["queue"]
-    assert queue["group"] == "shell-long" and queue["parallel"] == 1
-    assert queue["position"] == 1 and queue["queued_count"] == 1
-    assert [entry["task_id"] for entry in queue["occupied_by"]] == [40]
-    assert queue["occupied_by"][0]["seconds"] > 0
-
-    rows = _call(adapter, "job.queues", {"groups": ["shell-long"]})["queues"]
+    rows = runtime.jobs.queues(groups=["shell-long"])["queues"]
     assert [row["group"] for row in rows] == ["shell-long"]
     assert rows[0]["running_count"] == 1 and rows[0]["queued_count"] == 1
 
@@ -495,11 +509,10 @@ def test_an_unfinished_job_answers_with_its_place_in_the_queue(
         raise pueue.PueueError("daemon unreachable")
 
     monkeypatch.setattr(pueue, "live", unavailable)
-    degraded = _call(adapter, "job.get", {"task_id": 41})
-    # The job's own answer stands; the missing queue is named, not fatal.
-    assert "queue" not in degraded
-    assert degraded["queue_unavailable"] == "daemon unreachable"
-    assert degraded["task_id"] == "41"
+    degraded = _get(runtime, request)
+    assert degraded.queue is None
+    assert degraded.queue_unavailable == "daemon unreachable"
+    assert degraded.task_id == 41
 
 
 @pytest.mark.parametrize("shell", [False, True])

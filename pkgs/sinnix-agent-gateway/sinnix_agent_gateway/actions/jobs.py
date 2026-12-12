@@ -1,7 +1,7 @@
 """Jobs: pueue tasks through agentctl's launch routes, in process.
 
-A job is a pueue task; ``runtime.jobs`` (``LocalJobs``) answers every job
-operation. Responses carry every identity the caller needs next: project,
+A job is a pueue task. Detail and output reads project AgentCTL observations
+directly. Responses carry every identity the caller needs next: project,
 beads, checkout, pueue task id, and a typed next action on refusal.
 """
 
@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
+from agentctl import job_queries
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
 from pydantic import Field
 
@@ -25,6 +26,7 @@ from ..action import (
     RequestControls,
 )
 from ..contracts import PRINCIPAL, VerbFamily
+from ..execution import job_errors, queue_fields
 from ..locators import (
     CheckoutLocator,
     JobLocator,
@@ -230,7 +232,7 @@ def _progress(view: JobView) -> Progress:
     return "running" if view.state.phase in {"running", "paused"} else "queued"
 
 
-def _binding(payload: Mapping[str, Any]) -> JobBinding | None:
+def _binding(payload: Mapping[str, Any], project_id: str | None) -> JobBinding | None:
     """What the task was queued for, as agentctl recorded it in the launch input."""
     raw = payload.get("binding") if isinstance(payload.get("binding"), Mapping) else {}
     beads = [str(bead) for bead in raw.get("beads") or []]
@@ -242,7 +244,6 @@ def _binding(payload: Mapping[str, Any]) -> JobBinding | None:
         and not raw.get("remote_run_id")
     ):
         return None
-    project_id = payload.get("project_id")
     return JobBinding(
         beads=beads,
         bead_refs=[bead_ref(project_id, bead) for bead in beads] if project_id else [],
@@ -257,23 +258,39 @@ def _binding(payload: Mapping[str, Any]) -> JobBinding | None:
 
 
 def _job_view(payload: Mapping[str, Any]) -> JobView:
+    # Lists, launches and waits still use the nested observation.
+    state, checkout = payload.get("state"), payload.get("checkout")
+    return JobView(
+        **_job_fields(
+            payload,
+            state=state if isinstance(state, Mapping) else {},
+            project_id=payload.get("project_id"),
+            path=(checkout.get("path") or None)
+            if isinstance(checkout, Mapping)
+            else None,
+        )
+    )
+
+
+def _job_fields(
+    payload: Mapping[str, Any],
+    *,
+    state: Mapping[str, Any],
+    project_id: str | None,
+    path: str | None,
+) -> dict[str, Any]:
+    """Only fields in the public job view cross the owner boundary."""
     try:
         task_id = int(payload["task_id"])
     except (KeyError, TypeError, ValueError) as exc:
         raise ProtocolError("owner_failed", "job owner omitted the job id") from exc
-    state = payload.get("state") if isinstance(payload.get("state"), Mapping) else {}
-    project_id = payload.get("project_id")
-    checkout = (
-        payload.get("checkout") if isinstance(payload.get("checkout"), Mapping) else {}
-    )
-    path = checkout.get("path") or None
     terminal = state.get("terminal")
     next_actions = ["jobs.get", "jobs.logs"]
     next_actions.append("jobs.retry" if terminal else "jobs.wait")
     if not terminal:
         next_actions.append("jobs.cancel")
     job_id = payload.get("job_id")
-    return JobView(
+    return dict(
         ref=job_ref(task_id),
         task_id=task_id,
         job_id=str(job_id) if job_id else None,
@@ -308,7 +325,7 @@ def _job_view(payload: Mapping[str, Any]) -> JobView:
         enqueued_at=payload.get("enqueued_at"),
         started_at=payload.get("started_at"),
         ended_at=payload.get("ended_at"),
-        binding=_binding(payload),
+        binding=_binding(payload, project_id),
         next_actions=next_actions,
     )
 
@@ -325,13 +342,36 @@ def _job(
         operation,
         {"task_id": task_id, **({"job_id": job_id} if job_id else {}), **arguments},
     )
-    if str(result.get("task_id")) != str(task_id) or (
-        job_id is not None and str(result.get("job_id") or "") != job_id
+    _check_identity(
+        result, task_id, job_id, arguments.get("attempt"), operation=operation
+    )
+    return result
+
+
+def _check_identity(
+    job: Mapping[str, Any],
+    task_id: int,
+    job_id: str | None,
+    attempt: int | None,
+    *,
+    page: Mapping[str, Any] | None = None,
+    operation: str = "read",
+) -> None:
+    if str(job.get("task_id")) != str(task_id) or (
+        job_id is not None and job.get("job_id") != job_id
     ):
         raise ProtocolError(
             "owner_failed", f"job owner {operation} response names another job"
         )
-    return result
+    if attempt is not None and job.get("attempt") != attempt:
+        raise ProtocolError("owner_failed", "job owner returned another attempt")
+    if page is not None and (
+        page.get("job_id") != job.get("job_id")
+        or page.get("attempt") != job.get("attempt")
+    ):
+        raise ProtocolError(
+            "owner_failed", "output does not match the selected job attempt"
+        )
 
 
 # --------------------------------------------------------------- refusals
@@ -476,76 +516,113 @@ class JobDetail(JobView):
     result: JobResult | None = None
 
 
-def _log(
+def _summary(
     runtime: Runtime,
     task_id: int,
+    job_id: str | None,
+    **selection: Any,
+) -> dict[str, Any]:
+    with job_errors():
+        job = job_queries.get_job(task_id, runtime.jobs.config, job_id, **selection)
+    _check_identity(job, task_id, job_id, selection.get("attempt"))
+    return job
+
+
+def _read_log(
+    runtime: Runtime,
+    task_id: int,
+    job_id: str | None,
     offset: int,
     max_bytes: int,
-    job_id: str | None = None,
-    attempt: int | None = None,
-) -> JobLog:
-    raw = _job(
-        runtime,
-        "job.logs",
-        task_id,
-        job_id,
-        offset=offset,
-        max_bytes=max_bytes,
-        **({"attempt": attempt} if attempt is not None else {}),
-    )
-    return _log_view(raw, task_id, offset, max_bytes)
-
-
-def _log_view(
-    raw: Mapping[str, Any], task_id: int, offset: int, max_bytes: int
-) -> JobLog:
-    content = str(raw.get("content") or "")
-    truncated = bool(raw.get("truncated"))
-    returned = raw.get("returned_bytes", len(content.encode()))
-    offset = int(raw.get("offset", offset))
-    task_id = int(raw.get("task_id", task_id))
-    return JobLog(
+    **selection: Any,
+) -> tuple[dict[str, Any], JobLog]:
+    with job_errors():
+        output = job_queries.read_job_artifact(
+            runtime.jobs.config,
+            task_id,
+            job_id,
+            offset=offset,
+            limit=max_bytes,
+            **selection,
+        )
+    page = output.page
+    _check_identity(output.job, task_id, job_id, selection.get("attempt"), page=page)
+    return output.job, JobLog(
         ref=job_ref(task_id),
         task_id=task_id,
-        content=content,
-        offset=offset,
+        content=page["text"],
+        offset=page["offset"],
         max_bytes=max_bytes,
-        returned_bytes=returned,
-        truncated=truncated,
-        next_offset=raw.get("next_offset", offset + returned if truncated else None),
-        **{
-            key: raw[key]
-            for key in ("attempt", "path", "size_bytes", "base64")
-            if key in raw
-        },
+        returned_bytes=page["returned_bytes"],
+        truncated=page["next_offset"] is not None,
+        next_offset=page["next_offset"],
+        attempt=page["attempt"],
+        path=page.get("path"),
+        size_bytes=page.get("size_bytes"),
+        base64=page.get("base64"),
         next_actions=["jobs.get", "jobs.logs"],
     )
 
 
 def _get(runtime: Runtime, inp: GetInput) -> JobDetail:
     task_id, _, job_id = inp.target.resolve()
-    selectors = {}
-    if inp.attempt is not None:
-        selectors["attempt"] = inp.attempt
-    if inp.attempt_offset or inp.attempt_limit != 100:
-        selectors.update(
-            attempt_offset=inp.attempt_offset, attempt_limit=inp.attempt_limit
+    selection = {
+        "attempt": inp.attempt,
+        "attempt_offset": inp.attempt_offset,
+        "attempt_limit": inp.attempt_limit,
+    }
+    log = result = None
+    if inp.projection == "log":
+        job, log = _read_log(
+            runtime, task_id, job_id, inp.offset, inp.max_bytes, **selection
         )
-    if inp.projection != "summary":
-        selectors.update(
-            projection=inp.projection, offset=inp.offset, max_bytes=inp.max_bytes
+    elif inp.projection == "result":
+        with job_errors():
+            job = job_queries.result(
+                runtime.jobs.config,
+                task_id,
+                job_id,
+                offset=inp.offset,
+                limit=inp.max_bytes,
+                **selection,
+            )
+            page = job["page"]
+        _check_identity(job, task_id, job_id, inp.attempt, page=page)
+        result = JobResult(
+            kind=job["kind"],
+            value=job["value"],
+            page={
+                key: page[key]
+                for key in (
+                    "job_id",
+                    "attempt",
+                    "artifact",
+                    "path",
+                    "available",
+                    "offset",
+                    "size_bytes",
+                    "returned_bytes",
+                    "next_offset",
+                    "complete",
+                    "text",
+                    "base64",
+                )
+                if key in page
+            },
         )
-    raw = _job(runtime, "job.get", task_id, job_id, **selectors)
-    view = _job_view(raw)
-    log = raw.get("log")
-    result = raw.get("result")
+    else:
+        job = _summary(runtime, task_id, job_id, **selection)
+    with job_errors():
+        queue = queue_fields(runtime.jobs.config, job)
     return JobDetail(
-        **view.model_dump(),
+        **_job_fields(
+            job, state=job, project_id=job.get("project"), path=job.get("path") or None
+        ),
         projection=inp.projection,
-        queue=_job_queue(raw),
-        queue_unavailable=raw.get("queue_unavailable"),
-        log=_log_view(log, task_id, inp.offset, inp.max_bytes) if log else None,
-        result=JobResult.model_validate(result) if result else None,
+        queue=_job_queue(queue),
+        queue_unavailable=queue.get("queue_unavailable"),
+        log=log,
+        result=result,
     )
 
 
@@ -560,7 +637,10 @@ class LogsInput(RequestControls):
 
 def _logs(runtime: Runtime, inp: LogsInput) -> JobLog:
     task_id, _, job_id = inp.target.resolve()
-    return _log(runtime, task_id, inp.offset, inp.max_bytes, job_id, inp.attempt)
+    _, log = _read_log(
+        runtime, task_id, job_id, inp.offset, inp.max_bytes, attempt=inp.attempt
+    )
+    return log
 
 
 # ------------------------------------------------------------------ wait
@@ -620,13 +700,13 @@ async def _wait(runtime: Runtime, inp: JobWaitInput) -> JobWait:
     output = None
     if inp.output_offset is not None and view.attempt != 0:
         output = await anyio.to_thread.run_sync(
-            lambda: _log(
-                runtime,
-                view.task_id,
-                inp.output_offset or 0,
-                inp.max_output_bytes,
-                view.job_id,
-                view.attempt,
+            _logs,
+            runtime,
+            LogsInput(
+                target=JobLocator(task_id=view.task_id, job_id=view.job_id),
+                attempt=view.attempt,
+                offset=inp.output_offset,
+                max_bytes=inp.max_output_bytes,
             ),
             abandon_on_cancel=True,
         )
@@ -727,15 +807,15 @@ def _cancel(runtime: Runtime, inp: CancelInput) -> CancelResult:
                 "invalid_request", "job preconditions are not recognized"
             )
         expected = expected or inp.preconditions.get("expected_phase")
-    before = _job_view(_job(runtime, "job.get", task_id, job_id))
-    if expected is not None and before.state.phase != expected:
+    previous_phase = _summary(runtime, task_id, job_id).get("phase")
+    if expected is not None and previous_phase != expected:
         raise ProtocolError(
             "precondition_failed",
             "job phase no longer matches",
             details={
                 "ref": ref,
                 "expected_phase": expected,
-                "phase": before.state.phase,
+                "phase": previous_phase,
             },
         )
     raw = _job(
@@ -756,7 +836,7 @@ def _cancel(runtime: Runtime, inp: CancelInput) -> CancelResult:
     return CancelResult(
         ref=cancelled_view.ref,
         task_id=cancelled_view.task_id,
-        previous_phase=before.state.phase,
+        previous_phase=previous_phase,
         job=cancelled_view,
         cancel_requested=raw["cancel_requested"],
         already_terminal=bool(raw.get("already_terminal")),

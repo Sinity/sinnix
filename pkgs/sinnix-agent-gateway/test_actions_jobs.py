@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from agentctl import artifacts, job_queries, launch, pueue
@@ -58,7 +60,14 @@ def make_server(
         projects={"fixture": ProjectConfig(project_id="fixture", path=project)},
     )
     runtime = Runtime.create(config)
-    fake = FakeJobs()
+    fake = FakeJobs(
+        config=Config(
+            project_roots=(),
+            event_spool=tmp_path / "events.jsonl",
+            state_dir=tmp_path / "agentctl",
+            agentctl_executable="agentctl",
+        )
+    )
     runtime.jobs = fake  # type: ignore[assignment]
     monkeypatch.setattr(Runtime, "create", classmethod(lambda _cls, _c: runtime))
     monkeypatch.setattr(
@@ -157,30 +166,54 @@ def test_list_pages_with_refs_and_forwards_the_project_filter(
     assert unknown["error"]["code"] == "not_found"
 
 
+def log_read(task_id, job_id, attempt, text, offset=0, next_offset=None):
+    job = {"task_id": task_id, "job_id": job_id, "attempt": attempt, "terminal": True}
+    page = {
+        "job_id": job_id,
+        "attempt": attempt,
+        "text": text,
+        "offset": offset,
+        "returned_bytes": len(text.encode()),
+        "next_offset": next_offset,
+        "private": "owner-only",
+    }
+    return job_queries.ArtifactRead(job, page)
+
+
 def test_get_returns_summary_log_range_and_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, _, fake = make_server(tmp_path, monkeypatch)
-
-    def log(args):
-        return {
-            "task_id": "41",
-            "content": "abcdef"[args["offset"] : args["offset"] + args["max_bytes"]],
-            "offset": args["offset"],
-            "max_bytes": args["max_bytes"],
-            "truncated": args["offset"] + args["max_bytes"] < 6,
+    owner = {
+        "task_id": 41,
+        "project": "fixture",
+        "path": "/fixture",
+        "phase": "succeeded",
+        "terminal": True,
+        "exit_code": 0,
+        "dependencies": [39],
+        "attempt": 2,
+        "binding": {**RUNNING["binding"], "private": "owner-only"},
+        "input_path": "owner-only",
+        "environment": {"private": "owner-only"},
+        "result": "Success",
+        "outcome": {"exit_code": 0},
+    }
+    summary_read = Mock(return_value=owner)
+    monkeypatch.setattr(job_queries, "get_job", summary_read)
+    logs = Mock(
+        side_effect=[log_read(41, None, 2, "cd", 2, 4), log_read(41, None, 2, "ef", 4)]
+    )
+    monkeypatch.setattr(job_queries, "read_job_artifact", logs)
+    result_read = Mock(
+        return_value={
+            **owner,
+            "kind": "artifact",
+            "value": {"passed": 3},
+            "page": {"attempt": 2, "available": True, "private": "owner-only"},
         }
-
-    def get(args):
-        projection = args.get("projection")
-        if projection == "log":
-            return {**DONE, "log": log(args)}
-        if projection == "result":
-            return {**DONE, "result": {"kind": "artifact", "value": {"passed": 3}}}
-        return DONE
-
-    fake.responses["job.get"] = get
-    fake.responses["job.logs"] = log
+    )
+    monkeypatch.setattr(job_queries, "result", result_read)
 
     summary = call(server, "jobs.get", {"target": {"task_id": 41}})["data"]
     assert (
@@ -189,6 +222,14 @@ def test_get_returns_summary_log_range_and_result(
     )
     assert summary["log"] is None and summary["result"] is None
     assert summary["binding"]["beads"] == ["fixture-7", "fixture-8"]
+    assert (
+        summary["binding"]["bead_refs"][0]
+        == "sinnix://projects/fixture/beads/fixture-7"
+    )
+    assert summary["state"]["dependencies"] == [39]
+    assert summary["checkout_path"] == "/fixture"
+    assert summary["attempt_outcome"] == {"exit_code": 0}
+    assert "owner-only" not in json.dumps(summary)
 
     logged = call(
         server,
@@ -201,7 +242,7 @@ def test_get_returns_summary_log_range_and_result(
         },
     )["data"]
     assert logged["log"] == {
-        "attempt": None,
+        "attempt": 2,
         "path": None,
         "size_bytes": None,
         "base64": None,
@@ -224,16 +265,14 @@ def test_get_returns_summary_log_range_and_result(
     assert result["result"] == {
         "kind": "artifact",
         "value": {"passed": 3},
-        "page": None,
+        "page": {"attempt": 2, "available": True},
     }
-    assert [c.operation for c in fake.calls] == [
-        "job.get",
-        "job.get",
-        "job.logs",
-        "job.get",
-    ]
+    assert "owner-only" not in json.dumps(result)
+    assert summary_read.call_count == result_read.call_count == 1
+    assert logs.call_count == 2 and not fake.calls
+    assert logs.call_args_list[0].kwargs["limit"] == 2
 
-    fake.responses["job.get"] = {**DONE, "task_id": "99"}
+    summary_read.return_value = {**owner, "task_id": 99}
     mismatch = call(server, "jobs.get", {"target": {"task_id": 41}})
     assert mismatch["error"]["code"] == "owner_failed"
 
@@ -243,13 +282,8 @@ def test_get_returns_summary_log_range_and_result(
 def test_get_output_stays_with_observed_attempt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, projection: str, transition: str
 ) -> None:
-    server, runtime, _ = make_server(tmp_path, monkeypatch)
-    config = Config(
-        project_roots=(),
-        event_spool=tmp_path / "events.jsonl",
-        state_dir=tmp_path / "agentctl",
-        agentctl_executable="agentctl",
-    )
+    server, runtime, fake = make_server(tmp_path, monkeypatch)
+    config = fake.config
     runtime.jobs = LocalJobs(config)
     job_id = "fixture-job"
     path = config.inputs_dir / f"{job_id}.json"
@@ -424,12 +458,8 @@ def test_wait_pins_the_attempt_for_both_status_and_log(
     server, _, fake = make_server(tmp_path, monkeypatch)
     job_id = "fixture-worker-abcd1234"
     fake.responses["job.wait"] = {**DONE, "job_id": job_id, "attempt": 2}
-    fake.responses["job.logs"] = {
-        "task_id": "41",
-        "job_id": job_id,
-        "attempt": 2,
-        "content": "complete",
-    }
+    logs = Mock(return_value=log_read(41, job_id, 2, "complete"))
+    monkeypatch.setattr(job_queries, "read_job_artifact", logs)
     response = call(
         server,
         "jobs.wait",
@@ -439,10 +469,25 @@ def test_wait_pins_the_attempt_for_both_status_and_log(
             "output_offset": 0,
         },
     )["data"]
-    wait, logs = fake.calls[-2:]
-    assert wait.arguments.get("attempt") == requested_attempt
-    assert logs.arguments["attempt"] == 2
+    assert fake.calls[-1].arguments.get("attempt") == requested_attempt
+    assert logs.call_args.args == (fake.config, 41, job_id)
+    assert logs.call_args.kwargs["attempt"] == 2
     assert response["job"]["attempt"] == response["output"]["attempt"] == 2
+
+
+def test_wait_without_an_allocated_attempt_never_reads_a_later_log(
+    tmp_path, monkeypatch
+):
+    server, _, fake = make_server(tmp_path, monkeypatch)
+    fake.responses["job.wait"] = {**RUNNING, "attempt": 0, "timed_out": True}
+    logs = Mock(side_effect=AssertionError("no invocation to read"))
+    monkeypatch.setattr(job_queries, "read_job_artifact", logs)
+    response = call(
+        server, "jobs.wait", {"target": {"task_id": 41}, "output_offset": 0}
+    )
+    assert response["data"]["outcome"] == "running"
+    assert response["data"]["output"] is None
+    logs.assert_not_called()
 
 
 def test_an_answer_about_another_job_is_refused_whichever_identity_was_sent(
@@ -494,7 +539,10 @@ def test_clean_and_cancel_address_the_job_the_reference_names(
 ) -> None:
     server, _, fake = make_server(tmp_path, monkeypatch)
     job_id = "fixture-worker-abcd1234"
-    fake.responses["job.get"] = {**DONE, "job_id": job_id}
+    preflight = Mock(
+        return_value={"task_id": 41, "job_id": job_id, "phase": "succeeded"}
+    )
+    monkeypatch.setattr(job_queries, "get_job", preflight)
     fake.responses["job.cancel"] = {
         **DONE,
         "job_id": job_id,
@@ -518,6 +566,7 @@ def test_clean_and_cancel_address_the_job_the_reference_names(
     )["data"]
     assert (cancelled["task_id"], cancelled["ref"]) == (41, "sinnix://jobs/41")
     assert cancelled["job"]["job_id"] == job_id
+    assert preflight.call_args.args == (41, fake.config, job_id)
     assert all(request.arguments.get("job_id") == job_id for request in fake.calls)
 
     cleaned = call(
@@ -531,11 +580,34 @@ def test_clean_and_cancel_address_the_job_the_reference_names(
     assert cleaned["removed"] == ["/state/inputs/fixture-worker-abcd1234.json"]
 
 
+def test_cancel_rejects_a_reused_task_before_requesting_cancellation(
+    tmp_path, monkeypatch
+):
+    server, _, fake = make_server(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        job_queries,
+        "get_job",
+        Mock(return_value={"task_id": 41, "job_id": "replacement", "phase": "running"}),
+    )
+    response = call(
+        server,
+        "jobs.cancel",
+        {
+            "target": {"task_id": 41, "job_id": "original"},
+            "idempotency_key": "cancel-stale",
+        },
+    )
+    assert response["error"]["code"] == "owner_failed"
+    assert not fake.calls
+
+
 def test_cancel_checks_the_phase_and_reports_the_stopped_unit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, _, fake = make_server(tmp_path, monkeypatch)
-    fake.responses["job.get"] = RUNNING
+    monkeypatch.setattr(
+        job_queries, "get_job", Mock(return_value={"task_id": 41, "phase": "running"})
+    )
     fake.responses["job.cancel"] = {
         **RUNNING,
         "state": {"phase": "cancelled", "terminal": True, "exit_code": None},
@@ -555,7 +627,7 @@ def test_cancel_checks_the_phase_and_reports_the_stopped_unit(
     )
     assert stale["error"]["code"] == "precondition_failed"
     assert stale["error"]["details"]["phase"] == "running"
-    assert [c.operation for c in fake.calls] == ["job.get"]
+    assert not fake.calls
 
     cancelled = call(
         server,
@@ -829,13 +901,16 @@ def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(
     server, _, fake = make_server(tmp_path, monkeypatch)
     fake.responses["job.shell.start"] = QUEUED_SHELL
     fake.responses["job.wait"] = {**QUEUED_SHELL, "timed_out": True}
-    fake.responses["job.logs"] = {
-        **QUEUED_SHELL,
-        "content": "",
-        "returned_bytes": 0,
-        "truncated": False,
-        "next_offset": None,
-    }
+    job_id = QUEUED_SHELL["job_id"]
+    logs = Mock(
+        side_effect=[
+            log_read(61, job_id, None, ""),
+            log_read(61, job_id, None, "", 4096),
+            log_read(61, job_id, 1, "abc", 4096),
+            log_read(61, job_id, 1, "abc", 4096),
+        ]
+    )
+    monkeypatch.setattr(job_queries, "read_job_artifact", logs)
     started = call(
         server,
         "shell.run",
@@ -861,10 +936,10 @@ def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(
     assert holder["ref"] == "sinnix://jobs/60" and holder["seconds"] == 1_800
     assert holder["command"] == "/bin/sh -c claude -p 'long work'"
     assert data["output"]["offset"] == 0
-    assert [c.operation for c in fake.calls][-3:] == [
+    assert logs.call_count == 1
+    assert [c.operation for c in fake.calls] == [
         "job.shell.start",
         "job.wait",
-        "job.logs",
     ]
 
     waited = call(
@@ -877,8 +952,7 @@ def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(
         },
     )["data"]
     assert waited["outcome"] == "queued" and waited["queue"]["position"] == 1
-    assert fake.calls[-1].operation == "job.logs"
-    assert fake.calls[-1].arguments["offset"] == 4_096
+    assert logs.call_args.kwargs["offset"] == 4_096
 
     # Caught up with a running job's log: the owner says there is nothing
     # further yet, and the answer still names where the next poll resumes.
@@ -886,13 +960,6 @@ def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(
         **QUEUED_SHELL,
         "state": {"phase": "running", "terminal": False, "exit_code": None},
         "timed_out": True,
-    }
-    fake.responses["job.logs"] = {
-        **QUEUED_SHELL,
-        "content": "abc",
-        "returned_bytes": 3,
-        "truncated": False,
-        "next_offset": None,
     }
     resumed = call(
         server,
@@ -906,7 +973,6 @@ def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(
     assert resumed["outcome"] == "running"
     assert resumed["output"]["content"] == "abc"
     assert resumed["output"]["next_offset"] == 4_099
-    fake.responses["job.logs"]["offset"] = 4096
     tail = call(
         server,
         "jobs.wait",
@@ -915,7 +981,7 @@ def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(
             "output_offset": -3,
         },
     )["data"]["output"]
-    assert fake.calls[-1].arguments["offset"] == -3
+    assert logs.call_args.kwargs["offset"] == -3
     assert tail["offset"] == 4096 and tail["next_offset"] == 4099
     assert "jobs.queues" in waited["next_actions"]
 
@@ -943,7 +1009,96 @@ def test_remote_job_binding_is_visible_without_campaign_binding():
                 "remote_run_id": "wfr_fixture",
                 "actor": "sinnix-gateway:operator:wfr_fixture",
             }
-        }
+        },
+        None,
     )
     assert binding.remote_run_id == "wfr_fixture"
     assert binding.actor == "sinnix-gateway:operator:wfr_fixture"
+
+
+@pytest.mark.parametrize(
+    "action,projection",
+    [("jobs.logs", None), ("jobs.get", "log"), ("jobs.get", "result")],
+)
+def test_pages_mask_both_edges_on_a_retained_attempt(
+    tmp_path, monkeypatch, action, projection
+):
+    server, _, fake = make_server(tmp_path, monkeypatch)
+    config = fake.config
+    monkeypatch.setattr(pueue, "task", lambda _task_id: None)
+    monkeypatch.setenv("FIXTURE_TOKEN", "abcde12345")
+    path = config.inputs_dir / "fixture-job.json"
+    path.parent.mkdir(parents=True)
+    document = {
+        "queue_task_id": 41,
+        "working_directory": str(tmp_path),
+        "log_path": str(config.jobs_dir / "fixture-job.log"),
+        "result_path": str(config.jobs_dir / "fixture-job.result"),
+    }
+    path.write_text(json.dumps(document))
+    for text in ("x=abcde12345!", "later attempt"):
+        attempt = artifacts.begin(document, str(path))
+        for key in ("log_path", "result_path"):
+            Path(attempt[key]).write_text(text)
+    target = {"task_id": 41, "job_id": "fixture-job"}
+    request = {"target": target, "attempt": 1, "offset": 3, "max_bytes": 4}
+    if projection:
+        request.update(projection=projection, attempt_offset=1, attempt_limit=1)
+    data = call(server, action, request)["data"]
+    if projection:
+        assert data["queue_present"] is False
+        assert [row["attempt"] for row in data["attempts"]] == [2]
+    if projection == "result":
+        assert data["result"]["value"] is None
+        page = data["result"]["page"]
+        assert page["text"] == "REDA"
+    else:
+        page = data["log"] if projection else data
+        assert page["content"] == "REDA"
+    assert base64.b64decode(page["base64"]) == b"REDA"
+    assert page["attempt"] == data["attempt"] == 1
+    assert (page["offset"], page["returned_bytes"], page["next_offset"]) == (3, 4, 7)
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["task", "job", "attempt", "page_job", "page_attempt"]
+)
+def test_log_refuses_another_identity_before_returning_bytes(
+    tmp_path, monkeypatch, mismatch
+):
+    server, _, _ = make_server(tmp_path, monkeypatch)
+    read = log_read(41, "selected", 2, "other output")
+    if mismatch == "task":
+        read.job["task_id"] = 99
+    elif mismatch == "job":
+        read.job["job_id"] = read.page["job_id"] = "other"
+    elif mismatch == "attempt":
+        read.job["attempt"] = read.page["attempt"] = 3
+    elif mismatch == "page_job":
+        read.page["job_id"] = "other"
+    else:
+        read.page["attempt"] = 3
+    monkeypatch.setattr(job_queries, "read_job_artifact", Mock(return_value=read))
+    response = call(
+        server,
+        "jobs.logs",
+        {"target": {"task_id": 41, "job_id": "selected"}, "attempt": 2},
+    )
+    assert response["error"]["code"] == "owner_failed"
+    assert "other output" not in json.dumps(response)
+
+
+@pytest.mark.parametrize(
+    "error,code",
+    [
+        (job_queries.JobError, "owner_failed"),
+        (OSError, "owner_failed"),
+        (pueue.PueueError, "unavailable"),
+        (ValueError, "invalid_request"),
+    ],
+)
+def test_job_read_errors_reach_the_client(tmp_path, monkeypatch, error, code):
+    server, _, _ = make_server(tmp_path, monkeypatch)
+    monkeypatch.setattr(job_queries, "get_job", Mock(side_effect=error("read failed")))
+    response = call(server, "jobs.get", {"target": {"task_id": 41}})
+    assert response["error"]["code"] == code

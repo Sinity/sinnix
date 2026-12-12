@@ -127,6 +127,28 @@ class Tools(GatewayModel):
     next_actions: list[str] = Field(default_factory=list)
 
 
+def _tool_row(server: dict[str, Any], tool: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **tool,
+        "server": server["name"],
+        "availability": server.get("availability", "unavailable"),
+        "schema_stale": bool(server.get("schema_stale")),
+        "schema_observed_at": server.get("schema_observed_at"),
+    }
+
+
+async def read_tool(runtime: Runtime, name: str, tool_name: str) -> dict[str, Any]:
+    """A canonical tool lookup needs one full probe, before catalog trimming."""
+    row = runtime.config.mcp_broker_servers.get(name)
+    if isinstance(row, dict) and row.get("brokered") is True:
+        server = await runtime.mcp_broker._catalog_server(name, row)
+        if server.get("name") == name:
+            for tool in server.get("tools", []):
+                if tool.get("name") == tool_name:
+                    return _tool_row(server, tool)
+    raise ProtocolError("not_found", "MCP tool is not in the current admitted catalog")
+
+
 async def _tools(runtime: Runtime, inp: ToolsInput) -> Tools:
     configured = runtime.config.mcp_broker_servers
     if inp.server is not None and inp.server not in configured:
@@ -154,16 +176,7 @@ async def _tools(runtime: Runtime, inp: ToolsInput) -> Tools:
             )
         if server.get("coverage_complete") is False:
             incomplete[server["name"]] = server.get("reason") or "incomplete tools/list"
-        for tool in server.get("tools", []):
-            rows.append(
-                {
-                    **tool,
-                    "server": server["name"],
-                    "availability": server.get("availability", "unavailable"),
-                    "schema_stale": bool(server.get("schema_stale")),
-                    "schema_observed_at": server.get("schema_observed_at"),
-                }
-            )
+        rows.extend(_tool_row(server, tool) for tool in server.get("tools", []))
     if inp.effect != "any":
         rows = [row for row in rows if row["effect"] == inp.effect]
     rows = search_rows(rows, inp.text, ("name", "description", "server"))

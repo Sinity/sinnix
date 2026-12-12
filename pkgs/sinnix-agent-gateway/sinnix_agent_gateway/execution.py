@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -19,6 +21,7 @@ from agentctl.pueue import PueueError
 
 from . import shell_pools
 from .calllog import run_binding
+from .results import ProtocolError
 from .schemas import ErrorCode
 
 OWNER = "systemd-jobs"
@@ -29,15 +32,7 @@ SHELL_GROUPS = frozenset(shell_pools.GROUPS.values())
 MAX_LOG_BYTES = 262_144
 
 
-class _Refusal(Exception):
-    """An operation the owner declines, carrying the code the response reports."""
-
-    def __init__(self, code: ErrorCode, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-class JobOwnerError(Exception):
+class JobOwnerError(ProtocolError):
     """A bounded, typed refusal from the in-process agentctl adapter."""
 
     def __init__(
@@ -46,29 +41,59 @@ class JobOwnerError(Exception):
         message: str,
         details: Mapping[str, Any] | None = None,
     ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.details = dict(details or {})
+        super().__init__(code, message, details=details)
+
+
+@contextmanager
+def job_errors() -> Iterator[None]:
+    """Map AgentCTL failures consistently for direct reads and adapter calls."""
+    try:
+        yield
+    except ProtocolError:
+        raise
+    except PueueError as error:
+        raise JobOwnerError("unavailable", str(error)) from error
+    except (
+        job_queries.JobError,
+        ConfigError,
+        ProjectConfigError,
+        KeyError,
+        OSError,
+    ) as error:
+        raise JobOwnerError("owner_failed", str(error)) from error
+    except ValueError as error:
+        raise JobOwnerError("invalid_request", str(error)) from error
+
+
+def queue_fields(config: Config, job: Mapping[str, Any]) -> dict[str, Any]:
+    """Queue occupancy is optional. Keep an observed job if Pueue goes away."""
+    try:
+        queue = job_queries.job_queue(config, job)
+    except PueueError as error:
+        return {"queue_unavailable": str(error)}
+    return {"queue": queue} if queue is not None else {}
 
 
 def _require_int(arguments: Mapping[str, Any], name: str) -> int:
     value = arguments.get(name)
     if isinstance(value, bool):
-        raise _Refusal("invalid_request", f"{name} must be an integer")
+        raise JobOwnerError("invalid_request", f"{name} must be an integer")
     if isinstance(value, int):
         return value
     if isinstance(value, str):
         try:
             return int(value)
         except ValueError as error:
-            raise _Refusal("invalid_request", f"{name} must be an integer") from error
-    raise _Refusal("invalid_request", f"{name} must be an integer")
+            raise JobOwnerError(
+                "invalid_request", f"{name} must be an integer"
+            ) from error
+    raise JobOwnerError("invalid_request", f"{name} must be an integer")
 
 
 def _require_str(arguments: Mapping[str, Any], name: str) -> str:
     value = arguments.get(name)
     if not isinstance(value, str) or not value:
-        raise _Refusal("invalid_request", f"{name} must be a non-empty string")
+        raise JobOwnerError("invalid_request", f"{name} must be a non-empty string")
     return value
 
 
@@ -77,7 +102,7 @@ def _optional_str(arguments: Mapping[str, Any], name: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or not value:
-        raise _Refusal("invalid_request", f"{name} must be a non-empty string")
+        raise JobOwnerError("invalid_request", f"{name} must be a non-empty string")
     return value
 
 
@@ -89,7 +114,7 @@ def _job_id_argument(arguments: Mapping[str, Any]) -> str | None:
     """
     job_id = _optional_str(arguments, "job_id")
     if job_id is not None and not job_queries.JOB_ID.match(job_id):
-        raise _Refusal("invalid_request", "job_id must be a job id")
+        raise JobOwnerError("invalid_request", "job_id must be a job id")
     return job_id
 
 
@@ -109,9 +134,9 @@ def _decode_cursor(cursor: str) -> tuple[tuple[str, str], str | None]:
     try:
         value = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
     except (ValueError, json.JSONDecodeError) as error:
-        raise _Refusal("stale_cursor", "job list cursor is unreadable") from error
+        raise JobOwnerError("stale_cursor", "job list cursor is unreadable") from error
     if not isinstance(value, dict):
-        raise _Refusal("stale_cursor", "job list cursor is unreadable")
+        raise JobOwnerError("stale_cursor", "job list cursor is unreadable")
     key = value.get("key")
     project_id = value.get("project_id")
     if (
@@ -120,12 +145,12 @@ def _decode_cursor(cursor: str) -> tuple[tuple[str, str], str | None]:
         or any(not isinstance(item, str) for item in key)
         or (project_id is not None and not isinstance(project_id, str))
     ):
-        raise _Refusal("stale_cursor", "job list cursor is unreadable")
+        raise JobOwnerError("stale_cursor", "job list cursor is unreadable")
     return (key[0], key[1]), project_id
 
 
 def job_payload(job: Mapping[str, Any]) -> dict[str, Any]:
-    """The job as the gateway reads it: a string id and a nested state.
+    """The nested observation shared by launches, waits, lists and job.review.
 
     ``binding`` is what the task was queued for — its beads, run and worker —
     read back from the launch input, so bead membership never depends on
@@ -171,12 +196,7 @@ def job_payload(job: Mapping[str, Any]) -> dict[str, Any]:
 
 
 class LocalJobs:
-    """Calls agentctl's native job routes directly in this process.
-
-    The adapter exposes one method per owner operation.  Runtime translates
-    the gateway operation name to one of these methods, so no protocol
-    envelope or second serialization boundary is involved.
-    """
+    """AgentCTL configuration and operations that use the nested job shape."""
 
     def __init__(self, config: Config | None = None) -> None:
         self._config = config
@@ -192,22 +212,8 @@ class LocalJobs:
         handler: Callable[[Mapping[str, Any]], dict[str, Any]],
         arguments: Mapping[str, Any],
     ) -> dict[str, Any]:
-        try:
+        with job_errors():
             payload = handler(arguments)
-        except _Refusal as refusal:
-            raise JobOwnerError(refusal.code, str(refusal)) from refusal
-        except PueueError as error:
-            raise JobOwnerError("unavailable", str(error)) from error
-        except (
-            job_queries.JobError,
-            ConfigError,
-            ProjectConfigError,
-            KeyError,
-            OSError,
-        ) as error:
-            raise JobOwnerError("owner_failed", str(error)) from error
-        except ValueError as error:
-            raise JobOwnerError("invalid_request", str(error)) from error
         try:
             json.dumps(payload, sort_keys=True, separators=(",", ":"))
         except (TypeError, ValueError) as error:
@@ -231,16 +237,14 @@ class LocalJobs:
         job = launch.lookup_operation_request(
             self.config, idempotency_key, request_digest
         )
-        return job_payload(self._with_queue(job)) if job is not None else None
-
-    def get(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._get, arguments)
+        return (
+            {**job_payload(job), **queue_fields(self.config, job)}
+            if job is not None
+            else None
+        )
 
     def wait(self, **arguments: Any) -> dict[str, Any]:
         return self._call(self._wait, arguments)
-
-    def logs(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._logs, arguments)
 
     def result(self, **arguments: Any) -> dict[str, Any]:
         return self._call(self._result, arguments)
@@ -268,7 +272,7 @@ class LocalJobs:
         try:
             return resolve_project(self.config, project_id)
         except (KeyError, ConfigError) as error:
-            raise _Refusal(
+            raise JobOwnerError(
                 "invalid_request", f"unknown project: {project_id}"
             ) from error
 
@@ -277,7 +281,7 @@ class LocalJobs:
             return Path(project.root)
         if isinstance(checkout_id, str) and checkout_id.startswith("/"):
             return Path(checkout_id)
-        raise _Refusal(
+        raise JobOwnerError(
             "invalid_request",
             "checkout must be 'default' or an absolute worktree path",
         )
@@ -288,19 +292,19 @@ class LocalJobs:
         try:
             operation = project.operation(name)
         except KeyError as error:
-            raise _Refusal("invalid_request", str(error)) from error
+            raise JobOwnerError("invalid_request", str(error)) from error
         workspace_id = arguments.get("workspace_id")
         workspace = (
             None if workspace_id is None else self._worktree(project, workspace_id)
         )
         parameters = arguments.get("parameters") or {}
         if not isinstance(parameters, Mapping):
-            raise _Refusal("invalid_request", "parameters must be an object")
+            raise JobOwnerError("invalid_request", "parameters must be an object")
         extra_argv = parameters.get("argv", [])
         if not isinstance(extra_argv, list) or not all(
             isinstance(item, str) and item for item in extra_argv
         ):
-            raise _Refusal(
+            raise JobOwnerError(
                 "invalid_request",
                 "parameters.argv must be a list of non-empty strings",
             )
@@ -319,68 +323,6 @@ class LocalJobs:
         )
         return job_payload(job)
 
-    def _with_queue(self, job: Mapping[str, Any]) -> dict[str, Any]:
-        """The job, and while it is unfinished, where it stands in its group.
-
-        The job answer stands without it: a queue read that fails is named in
-        ``queue_unavailable`` instead of failing a start or a wait that
-        already has its result.
-        """
-        try:
-            queue = job_queries.job_queue(self.config, job)
-        except PueueError as error:
-            return {**job, "queue_unavailable": str(error)}
-        return {**job, "queue": queue} if queue is not None else dict(job)
-
-    def _get(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        projection = arguments.get("projection", "summary")
-        job, output = self._observe(arguments, projection)
-        return {
-            **job_payload(self._with_queue(job)),
-            **({projection: output} if output else {}),
-        }
-
-    def _observe(
-        self, arguments: Mapping[str, Any], projection: str
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        task_id = _require_int(arguments, "task_id")
-        job_id = _job_id_argument(arguments)
-        selection = {
-            key: arguments[key]
-            for key in ("attempt", "attempt_offset", "attempt_limit")
-            if arguments.get(key) is not None
-        }
-        if projection == "summary":
-            return job_queries.get_job(task_id, self.config, job_id, **selection), {}
-        offset = int(arguments.get("offset") or 0)
-        max_bytes = int(arguments.get("max_bytes") or MAX_LOG_BYTES)
-        if projection == "log":
-            output = job_queries.read_job_artifact(
-                self.config,
-                task_id,
-                job_id,
-                offset=offset,
-                limit=max_bytes,
-                **selection,
-            )
-            return output.job, {
-                **output.page,
-                "content": output.page["text"],
-                "max_bytes": max_bytes,
-                "truncated": output.page["next_offset"] is not None,
-            }
-        if projection == "result":
-            observed = job_queries.result(
-                self.config,
-                task_id,
-                job_id,
-                offset=offset,
-                limit=max_bytes,
-                **selection,
-            )
-            return observed, {key: observed[key] for key in ("kind", "value", "page")}
-        raise _Refusal("invalid_request", f"unknown job projection: {projection!r}")
-
     def _wait(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         task_id = _require_int(arguments, "task_id")
         timeout_seconds = _require_int(arguments, "timeout_seconds")
@@ -392,7 +334,8 @@ class LocalJobs:
             attempt=arguments.get("attempt"),
         )
         return {
-            **job_payload(self._with_queue(job)),
+            **job_payload(job),
+            **queue_fields(self.config, job),
             "timed_out": bool(job.get("wait_timed_out")),
         }
 
@@ -402,17 +345,25 @@ class LocalJobs:
             not isinstance(groups, list)
             or any(not isinstance(group, str) or not group for group in groups)
         ):
-            raise _Refusal("invalid_request", "groups must be a list of group names")
+            raise JobOwnerError(
+                "invalid_request", "groups must be a list of group names"
+            )
         states = job_queries.queue_state(self.config, groups)
         return {"queues": [states[name] for name in sorted(states)]}
 
-    def _logs(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        job, log = self._observe(arguments, "log")
-        return {**job_payload(job), **log}
-
     def _result(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        job, result = self._observe(arguments, "result")
-        return {**job_payload(job), **result}
+        # job.review retains its existing flattened snapshot shape.
+        job = job_queries.result(
+            self.config,
+            _require_int(arguments, "task_id"),
+            _job_id_argument(arguments),
+            attempt=arguments.get("attempt"),
+            attempt_offset=arguments.get("attempt_offset", 0),
+            attempt_limit=arguments.get("attempt_limit", 100),
+            offset=int(arguments.get("offset") or 0),
+            limit=int(arguments.get("max_bytes") or MAX_LOG_BYTES),
+        )
+        return {**job_payload(job), "value": job["value"], "page": job["page"]}
 
     def _cancel(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         task_id = _require_int(arguments, "task_id")
@@ -444,7 +395,7 @@ class LocalJobs:
         if isinstance(cursor, str) and cursor:
             after, cursor_project_id = _decode_cursor(cursor)
             if cursor_project_id != project_id:
-                raise _Refusal(
+                raise JobOwnerError(
                     "stale_cursor",
                     "job list cursor does not match the project filter",
                 )
@@ -501,15 +452,15 @@ class LocalJobs:
             or not argv
             or any(not isinstance(item, str) or not item for item in argv)
         ):
-            raise _Refusal("invalid_request", "argv must be a non-empty list")
+            raise JobOwnerError("invalid_request", "argv must be a non-empty list")
         cwd = (worktree / str(arguments.get("cwd") or ".")).resolve()
         if worktree.resolve() not in (cwd, *cwd.parents):
-            raise _Refusal("policy_denied", "cwd must stay inside the checkout")
+            raise JobOwnerError("policy_denied", "cwd must stay inside the checkout")
         if not cwd.is_dir():
-            raise _Refusal("invalid_request", f"cwd does not exist: {cwd}")
+            raise JobOwnerError("invalid_request", f"cwd does not exist: {cwd}")
         group = _require_str(arguments, "group")
         if group not in SHELL_GROUPS:
-            raise _Refusal(
+            raise JobOwnerError(
                 "invalid_request",
                 f"group must be one of {sorted(SHELL_GROUPS)}",
             )
@@ -542,4 +493,4 @@ class LocalJobs:
             )
         else:
             job = launch.enqueue(self.config, **submission)
-        return job_payload(self._with_queue(job))
+        return {**job_payload(job), **queue_fields(self.config, job)}

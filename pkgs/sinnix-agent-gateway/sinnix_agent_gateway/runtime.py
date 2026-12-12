@@ -23,7 +23,7 @@ from .contexts import source_revision
 from .contracts import PRINCIPAL, EffectMode
 from .desktop import DesktopService
 from .events import EventCursorError, NormalizedEventService
-from .execution import JobOwnerError, LocalJobs
+from .execution import LocalJobs
 from .files import HostFileService
 from .locators import decode_file_ref
 from .mcp_broker import McpBrokerService
@@ -321,9 +321,7 @@ class Runtime:
             operation_name: getattr(self.jobs, method_name, None)
             for operation_name, method_name in {
                 "job.start": "start",
-                "job.get": "get",
                 "job.wait": "wait",
-                "job.logs": "logs",
                 "job.result": "result",
                 "job.cancel": "cancel",
                 "job.list": "list",
@@ -338,15 +336,7 @@ class Runtime:
             raise ProtocolError(
                 "invalid_request", f"unknown job operation: {operation}"
             )
-        call_arguments = dict(arguments)
-        try:
-            result = handler(**call_arguments)
-        except JobOwnerError as error:
-            raise ProtocolError(
-                error.code,
-                str(error),
-                details=error.details,
-            ) from error
+        result = handler(**arguments)
         if not isinstance(result, Mapping):
             raise ProtocolError("owner_failed", "job owner response must be an object")
         return dict(result)

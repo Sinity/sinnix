@@ -11,7 +11,7 @@ from sinnix_agent_gateway.actions import contexts, jobs, products
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.execution import job_payload
 from sinnix_agent_gateway.mcp_broker import McpBrokerError
-from test_actions_jobs import DONE, RUNNING, call, make_server
+from test_actions_jobs import DONE, RUNNING, call, log_read, make_server
 
 
 class Broker:
@@ -190,7 +190,10 @@ def test_shell_wait_keeps_the_selected_task_and_output(
         "task_id": "41",
     }
     fake.responses["job.wait"] = {**view, "timed_out": not terminal}
-    fake.responses["job.logs"] = {**view, "content": "output", "truncated": False}
+    monkeypatch.setattr(
+        "agentctl.job_queries.read_job_artifact",
+        lambda config, task, job_id, **kwargs: log_read(task, job_id, 1, "output"),
+    )
     result = call(
         server,
         "shell.run",

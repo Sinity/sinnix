@@ -11,9 +11,9 @@ from mcp.server.subscriptions import InMemorySubscriptionBus
 
 from . import calllog
 from .actions import ALL_ACTIONS
+from .actions.mcp_tools import read_tool
 from .config import GatewayConfig
 from .registry import REGISTRY
-from .results import ProtocolError
 from .runtime import RESOURCE_READERS, Runtime, canonical_manifest
 from .subscriptions import (
     EVENTS_RESOURCE_URI,
@@ -134,22 +134,7 @@ def create_server(config: GatewayConfig, transport: str = "stdio") -> MCPServer:
             async def read_template(_resource=resource, **values: str) -> str:
                 reference = str(_resource.ref_template.format(values))
                 if _resource.kind == "mcp_tool":
-                    catalog = await runtime.mcp_broker.catalog()
-                    match = next(
-                        (
-                            tool
-                            for server in catalog.get("servers", [])
-                            if server.get("name") == values["server"]
-                            for tool in server.get("tools", [])
-                            if tool.get("name") == values["tool"]
-                        ),
-                        None,
-                    )
-                    if match is None:
-                        raise ProtocolError(
-                            "not_found",
-                            "MCP tool is not in the current admitted catalog",
-                        )
+                    match = await read_tool(runtime, values["server"], values["tool"])
                     payload = {"ref": reference, "kind": "mcp_tool", "tool": match}
                 else:
                     payload = await runtime.read_ref(reference)

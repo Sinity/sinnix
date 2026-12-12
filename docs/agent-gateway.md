@@ -183,7 +183,14 @@ expected launch, and retain it to read that launch after queue cleanup. Each
 retry is a separate attempt with its own logs and result.
 
 `jobs.get` reads job details and an optional log or result page from one
-attempt observation. Once an attempt is allocated, pass its number as
+AgentCTL observation. AgentCTL selects the attempt and masks output bytes
+before returning text and base64. The gateway checks the requested identities
+and projects only the public fields. A failed queue lookup leaves the job
+visible with `queue_unavailable`. Canonical job resources use the same summary
+reader, and `jobs.logs`, `jobs.wait` and waiting `shell.run` calls share the
+same log reader.
+
+Once an attempt is allocated, pass its number as
 `attempt` along with `target.job_id` to keep later pages on that invocation.
 For a follow-on that depends on one particular invocation, pass both fields
 to `jobs.wait`. Its optional log page reads the same invocation.
@@ -250,7 +257,9 @@ returns only new log bytes.
   evidence. Neither intent infers a regression or historical trajectory from a
   current observation. Refresh-generation inputs are unsupported because the
   native owners are read directly. Every composed context retains the full
-  observation behind its immutable snapshot reference.
+  observation behind its immutable snapshot reference. New contexts use
+  the result store. The historical context reader serves earlier references
+  without rewriting those snapshots.
 - **Machine.** `machine.snapshot` and `machine.query` delegate to
   `sinnix-observe`; the `machine.units.*` actions read systemd and the journal.
 
@@ -295,6 +304,12 @@ registry lists it in `gatewayReadOnlyTools` or `gatewayReadOnlyRoutes`. A route
 names one tool plus argument values that must all match. Reads go through
 `mcp.call`; everything else needs `mcp.change`. The last complete tool list is
 cached for discovery, but every call checks the live server and current policy.
+
+Reading `sinnix://mcp/{server}/tools/{tool}` probes only that server and
+selects the tool before the aggregate catalog's response limit applies.
+The resource reports `availability`, `schema_stale` and `schema_observed_at`
+alongside the contract, as in `mcp.tools`. A stale contract describes the
+last complete observation and grants no permission to invoke a tool.
 
 Upstream connections default to `per-call`: discovery and each invocation use
 fresh sessions, so one caller cannot inherit another caller's connection-local
