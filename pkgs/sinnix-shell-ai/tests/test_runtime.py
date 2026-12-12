@@ -542,3 +542,48 @@ def test_execution_read_has_no_ambient_http_fallback(tmp_path, monkeypatch):
     exact = "01900000-0000-7000-8000-000000000001"
     assert asyncio.run(execution_context(exact)) is None
     assert not marker.exists()
+
+
+def test_cancel_queued_turn_while_previous_archive_receipt_is_pending():
+    async def test():
+        archive = Archive()
+        recording = asyncio.Event()
+        release = asyncio.Event()
+        prompts = []
+        output = []
+
+        async def hold_previous_receipt(*args, body):
+            if json.loads(body)["event"]["kind"] == "outcome" and not recording.is_set():
+                recording.set()
+                await release.wait()
+            return await archive.call(*args, body=body)
+
+        class Fixture:
+            async def complete(self, fields, body, attempt, progress, mode, references, *, before_transfer):
+                prompts.append(archive.frames[-1]["event"]["prompt"])
+                return {"kind": "answer", "command": None, "message": "Answer", "references": []}
+
+        shell = Shell(Fixture(), journal=lambda session: Journal(session, hold_previous_receipt),
+                      send=lambda *frame: output.append(frame))
+        await shell.request(Request("1:1:1", "ask", None, "/tmp", "previous"))
+        await asyncio.wait_for(recording.wait(), 1)
+        try:
+            # The wire reader must be able to register and cancel both requests
+            # even though neither may reach the provider before the receipt.
+            await asyncio.wait_for(shell.request(Request("1:1:2", "ask", None, "/tmp", "superseded")), 0.5)
+            await asyncio.wait_for(shell.request(Request("1:1:3", "ask", None, "/tmp", "cancelled")), 0.5)
+            cancelled = shell.turn.task
+            shell.cancel()
+        finally:
+            release.set()
+        await cancelled
+        await shell.request(Request("1:1:4", "ask", None, "/tmp", "latest"))
+        await shell.turn.task
+
+        events = [row["event"] for row in archive.frames]
+        assert [event["kind"] for event in events] == ["request", "outcome", "request", "outcome"]
+        assert prompts == ["previous", "latest"]
+        assert output[-1] == ("1:1:4", "answer", "Answer")
+        assert not any(serial in {"1:1:2", "1:1:3"} for serial, _, _ in output)
+
+    asyncio.run(test())

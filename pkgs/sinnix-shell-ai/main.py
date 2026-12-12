@@ -53,6 +53,7 @@ class Turn:
     status: str | None = None
     inspection: str = ""
     invalidated: bool = False
+    running: bool = False
     inserted: bool = False
     proposal: str | None = None
     insertion_authorized: bool = False
@@ -81,7 +82,7 @@ class Shell:
     def cancel(self):
         if self.turn and not self.turn.invalidated:
             self.turn.invalidated = True
-            if not self.turn.status:
+            if self.turn.running and not self.turn.status:
                 self.turn.task.cancel()
             if self.turn.action is not None:
                 self.turn.action.cancel()
@@ -89,13 +90,17 @@ class Shell:
     async def request(self, request):
         previous = self.turn
         self.cancel()
-        # Serialize cleanup and receipt submission before launching the next
-        # paid request. This wait never runs in ZLE.
-        if previous is not None:
-            await asyncio.gather(previous.task, return_exceptions=True)
         turn = Turn(request, self.journal(self.session))
         self.turn = turn
-        turn.task = asyncio.create_task(self.run(turn))
+        turn.task = asyncio.create_task(self.run_after(previous, turn))
+
+    async def run_after(self, previous, turn):
+        # Keep receiving cancellations while the previous attempt settles.
+        if previous is not None:
+            await asyncio.gather(previous.task, return_exceptions=True)
+        if not turn.invalidated:
+            turn.running = True
+            await self.run(turn)
 
     async def run(self, turn):
         request, journal = turn.request, turn.journal
