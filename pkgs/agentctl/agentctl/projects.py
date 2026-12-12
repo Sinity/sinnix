@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from .environment import build_environment, managed_cargo_target
+from .environment import build_environment, managed_cargo_target, valid_unset_name
 from .launch_input import supported_unit_property
 from .limits import (
     DECLARABLE_RESULT_KINDS,
@@ -146,6 +146,16 @@ class ProjectEnvironment:
         # required locks for Git mutations remain unaffected.
         environment["GIT_OPTIONAL_LOCKS"] = "0"
         return environment
+
+    @property
+    def unit_unset(self) -> tuple[str, ...]:
+        """Names a queued shell may only receive from its resolved environment."""
+        names = set(self.unset)
+        if self.kind == NIX_DEVELOP_KIND:
+            # Leave automatic selection to the job shell if values() did not
+            # select an explicit or custom target for this launch.
+            names.add("CARGO_TARGET_DIR")
+        return tuple(sorted(names))
 
     def command_for(self, payload: Sequence[str]) -> tuple[str, ...]:
         """Enter the project environment around ``payload``."""
@@ -291,6 +301,9 @@ def _environment(raw: Mapping[str, Any], descriptor: Path) -> ProjectEnvironment
     declared_values = _environment_values(
         environment.get("values", {}), f"{descriptor} [environment.values]"
     )
+    unset = _optional_string_list(environment.get("unset"), "environment.unset")
+    if not all(valid_unset_name(name) for name in unset):
+        raise ProjectConfigError(f"{descriptor} environment.unset must name variables")
     required = _optional_string_list(environment.get("require"), "environment.require")
     if any(
         _ENVIRONMENT_NAME.fullmatch(name) is None or name.startswith("SINNIX")
@@ -318,7 +331,7 @@ def _environment(raw: Mapping[str, Any], descriptor: Path) -> ProjectEnvironment
         inherit=_optional_string_list(
             environment.get("inherit"), "environment.inherit"
         ),
-        unset=_optional_string_list(environment.get("unset"), "environment.unset"),
+        unset=unset,
         declared=declared_values,
         require=required,
         cache_inputs=cache_inputs,

@@ -19,6 +19,7 @@ from sinnix_lib.secrets import env_name_is_secret
 
 from .assignments import AssignmentError
 from .assignments import validate as validate_assignments
+from .environment import valid_unset_name
 from .limits import RESULT_KINDS
 
 REQUIRED_FIELDS = (
@@ -242,6 +243,13 @@ def read_input(path: Path) -> dict[str, Any]:
         for key, item in environment.items()
     ):
         raise QueueInputError("launch input environment must be a string map")
+    unset_names = value.get("unset_environment", [])
+    if not isinstance(unset_names, list) or not all(
+        valid_unset_name(name) for name in unset_names
+    ):
+        raise QueueInputError(
+            "launch input unset_environment must be a list of variable names"
+        )
     secret_names = value.get("secret_environment", [])
     if not isinstance(secret_names, list) or not all(
         isinstance(name, str) for name in secret_names

@@ -667,6 +667,7 @@ def test_path_properties_bound_what_the_unit_can_reach(
         "ExecStartPost=/bin/sh -c evil",
         "User=root",
         "Delegate=yes",
+        "UnsetEnvironment=FIXTURE",
         "MemoryMax=; rm -rf /",
         "ReadOnlyPaths=relative/path",
         "InaccessiblePaths=/a /b",
@@ -1397,12 +1398,36 @@ def test_the_environment_is_exactly_what_the_descriptor_declared(
         tmp_path,
         argv=["sh", "-c", "env"],
         environment={"PATH": os.environ["PATH"], "DECLARED": "yes"},
+        unset_environment=["DECLARED", "MUST_NOT_INHERIT"],
     )
 
     assert main([str(launch)]) == 0
 
     assert "DECLARED=yes" in log_of(tmp_path)
     assert "MUST_NOT_INHERIT" not in log_of(tmp_path)
+
+
+@pytest.mark.parametrize("unset", [False, True], ids=["control", "unset"])
+def test_transient_service_honors_unset_and_preserves_explicit_values(
+    tmp_path: Path, unset: bool
+) -> None:
+    user_manager()
+    launch = write_launch(
+        tmp_path,
+        pool="fixture",
+        argv=[
+            sys.executable,
+            "-c",
+            "import os; print('INVOCATION_ID' in os.environ); "
+            "print(os.environ.get('CARGO_TARGET_DIR'))",
+        ],
+        environment={"PATH": os.environ["PATH"], "CARGO_TARGET_DIR": "target"},
+        unset_environment=["INVOCATION_ID", "CARGO_TARGET_DIR"] if unset else [],
+    )
+
+    assert main([str(launch)]) == 0
+    # systemd supplies a fresh invocation ID to each service.
+    assert log_of(tmp_path).splitlines() == [str(not unset), "target"]
 
 
 def test_a_command_that_cannot_start_is_a_refusal_not_a_crash(tmp_path: Path) -> None:
@@ -1422,6 +1447,10 @@ def test_a_command_that_cannot_start_is_a_refusal_not_a_crash(tmp_path: Path) ->
         {"timeout_seconds": True},
         {"result_kind": "invented"},
         {"environment": {"PATH": 3}},
+        {"unset_environment": "ONE"},
+        {"unset_environment": ["ONE TWO"]},
+        {"unset_environment": ["ONE=value"]},
+        {"unset_environment": [3]},
     ),
 )
 def test_a_malformed_launch_input_refuses_before_running_anything(

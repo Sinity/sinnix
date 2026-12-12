@@ -473,13 +473,18 @@ Unknown operation fields are ignored with a warning.
 
 `[environment]` declares `kind`, `command`, `inherit`, `unset`, `values`,
 `require` and `cache_inputs`. A missing required variable fails the launch.
+The launch input pins the names in `unset`. The transient service removes
+those names from its startup environment when the job supplies no value for
+them. An explicit operation value takes precedence over `unset`.
 For `kind = "nix-develop"`, `cache_inputs` lists the repository-relative
 files and directories that determine the default development shell.
 AgentCTL reuses the evaluated environment for the checkout until one of
 those inputs or the Nix version changes. Its shell hook runs on each entry.
 For these Nix shells, an inherited `CARGO_TARGET_DIR` in the host selector's
 `<cache>/<uid>/<checkout hash>/target` slot is local to the parent shell.
-The job shell selects and prepares [its own target](worktree-cleanup.md#compiler-targets).
+When the launch supplies no target, the job shell selects and prepares
+[its own target](worktree-cleanup.md#compiler-targets) without inheriting one
+from the service manager.
 Custom inherited paths and explicit project or operation values still apply.
 
 `[workspace]` optionally declares `root` and `default_base`. Operations choose their

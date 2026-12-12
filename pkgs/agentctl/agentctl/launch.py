@@ -85,6 +85,10 @@ def _environment_receipt(
         "argv": [*operation.command, *extra_argv],
         "environment": sorted(environment.items()),
     }
+    if unset := project.environment.unit_unset:
+        # A result from before the runner applied these names may have used
+        # values from the service manager that do not appear in the map.
+        payload["unset_environment"] = list(unset)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return {"digest": "sha256:" + hashlib.sha256(encoded).hexdigest()}
 
@@ -338,6 +342,8 @@ def enqueue(
         launch["request_digest"] = request_digest
     if unit_properties:
         launch["unit_properties"] = list(unit_properties)
+    if unset := project.environment.unit_unset:
+        launch["unset_environment"] = list(unset)
     if tree_receipt is not None:
         launch["tree_receipt"] = dict(tree_receipt)
     if environment_receipt is not None:

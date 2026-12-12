@@ -1985,6 +1985,7 @@ def test_nix_job_reselects_its_managed_cargo_target(
     assert written["caller"] == {"harness": "codex", "session": "fixture-thread"}
     assert written["argv"] == ["agentctl-devenv", "--input=marker", "--", "true"]
     assert "CARGO_TARGET_DIR" not in written["environment"]
+    assert written["unset_environment"] == ["CARGO_TARGET_DIR"]
     assert os.environ["CARGO_TARGET_DIR"] == str(slot / "target")
     if same_checkout:
         assert not slot.exists()  # Selection and seeding stay with the job shell.
@@ -2007,6 +2008,11 @@ def test_operation_environment_reaches_shell_entry_without_changing_other_operat
     text = descriptor.read_text().replace(
         'command = ["env"]', "command = " + json.dumps([str(hook)])
     )
+    text = text.replace(
+        'inherit = ["PATH"]',
+        'inherit = ["PATH", "FIXTURE_LEAK"]\nunset = ["CARGO_TARGET_DIR", "FIXTURE_LEAK"]',
+    )
+    monkeypatch.setenv("FIXTURE_LEAK", "parent")
     text = text.replace(
         "[operations.verify]",
         '[operations.verify]\nenvironment = { CARGO_TARGET_DIR = "target" }',
@@ -2039,6 +2045,8 @@ def test_operation_environment_reaches_shell_entry_without_changing_other_operat
     for name in ("verify", "check"):
         started = launch.start_operation(config, project, project.operation(name))
         written = read_launch(config, fake_pueue.task(started["task_id"]))
+        assert written["unset_environment"] == ["CARGO_TARGET_DIR", "FIXTURE_LEAK"]
+        assert "FIXTURE_LEAK" not in written["environment"]
         if cached:
             monkeypatch.setenv(
                 "CARGO_TARGET_DIR", written["environment"].get("CARGO_TARGET_DIR", "")

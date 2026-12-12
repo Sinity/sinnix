@@ -24,6 +24,7 @@ from conftest import write_project
     "setting",
     [
         "Delegate=yes",
+        "UnsetEnvironment=FIXTURE",
         "IOReadBandwidthMax=relative 20M",
         "IOWriteBandwidthMax=/realm 0",
         "IOReadBandwidthMax=/realm 20M\nUser=root",
@@ -211,6 +212,18 @@ def test_a_required_variable_missing_at_launch_fails_loudly(
     values = project.environment.values()
     assert values["FIXTURE_TOKEN"] == "t"
     assert values["GIT_OPTIONAL_LOCKS"] == "0"
+
+
+@pytest.mark.parametrize("name", ["ONE TWO", "ONE=value", "1NAME", "ONE\nTWO"])
+def test_unset_requires_variable_names(project_root: Path, name: str) -> None:
+    descriptor = project_root / ".agentctl" / "project.toml"
+    descriptor.write_text(
+        descriptor.read_text().replace(
+            'inherit = ["PATH"]', f'inherit = ["PATH"]\nunset = {json.dumps([name])}'
+        )
+    )
+    with pytest.raises(ProjectConfigError, match=r"environment\.unset"):
+        load_project_adapter(project_root)
 
 
 def test_a_tolerant_catalog_reports_a_broken_root_without_hiding_the_others(

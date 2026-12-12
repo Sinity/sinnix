@@ -684,6 +684,13 @@ def _service_command(
         f"StandardError=append:{log_path}",
         *(launch.get("unit_properties") or ()),
     ]
+    # systemd applies UnsetEnvironment after assembling the child environment,
+    # so remove only names the launch and runner left absent.
+    unset = [
+        name for name in launch.get("unset_environment", ()) if name not in environment
+    ]
+    if unset:
+        properties.append("UnsetEnvironment=" + " ".join(unset))
     return [
         "systemd-run",
         "--user",

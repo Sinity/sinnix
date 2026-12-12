@@ -6,6 +6,11 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 DEFAULT_PATH = "/run/current-system/sw/bin"
+_VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def valid_unset_name(name: object) -> bool:
+    return isinstance(name, str) and _VARIABLE_NAME.fullmatch(name) is not None
 
 
 def cargo_cache_root(source: Mapping[str, str] = os.environ) -> Path:
