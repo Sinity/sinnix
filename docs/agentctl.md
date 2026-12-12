@@ -26,7 +26,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | Verb                                                                                          | Does                                                                                                                                                                                                                                                                                                 |
 | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project list \| get [p] \| operations [p]`                                                   | the configured descriptors                                                                                                                                                                                                                                                                           |
-| `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--priority N] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first |
+| `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--priority N] [--unit-limit NAME=SIZE] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first |
 | `owners [--unowned] [--sizes]`                                                                | each entry under `/mnt/nvme-1tb/development/scratch`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                                                |
 | `job list [--project p] [--active] [--all]`                                                   | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
 | `job snapshot [--limit N]`                                                                    | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
@@ -271,6 +271,21 @@ Launch inputs may set `unit_properties`, limited to resource limits
 (`MemoryMax`, `MemoryHigh`, `MemorySwapMax`, `MemoryZSwapMax`, `TasksMax`,
 `CPUWeight`, `IOWeight`, `IOReadBandwidthMax`, `IOWriteBandwidthMax`) and path
 access (`ReadOnlyPaths`, `ReadWritePaths`, `InaccessiblePaths`).
+
+Use `job start --unit-limit` to add or tighten `MemoryMax` and `MemorySwapMax`
+for one invocation. Pass each property once, before `--`. Sizes are finite
+integer bytes with an optional binary suffix (`K`, `M`, `G`, `T`, `P`, `E`).
+`MemoryMax` must be positive. Use `MemorySwapMax=0` to disable swap for the job.
+AgentCTL rejects values above a descriptor ceiling. Put the workload and its
+children in the job's service by launching them normally from the declared
+command. A nested `systemd-run --scope` moves work out of that service.
+
+```sh
+agentctl job start --project "$checkout" --unit-limit MemoryMax=2G --unit-limit MemorySwapMax=0 check
+```
+
+The limits are saved in the launch input and apply on retry. Cache matches
+and idempotency keys include the requested limits by byte count.
 
 For Antigravity, run `agy` from the intended checkout and sign in with
 Google if prompted. Use `agy models` to see which Neon variants are

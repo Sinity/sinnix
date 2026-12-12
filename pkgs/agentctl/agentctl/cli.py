@@ -243,6 +243,15 @@ def parser() -> argparse.ArgumentParser:
         help="caller key that makes a repeated launch return the same job",
     )
     start.add_argument(
+        "--unit-limit",
+        action="append",
+        default=[],
+        metavar="NAME=SIZE",
+        help="cap this job's MemoryMax or MemorySwapMax at a finite size, at most "
+        "the descriptor's bound (e.g. MemoryMax=2G or MemorySwapMax=0); "
+        "repeat once per property",
+    )
+    start.add_argument(
         "--priority",
         type=int,
         choices=range(-100, 101),
@@ -522,6 +531,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             extra_argv=(*rest[1:], *getattr(arguments, "extra", [])),
             fresh=arguments.fresh,
             priority=arguments.priority,
+            unit_limits=arguments.unit_limit,
             assignments=(
                 assignments.read_declaration(arguments.assignments)
                 if arguments.assignments is not None

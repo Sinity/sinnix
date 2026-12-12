@@ -27,7 +27,12 @@ from sinnix_lib.atomic import atomic_publish
 
 from . import artifacts, gitcmd, job_queries, pueue
 from .config import Config
-from .launch_input import scratch_path, write_input
+from .launch_input import (
+    QueueInputError,
+    invocation_unit_limits,
+    scratch_path,
+    write_input,
+)
 from .limits import CALL_TIMEOUT_SECONDS, SHORT_ID
 from .projects import (
     ProjectAdapter,
@@ -77,7 +82,8 @@ def _environment_receipt(
     project: ProjectAdapter,
     operation: ProjectOperation,
     environment: Mapping[str, str],
-    extra_argv: Sequence[str] = (),
+    extra_argv: Sequence[str],
+    unit_limits: Mapping[str, int],
 ) -> dict[str, str]:
     payload = {
         "descriptor": project.digest,
@@ -92,6 +98,8 @@ def _environment_receipt(
         # A result from before the runner applied these names may have used
         # values from the service manager that do not appear in the map.
         payload["unset_environment"] = list(unset)
+    if unit_limits:
+        payload["unit_limits"] = unit_limits
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     return {"digest": "sha256:" + hashlib.sha256(encoded).hexdigest()}
 
@@ -623,6 +631,7 @@ def start_operation(
     fresh: bool = False,
     priority: int = 0,
     assignments: Sequence[str] = (),
+    unit_limits: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Launch an operation; an idempotency key makes a repeated launch return the same job.
 
@@ -632,7 +641,12 @@ def start_operation(
     `fresh` runs a cached operation even when a matching job exists; its
     receipts still serve later requests. `priority` is this job's pueue
     priority: within its pool a higher one starts first.
+    `unit_limits` adds or lowers memory ceilings for this invocation.
     """
+    try:
+        limits = invocation_unit_limits(operation.unit_properties, unit_limits)
+    except QueueInputError as error:
+        raise job_queries.JobError(str(error)) from error
     if (pool := default_branch_pool(project, operation.name)) is not None:
         operation = replace(operation, pool=pool)
     if idempotency_key is None:
@@ -642,6 +656,7 @@ def start_operation(
             operation,
             workspace=workspace,
             extra_argv=extra_argv,
+            unit_limits=limits,
             binding=binding,
             fresh=fresh,
             priority=priority,
@@ -658,6 +673,7 @@ def start_operation(
                 "extra_argv": list(extra_argv),
                 "descriptor": project.digest,
                 "assignments": list(assignments),
+                **({"unit_limits": limits} if limits else {}),
             },
             sort_keys=True,
         ).encode()
@@ -679,6 +695,7 @@ def start_operation(
             operation,
             workspace=workspace,
             extra_argv=extra_argv,
+            unit_limits=limits,
             binding=binding,
             idempotency_key=idempotency_key,
             request_digest=fingerprint,
@@ -717,6 +734,7 @@ def _start_operation(
     *,
     workspace: Path | None,
     extra_argv: Sequence[str],
+    unit_limits: Mapping[str, int],
     binding: Mapping[str, Any] | None = None,
     idempotency_key: str | None = None,
     request_digest: str | None = None,
@@ -755,7 +773,7 @@ def _start_operation(
             tree_receipt = None
         else:
             environment_receipt = _environment_receipt(
-                project, operation, environment, extra_argv
+                project, operation, environment, extra_argv, unit_limits
             )
             existing = (
                 None
@@ -787,7 +805,14 @@ def _start_operation(
         result_kind=operation.result,
         environment=environment,
         scratch=operation.scratch,
-        unit_properties=operation.unit_properties,
+        unit_properties=(
+            *(
+                setting
+                for setting in operation.unit_properties
+                if setting.partition("=")[0] not in unit_limits
+            ),
+            *(f"{name}={amount}" for name, amount in sorted(unit_limits.items())),
+        ),
         priority=priority,
         job_id=job_id,
         binding=binding,

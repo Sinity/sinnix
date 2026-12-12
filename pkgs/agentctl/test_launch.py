@@ -53,6 +53,43 @@ def test_declared_operation_limits_reach_its_queued_launch(
     assert written["unit_properties"] == limits
 
 
+@pytest.mark.parametrize(
+    "limits, error",
+    [
+        (("MemoryMax=1025M",), "exceeds descriptor MemoryMax=1G"),
+        (("MemorySwapMax=1",), "exceeds descriptor MemorySwapMax=0"),
+        (("MemoryMax=",), "finite byte count"),
+        (("MemoryMax=infinity",), "finite byte count"),
+        (("MemoryMax=50%",), "finite byte count"),
+        (("MemoryMax=0",), "must be positive"),
+        (("MemoryMax=16E",), "finite byte count"),
+        (("MemoryMax=18446744073709551615",), "finite byte count"),
+        (("MemoryMax=1G\nSlice=app.slice",), "finite byte count"),
+        (("MemoryMax=512M", "MemoryMax=1G"), "duplicate --unit-limit"),
+        (("ReadWritePaths=/fixture",), "accepts MemoryMax and MemorySwapMax"),
+        (("MemoryHigh=2G",), "accepts MemoryMax and MemorySwapMax"),
+    ],
+)
+def test_unit_limit_conflicts_are_refused_before_submission(
+    fake_pueue: FakePueue,
+    config: Config,
+    project_root: Path,
+    limits: tuple[str, ...],
+    error: str,
+) -> None:
+    project = load_project_adapter(project_root)
+    operation = replace(
+        project.operation("verify"),
+        unit_properties=("MemoryMax=1G", "MemoryMax=2G", "MemorySwapMax=0"),
+    )
+
+    with pytest.raises(JobError, match=error):
+        launch.start_operation(config, project, operation, unit_limits=limits)
+
+    assert not fake_pueue.added
+    assert not config.inputs_dir.exists()
+
+
 def test_invalid_launch_input_preserves_existing_private_bytes(tmp_path: Path) -> None:
     path = tmp_path / "launch.json"
     path.write_bytes(b"original")
@@ -173,12 +210,14 @@ def test_an_argument_requiring_operation_is_refused_without_supplied_argv(
 
 
 @pytest.mark.parametrize("timeout", [120, 0])
+@pytest.mark.parametrize("unit_limits", [(), ("MemoryMax=1G", "MemorySwapMax=0")])
 def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
     fake_pueue: FakePueue,
     config: Config,
     project_root: Path,
     monkeypatch: pytest.MonkeyPatch,
     timeout: int,
+    unit_limits: tuple[str, ...],
 ) -> None:
     descriptor = project_root / ".agentctl" / "project.toml"
     descriptor.write_text(
@@ -200,13 +239,14 @@ def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
     )
     project = load_project_adapter(project_root)
 
-    first = launch.start_operation(config, project, project.operation("verify"))
-    second = launch.start_operation(config, project, project.operation("verify"))
+    operation = project.operation("verify")
+    first = launch.start_operation(config, project, operation, unit_limits=unit_limits)
+    second = launch.start_operation(config, project, operation, unit_limits=unit_limits)
     _write_execution_attempt(
         config, fake_pueue.task(first["task_id"]), "a" * 40, "b" * 40
     )
     fake_pueue.succeed(first["task_id"])
-    third = launch.start_operation(config, project, project.operation("verify"))
+    third = launch.start_operation(config, project, operation, unit_limits=unit_limits)
 
     assert len(fake_pueue.added) == 1
     assert second["task_id"] == first["task_id"]
@@ -225,6 +265,15 @@ def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
         "dirty": False,
     }
     assert written["environment_receipt"]["digest"].startswith("sha256:")
+    other = launch.start_operation(
+        config,
+        project,
+        operation,
+        unit_limits=("MemoryMax=512M",) if not unit_limits else (),
+    )
+    assert other["task_id"] != first["task_id"]
+    assert other["tree_receipt"] == first["tree_receipt"]
+    assert other["environment_receipt"] != first["environment_receipt"]
 
 
 def test_cached_operation_matches_the_tree_across_commits_and_fresh_reruns(

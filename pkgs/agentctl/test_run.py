@@ -637,6 +637,65 @@ def test_unit_properties_bound_the_task_unit_itself(
         assert argv.index(setting) < argv.index("--")
 
 
+def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
+    project_root: Path,
+    config: Config,
+    fake_systemd: FakeSystemd,
+    fake_pueue: FakePueue,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    descriptor = project_root / ".agentctl/project.toml"
+    descriptor.write_text(
+        descriptor.read_text().replace(
+            'exec = ["true"]',
+            'exec = ["printf", "%s"]\nunit_properties = '
+            '["MemoryMax=3G", "MemorySwapMax=infinity", "ReadOnlyPaths=/fixture"]',
+        )
+    )
+    monkeypatch.setattr(cli, "load_config", lambda _: config)
+    command = ["job", "start", "fixture", "check", "--idempotency-key", "limits"]
+    limits = ["--unit-limit", "MemoryMax=2G", "--unit-limit", "MemorySwapMax=0"]
+    child = ["--", "proof"]
+
+    assert cli.main(command + limits + child) == cli.EXIT_OK
+    started = json.loads(capsys.readouterr().out)
+    equivalent = ["--unit-limit=MemorySwapMax=0", "--unit-limit=MemoryMax=2048M"]
+    assert cli.main(command + equivalent + child) == cli.EXIT_OK
+    replay = json.loads(capsys.readouterr().out)
+    assert replay["reused"] and replay["job_id"] == started["job_id"]
+    assert cli.main(command + ["--unit-limit=MemoryMax=1G"] + child) == cli.EXIT_REFUSED
+    assert "different launch request" in capsys.readouterr().err
+    assert len(fake_pueue.added) == 1
+
+    _, launch_path = fake_pueue.added[0]["command"]
+    for attempt in (1, 2):
+        assert main([launch_path]) == 0
+        argv = fake_systemd.run_argv()
+        assert f"--unit={unit_for(launch_path, 'normal')}" in argv
+        assert f"--slice={run_module.pool_slice('normal')}" in argv
+        boundary = argv.index("--")
+        assert [value for value in argv[:boundary] if value.startswith("Memory")] == [
+            "MemoryMax=2147483648",
+            "MemorySwapMax=0",
+        ]
+        for setting in (
+            "MemoryMax=2147483648",
+            "MemorySwapMax=0",
+            "ReadOnlyPaths=/fixture",
+        ):
+            assert argv[argv.index(setting) - 1] == "-p"
+        assert argv[boundary + 1 :] == ["env", "printf", "%s", "proof"]
+        log = config.jobs_dir / f"{started['job_id']}.log"
+        outcome = json.loads(outcome_path_for(log).read_text())
+        assert (outcome["outcome"], outcome["attempt"]) == ("success", attempt)
+        assert log.read_text() == "proof"
+        if attempt == 1:
+            fake_pueue.succeed(started["task_id"])
+            assert cli.main(["job", "retry", str(started["task_id"])]) == cli.EXIT_OK
+            assert fake_pueue.restarted == [started["task_id"]]
+
+
 def test_path_properties_bound_what_the_unit_can_reach(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:

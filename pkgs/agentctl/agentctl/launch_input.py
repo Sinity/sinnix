@@ -12,7 +12,7 @@ import os
 import re
 import stat
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.secrets import env_name_is_secret
@@ -50,7 +50,8 @@ UNIT_PROPERTIES = frozenset(
         "IOWeight",
     }
 )
-UNIT_PROPERTY_VALUE = re.compile(r"(infinity|[0-9]+[KMGTPE]?)\Z")
+UNIT_PROPERTY_VALUE = re.compile(r"(?:infinity|([0-9]+)([KMGTPE]?))\Z")
+INVOCATION_LIMITS = frozenset({"MemoryMax", "MemorySwapMax"})
 # Path settings: one absolute path per property, optionally `-`-prefixed so
 # a missing path is ignored. `ReadWritePaths` only re-opens what a
 # `ReadOnlyPaths` on a parent closed.
@@ -141,6 +142,54 @@ def supported_unit_property(value: object) -> bool:
     if name in UNIT_BANDWIDTH_PROPERTIES:
         return UNIT_BANDWIDTH_VALUE.fullmatch(size) is not None
     return False
+
+
+def _memory_limit_bytes(size: str) -> int:
+    match = UNIT_PROPERTY_VALUE.fullmatch(size)
+    if match is not None and match[1] is not None:
+        digits = match[1].lstrip("0") or "0"
+        if len(digits) <= 20:
+            exponent = " KMGTPE".index(match[2] or " ")
+            amount = int(digits) * 1024**exponent
+            # systemd reserves UINT64_MAX for infinity.
+            if amount < 2**64 - 1:
+                return amount
+    raise QueueInputError(
+        "expected a finite byte count, optionally suffixed K, M, G, T, P or E"
+    )
+
+
+def invocation_unit_limits(
+    declared: Sequence[str], requested: Sequence[str]
+) -> dict[str, int]:
+    """Validate a caller's memory restrictions and normalize them to bytes."""
+    limits: dict[str, int] = {}
+    for setting in requested:
+        name, _, size = setting.partition("=")
+        if name not in INVOCATION_LIMITS:
+            raise QueueInputError("--unit-limit accepts MemoryMax and MemorySwapMax")
+        if name in limits:
+            raise QueueInputError(f"duplicate --unit-limit for {name}")
+        try:
+            amount = _memory_limit_bytes(size)
+        except QueueInputError as error:
+            raise QueueInputError(f"--unit-limit {name}: {error}") from error
+        if amount == 0 and name == "MemoryMax":
+            raise QueueInputError("--unit-limit MemoryMax must be positive")
+        limits[name] = amount
+
+    for setting in declared:
+        name, _, size = setting.partition("=")
+        if name in limits and size != "infinity":
+            try:
+                ceiling = _memory_limit_bytes(size)
+            except QueueInputError as error:
+                raise QueueInputError(f"descriptor {name}: {error}") from error
+            if limits[name] > ceiling:
+                raise QueueInputError(
+                    f"--unit-limit {name} exceeds descriptor {setting}"
+                )
+    return limits
 
 
 def scratch_root(kind: str) -> Path | None:
