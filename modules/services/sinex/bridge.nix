@@ -20,6 +20,14 @@
 # activation that changes either unit (a Sinex bump changes sinexd's start
 # script; a resource change here changes its unit) restarts it. Check the
 # running binary after a deploy.
+#
+# A Sinex bump that adds schema upgrades needs an explicit step. Until it is
+# taken, sinexd's start fails with "database is at schema version N, this
+# build declares version M; stop sinexd and run `sinexd admin upgrade`" and,
+# under restartForever below, keeps retrying with a growing delay (a later
+# Sinex stops retrying on its own). Run `systemctl stop sinexd`, then
+# `systemctl start sinex-schema-upgrade` and wait for it to finish (one
+# transaction, possibly long), then `systemctl start sinexd`.
 {
   config,
   helpers,
@@ -99,7 +107,6 @@ in
       readAnyFile = true;
       nats = {
         daemonPasswordFile = secrets.sinex-nats-daemon;
-        producers.polylogue.passwordFile = secrets.sinex-nats-polylogue;
         producers.sinnix-shell = lib.mkIf shellExecution {
           passwordFile = secrets.sinex-nats-shell;
           readKindPrefixes = [
@@ -130,18 +137,22 @@ in
       ''
     );
 
-    # Leave the rest of the working set to the kernel page cache. Ordinary
-    # shared memory avoids setting aside a huge-page pool at boot. WAL sizing
-    # limits checkpoint frequency, and logging large temp files identifies
-    # queries that spill.
+    # Leave the rest of the working set to the kernel page cache: a 1GB
+    # shared cache rather than Sinex's 4GB default. Ordinary shared memory
+    # avoids setting aside a huge-page pool at boot. WAL sizing limits
+    # checkpoint frequency.
+    services.sinex.database = {
+      sharedBuffers = "1GB";
+      effectiveCacheSize = "12GB";
+      workMem = "64MB";
+      maintenanceWorkMem = "512MB";
+      maxWalSize = "16GB";
+      checkpointTimeout = "30min";
+    };
+    # Settings Sinex's module has no option for. Logging large temp files
+    # identifies queries that spill.
     services.postgresql.settings = {
-      shared_buffers = "1GB";
       huge_pages = "off";
-      effective_cache_size = "12GB";
-      work_mem = "64MB";
-      maintenance_work_mem = "512MB";
-      max_wal_size = "16GB";
-      checkpoint_timeout = "30min";
       log_temp_files = "16MB";
       shared_preload_libraries = "timescaledb,pg_stat_statements";
       track_io_timing = true;

@@ -74,10 +74,12 @@ let
       inputs.sinex.packages.${pkgs.stdenv.hostPlatform.system}.sinexctl
     else
       sinex.package;
+  # The address Sinex's module exports to login shells.
+  sinexEndpoint = config.environment.sessionVariables.SINEX_ENDPOINT or "http://127.0.0.1:7171";
   mcpSinexText = ''
     #!${pkgs.runtimeShell}
     set -euo pipefail
-    export SINEX_ENDPOINT="''${SINEX_ENDPOINT:-http://127.0.0.1:7171}"
+    export SINEX_ENDPOINT="''${SINEX_ENDPOINT:-${sinexEndpoint}}"
     ${lib.optionalString (sinex != null) ''
       export SINEX_TOKEN_FILE="''${SINEX_TOKEN_FILE:-${sinex.stateDir}/tokens/agent.token}"
     ''}

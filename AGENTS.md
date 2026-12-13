@@ -81,7 +81,12 @@ declared operations). For disruptive changes, preflight privileges, affected
 writers, rollback and continuation before interrupting the operator or agent.
 A vanished process is not a reason to kill another. Avoid competing writers
 during a cutover. Verify `nixos-version --configuration-revision` and the
-actual changed behavior after activation.
+actual changed behavior after activation. A Sinex bump may need its manual
+schema upgrade: sinexd then fails with "database is at schema version N,
+this build declares version M" and keeps retrying with a growing delay
+(a later Sinex stops instead). Run `systemctl stop sinexd`, then
+`systemctl start sinex-schema-upgrade` and wait for it to finish (one
+transaction, possibly long), then `systemctl start sinexd`.
 
 A storage relocation is not finished while obsolete paths or avoidable
 copies remain. Resolve real source custody, copy and verify unique state,
