@@ -219,6 +219,7 @@ class CargoCache(unittest.TestCase):
         if not (self.checkout / "Cargo.lock").exists():
             (self.checkout / "Cargo.lock").write_text(self.LOCK)
             (self.checkout / "Cargo.toml").touch()
+        (self.checkout / "flake.nix").write_text("{ }\n")
         subprocess.run([*git, "add", "."], env=self.env, check=True)
         subprocess.run([*git, "commit", "-qm", "fixture"], env=self.env, check=True)
 
@@ -270,8 +271,10 @@ class CargoCache(unittest.TestCase):
         nix.write_text(
             f"#!{shutil.which('bash')}\n"
             'if [ "$1" = --version ]; then echo fixture; exit; fi\n'
-            'test "$1" = print-dev-env && test "$3" = --profile || exit 1\n'
-            'ln -s "$0" "$4"\n'
+            'test "$1" = print-dev-env || exit 1\n'
+            'case " $* " in *" --no-update-lock-file "*) ;; *) exit 1 ;; esac\n'
+            'while [ "$#" -gt 1 ] && [ "$1" != --profile ]; do shift; done\n'
+            'test "$1" = --profile && ln -s "$0" "$2" || exit 1\n'
             "echo 'export HOOK_TARGET=\"$CARGO_TARGET_DIR\"'\n"
         )
         nix.chmod(0o755)
@@ -280,6 +283,7 @@ class CargoCache(unittest.TestCase):
                 sys.executable,
                 "-m",
                 "agentctl.devenv",
+                "--input=flake.nix",
                 "--input=Cargo.toml",
                 "--",
                 *argv,
