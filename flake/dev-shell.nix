@@ -40,92 +40,82 @@
           format = pkgs.writeShellScriptBin "format" ''exec ${nix} fmt "$@"'';
           update = pkgs.writeShellScriptBin "update" ''
             set -euo pipefail
-            if [ "$#" -gt 0 ]; then
-              # A product input (sinex, polylogue-rewrite) moves only to a
-              # revision whose package its CI already published to
-              # sinity.cachix.org: the new lock is written aside, each moved
-              # product's package is fetched with --max-jobs 0, and only then
-              # does the lock replace flake.lock. A switch therefore never
-              # compiles a product. Each fetched build is then pinned in the
-              # cache as <host>-<product> (sinnix-prime-sinex,
-              # sinnix-prime-polylogue). The flake reference names the same source
-              # Sinnix evaluates; products keep their own nixpkgs, so it is the
-              # same derivation.
-              _lock_dir=$(mktemp -d)
-              trap 'rm -rf "$_lock_dir"' EXIT
-              ${nix} flake update "$@" --output-lock-file "$_lock_dir/flake.lock"
-              for _product in sinex polylogue-rewrite; do
-                _old_lock=$(${pkgs.jq}/bin/jq -cS --arg n "$_product" '.nodes[$n].locked' flake.lock)
-                _new_lock=$(${pkgs.jq}/bin/jq -cS --arg n "$_product" '.nodes[$n].locked' "$_lock_dir/flake.lock")
-                _new=$(${pkgs.jq}/bin/jq -r --arg n "$_product" '.nodes[$n].locked.rev // empty' "$_lock_dir/flake.lock")
-                if [ -z "$_new" ] || [ "$_old_lock" = "$_new_lock" ]; then
-                  continue
-                fi
-                _repo=$(${pkgs.jq}/bin/jq -er --arg n "$_product" '.nodes[$n].locked
-                  | if .type == "github" then "\(.owner)/\(.repo)"
-                    else .url | capture("^https://github.com/(?<r>[^/]+/[^/.]+)").r end' "$_lock_dir/flake.lock")
-                # Preserve the locked fetcher and its source-export policy.
-                _package_source=$(PRODUCT_LOCK_JSON="$_new_lock" ${nix} eval --impure --raw \
-                  --expr 'builtins.flakeRefToString (builtins.fromJSON (builtins.getEnv "PRODUCT_LOCK_JSON"))')
-                _package_ref="$_package_source#default"
-                # Git URLs omit locked narHash; verify their resolved content.
-                _package_hash=$(${nix} flake metadata --json "$_package_source" | ${pkgs.jq}/bin/jq -er '.locked.narHash')
-                _locked_hash=$(printf '%s' "$_new_lock" | ${pkgs.jq}/bin/jq -er '.narHash')
-                if [ "$_package_hash" != "$_locked_hash" ]; then
-                  echo "update: resolved source hash differs from the locked input; flake.lock is unchanged." >&2
-                  exit 1
-                fi
-                _package_path=$(${nix} eval --raw "$_package_ref.outPath")
-                # max-jobs=0 still downloads build inputs before refusing an
-                # uncached output. Check the product itself before realization.
-                if ! ${nix} path-info --store https://sinity.cachix.org \
-                  --option narinfo-cache-negative-ttl 0 "$_package_path" >/dev/null; then
-                  echo "update: evaluated product $_package_path is not published; flake.lock is unchanged." >&2
-                  exit 1
-                fi
-                echo "update: fetching $_product $_new from sinity.cachix.org" >&2
-                # symlinkJoin defaults to refusing substitutes even when its
-                # exact aggregate was published alongside the runtime packages.
-                # The exact locked fetcher binds the same exported source
-                # tree Sinnix evaluates, including export-ignore policy.
-                if ! ${nix} build --max-jobs 0 --option always-allow-substitutes true \
-                  --no-link "$_package_ref"; then
-                  echo "update: $_repo $_new is not in sinity.cachix.org; flake.lock is unchanged." >&2
-                  echo "update: its package workflow publishes master commits; for another revision run" >&2
-                  echo "update:   gh workflow run package -R $_repo -f rev=$_new" >&2
-                  exit 1
-                fi
-                # sinity.cachix.org evicts least-recently-used paths account
-                # wide when storage fills; a pinned path and its runtime
-                # closure are exempt. Keep the build this host runs and the
-                # one before it (for a rollback). A failed pin (no push
-                # token, no network) is reported and the lock still moves.
-                case "$_product" in
-                  polylogue-rewrite) _pin_name=polylogue ;;
-                  *) _pin_name=$_product ;;
-                esac
-                _pin="$(${pkgs.coreutils}/bin/uname -n)-$_pin_name"
-                if ${pkgs.cachix}/bin/cachix pin sinity "$_pin" "$_package_path" --keep-revisions 2; then
-                  echo "update: pinned $_package_path in sinity.cachix.org as $_pin" >&2
-                else
-                  echo "update: could not pin $_package_path as $_pin in sinity.cachix.org; the cache may evict it" >&2
-                fi
-              done
-              cp "$_lock_dir/flake.lock" flake.lock
-              exit 0
+            # Routine updates exclude CUDA and the two deployed products.
+            # Even resolving unrelated inputs can change a product lock.
+            if [ "$#" -eq 0 ]; then
+              _routine_input_lines=$(
+                ${nix} flake metadata --no-write-lock-file --json \
+                  | ${pkgs.jq}/bin/jq -er '.locks.nodes.root.inputs | if type != "object" then error("invalid flake inputs") else keys | map(select(. != "nixpkgs-ai" and . != "sinex" and . != "polylogue-rewrite")) | if length == 0 then error("no routine inputs") else .[] end end'
+              )
+              mapfile -t _routine_inputs <<< "$_routine_input_lines"
+              set -- "''${_routine_inputs[@]}"
             fi
-            # Routine (no-arg) updates bump every input EXCEPT nixpkgs-ai and the
-            # deployed products. nixpkgs-ai feeds CUDA-narrowed AI packages
-            # (flake/overlay/package/local-ai.nix) whose derivation hash breaks on
-            # any nixpkgs rev change, forcing an hours-long recompile. sinex and
-            # polylogue-rewrite name a branch, not a revision, so moving them is
-            # a deploy. Bump each deliberately: `update <input>`.
-            _routine_input_lines=$(
-              ${nix} flake metadata --json \
-                | ${pkgs.jq}/bin/jq -er '.locks.nodes.root.inputs | if type != "object" then error("invalid flake inputs") else keys | map(select(. != "nixpkgs-ai" and . != "sinex" and . != "polylogue-rewrite")) | if length == 0 then error("no routine inputs") else .[] end end'
-            )
-            mapfile -t _routine_inputs <<< "$_routine_input_lines"
-            exec ${nix} flake update "''${_routine_inputs[@]}"
+
+            # Stage next to the destination so rename publishes the whole lock.
+            _lock_dir=$(mktemp -d ./.flake-update.XXXXXXXX)
+            trap 'rm -rf "$_lock_dir"' EXIT
+            ${nix} flake update "$@" --output-lock-file "$_lock_dir/flake.lock"
+            declare -A _pins=()
+            for _product in sinex polylogue-rewrite; do
+              _old_lock=$(${pkgs.jq}/bin/jq -cS --arg n "$_product" '.nodes[$n].locked' flake.lock)
+              _new_lock=$(${pkgs.jq}/bin/jq -cS --arg n "$_product" '.nodes[$n].locked' "$_lock_dir/flake.lock")
+              _new=$(${pkgs.jq}/bin/jq -r --arg n "$_product" '.nodes[$n].locked.rev // empty' "$_lock_dir/flake.lock")
+              if [ "$_old_lock" = "$_new_lock" ]; then
+                continue
+              fi
+              if [[ " $* " != *" $_product "* || -z "$_new" ]]; then
+                echo "update: $_product changed. Supply the pinned input explicitly." >&2
+                exit 1
+              fi
+              _repo=$(${pkgs.jq}/bin/jq -er --arg n "$_product" '.nodes[$n].locked
+                | if .type == "github" then "\(.owner)/\(.repo)"
+                  else .url | capture("^https://github.com/(?<r>[^/]+/[^/.]+)").r end' "$_lock_dir/flake.lock")
+              # Preserve the locked fetcher and its source-export policy.
+              _package_source=$(PRODUCT_LOCK_JSON="$_new_lock" ${nix} eval --impure --raw \
+                --expr 'builtins.flakeRefToString (builtins.fromJSON (builtins.getEnv "PRODUCT_LOCK_JSON"))')
+              _package_ref="$_package_source#default"
+              # Git URLs omit locked narHash; verify their resolved content.
+              _package_hash=$(${nix} flake metadata --json "$_package_source" | ${pkgs.jq}/bin/jq -er '.locked.narHash')
+              _locked_hash=$(printf '%s' "$_new_lock" | ${pkgs.jq}/bin/jq -er '.narHash')
+              if [ "$_package_hash" != "$_locked_hash" ]; then
+                echo "update: resolved source hash differs from the locked input; flake.lock is unchanged." >&2
+                exit 1
+              fi
+              _package_path=$(${nix} eval --raw "$_package_ref.outPath")
+              # max-jobs=0 still downloads build inputs before refusing an
+              # uncached output. Check the product itself before realization.
+              if ! ${nix} path-info --store https://sinity.cachix.org \
+                --option narinfo-cache-negative-ttl 0 "$_package_path" >/dev/null; then
+                echo "update: evaluated product $_package_path is not published; flake.lock is unchanged." >&2
+                exit 1
+              fi
+              echo "update: fetching $_product $_new from sinity.cachix.org" >&2
+              # symlinkJoin defaults to refusing substitutes even when its
+              # exact aggregate was published alongside the runtime packages.
+              # The exact locked fetcher binds the same exported source
+              # tree Sinnix evaluates, including export-ignore policy.
+              if ! ${nix} build --max-jobs 0 --option always-allow-substitutes true \
+                --no-link "$_package_ref"; then
+                echo "update: $_repo $_new is not in sinity.cachix.org; flake.lock is unchanged." >&2
+                echo "update: its package workflow publishes master commits; for another revision run" >&2
+                echo "update:   gh workflow run package -R $_repo -f rev=$_new" >&2
+                exit 1
+              fi
+              _pins["''${_product%-rewrite}"]=$_package_path
+            done
+
+            # A failed fetch must not displace either product's rollback pin.
+            chmod --reference=flake.lock "$_lock_dir/flake.lock"
+            mv -T "$_lock_dir/flake.lock" flake.lock
+            for _name in "''${!_pins[@]}"; do
+              _pin="$(${pkgs.coreutils}/bin/uname -n)-$_name"
+              _package_path=''${_pins[$_name]}
+              if ${pkgs.cachix}/bin/cachix pin sinity "$_pin" "$_package_path" --keep-revisions 2; then
+                echo "update: pinned $_package_path in sinity.cachix.org as $_pin" >&2
+              else
+                echo "update: could not pin $_package_path as $_pin in sinity.cachix.org; the cache may evict it" >&2
+              fi
+            done
           '';
           diff-closure = pkgs.writeShellScriptBin "diff-closure" ''
             set -euo pipefail
