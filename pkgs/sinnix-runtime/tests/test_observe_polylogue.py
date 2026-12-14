@@ -4,7 +4,6 @@ import json
 import subprocess
 
 import pytest
-
 from sinnix_runtime.observe.sources import polylogue
 
 PRIVATE = "fixture-private-detail"

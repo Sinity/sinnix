@@ -26,7 +26,9 @@ from .environment import cargo_cache_root
 from .job_queries import job_id_of
 from .launch_input import scratch_root
 
-TEMPORARY_ROOT = Path(os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch"))
+TEMPORARY_ROOT = Path(
+    os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch")
+)
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 DEVSHELL = re.compile(r"nix-shell\..+|nix-develop-.+")
 # Producers that name their scratch after their own PID (docs/scratch.md).

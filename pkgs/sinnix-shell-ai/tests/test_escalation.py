@@ -3,10 +3,8 @@ import json
 from contextlib import asynccontextmanager
 from uuid import UUID
 
-import pytest
-
 import escalation
-
+import pytest
 
 SESSION = "11111111-1111-4111-8111-111111111111"
 SIBLING = "22222222-2222-4222-8222-222222222222"
@@ -63,21 +61,28 @@ def install_codex(monkeypatch, turn_messages, request_handler=None):
         seen.append((method, params))
         result = {}
         if method == "config/read":
-            result = {"config": {
-                "mcp_servers": {"another": {"enabled": True}},
-                "features": dict.fromkeys(escalation.CODEX_DISABLED, False) | {"multi_agent_v2": {"enabled": False}},
-                "web_search": "disabled",
-            }}
+            result = {
+                "config": {
+                    "mcp_servers": {"another": {"enabled": True}},
+                    "features": dict.fromkeys(escalation.CODEX_DISABLED, False)
+                    | {"multi_agent_v2": {"enabled": False}},
+                    "web_search": "disabled",
+                }
+            }
         if method in {"thread/start", "thread/resume"}:
             assert params["config"] == {"mcp_servers.another.enabled": False}
             result = {
                 "thread": {"id": SESSION, "environments": []},
-                "sandbox": {"type": "readOnly", "networkAccess": False}, "approvalPolicy": "never",
+                "sandbox": {"type": "readOnly", "networkAccess": False},
+                "approvalPolicy": "never",
             }
         if method == "turn/start":
             assert params["threadId"] == SESSION
             assert params["environments"] == []
-            assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
+            assert params["sandboxPolicy"] == {
+                "type": "readOnly",
+                "networkAccess": False,
+            }
             assert params["input"] == [{"type": "text", "text": REQUEST}]
             result = {"turn": {"id": "active"}}
             return [*turn_messages, {"id": row["id"], "result": result}]
@@ -98,38 +103,87 @@ def install_codex(monkeypatch, turn_messages, request_handler=None):
 
 
 def test_codex_resume_accepts_matching_final_result_only(monkeypatch):
-    seen = install_codex(monkeypatch, [
-        {"id": "approval", "method": "item/commandExecution/requestApproval", "params": {}},
-        notification("item/completed", threadId=SIBLING, turnId="active", item={
-            "type": "agentMessage", "phase": "final_answer", "text": "Wrong shell",
-        }),
-        notification("item/completed", threadId=SESSION, turnId="previous", item={
-            "type": "agentMessage", "phase": "final_answer", "text": "Previous turn",
-        }),
-        notification("item/completed", threadId=SESSION, turnId="active", item={
-            "type": "agentMessage", "phase": "final_answer", "text": "Correct answer",
-        }),
-        notification("turn/completed", threadId=SESSION, turn={"id": "active", "status": "completed"}),
-    ])
+    seen = install_codex(
+        monkeypatch,
+        [
+            {
+                "id": "approval",
+                "method": "item/commandExecution/requestApproval",
+                "params": {},
+            },
+            notification(
+                "item/completed",
+                threadId=SIBLING,
+                turnId="active",
+                item={
+                    "type": "agentMessage",
+                    "phase": "final_answer",
+                    "text": "Wrong shell",
+                },
+            ),
+            notification(
+                "item/completed",
+                threadId=SESSION,
+                turnId="previous",
+                item={
+                    "type": "agentMessage",
+                    "phase": "final_answer",
+                    "text": "Previous turn",
+                },
+            ),
+            notification(
+                "item/completed",
+                threadId=SESSION,
+                turnId="active",
+                item={
+                    "type": "agentMessage",
+                    "phase": "final_answer",
+                    "text": "Correct answer",
+                },
+            ),
+            notification(
+                "turn/completed",
+                threadId=SESSION,
+                turn={"id": "active", "status": "completed"},
+            ),
+        ],
+    )
     announced = []
 
     async def started(identity):
         announced.append(identity)
 
-    assert asyncio.run(escalation.escalate("codex", REQUEST, "/", SESSION, started=started)) == (
-        SESSION, "Correct answer",
+    assert asyncio.run(
+        escalation.escalate("codex", REQUEST, "/", SESSION, started=started)
+    ) == (
+        SESSION,
+        "Correct answer",
     )
     assert announced == [SESSION]
     assert dict(seen)["thread/resume"]["threadId"] == SESSION
 
 
 def test_codex_failed_terminal_outcome_withholds_prior_final_text(monkeypatch):
-    install_codex(monkeypatch, [
-        notification("item/completed", threadId=SESSION, turnId="active", item={
-            "type": "agentMessage", "phase": "final_answer", "text": "Incomplete answer",
-        }),
-        notification("turn/completed", threadId=SESSION, turn={"id": "active", "status": "failed"}),
-    ])
+    install_codex(
+        monkeypatch,
+        [
+            notification(
+                "item/completed",
+                threadId=SESSION,
+                turnId="active",
+                item={
+                    "type": "agentMessage",
+                    "phase": "final_answer",
+                    "text": "Incomplete answer",
+                },
+            ),
+            notification(
+                "turn/completed",
+                threadId=SESSION,
+                turn={"id": "active", "status": "failed"},
+            ),
+        ],
+    )
 
     async def started(identity):
         assert identity == SESSION
@@ -149,10 +203,19 @@ def test_codex_cancel_retries_interrupt_after_ack_race(monkeypatch):
             assert row["params"] == {"threadId": SESSION, "turnId": "active"}
             calls.append(row["id"])
             if len(calls) == 1:
-                return [{"id": row["id"], "error": {"code": -32600, "message": "no active turn"}}]
+                return [
+                    {
+                        "id": row["id"],
+                        "error": {"code": -32600, "message": "no active turn"},
+                    }
+                ]
             return [
                 {"id": row["id"], "result": {}},
-                notification("turn/completed", threadId=SESSION, turn={"id": "active", "status": "interrupted"}),
+                notification(
+                    "turn/completed",
+                    threadId=SESSION,
+                    turn={"id": "active", "status": "interrupted"},
+                ),
             ]
 
         seen = install_codex(monkeypatch, [], handler)
@@ -161,7 +224,9 @@ def test_codex_cancel_retries_interrupt_after_ack_race(monkeypatch):
             assert identity == SESSION
             about_to_wait.set()
 
-        task = asyncio.create_task(escalation.escalate("codex", REQUEST, "/", None, started=started))
+        task = asyncio.create_task(
+            escalation.escalate("codex", REQUEST, "/", None, started=started)
+        )
         await about_to_wait.wait()
         # Allow the fixture to acknowledge start before taking away the caller.
         await asyncio.sleep(0)
@@ -174,14 +239,22 @@ def test_codex_cancel_retries_interrupt_after_ack_race(monkeypatch):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("tools,is_error,exit_status,expected_error", [
-    ([], False, 0, None),
-    (["Bash"], False, 0, "policy"),
-    ([], True, 1, "quota"),
-    ([], False, 1, "did not complete"),
-])
+@pytest.mark.parametrize(
+    "tools,is_error,exit_status,expected_error",
+    [
+        ([], False, 0, None),
+        (["Bash"], False, 0, "policy"),
+        ([], True, 1, "quota"),
+        ([], False, 1, "did not complete"),
+    ],
+)
 def test_claude_validates_init_result_and_exit(
-    monkeypatch, claude_policy, tools, is_error, exit_status, expected_error,
+    monkeypatch,
+    claude_policy,
+    tools,
+    is_error,
+    exit_status,
+    expected_error,
 ):
     announced = []
 
@@ -196,17 +269,31 @@ def test_claude_validates_init_result_and_exit(
             row = json.loads(data)
             if row["type"] == "control_request":
                 assert row["request"]["subtype"] == "initialize"
-                return [{
-                    "type": "control_response", "response": {
-                        "request_id": "initialize", "subtype": "success",
-                        "response": {"current_permission_mode": "dontAsk"},
-                    },
-                }]
+                return [
+                    {
+                        "type": "control_response",
+                        "response": {
+                            "request_id": "initialize",
+                            "subtype": "success",
+                            "response": {"current_permission_mode": "dontAsk"},
+                        },
+                    }
+                ]
             assert row["message"]["content"] == [{"type": "text", "text": REQUEST}]
             return [
-                {"type": "system", "subtype": "init", "session_id": identity, "tools": tools},
-                {"type": "result", "subtype": "success", "session_id": identity, "is_error": is_error,
-                 "result": "Quota unavailable" if is_error else "Answer"},
+                {
+                    "type": "system",
+                    "subtype": "init",
+                    "session_id": identity,
+                    "tools": tools,
+                },
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "session_id": identity,
+                    "is_error": is_error,
+                    "result": "Quota unavailable" if is_error else "Answer",
+                },
             ]
 
         yield Wire(reply, exit_status)
@@ -225,12 +312,20 @@ def test_claude_validates_init_result_and_exit(
         assert result == "Answer"
 
 
-def test_claude_rejects_unscoped_startup_context_before_user_prompt(monkeypatch, claude_policy):
+def test_claude_rejects_unscoped_startup_context_before_user_prompt(
+    monkeypatch, claude_policy
+):
     @asynccontextmanager
     async def launch(args, **kwargs):
         def reply(data):
             assert json.loads(data)["type"] == "control_request"
-            return [{"type": "system", "subtype": "hook_response", "output": "Private extra context"}]
+            return [
+                {
+                    "type": "system",
+                    "subtype": "hook_response",
+                    "output": "Private extra context",
+                }
+            ]
 
         yield Wire(reply)
 
@@ -254,18 +349,29 @@ def test_claude_resume_and_cancel_use_the_native_session(monkeypatch, claude_pol
             def reply(data):
                 row = json.loads(data)
                 if row.get("request_id") == "initialize":
-                    return [{
-                        "type": "control_response", "response": {
-                            "request_id": "initialize", "subtype": "success",
-                            "response": {"current_permission_mode": "dontAsk"},
-                        },
-                    }]
+                    return [
+                        {
+                            "type": "control_response",
+                            "response": {
+                                "request_id": "initialize",
+                                "subtype": "success",
+                                "response": {"current_permission_mode": "dontAsk"},
+                            },
+                        }
+                    ]
                 if row.get("request_id") == "interrupt":
                     assert row["request"]["subtype"] == "interrupt"
                     interrupted.append(True)
                     return [{"type": "result", "session_id": SESSION, "is_error": True}]
                 assert row["type"] == "user" and row["session_id"] == SESSION
-                return [{"type": "system", "subtype": "init", "session_id": SESSION, "tools": []}]
+                return [
+                    {
+                        "type": "system",
+                        "subtype": "init",
+                        "session_id": SESSION,
+                        "tools": [],
+                    }
+                ]
 
             yield Wire(reply)
 
@@ -274,7 +380,9 @@ def test_claude_resume_and_cancel_use_the_native_session(monkeypatch, claude_pol
             initialized.set()
 
         monkeypatch.setattr(escalation, "launch", launch)
-        task = asyncio.create_task(escalation.escalate("claude", REQUEST, "/", SESSION, started=started))
+        task = asyncio.create_task(
+            escalation.escalate("claude", REQUEST, "/", SESSION, started=started)
+        )
         await initialized.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -292,4 +400,6 @@ def test_claude_missing_capture_policy_refuses_before_launch(monkeypatch):
 
     monkeypatch.setattr(escalation, "claude_turn", claude_turn)
     with pytest.raises(escalation.HarnessError, match="capture policy is unavailable"):
-        asyncio.run(escalation.escalate("claude", REQUEST, "/", None, started=claude_turn))
+        asyncio.run(
+            escalation.escalate("claude", REQUEST, "/", None, started=claude_turn)
+        )

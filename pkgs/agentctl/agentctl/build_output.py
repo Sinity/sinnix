@@ -34,7 +34,9 @@ IN_TREE_OUTPUT = (
     ".mypy_cache",
     ".ruff_cache",
 )
-DEFAULT_ROOT = Path(os.environ.get("SINNIX_WORKTREE_ROOT", "/mnt/nvme-1tb/development/worktree"))
+DEFAULT_ROOT = Path(
+    os.environ.get("SINNIX_WORKTREE_ROOT", "/mnt/nvme-1tb/development/worktree")
+)
 DU_TIMEOUT_SECONDS = 600
 
 
@@ -178,7 +180,9 @@ def report(
         requested = {path.absolute() for path in paths}
         available = {child.absolute() for child in checkouts}
         if unknown := requested - available:
-            raise BuildOutputError(f"not a checkout under the selected roots: {min(unknown)}")
+            raise BuildOutputError(
+                f"not a checkout under the selected roots: {min(unknown)}"
+            )
         checkouts = sorted(requested)
     processes = worktrees.processes_inside([child.resolve() for child in checkouts])
     tasks = [task for task in pueue.tasks().values() if not task.terminal]

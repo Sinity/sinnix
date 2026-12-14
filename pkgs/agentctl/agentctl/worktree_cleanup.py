@@ -16,7 +16,6 @@ from .environment import cargo_cache_root
 from .projects import ProjectAdapter
 from .worktrees import Worktree, WorktreeError
 
-
 # Porcelain status can be empty while these per-worktree Git states exist.
 _GIT_OPERATION_STATE = (
     "MERGE_HEAD",

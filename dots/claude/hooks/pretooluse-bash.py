@@ -85,7 +85,9 @@ def bd_guard(command, cwd, **_):
     if tokens is None:
         return None
     replace_flags = {"--notes", "--design", "--description", "-d"}
-    worktree_root = os.environ.get("SINNIX_WORKTREE_ROOT", "/mnt/nvme-1tb/development/worktree")
+    worktree_root = os.environ.get(
+        "SINNIX_WORKTREE_ROOT", "/mnt/nvme-1tb/development/worktree"
+    )
     in_worktree = cwd == worktree_root or cwd.startswith(worktree_root + "/")
     command_start = True
     for index, token in enumerate(tokens):

@@ -129,7 +129,9 @@ def build_workload_rows(
                 "pid": proc.get("pid"),
                 "cgroup": proc.get("cgroup"),
                 "unit": owner,
-                "slice": next((part for part in parts if part.endswith(".slice")), None),
+                "slice": next(
+                    (part for part in parts if part.endswith(".slice")), None
+                ),
                 "metrics": proc,
                 "gaps": gaps,
             }

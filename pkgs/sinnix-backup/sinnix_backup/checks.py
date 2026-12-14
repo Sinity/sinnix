@@ -197,7 +197,13 @@ def check_beads_restore(config: BackupConfig) -> int:
     try:
         archives = sorted(
             run_borg(
-                ["list", "--short", "--glob-archives", f"{source.archive_prefix}-*", repository.url],
+                [
+                    "list",
+                    "--short",
+                    "--glob-archives",
+                    f"{source.archive_prefix}-*",
+                    repository.url,
+                ],
                 env,
                 capture=True,
             ).stdout.splitlines()
@@ -230,7 +236,14 @@ def check_beads_restore(config: BackupConfig) -> int:
                 "- re:.*",
                 location,
                 *(
-                    [discover_root, *(path for path in declared if not path.startswith(f"{discover_root}/"))]
+                    [
+                        discover_root,
+                        *(
+                            path
+                            for path in declared
+                            if not path.startswith(f"{discover_root}/")
+                        ),
+                    ]
                     if discover_root
                     else []
                 ),

@@ -17,4 +17,6 @@ _SECRET_SHAPES = re.compile(
 
 def contains_credentials(text):
     data = text.encode() if isinstance(text, str) else text
-    return any(value in data for value in secret_values(os.environ)) or bool(_SECRET_SHAPES.search(data))
+    return any(value in data for value in secret_values(os.environ)) or bool(
+        _SECRET_SHAPES.search(data)
+    )

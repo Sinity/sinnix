@@ -75,21 +75,23 @@ def test_system_alarm_queues_as_session_owner(tmp_path, monkeypatch):
     assert len(calls) == 1
     command, env = calls[0]
     assert command == [
-            "/synthetic/setpriv",
-            "--reuid=1000",
-            "--regid=123",
-            "--init-groups",
-            "--",
-            "/synthetic/dispatcher",
-            "notify",
-            "title",
-            "body",
+        "/synthetic/setpriv",
+        "--reuid=1000",
+        "--regid=123",
+        "--init-groups",
+        "--",
+        "/synthetic/dispatcher",
+        "notify",
+        "title",
+        "body",
     ]
     assert env["HOME"] == "/synthetic/home"
     assert env["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={bus}"
 
 
-def test_system_desktop_sink_uses_declared_paths_and_ignores_missing_bridge(tmp_path, monkeypatch):
+def test_system_desktop_sink_uses_declared_paths_and_ignores_missing_bridge(
+    tmp_path, monkeypatch
+):
     from pathlib import Path
 
     from sinnix_lib import notify
@@ -121,7 +123,11 @@ def test_system_desktop_sink_uses_declared_paths_and_ignores_missing_bridge(tmp_
     assert not notify.notify_desktop("title", "body", user_bus_root=tmp_path)
     command, options = calls[0]
     assert command[:6] == [
-        "/synthetic/setpriv", "--reuid=1000", "--regid=123", "--init-groups", "--",
+        "/synthetic/setpriv",
+        "--reuid=1000",
+        "--regid=123",
+        "--init-groups",
+        "--",
         "/synthetic/notify-send",
     ]
     assert options["env"]["XDG_RUNTIME_DIR"] == str(bus.parent)

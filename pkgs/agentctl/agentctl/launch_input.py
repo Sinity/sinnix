@@ -70,7 +70,10 @@ UNIT_BANDWIDTH_VALUE = re.compile(r"/[^\x00-\x20:]+ [1-9][0-9]*[KMGTPE]?\Z")
 # test owns the root.
 SCRATCH_KINDS = frozenset({"nvme"})
 SCRATCH_ROOTS = {
-    "nvme": ("AGENTCTL_NVME_SCRATCH_ROOT", "/mnt/nvme-1tb/development/scratch/agentctl"),
+    "nvme": (
+        "AGENTCTL_NVME_SCRATCH_ROOT",
+        "/mnt/nvme-1tb/development/scratch/agentctl",
+    ),
 }
 
 

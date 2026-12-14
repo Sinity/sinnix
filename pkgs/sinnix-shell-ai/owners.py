@@ -29,8 +29,15 @@ class OwnerAnswer(OwnerError):
         message = error.get("message") if isinstance(error, dict) else None
         if outcome == "degraded":
             kind = "degraded"
-        reason = kind if isinstance(kind, str) and safe_text(kind, 64) else (
-            outcome if isinstance(outcome, str) and safe_text(outcome, 32) else "unknown")
+        reason = (
+            kind
+            if isinstance(kind, str) and safe_text(kind, 64)
+            else (
+                outcome
+                if isinstance(outcome, str) and safe_text(outcome, 32)
+                else "unknown"
+            )
+        )
         if isinstance(message, str) and safe_text(message, 300):
             return cls(f"{owner} did not accept the event ({reason}): {message}")
         return cls(f"{owner} did not accept the event ({reason})")
@@ -50,9 +57,14 @@ async def owner_command(binary, *args, body=None):
         raise OwnerError("Scoped Sinex execution reader unavailable")
     executable = executable or binary
     process = await asyncio.create_subprocess_exec(
-        executable, "--json", *args,
-        stdin=asyncio.subprocess.PIPE if body is not None else asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        executable,
+        "--json",
+        *args,
+        stdin=asyncio.subprocess.PIPE
+        if body is not None
+        else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
     )
     try:
         output, _ = await asyncio.wait_for(process.communicate(body), 2)
@@ -99,11 +111,16 @@ class Journal:
             "attempt": self.attempt,
             "sequence": self.sequence,
         }
-        body = encode({
-            "version": 1, **identity,
-            "at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            "event": {"kind": kind, **fields},
-        })
+        body = encode(
+            {
+                "version": 1,
+                **identity,
+                "at": datetime.now(UTC)
+                .isoformat(timespec="milliseconds")
+                .replace("+00:00", "Z"),
+                "event": {"kind": kind, **fields},
+            }
+        )
         if self.awaiting_ack:
             raise OwnerError("Earlier Polylogue event still requires acknowledgement")
         self.awaiting_ack = True
@@ -130,18 +147,27 @@ class Journal:
             raise OwnerError("Polylogue did not acknowledge the event") from None
         if (
             result.get("request") != identity
-            or not isinstance(session, str) or not session.startswith("session:shell-assistant:")
+            or not isinstance(session, str)
+            or not session.startswith("session:shell-assistant:")
             or (self.session_ref is not None and self.session_ref != session)
-            or not isinstance(input_id, str) or not input_id.startswith("shell-assistant:")
-            or type(chain) is not int or chain <= 0
+            or not isinstance(input_id, str)
+            or not input_id.startswith("shell-assistant:")
+            or type(chain) is not int
+            or chain <= 0
             or (self.source is not None and self.source != (input_id, chain))
-            or not isinstance(event_id, str) or not event_id
-            or type(start) is not int or type(end) is not int
-            or start < self.last_end or end <= start
-            or type(size) is not int or size != end - start
-            or type(position) is not int or position <= self.last_position
+            or not isinstance(event_id, str)
+            or not event_id
+            or type(start) is not int
+            or type(end) is not int
+            or start < self.last_end
+            or end <= start
+            or type(size) is not int
+            or size != end - start
+            or type(position) is not int
+            or position <= self.last_position
             or type(result.get("duplicate")) is not bool
-            or not isinstance(result.get("hash"), str) or not result["hash"]
+            or not isinstance(result.get("hash"), str)
+            or not result["hash"]
         ):
             raise OwnerAnswer("Polylogue returned a mismatched receipt")
         self.session_ref = session
@@ -182,13 +208,21 @@ class Execution:
 
     @property
     def references(self):
-        return tuple(row.reference for row in (self.command, self.output) if row.reference is not None)
+        return tuple(
+            row.reference
+            for row in (self.command, self.output)
+            if row.reference is not None
+        )
 
     @classmethod
     def parse(cls, execution, reply):
         position = reply["read_position"]
         source_state = reply["source_state"]
-        if reply["execution"] != execution or type(position) is not int or not 0 <= position < 2**63:
+        if (
+            reply["execution"] != execution
+            or type(position) is not int
+            or not 0 <= position < 2**63
+        ):
             raise OwnerError("Invalid Sinex execution or read position")
 
         command, output = reply["command"], reply["output"]
@@ -197,23 +231,48 @@ class Execution:
         if cmd_state != "reported":
             if (
                 cmd_state not in {"unobserved", "excluded", "conflict", "incomplete"}
-                or out_state != cmd_state or cmd_ref is not None or out_ref is not None
+                or out_state != cmd_state
+                or cmd_ref is not None
+                or out_ref is not None
                 or source_state != ("excluded" if cmd_state == "excluded" else None)
             ):
                 raise OwnerError("Invalid Sinex execution coverage")
-            return cls(execution, position, source_state, Observation(cmd_state, None), Observation(out_state, None))
+            return cls(
+                execution,
+                position,
+                source_state,
+                Observation(cmd_state, None),
+                Observation(out_state, None),
+            )
 
         observed_output = out_state in {"complete", "empty", "partial"}
         origin, code = command["origin"], command.get("exit_code")
         truncated = output.get("excerpt_truncated")
         if (
-            position == 0 or source_state is not None or cmd_ref is None or cmd_ref == out_ref
+            position == 0
+            or source_state is not None
+            or cmd_ref is None
+            or cmd_ref == out_ref
             or origin not in {"automation", "assisted", "unknown"}
-            or (code is not None and (type(code) is not int or not -(2**63) <= code < 2**63))
-            or (truncated is not None and (type(truncated) is not bool or not observed_output))
+            or (
+                code is not None
+                and (type(code) is not int or not -(2**63) <= code < 2**63)
+            )
+            or (
+                truncated is not None
+                and (type(truncated) is not bool or not observed_output)
+            )
             or (observed_output and out_ref is None)
             or (out_state in {"unobserved", "conflict"} and out_ref is not None)
-            or out_state not in {"complete", "empty", "partial", "unobserved", "unavailable", "conflict"}
+            or out_state
+            not in {
+                "complete",
+                "empty",
+                "partial",
+                "unobserved",
+                "unavailable",
+                "conflict",
+            }
         ):
             raise OwnerError("Invalid Sinex execution observations")
         for reference in (cmd_ref, out_ref):
@@ -222,7 +281,9 @@ class Execution:
                 if reference == event or str(uuid.UUID(event)) != event:
                     raise OwnerError("Invalid Sinex event reference")
         return cls(
-            execution, position, source_state,
+            execution,
+            position,
+            source_state,
             Observation(cmd_state, cmd_ref, origin, code),
             Observation(out_state, out_ref, excerpt_truncated=truncated),
         )
@@ -245,23 +306,39 @@ async def compact_recall(cwd, *, call=call_polylogue):
         status, line = envelope["outcome"], envelope["value"]
         if status not in {"ok", "empty", "degraded"} or line["kind"] != "steps":
             raise OwnerError("Polylogue brief could not be read")
-        step, = line["reply"]["steps"]
+        (step,) = line["reply"]["steps"]
         outcome = step["outcome"]
-        if step["verb"] != "brief" or outcome["status"] != "done" or outcome["reply"]["kind"] != "brief":
+        if (
+            step["verb"] != "brief"
+            or outcome["status"] != "done"
+            or outcome["reply"]["kind"] != "brief"
+        ):
             raise OwnerError("Unexpected Polylogue brief reply")
         value = outcome["reply"]["reply"]
         coverage, prepared = value["coverage"], value["prepared"]
         position = coverage["position"]
         instance = position["index_instance"]
-        refs, missing, left_out = prepared["refs"], coverage.get("missing", []), prepared["left_out"]
+        refs, missing, left_out = (
+            prepared["refs"],
+            coverage.get("missing", []),
+            prepared["left_out"],
+        )
         if (
-            not isinstance(instance, str) or not instance or any(c == ":" or c.isspace() for c in instance)
-            or any(type(position[key]) is not int or not 0 <= position[key] < 2**63
-                   for key in ("index", "inputs", "authored", "queries"))
-            or not isinstance(refs, list) or any(not isinstance(ref, str) or not ref for ref in refs)
-            or not isinstance(missing, list) or any(not isinstance(item["kind"], str) for item in missing)
-            or not isinstance(left_out, list) or any(
-                not isinstance(item["item"], str) or not isinstance(item["reason"], str) for item in left_out
+            not isinstance(instance, str)
+            or not instance
+            or any(c == ":" or c.isspace() for c in instance)
+            or any(
+                type(position[key]) is not int or not 0 <= position[key] < 2**63
+                for key in ("index", "inputs", "authored", "queries")
+            )
+            or not isinstance(refs, list)
+            or any(not isinstance(ref, str) or not ref for ref in refs)
+            or not isinstance(missing, list)
+            or any(not isinstance(item["kind"], str) for item in missing)
+            or not isinstance(left_out, list)
+            or any(
+                not isinstance(item["item"], str) or not isinstance(item["reason"], str)
+                for item in left_out
             )
         ):
             raise OwnerError("Invalid Polylogue brief coverage")

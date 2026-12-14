@@ -11,18 +11,37 @@ async def inspect(text):
     window = os.environ.get("KITTY_WINDOW_ID", "")
     socket = os.environ.get("KITTY_LISTEN_ON", "")
     runtime = os.environ.get("XDG_RUNTIME_DIR", "")
-    if not window.isascii() or not window.isdecimal() or not socket.startswith("unix:") or not runtime:
+    if (
+        not window.isascii()
+        or not window.isdecimal()
+        or not socket.startswith("unix:")
+        or not runtime
+    ):
         return False
     fd, path = tempfile.mkstemp(prefix="sinnix-shell-view-", dir=runtime)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             file.write(text)
         process = await asyncio.create_subprocess_exec(
-            "kitty", "@", "--to", socket, "launch", "--type=overlay",
-            "--match", f"window_id:{window}", "--source-window", f"id:{window}",
-            "--title", "Shell assistant", "--cwd", "current",
-            sys.executable, __file__, path,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+            "kitty",
+            "@",
+            "--to",
+            socket,
+            "launch",
+            "--type=overlay",
+            "--match",
+            f"window_id:{window}",
+            "--source-window",
+            f"id:{window}",
+            "--title",
+            "Shell assistant",
+            "--cwd",
+            "current",
+            sys.executable,
+            __file__,
+            path,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
         try:

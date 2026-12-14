@@ -433,7 +433,10 @@ class ManagedSweepTest(unittest.TestCase):
     def test_mountinfo_decodes_escaped_mount_names(self):
         record = r"1 2 0:5 / /mnt/nvme-1tb/development/scratch/has\040space rw - btrfs source rw"
         with patch("builtins.open", return_value=io.StringIO(record)):
-            self.assertEqual(MODULE["mount_points"](), {"/mnt/nvme-1tb/development/scratch/has space"})
+            self.assertEqual(
+                MODULE["mount_points"](),
+                {"/mnt/nvme-1tb/development/scratch/has space"},
+            )
 
     def test_typed_and_shell_queue_paths_preserve_spaces_and_normalize_dotdot(self):
         root = "/mnt/nvme-1tb/development/scratch/codex"
@@ -515,7 +518,14 @@ class ManagedSweepTest(unittest.TestCase):
     def test_running_queue_launch_protects_lane_without_open_file(self):
         launch = self.root / "launch.json"
         launch.write_text(
-            json.dumps({"argv": ["worker", "/mnt/nvme-1tb/development/scratch/codex/lane/prompt"]})
+            json.dumps(
+                {
+                    "argv": [
+                        "worker",
+                        "/mnt/nvme-1tb/development/scratch/codex/lane/prompt",
+                    ]
+                }
+            )
         )
         state = {
             "tasks": {
@@ -527,8 +537,14 @@ class ManagedSweepTest(unittest.TestCase):
         }
         with patch("subprocess.check_output", return_value=json.dumps(state)):
             paths = MODULE["active_queue_paths"]()
-        self.assertTrue(MODULE["queue_holds"]("/mnt/nvme-1tb/development/scratch/codex/lane", paths))
-        self.assertFalse(MODULE["queue_holds"]("/mnt/nvme-1tb/development/scratch/codex/other", paths))
+        self.assertTrue(
+            MODULE["queue_holds"]("/mnt/nvme-1tb/development/scratch/codex/lane", paths)
+        )
+        self.assertFalse(
+            MODULE["queue_holds"](
+                "/mnt/nvme-1tb/development/scratch/codex/other", paths
+            )
+        )
         launch.unlink()
         with patch("subprocess.check_output", return_value=json.dumps(state)):
             with self.assertRaises(FileNotFoundError):

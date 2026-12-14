@@ -3,18 +3,18 @@
 Shell assistance runs from ZLE in Kitty. The keys begin with **Ctrl-X**.
 Type a request into the edit buffer, then choose an action.
 
-| After Ctrl-X | Action |
-| --- | --- |
-| Ctrl-A | Ask for a Zsh proposal |
-| q | Ask a question or follow up |
-| f | Diagnose the exact previous execution, optionally with a question |
-| r | Ask for an editable repair proposal using that same execution |
-| l | Recall related Polylogue session references |
-| k | Ask a native Codex thread |
-| b | Ask a native Claude session |
-| Ctrl-P | Inspect the current result and evidence in a Kitty overlay |
-| Ctrl-Y | Insert the current proposal into the editable buffer |
-| Ctrl-G | Dismiss the result or cancel the request |
+| After Ctrl-X | Action                                                            |
+| ------------ | ----------------------------------------------------------------- |
+| Ctrl-A       | Ask for a Zsh proposal                                            |
+| q            | Ask a question or follow up                                       |
+| f            | Diagnose the exact previous execution, optionally with a question |
+| r            | Ask for an editable repair proposal using that same execution     |
+| l            | Recall related Polylogue session references                       |
+| k            | Ask a native Codex thread                                         |
+| b            | Ask a native Claude session                                       |
+| Ctrl-P       | Inspect the current result and evidence in a Kitty overlay        |
+| Ctrl-Y       | Insert the current proposal into the editable buffer              |
+| Ctrl-G       | Dismiss the result or cancel the request                          |
 
 Inspect or edit an inserted proposal before pressing Enter. Standard ZLE
 undo restores the preceding edit buffer. Editing the input or leaving the

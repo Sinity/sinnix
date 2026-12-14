@@ -100,9 +100,7 @@ def processes_inside(
         if not entry.name.isdecimal():
             continue
         try:
-            for _, held in held_paths(
-                str(entry), links=links, descriptors=descriptors
-            ):
+            for _, held in held_paths(str(entry), links=links, descriptors=descriptors):
                 path = Path(held)
                 for root in roots:
                     if path.is_relative_to(root):

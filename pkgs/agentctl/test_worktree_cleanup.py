@@ -9,9 +9,8 @@ import threading
 import time
 
 import pytest
-from agentctl import cli
+from agentctl import cli, worktrees
 from agentctl import worktree_cleanup as cleanup
-from agentctl import worktrees
 
 CACHE_TAG = b"Signature: 8a477f597d28d172789f06886806bc55"
 
@@ -210,7 +209,9 @@ def test_unique_unpublished_change_is_kept(owned):
 
 
 def external_cache(path, root):
-    parent = root / str(os.getuid()) / hashlib.sha256(os.fsencode(path)).hexdigest()[:32]
+    parent = (
+        root / str(os.getuid()) / hashlib.sha256(os.fsencode(path)).hexdigest()[:32]
+    )
     target = parent / "target"
     target.mkdir(parents=True)
     (target / "CACHEDIR.TAG").write_bytes(CACHE_TAG + b"\n")

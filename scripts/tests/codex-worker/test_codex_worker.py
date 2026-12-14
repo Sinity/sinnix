@@ -34,7 +34,9 @@ RESPONSE = '{"result":"private-final"}'
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
     binary = tmp_path / "codex"
-    binary.write_text(f"#!{sys.executable}\n" """import json, sys
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        """import json, sys
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -53,7 +55,8 @@ if Path("gate").exists():
 for event in config.get("end_events", []):
     print(json.dumps(event), flush=True)
 sys.exit(config.get("exit", 0))
-""")
+"""
+    )
     binary.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     (tmp_path / "prompt.txt").write_text("private-prompt")

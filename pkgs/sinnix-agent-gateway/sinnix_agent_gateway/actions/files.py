@@ -1448,12 +1448,17 @@ ACTIONS = ACTIONS + (
         examples=(
             Example(
                 title="PNGs under /mnt/nvme-1tb/development/scratch",
-                input={"roots": [{"path": "/mnt/nvme-1tb/development/scratch"}], "extensions": ["png"]},
+                input={
+                    "roots": [{"path": "/mnt/nvme-1tb/development/scratch"}],
+                    "extensions": ["png"],
+                },
             ),
             Example(
                 title="Grep a string in a project",
                 input={
-                    "roots": [{"path": "/mnt/nvme-1tb/development/project/sinnix/repo"}],
+                    "roots": [
+                        {"path": "/mnt/nvme-1tb/development/project/sinnix/repo"}
+                    ],
                     "content_regex": "screenshot_probe",
                     "context_lines": 1,
                 },
@@ -1530,7 +1535,9 @@ ACTIONS = ACTIONS + (
                     "target": {"path": "/mnt/nvme-1tb/development/scratch/hello.txt"},
                     "change": {
                         "operation": "move",
-                        "destination": {"path": "/mnt/nvme-1tb/development/scratch/archive/hello.txt"},
+                        "destination": {
+                            "path": "/mnt/nvme-1tb/development/scratch/archive/hello.txt"
+                        },
                     },
                     "idempotency_key": "move-hello-1",
                 },

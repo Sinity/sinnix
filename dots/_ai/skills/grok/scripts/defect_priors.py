@@ -36,7 +36,9 @@ def sibling_tests(path: Path) -> Path | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--repo", default="/mnt/nvme-1tb/development/project/polylogue/repo")
+    ap.add_argument(
+        "--repo", default="/mnt/nvme-1tb/development/project/polylogue/repo"
+    )
     ap.add_argument("--top", type=int, default=25)
     args = ap.parse_args()
     repo = Path(args.repo)

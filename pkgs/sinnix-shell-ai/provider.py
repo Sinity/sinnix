@@ -57,7 +57,10 @@ def safe_text(value, limit):
     return (
         isinstance(value, str)
         and bool(value.strip())
-        and all(c in "\n\t\u200c\u200d" or not unicodedata.category(c).startswith("C") for c in value)
+        and all(
+            c in "\n\t\u200c\u200d" or not unicodedata.category(c).startswith("C")
+            for c in value
+        )
         and len(value.encode()) <= limit
     )
 
@@ -76,7 +79,9 @@ def render_request(mode, request, evidence, history):
 
 
 def request_bytes(fields):
-    return encode({**fields, "stream": True, "store": False, "max_output_tokens": MAX_OUTPUT})
+    return encode(
+        {**fields, "stream": True, "store": False, "max_output_tokens": MAX_OUTPUT}
+    )
 
 
 class ProviderError(ValueError):
@@ -98,7 +103,9 @@ def complete_result(response, mode, allowed_refs):
     if not isinstance(response, dict) or response.get("status") != "completed":
         raise ProviderError("incomplete", "Model response did not complete")
     output = response.get("output")
-    if not isinstance(output, list) or any(not isinstance(item, dict) for item in output):
+    if not isinstance(output, list) or any(
+        not isinstance(item, dict) for item in output
+    ):
         raise ValueError("invalid output")
     if any(item.get("type") not in {"reasoning", "message"} for item in output):
         raise ValueError("unexpected provider action")
@@ -108,8 +115,11 @@ def complete_result(response, mode, allowed_refs):
     message = messages[0]
     parts = message.get("content")
     if (
-        message.get("status") != "completed" or message.get("role") != "assistant"
-        or not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict)
+        message.get("status") != "completed"
+        or message.get("role") != "assistant"
+        or not isinstance(parts, list)
+        or len(parts) != 1
+        or not isinstance(parts[0], dict)
     ):
         raise ValueError("invalid message")
     if parts[0].get("type") == "refusal":
@@ -117,7 +127,9 @@ def complete_result(response, mode, allowed_refs):
     if parts[0].get("type") != "output_text":
         raise ValueError("unexpected content")
     result = decode(parts[0].get("text"))
-    if not isinstance(result, dict) or set(result) != set(RESPONSE_FORMAT["schema"]["required"]):
+    if not isinstance(result, dict) or set(result) != set(
+        RESPONSE_FORMAT["schema"]["required"]
+    ):
         raise ValueError("invalid result")
     kind, command = result["kind"], result["command"]
     if kind == "command":
@@ -128,8 +140,10 @@ def complete_result(response, mode, allowed_refs):
     if not safe_text(result["message"], 4500):
         raise ValueError("invalid answer")
     refs = result["references"]
-    if not isinstance(refs, list) or len(refs) > 16 or any(
-        not isinstance(ref, str) or ref not in allowed_refs for ref in refs
+    if (
+        not isinstance(refs, list)
+        or len(refs) > 16
+        or any(not isinstance(ref, str) or ref not in allowed_refs for ref in refs)
     ):
         raise ValueError("unknown evidence reference")
     return result
@@ -151,8 +165,12 @@ def parse_event(frame):
 
 async def command_ok(command):
     process = await asyncio.create_subprocess_exec(
-        "zsh", "-fn", cwd="/", stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        "zsh",
+        "-fn",
+        cwd="/",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
     )
     try:
         await asyncio.wait_for(process.communicate(command.encode()), 2)
@@ -167,8 +185,12 @@ class Provider:
     def __init__(self, api_key):
         self.client = httpx.AsyncClient(
             base_url="https://api.openai.com/v1/",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            trust_env=False, timeout=10,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            trust_env=False,
+            timeout=10,
         )
         self.retry_after = 0
 
@@ -183,9 +205,13 @@ class Provider:
             seconds = int(raw) if raw.isdecimal() and len(raw) <= 4 else 20
             self.retry_after = time.monotonic() + min(max(seconds, 1), 120)
             raise ProviderError("failed", "Model temporarily unavailable")
-        raise ProviderError("failed", f"Model request failed (HTTP {response.status_code})")
+        raise ProviderError(
+            "failed", f"Model request failed (HTTP {response.status_code})"
+        )
 
-    async def complete(self, fields, body, attempt, progress, mode, references, *, before_transfer=None):
+    async def complete(
+        self, fields, body, attempt, progress, mode, references, *, before_transfer=None
+    ):
         if time.monotonic() < self.retry_after:
             raise ProviderError("failed", "Model is cooling down")
         try:
@@ -193,17 +219,25 @@ class Provider:
                 count_body = encode(fields)
                 if before_transfer is not None:
                     await before_transfer()
-                counted = await self.client.post("responses/input_tokens", content=count_body)
+                counted = await self.client.post(
+                    "responses/input_tokens", content=count_body
+                )
                 self.check_status(counted)
                 count = decode(counted.content).get("input_tokens")
                 if type(count) is not int or not 0 < count <= MAX_INPUT:
-                    raise ProviderError("failed", "Model context exceeds the shell budget")
+                    raise ProviderError(
+                        "failed", "Model context exceeds the shell budget"
+                    )
                 attempt.input_tokens = count
                 if before_transfer is not None:
                     await before_transfer()
-                async with self.client.stream("POST", "responses", content=body) as response:
+                async with self.client.stream(
+                    "POST", "responses", content=body
+                ) as response:
                     self.check_status(response)
-                    return await self._stream(response, attempt, progress, mode, references)
+                    return await self._stream(
+                        response, attempt, progress, mode, references
+                    )
         except ProviderError:
             raise
         except (httpx.HTTPError, TimeoutError):
@@ -217,12 +251,14 @@ class Provider:
         first_text = True
         async for block in response.aiter_bytes(chunk_size=None):
             if len(attempt.stream) + len(block) > MAX_STREAM:
-                raise ProviderError("incomplete", "Model stream exceeded the shell limit")
+                raise ProviderError(
+                    "incomplete", "Model stream exceeded the shell limit"
+                )
             attempt.stream.extend(block)
             incoming.extend(block)
             while (end := incoming.find(b"\n")) >= 0:
-                line = bytes(incoming[:end + 1])
-                del incoming[:end + 1]
+                line = bytes(incoming[: end + 1])
+                del incoming[: end + 1]
                 frame.extend(line)
                 if line not in (b"\n", b"\r\n"):
                     continue
@@ -236,14 +272,27 @@ class Provider:
                     progress("Model is composing a response")
                 if kind == "response.created":
                     response_id = row["response"]["id"]
-                    if not isinstance(response_id, str) or not response_id or attempt.response_id is not None:
+                    if (
+                        not isinstance(response_id, str)
+                        or not response_id
+                        or attempt.response_id is not None
+                    ):
                         raise ValueError("response identity was not established once")
                     attempt.response_id = response_id
                     continue
-                if kind in {"error", "response.failed", "response.incomplete", "response.completed"}:
+                if kind in {
+                    "error",
+                    "response.failed",
+                    "response.incomplete",
+                    "response.completed",
+                }:
                     final = row.get("response", {})
                     final_id = final.get("id")
-                    if attempt.response_id and final_id and final_id != attempt.response_id:
+                    if (
+                        attempt.response_id
+                        and final_id
+                        and final_id != attempt.response_id
+                    ):
                         raise ValueError("response identity changed")
                     if kind == "response.completed" and not attempt.response_id:
                         raise ValueError("response creation was not observed")
@@ -255,9 +304,14 @@ class Provider:
                             raise ValueError("response identity missing")
                         return complete_result(final, mode, references)
                     if kind == "response.incomplete":
-                        raise ProviderError("incomplete", "Model response did not complete")
+                        raise ProviderError(
+                            "incomplete", "Model response did not complete"
+                        )
                     failure = final.get("error") or row
-                    if failure.get("code") in {"server_is_overloaded", "rate_limit_exceeded"}:
+                    if failure.get("code") in {
+                        "server_is_overloaded",
+                        "rate_limit_exceeded",
+                    }:
                         self.retry_after = time.monotonic() + 20
                     raise ProviderError("failed", "Model reported a failure")
         raise ProviderError("transport_lost", "Model stream ended before completion")

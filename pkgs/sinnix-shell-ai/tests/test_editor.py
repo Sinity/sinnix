@@ -1,11 +1,9 @@
 """Drive the actual ZLE client through a terminal without network access."""
 
 import base64
-from contextlib import contextmanager
 import errno
 import fcntl
 import os
-from pathlib import Path
 import pty
 import select
 import signal
@@ -13,9 +11,10 @@ import struct
 import sys
 import termios
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
-
 
 EDITOR = os.environ.get("SINNIX_SHELL_AI_TEST_EDITOR") or (
     Path(__file__).resolve().parents[3] / "dots/zsh/shell-ai.zsh"
@@ -123,7 +122,11 @@ done
 """)
         env = {
             "PATH": os.environ["PATH"],
-            **{key: os.environ[key] for key in ("TEST_AUTOSUGGEST", "TEST_HIGHLIGHT") if key in os.environ},
+            **{
+                key: os.environ[key]
+                for key in ("TEST_AUTOSUGGEST", "TEST_HIGHLIGHT")
+                if key in os.environ
+            },
             "HOME": str(root),
             "ZDOTDIR": str(root),
             "TERM": "xterm-256color",
@@ -158,10 +161,12 @@ done
 
     def expect(self, text, timeout=2):
         deadline = time.monotonic() + timeout
-        while text not in self.transcript and time.monotonic() < deadline and self.read():
+        while (
+            text not in self.transcript and time.monotonic() < deadline and self.read()
+        ):
             pass
         assert text in self.transcript, (text, self.transcript.decode(errors="replace"))
-        del self.transcript[:self.transcript.index(text) + len(text)]
+        del self.transcript[: self.transcript.index(text) + len(text)]
 
     def wait(self, predicate, timeout=2):
         deadline = time.monotonic() + timeout
@@ -171,7 +176,11 @@ done
 
     def buffer(self, expected, timeout=2):
         def entries():
-            return self.dump_path.read_bytes().splitlines() if self.dump_path.exists() else []
+            return (
+                self.dump_path.read_bytes().splitlines()
+                if self.dump_path.exists()
+                else []
+            )
 
         count = len(entries())
         self.send(DUMP)
@@ -180,7 +189,11 @@ done
 
     def records(self):
         path = self.root / "requests"
-        return [line.split("\t") for line in path.read_text().splitlines()] if path.exists() else []
+        return (
+            [line.split("\t") for line in path.read_text().splitlines()]
+            if path.exists()
+            else []
+        )
 
     def close(self):
         try:
@@ -283,9 +296,12 @@ def test_answer_does_not_insert(tmp_path):
         editor.buffer("")
 
 
-
-@pytest.mark.parametrize("edit,buffer", [(b"-edited", "insert-pending-edited"), (b"x\x7f", "insert-pending")])
-def test_editor_changes_while_insert_is_waiting_for_authorization(tmp_path, edit, buffer):
+@pytest.mark.parametrize(
+    "edit,buffer", [(b"-edited", "insert-pending-edited"), (b"x\x7f", "insert-pending")]
+)
+def test_editor_changes_while_insert_is_waiting_for_authorization(
+    tmp_path, edit, buffer
+):
     with open_editor(tmp_path) as editor:
         editor.send(b"insert-pending" + PROPOSE)
         editor.expect(b"Ctrl-X Ctrl-Y inserts")

@@ -80,7 +80,9 @@ DUCKDB_MEMORY_LIMIT = "1GiB"
 DUCKDB_SETTINGS = f"SET memory_limit='{DUCKDB_MEMORY_LIMIT}'; SET threads=2; SET preserve_insertion_order=false;"
 # Outside a managed job, keep large temporary data on the scratch volume.
 # Without that volume, use the unpublished generation beside its database.
-DUCKDB_SCRATCH_ROOT = Path(os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch"))
+DUCKDB_SCRATCH_ROOT = Path(
+    os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch")
+)
 
 
 def scratch_root(fallback: Path) -> Path:

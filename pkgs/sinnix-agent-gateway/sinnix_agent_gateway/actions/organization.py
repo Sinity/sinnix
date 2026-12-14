@@ -643,7 +643,9 @@ ACTIONS: tuple[Action, ...] = (
                 input={
                     "moves": [
                         {
-                            "source": {"path": "/mnt/nvme-1tb/development/scratch/a.txt"},
+                            "source": {
+                                "path": "/mnt/nvme-1tb/development/scratch/a.txt"
+                            },
                             "destination": {"path": "/realm/archive/a.txt"},
                         }
                     ]
@@ -685,7 +687,9 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="Find one old path",
                 input={
-                    "roots": [{"path": "/mnt/nvme-1tb/development/project/sinnix/repo"}],
+                    "roots": [
+                        {"path": "/mnt/nvme-1tb/development/project/sinnix/repo"}
+                    ],
                     "old_paths": ["/realm/data/old-note.md"],
                 },
             ),

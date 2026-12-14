@@ -60,7 +60,7 @@ For example, this is the `arguments` object for a search.
 ```json
 {
   "operation": "rows",
-  "arguments": {"selection": "messages where written_by:human example"}
+  "arguments": { "selection": "messages where written_by:human example" }
 }
 ```
 

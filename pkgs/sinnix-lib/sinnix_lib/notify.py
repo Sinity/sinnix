@@ -17,7 +17,9 @@ NOTIFY_SEND = "@notifySend@"
 SETPRIV = "@setpriv@"
 
 
-def _session_delivery(args: list[str], bus: Path) -> tuple[list[str], dict[str, str]] | None:
+def _session_delivery(
+    args: list[str], bus: Path
+) -> tuple[list[str], dict[str, str]] | None:
     """Use the receiving account's identity and its explicit session bus."""
     env = dict(
         os.environ,
@@ -51,9 +53,12 @@ def _session_delivery(args: list[str], bus: Path) -> tuple[list[str], dict[str, 
 
 def _desktop_delivery(args: list[str], env: dict[str, str] | None = None) -> bool:
     try:
-        return subprocess.run(
-            args, check=False, capture_output=True, env=env, timeout=2
-        ).returncode == 0
+        return (
+            subprocess.run(
+                args, check=False, capture_output=True, env=env, timeout=2
+            ).returncode
+            == 0
+        )
     except (OSError, subprocess.SubprocessError):
         return False
 
