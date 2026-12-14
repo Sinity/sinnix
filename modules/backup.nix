@@ -520,8 +520,6 @@ let
         database_names = polylogueDbNames;
         state_excludes = polylogueDbExcludes ++ [ ".salvage-internals-20261008" ];
         hook_cut_directory = "${realmRoot}/state/cache/polylogue-backup-hooks";
-        # The purchased embedding vectors; they never change and cost money to recompute.
-        paid_vector_root = "${neoOuterRealm}/archive/polylogue/embeddings";
       };
       hourly = {
         user = username;

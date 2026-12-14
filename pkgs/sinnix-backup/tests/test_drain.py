@@ -451,7 +451,6 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
     # state; Polylogue state leaves out its mutable databases.
     sinex_root = Path(config.jobs["sinex_store_paths"][0])
     polylogue_root = Path(config.jobs["polylogue"]["state_root"])
-    vector_root = Path(config.jobs["polylogue"]["paid_vector_root"])
     sinex_object = sinex_root / "store/objects/ab/cdef"
     sinex_frame = sinex_root / "spool/producer/frame"
     polylogue_blob = polylogue_root / "blob/objects/cd/ef01"
@@ -466,7 +465,6 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
         / "hooks/codex-session-live.jsonl": '{"event":"sealed-before-create"}\n',
         polylogue_root
         / "hooks/carriers/codex/2026-09-27/4242.ndjson": '{"event":"carrier-before-create"}\n',
-        vector_root / "2026-07-10-synthetic-3.db": "synthetic purchased vectors",
     }.items():
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(content)
@@ -501,24 +499,6 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
         if excluded:
             assert not any(path.endswith("/" + excluded) for path in entries)
     polylogue_archive = borg_output("list", "--short", polylogue_repo).splitlines()[0]
-    # The purchased vectors travel in the nightly Polylogue state archive.
-    vector_members = [
-        path
-        for path in borg_output(
-            "list", "--short", polylogue_repo + "::" + polylogue_archive
-        ).splitlines()
-        if path.endswith(f"{vector_root.name}/2026-07-10-synthetic-3.db")
-    ]
-    assert len(vector_members) == 1
-    assert (
-        borg_output(
-            "extract",
-            "--stdout",
-            polylogue_repo + "::" + polylogue_archive,
-            vector_members[0],
-        )
-        == "synthetic purchased vectors"
-    )
     for relative, original in (
         ("hooks/codex-session-live.jsonl", '{"event":"sealed-before-create"}\n'),
         (

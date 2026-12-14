@@ -33,7 +33,7 @@ UNIT_COMMANDS = {
         lambda c, a: jobs.dump_polylogue_databases(c),
     ),
     "polylogue-state": (
-        "archive Polylogue state, its hooks and the purchased vectors",
+        "archive Polylogue state and its hooks",
         lambda c, a: jobs.archive_polylogue_state(c),
     ),
     "hourly-persist": (

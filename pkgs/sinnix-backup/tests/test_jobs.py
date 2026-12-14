@@ -321,8 +321,6 @@ def test_polylogue_state_archives_hooks_from_a_cut(fixture_config, host, monkeyp
             hook: original,
         },
     )
-    vectors = Path(settings["paid_vector_root"])
-    write_files(vectors, {"2026-07-10-synthetic-3.db": "synthetic purchased vectors"})
     host.register(state, generation=1)
     # Borg reads the cut while writers keep appending to the live hooks.
     host.flag("append-hooks").touch()
@@ -349,7 +347,6 @@ def test_polylogue_state_archives_hooks_from_a_cut(fixture_config, host, monkeyp
         f"{state}/hooks/**",
         "::" + archive,
         str(state),
-        str(vectors),
     ]
     assert command[-1].endswith(f"/./{prefix}/hooks")
     location = f"{config.repository('polylogue-state').url}::{archive}"
@@ -357,11 +354,6 @@ def test_polylogue_state_archives_hooks_from_a_cut(fixture_config, host, monkeyp
     assert prefix + "/blob/objects/cd/ef01" in members
     assert not any(path.endswith("/source.db") for path in members)
     assert not any("/.salvage-internals-20261008" in path for path in members)
-    [vector] = [path for path in members if path.endswith("/2026-07-10-synthetic-3.db")]
-    assert (
-        host.borg("extract", "--stdout", location, vector).stdout
-        == "synthetic purchased vectors"
-    )
     [archived_hook] = [path for path in members if path.endswith("/" + hook)]
     assert host.borg("extract", "--stdout", location, archived_hook).stdout == original
     assert (

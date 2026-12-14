@@ -260,12 +260,9 @@ in
 
   # Polylogue state except the dumped databases, hooks from a read-only cut.
   (mkBackupJob "borgbackup-job-polylogue-state" {
-    description = "Back up Polylogue state (blob CAS and non-live files) and the purchased vectors into Borg";
+    description = "Back up Polylogue state (blob CAS and non-live files) into Borg";
     unit = onBackupDisk [ "realm.mount" ] // {
-      unitConfig.RequiresMountsFor = [
-        polylogue.state_root
-        polylogue.paid_vector_root
-      ];
+      unitConfig.RequiresMountsFor = [ polylogue.state_root ];
     };
     serviceConfig = timeouts "90min";
     execStart = sinnixBackup "polylogue-state";

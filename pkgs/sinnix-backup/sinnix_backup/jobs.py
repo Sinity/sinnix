@@ -149,12 +149,11 @@ def dump_polylogue_databases(config: BackupConfig) -> int:
 
 
 def archive_polylogue_state(config: BackupConfig) -> int:
-    """Archive Polylogue state without its live databases, plus the purchased vectors.
+    """Archive Polylogue state without its live databases.
 
     The SQLite dumps cover the live databases. Hooks are archived from a
     read-only cut of the state root so writers keep appending; a failed cut
-    stays in the cut directory for recovery. The vectors never change, so
-    Borg stores them once.
+    stays in the cut directory for recovery.
     """
     settings = config.jobs["polylogue"]
     state_root = Path(settings["state_root"])
@@ -179,7 +178,6 @@ def archive_polylogue_state(config: BackupConfig) -> int:
         f"{state_root}/hooks/**",
         "::" + archive,
         str(state_root),
-        settings["paid_vector_root"],
     ]
     try:
         with lock.held(), exported(env):
