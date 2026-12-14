@@ -275,22 +275,51 @@ def test_malformed_execution_arms_fail_closed(section, field, value):
     assert asyncio.run(execution_context(EXECUTION, command=command)) is None
 
 
-def test_reject_sibling_archive_receipt():
+@pytest.mark.parametrize("reply", ["sibling", "refused"])
+def test_refused_or_foreign_receipt_is_final_for_the_attempt(reply):
     async def test():
         archive = Archive()
+        calls = []
 
-        async def sibling(*args, body):
+        async def owner(*args, body):
+            calls.append(body)
             receipt = await archive.call(*args, body=body)
+            if reply == "refused":
+                return {"outcome": "refused", "value": {"reason": "synthetic"}}
             receipt["value"]["request"]["attempt"] = "other"
             return receipt
 
-        journal = Journal("fixture", sibling)
-        with pytest.raises(OwnerError, match="could not be acknowledged"):
+        journal = Journal("fixture", owner)
+        with pytest.raises(OwnerError, match="refused" if reply == "refused" else "mismatched"):
             await journal.append("request", prompt="synthetic prompt")
+        # Only a lost reply is retried; the owner's answer is not re-decided.
+        assert len(calls) == 1
         assert journal.sequence == 0
+        with pytest.raises(OwnerError, match="requires acknowledgement"):
+            await journal.append("outcome", status="failed")
+        assert len(calls) == 1
 
     asyncio.run(test())
 
+
+def test_refused_admission_never_reaches_the_provider():
+    async def test():
+        output = []
+
+        async def refuse(*args, body):
+            return {"outcome": "refused", "value": {}}
+
+        class Fixture:
+            async def complete(self, *args, **kwargs):
+                raise AssertionError("dispatch without an accepted request")
+
+        shell = Shell(Fixture(), journal=lambda session: Journal(session, refuse),
+                      send=lambda *frame: output.append(frame))
+        await shell.request(Request("1:1:1", "ask", None, "/tmp", "synthetic"))
+        await shell.turn.task
+        assert output[-1][1] == "error"
+
+    asyncio.run(test())
 
 
 BRIEF_POSITION = {"index_instance": "fixture", "index": 7, "inputs": 3, "authored": 2, "queries": 1}

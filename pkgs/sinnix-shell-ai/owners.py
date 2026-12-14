@@ -75,42 +75,49 @@ class Journal:
         if self.awaiting_ack:
             raise OwnerError("Earlier Polylogue event still requires acknowledgement")
         self.awaiting_ack = True
+        # Only a lost reply is retried, with the identical body, so the owner
+        # resolves it from its receipt. A refusal or a receipt for another
+        # subject is final for this attempt; the journal stays blocked.
         for _ in range(2):
             try:
-                result = await self.call("assistant-event", body=body)
-                if result.get("outcome") != "ok":
-                    raise OwnerError("Polylogue did not acknowledge an event")
-                result = result["value"]
-                session, input_id = result["session"], result["input"]
-                position = result["position"]["inputs"]
-                chain, event_id = result["chain"], result["event_id"]
-                start, end, size = result["start"], result["end"], result["bytes"]
-                if (
-                    result.get("request") != identity
-                    or not isinstance(session, str) or not session.startswith("session:shell-assistant:")
-                    or (self.session_ref is not None and self.session_ref != session)
-                    or not isinstance(input_id, str) or not input_id.startswith("shell-assistant:")
-                    or type(chain) is not int or chain <= 0
-                    or (self.source is not None and self.source != (input_id, chain))
-                    or not isinstance(event_id, str) or not event_id
-                    or type(start) is not int or type(end) is not int
-                    or start < self.last_end or end <= start
-                    or type(size) is not int or size != end - start
-                    or type(position) is not int or position <= self.last_position
-                    or type(result["duplicate"]) is not bool
-                    or not isinstance(result["hash"], str) or not result["hash"]
-                ):
-                    raise OwnerError("Polylogue returned a mismatched receipt")
-                self.session_ref = session
-                self.source = input_id, chain
-                self.last_end = end
-                self.last_position = position
-                self.sequence += 1
-                self.awaiting_ack = False
-                return
-            except (OSError, ValueError, AttributeError, KeyError, TypeError):
+                reply = await self.call("assistant-event", body=body)
+            except (OSError, ValueError):
                 continue
-        raise OwnerError("Polylogue event could not be acknowledged")
+            break
+        else:
+            raise OwnerError("Polylogue event could not be acknowledged")
+        if not isinstance(reply, dict) or reply.get("outcome") != "ok":
+            raise OwnerError("Polylogue refused the event")
+        try:
+            result = reply["value"]
+            session, input_id = result["session"], result["input"]
+            position = result["position"]["inputs"]
+            chain, event_id = result["chain"], result["event_id"]
+            start, end, size = result["start"], result["end"], result["bytes"]
+        except (ValueError, AttributeError, KeyError, TypeError):
+            raise OwnerError("Polylogue did not acknowledge the event") from None
+        if (
+            result.get("request") != identity
+            or not isinstance(session, str) or not session.startswith("session:shell-assistant:")
+            or (self.session_ref is not None and self.session_ref != session)
+            or not isinstance(input_id, str) or not input_id.startswith("shell-assistant:")
+            or type(chain) is not int or chain <= 0
+            or (self.source is not None and self.source != (input_id, chain))
+            or not isinstance(event_id, str) or not event_id
+            or type(start) is not int or type(end) is not int
+            or start < self.last_end or end <= start
+            or type(size) is not int or size != end - start
+            or type(position) is not int or position <= self.last_position
+            or type(result.get("duplicate")) is not bool
+            or not isinstance(result.get("hash"), str) or not result["hash"]
+        ):
+            raise OwnerError("Polylogue returned a mismatched receipt")
+        self.session_ref = session
+        self.source = input_id, chain
+        self.last_end = end
+        self.last_position = position
+        self.sequence += 1
+        self.awaiting_ack = False
 
 
 @dataclass(frozen=True)
