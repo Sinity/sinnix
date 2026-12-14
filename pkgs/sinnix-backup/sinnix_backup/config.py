@@ -28,10 +28,11 @@ class Repository:
 
 @dataclass(frozen=True)
 class SnapshotSource:
-    """One btrbk (or initrd) snapshot stream drained into one repository."""
+    """One btrbk (or initrd) snapshot stream, drained into one repository
+    or, with no repository, kept only as local recovery points."""
 
     label: str
-    repository: str
+    repository: str | None
     snapshot_directory: Path
     name_glob: str
     bind_path: Path | None
@@ -83,7 +84,9 @@ class BackupConfig:
     # declares it (modules/backup.nix, backupConfig.jobs).
     jobs: dict[str, Any]
 
-    def repository(self, name: str) -> Repository:
+    def repository(self, name: str | None) -> Repository:
+        if name is None:
+            raise ValueError("a local-only snapshot source has no repository")
         return self.repositories[name]
 
     def source(self, label: str) -> SnapshotSource:

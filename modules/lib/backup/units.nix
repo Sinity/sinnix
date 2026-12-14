@@ -12,6 +12,8 @@
   genomeSnapshots,
   polylogueArchive,
   polylogueArchiveSnapshots,
+  sinexState,
+  sinexStateSnapshots,
   developmentLabels,
   developmentVolume,
   dumpUnits,
@@ -131,6 +133,7 @@ in
       unitConfig.RequiresMountsFor =
         lib.optional (genomeRoot != null) genomeRoot
         ++ lib.optional (polylogueArchive != null) polylogueArchive.volume
+        ++ lib.optional (sinexState != null) sinexState.volume
         ++ lib.optional (developmentLabels != [ ]) developmentVolume;
     };
     execStart = sinnixBackup "take-snapshots";
@@ -141,6 +144,10 @@ in
         ++ lib.optional (
           polylogueArchive != null
         ) "${pkgs.coreutils}/bin/install -d -m 0750 ${polylogueArchiveSnapshots}"
+        # Sinex's cuts hold its keys and tokens: root only.
+        ++ lib.optional (
+          sinexState != null
+        ) "${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${sinexStateSnapshots}"
         ++ map (
           label:
           "${pkgs.coreutils}/bin/install -d -m 0750 -o root -g users ${

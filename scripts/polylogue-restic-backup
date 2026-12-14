@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Back up Polylogue's archive from its newest btrbk cut into restic, or restore and verify the newest snapshot
-# runtimeInputs: coreutils findutils gnugrep jq restic b3sum sqlite btrfs-progs util-linux diffutils
+# runtimeInputs: coreutils findutils gnugrep gnused jq restic b3sum sqlite btrfs-progs util-linux diffutils
 #
-# polylogue-restic-backup snapshot        back up the newest cut, once per cut
+# polylogue-restic-backup snapshot        back up each cut newer than the last one
+#                                         backed up, oldest first
 # polylogue-restic-backup restore-check   restore the newest snapshot to scratch
 #                                         and compare it with the cut it came from
 #
 # modules/backup-restic.nix runs both as root units and sets:
 #   RESTIC_REPOSITORY   the local restic repository
-#   ARCHIVE_ROOT        the live archive directory (for messages only)
+#   ARCHIVE_ROOT        the live archive subvolume
 #   SNAPSHOT_DIRECTORY  btrbk's read-only cuts of that archive
+#   MAX_CUT_AGE_SECONDS how old the newest cut may be while the archive
+#                       changed after it (snapshot only)
 #   RECEIPT_DIRECTORY   where each command publishes its JSON receipt
 #   RESTORE_SCRATCH     where restore-check restores (restore-check only)
 #   TZ                  UTC, so snapshot times compare as strings
@@ -53,49 +56,74 @@ cut_of='[(.tags // [])[] | select(startswith("cut:")) | ltrimstr("cut:")] | if l
 
 case "${1:-}" in
 snapshot)
-  cut=$(find "$SNAPSHOT_DIRECTORY" -mindepth 1 -maxdepth 1 -type d -name 'polylogue-archive.*' | sort | tail -n 1)
-  [[ -n "$cut" ]] || {
+  mapfile -t cuts < <(find "$SNAPSHOT_DIRECTORY" -mindepth 1 -maxdepth 1 -type d -name 'polylogue-archive.*' | sort)
+  ((${#cuts[@]} > 0)) || {
     echo "no cut of $ARCHIVE_ROOT in $SNAPSHOT_DIRECTORY" >&2
     exit 1
   }
-  name=$(basename -- "$cut")
+  # btrbk cuts the archive every six hours when it changed. A newest cut
+  # older than MAX_CUT_AGE_SECONDS while the archive changed after it means
+  # the cuts stopped; backing up the old cut again would hide that.
+  newest=${cuts[-1]}
+  created=$(btrfs subvolume show "$newest" | sed -n 's/^[[:space:]]*Creation time:[[:space:]]*//p')
+  age=$(($(date +%s) - $(date -d "$created" +%s)))
+  cut_generation=$(btrfs subvolume show "$newest" | sed -n 's/^[[:space:]]*Gen at creation:[[:space:]]*//p')
+  live_generation=$(btrfs subvolume show "$ARCHIVE_ROOT" | sed -n 's/^[[:space:]]*Generation:[[:space:]]*//p')
+  if ((age > MAX_CUT_AGE_SECONDS && live_generation > cut_generation)); then
+    echo "the newest cut $(basename -- "$newest") is ${age}s old and $ARCHIVE_ROOT changed after it; check btrbk.service" >&2
+    exit 1
+  fi
   restic snapshots --json >"$RUNTIME_DIRECTORY/before.json"
-  if jq -e --arg cut "$name" "any(.[]; ($cut_of) == \$cut)" "$RUNTIME_DIRECTORY/before.json" >/dev/null; then
-    echo "$name is already backed up" >&2
+  # Every cut newer than the newest one already backed up, oldest first, so
+  # snapshot times follow cut order and the restore check's newest snapshot
+  # is the newest cut. A cut older than the newest backed-up one stays out.
+  done_cut=$(jq -r "[.[] | $cut_of] | max // empty" "$RUNTIME_DIRECTORY/before.json")
+  pending=()
+  for cut in "${cuts[@]}"; do
+    name=$(basename -- "$cut")
+    [[ -n "$done_cut" && ! "$name" > "$done_cut" ]] || pending+=("$cut")
+  done
+  if ((${#pending[@]} == 0)); then
+    echo "$(basename -- "$newest") is already backed up" >&2
     exit 0
   fi
-  pin_cut "$cut"
-  # Each snapshot is taken from inside its cut, so it holds the archive's
-  # files at its root whatever the cut is named, and every cut is one
-  # series. With the newest snapshot as parent, restic reads only files whose
-  # size, times or inode changed; a btrbk cut keeps unchanged files' inodes
-  # and times. A -shm file is rebuilt by SQLite and is left out.
-  parent=()
   previous=$(jq -r 'max_by(.time) | .id // empty' "$RUNTIME_DIRECTORY/before.json")
-  [[ -z "$previous" ]] || parent=(--parent="$previous")
-  # restic exits non-zero when it could not read a file, and then writes no
-  # complete snapshot.
-  (cd "$cut" && restic backup --json "${parent[@]}" --tag="cut:$name" --exclude='*.db-shm' .) |
-    jq -c 'select(.message_type == "summary")' >"$RUNTIME_DIRECTORY/summary.json"
-  id=$(jq -er '.snapshot_id | strings | select(length > 0)' "$RUNTIME_DIRECTORY/summary.json")
-  # Read back from the repository: one snapshot carries this cut, and it is
-  # the one just created; every pack it uses is read and checked.
-  restic snapshots --json >"$RUNTIME_DIRECTORY/list.json"
-  jq -e --arg cut "$name" --arg id "$id" \
-    "[.[] | select(($cut_of) == \$cut)] | length == 1 and .[0].id == \$id" "$RUNTIME_DIRECTORY/list.json" >/dev/null
-  restic check --read-data "$id" >&2
-  repository_bytes=$(du -sb -- "$RESTIC_REPOSITORY" | cut -f1)
-  jq --arg cut "$name" --arg parent "$previous" --argjson repository_bytes "$repository_bytes" \
-    --slurpfile list "$RUNTIME_DIRECTORY/list.json" \
-    '{snapshot: .snapshot_id, cut: $cut, parent: (if $parent == "" then null else $parent end),
-      start: .backup_start, end: .backup_end,
-      seconds: .total_duration, files: .total_files_processed, bytes: .total_bytes_processed,
-      files_new: .files_new, files_changed: .files_changed, files_unmodified: .files_unmodified,
-      data_added: .data_added, data_added_packed: .data_added_packed,
-      snapshots: ($list[0] | length), repository_bytes: $repository_bytes}' \
-    "$RUNTIME_DIRECTORY/summary.json" |
-    publish "$RECEIPT_DIRECTORY/polylogue-backup.json"
-  cat "$RECEIPT_DIRECTORY/polylogue-backup.json"
+  for cut in "${pending[@]}"; do
+    name=$(basename -- "$cut")
+    pin_cut "$cut"
+    # Each snapshot is taken from inside its cut, so it holds the archive's
+    # files at its root whatever the cut is named, and every cut is one
+    # series. With the previous snapshot as parent, restic reads only files
+    # whose size, times or inode changed; a btrbk cut keeps unchanged files'
+    # inodes and times. A -shm file is rebuilt by SQLite and is left out.
+    parent=()
+    [[ -z "$previous" ]] || parent=(--parent="$previous")
+    # restic exits non-zero when it could not read a file, and then writes no
+    # complete snapshot.
+    (cd "$cut" && restic backup --json "${parent[@]}" --tag="cut:$name" --exclude='*.db-shm' .) |
+      jq -c 'select(.message_type == "summary")' >"$RUNTIME_DIRECTORY/summary.json"
+    id=$(jq -er '.snapshot_id | strings | select(length > 0)' "$RUNTIME_DIRECTORY/summary.json")
+    # Read back from the repository: one snapshot carries this cut, and it is
+    # the one just created; every pack it uses is read and checked.
+    restic snapshots --json >"$RUNTIME_DIRECTORY/list.json"
+    jq -e --arg cut "$name" --arg id "$id" \
+      "[.[] | select(($cut_of) == \$cut)] | length == 1 and .[0].id == \$id" "$RUNTIME_DIRECTORY/list.json" >/dev/null
+    restic check --read-data "$id" >&2
+    repository_bytes=$(du -sb -- "$RESTIC_REPOSITORY" | cut -f1)
+    jq --arg cut "$name" --arg parent "$previous" --argjson repository_bytes "$repository_bytes" \
+      --slurpfile list "$RUNTIME_DIRECTORY/list.json" \
+      '{snapshot: .snapshot_id, cut: $cut, parent: (if $parent == "" then null else $parent end),
+        start: .backup_start, end: .backup_end,
+        seconds: .total_duration, files: .total_files_processed, bytes: .total_bytes_processed,
+        files_new: .files_new, files_changed: .files_changed, files_unmodified: .files_unmodified,
+        data_added: .data_added, data_added_packed: .data_added_packed,
+        snapshots: ($list[0] | length), repository_bytes: $repository_bytes}' \
+      "$RUNTIME_DIRECTORY/summary.json" |
+      publish "$RECEIPT_DIRECTORY/polylogue-backup.json"
+    cat "$RECEIPT_DIRECTORY/polylogue-backup.json"
+    exec {pin}<&-
+    previous=$id
+  done
   ;;
 
 restore-check)

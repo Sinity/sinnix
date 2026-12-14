@@ -630,8 +630,9 @@ assert lib.assertMsg (
           '';
       # The Polylogue job's script against real restic and real btrfs cuts of
       # a fixture archive: a first snapshot, a repeated cut skipped, a second
-      # cut that reads only what changed, and the restore check comparing the
-      # newest snapshot with its cut.
+      # cut that reads only what changed, the restore check comparing the
+      # newest snapshot with its cut, stalled cuts failing the job, and two
+      # pending cuts backed up in order.
       resticPolylogue = pkgs.testers.runNixOSTest {
         name = "sinnix-backup-restic-polylogue";
         nodes.machine = {
@@ -675,7 +676,7 @@ assert lib.assertMsg (
               "env CREDENTIALS_DIRECTORY=/run/credentials RUNTIME_DIRECTORY=/run/job TZ=UTC "
               "RESTIC_REPOSITORY=/backup/polylogue ARCHIVE_ROOT=/mnt/k/archive "
               "SNAPSHOT_DIRECTORY=/mnt/k/.btrfs/polylogue-archive RECEIPT_DIRECTORY=/backup "
-              "RESTORE_SCRATCH=/scratch "
+              "RESTORE_SCRATCH=/scratch MAX_CUT_AGE_SECONDS=46800 "
           )
           def job(command):
               machine.succeed("rm -rf /run/job && mkdir -m 0700 /run/job")
@@ -709,8 +710,27 @@ assert lib.assertMsg (
           assert check["files"] == 5, check
           machine.succeed("test -z \"$(ls -A /scratch)\"")
 
+          # The archive changed after a newest cut older than the limit: the
+          # cuts stopped, and the job fails rather than finding nothing to do.
+          machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/segments/one.seg && sync")
+          machine.succeed("rm -rf /run/job && mkdir -m 0700 /run/job")
+          machine.fail(env.replace("MAX_CUT_AGE_SECONDS=46800", "MAX_CUT_AGE_SECONDS=0") + "polylogue-restic-backup snapshot")
+
+          # Two cuts taken since the last backup are both backed up, oldest first.
+          cut("20260101T120000+0000")
+          machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/segments/two.seg")
+          cut("20260101T180000+0000")
+          job("snapshot")
+          snapshots = json.loads(machine.succeed(
+              "RESTIC_PASSWORD_FILE=/etc/restic-fixture/password restic --repo=/backup/polylogue snapshots --json"
+          ))
+          cuts = [tag for s in sorted(snapshots, key=lambda s: s["time"]) for tag in s["tags"]]
+          assert cuts == [f"cut:polylogue-archive.20260101T{h}0000+0000" for h in ["00", "06", "12", "18"]], cuts
+          last = json.loads(machine.succeed("cat /backup/polylogue-backup.json"))
+          assert last["cut"] == "polylogue-archive.20260101T180000+0000" and last["snapshots"] == 4, last
+
           # A snapshot whose cut is gone cannot be compared, and says so.
-          machine.succeed("btrfs subvolume delete /mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260101T060000+0000")
+          machine.succeed("btrfs subvolume delete /mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260101T180000+0000")
           machine.fail(env + "polylogue-restic-backup restore-check")
         '';
       };

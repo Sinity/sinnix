@@ -27,6 +27,8 @@ let
     SNAPSHOT_DIRECTORY = "${polylogueArchive.volume}/.btrfs/polylogue-archive";
     RECEIPT_DIRECTORY = cfg.root;
     RESTORE_SCRATCH = "${realmRoot}/tmp/restic-restore-check";
+    # Two missed six-hour cuts, with an hour's slack.
+    MAX_CUT_AGE_SECONDS = toString (13 * 3600);
     # restic records snapshot times in the local zone; in UTC they order as
     # strings across a daylight-saving change.
     TZ = "UTC";
@@ -48,7 +50,13 @@ let
       unit = {
         restartIfChanged = false;
         requires = [ "restic-layout.service" ];
-        after = [ "restic-layout.service" ];
+        # A boot catch-up runs after btrbk's own catch-up cut, and the
+        # restore check after a backup queued with it; both use one lock.
+        after = [
+          "restic-layout.service"
+          "btrbk.service"
+        ]
+        ++ lib.optional (command == "restore-check") "polylogue-restic-backup.service";
         unitConfig.RequiresMountsFor = [
           cfg.root
           polylogueArchive.volume
@@ -56,9 +64,19 @@ let
       };
     }
     // lib.optionalAttrs (timer != null) { inherit timer; };
-  surface = name: {
+  # The health sweep flags a receipt that has not been rewritten within
+  # its budget, so a job that stops running is noticed, not only one that fails.
+  surface = name: receipt: staleAfterSeconds: {
     unit = "${name}.service";
     notifyOnFailure = true;
+    captures = [
+      {
+        name = name;
+        path = "${cfg.root}/${receipt}";
+        eventDriven = true;
+        inherit staleAfterSeconds;
+      }
+    ];
   };
 in
 {
@@ -143,8 +161,11 @@ in
               }
             ];
             sinnix.runtime.units = {
-              polylogue-restic-backup = surface "polylogue-restic-backup";
-              polylogue-restic-restore-check = surface "polylogue-restic-restore-check";
+              polylogue-restic-backup = surface "polylogue-restic-backup" "polylogue-backup.json" (30 * 3600);
+              # Weekly, so one late run is not stale.
+              polylogue-restic-restore-check =
+                surface "polylogue-restic-restore-check" "polylogue-restore-check.json"
+                  (8 * 86400);
             };
             # Creating the repository is a deliberate act, so a missing mount
             # or a wrong path fails the backup instead of starting a new series.
@@ -170,8 +191,9 @@ in
               '';
             };
           }
-          # btrbk cuts the archive at 00, 06, 12 and 18; the backup takes the
-          # newest cut once, so a boot catch-up after a run changes nothing.
+          # btrbk cuts the archive at 00, 06, 12 and 18; each run backs up
+          # every cut newer than the last one backed up, so a boot catch-up
+          # after a run changes nothing.
           (lib.sinnix.mkScheduledJob
             {
               unitName = "polylogue-restic-backup";
@@ -180,7 +202,7 @@ in
             }
             (
               polylogueUnit "Back up Polylogue's archive from its newest btrbk cut into restic" "snapshot" {
-                onCalendar = "*-*-* 06:30:00";
+                onCalendar = "*-*-* 00,06,12,18:30:00";
                 persistent = true;
               }
             )
@@ -192,9 +214,13 @@ in
               surface = config.sinnix.runtime.units.polylogue-restic-restore-check;
             }
             (
+              # Weekly, an hour after a backup, while its cut is still kept.
               polylogueUnit "Restore Polylogue's newest restic snapshot to scratch and compare it with its cut"
                 "restore-check"
-                null
+                {
+                  onCalendar = "Wed *-*-* 07:30:00";
+                  persistent = true;
+                }
             )
           )
         ]

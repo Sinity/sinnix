@@ -1,6 +1,6 @@
 # Backups
 
-The data products, Sinex and Polylogue, are backed up daily with restic into
+The data products, Sinex and Polylogue, are backed up four times a day with restic into
 repositories on Realm's drive (see "restic: Sinex and Polylogue"). Everything
 else is in Borg repositories on the HDD at `/outer-realm/backup/`, whose
 archive jobs are paused. Nothing is stored off-site.
@@ -61,14 +61,25 @@ requires it: systemd-tmpfiles refuses root- or `sinex`-owned paths below
 
 | Repository                        | Holds                                                                                            | Written by                                         |
 | --------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| `/realm/backup/restic/sinex`      | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest  | `sinex-backup` as the `sinex` user, daily at 04:30 |
-| `/realm/backup/restic/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest                                | the same run                                       |
-| `/realm/backup/restic/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-restic-backup` as root, daily at 06:30  |
+| `/realm/backup/restic/sinex`      | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest  | `sinex-backup` as the `sinex` user, at 04:30, 10:30, 16:30 and 22:30 |
+| `/realm/backup/restic/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest                                | the same run                                                         |
+| `/realm/backup/restic/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-restic-backup` as root, at 00:30, 06:30, 12:30 and 18:30  |
 
 All three use one password, the agenix secret `restic-password`; Polylogue's
-job and Sinex's units receive it as a systemd credential. Both timers are
-persistent, so a run missed while the machine was off starts at boot. Both
-run at idle I/O and CPU priority.
+job and Sinex's units receive it as a systemd credential. All four timers
+(two backups, two weekly restore checks) are persistent, so a run missed
+while the machine was off starts at boot. The backups run at idle I/O and CPU
+priority. A Sinex run takes four to five minutes and reads about 33 GB; a
+Polylogue run takes two to three minutes and reads the whole archive (about
+100 GB) back from the repository to check its packs.
+
+**Freshness.** The health sweep alerts, like a failed unit, when a receipt
+is not rewritten in time: `polylogue-backup.json` and Sinex's
+`latest-complete.json` after 30 hours, the two restore-check receipts after
+eight days. A job that stops running is noticed as well as one that fails.
+The sweep reads only each file's time: Sinex's artifact directory carries an
+execute-only ACL entry for the operator, and `latest-complete.json` is a link
+into a private run directory, so the sweep takes the link's own time.
 
 `pkgs.restic` on this host is Sinex's restic package
 (`flake/overlay/package/restic.nix`): restic with its local backend also
@@ -88,12 +99,15 @@ hold. A failed run keeps its staging directory and hold under
 run and `latest-complete.json` the last completed pair. Sinex's
 `docs/operations.md` ("The deployed archive pair") is the full contract.
 
-**Polylogue.** The job takes the newest btrbk cut of the archive subvolume
+**Polylogue.** The job backs up every btrbk cut of the archive subvolume
 (`/mnt/nvme-1tb/.btrfs/polylogue-archive/`; btrbk cuts it at 00, 06, 12 and
-18 when it changed), holds a shared lock on it so the count-based deletion
-passes it over, and backs it up from inside the cut, so every snapshot holds
-the archive's files at its root and all cuts form one series. Each snapshot
-carries a `cut:` tag; a cut already backed up is skipped. The newest earlier
+18 when it changed) newer than the newest cut already backed up, oldest first,
+so snapshot times follow cut order. It holds a shared lock on each cut so the
+count-based deletion passes it over, and backs it up from inside the cut, so
+every snapshot holds the archive's files at its root and all cuts form one
+series. Each snapshot carries a `cut:` tag. When the newest cut is more than
+13 hours old (two missed cuts) and the live archive changed after it, the job
+fails instead of reporting nothing to do: the cuts have stopped. The previous
 snapshot is the parent, so restic reads only files whose size, times or inode
 changed; a cut keeps unchanged files' inodes and times, so unchanged segments
 are not read again. `-shm` files are left out. The index and staging scratch
@@ -110,8 +124,10 @@ strings.
 **Retention.** Nothing runs `restic forget`, so every snapshot is kept;
 nothing deletes a recovery point by age. Unchanged chunks are stored once, so
 the repositories grow by what changed: the bytes appended to segments, the
-changed database chunks and each day's Sinex dump. Removing old recovery
-points is a deliberate act: `restic forget <id>` followed by `restic prune`.
+changed database chunks and each run's Sinex dump. In December 2026 Polylogue
+added about 1.2 GB a day and Sinex about 1 GB per daily run. Removing old
+recovery points is a deliberate act: `restic forget <id>` followed by
+`restic prune`; a retention policy is the operator's decision.
 
 **First run** after an activation that adds these units:
 
@@ -127,14 +143,16 @@ The two init units create the repositories once and do nothing when they
 exist; nothing else creates a repository, so a missing mount or a wrong path
 fails the backup instead of starting an empty series elsewhere.
 
-**Restore checks.** Each is one declared operation and writes a receipt.
+**Restore checks.** Each runs weekly on its own timer, ordered after a backup
+queued with it (the backup's `restic check` takes the repository's exclusive
+lock), is one declared operation, and writes a receipt.
 
 - `backup_restore_check_sinex` (`sinex-backup-restore-check.service`)
   restores the newest pair (the main snapshot of the newest hold that has
   exactly one keys snapshot) into
   `/var/lib/sinex-current/daemon/backup-restore-check/`, requires both
   manifests to be identical and name that hold, and checks every manifest
-  file by length and BLAKE3. Receipt:
+  file by length and BLAKE3. Thursday 07:30. Receipt:
   `/var/lib/sinex-current/daemon/backups/latest-restore-check.json`.
 - `backup_restore_check_polylogue` (`polylogue-restic-restore-check.service`)
   restores the newest snapshot into `/realm/tmp/restic-restore-check/` and
@@ -142,9 +160,9 @@ fails the backup instead of starting an empty series elsewhere.
   same BLAKE3 hashes; every database naming the archive identity in
   `archive.json` and passing `quick_check`; each segment at least as long as
   the committed length `inputs.db` records. It reports each database's commit
-  number. Receipt: `/realm/backup/restic/polylogue-restore-check.json`. The
-  cut must still exist (btrbk keeps eight, two days); otherwise run the
-  backup first.
+  number. Wednesday 07:30. Receipt:
+  `/realm/backup/restic/polylogue-restore-check.json`. The cut must still
+  exist (btrbk keeps eight, two days); otherwise run the backup first.
 
 Both checks read the repository directly and remove their scratch copy.
 
@@ -156,13 +174,49 @@ restic --repo=/realm/backup/restic/polylogue snapshots
 restic --repo=/realm/backup/restic/polylogue restore <id> --target=/realm/tmp/restore/archive
 ```
 
-A Polylogue snapshot restores as the contents of `archive/`; a restore is
-putting `archive/` back and starting the daemon (Polylogue's
-`docs/installing.md`, "Backup and restore"). A Sinex restore takes the main
-and keys snapshots of one hold, restores both into one directory (they land
-as `main/` and `keys/`) and follows Sinex's `docs/operations.md`
-("Restore"). `docs/key-recovery.md` covers recovering the password without
-this machine.
+**Polylogue restore.** A snapshot restores as the contents of `archive/`
+(Polylogue's `docs/installing.md`, "Backup and restore").
+
+1. Stop the daemon, the archive's only writer:
+   `systemctl --user stop polylogue-live`. Hooks and browser capture are thin
+   clients: while it is stopped they keep writing to their spools under
+   `~/.local/state/polylogue`, outside the archive, and the daemon takes them
+   in when it starts. Stop the btrbk and restic timers too, so no cut or
+   backup reads a half-restored archive.
+2. The archive must be a Btrfs subvolume at its path,
+   `/mnt/nvme-1tb/state/polylogue/data/polylogue/archive`, owned by the
+   operator, mode 0700: btrbk cuts that subvolume, and a plain directory
+   there would leave Polylogue without cuts or restic backups. Move the old
+   one aside (`mv archive archive.before-restore`), then
+   `btrfs subvolume create archive`, then give it to the operator with mode
+   0700.
+3. Restore into it as root: `restic restore <id> --target=<that path>`;
+   restic keeps the recorded owners and modes.
+4. Start the daemon and run `polylogue status --verify`. Remove the set-aside
+   copy once the restored archive serves.
+
+**Sinex restore.** Take the main and keys snapshots of one hold, restore both
+into one directory (they land as `main/` and `keys/`) and follow Sinex's
+`docs/operations.md` ("Restore"). First stop `sinex-backup.timer` (and the
+restore check's timer), so no backup takes a hold against the stopped or
+half-restored deployment, and start them again after Sinex serves. On this
+host the parts go back to:
+
+| Restored path                               | Host path                                                                            | Owner and mode                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| `main/sinex.dump`, `keys/data-keys.dump`    | the database, through `sinexd admin restore-database --from <restore directory>`     | PostgreSQL superuser                                |
+| `main/segments/`                            | `/var/lib/sinex-current/daemon/store/segments/`                                      | `sinex:sinex`, directory 0770, files 0600           |
+| `main/producers/session-sinnix-prime/`      | the session producer's state, `/var/lib/sinex-current/session/`: `positions/`, and `spool/<n>` to the input that entry `n` of its `bindings.json` names (`session/spool/<name>`) | the operator, directories 0700, files 0600 |
+| `main/local-sources/`                       | the daemon's own capture spools: `spool/<n>` to the input that entry `n` of its `bindings.json` names (`/var/lib/sinex-current/daemon/spool/journald`, `.../telemetry`) | `sinex:sinex`, `journald` 0755, `telemetry` 0770 |
+
+Producer state is optional: without it producers start over from their
+sources. Commits Sinex acknowledged after the backup's hold are lost; a
+producer resends only what is still in its source or spool, so data whose
+source cannot be read again (clipboard, notifications, window focus, journal
+entries already rotated away) is gone. Restoring the newest of the four daily
+pairs bounds that loss to about six hours.
+
+`docs/key-recovery.md` covers recovering the password without this machine.
 
 **Off-site.** None yet. Adding a destination means a second repository there,
 filled with `restic copy` from each local repository after its snapshot, or
@@ -172,9 +226,21 @@ and file names are encrypted before they leave.
 ### Retained Sinex deployments
 
 Stopped Sinex deployments listed in `sinnix.services.sinex.retainedStores`
-(today `/var/lib/sinex/old-2026-10-26`) are archived whole by the
-`borgbackup-job-sinex-blobs` job until their import into the running Sinex has
-been compared.
+(none today) are archived whole by the `borgbackup-job-sinex-blobs` job until
+their import into the running Sinex has been compared.
+
+### Local Sinex cuts
+
+btrbk also cuts Sinex's current state, the Kingston volume's `sinex`
+subvolume mounted at `/var/lib/sinex-current` (database cluster, daemon
+state, store and session state), into `/mnt/nvme-1tb/.btrfs/sinex/` (root
+only, 0700) with the other sources at 00, 06, 12 and 18. `take-snapshots`
+keeps the newest eight. No Borg series reads them; they are local,
+crash-consistent recovery points on the same drive, and the restic pair is
+the backup. Each cut pins the database pages PostgreSQL rewrites until it is
+deleted, two days later. To return to one, stop `sinexd`, `sinex-nats` and
+`postgresql`, move the subvolume aside and put a writable snapshot of the cut
+in its place.
 
 ## Retention
 
@@ -247,8 +313,9 @@ paths. Neither measurement establishes that a directory is disposable.
 | `/realm`                                      | btrbk read-only snapshot, archived by the Borg job                                                                                                                              | snapshots 00/06/12/18:00, drain nightly 03:05    | `borg-realm-v2`                                               |
 | `/persist`                                    | btrbk read-only snapshot, archived by the Borg job                                                                                                                              | same as `/realm`                                 | `borg-persist-v1`                                             |
 | HDD genome workspace                          | dedicated btrbk cut, archived independently of `/realm`                                                                                                                         | six-hour cuts only when changed, drained nightly | `borg-realm-v2`, `genome-*` series                            |
-| Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), snapshotted into two restic repositories (see "restic" above)          | daily 04:30                                      | restic `sinex`, `sinex-keys` on `/realm`                      |
-| Polylogue archive, restic                     | the newest btrbk cut of `archive/`, snapshotted into restic (see "restic" above)                                                                                                | daily 06:30                                      | restic `polylogue` on `/realm`                                |
+| Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), snapshotted into two restic repositories (see "restic" above)          | 04:30, 10:30, 16:30, 22:30                       | restic `sinex`, `sinex-keys` on `/realm`                      |
+| Running Sinex, local cuts                     | btrbk read-only snapshot of `/var/lib/sinex-current`, the newest eight kept (see "Local Sinex cuts")                                                                            | 00/06/12/18:00                                   | none, same drive                                              |
+| Polylogue archive, restic                     | every btrbk cut of `archive/`, snapshotted into restic (see "restic" above)                                                                                                     | 00:30, 06:30, 12:30, 18:30                       | restic `polylogue` on `/realm`                                |
 | Retained Sinex deployments                    | the whole stopped deployment read in place, its PostgreSQL cluster included                                                                                                     | nightly coordinator                              | `borg-sinex-blobs-v1`                                         |
 | Polylogue state                               | hooks archived directly from a read-only snapshot of its subvolume                                                                                                              | nightly coordinator                              | `borg-polylogue-state-v1`                                     |
 | Purchased embedding vectors                   | the purchased stores on `/neo-outer-realm/archive/polylogue/embeddings`, in the same archive as Polylogue state; they never change, so Borg stores them once                    | nightly coordinator                              | `borg-polylogue-state-v1`                                     |
@@ -569,8 +636,9 @@ equality also requires no itemized changes or deletion entries. Record source
 and destination identities before and after, and keep the source stable during
 the comparison. This checks a tree copy, not a Borg archive.
 
-- **Notifications.** A failed backup unit raises a critical desktop
-  notification, repeated daily while it stays failed.
+- **Notifications.** A failed backup unit, `btrbk.service` included, raises
+  a critical desktop notification, repeated daily while it stays failed. So
+  does a stale restic receipt (see "Freshness").
 - **Do not trust `systemctl --failed` alone.** Every NixOS switch resets the
   failed state of all units. Use the health sweep's view
   (`sinnix status`) or the journal.
@@ -583,12 +651,18 @@ the comparison. This checks a tree copy, not a Borg archive.
 
 ## Checks that run on their own
 
-| Check                    | Unit                              | When                             | What it shows                                                                                                                                |
-| ------------------------ | --------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Repository integrity     | `borgbackup-verify`               | Sunday 13:00                     | Borg's segment CRCs, advanced in time-limited partial passes                                                                                 |
-| `/realm` coverage sample | `borgbackup-coverage-audit-realm` | nightly when due, at most weekly | all paths and metadata match, plus up to 128 files / 1 GiB of contents compared                                                              |
-| Beads restore check      | `sinnix-borg-beads-check`         | Thursday 12:00                   | every task database restored from the latest realm archive and opened offline; waits up to three hours for the Borg lock and fails past that |
-| Sealed telemetry         | `machine-telemetry-seal`          | Sunday 04:30                     | each sealed SQLite file passes a structural check once                                                                                       |
+| Check                    | Unit                                    | When                                       | What it shows                                                                                                                                |
+| ------------------------ | --------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Polylogue restic restore | `polylogue-restic-restore-check`        | Wednesday 07:30                            | the newest snapshot restores to the same bytes as its cut; identity, `quick_check`, segment lengths                                          |
+| Sinex restic restore     | `sinex-backup-restore-check`            | Thursday 07:30                             | the newest pair restores and every manifest file matches by length and BLAKE3                                                                |
+| restic receipt freshness | health sweep                            | every minute                               | backup receipts younger than 30 hours, restore-check receipts younger than eight days                                                        |
+| Sealed telemetry         | `machine-telemetry-seal`                | Sunday 04:30                               | each sealed SQLite file passes a structural check once                                                                                       |
+| Repository integrity     | `borgbackup-verify`                     | paused with archives; Sunday 13:00 when on | Borg's segment CRCs, advanced in time-limited partial passes                                                                                 |
+| `/realm` coverage sample | `borgbackup-coverage-audit-realm`       | paused with archives                       | all paths and metadata match, plus up to 128 files / 1 GiB of contents compared                                                              |
+| Beads restore check      | `sinnix-borg-beads-check`               | paused with archives; Thursday 12:00 when on | every task database restored from the latest realm archive and opened offline; waits up to three hours for the Borg lock and fails past that |
+
+While `sinnix.backup.archive.enable` is false, as on sinnix-prime today, the
+three Borg checks have no timer and run only when started by hand.
 
 The coverage sample checks only the newest archive, so files that exist only
 in older archives are covered by the repository check, not by a content

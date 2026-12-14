@@ -585,6 +585,17 @@ def newest_mtime(path: Path, budget: int = PROBE_STAT_BUDGET) -> MtimeObservatio
         root = path.stat()
     except FileNotFoundError:
         return MtimeObservation(None, True, "missing")
+    except PermissionError:
+        # A receipt published by replacing a link into a private directory
+        # (Sinex's latest-complete.json): the sweep may see the link but not
+        # its target, and the link's own time is when it was published.
+        try:
+            link = path.lstat()
+        except OSError:
+            return MtimeObservation(None, False, "stat-error")
+        if stat.S_ISLNK(link.st_mode):
+            return MtimeObservation(link.st_mtime, True)
+        return MtimeObservation(None, False, "stat-error")
     except OSError:
         return MtimeObservation(None, False, "stat-error")
     if stat.S_ISREG(root.st_mode):

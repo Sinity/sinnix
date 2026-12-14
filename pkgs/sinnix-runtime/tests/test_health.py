@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -823,6 +824,37 @@ def test_newest_mtime_handles_file_lane_paths(tmp_path):
     missing = newest_mtime(tmp_path / "absent.jsonl")
     assert missing.newest_mtime is None
     assert missing.complete and missing.reason == "missing"
+
+
+def test_newest_mtime_reads_a_link_into_a_private_directory(tmp_path, monkeypatch):
+    private = tmp_path / "run" / "complete.json"
+    private.parent.mkdir()
+    private.write_text("{}")
+    link = tmp_path / "latest-complete.json"
+    link.symlink_to("run/complete.json")
+    os.utime(link, (1_700_000_000, 1_700_000_000), follow_symlinks=False)
+    original = Path.stat
+
+    def denied(self, *args, **kwargs):
+        if self == link and kwargs.get("follow_symlinks", True):
+            raise PermissionError(13, "Permission denied", str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    result = health.newest_mtime(link)
+    assert result.complete
+    assert result.newest_mtime == 1_700_000_000
+
+    plain = tmp_path / "plain.json"
+    plain.write_text("{}")
+    monkeypatch.setattr(
+        Path,
+        "stat",
+        lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "denied"))
+        if self == plain
+        else original(self, *a, **k),
+    )
+    assert health.newest_mtime(plain).reason == "stat-error"
 
 
 def test_newest_mtime_marks_populated_directory_fanout_incomplete(tmp_path):

@@ -51,6 +51,8 @@ let
   inherit (backupCfg) polylogueArchive;
   polylogueArchiveSnapshots =
     if polylogueArchive == null then null else "${polylogueArchive.volume}/.btrfs/polylogue-archive";
+  inherit (backupCfg) sinexState;
+  sinexStateSnapshots = if sinexState == null then null else "${sinexState.volume}/.btrfs/sinex";
   polylogueHourlyDatabases = [
     "inputs"
     "authored"
@@ -419,6 +421,22 @@ let
         local_snapshots = localSnapshots;
       };
     }
+    # Local recovery points only: no Borg series reads them, and
+    # take-snapshots keeps the newest by count.
+    // lib.optionalAttrs (sinexState != null) {
+      sinex = {
+        repository = null;
+        snapshot_directory = sinexStateSnapshots;
+        name_glob = "sinex.*";
+        bind_path = null;
+        archive_prefix = "sinex";
+        replacement_suffix = "";
+        coverage = null;
+        create_check = false;
+        files_cache_suffix = null;
+        local_snapshots = localSnapshots;
+      };
+    }
     // lib.mapAttrs (label: _path: {
       repository = "realm";
       snapshot_directory = "${developmentVolume}/.btrfs/${label}";
@@ -624,6 +642,14 @@ let
         group polylogue-archive
         snapshot_preserve_min all
   ''
+  + lib.optionalString (sinexState != null) ''
+    volume ${sinexState.volume}
+      snapshot_dir .btrfs/sinex
+      subvolume ${sinexState.subvolume}
+        snapshot_name sinex
+        group sinex
+        snapshot_preserve_min all
+  ''
   + lib.concatStrings (
     lib.mapAttrsToList (label: path: ''
       volume ${developmentVolume}
@@ -701,6 +727,23 @@ in
       default = null;
       description = "Btrfs volume and relative subvolume when the live Polylogue archive is outside the Realm snapshot.";
     };
+    sinexState = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            volume = lib.mkOption { type = lib.types.path; };
+            subvolume = lib.mkOption { type = lib.types.str; };
+          };
+        }
+      );
+      default = null;
+      description = ''
+        Btrfs volume and relative subvolume of Sinex's current state (database
+        cluster, daemon state and store), cut with the other btrbk sources as
+        local, crash-consistent recovery points. Sinex's own restic backup is
+        its archive.
+      '';
+    };
     genomeRoot = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -741,7 +784,7 @@ in
 
           sinnix.runtime.units = {
             borgbackup-drain-coordinator = watchedUnit "borgbackup-drain-coordinator" { };
-            btrbk = backupUnit "btrbk" {
+            btrbk = watchedUnit "btrbk" {
               captures = lib.optional (backupCfg.genomeRoot != null) (
                 capture "genome-acquisition-inventory" genomeAcquisitionInventory
                   borgAcquisitionObservationMaxAgeSec
@@ -837,6 +880,8 @@ in
           genomeSnapshots
           polylogueArchive
           polylogueArchiveSnapshots
+          sinexState
+          sinexStateSnapshots
           dumpUnits
           archiveUnits
           finalUnits

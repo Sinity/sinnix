@@ -13,8 +13,9 @@
 #                sets the attribute so every file the cluster creates inherits it)
 #
 # Sinex's own sinex-backup.service prepares its backup and archives it into
-# two restic repositories (main, keys) under sinnix.backup.restic.root, daily
-# at idle priority. modules/backup-restic.nix owns that directory.
+# two restic repositories (main, keys) under sinnix.backup.restic.root, four
+# times a day, and its restore check runs weekly. modules/backup-restic.nix
+# owns that directory.
 #
 # Sinex's module sets restartIfChanged on sinexd and sinex-nats, so an
 # activation that changes either unit (a Sinex bump changes sinexd's start
@@ -132,7 +133,8 @@ in
         passwordFile = secrets.restic-password;
         # The same restic as Polylogue's backup (flake/overlay/package/restic.nix).
         resticPackage = pkgs.restic;
-        startAt = "*-*-* 04:30:00";
+        # A run takes four to five minutes.
+        startAt = "*-*-* 04,10,16,22:30:00";
       };
     };
 
@@ -185,7 +187,10 @@ in
       # core.nix's mode on the same directory cannot cut the entry.
       ++ lib.optional (
         restic.enable && lib.hasPrefix "${config.sinnix.paths.realmRoot}/" restic.root
-      ) "a+ ${config.sinnix.paths.realmRoot} - - - - u:${config.services.sinex.user}:--x,m::--x";
+      ) "a+ ${config.sinnix.paths.realmRoot} - - - - u:${config.services.sinex.user}:--x,m::--x"
+      # The operator's health sweep stats the backup receipts by name; it may
+      # pass through the private artifact directory but not list or read it.
+      ++ lib.optional restic.enable "a+ ${config.services.sinex.backup.artifactDir} - - - - u:${operator}:--x,m::--x";
     sinnix.persistence.home.directories = lib.optional (lib.hasPrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir) (
       lib.removePrefix "${config.users.users.${operator}.home}/" config.services.sinex.session.stateDir
     );
@@ -215,10 +220,37 @@ in
         notifyOnFailure = true;
       };
     }
-    // lib.genAttrs backupUnits (name: {
-      unit = "${name}.service";
-      notifyOnFailure = true;
-    });
+    # A receipt not rewritten within its budget means the job stopped
+    # running. latest-complete.json is a link replaced when a pair completes;
+    # the sweep reads the link's own time. The restore check runs weekly, so
+    # one late run is not stale.
+    // lib.genAttrs backupUnits (
+      name:
+      let
+        receipt =
+          {
+            sinex-backup = {
+              file = "latest-complete.json";
+              staleAfterSeconds = 30 * 3600;
+            };
+            sinex-backup-restore-check = {
+              file = "latest-restore-check.json";
+              staleAfterSeconds = 8 * 86400;
+            };
+          }
+          .${name} or null;
+      in
+      {
+        unit = "${name}.service";
+        notifyOnFailure = true;
+        captures = lib.optional (receipt != null) {
+          inherit name;
+          inherit (receipt) staleAfterSeconds;
+          path = "${config.services.sinex.backup.artifactDir}/${receipt.file}";
+          eventDriven = true;
+        };
+      }
+    );
 
     # services.sinex.session owns the user unit, including unlimited retries.
     # Slow retries on this host and stage files on the store filesystem.
@@ -271,15 +303,30 @@ in
         unitConfig.RequiresMountsFor = [ root ];
       };
     }
-    // lib.genAttrs backupUnits (_: {
-      requires = [ "restic-layout.service" ];
-      after = [ "restic-layout.service" ];
-      unitConfig.RequiresMountsFor = [
-        root
-        config.services.sinex.backup.artifactDir
-      ];
-    });
-    # A run missed while the machine was off starts at the next boot.
-    systemd.timers = lib.mkIf restic.enable { sinex-backup.timerConfig.Persistent = true; };
+    // lib.genAttrs backupUnits (
+      name:
+      {
+        requires = [ "restic-layout.service" ];
+        after = [ "restic-layout.service" ];
+        unitConfig.RequiresMountsFor = [
+          root
+          config.services.sinex.backup.artifactDir
+        ];
+      }
+      // lib.optionalAttrs (name == "sinex-backup-restore-check") {
+        startAt = "Thu *-*-* 07:30:00";
+        after = [
+          "restic-layout.service"
+          "sinex-backup.service"
+        ];
+      }
+    );
+    # A run missed while the machine was off starts at the next boot. The
+    # restore check runs weekly between backups, after any backup queued with
+    # it: restic's check in the backup takes the repository's exclusive lock.
+    systemd.timers = lib.mkIf restic.enable {
+      sinex-backup.timerConfig.Persistent = true;
+      sinex-backup-restore-check.timerConfig.Persistent = true;
+    };
   };
 }

@@ -141,6 +141,11 @@ in
     volume = kingstonMount;
     subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
   };
+  # /var/lib/sinex-current is the volume's top-level `sinex` subvolume.
+  sinnix.backup.sinexState = {
+    volume = kingstonMount;
+    subvolume = "sinex";
+  };
   # 2026-11-23: the operator turned archive backups off for now. Borg units
   # stay defined for manual starts; btrbk snapshots keep their schedule.
   sinnix.backup.archive.enable = false;
