@@ -2411,3 +2411,27 @@ def test_previous_unit_is_stopped_before_existing_scratch_is_refused(
     ]
     assert original.read_text() == "previous job bytes"
     assert fake_systemd.run_argv() == []
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [({}, "CARGO_BUILD_JOBS=6"), ({"CARGO_BUILD_JOBS": "2"}, "CARGO_BUILD_JOBS=2")],
+    ids=["default", "declared"],
+)
+def test_cargo_parallelism_is_bounded_unless_declared(
+    tmp_path: Path,
+    fake_systemd: FakeSystemd,
+    fake_pueue: FakePueue,
+    environment: dict[str, str],
+    expected: str,
+) -> None:
+    launch = write_launch(
+        tmp_path,
+        pool="compile",
+        environment={"PATH": os.environ["PATH"], **environment},
+    )
+
+    assert main([str(launch)]) == 0
+
+    settings = [a for a in fake_systemd.run_argv() if a.startswith("--setenv=CARGO")]
+    assert settings == [f"--setenv={expected}"]

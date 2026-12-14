@@ -115,7 +115,8 @@ allowance as a setting, `MemoryMax` goes and that setting carries 9 GiB.
 subtree before it reaches the hard cap. Reclaim at the ceiling acts within
 the agent subtree. Each agentctl job unit carries `MemoryMax=10G` (`run.py`)
 unless its descriptor declares its own, so one job cannot take the whole
-ceiling. `agent-tool.slice`, which holds commands agents run directly, has
+ceiling, and `CARGO_BUILD_JOBS=6` unless its descriptor sets or unsets
+one. `agent-tool.slice`, which holds commands agents run directly, has
 `MemoryHigh=8G`, `CPUWeight=50` and `IOWeight=50` against the job plane and
 agent CLIs, and each tool command gets `CARGO_BUILD_JOBS=4` unless it sets
 one (`scripts/agent-tool-command`). A direct cargo build is thus throttled

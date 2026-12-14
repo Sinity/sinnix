@@ -667,6 +667,12 @@ def _service_command(
     # unless its descriptor or invocation declares its own MemoryMax.
     if not any(setting.startswith("MemoryMax=") for setting in unit_properties):
         unit_properties = ("MemoryMax=10G", *unit_properties)
+    # Cargo otherwise starts one rustc per core (24) inside that ceiling.
+    # A descriptor that sets or unsets CARGO_BUILD_JOBS keeps its choice.
+    if "CARGO_BUILD_JOBS" not in environment and "CARGO_BUILD_JOBS" not in launch.get(
+        "unset_environment", ()
+    ):
+        environment = {**environment, "CARGO_BUILD_JOBS": "6"}
     properties = [
         f"RuntimeMaxSec={launch['timeout_seconds'] or 'infinity'}",
         "Type=exec",
