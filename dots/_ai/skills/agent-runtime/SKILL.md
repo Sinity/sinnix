@@ -25,13 +25,19 @@ wait does not kill the job. Inspect its native result/log before retrying.
 Resolve uncertain launch acknowledgement; reuse the original idempotency key
 where applicable. Cancel by identity and check the outcome. For delay use
 queue occupancy, native events and journal; do not repeatedly poll completed
-records.
+records. GitHub event subscriptions are unavailable (403): block on hosted
+checks with `gh pr checks N --watch --required` or `gh run watch <run>`,
+never a polling loop.
 
 A verification should refer to a stable source identity. Keep the tested
 checkout unchanged during that check, or verify an isolated revision rather
 than stopping unrelated writers. Distinguish actual test results from their
-applicability. `agentctl worktree clean` checks publication, process/job use
-and local edits; use it to retire finished checkouts. `job clean` removes
+applicability. Put worker worktrees under
+`/mnt/nvme-1tb/development/worktree/<name>` (Unix socket paths must stay at
+or under 107 bytes) and lock each with `git worktree lock --reason <why>`.
+Retire a finished checkout with
+`agentctl worktree clean <project> --path <checkout>`; it checks publication,
+process/job use and local edits. Always pass `--path`. `job clean` removes
 terminal queue rows while retaining result evidence. Temporary scratch follows
 its execution lifetime; keep only useful results.
 

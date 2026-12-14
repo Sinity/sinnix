@@ -53,7 +53,8 @@ state in notes, wrappers or registries.
   overlap and cost. Prefer general native tools and discoverable skills over
   new specialized coordination machinery.
 - Run short commands directly; use declared AgentCTL operations for heavy,
-  detached or resource-shared jobs. Discover syntax via help. Resolve uncertain
+  detached or resource-shared jobs. Every compiler or test run is
+  resource-shared. Discover syntax via help. Resolve uncertain
   actions before retrying. Use blocking waits, not polling loops; continue
   independent work while checks run.
 - Verify finished work against its actual acceptance and exact source identity;
@@ -69,7 +70,8 @@ state in notes, wrappers or registries.
 - Leave a compact handoff only when work really needs continuation. Link native
   results rather than duplicate them. Clean execution-owned scratch on normal
   or abnormal completion. Retain compact evidence with its owner, not another
-  full database or build tree. Use `$TMPDIR`, not ad hoc permanent directories.
+  full database or build tree. Use `$TMPDIR`, not ad hoc permanent directories,
+  but put worktrees under `/mnt/nvme-1tb/development/worktree/<name>`.
 
 ## Evidence, privacy and communication
 

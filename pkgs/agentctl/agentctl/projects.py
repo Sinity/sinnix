@@ -81,6 +81,7 @@ _OPERATION_FIELDS = frozenset(
         "environment",
         "announce",
         "retry_after_reboot",
+        "singleton",
     }
 )
 #: An operation's declared memory envelope, in MiB. One key today; the table
@@ -205,6 +206,9 @@ class ProjectOperation:
     # which other announced jobs are queued or running, and for whom.
     announce: bool = False
     retry_after_reboot: bool = False
+    # At most one unfinished job of this operation per project: `job start`
+    # refuses another.
+    singleton: bool = False
 
     def catalog_row(self) -> dict[str, Any]:
         return {
@@ -220,6 +224,7 @@ class ProjectOperation:
             "unit_properties": list(self.unit_properties),
             "announce": self.announce,
             "retry_after_reboot": self.retry_after_reboot,
+            "singleton": self.singleton,
         }
 
 
@@ -416,7 +421,7 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
         if definition["arguments"] not in ARGUMENTS_KINDS:
             raise ProjectConfigError(f"operations.{name}.arguments is invalid")
         fields["arguments"] = definition["arguments"]
-    for flag in ("announce", "retry_after_reboot"):
+    for flag in ("announce", "retry_after_reboot", "singleton"):
         if flag in definition:
             if not isinstance(definition[flag], bool):
                 raise ProjectConfigError(f"operations.{name}.{flag} must be a boolean")

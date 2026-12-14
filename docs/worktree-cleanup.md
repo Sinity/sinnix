@@ -1,7 +1,9 @@
 # Worktree cleanup
 
-`agentctl worktree clean PROJECT` removes registered non-main worktrees whose
-work is published. `--path CHECKOUT` limits the command to named checkouts.
+`agentctl worktree clean PROJECT --path CHECKOUT` removes the named
+registered worktree if its work is published; repeat `--path` for more.
+`--all` instead considers every registered non-main worktree of the project.
+The command refuses to run with neither.
 Locked worktrees and the project's own checkout stay in place.
 
 A checkout is published when its HEAD is in the default branch's history, its

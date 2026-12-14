@@ -152,7 +152,8 @@ def parser() -> argparse.ArgumentParser:
     worktree_verbs = worktree.add_subparsers(dest="worktree_verb", required=True)
     clean = worktree_verbs.add_parser(
         "clean",
-        help="retire published worktrees or release selected checkouts with branches intact",
+        help="retire the selected published worktrees (--path) or every one of the "
+        "project's (--all), or release selected checkouts with branches intact",
     )
     clean.add_argument("selector", nargs="?", metavar="project", help=PROJECT_HELP)
     clean.add_argument(
@@ -160,6 +161,11 @@ def parser() -> argparse.ArgumentParser:
         action="append",
         type=Path,
         help="select this registered checkout (repeatable)",
+    )
+    clean.add_argument(
+        "--all",
+        action="store_true",
+        help="consider every registered non-main worktree of the project",
     )
     clean.add_argument(
         "--checkout-only",
@@ -511,7 +517,17 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             f"{revision or 'no Git revision'}",
             file=sys.stderr,
         )
-        if arguments.if_idle and (active := launch.active_tasks(project, operation)):
+        active = (
+            launch.active_tasks(project, operation)
+            if arguments.if_idle or operation.singleton
+            else []
+        )
+        if active and not arguments.if_idle:
+            raise JobError(
+                f"{launch.label_for(project.project_id, operation.name)} is a "
+                f"singleton and task(s) {active} are still active"
+            )
+        if active:
             skipped = {
                 "skipped": True,
                 "label": launch.label_for(project.project_id, operation.name),
@@ -1118,6 +1134,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         and not arguments.path
     ):
         command_parser.error("--checkout-only requires at least one --path")
+    if (
+        arguments.verb == "worktree"
+        and arguments.worktree_verb == "clean"
+        and bool(arguments.path) == arguments.all
+    ):
+        command_parser.error(
+            "worktree clean needs either --path CHECKOUT or --all, not both"
+        )
     arguments.extra = extra
     out = Output(as_json=arguments.json)
     try:

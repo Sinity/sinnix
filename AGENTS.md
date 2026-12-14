@@ -88,13 +88,8 @@ this build declares version M" and keeps retrying with a growing delay
 `systemctl start sinex-schema-upgrade` and wait for it to finish (one
 transaction, possibly long), then `systemctl start sinexd`.
 
-A storage relocation is not finished while obsolete paths or avoidable
-copies remain. Resolve real source custody, copy and verify unique state,
-activate the intended layout, check normal consumers, and retire superseded
-mounts, staging trees and redundant recovery copies in that work. Keep the
-necessary independent backup and specifically unresolved unique material,
-not a perpetual migration quarantine. Use native temporary/job lifetimes
-rather than filesystem-wide permissions or another cleanup registry.
+Use native temporary/job lifetimes rather than filesystem-wide permissions
+or another cleanup registry.
 
 `README.md` is the overview; module headers and `docs/` hold architecture,
 `docs/agentctl.md` and tool help own operation syntax. Do not turn this file

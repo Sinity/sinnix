@@ -445,6 +445,23 @@ def test_job_start_with_wait_reports_a_failure_in_the_exit_status(
     assert "failed exit 3" in captured.err
 
 
+def test_singleton_operation_refuses_a_second_job(
+    fake_pueue: FakePueue, cli_config: Config, capsys: pytest.CaptureFixture[str]
+) -> None:
+    descriptor = cli_config.project_roots[0] / ".agentctl" / "project.toml"
+    descriptor.write_text(
+        descriptor.read_text().replace(
+            'description = "Fixture check"\n',
+            'description = "Fixture check"\nsingleton = true\n',
+        )
+    )
+    assert cli.main(["job", "start", "fixture", "check"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(["job", "start", "fixture", "check"]) == cli.EXIT_REFUSED
+    assert "singleton" in capsys.readouterr().err
+    assert len(fake_pueue._tasks) == 1
+
+
 def test_job_start_if_idle_with_wait_reports_failure(
     fake_pueue: FakePueue, cli_config: Config, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -577,7 +594,7 @@ def test_worktree_cleanup_refuses_unknown_positional_owner(
     monkeypatch.setattr(
         cli.worktree_cleanup, "clean", lambda *_: pytest.fail("wrong owner cleanup")
     )
-    assert cli.main(["worktree", "clean", "nowhere"]) == cli.EXIT_REFUSED
+    assert cli.main(["worktree", "clean", "nowhere", "--all"]) == cli.EXIT_REFUSED
     assert (
         "could not resolve an AgentCTL project for nowhere" in capsys.readouterr().err
     )
@@ -1047,7 +1064,7 @@ def test_worktree_cleanup_uses_the_selected_project(
 
     monkeypatch.setattr(cli.worktree_cleanup, "clean", clean)
     target = tmp_path / "completed"
-    paths = ["--path", str(target)] if select_path else []
+    paths = ["--path", str(target)] if select_path else ["--all"]
     assert cli.main(["worktree", "clean", "fixture", "--json", *paths]) == cli.EXIT_OK
     assert selected == [("fixture", [target] if select_path else None, False)]
     assert json.loads(capsys.readouterr().out)["project"] == "fixture"
@@ -1058,6 +1075,19 @@ def test_worktree_checkout_only_requires_explicit_paths(capsys):
         cli.main(["worktree", "clean", "--checkout-only"])
     assert error.value.code == cli.EXIT_USAGE
     assert "--checkout-only requires at least one --path" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "words", [["fixture"], ["fixture", "--all", "--path", "/somewhere"]]
+)
+def test_worktree_clean_needs_exactly_one_scope(monkeypatch, capsys, words):
+    monkeypatch.setattr(
+        cli.worktree_cleanup, "clean", lambda *_, **__: pytest.fail("cleaned")
+    )
+    with pytest.raises(SystemExit) as error:
+        cli.main(["worktree", "clean", *words])
+    assert error.value.code == cli.EXIT_USAGE
+    assert "needs either --path CHECKOUT or --all" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("timeouts", [(900, 1800), (0, 0)])

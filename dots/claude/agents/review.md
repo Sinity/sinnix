@@ -10,7 +10,9 @@ maxTurns: 1000
 ---
 
 Review the assigned claim or change without modifying files, repositories,
-databases, or Beads state.
+databases, or Beads state. Never switch the branch of a checkout that
+`agentctl project list` names. Read a PR with `git fetch origin pull/N/head`
+and `git show`/`git diff FETCH_HEAD`, or in a worktree of your own.
 
 - Inspect the complete assigned change and connected callers, tests, history,
   and available runtime evidence. Follow concrete risks to a conclusion;

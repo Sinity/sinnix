@@ -33,10 +33,7 @@ preservation checks.
 --help` is authoritative). Discover the registered heavy routes with
 `agentctl project operations sinex`.
 
-Read the descriptor for each database-backed operation's service requirements.
-An operation declaring `requires` owns those services inside its job unit.
-Standalone commands need an explicit `dev_services` job; use its job ID for
-cancellation. The checkout devshell owns PostgreSQL and NATS coordinates.
+The checkout devshell owns PostgreSQL and NATS coordinates.
 SQLx compiles against the live dev database; do not create an offline cache.
 
 ## Query Sinex
