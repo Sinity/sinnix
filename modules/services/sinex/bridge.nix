@@ -32,6 +32,7 @@
   config,
   helpers,
   inputs,
+  secretDeclarations,
   lib,
   options,
   pkgs,
@@ -91,7 +92,11 @@ let
 in
 {
   config = lib.mkIf (options.services ? sinex && cfg.enable) {
-    assertions = lib.optional shellExecution {
+    # Only an evaluation with the private declaration manifest (a host build
+    # or activation) materializes agenix secrets; a pure evaluation such as
+    # `sinnix check` declares none (flake/secret-declarations.nix), so there
+    # the credential's presence is undecidable rather than missing.
+    assertions = lib.optional (shellExecution && secretDeclarations != { }) {
       assertion = config.age.secrets ? sinex-nats-shell;
       message = "Sinnix Shell execution capture requires its dedicated Sinex reader credential.";
     };
