@@ -189,8 +189,9 @@ in
         # and a drop_caches timer manufactures the pressure it claims to relieve
         # since MemAvailable already counts reclaimable cache.
 
-        # systemd-oomd watches agent work only: agent-tool.slice and
-        # agent-ctl.slice carry ManagedOOMMemoryPressure (runtime-defaults).
+        # systemd-oomd watches disposable agent work only: agent-tool.slice
+        # and the build pools' slices carry ManagedOOMMemoryPressure
+        # (runtime-defaults; measure, system-build and agent-service are not).
         # At agent.slice's ceiling reclaim can thrash for hours without the
         # kernel killer firing (2026-12-14), so a stalled agent cgroup is
         # killed on pressure. No root, system or user-wide slice is watched,

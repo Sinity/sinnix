@@ -117,7 +117,7 @@ the agent subtree. Each agentctl job unit carries `MemoryMax=10G` (`run.py`)
 unless its descriptor declares its own, so one job cannot take the whole
 ceiling, and `CARGO_BUILD_JOBS=6` unless its descriptor sets or unsets
 one. `agent-tool.slice`, which holds commands agents run directly, has
-`MemoryHigh=8G`, `CPUWeight=50` and `IOWeight=50` against the job plane and
+`CPUWeight=50` and `IOWeight=50` against the job plane and
 agent CLIs, and each tool command gets `CARGO_BUILD_JOBS=4` unless it sets
 one (`scripts/agent-tool-command`). A direct cargo build is thus throttled
 rather than refused; heavy builds belong in a declared operation, whose pool
@@ -203,9 +203,16 @@ machine ran out.
 
 The kernel's killer acts only when reclaim fails, and a subtree at its
 ceiling can instead thrash for hours. `systemd-oomd` therefore watches
-`agent-tool.slice` and `agent-ctl.slice` (`ManagedOOMMemoryPressure=kill`):
-when one has stalled on memory for 60% of 30 seconds, it kills the child
-cgroup there with the most reclaim, a tool command's scope or a job's unit.
+`agent-tool.slice` and the build pools' slices under `agent-ctl.slice`
+(`ManagedOOMMemoryPressure=kill`): when one has stalled on memory for 80% of
+60 seconds, it kills the cgroup below it with the most reclaim, a tool
+command's scope or a job's unit. The `measure`, `service` and `system-build`
+pools are not watched, so a measurement never dies from its neighbours'
+pressure. Long-lived services agents use, the gateway's MCP server and the
+devkit database, run in `agent-service.slice`: inside the agent ceiling but
+never oomd's candidates. A first setting of 60% over 30 seconds, with an
+8 GiB `MemoryHigh` on `agent-tool.slice` that itself raised pressure, killed
+the gateway, the devkit database and a measurement within minutes.
 Nothing else is watched (`modules/profiles/workstation.nix`), so agent CLIs,
 the desktop and services are never its candidates. Its kills appear in
 `journalctl -u systemd-oomd`.

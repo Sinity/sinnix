@@ -100,14 +100,30 @@ rec {
   };
 
   # systemd-oomd kills the cgroup under one of these slices with the most
-  # reclaim once the slice has stalled on memory for 60% of 30 s. Only agent
-  # work is watched; agent CLIs and the desktop never are
-  # (modules/profiles/workstation.nix).
+  # reclaim once the slice has stalled on memory for 80% of 60 s. Only
+  # disposable agent work is watched: tool commands and the build pools.
+  # Agent CLIs, agent-run services (agent-service.slice), measurements,
+  # system builds and the desktop are never candidates
+  # (modules/profiles/workstation.nix). At 60% of 30 s it killed the agent
+  # gateway, the devkit database and a measurement within minutes.
   agentOomKill = {
     ManagedOOMMemoryPressure = "kill";
-    ManagedOOMMemoryPressureLimit = "60%";
-    ManagedOOMMemoryPressureDurationSec = "30s";
+    ManagedOOMMemoryPressureLimit = "80%";
+    ManagedOOMMemoryPressureDurationSec = "60s";
   };
+  # Pools whose jobs oomd may kill. A measurement must not die from its
+  # neighbours' pressure, and service and system-build jobs are not
+  # disposable.
+  agentOomKillPools = [
+    "codex"
+    "bulk"
+    "normal"
+    "interactive"
+    "shell-quick"
+    "shell-long"
+    "background"
+    "compile"
+  ];
   # The drive holding agent worktrees, target directories and scratch.
   agentDrive = "/mnt/nvme-1tb";
 
@@ -126,6 +142,9 @@ rec {
         "agent-tool"
         "agent-ctl"
         "agent-ctl-shell"
+        # Long-lived services agents use (the gateway's MCP server, the
+        # devkit database): inside the agent ceiling, never oomd's victims.
+        "agent-service"
         "desktop-shell"
         "background"
         "nix-build"
@@ -142,6 +161,7 @@ rec {
         "measure"
         "system-build"
       ]) (_: { })
+      // lib.genAttrs (map (pool: "agent-ctl-${pool}") agentOomKillPools) (_: agentOomKill)
       // lib.mapAttrs (
         name: mib:
         {
@@ -169,14 +189,13 @@ rec {
           MemorySwapMax = "3G";
         };
         # Commands agents run directly (builds that bypass agentctl's pools)
-        # yield to the job plane and agent CLIs and get their own lower
-        # throttle, so they stall themselves before the whole subtree.
+        # yield CPU and I/O to the job plane and agent CLIs. No MemoryHigh of
+        # their own: throttling at 8 GiB raised pressure until oomd killed;
+        # agent.slice's 13 GiB throttle bounds them.
         agent-tool = agentOomKill // {
           CPUWeight = 50;
           IOWeight = 50;
-          MemoryHigh = "8G";
         };
-        agent-ctl = agentOomKill;
       };
   };
 

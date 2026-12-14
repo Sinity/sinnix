@@ -35,7 +35,7 @@
         assert manager.overrideStrategy == "asDropin";
         assert lib.hasInfix "X-RestartIfChanged=false" manager.text;
         assert lib.hasInfix "tmpfs /run/devkit-pg tmpfs size=2G,noswap" host.environment.etc.fstab.text;
-        assert service.Slice == "agent-tool.slice";
+        assert service.Slice == "agent-service.slice";
         assert host.services.postgresql.finalPackage.outPath == postgres.outPath;
         assert lib.hasPrefix "${postgres}/bin/postgres " service.ExecStart;
         assert lib.hasInfix "-D /run/devkit-pg/data" service.ExecStart;

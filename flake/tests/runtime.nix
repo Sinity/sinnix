@@ -592,7 +592,7 @@ in
           services.noctalia.Service.Slice == "desktop-shell.slice"
         ) "The desktop shell must run under desktop.slice";
         assert lib.assertMsg (
-          gateway.Slice == "agent-tool.slice" && gateway.TimeoutStopSec == "10s"
+          gateway.Slice == "agent-service.slice" && gateway.TimeoutStopSec == "10s"
         ) "The gateway MCP server must run with agent tools and have time to drain";
         pkgs.runCommand "runtime-surface-policy-check" { } ''
           cat > "$out" <<'EOF_INVENTORY'

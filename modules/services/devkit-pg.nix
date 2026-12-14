@@ -90,8 +90,9 @@ mkServiceModule {
         wantedBy = [ "default.target" ];
         serviceConfig = {
           Type = "notify";
-          # Test databases are agent work: agent priority, killed first.
-          Slice = "agent-tool.slice";
+          # Test databases are agent work: agent priority, killed first by
+          # the kernel, but a shared service systemd-oomd must not kill.
+          Slice = "agent-service.slice";
           OOMScoreAdjust = runtimeDefaults.agentOomScoreAdjust.work;
           RuntimeDirectory = "devkit/pg";
           RuntimeDirectoryMode = "0700";
