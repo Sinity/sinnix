@@ -99,6 +99,18 @@ rec {
     work = 800;
   };
 
+  # systemd-oomd kills the cgroup under one of these slices with the most
+  # reclaim once the slice has stalled on memory for 60% of 30 s. Only agent
+  # work is watched; agent CLIs and the desktop never are
+  # (modules/profiles/workstation.nix).
+  agentOomKill = {
+    ManagedOOMMemoryPressure = "kill";
+    ManagedOOMMemoryPressureLimit = "60%";
+    ManagedOOMMemoryPressureDurationSec = "30s";
+  };
+  # The drive holding agent worktrees, target directories and scratch.
+  agentDrive = "/mnt/nvme-1tb";
+
   # Removing an active slice stops everything inside it. The activation
   # guard refuses that switch. Retire active slices with boot and a reboot.
   # A retired, inactive slice has no processes to stop.
@@ -130,7 +142,19 @@ rec {
         "measure"
         "system-build"
       ]) (_: { })
-      // lib.mapAttrs (_: mib: { MemoryLow = "${toString mib}M"; }) userSliceMemoryLowMiB
+      // lib.mapAttrs (
+        name: mib:
+        {
+          MemoryLow = "${toString mib}M";
+        }
+        # The session and the operator's applications get their reads from
+        # the agent drive first: io.latency throttles agent.slice, their
+        # sibling, when their latency target is missed. io.weight would need
+        # io.cost, which costs throughput on these drives (CPU and I/O).
+        // lib.optionalAttrs (name == "app" || name == "session") {
+          IODeviceLatencyTargetSec = "${agentDrive} 25ms";
+        }
+      ) userSliceMemoryLowMiB
       // {
         # Agent work uses idle cores and yields 5:1 to its siblings, the
         # operator's applications and session.
@@ -138,9 +162,21 @@ rec {
           CPUWeight = 20;
           # The siblings' MemoryLow is best effort under global reclaim.
           # Bound the agent subtree separately (docs/resource-control.md).
+          # MemoryHigh throttles and reclaims the subtree before it reaches
+          # the hard cap, where it otherwise thrashes without an OOM kill.
+          MemoryHigh = "13G";
           MemoryMax = "16G";
           MemorySwapMax = "3G";
         };
+        # Commands agents run directly (builds that bypass agentctl's pools)
+        # yield to the job plane and agent CLIs and get their own lower
+        # throttle, so they stall themselves before the whole subtree.
+        agent-tool = agentOomKill // {
+          CPUWeight = 50;
+          IOWeight = 50;
+          MemoryHigh = "8G";
+        };
+        agent-ctl = agentOomKill;
       };
   };
 

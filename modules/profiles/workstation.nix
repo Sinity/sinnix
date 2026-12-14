@@ -189,11 +189,18 @@ in
         # and a drop_caches timer manufactures the pressure it claims to relieve
         # since MemAvailable already counts reclaimable cache.
 
-        # No user-space out-of-memory killer: memory protection puts reclaim
-        # on agent work, and the kernel's killer takes agent work first by its
-        # OOM score (docs/resource-control.md). NixOS starts systemd-oomd by
-        # default with nothing to watch; it stays off.
-        systemd.oomd.enable = false;
+        # systemd-oomd watches agent work only: agent-tool.slice and
+        # agent-ctl.slice carry ManagedOOMMemoryPressure (runtime-defaults).
+        # At agent.slice's ceiling reclaim can thrash for hours without the
+        # kernel killer firing (2026-12-14), so a stalled agent cgroup is
+        # killed on pressure. No root, system or user-wide slice is watched,
+        # so the desktop and agent CLIs are never oomd's candidates.
+        systemd.oomd = {
+          enable = true;
+          enableRootSlice = false;
+          enableSystemSlice = false;
+          enableUserSlices = false;
+        };
 
         # Devshell/agent scratch belongs on /realm NVMe, not the RAM-backed /tmp
         # tmpfs: `nix develop` uses `nix-shell.*` and `nix-develop-*` scratch

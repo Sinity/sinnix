@@ -69,6 +69,11 @@ fi
 # (agentOomScoreAdjust.work in flake/data/runtime-defaults.nix).
 echo 800 > /proc/self/oom_score_adj 2>/dev/null || true
 
+# A cargo build started here bypasses agentctl's pools; keep one from taking
+# every core and its memory (docs/resource-control.md). An explicit value
+# stays. Heavy builds belong in a declared operation.
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+
 # Bind the command's lifetime to the agent. Use a fixed description because
 # systemd otherwise records the command text in the journal.
 agent_unit=${own#*/agent-cli.slice/}

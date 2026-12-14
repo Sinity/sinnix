@@ -662,6 +662,11 @@ def _service_command(
     stdout: Path,
     log_path: Path,
 ) -> list[str]:
+    unit_properties = tuple(launch.get("unit_properties") or ())
+    # One job never takes the whole agent ceiling (16 GiB) from its siblings
+    # unless its descriptor or invocation declares its own MemoryMax.
+    if not any(setting.startswith("MemoryMax=") for setting in unit_properties):
+        unit_properties = ("MemoryMax=10G", *unit_properties)
     properties = [
         f"RuntimeMaxSec={launch['timeout_seconds'] or 'infinity'}",
         "Type=exec",
@@ -682,7 +687,7 @@ def _service_command(
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",
         f"StandardError=append:{log_path}",
-        *(launch.get("unit_properties") or ()),
+        *unit_properties,
     ]
     # systemd applies UnsetEnvironment after assembling the child environment,
     # so remove only names the launch and runner left absent.

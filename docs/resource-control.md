@@ -110,8 +110,24 @@ allowance as a setting, `MemoryMax` goes and that setting carries 9 GiB.
 
 ## Agent memory ceiling
 
-`agent.slice` carries `MemoryMax=16G` and `MemorySwapMax=3G`. Reclaim at
-that ceiling acts within the agent subtree. A kill there names
+`agent.slice` carries `MemoryHigh=13G`, `MemoryMax=16G` and
+`MemorySwapMax=3G`. Above 13 GiB the kernel throttles and reclaims the
+subtree before it reaches the hard cap. Reclaim at the ceiling acts within
+the agent subtree. Each agentctl job unit carries `MemoryMax=10G` (`run.py`)
+unless its descriptor declares its own, so one job cannot take the whole
+ceiling. `agent-tool.slice`, which holds commands agents run directly, has
+`MemoryHigh=8G`, `CPUWeight=50` and `IOWeight=50` against the job plane and
+agent CLIs, and each tool command gets `CARGO_BUILD_JOBS=4` unless it sets
+one (`scripts/agent-tool-command`). A direct cargo build is thus throttled
+rather than refused; heavy builds belong in a declared operation, whose pool
+bounds how many run.
+
+On 2026-12-14 parallel cargo builds, mostly started from agent shells, held
+`agent.slice` at the ceiling for about 5.5 hours: executable pages were
+evicted and re-read from the agent drive at up to 1 TB per hour, full memory
+pressure stayed above 90% and full I/O pressure above 70%, the desktop froze
+on I/O, and the kernel's killer never fired. These settings and the
+pressure killer below answer that. A kill there names
 `oom_memcg=` ending in `agent.slice` in the kernel log. Global reclaim
 can also affect the desktop and services while agent usage is below the
 ceiling. When evaluating a change, compare service latency, anonymous
@@ -127,7 +143,13 @@ none of its own; its competition for CPU is agent work, a sibling subtree.
 CPU pressure was low when this was set (under 1% stalled for the daemon and
 the session), so the weight is insurance against build waves.
 
-No I/O weight is set. The NVMe drives run without an I/O scheduler and the
+The session and the operator's applications (`session.slice`,
+`app.slice`) carry an `io.latency` target of 25 ms on the agent drive
+(`/mnt/nvme-1tb`, `IODeviceLatencyTargetSec`). `io.latency` needs no I/O
+scheduler or cost model: when a protected group misses its target, the
+kernel throttles its siblings' I/O on that device, which is `agent.slice`.
+
+No I/O weight is enforced. The NVMe drives run without an I/O scheduler and the
 SATA drives with `mq-deadline`; neither enforces `io.weight` unless the
 `io.cost` controller is enabled on the device. `io.cost` charges reads,
 page-cache misses and readahead included, to the cgroup that issues them, but
@@ -176,11 +198,16 @@ runs out, and it kills the largest process after `oom_score_adj`:
 Agent work dies first, then agent CLIs, then anything of the operator's. A
 job unit carries `OOMPolicy=kill`, so the whole job ends and agentctl reports
 it `out-of-memory`; a missing `oom_memcg` in the kernel line means the whole
-machine ran out. No user-space killer runs (`systemd.oomd.enable = false`):
-the protections put reclaim and its stalls on agent work, and the kernel's
-killer with this order is enough. Revisit that if `agent.slice`'s memory
-pressure (`memory.pressure` full, avg60) stays above about 20% with nothing
-killed.
+machine ran out.
+
+The kernel's killer acts only when reclaim fails, and a subtree at its
+ceiling can instead thrash for hours. `systemd-oomd` therefore watches
+`agent-tool.slice` and `agent-ctl.slice` (`ManagedOOMMemoryPressure=kill`):
+when one has stalled on memory for 60% of 30 seconds, it kills the child
+cgroup there with the most reclaim, a tool command's scope or a job's unit.
+Nothing else is watched (`modules/profiles/workstation.nix`), so agent CLIs,
+the desktop and services are never its candidates. Its kills appear in
+`journalctl -u systemd-oomd`.
 
 ## Swap and kernel settings
 
@@ -217,8 +244,11 @@ descriptor limit.
 Pueue groups (`sinnix.services.agentctl.pools`) set how many jobs of a pool
 run at once. `measure` runs one job at a time so a measurement has no other
 measurement beside it; `system-build` runs one so activations stay ordered.
-Every other pool runs every ready job: priority decides who yields, and no
-width is derived from memory.
+`compile` and `bulk` run two jobs and `normal` three, so builds cannot
+together exhaust agent memory. `codex` (agent CLIs that queue their own
+jobs), `service`, `interactive`, the shell pools and `background` run every
+ready job: they are light or long-lived, and a supervisor waiting in a slot
+must not block the jobs it waits for.
 
 ## Activating changes to slices
 

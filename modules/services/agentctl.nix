@@ -55,19 +55,22 @@ mkServiceModule {
         };
       }
     );
-    # Every pool runs whatever is ready; agent work's priority decides who
-    # yields (docs/resource-control.md). Two pools keep one job at a time for
-    # correctness, not resources.
+    # Agent work's priority decides who yields CPU (docs/resource-control.md),
+    # but not memory: on 2026-12-14 unbounded parallel cargo builds held
+    # agent.slice at its ceiling and thrashed executable pages for hours.
+    # The pools that build therefore run a few jobs at a time. Agent CLIs
+    # (codex), long-lived services and shells stay unbounded: they are light
+    # and a waiting supervisor must not hold a slot its own jobs need.
     default = {
       codex.parallel = 0;
-      normal.parallel = 0;
-      bulk.parallel = 0;
+      normal.parallel = 3;
+      bulk.parallel = 2;
       service.parallel = 0;
       interactive.parallel = 0;
       shell-quick.parallel = 0;
       shell-long.parallel = 0;
       background.parallel = 0;
-      compile.parallel = 0;
+      compile.parallel = 2;
       # A measurement's numbers are only valid with no other measurement
       # beside it.
       measure.parallel = 1;
