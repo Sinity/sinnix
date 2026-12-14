@@ -74,6 +74,9 @@ echo 800 > /proc/self/oom_score_adj 2>/dev/null || true
 # stays. Heavy builds belong in a declared operation.
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 
+# Leave room for sibling tools inside agent-tool.slice (8 GiB + 1 GiB
+# swap). Bound the whole process tree, including shell expansion before
+# exec. A soft limit here could leave the command stalled indefinitely.
 # Bind the command's lifetime to the agent. Use a fixed description because
 # systemd otherwise records the command text in the journal.
 agent_unit=${own#*/agent-cli.slice/}
@@ -84,4 +87,5 @@ case "$agent_unit" in
 esac
 exec systemd-run --user --scope --quiet --collect --expand-environment=no \
   --description="Agent tool command" --slice=agent-tool.slice \
+  -p MemoryMax=6G -p MemorySwapMax=512M \
   -p "BindsTo=$agent_unit" -p "After=$agent_unit" -- "${cmd[@]}"

@@ -584,10 +584,20 @@ in
     {
       checks.runtime-surface-policy =
         let
-          services =
-            (testLib.hmFor inputs.self.nixosConfigurations.sinnix-prime.config).systemd.user.services;
+          host = inputs.self.nixosConfigurations.sinnix-prime.config;
+          services = (testLib.hmFor host).systemd.user.services;
+          agent = host.systemd.user.slices.agent.sliceConfig;
+          tools = host.systemd.user.slices.agent-tool.sliceConfig;
           gateway = services.sinnix-agent-gateway-mcp.Service;
         in
+        assert lib.assertMsg (
+          (agent.MemoryHigh or "infinity") == "infinity"
+          && agent.MemoryMax == "16G"
+          && agent.MemorySwapMax == "3G"
+        ) "Direct tools and jobs must not throttle their supervisor at a shared soft limit";
+        assert lib.assertMsg (
+          tools.MemoryMax == "8G" && tools.MemorySwapMax == "1G" && tools.ManagedOOMMemoryPressure == "kill"
+        ) "Direct tools need a local ceiling even when pressure stays below oomd's threshold";
         assert lib.assertMsg (
           services.noctalia.Service.Slice == "desktop-shell.slice"
         ) "The desktop shell must run under desktop.slice";

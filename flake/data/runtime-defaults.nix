@@ -182,17 +182,17 @@ rec {
           CPUWeight = 20;
           # The siblings' MemoryLow is best effort under global reclaim.
           # Bound the agent subtree separately (docs/resource-control.md).
-          # MemoryHigh throttles and reclaims the subtree before it reaches
-          # the hard cap, where it otherwise thrashes without an OOM kill.
-          MemoryHigh = "13G";
+          # A shared MemoryHigh stalls the supervisor on allocations made
+          # by its tools. Keep the host ceiling and bound tools below it.
           MemoryMax = "16G";
           MemorySwapMax = "3G";
         };
-        # Commands agents run directly (builds that bypass agentctl's pools)
-        # yield CPU and I/O to the job plane and agent CLIs. No MemoryHigh of
-        # their own: throttling at 8 GiB raised pressure until oomd killed;
-        # agent.slice's 13 GiB throttle bounds them.
+        # Bound concurrent commands together, including nested scopes.
+        # scripts/agent-tool-command limits each command separately so a
+        # single growing process usually hits its own boundary first.
         agent-tool = agentOomKill // {
+          MemoryMax = "8G";
+          MemorySwapMax = "1G";
           CPUWeight = 50;
           IOWeight = 50;
         };

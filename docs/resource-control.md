@@ -110,18 +110,27 @@ allowance as a setting, `MemoryMax` goes and that setting carries 9 GiB.
 
 ## Agent memory ceiling
 
-`agent.slice` carries `MemoryHigh=13G`, `MemoryMax=16G` and
-`MemorySwapMax=3G`. Above 13 GiB the kernel throttles and reclaims the
-subtree before it reaches the hard cap. Reclaim at the ceiling acts within
-the agent subtree. Each agentctl job unit carries `MemoryMax=10G` (`run.py`)
-unless its descriptor declares its own, so one job cannot take the whole
-ceiling, and `CARGO_BUILD_JOBS=6` unless its descriptor sets or unsets
-one. `agent-tool.slice`, which holds commands agents run directly, has
-`CPUWeight=50` and `IOWeight=50` against the job plane and
-agent CLIs, and each tool command gets `CARGO_BUILD_JOBS=4` unless it sets
-one (`scripts/agent-tool-command`). A direct cargo build is thus throttled
-rather than refused; heavy builds belong in a declared operation, whose pool
-bounds how many run.
+The whole agent tree shares `MemoryMax=16G` and `MemorySwapMax=3G`.
+A shared `MemoryHigh` also throttles the agent supervising the work. A
+single growing shell under the former 13 GiB threshold left the CLI
+stalled for most of each minute without reaching the hard limit.
+
+Each direct command and its children run with `MemoryMax=6G` and
+`MemorySwapMax=512M` in their own scope (`scripts/agent-tool-command`).
+This includes shell expansion before a program starts. All commands and
+stdio MCP servers together have `MemoryMax=8G` and `MemorySwapMax=1G`
+on `agent-tool.slice`. A single command can exhaust its own allowance
+without using the last 2 GiB of the tools' memory budget. Concurrent
+commands can still hit the group limit. These limits apply to charged
+memory, including file cache. The kernel can reclaim cache before it
+needs to kill a process. The outer limit still applies to all groups
+combined.
+
+Direct commands have `CPUWeight=50` and `IOWeight=50` on their slice
+and default to `CARGO_BUILD_JOBS=4`. Use a declared AgentCTL operation
+for heavy builds. Each job unit defaults to `MemoryMax=10G` and
+`CARGO_BUILD_JOBS=6` unless its descriptor overrides them. Its pool
+controls how many jobs run together.
 
 On 2026-12-14 parallel cargo builds, mostly started from agent shells, held
 `agent.slice` at the ceiling for about 5.5 hours: executable pages were
