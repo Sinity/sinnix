@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -9,7 +10,7 @@ import pytest
 import main
 import privacy
 from main import EVIDENCE_CHANGED, Request, Shell
-from owners import Journal, OwnerError, compact_recall, execution_context
+from owners import Journal, NoReply, OwnerError, compact_recall, execution_context
 from provider import MODEL, Attempt, Provider, ProviderError, encode, render_request, request_bytes
 
 
@@ -176,7 +177,7 @@ def test_admission_retry_accepts_duplicate_receipt_for_identical_input():
             request_bodies.append(body)
             if receipt is None:
                 receipt = await archive.call(*args, body=body)
-                raise OwnerError("lost acknowledgement")
+                raise NoReply("lost acknowledgement")
             return {"outcome": "ok", "value": {**receipt["value"], "duplicate": True}}
 
         journal = Journal("fixture", lost_reply)
@@ -302,24 +303,89 @@ def test_refused_or_foreign_receipt_is_final_for_the_attempt(reply):
     asyncio.run(test())
 
 
-def test_refused_admission_never_reaches_the_provider():
+FAILURE_REPLY = {"outcome": "error", "error": {"kind": "refused", "message": "synthetic owner reason"}}
+
+
+def fake_owner(tmp_path, monkeypatch, behavior):
+    """A managed Polylogue executable that records each invocation."""
+    log = tmp_path / "calls"
+    script = tmp_path / "polylogue"
+    script.write_text(f"""#!{sys.executable}
+import json, os, signal, sys, time
+sys.stdin.buffer.read()
+with open({str(log)!r}, "a") as log:
+    log.write("call\\n")
+behavior = {behavior!r}
+if behavior == "crash":
+    os.kill(os.getpid(), signal.SIGKILL)
+if behavior == "hang":
+    time.sleep(5)
+if behavior == "garbage":
+    sys.stdout.write("not json")
+    sys.exit(0)
+code, reply = behavior
+sys.stdout.write(json.dumps(reply))
+sys.exit(code)
+""")
+    script.chmod(0o755)
+    monkeypatch.setenv("SINNIX_SHELL_AI_POLYLOGUE", str(script))
+    return lambda: len(log.read_text().splitlines()) if log.exists() else 0
+
+
+ANSWERED_EXITS = [
+    (2, {"outcome": "error", "error": {"kind": "bad_value", "message": "synthetic owner reason"}}, "bad_value"),
+    (3, FAILURE_REPLY, "refused"),
+    (4, {"outcome": "error", "error": {"kind": "conflict", "message": "synthetic owner reason"}}, "conflict"),
+    (5, {"outcome": "error", "error": {"kind": "stopped_early", "message": "synthetic owner reason"}},
+     "stopped_early"),
+    (5, {"outcome": "degraded", "value": {}, "missing": ["synthetic"]}, "degraded"),
+]
+
+
+@pytest.mark.parametrize("code,reply,reason", ANSWERED_EXITS)
+def test_owner_answer_through_the_executable_is_final(code, reply, reason, tmp_path, monkeypatch):
+    calls = fake_owner(tmp_path, monkeypatch, (code, reply))
+    journal = Journal("fixture")
+    with pytest.raises(OwnerError) as raised:
+        asyncio.run(journal.append("request", prompt="synthetic prompt"))
+    assert calls() == 1
+    assert f"({reason})" in str(raised.value)
+    assert "refused" not in str(raised.value) or code == 3
+    if reply["outcome"] == "error":
+        assert "synthetic owner reason" in str(raised.value)
+
+
+@pytest.mark.parametrize("behavior", [
+    (6, {"outcome": "error", "error": {"kind": "not_running", "message": "x"}}),
+    (7, {"outcome": "error", "error": {"kind": "timeout", "message": "x"}}),
+    "crash", "garbage", "hang",
+])
+def test_owner_without_an_answer_is_retried_with_the_same_request(behavior, tmp_path, monkeypatch):
+    calls = fake_owner(tmp_path, monkeypatch, behavior)
+    journal = Journal("fixture")
+    with pytest.raises(OwnerError, match="could not be acknowledged"):
+        asyncio.run(journal.append("request", prompt="synthetic prompt"))
+    assert calls() == 2
+
+
+def test_refused_admission_shows_the_owner_reason_and_never_dispatches(tmp_path, monkeypatch):
+    calls = fake_owner(tmp_path, monkeypatch, (3, FAILURE_REPLY))
+
     async def test():
         output = []
-
-        async def refuse(*args, body):
-            return {"outcome": "refused", "value": {}}
 
         class Fixture:
             async def complete(self, *args, **kwargs):
                 raise AssertionError("dispatch without an accepted request")
 
-        shell = Shell(Fixture(), journal=lambda session: Journal(session, refuse),
-                      send=lambda *frame: output.append(frame))
+        shell = Shell(Fixture(), send=lambda *frame: output.append(frame))
         await shell.request(Request("1:1:1", "ask", None, "/tmp", "synthetic"))
         await shell.turn.task
-        assert output[-1][1] == "error"
+        return output
 
-    asyncio.run(test())
+    output = asyncio.run(test())
+    assert calls() == 1
+    assert output[-1][1:] == ("error", "Polylogue did not accept the event (refused): synthetic owner reason")
 
 
 BRIEF_POSITION = {"index_instance": "fixture", "index": 7, "inputs": 3, "authored": 2, "queries": 1}
@@ -429,7 +495,7 @@ def test_repair_rechecks_after_waits_before_transfer_and_editor_access(change, c
                 admission_bodies.append(body)
             await asyncio.sleep(0)
             if kind == "request" and change == "lost_admission":
-                raise OwnerError("synthetic lost receipt")
+                raise NoReply("synthetic lost receipt")
             reply = await archive.call(*args, body=body)
             if (change, kind) in {("admission", "request"), ("outcome_ack", "outcome")}:
                 granted = False

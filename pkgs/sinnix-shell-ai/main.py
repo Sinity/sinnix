@@ -12,7 +12,7 @@ from json import dumps
 
 from escalation import HarnessError, escalate
 from overlay import inspect
-from owners import Execution, Journal, OwnerError, compact_recall, execution_context, raw_bytes
+from owners import Execution, Journal, OwnerAnswer, OwnerError, compact_recall, execution_context, raw_bytes
 from privacy import contains_credentials
 from provider import Attempt, Provider, ProviderError, command_ok, encode, render_request, request_bytes, safe_text
 
@@ -230,6 +230,9 @@ class Shell:
                 await started
             if journal.sequence:
                 await self.finish(journal, attempt, status, result, native)
+        except OwnerAnswer as error:
+            self.tell(turn, "error", str(error))
+            return
         except (OSError, ValueError):
             self.tell(turn, "error", "Polylogue could not acknowledge this shell interaction")
             return

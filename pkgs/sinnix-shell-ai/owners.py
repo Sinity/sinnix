@@ -7,11 +7,39 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from provider import decode, encode
+from provider import decode, encode, safe_text
 
 
 class OwnerError(ValueError):
     pass
+
+
+class NoReply(OwnerError):
+    """The owner may or may not have acted; only the identical request may follow."""
+
+
+class OwnerAnswer(OwnerError):
+    """The owner answered without accepting; its answer is final for the request."""
+
+    @classmethod
+    def of(cls, owner, reply):
+        outcome = reply.get("outcome") if isinstance(reply, dict) else None
+        error = reply.get("error") if isinstance(reply, dict) else None
+        kind = error.get("kind") if isinstance(error, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        if outcome == "degraded":
+            kind = "degraded"
+        reason = kind if isinstance(kind, str) and safe_text(kind, 64) else (
+            outcome if isinstance(outcome, str) and safe_text(outcome, 32) else "unknown")
+        if isinstance(message, str) and safe_text(message, 300):
+            return cls(f"{owner} did not accept the event ({reason}): {message}")
+        return cls(f"{owner} did not accept the event ({reason})")
+
+
+# Exit statuses of the shared command surface. With --json, 0-5 carry the
+# owner's full answer on stdout, which the caller interprets; 6 (not running) and 7 (timeout/cancelled)
+# are reported by the client because no answer arrived.
+ANSWERED = frozenset(range(6))
 
 
 async def owner_command(binary, *args, body=None):
@@ -29,14 +57,18 @@ async def owner_command(binary, *args, body=None):
     try:
         output, _ = await asyncio.wait_for(process.communicate(body), 2)
     except TimeoutError:
-        raise OwnerError("Owner reply timed out") from None
+        raise NoReply("Owner reply timed out") from None
     finally:
         if process.returncode is None:
             process.kill()
             await process.wait()
-    if process.returncode not in (0, 5) or len(output) > 64 * 1024:
-        raise OwnerError("Owner interface unavailable")
-    return decode(output)
+    if process.returncode not in ANSWERED or len(output) > 64 * 1024:
+        raise NoReply("Owner interface unavailable")
+    try:
+        reply = decode(output)
+    except ValueError:
+        raise NoReply("Owner reply could not be read") from None
+    return reply
 
 
 async def call_polylogue(*args, body=None):
@@ -81,13 +113,13 @@ class Journal:
         for _ in range(2):
             try:
                 reply = await self.call("assistant-event", body=body)
-            except (OSError, ValueError):
+            except (OSError, NoReply):
                 continue
             break
         else:
             raise OwnerError("Polylogue event could not be acknowledged")
         if not isinstance(reply, dict) or reply.get("outcome") != "ok":
-            raise OwnerError("Polylogue refused the event")
+            raise OwnerAnswer.of("Polylogue", reply)
         try:
             result = reply["value"]
             session, input_id = result["session"], result["input"]
@@ -111,7 +143,7 @@ class Journal:
             or type(result.get("duplicate")) is not bool
             or not isinstance(result.get("hash"), str) or not result["hash"]
         ):
-            raise OwnerError("Polylogue returned a mismatched receipt")
+            raise OwnerAnswer("Polylogue returned a mismatched receipt")
         self.session_ref = session
         self.source = input_id, chain
         self.last_end = end
