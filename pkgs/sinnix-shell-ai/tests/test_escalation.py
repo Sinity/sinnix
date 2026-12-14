@@ -95,7 +95,7 @@ def install_codex(monkeypatch, turn_messages, request_handler=None):
     @asynccontextmanager
     async def launch(args):
         assert args[:3] == ("codex", "app-server", "--stdio")
-        assert ("--disable", "shell_tool") in tuple(zip(args, args[1:]))
+        assert ("--disable", "shell_tool") in tuple(zip(args, args[1:], strict=False))
         yield Wire(reply)
 
     monkeypatch.setattr(escalation, "launch", launch)

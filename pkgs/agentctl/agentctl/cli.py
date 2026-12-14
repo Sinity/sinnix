@@ -40,6 +40,7 @@ from . import (
     operator_view,
     owners,
     pools,
+    pueue,
     run,
     worktree_cleanup,
 )
