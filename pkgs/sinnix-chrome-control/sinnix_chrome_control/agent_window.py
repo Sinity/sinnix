@@ -20,7 +20,13 @@ from pathlib import Path
 
 from . import cdp
 from .cdp import Failure, compact, pretty, warn
-from .compositor import SUMMON_BINDING, Hyprctl, Transaction, agent_workspace, find_hyprctl
+from .compositor import (
+    SUMMON_BINDING,
+    Hyprctl,
+    Transaction,
+    agent_workspace,
+    find_hyprctl,
+)
 
 LOCK_SECONDS = 15
 
@@ -28,7 +34,9 @@ LOCK_SECONDS = 15
 def _lock() -> int:
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     handle = os.open(
-        Path(runtime) / "sinnix-chrome-agent-window.lock", os.O_WRONLY | os.O_CREAT, 0o600
+        Path(runtime) / "sinnix-chrome-agent-window.lock",
+        os.O_WRONLY | os.O_CREAT,
+        0o600,
     )
     deadline = time.monotonic() + LOCK_SECONDS
     while True:
@@ -38,7 +46,9 @@ def _lock() -> int:
         except BlockingIOError:
             if time.monotonic() >= deadline:
                 os.close(handle)
-                raise Failure("timed out waiting to create an agent browser window") from None
+                raise Failure(
+                    "timed out waiting to create an agent browser window"
+                ) from None
             time.sleep(0.05)
 
 
@@ -47,7 +57,8 @@ def _marker_targets(marker: str) -> list[str]:
         {
             target["id"]
             for target in cdp.targets()
-            if marker in (target.get("title") or "") or marker in (target.get("url") or "")
+            if marker in (target.get("title") or "")
+            or marker in (target.get("url") or "")
         }
     )
 
@@ -70,13 +81,16 @@ def _connect() -> tuple[Transaction, str]:
         instances = hyprctl.json("instances", "-j") or []
         if len(instances) == 1:
             os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = instances[0].get("instance", "")
-        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and hyprctl.run(
-            "clients", "-j"
-        ).returncode == 0:
+        if (
+            os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+            and hyprctl.run("clients", "-j").returncode == 0
+        ):
             transaction = Transaction(hyprctl)
             transaction.record()
     if transaction is None or not transaction.focus_before:
-        signature = "set" if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") else "missing"
+        signature = (
+            "set" if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") else "missing"
+        )
         raise Failure(
             "agent-window requires a live Hyprland compositor with a focused operator client; "
             f"hyprctl={executable or 'unavailable'}; "
@@ -84,7 +98,10 @@ def _connect() -> tuple[Transaction, str]:
             f"signature={signature}; "
             f"focus={(transaction and transaction.focus_before) or 'unavailable'}"
         )
-    return transaction, f"hyprctl={executable}; instances={len(instances or [])}; signature=set"
+    return (
+        transaction,
+        f"hyprctl={executable}; instances={len(instances or [])}; signature=set",
+    )
 
 
 def _transaction(browser: str, url: str) -> None:
@@ -96,7 +113,9 @@ def _transaction(browser: str, url: str) -> None:
         raise Failure("failed to clear stale agent-window compositor rules") from None
     compositor.record()
     if not compositor.focus_before:
-        raise Failure("focused operator client disappeared while clearing stale agent-window rules")
+        raise Failure(
+            "focused operator client disappeared while clearing stale agent-window rules"
+        )
 
     marker = f"sinnix-agent-window-{os.getpid()}-{random.randrange(32768)}-{random.randrange(32768)}"
     page_id = ""
@@ -106,26 +125,35 @@ def _transaction(browser: str, url: str) -> None:
             compositor.install_rules()
         except Failure as failure:
             warn(failure.message or "")
-            raise Failure("failed to install temporary agent-window compositor rules") from None
+            raise Failure(
+                "failed to install temporary agent-window compositor rules"
+            ) from None
         compositor.assert_unchanged("before CDP target creation")
 
         try:
             response = cdp.send(
                 browser,
                 "Target.createTarget",
-                {"url": f"data:text/html,<title>{marker}</title>", "newWindow": True, "background": True},
+                {
+                    "url": f"data:text/html,<title>{marker}</title>",
+                    "newWindow": True,
+                    "background": True,
+                },
             )
         except Failure as failure:
             if failure.message:
                 warn(failure.message)
             raise Failure(
-                f"failed to create agent browser target (status {failure.status})", failure.status
+                f"failed to create agent browser target (status {failure.status})",
+                failure.status,
             ) from None
         if response.get("error") not in (None, False):
             raise Failure(pretty(response))
         page_id = cdp.dig(response, "result", "targetId") or ""
         if not page_id:
-            raise Failure(f"CDP created no target ID for agent window\n{pretty(response)}")
+            raise Failure(
+                f"CDP created no target ID for agent window\n{pretty(response)}"
+            )
         compositor.assert_unchanged("after CDP target creation")
 
         address = None
@@ -152,7 +180,12 @@ def _transaction(browser: str, url: str) -> None:
                 time.sleep(0.1)
                 compositor.assert_unchanged("while verifying target placement")
                 client = next(
-                    (c for c in compositor.hyprctl.clients() if c.get("address") == address), None
+                    (
+                        c
+                        for c in compositor.hyprctl.clients()
+                        if c.get("address") == address
+                    ),
+                    None,
                 )
                 observed = client and {
                     "workspace": (client.get("workspace") or {}).get("name"),
@@ -162,7 +195,8 @@ def _transaction(browser: str, url: str) -> None:
                 }
                 monitors = compositor.hyprctl.json("monitors", "-j") or []
                 visible = any(
-                    (m.get("activeWorkspace") or {}).get("name") == workspace for m in monitors
+                    (m.get("activeWorkspace") or {}).get("name") == workspace
+                    for m in monitors
                 )
                 if (
                     observed
@@ -222,7 +256,9 @@ def _transaction(browser: str, url: str) -> None:
             _roll_back(compositor, browser, page_id, marker)
 
 
-def _roll_back(compositor: Transaction, browser: str, page_id: str, marker: str) -> None:
+def _roll_back(
+    compositor: Transaction, browser: str, page_id: str, marker: str
+) -> None:
     """Undo a failed transaction: rules, the created target, operator focus."""
     try:
         compositor.disable_rules()

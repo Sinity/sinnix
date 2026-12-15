@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import cdp
-from .cdp import Failure, TIMED_OUT, alternative, compact, dig, pretty, raw
+from .cdp import TIMED_OUT, Failure, alternative, compact, dig, pretty, raw
 
 PAGE_ID = re.compile(r"[A-F0-9]{32}")
 
@@ -29,7 +29,9 @@ def resolve(page: str) -> str:
     except (re.error, Failure):
         return ""
     for target in candidates:
-        if pattern.search(target.get("title") or "") or pattern.search(target.get("url") or ""):
+        if pattern.search(target.get("title") or "") or pattern.search(
+            target.get("url") or ""
+        ):
             return target.get("id") or ""
     return ""
 
@@ -44,7 +46,9 @@ def connect(page: str) -> tuple[str, str]:
 
 def evaluate_value(url: str, expression: str, **options: Any) -> Any:
     result = cdp.send_with_result(
-        url, "Runtime.evaluate", {"expression": expression, "returnByValue": True, **options}
+        url,
+        "Runtime.evaluate",
+        {"expression": expression, "returnByValue": True, **options},
     )
     return dig(result, "result", "value")
 
@@ -124,16 +128,18 @@ def key(page: str, name: str, modifiers: list[str]) -> None:
             if kind == "keyDown" and text:
                 params["text"] = text
             session.result("Input.dispatchKeyEvent", params)
-    print(compact({"id": page_id, "key": key_value, "modifiers": mask, "pressed": True}))
+    print(
+        compact({"id": page_id, "key": key_value, "modifiers": mask, "pressed": True})
+    )
 
 
 def download(page: str, source: str, out: Path) -> None:
     page_id, url = connect(page)
     expression = (
-        f"fetch({json.dumps(source)}, {{credentials: \"include\"}}).then(async r => {{ "
-        "const b = new Uint8Array(await r.arrayBuffer()); let s = \"\"; "
+        f'fetch({json.dumps(source)}, {{credentials: "include"}}).then(async r => {{ '
+        'const b = new Uint8Array(await r.arrayBuffer()); let s = ""; '
         "for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); "
-        "return JSON.stringify({status: r.status, type: r.headers.get(\"content-type\"), "
+        'return JSON.stringify({status: r.status, type: r.headers.get("content-type"), '
         "bytes: b.length, b64: btoa(s)}); })"
     )
     payload = evaluate_value(url, expression, awaitPromise=True)
@@ -145,7 +151,9 @@ def download(page: str, source: str, out: Path) -> None:
     print(compact({**record, "id": page_id, "url": source, "out": str(out)}))
 
 
-def screenshot(page: str, form: str, quality: int, full_page: bool, out: Path | None) -> None:
+def screenshot(
+    page: str, form: str, quality: int, full_page: bool, out: Path | None
+) -> None:
     _, url = connect(page)
     params: dict[str, Any] = {"format": form}
     if form != "png":
@@ -175,7 +183,12 @@ def evaluate(page: str, expression: str, out: Path | None) -> None:
     result = cdp.send_with_result(
         url,
         "Runtime.evaluate",
-        {"expression": expression, "returnByValue": True, "awaitPromise": True, "userGesture": True},
+        {
+            "expression": expression,
+            "returnByValue": True,
+            "awaitPromise": True,
+            "userGesture": True,
+        },
     )
     if out is not None:
         out.write_text(pretty({"expression": expression, "result": result}) + "\n")
@@ -183,12 +196,24 @@ def evaluate(page: str, expression: str, out: Path | None) -> None:
         return
     details = result.get("exceptionDetails")
     if details not in (None, False):
-        message = alternative(dig(details, "exception", "description"), details.get("text"), "evaluation failed")
+        message = alternative(
+            dig(details, "exception", "description"),
+            details.get("text"),
+            "evaluation failed",
+        )
         line = details.get("lineNumber")
         if line is not None and line is not False:
             message += f"  (line {line})"
         raise Failure(message)
-    print(raw(alternative(dig(result, "result", "value"), dig(result, "result", "description"), result)))
+    print(
+        raw(
+            alternative(
+                dig(result, "result", "value"),
+                dig(result, "result", "description"),
+                result,
+            )
+        )
+    )
 
 
 def network_log(page: str, seconds: float, pattern: str) -> None:
@@ -201,7 +226,11 @@ def network_log(page: str, seconds: float, pattern: str) -> None:
     selected = re.compile(pattern) if pattern else None
     with cdp.Session(url) as session:
         socket = session.open(seconds)
-        socket.send(json.dumps({"id": cdp.next_request_id(), "method": "Network.enable", "params": {}}))
+        socket.send(
+            json.dumps(
+                {"id": cdp.next_request_id(), "method": "Network.enable", "params": {}}
+            )
+        )
         for message in session.events(seconds):
             params = message.get("params") or {}
             if message.get("method") == "Network.requestWillBeSent":
@@ -256,7 +285,10 @@ def inject_text(page: str, text: str, selector: str | None) -> None:
                     "returnByValue": True,
                 },
             )
-            if dig(focused, "result", "value") is not True or focused.get("exceptionDetails") is not None:
+            if (
+                dig(focused, "result", "value") is not True
+                or focused.get("exceptionDetails") is not None
+            ):
                 raise Failure(f"text target could not be focused: {selector}")
         session.result("Input.insertText", {"text": text})
     print("ok")
@@ -283,7 +315,10 @@ def click(page: str, selector: str) -> None:
         box = dig(
             session.result(
                 "Runtime.evaluate",
-                {"expression": f"{CLICK_JS}({json.dumps(selector)})", "returnByValue": True},
+                {
+                    "expression": f"{CLICK_JS}({json.dumps(selector)})",
+                    "returnByValue": True,
+                },
             ),
             "result",
             "value",
@@ -354,7 +389,8 @@ def upload_files(page: str, selector: str, files: list[str]) -> None:
     with cdp.Session(url) as session:
         try:
             resolved = session.request(
-                "Runtime.evaluate", {"expression": f"document.querySelector({json.dumps(selector)})"}
+                "Runtime.evaluate",
+                {"expression": f"document.querySelector({json.dumps(selector)})"},
             )
         except Failure as failure:
             cdp.warn(failure.message or "")
@@ -390,7 +426,9 @@ def upload_files(page: str, selector: str, files: list[str]) -> None:
     print(compact({"id": page_id, "selector": selector, "attached": count}))
 
 
-def await_expression(page: str, expression: str, timeout: int, interval_ms: int) -> None:
+def await_expression(
+    page: str, expression: str, timeout: int, interval_ms: int
+) -> None:
     """Poll until the expression yields a value other than null, false, "" or 0."""
     _, url = connect(page)
     deadline = time.time() + timeout
@@ -407,5 +445,8 @@ def await_expression(page: str, expression: str, timeout: int, interval_ms: int)
 
 def wait_selector(page: str, selector: str, timeout: int, interval_ms: int) -> None:
     await_expression(
-        page, f"document.querySelector({json.dumps(selector)}) !== null", timeout, interval_ms
+        page,
+        f"document.querySelector({json.dumps(selector)}) !== null",
+        timeout,
+        interval_ms,
     )

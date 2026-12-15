@@ -101,7 +101,9 @@ def parse(
 ) -> tuple[str, dict[str, Any]]:
     """Options anywhere, one positional page ID; the script's error texts."""
     page_id = ""
-    values: dict[str, Any] = {name: [] for name, kind in options.items() if kind == MANY}
+    values: dict[str, Any] = {
+        name: [] for name, kind in options.items() if kind == MANY
+    }
     rest = list(arguments)
     while rest:
         word = rest.pop(0)
@@ -154,13 +156,22 @@ def list_targets(only_pages: bool, arguments: list[str]) -> None:
     if only_pages:
         found = [target for target in found if target.get("type") == "page"]
     if as_json:
-        print(compact([{key: target.get(key) for key in ("id", "title", "url", "type")} for target in found]))
+        print(
+            compact(
+                [
+                    {key: target.get(key) for key in ("id", "title", "url", "type")}
+                    for target in found
+                ]
+            )
+        )
         return
     print("PAGE_ID\tTITLE\tURL\tTYPE")
     for target in found:
         cells = [
             target.get("id"),
-            (target.get("title") or "")[:80] if target.get("title") is not None else None,
+            (target.get("title") or "")[:80]
+            if target.get("title") is not None
+            else None,
             (target.get("url") or "")[:100] if target.get("url") is not None else None,
             target.get("type"),
         ]
@@ -173,7 +184,10 @@ def _tsv(value: Any) -> str:
         return ""
     text = value if isinstance(value, str) else json.dumps(value)
     return (
-        text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+        text.replace("\\", "\\\\")
+        .replace("\t", "\\t")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
     )
 
 
@@ -194,11 +208,22 @@ def new_tab(arguments: list[str]) -> None:
     url = values.get("--url", "about:blank")
     if values.get("--background"):
         response = cdp.send(
-            cdp.browser_ws_url(), "Target.createTarget", {"url": url, "background": True}
+            cdp.browser_ws_url(),
+            "Target.createTarget",
+            {"url": url, "background": True},
         )
         if response.get("error") not in (None, False):
             raise Failure(pretty(response))
-        print(pretty({"id": cdp.dig(response, "result", "targetId"), "title": "", "url": url, "background": True}))
+        print(
+            pretty(
+                {
+                    "id": cdp.dig(response, "result", "targetId"),
+                    "title": "",
+                    "url": url,
+                    "background": True,
+                }
+            )
+        )
         return
     text = cdp.http(f"/json/new?{url}", method="PUT")
     try:
@@ -268,11 +293,22 @@ def page_command(name: str, arguments: list[str]) -> None:
         pages.key(page, v["--key"], v["--mod"])
     elif name == "download":
         page, v = parse(arguments, {"--url": VALUE, "--out": VALUE})
-        need(page, v.get("--url"), v.get("--out"), message="download requires page_id, --url and --out")
+        need(
+            page,
+            v.get("--url"),
+            v.get("--out"),
+            message="download requires page_id, --url and --out",
+        )
         pages.download(page, v["--url"], Path(v["--out"]))
     elif name == "screenshot":
         page, v = parse(
-            arguments, {"--format": VALUE, "--quality": VALUE, "--full-page": FLAG, "--out": VALUE}
+            arguments,
+            {
+                "--format": VALUE,
+                "--quality": VALUE,
+                "--full-page": FLAG,
+                "--out": VALUE,
+            },
         )
         need(page, message="screenshot requires page_id")
         out = v.get("--out")
@@ -291,7 +327,9 @@ def page_command(name: str, arguments: list[str]) -> None:
     elif name == "network-log":
         page, v = parse(arguments, {"--seconds": VALUE, "--filter": VALUE})
         need(page, message="network-log requires page_id")
-        pages.network_log(page, integer(v.get("--seconds"), "--seconds", 15), v.get("--filter", ""))
+        pages.network_log(
+            page, integer(v.get("--seconds"), "--seconds", 15), v.get("--filter", "")
+        )
     elif name == "navigate":
         page, v = parse(arguments, {"--url": VALUE})
         need(page, v.get("--url"), message="navigate requires page_id and --url")
@@ -301,9 +339,14 @@ def page_command(name: str, arguments: list[str]) -> None:
             raise Failure("reload requires page_id", 2)
         pages.reload(arguments[0])
     elif name == "inject-text":
-        page, v = parse(arguments, {"--text": VALUE, "--text-file": VALUE, "--selector": VALUE})
+        page, v = parse(
+            arguments, {"--text": VALUE, "--text-file": VALUE, "--selector": VALUE}
+        )
         if not page or (("--text" in v) == ("--text-file" in v)):
-            raise Failure("inject-text requires page_id and exactly one of --text or --text-file", 2)
+            raise Failure(
+                "inject-text requires page_id and exactly one of --text or --text-file",
+                2,
+            )
         if "--text-file" in v:
             path = Path(v["--text-file"])
             try:
@@ -330,7 +373,12 @@ def page_command(name: str, arguments: list[str]) -> None:
         pages.get_html(page, v.get("--selector"), Path(out) if out else None)
     elif name == "fill-form":
         page, v = parse(arguments, {"--selector": VALUE, "--value": VALUE})
-        need(page, v.get("--selector"), v.get("--value"), message="fill-form requires page_id, --selector, --value")
+        need(
+            page,
+            v.get("--selector"),
+            v.get("--value"),
+            message="fill-form requires page_id, --selector, --value",
+        )
         pages.fill_form(page, v["--selector"], v["--value"])
     elif name == "upload-files":
         page, v = parse(arguments, {"--selector": VALUE, "--file": MANY})
@@ -343,7 +391,9 @@ def page_command(name: str, arguments: list[str]) -> None:
         pages.upload_files(page, v["--selector"], v["--file"])
     elif name in ("wait-selector", "await"):
         field = "--selector" if name == "wait-selector" else "--js"
-        page, v = parse(arguments, {field: VALUE, "--timeout-sec": VALUE, "--interval-ms": VALUE})
+        page, v = parse(
+            arguments, {field: VALUE, "--timeout-sec": VALUE, "--interval-ms": VALUE}
+        )
         need(page, v.get(field), message=f"{name} requires page_id and {field}")
         timeout = integer(v.get("--timeout-sec"), "--timeout-sec", 30)
         interval = integer(v.get("--interval-ms"), "--interval-ms", 500)
@@ -354,9 +404,22 @@ def page_command(name: str, arguments: list[str]) -> None:
 
 
 PAGE_COMMANDS = {
-    "page-snapshot", "key", "download", "screenshot", "evaluate", "network-log",
-    "navigate", "reload", "inject-text", "click", "get-text", "get-html",
-    "fill-form", "upload-files", "wait-selector", "await",
+    "page-snapshot",
+    "key",
+    "download",
+    "screenshot",
+    "evaluate",
+    "network-log",
+    "navigate",
+    "reload",
+    "inject-text",
+    "click",
+    "get-text",
+    "get-html",
+    "fill-form",
+    "upload-files",
+    "wait-selector",
+    "await",
 }
 
 

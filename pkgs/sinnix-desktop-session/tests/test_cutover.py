@@ -2,9 +2,7 @@
 
 import importlib.machinery
 import importlib.util
-import json
 import os
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -222,16 +220,14 @@ def test_agent_outliving_grace_is_reported_and_blocks_migration(
     assert [argv[-1].split()[2] for argv in rig.resumes()] == [CLAUDE]
 
 
-def test_interrupted_copy_keeps_original_authority(
-    rig, agents, monkeypatch, tmp_path
-):
+def test_interrupted_copy_keeps_original_authority(rig, agents, monkeypatch, tmp_path):
     original, destination = tmp_path / "original.db", tmp_path / "copy.db"
     with sqlite3.connect(original) as db:
         db.execute("create table turns (n integer)")
         db.executemany("insert into turns values (?)", [(n,) for n in range(50)])
     pointer = tmp_path / "current"
     pointer.symlink_to(original)
-    copier = f"""
+    copier = """
 import os, signal, sqlite3, sys
 source, target = sqlite3.connect(sys.argv[1]), sqlite3.connect(sys.argv[2])
 source.backup(target, pages=1, progress=lambda *_: os.kill(os.getpid(), signal.SIGINT))
@@ -240,7 +236,14 @@ os.replace(sys.argv[3] + ".new", sys.argv[3])
     agent = agents("codex", CODEX)
     use_agents(monkeypatch, agent)
     plan = rig.plan(
-        migrate=[sys.executable, "-c", copier, str(original), str(destination), str(pointer)]
+        migrate=[
+            sys.executable,
+            "-c",
+            copier,
+            str(original),
+            str(destination),
+            str(pointer),
+        ]
     )
     assert session.run_cutover(plan, rig.root, BOOT, rig.runtime, PROC) == 1
     receipt = rig.receipt()
@@ -254,9 +257,7 @@ os.replace(sys.argv[3] + ".new", sys.argv[3])
     assert "migration-interrupted" in resume[-1]
 
 
-def test_competing_cutover_snapshot_and_resume_wait(
-    rig, agents, monkeypatch, tmp_path
-):
+def test_competing_cutover_snapshot_and_resume_wait(rig, agents, monkeypatch, tmp_path):
     agent = agents("codex", CODEX)
     use_agents(monkeypatch, agent)
     with session.cutover_hold(rig.runtime) as held:
@@ -269,19 +270,24 @@ def test_competing_cutover_snapshot_and_resume_wait(
         assert rig.commands == []
         launched = []
         monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setattr(session.os, "execv", lambda exe, argv: launched.append(argv))
+        monkeypatch.setattr(
+            session.os, "execv", lambda exe, argv: launched.append(argv)
+        )
         monkeypatch.chdir(tmp_path)
         session.reopen_terminal(tmp_path, "codex", CODEX, None, rig.runtime)
         assert launched == [[str(tmp_path / ".local/bin/sinnix-captured-shell")]]
     assert not session.cutover_active(rig.runtime)
 
 
-def test_reboot_cutover_publishes_the_pre_stop_conversations(
-    rig, agents, monkeypatch
-):
+def test_reboot_cutover_publishes_the_pre_stop_conversations(rig, agents, monkeypatch):
     agent = agents("codex", CODEX)
     use_agents(monkeypatch, agent)
-    pane = {"title": "Codex", "cwd": "/fixture/work", "agent": "codex", "session": CODEX}
+    pane = {
+        "title": "Codex",
+        "cwd": "/fixture/work",
+        "agent": "codex",
+        "session": CODEX,
+    }
     monkeypatch.setattr(session, "kitty_inventory", lambda runtime: [])
     monkeypatch.setattr(
         session,
@@ -316,7 +322,11 @@ def test_start_runs_preflight_then_a_collected_transient_unit(
 ):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     args = SimpleNamespace(
-        preflight=["false"], sudo=False, grace=5, reboot=False, message=None,
+        preflight=["false"],
+        sudo=False,
+        grace=5,
+        reboot=False,
+        message=None,
         migrate=["true"],
     )
     with pytest.raises(SystemExit, match="preflight failed"):

@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import socket
 import struct
 import subprocess
 import sys
@@ -26,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from sinnix_chrome_control import cli
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -207,7 +205,10 @@ class Chrome:
         with self.state.edit() as state:
             if path == "/json/version":
                 return json.dumps(
-                    {"Browser": "Fixture/1.0", "webSocketDebuggerUrl": self.ws("/devtools/browser/fixture")}
+                    {
+                        "Browser": "Fixture/1.0",
+                        "webSocketDebuggerUrl": self.ws("/devtools/browser/fixture"),
+                    }
                 )
             if path in ("/json", "/json/list"):
                 return json.dumps(self.listing(state))
@@ -218,8 +219,14 @@ class Chrome:
                 return "Target activated"
             if path.startswith("/json/new?") and method == "PUT":
                 url = path.split("?", 1)[1]
-                state["targets"]["new-tab"] = {"title": "", "url": url, "workspace": "operator"}
-                return json.dumps({"id": "new-tab", "title": "", "url": url, "type": "page"})
+                state["targets"]["new-tab"] = {
+                    "title": "",
+                    "url": url,
+                    "workspace": "operator",
+                }
+                return json.dumps(
+                    {"id": "new-tab", "title": "", "url": url, "type": "page"}
+                )
         return None
 
     # -- WebSocket ---------------------------------------------------------
@@ -243,7 +250,9 @@ class Chrome:
                     if message is None:
                         time.sleep(30)
                         return
-                    self._write_frame(handler.wfile, json.dumps(message, ensure_ascii=False))
+                    self._write_frame(
+                        handler.wfile, json.dumps(message, ensure_ascii=False)
+                    )
         except (OSError, ValueError):
             return
 
@@ -281,7 +290,12 @@ class Chrome:
         request_id = request.get("id")
         if not (type(request_id) is int and 1 <= request_id <= 2**31 - 1):
             # Chrome's invalid-request error carries no ID to match.
-            yield {"error": {"code": -32600, "message": "Message must have integer 'id' property"}}
+            yield {
+                "error": {
+                    "code": -32600,
+                    "message": "Message must have integer 'id' property",
+                }
+            }
             yield None
             return
         method, params = request["method"], request.get("params") or {}
@@ -292,7 +306,9 @@ class Chrome:
             if method == "Target.createTarget":
                 marker = re.search(r"<title>(.*)</title>", params["url"])
                 title = marker.group(1) if marker else ""
-                target_id = "agent-target" if params.get("newWindow") else "background-tab"
+                target_id = (
+                    "agent-target" if params.get("newWindow") else "background-tab"
+                )
                 state["targets"][target_id] = {
                     "title": title,
                     "url": params["url"],
@@ -317,25 +333,42 @@ class Chrome:
                 reply["result"] = {"frameId": "frame-agent"}
             elif method == "Input.insertText":
                 if state["insert_error"]:
-                    reply = {"id": request_id, "error": {"code": -32000, "message": "fixture insertion rejected"}}
+                    reply = {
+                        "id": request_id,
+                        "error": {
+                            "code": -32000,
+                            "message": "fixture insertion rejected",
+                        },
+                    }
                 else:
                     state["inserted"] = params["text"]
-            elif method == "Input.dispatchMouseEvent" and state["click_case"] == "protocol":
-                reply = {"id": request_id, "error": {"code": -32000, "message": "fixture mouse rejected"}}
+            elif (
+                method == "Input.dispatchMouseEvent"
+                and state["click_case"] == "protocol"
+            ):
+                reply = {
+                    "id": request_id,
+                    "error": {"code": -32000, "message": "fixture mouse rejected"},
+                }
             elif method == "Runtime.evaluate":
                 if state["click_case"]:
                     reply = self._click(request, state)
                 elif "evaluate_result" in state:
                     reply["result"] = state["evaluate_result"]
                 else:
-                    reply["result"] = {"result": {"type": "boolean", "value": state["focus_result"]}}
+                    reply["result"] = {
+                        "result": {"type": "boolean", "value": state["focus_result"]}
+                    }
             elif method == "Extensions.loadUnpacked":
                 reply["result"] = {"id": "extension-id"}
         if scenario == "missing":
             yield None
             return
         if scenario == "event-first":
-            yield {"method": "Target.targetCreated", "params": {"targetInfo": {"targetId": "noise"}}}
+            yield {
+                "method": "Target.targetCreated",
+                "params": {"targetInfo": {"targetId": "noise"}},
+            }
         if scenario == "delayed":
             time.sleep(1)
         yield reply
@@ -389,6 +422,12 @@ def run(capsysbinary):
     return invoke
 
 
-def page(state: State, target_id: str = "agent-target", title: str = "agent-target") -> None:
+def page(
+    state: State, target_id: str = "agent-target", title: str = "agent-target"
+) -> None:
     with state.edit() as value:
-        value["targets"][target_id] = {"title": title, "url": "https://fixture.test/", "workspace": "agentbrowser"}
+        value["targets"][target_id] = {
+            "title": title,
+            "url": "https://fixture.test/",
+            "workspace": "agentbrowser",
+        }

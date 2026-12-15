@@ -2,12 +2,12 @@
 
 import multiprocessing
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "pkgs" / name) for name in ("agentctl", "sinnix-lib")]

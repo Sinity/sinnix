@@ -185,7 +185,7 @@ use and the following score adjustments.
 
 | processes                                    | `oom_score_adj` | set by                                                                    |
 | -------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| AgentCTL jobs and compiler cache             | 800             | `agentctl/run.py` and `modules/features/dev/languages.nix`                 |
+| AgentCTL jobs and compiler cache             | 800             | `agentctl/run.py` and `modules/features/dev/languages.nix`                |
 | agent tool commands and MCP servers          | 800             | `scripts/agent-tool-command` before entering the scope                    |
 | units agents start with `systemd-run --user` | 800             | `scripts/agent-systemd-run`                                               |
 | the devkit test database                     | 800             | `modules/services/devkit-pg.nix`                                          |

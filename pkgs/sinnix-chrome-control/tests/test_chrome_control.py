@@ -2,7 +2,6 @@ import json
 
 import pytest
 from conftest import page
-
 from sinnix_chrome_control import cdp
 
 
@@ -69,7 +68,13 @@ def test_missing_response_times_out_and_rolls_back(fake, run):
 
 @pytest.mark.parametrize(
     "layout",
-    [{"map": False}, {"floating": True}, {"pinned": True}, {"fullscreen": 1}, {"visible": True}],
+    [
+        {"map": False},
+        {"floating": True},
+        {"pinned": True},
+        {"fullscreen": 1},
+        {"visible": True},
+    ],
 )
 def test_unverified_placement_closes_only_the_created_target(fake, run, layout):
     page(fake, "operator-tab", "operator page")
@@ -98,7 +103,9 @@ def test_focus_moved_by_creation_is_returned_to_the_operator(fake, run):
     assert status == 0, err
     state = fake.read()
     assert state["active_window"] == "0xoperator"
-    assert state["focus_actions"] == ['hl.dispatch(hl.dsp.focus({ window = "address:0xoperator" }))']
+    assert state["focus_actions"] == [
+        'hl.dispatch(hl.dsp.focus({ window = "address:0xoperator" }))'
+    ]
     assert state["closed"] == []
     assert_rules_cleaned(fake)
 
@@ -114,7 +121,11 @@ def test_agent_window_requires_a_focused_operator_client(fake, run):
 def test_without_rules_creation_steals_focus(fake):
     """The fixture reproduces the activation the guard rules prevent."""
     browser = cdp.browser_ws_url()
-    cdp.send(browser, "Target.createTarget", {"url": "data:text/html,<title>x</title>", "newWindow": True})
+    cdp.send(
+        browser,
+        "Target.createTarget",
+        {"url": "data:text/html,<title>x</title>", "newWindow": True},
+    )
     state = fake.read()
     assert state["stolen"] and state["active_window"] == "0xagent"
 
@@ -132,21 +143,33 @@ def test_toggle_agent_workspace(fake, run):
 def test_inject_text_inserts_exact_text_once(fake, run, tmp_path):
     page(fake)
     prompt = tmp_path / "prompt.txt"
-    prompt.write_text('Unicode: żółw 🤖; quotes: "hello"; literal: $() `cmd`\n' + "0" * 6000 + "\n\n")
+    prompt.write_text(
+        'Unicode: żółw 🤖; quotes: "hello"; literal: $() `cmd`\n' + "0" * 6000 + "\n\n"
+    )
     status, out, err = run(
-        "inject-text", "agent-target", "--selector", "[contenteditable=true]", "--text-file", str(prompt)
+        "inject-text",
+        "agent-target",
+        "--selector",
+        "[contenteditable=true]",
+        "--text-file",
+        str(prompt),
     )
     assert (status, out) == (0, "ok\n"), err
     state = fake.read()
     assert state["inserted"] == prompt.read_text()
-    assert [r["method"] for r in state["requests"]] == ["Runtime.evaluate", "Input.insertText"]
+    assert [r["method"] for r in state["requests"]] == [
+        "Runtime.evaluate",
+        "Input.insertText",
+    ]
 
     fake.set(requests=[])
     assert run("inject-text", "agent-target", "--text", "direct: żółw 🤖\n")[0] == 0
     assert fake.read()["inserted"] == "direct: żółw 🤖\n"
 
     fake.set(requests=[], focus_result=False)
-    status, _, err = run("inject-text", "agent-target", "--selector", "#missing", "--text", "x")
+    status, _, err = run(
+        "inject-text", "agent-target", "--selector", "#missing", "--text", "x"
+    )
     assert status == 1 and "text target could not be focused" in err
     assert [r["method"] for r in fake.read()["requests"]] == ["Runtime.evaluate"]
 
@@ -157,7 +180,11 @@ def test_inject_text_inserts_exact_text_once(fake, run, tmp_path):
 
 @pytest.mark.parametrize(
     "arguments",
-    [["--text", "x", "--text-file", "PROMPT"], ["--text-file", "MISSING"], ["--text-file", "EMPTY"]],
+    [
+        ["--text", "x", "--text-file", "PROMPT"],
+        ["--text-file", "MISSING"],
+        ["--text-file", "EMPTY"],
+    ],
 )
 def test_inject_text_rejects_invalid_input_before_cdp(fake, run, tmp_path, arguments):
     page(fake)
@@ -170,13 +197,25 @@ def test_inject_text_rejects_invalid_input_before_cdp(fake, run, tmp_path, argum
 
 
 @pytest.mark.parametrize(
-    "case", ["normal", "scrolled", "offscreen", "hidden", "disabled", "covered", "missing", "protocol"]
+    "case",
+    [
+        "normal",
+        "scrolled",
+        "offscreen",
+        "hidden",
+        "disabled",
+        "covered",
+        "missing",
+        "protocol",
+    ],
 )
 def test_click_geometry(fake, run, tmp_path, case):
     page(fake)
     fake.set(click_case=case)
     status, out, err = run("click", "agent-target", "--selector", "#target")
-    mouse = [r for r in fake.read()["requests"] if r["method"] == "Input.dispatchMouseEvent"]
+    mouse = [
+        r for r in fake.read()["requests"] if r["method"] == "Input.dispatchMouseEvent"
+    ]
     if case in ("normal", "scrolled", "offscreen"):
         assert status == 0, err
         assert out == "clicked: #target at (20, 25)\n"
@@ -195,10 +234,18 @@ def test_listing_status_info_and_close(fake, run):
     status, out, _ = run("status")
     assert status == 0 and json.loads(out)["Browser"] == "Fixture/1.0"
     status, out, _ = run("list-tabs")
-    assert out.splitlines() == ["PAGE_ID\tTITLE\tURL\tTYPE", f"{'A' * 32}\tFirst\\ttab\thttps://fixture.test/\tpage"]
+    assert out.splitlines() == [
+        "PAGE_ID\tTITLE\tURL\tTYPE",
+        f"{'A' * 32}\tFirst\\ttab\thttps://fixture.test/\tpage",
+    ]
     status, out, _ = run("list", "--json")
     assert json.loads(out) == [
-        {"id": "A" * 32, "title": "First\ttab", "url": "https://fixture.test/", "type": "page"}
+        {
+            "id": "A" * 32,
+            "title": "First\ttab",
+            "url": "https://fixture.test/",
+            "type": "page",
+        }
     ]
     status, out, _ = run("info", "first")
     assert json.loads(out)["id"] == "A" * 32
@@ -224,11 +271,18 @@ def test_invalid_timeout_and_unknown_command(monkeypatch, run):
 def test_evaluate_follows_jq_alternatives(fake, run):
     page(fake)
     fake.set(evaluate_result={"result": {"type": "object", "value": {"a": [1]}}})
-    assert run("evaluate", "agent-target", "--js", "x")[1] == '{\n  "a": [\n    1\n  ]\n}\n'
+    assert (
+        run("evaluate", "agent-target", "--js", "x")[1]
+        == '{\n  "a": [\n    1\n  ]\n}\n'
+    )
     fake.set(
         evaluate_result={
             "result": {"type": "object", "subtype": "error"},
-            "exceptionDetails": {"text": "Uncaught", "lineNumber": 0, "exception": {"description": "Error: boom"}},
+            "exceptionDetails": {
+                "text": "Uncaught",
+                "lineNumber": 0,
+                "exception": {"description": "Error: boom"},
+            },
         }
     )
     status, out, err = run("evaluate", "agent-target", "--js", "x")
@@ -238,7 +292,9 @@ def test_evaluate_follows_jq_alternatives(fake, run):
 def test_await_times_out_with_124(fake, run):
     page(fake)
     fake.set(evaluate_result={"result": {"type": "boolean", "value": False}})
-    status, _, err = run("await", "agent-target", "--js", "x", "--timeout-sec", "0", "--interval-ms", "1")
+    status, _, err = run(
+        "await", "agent-target", "--js", "x", "--timeout-sec", "0", "--interval-ms", "1"
+    )
     assert status == 124 and "await timed out after 0s" in err
     fake.set(evaluate_result={"result": {"type": "string", "value": "ready"}})
     assert run("wait-selector", "agent-target", "--selector", "main")[1] == "ready\n"
@@ -246,7 +302,12 @@ def test_await_times_out_with_124(fake, run):
 
 def test_background_tab_and_extension(fake, run, tmp_path):
     status, out, _ = run("new-tab", "--background", "--url", "https://example.test")
-    assert json.loads(out) == {"id": "background-tab", "title": "", "url": "https://example.test", "background": True}
+    assert json.loads(out) == {
+        "id": "background-tab",
+        "title": "",
+        "url": "https://example.test",
+        "background": True,
+    }
     status, _, err = run("load-extension", "--path", str(tmp_path))
     assert status == 1 and "has no manifest.json" in err
     (tmp_path / "manifest.json").write_text("{}")

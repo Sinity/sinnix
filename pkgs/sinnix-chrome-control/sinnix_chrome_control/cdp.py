@@ -185,7 +185,9 @@ class WebSocket:
         status = head.split(b"\r\n", 1)[0]
         if b" 101 " not in status + b" ":
             self.close()
-            raise Failure(f"CDP WebSocket handshake refused: {status.decode(errors='replace')}")
+            raise Failure(
+                f"CDP WebSocket handshake refused: {status.decode(errors='replace')}"
+            )
 
     def _remaining(self) -> float:
         return self.deadline - time.monotonic()
@@ -283,7 +285,9 @@ class Session:
             self.socket = WebSocket(self.url, time.monotonic() + seconds)
         return self.socket
 
-    def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def request(
+        self, method: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """The raw response message matching this request's ID."""
         request_id = next_request_id()
         deadline = time.monotonic() + self.timeout
@@ -299,7 +303,9 @@ class Session:
             try:
                 self.socket.send(json.dumps(message, ensure_ascii=False))
             except OSError:
-                raise Failure(f"failed to send CDP request {request_id} ({method})") from None
+                raise Failure(
+                    f"failed to send CDP request {request_id} ({method})"
+                ) from None
             while True:
                 line = self.socket.receive()
                 try:
@@ -320,7 +326,9 @@ class Session:
         except OSError as error:
             raise Failure(f"CDP connection failed for {method}: {error}") from None
 
-    def result(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def result(
+        self, method: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """The response's result; a protocol error ends the command."""
         response = self.request(method, params)
         if response.get("error") not in (None, False):
@@ -350,6 +358,8 @@ def send(url: str, method: str, params: dict[str, Any] | None = None) -> dict[st
         return session.request(method, params)
 
 
-def send_with_result(url: str, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+def send_with_result(
+    url: str, method: str, params: dict[str, Any] | None = None
+) -> dict[str, Any]:
     with Session(url) as session:
         return session.result(method, params)

@@ -142,7 +142,9 @@ class Transaction:
         self.focus_before = self.state_before["active_window"]["address"]
 
     def focused_client_present(self) -> bool:
-        return any(c.get("address") == self.focus_before for c in self.hyprctl.clients())
+        return any(
+            c.get("address") == self.focus_before for c in self.hyprctl.clients()
+        )
 
     def restore_focus(self) -> None:
         """Return focus to the operator's client if only focus moved."""
@@ -184,7 +186,9 @@ class Transaction:
         elif provider == "lua":
             self.hyprctl.text("eval", LUA_DISABLE)
         else:
-            raise Failure(f"unsupported Hyprland config provider: {provider or 'unknown'}")
+            raise Failure(
+                f"unsupported Hyprland config provider: {provider or 'unknown'}"
+            )
 
     def install_rules(self) -> None:
         provider = self.hyprctl.provider()
@@ -210,7 +214,9 @@ class Transaction:
                 "focus_on_activate = false, suppress_event = 'activate activatefocus'})",
             )
         else:
-            raise Failure(f"unsupported Hyprland config provider: {provider or 'unknown'}")
+            raise Failure(
+                f"unsupported Hyprland config provider: {provider or 'unknown'}"
+            )
         self.provider = provider
         self.rules_installed = True
 
@@ -238,7 +244,9 @@ def toggle_agent_workspace() -> None:
     active = (hyprctl.json("activeworkspace", "-j") or {}).get("name")
     workspace = agent_workspace()
     target = lua_quote("previous" if active == workspace else f"name:{workspace}")
-    result = hyprctl.run("eval", f"hl.dispatch(hl.dsp.focus({{ workspace = {target} }}))")
+    result = hyprctl.run(
+        "eval", f"hl.dispatch(hl.dsp.focus({{ workspace = {target} }}))"
+    )
     print(result.stdout, end="")
     if result.returncode:
         raise Failure(result.stderr.strip() or None, result.returncode)
