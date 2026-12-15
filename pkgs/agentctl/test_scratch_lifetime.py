@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from agentctl import owners, pueue, run
 from test_run import outcome_of, user_manager, write_launch
+from conftest import child_environment
 
 
 def scratch_launch(tmp_path, monkeypatch, **overrides):
@@ -257,7 +258,7 @@ def test_scratch_goes_with_the_unit_when_the_wrapper_died_first(
             "import sys;from agentctl import run;sys.exit(run.main(sys.argv[1:]))",
             str(launch),
         ],
-        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        env=child_environment(PYTHONPATH=os.pathsep.join(sys.path)),
     )
     try:
         assert _wait_until(ready.exists)

@@ -31,7 +31,7 @@ from agentctl.run import (
     unit_description,
     unit_for,
 )
-from conftest import FakePueue
+from conftest import FakePueue, child_environment
 
 
 @pytest.fixture(autouse=True)
@@ -1666,12 +1666,11 @@ def test_retry_stops_the_unit_left_by_its_killed_wrapper(
     unit = unit_for(launch, "fixture")
     wrapper = subprocess.Popen(
         [sys.executable, "-m", "agentctl.run", str(launch)],
-        env={
-            **os.environ,
-            "PYTHONPATH": os.pathsep.join(
+        env=child_environment(
+            PYTHONPATH=os.pathsep.join(
                 filter(None, (str(Path(__file__).parent), os.environ.get("PYTHONPATH")))
             ),
-        },
+        ),
     )
     try:
         deadline = time.monotonic() + 30

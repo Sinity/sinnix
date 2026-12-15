@@ -15,7 +15,7 @@ from typing import Callable
 import pytest
 from agentctl import artifacts, cli, job_queries, operator_view, pueue, run
 from agentctl.config import Config
-from conftest import FakePueue, read_launch, write_project
+from conftest import FakePueue, child_environment, read_launch, write_project
 
 
 @pytest.fixture
@@ -754,7 +754,7 @@ def test_follow_tail_process_rss_stays_bounded_on_large_spool(
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        env=os.environ.copy(),
+        env=child_environment(),
     )
     try:
         assert child.stdout is not None
@@ -775,7 +775,7 @@ def test_follow_tail_process_rss_stays_bounded_on_large_spool(
                 "1",
             ],
             capture_output=True,
-            env=os.environ.copy(),
+            env=child_environment(),
             timeout=5,
         )
         assert duplicate.returncode == cli.EXIT_REFUSED

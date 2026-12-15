@@ -15,6 +15,7 @@ from threading import Barrier
 
 import pytest
 from agentctl import devenv
+from conftest import child_environment
 
 
 def _fake_nix(bin_dir: Path, log: Path) -> None:
@@ -162,7 +163,7 @@ def _temporary_environment_command(workdir, tmp_path, command):
     temporary = tmp_path / "command-temp"
     temporary.mkdir()
     (temporary / "keep").write_text("caller-owned")
-    environment = dict(os.environ)
+    environment = child_environment()
     environment["TMPDIR"] = str(temporary)
     environment["PYTHONPATH"] = os.pathsep.join(
         [str(Path(devenv.__file__).parent.parent), *sys.path]

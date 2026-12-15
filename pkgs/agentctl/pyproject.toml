@@ -16,3 +16,8 @@ agentctl-devenv = "agentctl.devenv:main"
 
 [tool.setuptools.packages.find]
 include = ["agentctl*"]
+
+[tool.pytest.ini_options]
+# Short tracebacks and no locals: a failure must not print a test's
+# environment or other captured values into a transcript.
+addopts = "--tb=short --no-showlocals"

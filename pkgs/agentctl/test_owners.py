@@ -9,6 +9,7 @@ from dataclasses import replace
 
 import pytest
 from agentctl import owners
+from conftest import child_environment
 
 RUNNING = "11111111-2222-4333-8444-555555555555"
 ENDED = "33333333-2222-4333-8444-555555555555"
@@ -73,7 +74,7 @@ def test_session_trees_name_their_session_and_loose_names_are_unowned(
     (base / ".ended").mkdir()
     (base / ".ended" / ENDED).touch()
     holder = subprocess.Popen(
-        ["sleep", "30"], env={**os.environ, "CLAUDE_CODE_SESSION_ID": RUNNING}
+        ["sleep", "30"], env=child_environment(CLAUDE_CODE_SESSION_ID=RUNNING)
     )
     try:
         rows = rows_by_path(owners.report(config))
@@ -118,13 +119,12 @@ def test_worktrees_and_compiler_targets_need_a_registration(layout, config, tmp_
     subprocess.run(
         ["git", "-C", str(repository), "commit", "-q", "--allow-empty", "-m", "base"],
         check=True,
-        env={
-            **os.environ,
-            "GIT_AUTHOR_NAME": "t",
-            "GIT_AUTHOR_EMAIL": "t@x",
-            "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@x",
-        },
+        env=child_environment(
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@x",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@x",
+        ),
     )
     registered = worktrees / "registered"
     subprocess.run(

@@ -23,6 +23,48 @@ import pytest
 from agentctl import pueue as pueue_module
 from agentctl.config import Config
 from agentctl.pueue import PueueError, PueueGroupError, PueueTimeout, Status, Task
+from sinnix_lib.secrets import env_name_is_secret
+
+# What a test's child process may inherit: the variables a child needs to run
+# here and the fixtures' own settings. Anything else in the caller's
+# environment, notably credentials, never reaches a child or its failure output.
+CHILD_ENVIRONMENT = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TERM",
+        "LANG",
+        "LC_ALL",
+        "LOCALE_ARCHIVE",
+        "TZ",
+        "TZDIR",
+        "TMPDIR",
+        "PYTHONPATH",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "SSL_CERT_FILE",
+        "NIX_SSL_CERT_FILE",
+    }
+)
+CHILD_ENVIRONMENT_PREFIXES = ("AGENTCTL_", "SINNIX_", "GIT_", "PUEUE_", "CARGO_")
+
+
+def child_environment(**extra: str) -> dict[str, str]:
+    """An allow-listed environment for a test's subprocess, plus `extra`."""
+    inherited = {
+        name: value
+        for name, value in os.environ.items()
+        if (name in CHILD_ENVIRONMENT or name.startswith(CHILD_ENVIRONMENT_PREFIXES))
+        and not env_name_is_secret(name)
+    }
+    return {**inherited, **extra}
 
 
 @pytest.fixture(autouse=True)

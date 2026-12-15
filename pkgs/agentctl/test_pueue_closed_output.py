@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from conftest import child_environment
 
 
 def test_quiet_wait_survives_closed_output_and_panic_reporting():
@@ -66,7 +67,7 @@ def test_quiet_wait_survives_closed_output_and_panic_reporting():
                         [sys.executable, str(launcher), *args],
                         stdout=write_fd,
                         stderr=subprocess.PIPE if mode == "panic" else write_fd,
-                        env={**os.environ, "RUST_BACKTRACE": "full"},
+                        env=child_environment(RUST_BACKTRACE="full"),
                     )
                     os.close(write_fd)
                     try:
