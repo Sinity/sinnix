@@ -283,9 +283,9 @@ let
       "state/cache"
       # Public genome reference downloads; raw reads stay covered.
       "health/genome/cache"
-      # Container image layers and Codex releases, fetched again on demand.
+      # Container image layers, fetched again on demand. Codex releases live
+      # on the development volume; codex-state's coverage excludes them.
       "state/containers"
-      "state/codex/home/packages"
       # The filesystem index can be rebuilt. Its authored inputs stay covered.
       "state/fs-index/generations"
       # Scratch, agent checkouts, pytest caches and trash; inbox/ stays covered.

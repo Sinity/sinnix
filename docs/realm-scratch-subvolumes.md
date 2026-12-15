@@ -89,7 +89,7 @@ sudo btrbk list snapshots
 # Set this to the exact new Realm snapshot path reported above:
 snapshot=/realm/.btrfs/snapshot/realm.YYYYMMDDTHHMMSS+ZZZZ
 for relative in tmp worktree worktrees state/cache \
-  state/fs-index/generations state/codex/home/packages \
+  state/fs-index/generations \
   project/polylogue/repo/target project/polylogue-sinex-common/repo/target \
   project/sinex/repo/target \
   state/stashbox/analysis-cache state/stashbox/generated; do
