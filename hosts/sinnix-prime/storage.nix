@@ -179,9 +179,9 @@ in
     volume = kingstonMount;
     subvolume = "state/sinex";
   };
-  # 2026-11-23: the operator turned archive backups off for now. Borg units
-  # stay defined for manual starts; the btrbk-* snapshot units keep their schedule.
-  sinnix.backup.archive.enable = false;
+  # Borg archives were paused from 2026-11-23 while /outer-realm was read-only;
+  # the operator resumed them on 2026-12-15.
+  sinnix.backup.archive.enable = true;
   # restic repositories on this drive back up Sinex and Polylogue, whose live
   # stores are on the Kingston drive (modules/backup-restic.nix).
   sinnix.backup.restic.enable = true;
@@ -333,13 +333,13 @@ in
     # of @, wiped every boot by the rollback-root initrd script) and populated
     # from /persist bind-mounts plus Home Manager activation.
 
-    # The damaged HGST is a recovery source. Keep its original bytes and Borg history readable.
+    # The HGST holds the Borg repositories. Its December 2 SATA link fault left
+    # 479 data checksum errors in files that were recovered elsewhere; the
+    # drive is writable again so Borg can resume (operator, 2026-12-15).
     "${outerRealm}" = {
       device = "/dev/disk/by-uuid/250683a9-c13f-4546-a29b-a743f3babb43";
       fsType = "btrfs";
       options = [
-        "ro"
-        "rescue=nologreplay"
         "noatime"
         "nofail"
       ];
