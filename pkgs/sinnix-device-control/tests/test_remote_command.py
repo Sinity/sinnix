@@ -32,7 +32,7 @@ def device(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     facts = tmp_path / "private-facts.json"
     facts.write_text("{}\n")
     remote = tmp_path / "remote"
-    for child in ("Videoshots", "ambient", "bcr", "exports"):
+    for child in ("Videoshots", "ambient", "bcr", "exports", "tmp", "home"):
         (remote / child).mkdir(parents=True)
     executable(
         binary / "wl-paste",
@@ -66,6 +66,8 @@ assert index+2 == len(sys.argv)
 sys.exit(subprocess.run([os.environ['REMOTE_SHELL'],'-c',sys.argv[index+1]]).returncode)
 """,
     )
+    # The fixture user cannot give files away; ownership is the phone's.
+    executable(binary / "chown", "pass\n")
     executable(
         binary / "chcon",
         """
@@ -137,7 +139,9 @@ if args[:1] == ['logcat']:
 mapping={'/sdcard/Oculus/Videoshots':str(pathlib.Path(os.environ['REMOTE'])/'Videoshots'),
          '/sdcard/sinnix-ambient':str(pathlib.Path(os.environ['REMOTE'])/'ambient'),
          '/sdcard/Android/data/com.chiller3.bcr/files':str(pathlib.Path(os.environ['REMOTE'])/'bcr'),
-         '/sdcard/sinnix-calls':str(pathlib.Path(os.environ['REMOTE'])/'exports')}
+         '/sdcard/sinnix-calls':str(pathlib.Path(os.environ['REMOTE'])/'exports'),
+         '/data/local/tmp':str(pathlib.Path(os.environ['REMOTE'])/'tmp'),
+         '/data/data/com.termux.nix/files/home':str(pathlib.Path(os.environ['REMOTE'])/'home')}
 def mapped(value):
     for source,target in mapping.items(): value=value.replace(source,target)
     for source,name in [('/system/bin/ls','ls'),('/system/bin/find','find'),
@@ -159,6 +163,8 @@ if args[:1] == ['shell']:
     sys.exit(result.returncode)
 if args[:1] == ['pull']:
     shutil.copyfile(mapped(args[1]),args[2]); sys.exit(0)
+if args[:1] == ['push']:
+    shutil.copyfile(args[1],mapped(args[2])); sys.exit(0)
 raise SystemExit('unexpected fixture ADB call: '+repr(args))
 """,
     )
@@ -328,12 +334,13 @@ def test_privileged_phone_routes_keep_both_shell_layers_literal(device) -> None:
     flake = "github:neutral/fixture#phone; touch sentinel; #\n雪"
     result = run(device, "sinnix-phone", "nix-switch", flake)
     assert result.returncode == 0, result.stderr
-    assert json.loads((root / "capture.json").read_text()) == [
-        "nix-on-droid",
-        "switch",
-        "--flake",
-        flake,
-    ]
+    capture = json.loads((root / "capture.json").read_text())
+    assert capture[:4] == ["nix-on-droid", "switch", "--flake", flake]
+    # The private facts reach the phone as the flake's host input.
+    assert capture[4:6] == ["--override-input", "host-input"]
+    host_input = Path(capture[6].removeprefix("path:"))
+    assert json.loads(host_input.read_text()) == {"facts": {}}
+    assert not list((root / "remote" / "tmp").iterdir())
     assert json.loads((root / "labels.json").read_text()) == [
         "-h",
         env["FIXTURE_CONTEXT"],

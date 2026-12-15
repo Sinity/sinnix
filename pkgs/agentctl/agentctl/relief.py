@@ -146,7 +146,7 @@ def shed(victims, reason: str) -> bool:
     """Issue every kill before waiting. A new instance is not a survivor."""
     pending = {}
     errors = []
-    for size, path in victims:
+    for _size, path in victims:
         try:
             identity = path.stat().st_ino
             (path / "cgroup.kill").write_text("1")
