@@ -271,7 +271,10 @@ def test_hourly_persist_seeds_its_cache_past_an_interrupted_seed(fixture_config,
     write_files(
         config.hourly_cache_directory / f".seed-{repository_id}", {"config": "partial"}
     )
-    assert run(config_path, "hourly-persist") == 0
+    # The seeding step alone: the fixture seed is not a cache Borg could use.
+    from sinnix_backup import jobs
+
+    jobs._seed_hourly_cache(config, repository_config)
     target = config.hourly_cache_directory / repository_id
     assert (target / "files").read_text() == "cache"
     assert not [
