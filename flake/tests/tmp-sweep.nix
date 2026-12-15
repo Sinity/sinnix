@@ -122,6 +122,15 @@ in
         name = "tmp-sweep-runtime";
         nativeBuildInputs = [ sinnixScriptRegistry.packageSet.sinnix-tmp-sweep ];
         script = ''
+          # An empty queue: the sweeper retains everything when it cannot
+          # read the owner's queue, so the sandbox needs one to read.
+          mkdir -p "$HOME/bin"
+          {
+            echo "#!$(command -v bash)"
+            echo 'echo "{\"tasks\": {}, \"groups\": {}}"'
+          } > "$HOME/bin/pueue"
+          chmod +x "$HOME/bin/pueue"
+          export PATH="$HOME/bin:$PATH"
           root="$HOME/scratch"
           mkdir -p "$root/nix-shell.leaked/deep" "$root/nix-shell.cwd" "$root/nix-shell.named" "$root/nix-shell.symlink" "$root/nix-shell.dotdot" "$root/nix-shell.relative" "$root/deeper" "$root/nix-develop-123-456" "$root/nix-develop-789-012"
           touch "$root/nix-shell.leaked/deep/file"
@@ -172,6 +181,15 @@ in
         name = "tmp-sweep-scale";
         nativeBuildInputs = [ sinnixScriptRegistry.packageSet.sinnix-tmp-sweep ];
         script = ''
+          # An empty queue: the sweeper retains everything when it cannot
+          # read the owner's queue, so the sandbox needs one to read.
+          mkdir -p "$HOME/bin"
+          {
+            echo "#!$(command -v bash)"
+            echo 'echo "{\"tasks\": {}, \"groups\": {}}"'
+          } > "$HOME/bin/pueue"
+          chmod +x "$HOME/bin/pueue"
+          export PATH="$HOME/bin:$PATH"
           root="$HOME/scale"
           mkdir -p "$root"
           for i in $(seq 1 4000); do

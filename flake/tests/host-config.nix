@@ -224,12 +224,17 @@
           recovery =
             (builtins.fromTOML (builtins.readFile ../../.agentctl/project.toml))
             .operations.xiaomi_cloud_backfill;
-          lock = "${unit.environment.XIAOMI_CLOUD_STATE}/sync.lock";
+          inherit (inputs.nixpkgs) lib;
         in
-        assert inputs.nixpkgs.lib.hasInfix "flock --exclusive ${lock} " unit.serviceConfig.ExecStart;
-        assert builtins.elemAt recovery.exec 2 == lock;
-        assert builtins.elemAt recovery.exec 0 == "flock";
-        assert builtins.elemAt recovery.exec 1 == "--exclusive";
+        # The package's executable takes the state's sync lock itself
+        # (pkgs/sinnix-capture-xiaomi-cloud/pkg.nix), so the timer and the
+        # backfill operation both run it unwrapped and serialize on it.
+        assert lib.hasSuffix "/bin/sinnix-capture-xiaomi-cloud" unit.serviceConfig.ExecStart;
+        assert
+          lib.take 2 (lib.reverseList recovery.exec) == [
+            "capture-xiaomi-cloud"
+            "sinnix"
+          ];
         assert builtins.elem "XIAOMI_CLOUD_WINDOW_DAYS=35" recovery.exec;
         pkgs.runCommand "xiaomi-cloud-owner-lock" { } "touch $out";
 

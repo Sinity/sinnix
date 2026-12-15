@@ -29,6 +29,8 @@ def executable(path: Path, body: str) -> None:
 def device(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     binary = tmp_path / "bin"
     binary.mkdir()
+    facts = tmp_path / "private-facts.json"
+    facts.write_text("{}\n")
     remote = tmp_path / "remote"
     for child in ("Videoshots", "ambient", "bcr", "exports"):
         (remote / child).mkdir(parents=True)
@@ -186,6 +188,7 @@ for value in sys.argv[1:]:
         "CAPTURE": str(tmp_path / "capture.json"),
         "LABEL_CAPTURE": str(tmp_path / "labels.json"),
         "FIXTURE_CONTEXT": "u:object_r:app_data_file:s0:c1$(touch${IFS}sentinel)",
+        "SINNIX_PRIVATE_FACTS": str(facts),
         "SINNIX_PHONE_IP": "fixture",
         "SINNIX_PHONE_USER": "fixture",
         "SINNIX_PHONE_ADB_SERIAL": "fixture",

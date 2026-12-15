@@ -149,6 +149,8 @@
             mkdir -p "$HOME" source
             export SINNIX_DEV_SHELL_SOURCE="$PWD/source" SINNIX_DEV_SHELL_REV=first
             export SINNIX_FLAKE_DIR="$PWD/other" SINNIX_SECRET_DECLARATIONS="$PWD/private.nix"
+            printf '{}\n' > private-facts.json
+            export SINNIX_PRIVATE_FACTS="$PWD/private-facts.json"
             echo '{ fixture.file = ./fixture.age; }' > private.nix
             echo original > fixture.age
             cp ${../host-input.nix} source/host-input.nix

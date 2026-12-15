@@ -51,6 +51,9 @@ stdenvNoCC.mkDerivation {
     cat > $out/bin/sinnix-capture-xiaomi-cloud <<EOF
     #!${stdenvNoCC.shell}
     set -eu
+    case "\''${1:-}" in
+      -h|--help) exec ${lib.getExe bun} run $out/share/sinnix-capture-xiaomi-cloud/xiaomi-sync.ts "\$@" ;;
+    esac
     state="\''${XIAOMI_CLOUD_STATE:-/realm/state/xiaomi-witness}"
     mkdir -p "\$state"
     exec ${util-linux}/bin/flock --exclusive "\$state/sync.lock" \\

@@ -17,10 +17,34 @@ del sys.argv[1:4]
 
 
 class CargoCache(unittest.TestCase):
+    def wait_for_detached(self):
+        needle = str(self.root).encode()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            running = False
+            for proc in Path("/proc").iterdir():
+                if not proc.name.isdigit() or int(proc.name) == os.getpid():
+                    continue
+                try:
+                    if any(
+                        needle in (proc / name).read_bytes()
+                        for name in ("cmdline", "environ")
+                    ):
+                        running = True
+                        break
+                except OSError:
+                    continue
+            if not running:
+                return
+            time.sleep(0.05)
+
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name)
+        # The selector detaches orphan release and incremental pruning; they
+        # still write locks under the cache, so removal waits for them.
+        self.addCleanup(self.wait_for_detached)
         self.cache = self.root / "cache"
         self.bin = self.root / "bin"
         self.bin.mkdir()
