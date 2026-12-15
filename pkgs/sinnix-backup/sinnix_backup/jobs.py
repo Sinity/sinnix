@@ -185,7 +185,9 @@ def dump_polylogue_databases(config: BackupConfig) -> int:
     try:
         markers.make_directory(dump_root, 0o700, STATE_GROUP)
         stamp = utc_stamp()
-        present = [name for name in settings["database_names"] if (state_root / name).exists()]
+        present = [
+            name for name in settings["database_names"] if (state_root / name).exists()
+        ]
         # A state root without any configured database is the wrong root,
         # not an empty success.
         if not present:
@@ -313,7 +315,9 @@ def _seed_hourly_cache(config: BackupConfig, repository_config: Path) -> None:
     for stale in config.hourly_cache_directory.glob(f".seed-{repository_id}*"):
         shutil.rmtree(stale)
     staging = Path(
-        tempfile.mkdtemp(prefix=f".seed-{repository_id}-", dir=config.hourly_cache_directory)
+        tempfile.mkdtemp(
+            prefix=f".seed-{repository_id}-", dir=config.hourly_cache_directory
+        )
     )
     try:
         shutil.copytree(seed, staging / "cache", symlinks=True)

@@ -265,12 +265,20 @@ def test_hourly_persist_seeds_its_cache_past_an_interrupted_seed(fixture_config,
         for line in repository_config.read_text().splitlines()
         if line.startswith("id = ")
     )
-    write_files(config.cache_directory / repository_id, {"config": "seeded", "files": "cache"})
-    write_files(config.hourly_cache_directory / f".seed-{repository_id}", {"config": "partial"})
+    write_files(
+        config.cache_directory / repository_id, {"config": "seeded", "files": "cache"}
+    )
+    write_files(
+        config.hourly_cache_directory / f".seed-{repository_id}", {"config": "partial"}
+    )
     assert run(config_path, "hourly-persist") == 0
     target = config.hourly_cache_directory / repository_id
     assert (target / "files").read_text() == "cache"
-    assert not [p for p in config.hourly_cache_directory.iterdir() if p.name.startswith(".seed-")]
+    assert not [
+        p
+        for p in config.hourly_cache_directory.iterdir()
+        if p.name.startswith(".seed-")
+    ]
 
 
 def test_sinex_stores_archive_and_daily_marker(fixture_config, host):
@@ -393,7 +401,9 @@ def test_polylogue_state_archives_hooks_from_a_cut(fixture_config, host, monkeyp
     assert marker["policy_sha256"] == policy
 
 
-def test_take_snapshots_acquires_and_retains_only_its_group(fixture_config, monkeypatch):
+def test_take_snapshots_acquires_and_retains_only_its_group(
+    fixture_config, monkeypatch
+):
     from sinnix_backup import drain, jobs
 
     _config_path, config = fixture_config
@@ -404,7 +414,8 @@ def test_take_snapshots_acquires_and_retains_only_its_group(fixture_config, monk
     def run(command, **kwargs):
         commands.append(command)
         listing = "".join(
-            f"ID {index} gen 1 top level 5 path {path}\n" for index, path in enumerate(nested)
+            f"ID {index} gen 1 top level 5 path {path}\n"
+            for index, path in enumerate(nested)
         )
         return subprocess.CompletedProcess(command, 0, stdout=listing)
 
@@ -423,7 +434,9 @@ def test_take_snapshots_acquires_and_retains_only_its_group(fixture_config, monk
         jobs.take_snapshots(config, "no-such-group")
 
 
-def test_realm_cut_fails_on_an_undeclared_nested_subvolume(fixture_config, monkeypatch, capfd):
+def test_realm_cut_fails_on_an_undeclared_nested_subvolume(
+    fixture_config, monkeypatch, capfd
+):
     """A nested subvolume is an empty stub in the Realm cut; one that no
     backup source or regenerable boundary covers fails the snapshot unit
     after the cut and retention, naming the path."""
@@ -440,7 +453,8 @@ def test_realm_cut_fails_on_an_undeclared_nested_subvolume(fixture_config, monke
 
     def run(command, **kwargs):
         listing = "".join(
-            f"ID {index} gen 1 top level 5 path {path}\n" for index, path in enumerate(nested)
+            f"ID {index} gen 1 top level 5 path {path}\n"
+            for index, path in enumerate(nested)
         )
         return subprocess.CompletedProcess(command, 0, stdout=listing)
 

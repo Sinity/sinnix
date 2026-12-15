@@ -932,7 +932,10 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
     restarted_calls = [entry for entry in host.commands() if entry[0] == "systemctl"][
         previous_calls:
     ]
-    assert not any(call[-1] in coordinator_steps[: 2 + len(SNAPSHOT_UNITS)] for call in restarted_calls)
+    assert not any(
+        call[-1] in coordinator_steps[: 2 + len(SNAPSHOT_UNITS)]
+        for call in restarted_calls
+    )
     assert restarted_calls[-len(archive_starts) :] == [
         ["systemctl", *call] for call in archive_starts
     ], (
@@ -1101,7 +1104,9 @@ def test_a_drain_skips_a_queued_snapshot_deleted_by_count(backup_root, monkeypat
     assert any("::realm-" + newest.name in part for part in created[0])
 
 
-def test_a_drain_unmounts_its_bind_only_while_holding_the_lock(backup_root, monkeypatch):
+def test_a_drain_unmounts_its_bind_only_while_holding_the_lock(
+    backup_root, monkeypatch
+):
     """Between snapshots another job may hold the lock and mount its own input
     at the same bind path; the drain must not unmount it from there."""
     config_path, config = write_fixture_config(backup_root)

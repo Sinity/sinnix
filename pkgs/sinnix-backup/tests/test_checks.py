@@ -224,7 +224,9 @@ def test_integrity_check_records_completion_then_releases_the_lock(integrity):
             "result": "ok",
         }
         for entry, outcome in zip(
-            config.jobs["integrity"]["repositories"], record["repositories"], strict=True
+            config.jobs["integrity"]["repositories"],
+            record["repositories"],
+            strict=True,
         )
     ]
     assert check_log.read_text() == "free\n"
@@ -237,7 +239,9 @@ def test_integrity_check_failure_records_failed_and_skips_partial_check(integrit
     record = json.loads(Path(config.jobs["integrity"]["record"]).read_text())
     assert record["state"] == "failed"
     # The failed repository does not stop the other repositories' passes.
-    results = {outcome["repository"]: outcome["result"] for outcome in record["repositories"]}
+    results = {
+        outcome["repository"]: outcome["result"] for outcome in record["repositories"]
+    }
     assert results == {
         entry["repository"]: "failed" if entry["repository"] == "sinex-blobs" else "ok"
         for entry in config.jobs["integrity"]["repositories"]

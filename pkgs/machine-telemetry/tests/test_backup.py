@@ -1303,11 +1303,19 @@ def test_archive_publication_refuses_to_replace_its_source(tmp_path, immutable, 
     else:
         output.symlink_to(source)
     result = subprocess.run(
-        [str(SCRIPT), *(["--immutable-source"] if immutable else []), str(source), str(output)],
+        [
+            str(SCRIPT),
+            *(["--immutable-source"] if immutable else []),
+            str(source),
+            str(output),
+        ],
         capture_output=True,
         text=True,
     )
     assert result.returncode == 1, result.stderr
-    assert "must not replace its source" in result.stderr or "separate regular file" in result.stderr
+    assert (
+        "must not replace its source" in result.stderr
+        or "separate regular file" in result.stderr
+    )
     assert source.read_bytes() == before
     assert not (tmp_path / "source.sqlite-wal").exists() or kind != "wal"

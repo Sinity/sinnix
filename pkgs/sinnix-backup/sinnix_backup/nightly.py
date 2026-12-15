@@ -14,6 +14,7 @@ from . import markers, snapshots
 from .config import BackupConfig
 from .drain import CHECK_FAILURES
 
+
 def _now() -> float:
     return time.time()
 
@@ -76,7 +77,8 @@ def run_nightly(config: BackupConfig) -> int:
             # interrupted archive phase reuse these dumps and snapshots.
             # Every group runs even when another fails; the acquisition
             # counts as complete only when all of them succeed.
-            if all([run_step(unit) for unit in nightly.snapshot_units]):
+            snapshots_taken = [run_step(unit) for unit in nightly.snapshot_units]
+            if all(snapshots_taken):
                 try:
                     markers.make_directory(state, 0o750, "users")
                     markers.publish_marker(
