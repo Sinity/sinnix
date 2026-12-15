@@ -187,7 +187,11 @@
       selected = sessionSources ++ [
         "analysis.request"
         "browser.chromium-history-api"
+        "browser.chromium-visits"
+        "browser.navigation"
         "code.git"
+        "code.github"
+        "desktop.input-log"
         "duplicate.request"
         "forecast.request"
         "knowledge.documents"
@@ -198,6 +202,7 @@
         "query.request"
         "sinex.telemetry" # Consumer positions used by status.
         "source.observation"
+        "terminal.asciinema"
         "terminal.atuin-history"
       ];
       derivations = [
@@ -256,6 +261,14 @@
           value.enable = builtins.elem derivation.name derivations;
         }) catalog.derivations
       );
+      # Re-enabled 2026-12-15 by the operator, guarded rather than their declared class.
+      sources."browser.chromium-visits".class = "guarded";
+      sources."browser.navigation".class = "guarded";
+      sources."code.github".class = "guarded";
+      sources."desktop.input-log".class = "guarded";
+      sources."terminal.asciinema".class = "guarded";
+      # sinexd reads any file (readAnyFile), so the agenix token as installed.
+      sources."code.github".options.token_file = config.sinnix.secrets.paths.github-token;
       # Include the handoff window on the new journal spool. Subsequent starts
       # resume from its cursor. Historical windows are staged separately.
       sources."machine.journald".options.since = "-10m";
@@ -293,6 +306,8 @@
         config.sinnix.paths.activeProjectRoot
       ];
       discovery = {
+        # The operator's Chrome profile, outside Chromium's default locations.
+        inputs.chromium = [ "${config.users.users.${config.sinnix.user.name}.home}/.config/chrome-ws" ];
         layoutFile = ../../pkgs/sinnix-lib/sinnix_lib/filesystem-layout.json;
         inputRoots = {
           realm = [ realm ];
