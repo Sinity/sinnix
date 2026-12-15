@@ -63,7 +63,7 @@ mkFeatureModule {
       # Review the downloaded tree and update the hash together on upgrade.
       claudiaSkillZip = pkgs.fetchurl {
         url = "https://claudia.gallery/skill/claudia-skill.zip";
-        hash = "sha256-YltMZj3xwm+9M64z6/SMEah6SDI4ZTVW/RNPKYiBwos=";
+        hash = "sha256-1TJE8EDclUHWlgcENEAJI8lGuON3srnjWkAdEJX5VEg=";
       };
       claudiaSkill = pkgs.runCommand "claudia-skill" { nativeBuildInputs = [ pkgs.unzip ]; } ''
         unzip -q ${claudiaSkillZip}
