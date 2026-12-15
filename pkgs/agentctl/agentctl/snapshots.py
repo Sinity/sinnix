@@ -22,6 +22,7 @@ out; Git's prune grace period (two weeks by default) covers the queue wait.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -160,7 +161,9 @@ def checked_out(launch: Mapping[str, Any], worktree_root: Path) -> Iterator[Path
     snapshot = launch["source_snapshot"]
     project_id = str(launch["project_id"])
     repository = Path(str(snapshot["origin"]))
-    preferred = int.from_bytes(str(launch["job_id"]).encode()[-2:], "big")
+    # Route successive edits to the same warm target across runner processes.
+    # _slot still takes any free checkout when this one is busy.
+    preferred = int.from_bytes(hashlib.sha256(os.fsencode(repository)).digest(), "big")
     with _slot(project_id, preferred) as slot:
         path = slot_path(worktree_root, project_id, slot)
         _prepare(repository, path, snapshot)

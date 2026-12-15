@@ -283,7 +283,8 @@ nonignored file) is recorded as a commit object parented on HEAD; the
 caller's checkout, index and refs stay untouched. The runner checks that
 commit out in a locked, detached worktree `<worktree root>/<project>-verify-<slot>`
 (two slots per project, each held by one job for its whole run) and runs the
-command in the same subdirectory there. Ignored files such as build output
+command in the same subdirectory there. Successive jobs from one checkout
+prefer the same slot and take the other if busy. Ignored files such as build output
 stay between jobs, so compiler caches keyed by the checkout path are reused.
 The outcome (`success`, `failed`, `cancelled`) and the binding are separate:
 `execution_receipt.binding` is `snapshot` when both observations show the

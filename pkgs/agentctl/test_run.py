@@ -2622,6 +2622,26 @@ def test_snapshot_job_that_changes_its_own_source_is_not_bound(
     assert outcome_of(tmp_path)["execution_receipt"]["binding"] == "snapshot"
 
 
+def test_snapshot_edits_prefer_the_same_idle_target(
+    tmp_path: Path, integration_checkout: Path
+) -> None:
+    from agentctl import snapshots
+
+    launch = json.loads(
+        _snapshot_launch(tmp_path, integration_checkout, ["true"]).read_text()
+    )
+    root = tmp_path / "verify"
+    with snapshots.checked_out(launch, root) as first:
+        (first.parent / "target").mkdir()
+        (first.parent / "target" / "cached").touch()
+    (integration_checkout / "pkg" / "value").write_text("new edit\n")
+    launch["source_snapshot"] = snapshots.capture(integration_checkout / "pkg")
+    with snapshots.checked_out({**launch, "job_id": "job-b"}, root) as second:
+        assert second == first
+        assert (second / "value").read_text() == "new edit\n"
+        assert (second.parent / "target" / "cached").exists()
+
+
 def test_snapshot_slots_are_held_exclusively(
     tmp_path: Path, integration_checkout: Path
 ) -> None:
