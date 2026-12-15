@@ -231,13 +231,21 @@ exec 9>"$home/lock"
 # Android's shell otherwise marks this persistent descriptor close-on-exec.
 # Export it explicitly to the lock command while retaining our shared FD.
 if command -v flock >/dev/null 2>&1; then
-  flock -n 9 9>&9 || exit 0
+  lock_owner() { flock -n 9 9>&9; }
 elif [ -x /data/adb/magisk/busybox ]; then
-  /data/adb/magisk/busybox flock -n 9 9>&9 || exit 0
+  lock_owner() { /data/adb/magisk/busybox flock -n 9 9>&9; }
 else
   echo "wireless ADB owner requires kernel file locking" >&2
   exit 1
 fi
+# A child of the outgoing hook can retain the lock briefly after TERM.
+# Android's flock lacks -w. Wait at most a second, never steal the lock.
+attempt=0
+until lock_owner; do
+  [ "$attempt" -lt 10 ] || exit 0
+  attempt=$((attempt + 1))
+  sleep 0.1 9>&-
+done
 birth=$(awk '{print $22}' "/proc/$$/stat")
 published_phase=""
 publish_owner() {
@@ -254,6 +262,18 @@ pause() {
   sleep 10 9>&- &
   wait "$!"
 }
+# A package replacement or memory kill can leave the configured always-on
+# VPN dead. Recover here even if Wi-Fi discovery or the workstation is down.
+# Leave a running client (including a paused tunnel) and a force-stop alone.
+recover_vpn() {
+  pidof com.tailscale.ipn >/dev/null 2>&1 && return 0
+  [ "$(settings --user 0 get secure always_on_vpn_app 2>/dev/null)" = com.tailscale.ipn ] || return 0
+  [ "$(cmd activity get-started-user-state 0 2>/dev/null)" = RUNNING_UNLOCKED ] || return 0
+  dumpsys package com.tailscale.ipn 2>/dev/null |
+    grep -qE '^ *User 0: .* installed=true .* stopped=false ' || return 0
+  am startservice --user 0 -n com.tailscale.ipn/.IPNService -a android.net.VpnService >/dev/null 2>&1
+}
+vpn_ticks=0
 # Android disables wireless ADB on Wi-Fi loss or BSSID change. Restore only
 # on an observed association, through Android's normal trusted-network gate.
 last_association=""
@@ -263,6 +283,11 @@ while [ -f "$0" ]; do
     pause
     continue
   fi
+  # At most once a minute. Keep the service check independent of association.
+  if [ "$vpn_ticks" -eq 0 ]; then
+    recover_vpn
+  fi
+  vpn_ticks=$(((vpn_ticks + 1) % 6))
   if ! status=$(cmd wifi status 2>/dev/null); then
     # An unreadable status is not evidence of a network transition.
     publish_owner status_unavailable
@@ -1400,7 +1425,7 @@ sinnix-phone <command>
   unlock [SEC]  root-authorized unlock lease (default 60, maximum 600 seconds)
   adb-connect   discover and attach authenticated wireless ADB
   adb-restore   enable authenticated Wireless debugging over authorized USB
-                --persistent also installs the rooted phone’s Magisk boot hook
+                --persistent installs the phone’s wireless ADB and always-on VPN recovery hook
   clip-push     push the current desktop clipboard to the phone, once
   clip-watch    watch desktop clipboard, push on change (foreground loop)
 EOF
@@ -1935,7 +1960,9 @@ logcat)
   # opening an activity or changing VPN preferences.
   configured_vpn=$(adb_shell_args settings get secure always_on_vpn_app | tr -d '\r')
   if [ "$configured_vpn" = com.tailscale.ipn ] &&
-    ! adb_shell_args pidof com.tailscale.ipn >/dev/null 2>&1; then
+    ! adb_shell_args pidof com.tailscale.ipn >/dev/null 2>&1 &&
+    [ "$(adb_shell_args cmd activity get-started-user-state 0 | tr -d '\r')" = RUNNING_UNLOCKED ] &&
+    adb_shell_args dumpsys package com.tailscale.ipn | grep -E '^ *User 0: .* installed=true .* stopped=false ' >/dev/null; then
     adb_shell_args su -c "$(sinnix-remote-command am startservice -n com.tailscale.ipn/.IPNService -a android.net.VpnService)" || exit 1
     sleep 1
     adb_shell_args pidof com.tailscale.ipn >/dev/null || {

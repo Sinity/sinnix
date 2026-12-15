@@ -106,9 +106,19 @@ wireless debugging whenever the phone joins a trusted Wi-Fi network (it checks
 every ten seconds). Delete `/data/adb/service.d/sinnix-wireless-adb.sh` to
 remove it.
 
-Tailscale stays up through Android's always-on VPN setting (lockdown off, so a
-broken VPN does not cut the network). The scheduled logcat pull also restarts
-Tailscale if it has died.
+Android can stop Tailscale during an update or memory pressure while still
+listing it as the always-on VPN. The same persistent phone hook checks once
+per minute, independently of Wi-Fi, ADB connectivity and the workstation.
+It requests the Android VPN service only after the primary user has unlocked
+the phone, when Tailscale is still selected, its process is absent and the
+package is installed without a force-stop. A running client is left alone.
+The scheduled logcat pull can also recover the client when ADB works.
+Neither path changes the VPN selection or lockdown setting.
+
+Syncthing's receive-only DCIM folder and the phone dispatcher's camera
+uploads are separate copies. Both normally depend on the same tailnet.
+Compare the newest camera file and its digest at each destination after
+recovery. The dispatcher can still be draining queued uploads.
 
 Do not start Termux daemons through `adb shell run-as com.termux`: they land in
 an SELinux domain that cannot read `/storage` but reports success. Restart the

@@ -23,7 +23,26 @@ OFF = "Wifi is enabled\nWifi is not connected\n"
 MOCK = r"""
 step() { cat "$PROBE_ROOT/step"; }
 getprop() { if [ "$(step)" -lt "$BOOT_READY" ]; then echo 0; else echo 1; fi; }
+vpn_state() { cat "$PROBE_ROOT/vpn-$(step)" 2>/dev/null || echo other; }
+pidof() { [ "$1" = com.tailscale.ipn ] && [ "$(vpn_state)" = running ]; }
+dumpsys() {
+  [ "$*" = 'package com.tailscale.ipn' ] || return 1
+  case "$(vpn_state)" in
+    unreadable) return 1 ;;
+    stopped) stopped=true ;;
+    *) stopped=false ;;
+  esac
+  echo "    User 0: ceDataInode=1 installed=true hidden=false stopped=$stopped enabled=0"
+}
+am() {
+  [ "$*" = 'startservice --user 0 -n com.tailscale.ipn/.IPNService -a android.net.VpnService' ] || exit 42
+  step >> "$PROBE_ROOT/restarts"
+}
 cmd() {
+  if [ "$*" = "activity get-started-user-state 0" ]; then
+    if [ "$(vpn_state)" = locked ]; then echo RUNNING_LOCKED; else echo RUNNING_UNLOCKED; fi
+    return
+  fi
   [ "$*" = 'wifi status' ] || return 1
   i=$(step)
   if [ -f "$PROBE_ROOT/manual-off-$i" ]; then echo 0 > "$PROBE_ROOT/enabled"; fi
@@ -31,6 +50,10 @@ cmd() {
   cat "$PROBE_ROOT/frame-$i"
 }
 settings() {
+  if [ "$*" = '--user 0 get secure always_on_vpn_app' ]; then
+    if [ "$(vpn_state)" = other ]; then echo other.vpn; else echo com.tailscale.ipn; fi
+    return
+  fi
   [ "$*" = 'put global adb_wifi_enabled 1' ] || return 1
   step >> "$PROBE_ROOT/writes"
   echo 1 > "$PROBE_ROOT/enabled"
@@ -46,7 +69,7 @@ sleep() {
 """
 
 
-def run(frames, *, boot_ready=0, errors=(), manual_off=()):
+def run(frames, *, boot_ready=0, errors=(), manual_off=(), vpn=None, restarts=()):
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         script = root / "wireless.sh"
@@ -57,6 +80,8 @@ def run(frames, *, boot_ready=0, errors=(), manual_off=()):
         (root / "step").write_text("0\n")
         for i, frame in enumerate(frames):
             (root / f"frame-{i}").write_text(frame)
+        for i, state in (vpn or {}).items():
+            (root / f"vpn-{i}").write_text(state)
         for i in errors:
             (root / f"error-{i}").touch()
         for i in manual_off:
@@ -75,6 +100,9 @@ def run(frames, *, boot_ready=0, errors=(), manual_off=()):
             timeout=5,
         )
         assert result.returncode == 0, result.stderr
+        recorded = root / "restarts"
+        actual = recorded.read_text().splitlines() if recorded.exists() else []
+        assert tuple(map(int, actual)) == restarts, actual
         writes = root / "writes"
         if manual_off:
             assert (root / "enabled").read_text().strip() == "0"
@@ -102,6 +130,25 @@ assert run([A, "Wifi is disabled\n", A]) == [0, 2]
 print(
     "Wireless persistence: delayed boot/association, reconnect, BSSID change, same-association disable and unreadable state passed"
 )
+
+# Replacement on an already connected network must not require a BSSID
+# change, a working Wi-Fi status command or a connected workstation.
+assert run(
+    [A] * 38,
+    errors=(6,),
+    vpn={
+        0: "running",
+        6: "missing",
+        7: "missing",
+        12: "stopped",
+        18: "unreadable",
+        24: "locked",
+        30: "other",
+        36: "missing",
+    },
+    restarts=(6, 36),
+) == [0]
+print("VPN recovery: replacement, cooldown, force-stop, lock and other provider passed")
 
 # Bad restore arguments must refuse before enabling debugging or changing
 # the boot hook. Shell mocks observe all effects rather than matching text.
@@ -162,6 +209,8 @@ with tempfile.TemporaryDirectory() as temporary:
     mock_file = root / "native-mocks"
     mock_file.write_text(
         'getprop() { echo 1; }; cmd() { echo "Wifi is not connected"; }; settings() { return 0; };\n'
+        # A previous owner's child still held the lock on the first attempt.
+        'flock() { if [ -z "$BUSY_ONCE" ]; then BUSY_ONCE=1; return 1; fi; command flock "$@"; }\n'
     )
     environment = {**os.environ, "BASH_ENV": str(mock_file)}
     owner_file = native_root / "sinnix-wireless-adb/owner"
