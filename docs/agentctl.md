@@ -275,6 +275,23 @@ its queue entry is cleaned. Operations with `cache = "none"` omit those
 endpoint records. Checkout root and HEAD still reach the command's
 environment.
 
+`job start --snapshot`, or `source = "snapshot"` on an operation, runs the
+command on the working copy as it was at submission, so workers can keep
+editing the shared checkout while it is checked. The working copy (HEAD's
+tree, or with uncommitted changes the tree of every tracked and untracked
+nonignored file) is recorded as a commit object parented on HEAD; the
+caller's checkout, index and refs stay untouched. The runner checks that
+commit out in a locked, detached worktree `<worktree root>/<project>-verify-<slot>`
+(two slots per project, each held by one job for its whole run) and runs the
+command in the same subdirectory there. Ignored files such as build output
+stay between jobs, so compiler caches keyed by the checkout path are reused.
+The outcome (`success`, `failed`, `cancelled`) and the binding are separate:
+`execution_receipt.binding` is `snapshot` when both observations show the
+snapshot's clean tree, `changed` when the command itself changed it. A cached
+operation keys a snapshot by its exact tree even when the origin checkout is
+dirty. `worktree clean` leaves verification checkouts in place because they
+are locked; `git worktree remove --force` twice retires one.
+
 Launch inputs may set `unit_properties`, limited to resource limits
 (`MemoryMax`, `MemoryHigh`, `MemorySwapMax`, `MemoryZSwapMax`, `TasksMax`,
 `CPUWeight`, `IOWeight`, `IOReadBandwidthMax`, `IOWriteBandwidthMax`) and path

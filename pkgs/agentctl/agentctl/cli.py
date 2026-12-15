@@ -274,6 +274,12 @@ def parser() -> argparse.ArgumentParser:
         "already has a matching active or successful job",
     )
     start.add_argument(
+        "--snapshot",
+        action="store_true",
+        help="run on a recorded copy of the working copy, in a verification "
+        "checkout no other writer touches, so editing can continue meanwhile",
+    )
+    start.add_argument(
         "--if-idle",
         action="store_true",
         help="start nothing while the same operation is queued or running "
@@ -536,6 +542,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                 else ()
             ),
             if_idle=arguments.if_idle,
+            snapshot=arguments.snapshot,
         )
         if started.get("skipped"):
             out.write(

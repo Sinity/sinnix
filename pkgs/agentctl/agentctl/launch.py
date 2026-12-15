@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 
-from . import artifacts, exclusion, gitcmd, job_queries, pueue
+from . import artifacts, exclusion, gitcmd, job_queries, pueue, snapshots
 from .config import Config
 from .launch_input import (
     QueueInputError,
@@ -256,7 +256,7 @@ def successful_cached_attempt(
     evidence = outcome.get("execution_evidence")
     if (
         not isinstance(execution, Mapping)
-        or execution.get("binding") != "unchanged_endpoints"
+        or execution.get("binding") not in {"unchanged_endpoints", "snapshot"}
         or not isinstance(evidence, Mapping)
         or evidence.get("environment_identity") != expected_environment
     ):
@@ -291,6 +291,7 @@ def enqueue(
     unit_properties: Sequence[str] = (),
     tree_receipt: Mapping[str, Any] | None = None,
     environment_receipt: Mapping[str, str] | None = None,
+    source_snapshot: Mapping[str, Any] | None = None,
     binding: Mapping[str, Any] | None = None,
     job_id: str | None = None,
     before_enqueue: Callable[[str], None] | None = None,
@@ -365,6 +366,8 @@ def enqueue(
         launch["tree_receipt"] = dict(tree_receipt)
     if environment_receipt is not None:
         launch["environment_receipt"] = dict(environment_receipt)
+    if source_snapshot is not None:
+        launch["source_snapshot"] = dict(source_snapshot)
     if binding:
         launch["binding"] = dict(binding)
     launch["scratch"] = {"kind": scratch, "path": str(scratch_path(scratch, job_id))}
@@ -642,6 +645,7 @@ def start_operation(
     assignments: Sequence[str] = (),
     unit_limits: Sequence[str] = (),
     if_idle: bool = False,
+    snapshot: bool = False,
 ) -> dict[str, Any]:
     """Launch an operation; an idempotency key makes a repeated launch return the same job.
 
@@ -658,6 +662,8 @@ def start_operation(
     receipts still serve later requests. `priority` is this job's pueue
     priority: within its pool a higher one starts first.
     `unit_limits` adds or lowers memory ceilings for this invocation.
+    `snapshot` runs it on a recorded copy of the working copy (snapshots.py),
+    as `source = "snapshot"` on the operation does.
     """
     try:
         limits = invocation_unit_limits(operation.unit_properties, unit_limits)
@@ -665,6 +671,8 @@ def start_operation(
         raise job_queries.JobError(str(error)) from error
     if (pool := default_branch_pool(project, operation.name)) is not None:
         operation = replace(operation, pool=pool)
+    if snapshot:
+        operation = replace(operation, source="snapshot")
     if idempotency_key is None:
         with _admission(config, project, operation, if_idle=if_idle) as skipped:
             if skipped is not None:
@@ -693,6 +701,7 @@ def start_operation(
                 "descriptor": project.digest,
                 "assignments": list(assignments),
                 **({"unit_limits": limits} if limits else {}),
+                **({"source": operation.source} if operation.source != "checkout" else {}),
             },
             sort_keys=True,
         ).encode()
@@ -820,13 +829,24 @@ def _start_operation(
         environment["AGENTCTL_PRINCIPAL"] = principal
     tree_receipt = None
     environment_receipt = None
+    source_snapshot = None
+    if operation.source == "snapshot":
+        try:
+            source_snapshot = snapshots.capture(working_directory)
+        except snapshots.SnapshotError as error:
+            raise job_queries.JobError(str(error)) from error
     # A declared assignment set is work of its own; a cached job never stands in.
     if (
         operation.cache == "tree+environment"
         and idempotency_key is None
         and not assignments
     ):
-        tree_receipt = _tree_receipt(working_directory)
+        # A snapshot is an exact tree even when the checkout it came from is dirty.
+        tree_receipt = (
+            snapshots.tree_receipt(source_snapshot)
+            if source_snapshot is not None
+            else _tree_receipt(working_directory)
+        )
         if tree_receipt["dirty"]:
             tree_receipt = None
         else:
@@ -878,6 +898,7 @@ def _start_operation(
         request_digest=request_digest,
         tree_receipt=tree_receipt,
         environment_receipt=environment_receipt,
+        source_snapshot=source_snapshot,
         announce=operation.announce,
         retry_after_reboot=operation.retry_after_reboot,
         singleton=operation.singleton,

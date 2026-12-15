@@ -44,13 +44,14 @@ import tempfile
 import time
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Any, Iterator, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
-from . import artifacts, assignments, exclusion, pueue
+from . import artifacts, assignments, exclusion, pueue, snapshots
 from .config import load_config
 from .launch_input import QueueInputError, read_input, secret_environment
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
@@ -367,9 +368,18 @@ def git_observation(cwd: Path, *, observed_at: str | None = None) -> dict[str, A
 
 
 def execution_receipt(
-    start: Mapping[str, Any], end: Mapping[str, Any]
+    start: Mapping[str, Any],
+    end: Mapping[str, Any],
+    *,
+    snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compare two endpoint observations without claiming interval immutability."""
+    """Compare two endpoint observations.
+
+    In the caller's checkout this cannot claim interval immutability. In a
+    snapshot's verification checkout no other writer runs, so unchanged
+    endpoints at the snapshot's tree bind the outcome to that tree:
+    ``binding`` is then ``snapshot``.
+    """
     available = all(
         observation.get("status") == "observed" for observation in (start, end)
     )
@@ -383,16 +393,27 @@ def execution_receipt(
     elif not same:
         binding = "changed"
         reason = "checkout_identity_changed_between_observations"
+    elif snapshot is not None and (
+        start.get("tree") != snapshot.get("tree") or start.get("dirty") is not False
+    ):
+        binding = "changed"
+        reason = "verification_checkout_not_at_snapshot"
     else:
-        binding = "unchanged_endpoints"
+        binding = "snapshot" if snapshot is not None else "unchanged_endpoints"
         reason = None
-    return {
+    receipt: dict[str, Any] = {
         "schema_version": 2,
         "start": dict(start),
         "end": dict(end),
         "binding": binding,
         "reason": reason,
     }
+    if snapshot is not None:
+        receipt["snapshot"] = {
+            key: snapshot.get(key)
+            for key in ("commit", "tree", "head", "origin", "origin_dirty")
+        }
+    return receipt
 
 
 def _created_here(record: Path, scratch_dir: Path) -> bool:
@@ -843,7 +864,8 @@ def run(launch: Mapping[str, Any], *, launch_input: str) -> int:
     """Run one queued command, retaining complete output for this invocation."""
     scratch_owner = _Scratch()
     try:
-        return _run(launch, launch_input=launch_input, scratch_owner=scratch_owner)
+        with _source(launch) as source:
+            return _run(source, launch_input=launch_input, scratch_owner=scratch_owner)
     finally:
         error = scratch_owner.cleanup()
         if error is not None:
@@ -851,6 +873,27 @@ def run(launch: Mapping[str, Any], *, launch_input: str) -> int:
                 f"agentctl: {error}; unit={scratch_owner.unit} scratch={scratch_owner.path}",
                 file=sys.stderr,
             )
+
+
+@contextmanager
+def _source(launch: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
+    """The launch with the directory its command runs in.
+
+    A snapshot job runs in a verification checkout held for its whole run;
+    the caller's checkout stays ``origin_working_directory``.
+    """
+    if not launch.get("source_snapshot"):
+        yield launch
+        return
+    try:
+        with snapshots.checked_out(launch, snapshots.worktree_root()) as directory:
+            yield {
+                **launch,
+                "origin_working_directory": launch["working_directory"],
+                "working_directory": str(directory),
+            }
+    except snapshots.SnapshotError as error:
+        yield {**launch, "source_error": str(error)}
 
 
 def _run(
@@ -952,12 +995,15 @@ def _run(
                 if error is not None:
                     log_path.write_text(f"could not stop previous unit {unit}\n")
                     return refused(scratch_error=error)
+    if launch.get("source_error"):
+        log_path.write_text(f"could not check out the source snapshot: {launch['source_error']}\n")
+        return refused()
     if not Path(launch["working_directory"]).is_dir():
         log_path.write_text(
             f"working directory is gone: {launch['working_directory']}\n"
         )
         return refused()
-    cached = (
+    cached = bool(launch.get("source_snapshot")) or (
         launch.get("tree_receipt") is not None
         and launch.get("environment_receipt") is not None
     )
@@ -1249,7 +1295,9 @@ def _run(
         record["memory_peak_mib"] = int(peak) // (1024 * 1024)
     if start_git is not None:
         end_git = git_observation(Path(launch["working_directory"]))
-        record["execution_receipt"] = execution_receipt(start_git, end_git)
+        record["execution_receipt"] = execution_receipt(
+            start_git, end_git, snapshot=launch.get("source_snapshot")
+        )
         record["execution_evidence"] = {
             "environment_identity": hashlib.sha256(
                 json.dumps(launch.get("environment") or {}, sort_keys=True).encode()

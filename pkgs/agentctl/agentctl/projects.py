@@ -35,6 +35,9 @@ class ProjectConfigError(ValueError):
 _POOL_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 _ENVIRONMENT_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 CACHE_KINDS = frozenset({"none", "tree+environment"})
+# Where the command runs: the caller's checkout, or a recorded copy of it
+# (snapshots.py).
+SOURCE_KINDS = frozenset({"checkout", "snapshot"})
 # Where an operation's job-owned scratch directory lives. Every job has one;
 # `run` owns the root and the removal.
 SCRATCH_KINDS = frozenset({"nvme"})
@@ -75,6 +78,7 @@ _OPERATION_FIELDS = frozenset(
         "result",
         "timeout_seconds",
         "cache",
+        "source",
         "scratch",
         "arguments",
         "unit_properties",
@@ -198,6 +202,7 @@ class ProjectOperation:
     result: str = "exit"
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
     cache: str = "none"
+    source: str = "checkout"
     scratch: str = "nvme"
     arguments: str = "none"
     unit_properties: tuple[str, ...] = ()
@@ -219,6 +224,7 @@ class ProjectOperation:
             "result": self.result,
             "timeout_seconds": self.timeout_seconds,
             "cache": self.cache,
+            "source": self.source,
             "scratch": self.scratch,
             "arguments": self.arguments,
             "unit_properties": list(self.unit_properties),
@@ -407,6 +413,10 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
         if definition["cache"] not in CACHE_KINDS:
             raise ProjectConfigError(f"operations.{name}.cache is invalid")
         fields["cache"] = definition["cache"]
+    if "source" in definition:
+        if definition["source"] not in SOURCE_KINDS:
+            raise ProjectConfigError(f"operations.{name}.source is invalid")
+        fields["source"] = definition["source"]
     if definition.get("scratch") in RETIRED_SCRATCH_KINDS:
         # A checkout on an older commit still declares a retired tier; like
         # an unknown field it is ignored, so the checkout stays in service.

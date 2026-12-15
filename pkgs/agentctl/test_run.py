@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -2505,3 +2506,135 @@ def test_a_job_started_inside_a_live_share_passes_a_waiting_measurement(
         time.sleep(0.1)
         assert main([str(launch)]) == 0
     assert "waiting for a measurement" not in log_of(tmp_path)
+
+
+def _git_fixture(path: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def integration_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A shared writing checkout with a build-output directory Git ignores."""
+    from agentctl import worktrees
+
+    origin = tmp_path / "integration"
+    origin.mkdir()
+    _git_fixture(origin, "init", "-q", "-b", "master")
+    (origin / ".gitignore").write_text("target/\n")
+    (origin / "pkg").mkdir()
+    (origin / "pkg" / "value").write_text("committed\n")
+    _git_fixture(origin, "add", "-A")
+    _git_fixture(origin, "commit", "-q", "-m", "base")
+    monkeypatch.setenv("AGENTCTL_VERIFY_ROOT", str(tmp_path / "verify"))
+    monkeypatch.setattr(worktrees, "_lock_directory", lambda: tmp_path / "locks")
+    return origin
+
+
+def _snapshot_launch(tmp_path: Path, origin: Path, argv: list[str]) -> Path:
+    from agentctl import snapshots
+
+    snapshot = snapshots.capture(origin / "pkg")
+    (tmp_path / "job-a.log").unlink(missing_ok=True)
+    for stale in tmp_path.glob("job-a*"):
+        if stale.is_dir():
+            shutil.rmtree(stale)
+        else:
+            stale.unlink()
+    return write_launch(
+        tmp_path,
+        argv=argv,
+        working_directory=str(origin / "pkg"),
+        source_snapshot=snapshot,
+    )
+
+
+def test_snapshot_job_keeps_exact_source_while_the_checkout_is_edited(
+    tmp_path: Path, integration_checkout: Path
+) -> None:
+    origin = integration_checkout
+    # Uncommitted and untracked work belongs to the requested source.
+    (origin / "pkg" / "value").write_text("requested\n")
+    (origin / "pkg" / "new").write_text("untracked\n")
+    status_before = _git_fixture(origin, "status", "--porcelain=v1")
+    launch = _snapshot_launch(
+        tmp_path,
+        origin,
+        ["sh", "-c", 'cat value new > "$TMPDIR/../seen"; mkdir -p ../target; echo kept > ../target/cache'],
+    )
+    # The capture changed nothing the writer owns.
+    assert _git_fixture(origin, "status", "--porcelain=v1") == status_before
+    snapshot = json.loads(launch.read_text())["source_snapshot"]
+    # Another worker edits the checkout after the request.
+    (origin / "pkg" / "value").write_text("later edit\n")
+
+    assert main([str(launch)]) == 0
+    receipt = outcome_of(tmp_path)["execution_receipt"]
+    assert receipt["binding"] == "snapshot"
+    assert receipt["snapshot"]["tree"] == snapshot["tree"]
+    assert receipt["start"]["tree"] == receipt["end"]["tree"] == snapshot["tree"]
+    assert (tmp_path / "nvme" / "seen").read_text() == "requested\nuntracked\n"
+    (cache,) = (tmp_path / "verify").glob("fixture-verify-*/target/cache")
+    checkout = cache.parent.parent
+    assert (checkout / "target" / "cache").read_text() == "kept\n"
+    # The writer's edits are untouched.
+    assert (origin / "pkg" / "value").read_text() == "later edit\n"
+
+    # A later revision reuses the checkout and its ignored build output; a
+    # failure is a failure bound to its own exact tree.
+    _git_fixture(origin, "add", "-A")
+    _git_fixture(origin, "commit", "-q", "-m", "next")
+    launch = _snapshot_launch(
+        tmp_path, origin, ["sh", "-c", "grep -q requested value"]
+    )
+    later = json.loads(launch.read_text())["source_snapshot"]
+    assert main([str(launch)]) != 0
+    outcome = outcome_of(tmp_path)
+    assert outcome["outcome"] == "failed"
+    assert outcome["execution_receipt"]["binding"] == "snapshot"
+    assert outcome["execution_receipt"]["snapshot"]["tree"] == later["tree"] != snapshot["tree"]
+    assert (checkout / "target" / "cache").read_text() == "kept\n"
+    assert not (checkout / "pkg" / "new").exists() or later["tree"] != snapshot["tree"]
+    worktree_list = _git_fixture(origin, "worktree", "list", "--porcelain")
+    assert f"worktree {checkout}" in worktree_list and "locked" in worktree_list
+
+
+def test_snapshot_job_that_changes_its_own_source_is_not_bound(
+    tmp_path: Path, integration_checkout: Path
+) -> None:
+    launch = _snapshot_launch(
+        tmp_path, integration_checkout, ["sh", "-c", "echo x >> value"]
+    )
+    assert main([str(launch)]) == 0
+    outcome = outcome_of(tmp_path)
+    assert outcome["outcome"] == "success"
+    assert outcome["execution_receipt"]["binding"] == "changed"
+
+    # The next job gets a clean checkout of its own snapshot again.
+    launch = _snapshot_launch(
+        tmp_path, integration_checkout, ["sh", "-c", "test \"$(cat value)\" = committed"]
+    )
+    assert main([str(launch)]) == 0
+    assert outcome_of(tmp_path)["execution_receipt"]["binding"] == "snapshot"
+
+
+def test_snapshot_slots_are_held_exclusively(
+    tmp_path: Path, integration_checkout: Path
+) -> None:
+    from agentctl import snapshots
+
+    launch = json.loads(
+        _snapshot_launch(tmp_path, integration_checkout, ["true"]).read_text()
+    )
+    root = tmp_path / "verify"
+    with snapshots.checked_out(launch, root) as first:
+        with snapshots.checked_out({**launch, "job_id": "job-b"}, root) as second:
+            assert first.parent != second.parent
+            assert {first.parent.name, second.parent.name} == {
+                "fixture-verify-0",
+                "fixture-verify-1",
+            }
