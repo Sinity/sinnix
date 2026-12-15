@@ -184,7 +184,7 @@ rec {
           # Bound the agent subtree separately (docs/resource-control.md).
           # A shared MemoryHigh stalls the supervisor on allocations made
           # by its tools. Keep the host ceiling and bound tools below it.
-          MemoryMax = "16G";
+          MemoryMax = "24G";
           MemorySwapMax = "3G";
         };
         # Bound concurrent commands together, including nested scopes.

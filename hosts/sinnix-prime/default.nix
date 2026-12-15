@@ -160,7 +160,7 @@
   };
 
   # The Polylogue daemon sizes its engine's memory budget from the limit it
-  # finds: three quarters of MemoryMax, 9 GiB. MemoryMax is only that
+  # finds: three quarters of MemoryMax, 15 GiB, half of it for the index writer's cache so a full reindex keeps its working set resident. MemoryMax is only that
   # allowance; it goes once Polylogue takes its allowance as a setting. The
   # protection keeps its working set (about 4 GiB of heap and 2 GiB of hot
   # file cache) resident while agent work presses on memory; it is a claim
@@ -168,7 +168,7 @@
   # means a switch installs this without a restart, and the reload applies
   # it to the running daemon (docs/resource-control.md).
   home-manager.users.${config.sinnix.user.name}.systemd.user.services.polylogue-live.Service = {
-    MemoryMax = "12G";
+    MemoryMax = "20G";
     MemoryLow = "6G";
   };
 

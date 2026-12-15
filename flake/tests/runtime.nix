@@ -592,7 +592,7 @@ in
         in
         assert lib.assertMsg (
           (agent.MemoryHigh or "infinity") == "infinity"
-          && agent.MemoryMax == "16G"
+          && agent.MemoryMax == "24G"
           && agent.MemorySwapMax == "3G"
         ) "Direct tools and jobs must not throttle their supervisor at a shared soft limit";
         assert lib.assertMsg (
