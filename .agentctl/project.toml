@@ -19,6 +19,7 @@ root = "/mnt/nvme-1tb/development/worktree"
 default_base = "origin/master"
 
 [operations.check]
+source = "snapshot"
 retry_after_reboot = true
 description = "Run default Sinnix checks"
 exec = ["check"]
@@ -27,6 +28,7 @@ cache = "tree+environment"
 timeout_seconds = 7200
 
 [operations.check_focused]
+source = "snapshot"
 retry_after_reboot = true
 description = "Build explicitly selected Sinnix flake checks"
 exec = ["nix", "build", "--no-link"]
@@ -69,6 +71,7 @@ pool = "bulk"
 timeout_seconds = 1800
 
 [operations.test_package]
+source = "snapshot"
 description = "Iterate on one Python package: its pytest suite from this checkout, in seconds; pass the package directory under pkgs/ and optional pytest arguments. The package's Nix check stays the proof before landing"
 exec = ["bash", "flake/tests/pkg-test.sh"]
 arguments = "required"
@@ -108,12 +111,14 @@ pool = "bulk"
 timeout_seconds = 1800
 
 [operations.check_heavy]
+source = "snapshot"
 retry_after_reboot = true
 description = "Run the heavy Sinnix check tier"
 exec = ["check-heavy"]
 pool = "bulk"
 
 [operations.check_all]
+source = "snapshot"
 retry_after_reboot = true
 description = "Run all Sinnix semantic checks"
 exec = ["check-all"]
