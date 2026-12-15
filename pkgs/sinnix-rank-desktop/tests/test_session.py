@@ -339,3 +339,35 @@ def test_stash_tag_scopes_resume_independent_passes(tmp_path):
             session.tie()
     finally:
         session.close()
+
+
+def test_decision_interrupted_after_recording_is_finished_once(tmp_path, monkeypatch):
+    """A crash after the comparison commits but before progress is saved must
+    not let the same operator decision count twice, and must stay undoable."""
+    monkeypatch.setenv("SINNIX_RANK_ROOT", str(tmp_path / "domains"))
+    folder = tmp_path / "images"
+    folder.mkdir()
+    for index in range(4):
+        (folder / f"{index}.png").write_bytes(b"0" * (index + 1))
+    source = LocalSource([folder])
+    state = tmp_path / "state"
+    session = Session(source, state_root=state)
+    shown = displayed(session)
+
+    def crash(*_args, **_kwargs):
+        raise SystemExit("power lost")
+
+    monkeypatch.setattr(session, "finish", crash)
+    with pytest.raises(SystemExit):
+        session.prefer(1)
+    assert len(source.comparisons()) == 1
+    session.close()
+
+    resumed = Session(source, state_root=state)
+    assert len(source.comparisons()) == 1
+    assert displayed(resumed) != shown
+    assert resumed.can_undo
+    resumed.undo()
+    assert not source.comparisons()
+    assert displayed(resumed) == shown
+    resumed.close()

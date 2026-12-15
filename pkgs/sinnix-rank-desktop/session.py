@@ -673,6 +673,8 @@ class Session:
         if reconcile and isinstance(self.source, StashSource):
             self.source.reconcile()
         self.load()
+        if self._resume_pending():
+            return
         if not self.slot.get("failed"):
             self.advance()
         self.finish()
@@ -844,6 +846,38 @@ class Session:
         pair = self.pair
         if None in pair and not skip:
             raise ValueError("Show two items before comparing.")
+        if not skip and not self.can_vote:
+            raise ValueError("Select Flat or VR to record a preference.")
+        # The decision and its identity are durable before the comparison
+        # owner sees it, so a crash at any later point resumes this same
+        # decision instead of letting a repeat produce a second vote.
+        self.slot["pending"] = {
+            "current": list(self.slot["current"]),
+            "winner": winner,
+            "skip": skip,
+            "operation_id": None if skip else str(uuid.uuid4()),
+        }
+        self.save()
+        self._complete_pending()
+
+    def _resume_pending(self):
+        """Finish a decision interrupted after it was persisted."""
+        pending = self.slot.get("pending")
+        if not pending:
+            return False
+        if pending["current"] != self.slot["current"] or (
+            not pending["skip"] and None in self.pair
+        ):
+            # The shown pair no longer exists; nothing can be finished.
+            self.slot.pop("pending", None)
+            return False
+        self._complete_pending()
+        return True
+
+    def _complete_pending(self):
+        pending = self.slot["pending"]
+        winner, skip = pending["winner"], pending["skip"]
+        pair = self.pair
         action = (
             "skip"
             if skip
@@ -860,11 +894,10 @@ class Session:
             "failed": self.slot.get("failed", False),
         }
         if not skip:
-            if not self.can_vote:
-                raise ValueError("Select Flat or VR to record a preference.")
-            operation_id = str(uuid.uuid4())
+            operation_id = pending["operation_id"]
             if self.source.record(pair, winner, operation_id):
                 previous["comparison"] = operation_id
+        self.slot.pop("pending", None)
         self.slot["undo"] = previous
         self.slot["failed"] = False
         self.slot["current"] = [
