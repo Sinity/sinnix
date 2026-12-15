@@ -43,8 +43,13 @@ state in notes, wrappers or registries.
   with Git and `agentctl project list`; read the applicable repository and
   nested instructions before working there. Launch project-specific workers
   with the actual harness project cwd, not just a shell command's cwd.
-  A cross-project coordinator need not inject every repository's instructions
-  into every worker.
+  Keep each owner's context focused on the projects it changes.
+- For a campaign, agree on the outcomes, limits and acceptance with the
+  operator. Launch independent, inspectable CLI owners with `sinnix-owner`
+  (see `orchestrate`). The strategy session can leave. Owners claim coherent
+  work in Beads, coordinate overlapping changes directly and carry delivery
+  through closure. Use subordinate agents for bounded help. Let existing
+  campaigns finish under their current ownership unless explicitly redirected.
 - Delegate when independent context, useful parallelism or a cheaper verified
   specialist improves the result. A strong single agent is a valid default.
   Give workers the goal, relevant context, acceptance and real resource limits;
@@ -57,12 +62,12 @@ state in notes, wrappers or registries.
   resource-shared. Discover syntax via help. Resolve uncertain
   actions before retrying. Use blocking waits, not polling loops; continue
   independent work while checks run.
-- Verify finished work against its actual acceptance and exact source identity;
-  use focused checks when useful during implementation. Preserve branch
-  protection and independent expectations. Reuse sufficient existing evidence;
-  no mandatory intermediate review, double-check ritual or repeated full run.
-  Investigate concrete failures and risks. Consider available time, context and
-  quota, not arbitrary tiny budgets or emphatic instructions as effort signals.
+- Optimize development feedback for expected value. Some missed failures
+  are acceptable. Combine selections across workers on warm checkouts,
+  reuse nearby passes as estimates, and skip redundant checks after minor
+  edits or rebases. State what actually ran. Preserve branch protection,
+  required checks and the outcome's real acceptance. Investigate concrete
+  failures, considering risk, time, context and quota.
 - Before a disruptive restart or relocation, verify its prerequisites,
   recoverability, writer shutdown and continuation; make the interruption
   explicit. Afterwards check the intended live revision and actual behavior.

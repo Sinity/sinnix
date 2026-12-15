@@ -37,12 +37,25 @@ when it is not selected; do not fabricate a deadline.
 
 Read `bd show`, `bd ready`, `bd graph --open <epic>` or search. Check
 whether the recorded issue still describes current code before acting.
-Claim when competing owners matter; a coherent campaign can own the
-whole batch without claiming each small item. Preserve other owners'
-claims. If work stops, release the claim and retain only what a successor
-needs. Update the current contract rather than pile up repeated prose.
-Native histories, commit IDs and check results are evidence, not another
-status document.
+For independent owners, use the actor provided by the terminal. Review
+`bd list --assignee "$BEADS_ACTOR" --status in_progress` first. For a shared
+selection, `bd ready --label LABEL --unassigned --claim --json` takes one
+ready outcome atomically. Use `--parent EPIC` in place of `--label LABEL`
+for a selected subtree. On a named item check prerequisites, then use
+`bd update ID --claim`. A failed claim means reconcile or move on. An
+ambiguous result calls for reading the issue back. Never take a peer's work
+because its terminal went quiet.
+
+Claim one outcome for a coherent batch. When separate related issues in a
+shared pool are independently claimable, coordinate their disposition or
+claim them before conflicting edits. Preserve the specific acceptance of
+each one. Record a real prerequisite as a dependency and continue other
+ready work. A paused terminal retains its claim. To hand off, record the
+remaining work and evidence and agree on a transfer. To relinquish an
+unblocked item, use `bd update ID --if-assignee "$BEADS_ACTOR" --if-status
+in_progress --assignee '' --status open`. Check the result. Keep blocked work
+and its actual dependency visible. Update the contract in place.
+Use native history, commits and check results as evidence.
 
 Follow actual dependencies. Use parent-child for area membership and
 `blocks` only for a real prerequisite, not administrative order.

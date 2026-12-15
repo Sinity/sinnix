@@ -1,59 +1,93 @@
 ---
 name: orchestrate
-description: Coordinate agents on one outcome: divide work, choose models and context, integrate changes, verify the result, and deliver.
+description: "Run engineering campaigns with independent CLI owners, coordinate shared changes and Beads claims, inspect or steer live owners, and review outcomes."
 ---
 
-# Orchestrate
+# Independent engineering owners
 
-Use the standing instructions' completion and delegation principles. Divide
-work by independent context and interfaces, not by a fixed roster of roles.
-The coordinator owns the combined result.
+## Strategy is a conversation
 
-Default to one integration checkout per product. Reserve the decisions and
-exact files each worker owns. Coordinate overlaps before editing and stage
-only the assigned changes. Change connected producers and consumers together
-and remove the old paths. Workers return local commits and focused checks.
-The coordinator qualifies the combined tree and delivers the matched set.
-Delegate publication explicitly when needed. Follow the operator's source
-and delivery instructions for the campaign.
+For a campaign already under way, preserve its existing assignments and
+delivery authority through completion. Apply this launch model to new work.
 
-Give project workers their native harness cwd and a focused assignment.
-Reuse a useful session when it helps; do not inherit an enormous unrelated
-history by default. Native Codex collaboration can encrypt assignment text;
-when exact auditability matters, use recorded readable task/context references
-and native delivery where qualified. Do not invent a parallel message store.
+Agree on outcomes, acceptance, limits and non-goals with the operator.
+The strategy session can leave after launch. Return for changed priorities,
+a material discovery or a blocked product decision. Ordinary work selection,
+integration and recovery belong to the engineers doing the work. Use a
+single owner for a coupled change when splitting would cost more than it saves.
 
-Use cheaper models for independently verifiable reconnaissance and mechanical
-work when quality and total worker/verification/repair cost justify it.
-Choose stronger models for unresolved design and integration. Check actual
-model availability and routing; use the
-[model notes](references/model-landscape.md) when comparing.
+## Launch and reach owners
 
-Wait on native outcomes. For a completion-driven follow-on, bind the job's
-exact invocation result, the recipient, the allowed action and the expiry.
-Check that the recipient's assignment covers that action. A delivery receipt
-records the handoff. Use the recipient's response or the operation's own
-evidence to determine what happened next. If the command reports an error
-after producing a receipt, reconcile the accepted request with its owner.
-Preserve its request ID and authorship on a replay.
+Choose a project checkout. Each owner runs an interactive Claude Code or
+Codex CLI in a private tmux server under the user's agent CLI slice.
+These are alternative examples with an existing selection in Beads.
 
-An idle session can accept inbox submissions without having a reachable
-hosted connection. A dry run describes the request and does not prove that
-connection. If a scoped send records a definite refusal, an authorized inbox
-handoff can carry the same exact job and expiry when the recipient can
-enforce them. A queued submission may report unknown. Check the recipient's
-native conversation for the request before treating it as received or
-attempting another route.
+```sh
+sinnix-owner start archive query --label campaign --brief 'Consolidate duplicate read paths'
+sinnix-owner start storage --harness codex --parent project-abc
+sinnix-owner start reader --bead project-xyz
+sinnix-owner start scout --interactive --harness codex
+```
 
-When a later step needs a generated artifact, publish it through its owner or
-the job's declared output path before the worker exits. Return its native
-reference or checksum so the next reader can verify the same artifact. Job
-scratch may be retired as soon as the attempt ends.
+Use `--repo PATH` for another checkout. One `--brief` alone can specify a
+bounded outcome. `--model` overrides the harness default. Choose capability by
+the judgment required. Check actual routing and the
+[model notes](references/model-landscape.md) when comparing options.
 
-Integrate the whole change before expensive checks. Verify a stable source
-identity and confirm the intended tests ran. A shared target can contain a
-binary produced from a different checkout. Where source isolation is needed
-for verification, keep the build target and proof with that source cut.
-Use the repository's normal delivery, usually one coherent batch. Retire
-worktrees and temporary resources when finished. Leave a handoff when work
-needs continuation.
+```sh
+sinnix-owner ls
+sinnix-owner peek archive
+sinnix-owner watch query
+sinnix-owner attach archive
+```
+
+Check the first screen for trust, login or permission requests. The operator
+can steer in the native prompt with `attach`. Press Ctrl-b then d to detach.
+Exit the CLI itself to end it. `watch` attaches read-only. Never type blindly
+into a peer's terminal.
+
+Owners run `sinnix-owner identify` in their own shell. The identified flag
+records that check-in only. Use the native reference in `sinnix-owner ls`
+with `polylogue session:ORIGIN:ID send 'TEXT'` for peer messages. Check the
+conversation if delivery is uncertain. Queuing alone proves no action. Ask
+the delegating owner to reach its own native child helpers through the
+harness. Give independent work its own terminal.
+
+## Work until the selected scope is exhausted
+
+1. Check `bd where`, the actor's outstanding claims and the selected scope.
+   Reconcile existing claims against live owners and actual delivery.
+   Atomically claim a ready outcome using the Beads instructions. Inspect
+   siblings and dependencies for the same underlying defect.
+2. Seek one change that removes the cause across producers and consumers.
+   Preserve each bead's acceptance. Agree directly with affected peers on
+   shared files, interfaces and which participating owner will publish the
+   combined change. Use a warm integration checkout per related group.
+   Isolate incompatible work. Stage only your edits. Helpers return bounded
+   results to their own owner.
+3. Combine verification across related changes. Select package and target
+   before a union of test filters. Use nearby evidence for feedback when
+   repeating a run has little value. Missing some failures is acceptable.
+   Preserve required hosted checks. Use AgentCTL for finite operations and
+   native waits. Group compatible shared dependency updates.
+4. Publish and verify the actual outcome under repository rules. Record
+   evidence and disposition per affected bead. Distinguish delivered work,
+   duplicates, superseded work, deferrals and unresolved obligations. A PR
+   awaiting integration is still outstanding when delivery requires it.
+   Recheck the scope after each completion for newly ready work.
+5. If all remaining work is blocked, leave the actual dependency, next action
+   and needed decision at the owning bead. Finish independent work and
+   report what remains. Avoid polling an empty queue. The next strategy
+   review can use Beads, Git, AgentCTL and Polylogue directly.
+
+## Recovery
+
+After a CLI exit or reboot, reconcile its session and claims. Find the ID
+in Polylogue or the harness and use the same name and checkout with
+`sinnix-owner start NAME --repo PATH --resume ORIGIN:UUID`. A resumed CLI can
+wait at the prompt. Supply `--brief` for an explicit next turn. An idle
+terminal, missing process or ended chat alone does not determine work status.
+
+The [launcher](scripts/sinnix-owner) has no persistent queue or restart
+daemon. It leaves the current campaign intact and claims work only through
+owners that actually take a turn.

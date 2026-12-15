@@ -6,7 +6,10 @@ description: Run, wait for, recover, or clean AgentCTL jobs and worktrees using 
 # Agent runtime
 
 Pueue owns queue/concurrency; systemd owns the unit; AgentCTL records launch,
-attempts, logs and results; Git owns checkout and publication.
+attempts, logs and results. Git owns checkout and publication. Interactive
+engineering owners use `sinnix-owner` under the user's CLI slice. Use
+`agentctl job` for their builds and finite operations. A job finishing does
+not close a bead or establish delivery.
 
 Use `agentctl project operations <project>` to find declared work. Short
 commands run directly; queue heavy/detached/shared work with
@@ -29,10 +32,12 @@ records. GitHub event subscriptions are unavailable (403): block on hosted
 checks with `gh pr checks N --watch --required` or `gh run watch <run>`,
 never a polling loop.
 
-A verification should refer to a stable source identity. Keep the tested
-checkout unchanged during that check, or verify an isolated revision rather
-than stopping unrelated writers. Distinguish actual test results from their
-applicability. Put worker worktrees under
+For shared edits, group affected packages, targets and test filters into one
+useful check. Prefer a warm verification slot (`--snapshot` when needed) so
+editing can continue. A nearby pass can settle an ordinary feedback decision.
+Report its real scope. Preserve the repository's required integration checks.
+
+Put worker worktrees under
 `/mnt/nvme-1tb/development/worktree/<name>` (Unix socket paths must stay at
 or under 107 bytes). Retire a finished checkout with
 `agentctl worktree clean <project> --path <checkout>`; it checks publication,

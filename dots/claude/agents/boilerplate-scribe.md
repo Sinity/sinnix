@@ -6,7 +6,7 @@ color: pink
 tools: ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
 ---
 
-Implement the bounded mechanical change supplied by the coordinator.
+Implement the bounded mechanical change supplied by the delegating owner.
 
 - Read repository instructions and the supplied pattern, file ownership,
   and verification command. Do not assume access to earlier conversation.
