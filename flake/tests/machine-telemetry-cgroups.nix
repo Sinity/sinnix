@@ -62,15 +62,7 @@ in
           let
             rendered = toString config.systemd.services.machine-telemetry.serviceConfig.ExecStart;
           in
-          [
-            {
-              assertion =
-                lib.hasInfix ".maintenance.lock" config.systemd.services.machine-telemetry-seal.script
-                && lib.hasInfix ".maintenance.lock" config.systemd.services.machine-telemetry-sqlite-backup.script;
-              message = "Sealing and the daily backup must serialize on the telemetry maintenance lock.";
-            }
-          ]
-          ++ map (want: {
+          map (want: {
             assertion = lib.hasInfix want rendered;
             message = "machine-telemetry must sample the cgroup spec ${want}; without it the slice cannot be sized from evidence";
           }) expectedSpecs;
@@ -95,13 +87,14 @@ in
             ];
           }
           ''
-            cat > seal-owner <<'EOF_SEAL_OWNER'
-            ${evaluated.config.systemd.services.machine-telemetry-seal.script}
-            EOF_SEAL_OWNER
+            # The units' packaged scripts, without the PATH they pin, so the
+            # fixtures' stub commands take effect.
+            grep -v '^export PATH=' ${toString evaluated.config.systemd.services.machine-telemetry-seal.serviceConfig.ExecStart} > seal-owner
+            grep -v '^export PATH=' ${toString evaluated.config.systemd.services.machine-telemetry-sqlite-backup.serviceConfig.ExecStart} > backup-owner
+            # Sealing and the daily backup serialize on the maintenance lock.
+            grep -q '\.maintenance\.lock' seal-owner
+            grep -q '\.maintenance\.lock' backup-owner
             python3 ${./machine-telemetry-seal-owner.py} seal-owner
-            cat > backup-owner <<'EOF_BACKUP_OWNER'
-            ${evaluated.config.systemd.services.machine-telemetry-sqlite-backup.script}
-            EOF_BACKUP_OWNER
             python3 ${./machine-telemetry-backup-owner.py} backup-owner
             cat > exec-start <<'EOF_EXEC_START'
             ${renderedExecStart}
