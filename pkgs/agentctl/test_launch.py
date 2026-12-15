@@ -2277,3 +2277,25 @@ def test_retry_obeys_the_singleton_rule(
     fake_pueue.succeed(second["task_id"])
     launch.retry(config, first["task_id"])
     assert fake_pueue.restarted == [first["task_id"]]
+
+
+@pytest.mark.parametrize(
+    "status", [TIMEOUT_EXIT_CODE, CANCELLED_EXIT_CODE, VANISHED_EXIT_CODE, 121]
+)
+def test_a_command_exit_status_that_matches_a_wrapper_code_stays_failed(
+    fake_pueue: FakePueue, config: Config, project_root: Path, status: int
+) -> None:
+    """The matching receipt, not the reserved number, classifies the attempt."""
+    project = load_project_adapter(project_root)
+    started = launch.start_operation(config, project, project.operation("check"))
+    task = fake_pueue.task(started["task_id"])
+    document = read_launch(config, task)
+    begun = artifacts.begin(document, "fixture-input")
+    outcome_path_for(document["log_path"]).write_text(
+        json.dumps({"attempt": begun["attempt"], "outcome": "failed", "exit_code": status})
+    )
+    fake_pueue.fail(task.task_id, exit_code=status)
+
+    view = job_queries.get_job(task.task_id, config, started["job_id"])
+    assert view["attempt"] == 1
+    assert (view["phase"], view["exit_code"]) == ("failed", status)

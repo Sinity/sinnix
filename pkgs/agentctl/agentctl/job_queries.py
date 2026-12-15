@@ -816,6 +816,14 @@ def job_detail(
             started_at=task.started_at if from_queue else None,
             ended_at=task.ended_at if from_queue else None,
         )
+    elif task.terminal and allocation.is_current and record.get("outcome"):
+        # The current attempt's receipt classifies it; a command's own status
+        # can equal a reserved wrapper status. exit_code stays numeric.
+        view["phase"] = (
+            "succeeded"
+            if record["outcome"] == Outcome.SUCCESS.value
+            else record["outcome"]
+        )
     elif task.status == "Archived" and retained_terminal is not None:
         view.update(retained_terminal)
     elif task.status == "Archived":
