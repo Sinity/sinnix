@@ -178,7 +178,8 @@ test("the questions preset limits tools, adds its instructions and drops the glo
 	await fire("session_start", { reason: "startup" }, ctx);
 	assert.deepEqual(state.active, ["read", "grep", "find", "ls", "ask_operator", "rank_options"]);
 	assert.equal(seen.status.preset, "preset: questions");
-	assert.deepEqual(state.entries.at(-1).data, { name: "questions" });
+	assert.equal(state.entries.at(-1).data.name, "questions");
+	assert.deepEqual(state.entries.at(-1).data.before.tools, ["read", "bash", "edit", "write"]);
 
 	const options = () => ({
 		sections: {},

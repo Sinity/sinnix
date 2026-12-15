@@ -79,45 +79,6 @@ def has_absolute_option(segment, names):
     return False
 
 
-BD_READS = {
-    "show", "list", "ready", "search", "query", "count", "stats", "status",
-    "where", "blocked", "graph", "dep-tree", "export", "help", "version",
-    "info", "doctor", "prime", "children", "history", "diff", "context",
-    "--help", "-h", "--version",
-}
-
-
-def actor_named(tokens, index):
-    """Whether this bd invocation reads, or names the writer explicitly.
-
-    Without --actor or BEADS_ACTOR bd falls back to the checkout's Git user, a
-    fixture identity rather than the agent making the change.
-    """
-    start = index
-    while start > 0 and tokens[start - 1] not in SEPARATORS:
-        start -= 1
-    if os.environ.get("BEADS_ACTOR", "").strip() or any(
-        token.startswith("BEADS_ACTOR=") and token != "BEADS_ACTOR="
-        for token in tokens[start:index]
-    ):
-        return True
-    end = index + 1
-    while end < len(tokens) and tokens[end] not in SEPARATORS:
-        end += 1
-    args = tokens[index + 1 : end]
-    if any(arg == "--actor" or arg.startswith("--actor=") for arg in args):
-        return True
-    skip = False
-    for arg in args:
-        if skip:
-            skip = False
-        elif arg in {"-C", "--directory", "--db", "--database"}:
-            skip = True
-        elif not arg.startswith("-"):
-            return arg in BD_READS
-    return True
-
-
 def bd_guard(command, cwd, **_):
     """bd field replace-writes, and commits or exports from a worktree."""
     tokens = tokens_of(command)
@@ -135,8 +96,6 @@ def bd_guard(command, cwd, **_):
             continue
         if command_start and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", token):
             continue
-        if command_start and token == "bd" and not actor_named(tokens, index):
-            return "bd actor guard: name the agent's actor with --actor or BEADS_ACTOR; bd would otherwise attribute this write to the checkout's Git user."
         if (
             command_start
             and token == "bd"

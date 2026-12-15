@@ -1129,6 +1129,18 @@ in
             ${pkgs.bash}/bin/bash ${../../flake/tests/bd-dolt-authority.sh} ${sinnixScriptRegistry.packageSet.beads}/bin/bd
             touch "$out"
           '';
+      bdActorFixture =
+        pkgs.runCommand "bd-actor-fixture"
+          {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+            ];
+          }
+          ''
+            ${pkgs.bash}/bin/bash ${../../flake/tests/bd-actor.sh} ${sinnixScriptRegistry.packageSet.beads.cwdWrapper}
+            touch "$out"
+          '';
       chatgptConversationsFixture =
         pkgs.runCommand "chatgpt-conversations-fixture"
           {
@@ -1292,6 +1304,7 @@ in
         kitty-launch-keep-focus = kittyLaunchKeepFocusFixture;
         bd-safety-hook = bdSafetyHookFixture;
         bd-dolt-authority = bdDoltAuthorityFixture;
+        bd-actor = bdActorFixture;
         chatgpt-conversations = chatgptConversationsFixture;
         desktop-capture = desktopCaptureFixture;
         recovery-skills = recoverySkillsFixture;

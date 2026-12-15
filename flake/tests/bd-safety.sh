@@ -5,9 +5,6 @@
 set -euo pipefail
 
 hook="$1"
-# These cases exercise the replace-write and checkout rules for an agent whose
-# actor is set; hooks-harness.sh covers the actor rule itself.
-export BEADS_ACTOR=bd-safety-agent
 test_root="$(mktemp -d)"
 trap 'rm -rf "$test_root"' EXIT
 

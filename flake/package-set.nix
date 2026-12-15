@@ -144,6 +144,7 @@ let
         cwdWrapper = pkgs.writeShellScript "bd-cwd-wrapper" ''
           set -euo pipefail
           directory=""
+          actor_named=0
           args=()
           parse_options=1
           while (( $# )); do
@@ -171,9 +172,25 @@ let
               shift
               continue
             fi
+            if (( parse_options )) && [[ "$1" == "--actor" || "$1" == --actor=* ]]; then
+              actor_named=1
+            fi
             args+=("$1")
             shift
           done
+          # Without an actor bd records the store checkout's Git user, which
+          # is the operator (or a test fixture), not the agent writing. An
+          # agent process is identified by the job or session its harness
+          # started; an explicit --actor or BEADS_ACTOR still wins.
+          if (( ! actor_named )) && [[ -z "''${BEADS_ACTOR:-}" ]]; then
+            if [[ -n "''${AGENTCTL_JOB_ID:-}" ]]; then
+              export BEADS_ACTOR="agentctl:$AGENTCTL_JOB_ID"
+            elif [[ -n "''${CLAUDE_CODE_SESSION_ID:-}" ]]; then
+              export BEADS_ACTOR="claude:$CLAUDE_CODE_SESSION_ID"
+            elif [[ -n "''${CODEX_THREAD_ID:-}" ]]; then
+              export BEADS_ACTOR="codex:$CODEX_THREAD_ID"
+            fi
+          fi
           if [[ -n "$directory" ]]; then
             cd -- "$directory"
           fi
@@ -186,6 +203,8 @@ let
         # Consumers that need the standalone Dolt CLI should use this exact
         # package, so its version cannot drift from the one wrapped into bd.
         passthru.dolt = doltPackage;
+        # The argument and identity normalizer alone, for its check.
+        passthru.cwdWrapper = cwdWrapper;
         nativeBuildInputs = [ pkgs.makeWrapper ];
         postBuild = ''
           mv "$out/bin/bd" "$out/bin/.bd-upstream"
