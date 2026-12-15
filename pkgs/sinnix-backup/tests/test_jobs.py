@@ -322,6 +322,14 @@ def test_sinex_stores_accept_no_warning(
     ].exists()
 
 
+def test_polylogue_dumps_fail_when_no_configured_database_exists(fixture_config, host):
+    config_path, config = fixture_config
+    Path(config.jobs["polylogue"]["state_root"]).mkdir(parents=True, exist_ok=True)
+    assert run(config_path, "polylogue-dumps") == 1
+    dump_root = Path(config.jobs["polylogue"]["dump_root"])
+    assert not dump_root.exists() or not list(dump_root.iterdir())
+
+
 def test_polylogue_state_archives_hooks_from_a_cut(fixture_config, host, monkeypatch):
     config_path, config = fixture_config
     settings = config.jobs["polylogue"]

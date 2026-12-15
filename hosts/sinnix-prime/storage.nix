@@ -149,6 +149,9 @@ in
     subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
   };
   # /var/lib/sinex-current is the Kingston's `state/sinex` subvolume.
+  # The predecessor Polylogue state is a retained subvolume under the Realm
+  # archive tree; the polylogue-state Borg job archives it and its dumps.
+  sinnix.backup.polylogueStateRoot = "${realmRoot}/archive/app-state/polylogue/python-era-state-20261011";
   sinnix.backup.sinexState = {
     volume = kingstonMount;
     subvolume = "state/sinex";

@@ -586,6 +586,10 @@ let
           "backup/restic" = "restic repositories: a backup destination, not a source";
           "state/machine-telemetry" = "the telemetry daily dump and weekly seal (modules/services/machine-telemetry.nix)";
           "state/machine-telemetry-backup-snapshots" = "transient cuts the telemetry dump deletes";
+        }
+        // lib.optionalAttrs (lib.hasPrefix "${realmRoot}/" polylogueStateRoot) {
+          ${lib.removePrefix "${realmRoot}/" polylogueStateRoot} =
+            "retained Polylogue predecessor state: polylogue-sqlite-backup dumps and borgbackup-job-polylogue-state";
         };
       };
       genome = lib.optionalAttrs (backupCfg.genomeRoot != null) {

@@ -185,10 +185,16 @@ def dump_polylogue_databases(config: BackupConfig) -> int:
     try:
         markers.make_directory(dump_root, 0o700, STATE_GROUP)
         stamp = utc_stamp()
-        for name in settings["database_names"]:
+        present = [name for name in settings["database_names"] if (state_root / name).exists()]
+        # A state root without any configured database is the wrong root,
+        # not an empty success.
+        if not present:
+            raise ValueError(
+                f"no configured Polylogue database exists under {state_root}: "
+                + ", ".join(settings["database_names"])
+            )
+        for name in present:
             database = state_root / name
-            if not database.exists():
-                continue
             base = name.removesuffix(".db")
             subprocess.run(
                 [
