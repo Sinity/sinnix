@@ -889,10 +889,8 @@ class CargoCache(unittest.TestCase):
         stuck = entry / "target" / "debug" / "deps"
         (stuck / "artifact").write_text("x")
         stuck.chmod(0o500)
-        trash = entry.with_name(".evicting." + entry.name)
         self.addCleanup(
-            lambda: [p.chmod(0o700) for p in (trash / "target" / "debug" / "deps",)
-                     if p.exists()]
+            lambda: [p.chmod(0o700) for p in self.cache.rglob("*") if p.is_dir()]
         )
         result = self.release(self.root / "removed", check=False)
         self.assertNotEqual(result.returncode, 0)
