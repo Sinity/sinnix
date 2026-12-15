@@ -57,6 +57,28 @@ let
 in
 {
   config = lib.mkMerge [
+    # The /realm taxonomy matches its declared shape (sinnix_lib.layout).
+    # It reads the live disks, so it is a host check rather than a lint or
+    # flake check; a rename that moves data without the manifest, or the
+    # reverse, fails here within a day and notifies.
+    (lib.mkIf isDesktop (
+      lib.sinnix.mkScheduledJob
+        {
+          unitName = "sinnix-realm-layout";
+          description = "Check /realm against its declared taxonomy";
+        }
+        {
+          manager = "user";
+          execStart = "${scriptPkgs.sinnix-fs}/bin/sinnix-fs layout";
+          serviceConfig.TimeoutStartSec = "10min";
+          unit.unitConfig.RequiresMountsFor = [ config.sinnix.paths.realmRoot ];
+          timer = {
+            onCalendar = "daily";
+            persistent = true;
+            description = "Daily /realm taxonomy check";
+          };
+        }
+    ))
     (lib.sinnix.mkScheduledJob
       {
         unitName = "sinnix-capture-boot-metrics";

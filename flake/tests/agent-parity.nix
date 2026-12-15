@@ -81,17 +81,6 @@ in
               fi
             }
 
-            reject_text() {
-              needle="$1"
-              file="$2"
-              label="$3"
-              if grep -Fq -- "$needle" "$file"; then
-                echo "forbidden $label: $needle in $file" >&2
-                grep -Fn -- "$needle" "$file" >&2
-                exit 1
-              fi
-            }
-
             require_row() {
               row="$1"
               file="$2"

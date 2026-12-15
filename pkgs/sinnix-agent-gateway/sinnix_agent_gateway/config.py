@@ -59,6 +59,8 @@ class GatewayConfig:
     runtime_transitions: Path = Path("/run/sinnix/health-transitions.jsonl")
     event_spool: Path = Path("/realm/state/agentctl/events.jsonl")
     observe_command: str = "sinnix-observe"
+    # Client response byte budget. Larger successful payloads use artifacts;
+    # chunked read operations also use this budget.
     max_result_bytes: int = 262_144
     package_manifest_path: Path | None = None
     systemd_run_command: str = "systemd-run"
@@ -281,7 +283,7 @@ class GatewayConfig:
                 raw.get("eventSpool", "/realm/state/agentctl/events.jsonl")
             ),
             observe_command=raw.get("observeCommand", "sinnix-observe"),
-            max_result_bytes=int(raw.get("maxResultBytes", 262_144)),
+            max_result_bytes=int(raw.get("maxResultBytes", cls.max_result_bytes)),
             package_manifest_path=Path(raw["packageManifestPath"])
             if raw.get("packageManifestPath")
             else None,

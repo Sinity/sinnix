@@ -153,11 +153,6 @@ mkServiceModule {
       default = "/home/${userName}/.local/state/sinnix/agent-gateway/operator";
       description = "Private persisted gateway audit, result and artifact state.";
     };
-    maxResultBytes = lib.mkOption {
-      type = lib.types.int;
-      default = 262144;
-      description = "Client response byte budget. Larger successful payloads use artifacts; chunked read operations also use this budget. This is not a Beads owner-output limit.";
-    };
     autoStart = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -187,7 +182,7 @@ mkServiceModule {
     { cfg, ... }:
     let
       configFile = jsonFormat.generate "sinnix-agent-gateway.json" {
-        inherit (cfg) stateDir maxResultBytes;
+        inherit (cfg) stateDir;
         endpoint.scope.projects = cfg.projects;
         projects = config.sinnix.projects.entries;
         privateProjectCatalogFile = config.sinnix.projects.privateCatalogFile;

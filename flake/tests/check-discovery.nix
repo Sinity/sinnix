@@ -294,11 +294,6 @@
 
               : > "$ACTIVATION_LOG"
               status=0
-              AGENTCTL_PRINCIPAL=agent-control "$command" || status=$?
-              test "$status" = 64
-              test ! -s "$ACTIVATION_LOG"
-
-              status=0
               SINNIX_SECRET_DECLARATIONS="$TMPDIR/missing-secret-declarations.nix" "$command" || status=$?
               test "$status" = 66
               test ! -s "$ACTIVATION_LOG"

@@ -107,12 +107,6 @@ arguments = "required"
 pool = "bulk"
 timeout_seconds = 1800
 
-[operations.verify_quick]
-retry_after_reboot = true
-description = "Run maintained lint and formatting checks before lane publication"
-exec = ["lint"]
-pool = "normal"
-
 [operations.check_heavy]
 retry_after_reboot = true
 description = "Run the heavy Sinnix check tier"
@@ -137,9 +131,6 @@ retry_after_reboot = true
 description = "Run maintained Nix and shell linters"
 exec = ["lint"]
 pool = "normal"
-# Not cached by tree: the layout check reads the live disks, which change
-# without a commit.
-cache = "none"
 
 [operations.switch]
 description = "Build and activate the workstation configuration"

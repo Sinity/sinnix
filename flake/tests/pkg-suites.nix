@@ -290,6 +290,29 @@
     in
     {
       checks = {
+        # The direct-llm-api skill's sinnix-llm against offline provider
+        # fixtures, with the capture library it writes through.
+        direct-llm-api-suite =
+          pkgs.runCommand "direct-llm-api-suite"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+              # Applications are not Python modules to makePythonPath.
+              PYTHONPATH = lib.concatMapStringsSep ":" (package: "${package}/${pkgs.python3.sitePackages}") (
+                with sinnixScriptRegistry.packageSet;
+                [
+                  sinnix-capture
+                  sinnix-lib
+                ]
+              );
+            }
+            ''
+              mkdir -p flake/tests dots/_ai/skills/direct-llm-api/scripts
+              cp ${./direct_llm_api.py} flake/tests/direct_llm_api.py
+              cp ${../../dots/_ai/skills/direct-llm-api/scripts/sinnix-llm} dots/_ai/skills/direct-llm-api/scripts/sinnix-llm
+              HOME="$TMPDIR" python3 flake/tests/direct_llm_api.py
+              touch "$out"
+            '';
+
         # Provably fails when: is_near_duplicate's threshold boundary stops
         # being inclusive. Verified by flipping `<= threshold` to `< threshold`
         # in hashing.py -- caught by

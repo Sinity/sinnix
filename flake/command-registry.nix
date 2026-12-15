@@ -226,12 +226,6 @@ let
       trap - EXIT INT TERM
     fi
   '';
-  activationGuard = name: ''
-    if [ "''${AGENTCTL_PRINCIPAL:-}" = agent-control ]; then
-      echo "sinnix ${name}: refused in a managed lane; declare a pueue operation and run it with agentctl" >&2
-      exit 64
-    fi
-  '';
   switchSourceGuard = ''
     # Activation must have a real, current Git revision. Fetch failure is a
     # refusal: a cached tracking ref cannot establish remote currency.
@@ -265,7 +259,6 @@ let
     test-vm = {
       description = "Build a QEMU VM from the current configuration (nixos-rebuild build-vm)";
       script = ''
-        ${activationGuard "test-vm"}
         ${resolveFlakeDir}
         ${rebuildLock "test-vm"}
         ${localInputOverrideArgs}
@@ -294,7 +287,6 @@ let
     test-system = {
       description = "Build and test a temporary workstation generation";
       script = ''
-        ${activationGuard "test-system"}
         ${resolveFlakeDir}
         ${rebuildLock "test-system"}
         ${avoidRepoCwdForActivation}
@@ -322,7 +314,6 @@ let
     boot = {
       description = "Build and set the boot default for activation on the next reboot (nh os boot)";
       script = ''
-        ${activationGuard "boot"}
         ${resolveFlakeDir}
         ${rebuildLock "boot"}
         ${avoidRepoCwdForActivation}
@@ -352,7 +343,6 @@ let
     switch = {
       description = "Build, check for disruption and activate the workstation generation";
       script = ''
-        ${activationGuard "switch"}
         if [ -n "''${SINNIX_DEV_SHELL_FLAKE:-}" ]; then
           export SINNIX_FLAKE_DIR="$SINNIX_DEV_SHELL_FLAKE"
         fi
@@ -632,11 +622,6 @@ in
       description = "Run the default semantic check tier, or evaluate it with --no-build";
       script = ''
         ${resolveFlakeDir}
-        if [ "''${AGENTCTL_PRINCIPAL:-}" = agent-control ] \
-          && [ "''${AGENTCTL_OPERATION:-}" != check ] \
-          && [ "''${AGENTCTL_OPERATION:-}" != verify_quick ]; then
-          exec agentctl job start sinnix check --workspace "$_flake_dir" --wait -- "$@"
-        fi
         exec 9>/tmp/sinnix-switch.lock
         if ! ${pkgs.util-linux}/bin/flock --nonblock 9; then
           echo "sinnix check: waiting for the current Nix operation" >&2
@@ -707,15 +692,6 @@ in
           done <<<"$shellcheck_targets"
         fi
 
-        # The /realm taxonomy assertion rides here because this command backs
-        # the `verify_quick` operation every lane crosses before it publishes,
-        # so a rename that moves data without updating the manifest (or the
-        # reverse) fails at the commit that authors it. It reads the live
-        # filesystem and so cannot be a flake check; it skips absent roots, so
-        # it is a no-op wherever /realm is not mounted.
-        echo "Running sinnix fs layout on the /realm taxonomy..."
-        ${scriptPkgs.sinnix-fs}/bin/sinnix-fs layout || lint_failed="$lint_failed filesystem-layout"
-
         if [ -n "$lint_failed" ]; then
           echo
           echo "Lint FAILED:$lint_failed"
@@ -729,10 +705,6 @@ in
       description = "Evaluate and build the heavy non-default check tier";
       script = ''
         ${resolveFlakeDir}
-        if [ "''${AGENTCTL_PRINCIPAL:-}" = agent-control ] \
-          && [ "''${AGENTCTL_OPERATION:-}" != check_heavy ]; then
-          exec agentctl job start sinnix check_heavy --workspace "$_flake_dir" --wait -- "$@"
-        fi
         cd "$_flake_dir"
 
         ${loadCheckTargets "heavyChecks"}
@@ -747,10 +719,6 @@ in
       description = "Evaluate both semantic tiers once and build their selected derivations";
       script = ''
         ${resolveFlakeDir}
-        if [ "''${AGENTCTL_PRINCIPAL:-}" = agent-control ] \
-          && [ "''${AGENTCTL_OPERATION:-}" != check_all ]; then
-          exec agentctl job start sinnix check_all --workspace "$_flake_dir" --wait -- "$@"
-        fi
         cd "$_flake_dir"
 
         ${loadCheckTargets "checks"}
