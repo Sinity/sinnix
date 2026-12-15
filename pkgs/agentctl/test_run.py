@@ -44,7 +44,16 @@ def phone_notifications(monkeypatch):
 
 
 # The pools a host declares; each has its own slice.
-DECLARED_POOLS = ("normal", "bulk", "compile", "background", "measure", "system-build", "codex", "service")
+DECLARED_POOLS = (
+    "normal",
+    "bulk",
+    "compile",
+    "background",
+    "measure",
+    "system-build",
+    "codex",
+    "service",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +64,14 @@ def declared_pools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         json.dumps(
             {
                 "pools": {
-                    pool: {"parallel": 1, "disposable": pool != "measure"}
+                    pool: {
+                        "parallel": 1,
+                        "disposable": pool != "measure",
+                        "measurement": {
+                            "measure": "exclusive",
+                            "service": "independent",
+                        }.get(pool, "yields"),
+                    }
                     for pool in DECLARED_POOLS
                 }
             }
@@ -2456,3 +2472,27 @@ def test_cargo_parallelism_is_bounded_unless_declared(
 
     settings = [a for a in fake_systemd.run_argv() if a.startswith("--setenv=CARGO")]
     assert settings == [f"--setenv={expected}"]
+
+
+def test_a_yielding_job_hands_its_share_to_jobs_it_starts(
+    tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
+) -> None:
+    fake_pueue.groups["codex"] = 1
+    launch = write_launch(tmp_path, pool="codex")
+
+    assert main([str(launch)]) == 0
+
+    assert "--setenv=AGENTCTL_MEASURE_SHARE=1" in fake_systemd.run_argv()
+
+
+def test_a_job_started_inside_a_share_does_not_wait_for_a_measurement(
+    tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
+) -> None:
+    """Its parent's share keeps measurements out; waiting would deadlock it."""
+    from agentctl import exclusion
+
+    fake_pueue.groups["bulk"] = 1
+    launch = write_launch(tmp_path, pool="bulk", inside_measure_share=True)
+    with exclusion.held("exclusive", cancelled=lambda: False, announce=print):
+        assert main([str(launch)]) == 0
+    assert "waiting for a measurement" not in log_of(tmp_path)

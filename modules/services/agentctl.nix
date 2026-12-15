@@ -52,6 +52,22 @@ mkServiceModule {
             type = lib.types.ints.unsigned;
             description = "How many tasks this pueue group runs at once; 0 is no limit.";
           };
+          measurement = lib.mkOption {
+            type = lib.types.enum [
+              "exclusive"
+              "yields"
+              "independent"
+            ];
+            default = "yields";
+            description = ''
+              How this pool's jobs meet a measurement
+              (pkgs/agentctl/agentctl/exclusion.py): `exclusive` jobs run
+              only when no yielding job runs, `yields` jobs wait while one
+              runs, and `independent` jobs ignore it. Everything that uses
+              CPU or the disk yields; only work whose own load runs as
+              nested jobs is independent.
+            '';
+          };
           disposable = lib.mkOption {
             type = lib.types.bool;
             description = ''
@@ -84,10 +100,14 @@ mkServiceModule {
         parallel = 2;
         disposable = true;
       };
-      # Landing queues and other long-lived services agents depend on.
+      # Landing queues and other long-lived services agents depend on. Their
+      # checks run as jobs of the other pools, which yield to a measurement;
+      # holding a share for a whole landing would keep measurements out for
+      # hours.
       service = {
         parallel = 0;
         disposable = false;
+        measurement = "independent";
       };
       interactive = {
         parallel = 0;
@@ -110,12 +130,13 @@ mkServiceModule {
         disposable = true;
       };
       # A measurement's numbers are only valid with no other measurement
-      # beside it; agentctl also keeps compile, bulk and normal jobs out of
-      # its way (pkgs/agentctl/agentctl/exclusion.py). It must not die from
-      # its neighbours' pressure either.
+      # beside it, and every yielding pool stays out of its way
+      # (pkgs/agentctl/agentctl/exclusion.py). It must not die from its
+      # neighbours' pressure either.
       measure = {
         parallel = 1;
         disposable = false;
+        measurement = "exclusive";
       };
       # One workstation build or activation at a time.
       system-build = {

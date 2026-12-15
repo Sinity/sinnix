@@ -182,6 +182,7 @@ def test_a_configuration_declaring_no_pools_is_refused(
         {"Pytest": 1},
         {"pytest": -1},
         {"pytest": {"parallel": 1, "disposable": "yes"}},
+        {"pytest": {"parallel": 1, "measurement": "sometimes"}},
     ],
 )
 def test_an_invalid_declaration_is_refused(

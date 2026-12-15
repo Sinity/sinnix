@@ -1,11 +1,19 @@
 """Keep measurements apart from builds and tests.
 
 A measurement is only valid on an otherwise quiet host, and pool widths alone
-do not give that: the measure pool runs one job at a time, but the build pools
-beside it keep running. So the wrapper of a job in a building pool holds a
-shared lock for as long as its command runs, and the wrapper of a measure job
-holds it exclusively. A measure job therefore starts once running builds have
-drained, and no build starts while it runs.
+do not give that: the measure pool runs one job at a time, but the pools
+beside it keep running. Each declared pool says how it meets a measurement
+(`measurement` in sinnix.services.agentctl.pools): the wrapper of a job in a
+pool that `yields` holds a shared lock for as long as its command runs, and
+the wrapper of a job in an `exclusive` pool holds it exclusively. A
+measurement therefore starts once running work has drained, and no such work
+starts while it runs. An `independent` pool (the landing queues, whose work
+runs as jobs of its own) and an undeclared group take no lock.
+
+A job started from inside a job that already holds the shared lock takes no
+lock either: its parent's share already keeps a measurement out, and taking
+the gate behind a waiting measurement would deadlock a parent that waits for
+it.
 
 Waiting prefers the measurement. A second lock, the gate, is taken
 exclusively by a waiting measure job and briefly shared by a starting build,
@@ -27,8 +35,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator
 
-MEASURE_POOLS = frozenset({"measure"})
-BUILD_POOLS = frozenset({"compile", "bulk", "normal"})
+EXCLUSIVE = "exclusive"
+YIELDS = "yields"
+INDEPENDENT = "independent"
+ROLES = frozenset({EXCLUSIVE, YIELDS, INDEPENDENT})
+# Set in the environment of a command whose wrapper holds the shared lock.
+SHARE_VARIABLE = "AGENTCTL_MEASURE_SHARE"
 POLL_SECONDS = 1.0
 
 
@@ -54,18 +66,18 @@ def _try(handle: int, mode: int) -> bool:
 
 @contextmanager
 def held(
-    pool: str | None,
+    role: str,
     *,
     cancelled: Callable[[], bool],
     announce: Callable[[str], None],
     directory: Path | None = None,
     poll_seconds: float = POLL_SECONDS,
 ) -> Iterator[bool]:
-    """Hold the pool's side of the measurement lock; yield False if cancelled first."""
-    if pool not in MEASURE_POOLS and pool not in BUILD_POOLS:
+    """Hold the role's side of the measurement lock; yield False if cancelled first."""
+    if role not in (EXCLUSIVE, YIELDS):
         yield True
         return
-    measuring = pool in MEASURE_POOLS
+    measuring = role == EXCLUSIVE
     root = directory or lock_directory()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     gate = os.open(root / "measure-gate.lock", os.O_RDWR | os.O_CREAT, 0o600)
@@ -96,7 +108,9 @@ def held(
                 return
             time.sleep(poll_seconds)
         if waited:
-            announce(f"agentctl: started after waiting {time.monotonic() - started:.0f}s\n")
+            announce(
+                f"agentctl: started after waiting {time.monotonic() - started:.0f}s\n"
+            )
         yield True
     finally:
         os.close(main)

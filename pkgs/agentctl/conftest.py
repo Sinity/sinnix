@@ -434,6 +434,8 @@ def _no_inherited_queue_group(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_inherited_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the test caller independent of its enclosing job."""
     monkeypatch.delenv("AGENTCTL_PRINCIPAL", raising=False)
+    # A suite run as a yielding job must not mark its fixture launches.
+    monkeypatch.delenv("AGENTCTL_MEASURE_SHARE", raising=False)
     # The agent session running this suite must not appear as a job's caller.
     for variable in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"):
         monkeypatch.delenv(variable, raising=False)

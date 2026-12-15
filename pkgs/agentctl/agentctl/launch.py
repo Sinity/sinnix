@@ -25,7 +25,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 
-from . import artifacts, gitcmd, job_queries, pueue
+from . import artifacts, exclusion, gitcmd, job_queries, pueue
 from .config import Config
 from .launch_input import (
     QueueInputError,
@@ -340,6 +340,9 @@ def enqueue(
     }
     if caller := caller_from_environment():
         launch["caller"] = caller
+    # Started from a job that holds the measurement share (exclusion.py).
+    if os.environ.get(exclusion.SHARE_VARIABLE) == "1":
+        launch["inside_measure_share"] = True
     if announce:
         launch["announce"] = True
         if (revision := _revision(working_directory)) is not None:

@@ -153,6 +153,27 @@ def test_operation_started_by_an_agent_preserves_its_routing_principal(
     assert written["environment"]["AGENTCTL_PRINCIPAL"] == "agent-control"
 
 
+def test_a_job_started_inside_a_measurement_share_is_marked(
+    fake_pueue: FakePueue,
+    config: Config,
+    project_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = load_project_adapter(project_root)
+    outside = launch.start_operation(config, project, project.operation("check"))
+    monkeypatch.setenv("AGENTCTL_MEASURE_SHARE", "1")
+    inside = launch.start_operation(
+        config, project, project.operation("check"), idempotency_key="inside"
+    )
+
+    assert "inside_measure_share" not in read_launch(
+        config, fake_pueue.task(outside["task_id"])
+    )
+    assert read_launch(config, fake_pueue.task(inside["task_id"]))[
+        "inside_measure_share"
+    ]
+
+
 def test_launch_input_records_the_calling_session(
     fake_pueue: FakePueue,
     config: Config,

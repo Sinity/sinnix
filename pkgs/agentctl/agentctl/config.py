@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
 
+from .exclusion import INDEPENDENT, ROLES
 from .launch_input import POOL_NAME
 from .projects import (
     ProjectAdapter,
@@ -38,6 +39,8 @@ class Config:
     pools: Mapping[str, int] = field(default_factory=dict)
     # Every declared pool has its own agent-ctl-<pool>.slice; the host's
     # declaration also decides which of those slices oomd watches.
+    # How each declared pool meets a measurement (exclusion.py).
+    pool_measurement: Mapping[str, str] = field(default_factory=dict)
     # The file this configuration was read from. Every task agentctl queues
     # carries it as AGENTCTL_CONFIG, so the agentctl calls inside a task read
     # the same projects, state directory and event spool as the one that
@@ -89,22 +92,23 @@ def _parallel(name: str, value: Any) -> int:
     return value
 
 
-def _pools(value: Any) -> dict[str, int]:
-    """The declared groups and their widths.
+def _pools(value: Any) -> tuple[dict[str, int], dict[str, str]]:
+    """The declared groups' widths and measurement roles.
 
     `disposable` is rendered for the slices' oomd policy, which systemd
     applies; agentctl only checks its type."""
     if value is None:
-        return {}
+        return {}, {}
     if not isinstance(value, Mapping):
         raise ConfigError("pools must map a pueue group name to its declaration")
     parsed: dict[str, int] = {}
+    roles: dict[str, str] = {}
     for name, declaration in value.items():
         if not isinstance(name, str) or POOL_NAME.fullmatch(name) is None:
             raise ConfigError(f"pools has an invalid pueue group name: {name!r}")
         if not isinstance(declaration, Mapping):
             raise ConfigError(f"pools.{name} must be an object with `parallel`")
-        unknown = set(declaration) - {"parallel", "disposable"}
+        unknown = set(declaration) - {"parallel", "disposable", "measurement"}
         if unknown:
             raise ConfigError(
                 f"pools.{name} declares unknown field(s): " + ", ".join(sorted(unknown))
@@ -112,7 +116,13 @@ def _pools(value: Any) -> dict[str, int]:
         parsed[name] = _parallel(name, declaration.get("parallel"))
         if not isinstance(declaration.get("disposable", False), bool):
             raise ConfigError(f"pools.{name}.disposable must be a boolean")
-    return parsed
+        role = declaration.get("measurement", INDEPENDENT)
+        if role not in ROLES:
+            raise ConfigError(
+                f"pools.{name}.measurement must be one of " + ", ".join(sorted(ROLES))
+            )
+        roles[name] = role
+    return parsed, roles
 
 
 def _path(value: Any, field: str, fallback: Path) -> Path:
@@ -193,6 +203,7 @@ def load_config(path: Path | None = None) -> Config:
         for name, value in inherited_environment.items()
     ):
         raise ConfigError("inherited_environment must map variable names to strings")
+    pools, pool_measurement = _pools(raw.get("pools"))
     return replace(
         config,
         config_path=location,
@@ -200,7 +211,8 @@ def load_config(path: Path | None = None) -> Config:
         event_spool=_path(raw.get("event_spool"), "event_spool", config.event_spool),
         agentctl_executable=str(raw.get("agentctl") or config.agentctl_executable),
         private_project_catalog=private_catalog_path,
-        pools=_pools(raw.get("pools")),
+        pools=pools,
+        pool_measurement=pool_measurement,
         inherited_environment=dict(inherited_environment),
     )
 

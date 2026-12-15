@@ -1041,15 +1041,25 @@ def _run(
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_bytes(b"")
     stdout_path.write_bytes(b"")
+
     def announce(text: str) -> None:
         log.write(text.encode())
         log.flush()
 
+    # How this pool meets a measurement; a job started inside one that holds
+    # the shared lock is covered by its parent's share (exclusion).
+    role = (
+        exclusion.INDEPENDENT
+        if launch.get("inside_measure_share")
+        else load_config().pool_measurement.get(pool or "", exclusion.INDEPENDENT)
+    )
+    if role == exclusion.YIELDS:
+        environment[exclusion.SHARE_VARIABLE] = "1"
     with (
         open(log_path, "ab") as log,
         open(stdout_path, "ab") as stdout,
         exclusion.held(
-            pool,
+            role,
             cancelled=lambda: _marker_targets(marker, launch["attempt"]),
             announce=announce,
         ) as admitted,
@@ -1060,7 +1070,7 @@ def _run(
                 f"reset): {', '.join(lost_secrets)}\n".encode()
             )
             log.flush()
-        # A measurement and the building pools exclude each other (exclusion).
+        # A measurement and the pools that yield exclude each other (exclusion).
         if not admitted or _marker_targets(marker, launch["attempt"]):
             outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
         else:

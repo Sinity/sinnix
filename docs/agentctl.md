@@ -32,7 +32,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `job snapshot [--limit N]`                                                                                             | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                                            | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
 | `job clean <id> \| --all-terminal`                                                                                     | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; inputs and output stay                                                                                                                                                                                  |
-| `worktree clean [p] (--path P \| --all) [--checkout-only]`                                                              | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
+| `worktree clean [p] (--path P \| --all) [--checkout-only]`                                                             | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
 | `worktree build-output [--root D] [BOUNDS] [--apply]`                                                                  | what each checkout's build output occupies and when it was last used; BOUNDS (`--expire-idle-days N`, `--min-free-gib N`, `--max-total-gib N`) remove that output for checkouts that are not live, least recently used first (a dry run without `--apply`)                                           |
 | `view [p]`                                                                                                             | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
 | `events tail [--lines N] [--follow] [--project p]`                                                                     | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
@@ -416,15 +416,19 @@ a time so a measurement has no other measurement beside it, and
 settings changes widths without restarting the daemon or its running jobs.
 Builds in one checkout serialise on its Cargo target directory's lock.
 
-A measurement also excludes the building pools, `compile`, `bulk` and
-`normal` (`exclusion.py`). Their wrappers hold a shared lock in
-`$XDG_RUNTIME_DIR/agentctl` while their command runs; a `measure` wrapper
-holds it exclusively. A measure job therefore starts once running builds and
-tests have finished, and holds new ones off from the moment it starts waiting
-until it ends. A waiting job shows as running, holds its pool slot, logs that
-it is waiting, and its timeout starts only with its command. Its cancellation
-takes effect while it waits. A measure job must not itself wait on a job in
-a building pool.
+Each pool declares how it meets a measurement (`measurement`). Every pool
+that uses CPU or the disk `yields`: its wrapper holds a shared lock in
+`$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measure`
+(`exclusive`) wrapper holds it exclusively. A measure job therefore starts
+once running jobs have finished, including agent CLI runs in `codex`, and
+holds new ones off from the moment it starts waiting until it ends. A waiting
+job shows as running, holds its pool slot, logs that it is waiting, and its
+timeout starts only with its command. Its cancellation takes effect while it
+waits. The `service` pool is `independent`: a landing's checks run as jobs of
+yielding pools. A job started from inside a yielding job (an agent's check)
+takes no lock, since its parent's share already keeps a measurement out and
+waiting behind one would deadlock the parent. A measure job must not itself
+wait on a job in a yielding pool.
 
 **Pausing work.** `pueue pause --group <pool> --wait` stops new jobs in a
 group while its running jobs finish. `pueue start --group <pool>` resumes it.
@@ -566,7 +570,7 @@ generation; reboot remains a separate action.
 | `unit_properties`     | resource limits for the unit, e.g. `["MemoryMax=3G", "IOReadBandwidthMax=/realm 20M"]`                                                                                                                                                                                                                                                            |
 | `announce`            | `true` for an operation that changes the live machine: its caller is told which other announced jobs are queued or running                                                                                                                                                                                                                        |
 | `retry_after_reboot`  | `true` permits automatic retry of a captured attempt killed by reboot. The default is false.                                                                                                                                                                                                                                                      |
-| `singleton`           | `true` allows one unfinished job of the operation per project: `job start` refuses another (`--if-idle` skips instead). |
+| `singleton`           | `true` allows one unfinished job of the operation per project: `job start` refuses another (`--if-idle` skips instead).                                                                                                                                                                                                                           |
 
 Unknown operation fields are ignored with a warning.
 
