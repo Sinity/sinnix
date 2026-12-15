@@ -50,9 +50,19 @@ Do not overwrite existing relationships merely for tidiness. Close an
 issue when its actual acceptance is satisfied, or explicitly superseded
 by a named issue carrying the remaining obligations. Do not mark work done
 because a handoff or sampled result exists. Do not force-close a live
-blocker or open children. If the workflow needs `Task: <id>` on a PR,
-use the owning coherent item; do not manufacture separate tasks/PRs for
-every changed file.
+blocker or open children. Closing a decision with its default ships
+nothing: the default's work stays an open item.
+
+To supersede, first copy every acceptance row the closed issue has not
+met into the successor's acceptance, naming the source ID, then close
+with a reason naming that successor and add the `supersedes` link. Do not
+write a superseded close without a successor ID; if no successor carries
+the obligation, the issue is not superseded.
+
+If the workflow needs a `Task: <id>` line on a PR, it may appear
+anywhere in the body, including before attribution lines; use the owning
+coherent item, and do not manufacture separate tasks or PRs for every
+changed file.
 
 Use `--append-notes` for concurrent-safe added evidence; `--notes` replaces
 the field. For bulk edits use native operations and verify the resulting
