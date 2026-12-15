@@ -7,13 +7,13 @@ set -euo pipefail
 wrapper="$1"
 upstream="$(mktemp)"
 trap 'rm -f "$upstream"' EXIT
-printf '#!%s\nprintf "%%s|%%s\\n" "${BEADS_ACTOR:-}" "$*"\n' "$(command -v bash)" > "$upstream"
+printf '#!%s\nprintf "%%s|%%s\\n" "${BEADS_ACTOR:-}" "$*"\n' "$(command -v bash)" >"$upstream"
 chmod +x "$upstream"
 export BD_UPSTREAM="$upstream"
 
 actor() {
-  env -u AGENTCTL_JOB_ID -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u BEADS_ACTOR "$@" \
-    | cut -d'|' -f1
+  env -u AGENTCTL_JOB_ID -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u BEADS_ACTOR "$@" |
+    cut -d'|' -f1
 }
 
 test "$(actor CLAUDE_CODE_SESSION_ID=s1 "$wrapper" close x)" = claude:s1

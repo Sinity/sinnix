@@ -312,8 +312,14 @@ context_hook() {
 }
 read_payload() { jq -cn --arg s "$1" --arg c "$2" --arg f "$3" '{session_id: $s, cwd: $c, tool_input: {file_path: $f}}'; }
 out=$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/sub/deep/x.txt")" | jq -r '.hookSpecificOutput.additionalContext')
-case $out in *"ROOT RULES"*"NESTED RULES"*) ;; *) echo "project context missing: $out" >&2; exit 1 ;; esac
-case $out in *GLOBAL*) echo 'project context repeated the global instructions' >&2; exit 1 ;; esac
+case $out in *"ROOT RULES"*"NESTED RULES"*) ;; *)
+  echo "project context missing: $out" >&2; exit 1
+  ;;
+esac
+case $out in *GLOBAL*)
+  echo 'project context repeated the global instructions' >&2; exit 1
+  ;;
+esac
 test -z "$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/AGENTS.md")")"
 test -z "$(context_hook claude-code "$(read_payload s2 "$ctx/repo/sub" "$ctx/repo/x")")"
 printf 'ROOT RULES v2\n' >"$ctx/repo/AGENTS.md"
