@@ -97,3 +97,39 @@ def test_cancellation_ends_the_wait(tmp_path: Path) -> None:
     assert messages == [
         "agentctl: waiting for running builds and tests to finish before measuring\n"
     ]
+
+
+def nested(directory: Path, *, cancelled=lambda: False):
+    return exclusion.held(
+        "yields",
+        cancelled=cancelled,
+        announce=lambda _text: None,
+        directory=directory,
+        poll_seconds=0.01,
+        nested=True,
+    )
+
+
+def test_a_nested_job_borrows_a_live_parent_share_past_a_waiting_measurement(
+    tmp_path: Path,
+) -> None:
+    parent, _ = hold("yields", tmp_path)
+    with parent:
+        waiting = threading.Thread(
+            target=lambda: hold("exclusive", tmp_path)[0].__enter__()
+        )
+        waiting.daemon = True
+        waiting.start()
+        time.sleep(0.1)  # the measurement now holds the gate
+        with nested(tmp_path) as admitted:
+            assert admitted
+
+
+def test_a_nested_job_after_its_parent_ended_waits_for_the_measurement(
+    tmp_path: Path,
+) -> None:
+    measurement, _ = hold("exclusive", tmp_path)
+    with measurement:
+        polls = iter(range(20))
+        with nested(tmp_path, cancelled=lambda: next(polls, None) is None) as admitted:
+            assert admitted is False

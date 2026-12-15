@@ -2485,14 +2485,24 @@ def test_a_yielding_job_hands_its_share_to_jobs_it_starts(
     assert "--setenv=AGENTCTL_MEASURE_SHARE=1" in fake_systemd.run_argv()
 
 
-def test_a_job_started_inside_a_share_does_not_wait_for_a_measurement(
+def test_a_job_started_inside_a_live_share_passes_a_waiting_measurement(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
-    """Its parent's share keeps measurements out; waiting would deadlock it."""
+    """Its parent's share keeps measurements out; taking the gate would deadlock it."""
+    import threading
+
     from agentctl import exclusion
 
     fake_pueue.groups["bulk"] = 1
     launch = write_launch(tmp_path, pool="bulk", inside_measure_share=True)
-    with exclusion.held("exclusive", cancelled=lambda: False, announce=print):
+    with exclusion.held("yields", cancelled=lambda: False, announce=print):
+        waiting = threading.Thread(
+            target=lambda: exclusion.held(
+                "exclusive", cancelled=lambda: False, announce=print, poll_seconds=0.01
+            ).__enter__(),
+            daemon=True,
+        )
+        waiting.start()
+        time.sleep(0.1)
         assert main([str(launch)]) == 0
     assert "waiting for a measurement" not in log_of(tmp_path)

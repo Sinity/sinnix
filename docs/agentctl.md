@@ -429,9 +429,11 @@ job shows as running, holds its pool slot, logs that it is waiting, and its
 timeout starts only with its command. Its cancellation takes effect while it
 waits. The `service` and `codex` pools are `independent`: a landing's checks and an
 agent run's builds run as jobs of yielding pools, and an agent CLI's own run
-is mostly API-bound and lasts hours. A job started from inside a yielding job (an agent's check)
-takes no lock, since its parent's share already keeps a measurement out and
-waiting behind one would deadlock the parent. A measure job must not itself
+is mostly API-bound and lasts hours. A job in a yielding pool started from inside a yielding job (an agent's check)
+takes the shared lock without the gate: a live parent share admits it at once,
+even past a waiting measurement whose gate would otherwise deadlock the parent.
+Once the parent has ended (a detached child or a later retry) it waits for a
+running measurement like any other job, and its own pool's role still applies. A measure job must not itself
 wait on a job in a yielding pool.
 
 **Pausing work.** `pueue pause --group <pool> --wait` stops new jobs in a

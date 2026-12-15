@@ -10,10 +10,13 @@ measurement therefore starts once running work has drained, and no such work
 starts while it runs. An `independent` pool (the landing queues, whose work
 runs as jobs of its own) and an undeclared group take no lock.
 
-A job started from inside a job that already holds the shared lock takes no
-lock either: its parent's share already keeps a measurement out, and taking
-the gate behind a waiting measurement would deadlock a parent that waits for
-it.
+A yielding job started from inside a job that holds the shared lock is
+`nested`: it takes the shared lock without the gate. Taking the gate behind a
+waiting measurement would deadlock a parent that waits for it, while the
+shared lock itself is granted at once as long as the parent's share is live.
+Once the parent has ended (a detached child, a later retry), a running
+measurement holds the lock exclusively and the nested job waits like any
+other; its own pool role still decides whether it locks at all.
 
 Waiting prefers the measurement. A second lock, the gate, is taken
 exclusively by a waiting measure job and briefly shared by a starting build,
@@ -72,6 +75,7 @@ def held(
     announce: Callable[[str], None],
     directory: Path | None = None,
     poll_seconds: float = POLL_SECONDS,
+    nested: bool = False,
 ) -> Iterator[bool]:
     """Hold the role's side of the measurement lock; yield False if cancelled first."""
     if role not in (EXCLUSIVE, YIELDS):
@@ -89,6 +93,8 @@ def held(
             if measuring:
                 # Holding the gate keeps new builds out while running ones drain.
                 acquired = _try(gate, fcntl.LOCK_EX) and _try(main, fcntl.LOCK_EX)
+            elif nested:
+                acquired = _try(main, fcntl.LOCK_SH)
             else:
                 acquired = _try(gate, fcntl.LOCK_SH) and _try(main, fcntl.LOCK_SH)
             if acquired:

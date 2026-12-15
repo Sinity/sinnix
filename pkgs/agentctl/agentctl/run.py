@@ -1075,12 +1075,8 @@ def _run(
         log.flush()
 
     # How this pool meets a measurement; a job started inside one that holds
-    # the shared lock is covered by its parent's share (exclusion).
-    role = (
-        exclusion.INDEPENDENT
-        if launch.get("inside_measure_share")
-        else load_config().pool_measurement.get(pool or "", exclusion.INDEPENDENT)
-    )
+    # the shared lock borrows that share while it is live (exclusion).
+    role = load_config().pool_measurement.get(pool or "", exclusion.INDEPENDENT)
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
     with (
@@ -1090,6 +1086,7 @@ def _run(
             role,
             cancelled=lambda: _marker_targets(marker, launch["attempt"]),
             announce=announce,
+            nested=bool(launch.get("inside_measure_share")),
         ) as admitted,
     ):
         if lost_secrets:
