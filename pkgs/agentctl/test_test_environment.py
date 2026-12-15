@@ -17,9 +17,10 @@ def test_subprocess_env_is_allow_listed(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("FIXTURE_API_KEY", CANARY)
     monkeypatch.setenv("UNLISTED_SETTING", CANARY)
     monkeypatch.setenv("AGENTCTL_FIXTURE_TOKEN", CANARY)
+    passed = child_environment(EXTRA="kept")
     printed = subprocess.run(
         [sys.executable, "-c", "import json,os;print(json.dumps(dict(os.environ)))"],
-        env=child_environment(EXTRA="kept"),
+        env=passed,
         capture_output=True,
         text=True,
         check=True,
@@ -27,14 +28,16 @@ def test_subprocess_env_is_allow_listed(monkeypatch: pytest.MonkeyPatch) -> None
     environment = json.loads(printed)
     assert CANARY not in printed
     assert environment["EXTRA"] == "kept"
+    # CPython can add LC_CTYPE at startup and its Nix wrapper sets
+    # PYTHONNOUSERSITE. Check exactly the keys we passed, including those
+    # two, and use the running child above to check the canaries.
     unexpected = [
         name
-        for name in environment
+        for name in passed
         if not (
             name in CHILD_ENVIRONMENT
             or name.startswith(CHILD_ENVIRONMENT_PREFIXES)
-            # EXTRA was passed; the Python wrapper sets PYTHONNOUSERSITE itself.
-            or name in {"EXTRA", "PYTHONNOUSERSITE"}
+            or name == "EXTRA"
         )
     ]
     assert unexpected == []
