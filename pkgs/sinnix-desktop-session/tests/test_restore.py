@@ -247,6 +247,49 @@ print(json.dumps([[tab.name, [pane.launch_spec.args for pane in tab.windows]]
     assert commands == before
 
 
+def test_failed_launch_degrades_keeps_inputs_and_retries_only_failures(
+    tmp_path, monkeypatch, desktop
+):
+    proc, clients = desktop
+    root, runtime = tmp_path / "state", tmp_path / "run"
+    runtime.mkdir()
+    launched = []
+    refuse = {"7 silent"}
+
+    def call(*argv):
+        if argv == ("hyprctl", "-j", "clients"):
+            return json.dumps(clients)
+        if argv[:3] == ("agentctl", "job", "list"):
+            return "[]"
+        if argv[:2] == ("hyprctl", "eval"):
+            rule = lua_value(LAUNCH.search(argv[2])["rule"])
+            if rule in refuse:
+                return "compositor busy"
+            launched.append(rule)
+        return "ok"
+
+    monkeypatch.setattr(session, "call", call)
+    session.snapshot(root, PREVIOUS, proc, runtime)
+    with pytest.raises(RuntimeError, match="1 Kitty windows"):
+        session.restore(root, BOOT, runtime, "/fixture/desktop-session")
+    receipt = session.get_json(root / "restore.json")
+    assert receipt["status"] == "restored-with-errors"
+    assert receipt["failed_windows"] == [1]
+    assert "compositor busy" in receipt["errors"][0]
+    # The new boot's minute snapshots must not expire the recovery input.
+    for _ in range(session.SNAPSHOTS_TO_KEEP + 2):
+        session.snapshot(root, BOOT, proc, runtime)
+    assert (root / receipt["snapshot"]).exists()
+    assert launched == ["3 silent", "3 silent"]
+
+    refuse.clear()
+    session.restore(root, BOOT, runtime, "/fixture/desktop-session")
+    assert launched[2:] == ["7 silent"]
+    receipt = session.get_json(root / "restore.json")
+    assert receipt["status"] == "restored" and receipt["failed_windows"] == []
+    assert receipt["kitty_windows_started"] == 3
+
+
 def test_snapshot_keeps_kitty_window_on_unnumbered_workspace(
     tmp_path, monkeypatch, desktop
 ):
@@ -376,7 +419,8 @@ def test_restore_reports_hyprland_refusal(tmp_path, monkeypatch, desktop):
     root, runtime = tmp_path / "state", tmp_path / "run"
     runtime.mkdir()
     session.snapshot(root, PREVIOUS, proc, runtime)
-    session.restore(root, BOOT, runtime, "/fixture/desktop-session")
+    with pytest.raises(RuntimeError):
+        session.restore(root, BOOT, runtime, "/fixture/desktop-session")
     receipt = session.get_json(root / "restore.json")
     assert receipt["kitty_windows_started"] == 0
     assert receipt["errors"][0] == (

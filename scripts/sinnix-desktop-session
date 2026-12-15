@@ -340,10 +340,12 @@ def snapshot(root, boot, proc, runtime):
             "errors": errors,
         },
     )
+    pinned = pinned_snapshot(root)
     for expired in sorted(root.glob("snapshot-*.json"), reverse=True)[
         SNAPSHOTS_TO_KEEP:
     ]:
-        expired.unlink()
+        if expired.name != pinned:
+            expired.unlink()
     # A snapshot interrupted by the end of an earlier boot leaves its
     # temporary file behind; nothing can complete it any more.
     for abandoned in root.glob(".snapshot-*.json.atomic-tmp-*"):
@@ -352,6 +354,17 @@ def snapshot(root, boot, proc, runtime):
     print(
         f"Saved {len(kitty)} Kitty windows, Chrome {'open' if chrome else 'closed'}, {len(jobs)} jobs."
     )
+
+
+def pinned_snapshot(root):
+    """The snapshot a restore still needs: windows it could not start."""
+    try:
+        receipt = get_json(root / "restore.json")
+    except (OSError, ValueError):
+        return None
+    if receipt.get("failed_windows") or receipt.get("chrome_failed"):
+        return receipt.get("snapshot")
+    return None
 
 
 def read_snapshot(root, boot):
@@ -467,72 +480,105 @@ def interrupted_jobs(jobs):
             yield {**row, "status": "reported", "reason": str(error)}
 
 
+def launch_window(launches, number, window, executable):
+    """Start one saved Kitty OS window; return a warning or raise on failure."""
+    path = launches / f"window-{number}.kitty-session"
+    atomic_publish(path, kitty_session(window, executable).encode(), fsync=False)
+    # Hyprland applies its exec rules to a newly launched window. Launch
+    # each OS window separately so Kitty's shared PID can't mix workspaces.
+    command = shlex.join(["kitty", "--class", window["class"], "--session", str(path)])
+    workspace = window["workspace"]
+    warning = None
+    rules = ""
+    if type(workspace) is int and workspace > 0:
+        rules = f", {{ workspace = {lua_string(f'{workspace} silent')} }}"
+    else:
+        warning = f"Kitty window {number + 1} has no matched numbered workspace"
+    # Hyprland's Lua configuration accepts only Lua dispatcher expressions.
+    expression = f"hl.dispatch(hl.dsp.exec_cmd({lua_string(command)}{rules}))"
+    answer = call("hyprctl", "eval", expression)
+    if answer != "ok":
+        raise RuntimeError(
+            f"Hyprland refused the launch: {single_line(answer or 'no answer')[:200]}"
+        )
+    return warning
+
+
 def restore(root, boot, runtime, executable):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     receipt_path = root / "restore.json"
-    if receipt_path.exists() and get_json(receipt_path).get("boot_id") == boot:
-        print("A restore receipt already exists for this boot.")
-        return
-    prior = previous_boot() if any(root.glob("snapshot-*.json")) else None
-    saved = read_snapshot(root, prior)
-    receipt = {"boot_id": boot, "previous_boot_id": prior}
-    if saved is None:
-        put_json(receipt_path, {**receipt, "status": "no-previous-boot-snapshot"})
-        print("No previous-boot desktop snapshot.")
-        return
-
-    receipt.update(
-        status="restoring",
-        captured_ns=saved["captured_ns"],
-        kitty_windows_started=0,
-        chrome_started=False,
-        jobs=[],
-        errors=saved["errors"],
-    )
-    put_json(receipt_path, receipt)
+    receipt = get_json(receipt_path) if receipt_path.exists() else None
+    retry = False
+    if receipt is not None and receipt.get("boot_id") == boot:
+        if not (receipt.get("failed_windows") or receipt.get("chrome_failed")):
+            print("A restore receipt already exists for this boot.")
+            return
+        # Earlier launches failed: retry only those, from the same snapshot.
+        retry = True
+        prior = receipt["previous_boot_id"]
+        try:
+            saved = get_json(root / receipt["snapshot"])
+        except (OSError, ValueError, KeyError):
+            saved = None
+        if saved is None:
+            receipt["status"] = "restore-inputs-missing"
+            put_json(receipt_path, receipt)
+            raise RuntimeError("the snapshot for the failed launches is gone")
+    else:
+        prior = previous_boot() if any(root.glob("snapshot-*.json")) else None
+        saved = read_snapshot(root, prior)
+        receipt = {"boot_id": boot, "previous_boot_id": prior}
+        if saved is None:
+            put_json(receipt_path, {**receipt, "status": "no-previous-boot-snapshot"})
+            print("No previous-boot desktop snapshot.")
+            return
+        receipt.update(
+            status="restoring",
+            snapshot=f"snapshot-{saved['captured_ns']}-{prior}.json",
+            captured_ns=saved["captured_ns"],
+            kitty_windows_started=0,
+            # Pinned before any launch so snapshot expiry keeps the inputs
+            # while a launch remains unresolved.
+            failed_windows=list(range(len(saved["kitty"]))),
+            chrome_started=False,
+            chrome_failed=bool(saved["chrome"]),
+            jobs=[],
+            errors=[],
+            warnings=list(saved["errors"]),
+        )
+        put_json(receipt_path, receipt)
     launches = runtime / "sinnix-desktop-session"
     launches.mkdir(mode=0o700, exist_ok=True)
-    for number, window in enumerate(saved["kitty"]):
-        path = launches / f"window-{number}.kitty-session"
-        atomic_publish(path, kitty_session(window, executable).encode(), fsync=False)
-        # Hyprland applies its exec rules to a newly launched window. Launch
-        # each OS window separately so Kitty's shared PID can't mix workspaces.
-        command = shlex.join(
-            ["kitty", "--class", window["class"], "--session", str(path)]
-        )
-        workspace = window["workspace"]
-        rules = ""
-        if type(workspace) is int and workspace > 0:
-            rules = f", {{ workspace = {lua_string(f'{workspace} silent')} }}"
-        else:
-            receipt["errors"].append(
-                f"Kitty window {number + 1} has no matched numbered workspace"
-            )
-        # Hyprland's Lua configuration accepts only Lua dispatcher expressions.
-        expression = f"hl.dispatch(hl.dsp.exec_cmd({lua_string(command)}{rules}))"
+    receipt["errors"] = []
+    for number in list(receipt["failed_windows"]):
         try:
-            answer = call("hyprctl", "eval", expression)
-            if answer != "ok":
-                raise RuntimeError(answer or "Hyprland refused the launch")
-            receipt["kitty_windows_started"] += 1
+            warning = launch_window(launches, number, saved["kitty"][number], executable)
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             receipt["errors"].append(
-                f"Kitty window {number + 1} could not be started: {single_line(str(error))}"
+                f"Kitty window {number + 1} could not be started: {single_line(str(error))[:300]}"
             )
+        else:
+            receipt["failed_windows"].remove(number)
+            receipt["kitty_windows_started"] += 1
+            if warning and warning not in receipt["warnings"]:
+                receipt["warnings"].append(warning)
         put_json(receipt_path, receipt)
-    if saved["chrome"]:
+    if receipt["chrome_failed"]:
         try:
             call("sinnix-chrome")
             receipt["chrome_started"] = True
+            receipt["chrome_failed"] = False
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             receipt["errors"].append(
-                f"Chrome could not be started: {single_line(str(error))}"
+                f"Chrome could not be started: {single_line(str(error))[:300]}"
             )
         put_json(receipt_path, receipt)
-    for job in interrupted_jobs(saved["jobs"]):
-        receipt["jobs"].append(job)
-        put_json(receipt_path, receipt)
-    receipt["status"] = "restored-with-errors" if receipt["errors"] else "restored"
+    if not retry:
+        for job in interrupted_jobs(saved["jobs"]):
+            receipt["jobs"].append(job)
+            put_json(receipt_path, receipt)
+    unresolved = bool(receipt["failed_windows"] or receipt["chrome_failed"])
+    receipt["status"] = "restored-with-errors" if unresolved else "restored"
     put_json(receipt_path, receipt)
     summary = [
         f"Started {receipt['kitty_windows_started']} Kitty windows"
@@ -543,6 +589,9 @@ def restore(root, boot, runtime, executable):
         for job in receipt["jobs"]
     )
     summary.extend(receipt["errors"])
+    summary.extend(receipt["warnings"])
+    if unresolved:
+        summary.append("Retry: systemctl --user restart sinnix-desktop-restore")
     try:
         call("notify-send", "--", "Desktop session restored", "\n".join(summary))
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
@@ -550,6 +599,14 @@ def restore(root, boot, runtime, executable):
     print(
         f"Desktop restore: {receipt['status']}. {len(receipt['jobs'])} interrupted jobs."
     )
+    if unresolved:
+        # A degraded result, not success: the unit fails and the receipt
+        # keeps the snapshot pinned until a retry starts the rest.
+        raise RuntimeError(
+            f"{len(receipt['failed_windows'])} Kitty windows"
+            + (" and Chrome" if receipt["chrome_failed"] else "")
+            + " could not be started"
+        )
 
 
 def main():
