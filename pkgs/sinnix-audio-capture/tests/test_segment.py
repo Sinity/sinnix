@@ -87,7 +87,7 @@ def test_opus_segment_writer_rotates_on_hour_boundary(tmp_path: Path):
     writer = OpusSegmentWriter(
         output_dir=tmp_path,
         channel="src-alsa-input-yeti",
-        argv_builder=lambda output_path: [
+        argv_builder=lambda output_path, _started=None: [
             "fake",
             *[f"noop-{k}={v}" for k, v in vars(profile).items()],
             str(output_path),
@@ -114,7 +114,7 @@ def test_opus_segment_writer_maybe_rotate_on_quiet_hour(tmp_path: Path):
     writer = OpusSegmentWriter(
         output_dir=tmp_path,
         channel="src-alsa-input-yeti",
-        argv_builder=lambda output_path: ["fake", str(output_path)],
+        argv_builder=lambda output_path, _started=None: ["fake", str(output_path)],
         popen=_fake_popen,
     )
     hour0 = float(calendar.timegm((2026, 8, 12, 14, 0, 0)))
@@ -137,7 +137,7 @@ def test_a_second_segment_in_one_hour_never_overwrites_the_first(tmp_path: Path)
         writer = OpusSegmentWriter(
             output_dir=tmp_path,
             channel="src-x",
-            argv_builder=lambda output_path: ["fake", str(output_path)],
+            argv_builder=lambda output_path, _started=None: ["fake", str(output_path)],
             popen=_fake_popen,
         )
         writer.write(payload, ts=hour + 60)

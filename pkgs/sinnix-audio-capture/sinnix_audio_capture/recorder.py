@@ -125,6 +125,11 @@ def run_capture_stream(
                 proc.wait()
             if on_child is not None:
                 on_child(None)
+            if received:
+                # A reconnect is a gap in the stream. Closing here makes the
+                # next chunk open a new segment that records its own start,
+                # instead of splicing the gap invisibly into this one.
+                writer.close()
         if not received and not stop_event.is_set() and not restart_event.is_set():
             # A child that produced nothing and exited (device vanished mid-read,
             # node not ready) must not be respawned in a tight loop.

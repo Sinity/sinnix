@@ -17,10 +17,12 @@ Each pass:
   3. Runs Silero VAD's `get_speech_timestamps` to get speech spans in
      seconds relative to the segment start.
   4. Writes one `sinnix-capture-v1` envelope per segment to the
-     `audio-index` lane via the shared sinnix_capture writer, with speech
-     spans converted to absolute Unix timestamps (segment_start_ts +
-     relative-seconds) plus a `raw_ref` pointing at the segment file --
-     the index never replaces or duplicates the raw audio, only points at
+     `audio-index` lane via the shared sinnix_capture writer. Speech spans
+     become absolute Unix timestamps only when the segment records its
+     capture start (segment.CAPTURE_START_TAG); otherwise they stay
+     relative offsets. Each envelope carries a `raw_ref` pointing at the
+     segment file -- the index never replaces or duplicates the raw audio,
+     only points at
      it (capture-lake convention).
 
 Each envelope also carries how much audio the segment actually contained.
@@ -48,7 +50,7 @@ from pathlib import Path
 
 from sinnix_lib.layout import capture_lane_path
 
-from .segment import hour_bucket_start
+from .segment import hour_bucket_start, read_capture_start
 
 INDEX_LANE = "audio-index"
 VAD_SAMPLE_RATE = 16000
@@ -151,7 +153,9 @@ def decoded_seconds_from_pcm(pcm: bytes) -> float:
     return len(pcm) / _BYTES_PER_SAMPLE / VAD_SAMPLE_RATE
 
 
-def observed_span_seconds(segment_path: Path, segment_start: float) -> float | None:
+def observed_span_seconds(
+    segment_path: Path, segment_start: float | None
+) -> float | None:
     """The wall-clock window a closed segment covered, or None when unknowable.
 
     A segment's mtime is when its muxer closed, so `mtime - start` is the
@@ -163,7 +167,10 @@ def observed_span_seconds(segment_path: Path, segment_start: float) -> float | N
     coverage would read as a shortfall that never happened. Reporting nothing
     beats reporting a number that is wrong in the alarming direction.
     """
-    if _PART_SUFFIX_RE.search(segment_path.name):
+    if segment_start is None:
+        return None
+    recorded = read_capture_start(segment_path) is not None
+    if not recorded and _PART_SUFFIX_RE.search(segment_path.name):
         return None
     try:
         span = segment_path.stat().st_mtime - segment_start
@@ -176,23 +183,39 @@ def build_index_payload(
     *,
     channel: str,
     segment_path: Path,
-    segment_start: float,
+    segment_start: float | None,
     speech_spans: list[SpeechSpan],
     decoded_seconds: float | None = None,
     span_seconds: float | None = None,
+    segment_hour: float | None = None,
 ) -> dict:
     """Pure payload builder -- speech_spans is injected so this is testable
-    without a live VAD model."""
-    payload = {
+    without a live VAD model.
+
+    Absolute `speech_spans` are emitted only when the segment's capture start
+    is established. A segment without a recorded start keeps its speech as
+    `speech_offsets` relative to the segment and names only its `segment_hour`:
+    the hour in its filename is a bucket, not the moment capture began.
+    """
+    payload: dict = {
         "kind": "speech-index",
         "channel": channel,
         "segment": segment_path.name,
         "segment_start": segment_start,
-        "speech_spans": [
-            {"start": segment_start + span.start, "end": segment_start + span.end}
-            for span in speech_spans
+        "speech_offsets": [
+            {"start": span.start, "end": span.end} for span in speech_spans
         ],
     }
+    if segment_start is None:
+        payload["start_basis"] = "unknown"
+        payload["segment_hour"] = segment_hour
+        payload["speech_spans"] = []
+    else:
+        payload["start_basis"] = "capture"
+        payload["speech_spans"] = [
+            {"start": segment_start + span.start, "end": segment_start + span.end}
+            for span in speech_spans
+        ]
     if decoded_seconds is not None:
         payload["decoded_seconds"] = round(decoded_seconds, 1)
         # Coverage only when there is a defensible denominator. An absent
@@ -322,7 +345,10 @@ def run_index_pass(
             # same string so a pass never re-decodes what it already recorded.
             if str(segment_path) in seen:
                 continue
-            segment_start = segment_start_ts(segment_path)
+            # Only a recorded capture start is an absolute time; older
+            # segments keep relative offsets beside their hour bucket.
+            segment_start = read_capture_start(segment_path)
+            segment_hour = segment_start_ts(segment_path)
             try:
                 pcm = decode_to_pcm16k_mono(ffmpeg_bin, segment_path)
             except subprocess.CalledProcessError as error:
@@ -336,6 +362,7 @@ def run_index_pass(
                     segment_path=segment_path,
                     segment_start=segment_start,
                     speech_spans=[],
+                    segment_hour=segment_hour,
                 )
                 payload["decode_error"] = (
                     stderr.splitlines()[-1] if stderr else f"exit {error.returncode}"
@@ -351,6 +378,7 @@ def run_index_pass(
                 speech_spans=spans,
                 decoded_seconds=decoded_seconds_from_pcm(pcm),
                 span_seconds=observed_span_seconds(segment_path, segment_start),
+                segment_hour=segment_hour,
             )
             writer.write(payload, raw_ref=str(segment_path))
             indexed += 1

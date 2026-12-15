@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import calendar
+import json
 import os
 from pathlib import Path
+
+import pytest
 
 from sinnix_audio_capture import indexer
 from sinnix_audio_capture.indexer import (
@@ -60,11 +63,32 @@ def test_build_index_payload_converts_spans_to_absolute_time():
         "channel": "mic",
         "segment": "audio-mic-20260812T140000Z.opus",
         "segment_start": 1000.0,
+        "start_basis": "capture",
+        "speech_offsets": [
+            {"start": 1.5, "end": 3.0},
+            {"start": 10.0, "end": 12.0},
+        ],
         "speech_spans": [
             {"start": 1001.5, "end": 1003.0},
             {"start": 1010.0, "end": 1012.0},
         ],
     }
+
+
+def test_payload_without_a_recorded_start_keeps_only_relative_offsets():
+    # A recorder that started at 14:47 still names its file 14:00; the
+    # bucket must not be presented as when the speech happened.
+    payload = build_index_payload(
+        channel="mic",
+        segment_path=Path("audio-mic-20260812T140000Z.opus"),
+        segment_start=None,
+        segment_hour=1000.0,
+        speech_spans=[SpeechSpan(start=1.5, end=3.0)],
+    )
+    assert payload["speech_spans"] == []
+    assert payload["speech_offsets"] == [{"start": 1.5, "end": 3.0}]
+    assert payload["start_basis"] == "unknown"
+    assert payload["segment_hour"] == 1000.0
 
 
 def test_decoded_seconds_from_pcm_counts_s16le_mono_16k():
@@ -281,3 +305,74 @@ def test_undecodable_segment_is_recorded_once_and_does_not_stop_the_pass(
     failed = [r for r in records if "decode_error" in json.dumps(r)]
     assert len(records) == 2 and len(failed) == 1
     assert "decoded_seconds" not in json.dumps(failed[0])
+
+
+def _ogg_page(packet: bytes, sequence: int) -> bytes:
+    lacing = [255] * (len(packet) // 255) + [len(packet) % 255]
+    return (
+        b"OggS"
+        + bytes([0, 2 if sequence == 0 else 0])
+        + (0).to_bytes(8, "little")
+        + (1).to_bytes(4, "little")
+        + sequence.to_bytes(4, "little")
+        + b"\0\0\0\0"
+        + bytes([len(lacing)])
+        + bytes(lacing)
+        + packet
+    )
+
+
+def _tagged_opus(start_ns: int | None) -> bytes:
+    comments = [b"ENCODER=fixture"] + (
+        [] if start_ns is None else [f"SINNIX_CAPTURE_START_NS={start_ns}".encode()]
+    )
+    tags = b"OpusTags" + (7).to_bytes(4, "little") + b"fixture"
+    tags += len(comments).to_bytes(4, "little")
+    for comment in comments:
+        tags += len(comment).to_bytes(4, "little") + comment
+    head = b"OpusHead" + bytes(11)
+    return _ogg_page(head, 0) + _ogg_page(tags, 1)
+
+
+def test_capture_start_is_read_from_the_segment_header(tmp_path: Path):
+    from sinnix_audio_capture.segment import read_capture_start
+
+    tagged = tmp_path / "tagged.opus"
+    tagged.write_bytes(_tagged_opus(1_786_545_000_250_000_000))
+    untagged = tmp_path / "untagged.opus"
+    untagged.write_bytes(_tagged_opus(None))
+    assert read_capture_start(tagged) == pytest.approx(1_786_545_000.25)
+    assert read_capture_start(untagged) is None
+    assert read_capture_start(tmp_path / "missing.opus") is None
+
+
+def test_index_pass_uses_the_recorded_capture_start(tmp_path: Path, monkeypatch):
+    _fake_vad(monkeypatch)
+    monkeypatch.setattr(
+        indexer,
+        "_speech_spans_for_segment",
+        lambda _model, _pcm: [SpeechSpan(start=2.0, end=4.0)],
+    )
+    capture_root = tmp_path / "capture"
+    tagged = _write_segment(capture_root, "audio-mic-20260812T140000Z.opus")
+    # 14:47:00 UTC, inside the 14:00 bucket the filename names.
+    tagged.write_bytes(_tagged_opus(1_786_545_000 * 10**9 + 2820 * 10**9))
+    historical = _write_segment(capture_root, "audio-mic-p2-20260812T140000Z.opus")
+    indexer.run_index_pass(
+        capture_root=capture_root,
+        channels=("mic",),
+        since_ts=0,
+        ffmpeg_bin="ffmpeg",
+    )
+    records = {
+        json.loads(line)["payload"]["segment"]: json.loads(line)["payload"]
+        for line in _lane_records(capture_root)
+    }
+    started = 1_786_545_000.0 + 2820.0
+    assert records[tagged.name]["segment_start"] == started
+    assert records[tagged.name]["speech_spans"] == [
+        {"start": started + 2.0, "end": started + 4.0}
+    ]
+    old = records[historical.name]
+    assert old["segment_start"] is None and old["speech_spans"] == []
+    assert old["speech_offsets"] == [{"start": 2.0, "end": 4.0}]

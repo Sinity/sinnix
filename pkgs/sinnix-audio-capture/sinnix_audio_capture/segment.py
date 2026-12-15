@@ -176,9 +176,86 @@ def promote_orphan_partials(audio_dir: Path) -> list[Path]:
     return promoted
 
 
+#: Vorbis comment carrying the wall-clock moment the segment's first PCM
+#: chunk arrived, in integer Unix nanoseconds. The filename stamp is only the
+#: hour bucket; a recorder that starts at 14:47 still writes a 14:00 name.
+CAPTURE_START_TAG = "SINNIX_CAPTURE_START_NS"
+
+#: Header pages are tiny; never read further than this looking for them.
+_HEADER_READ_LIMIT = 1 << 16
+
+
+def _ogg_packets(data: bytes, wanted: int) -> list[bytes]:
+    """The first `wanted` complete packets of the first logical stream."""
+    packets: list[bytes] = []
+    current = bytearray()
+    offset = 0
+    while len(packets) < wanted and offset + 27 <= len(data):
+        if data[offset : offset + 4] != b"OggS":
+            break
+        count = data[offset + 26]
+        table_end = offset + 27 + count
+        if table_end > len(data):
+            break
+        lacing = data[offset + 27 : table_end]
+        position = table_end
+        for size in lacing:
+            current += data[position : position + size]
+            position += size
+            if size < 255:
+                packets.append(bytes(current))
+                current = bytearray()
+                if len(packets) == wanted:
+                    break
+        offset = table_end + sum(lacing)
+    return packets
+
+
+def read_capture_start(path: Path) -> float | None:
+    """The recorded capture start of a segment, or None when it has none.
+
+    Segments written before the tag existed return None: their absolute start
+    cannot be established, and the hour in their name is not it.
+    """
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(_HEADER_READ_LIMIT)
+    except OSError:
+        return None
+    packets = _ogg_packets(data, 2)
+    if len(packets) < 2 or not packets[1].startswith(b"OpusTags"):
+        return None
+    tags = packets[1]
+    try:
+        cursor = 8
+        vendor = int.from_bytes(tags[cursor : cursor + 4], "little")
+        cursor += 4 + vendor
+        count = int.from_bytes(tags[cursor : cursor + 4], "little")
+        cursor += 4
+        for _ in range(count):
+            size = int.from_bytes(tags[cursor : cursor + 4], "little")
+            cursor += 4
+            field = tags[cursor : cursor + size].decode("utf-8")
+            cursor += size
+            name, _, value = field.partition("=")
+            if name.upper() == CAPTURE_START_TAG:
+                return int(value) / 1e9
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return None
+
+
 def opusenc_argv(
-    opusenc_bin: str, profile: ChannelProfile, output_path: Path
+    opusenc_bin: str,
+    profile: ChannelProfile,
+    output_path: Path,
+    started_at: float | None = None,
 ) -> list[str]:
+    comment = (
+        []
+        if started_at is None
+        else ["--comment", f"{CAPTURE_START_TAG}={round(started_at * 1e9)}"]
+    )
     return [
         str(opusenc_bin),
         "--quiet",
@@ -196,6 +273,7 @@ def opusenc_argv(
         f"{OPUS_SET_APPLICATION_REQUEST}={OPUS_APPLICATION_CTL_VALUE[profile.application]}",
         "--set-ctl-int",
         f"{OPUS_SET_DTX_REQUEST}=1",
+        *comment,
         "-",
         str(output_path),
     ]
@@ -203,15 +281,19 @@ def opusenc_argv(
 
 def opusenc_argv_builder(
     opusenc_bin: str, profile: ChannelProfile
-) -> Callable[[Path], list[str]]:
-    return lambda output_path: opusenc_argv(opusenc_bin, profile, output_path)
+) -> Callable[[Path, float], list[str]]:
+    return lambda output_path, started_at: opusenc_argv(
+        opusenc_bin, profile, output_path, started_at
+    )
 
 
 class OpusSegmentWriter:
     """Feeds raw PCM bytes into hour-rotated `opusenc` subprocesses.
 
-    `argv_builder(output_path) -> argv` is injected so tests can substitute
-    a trivial stdin-to-file copier instead of a real `opusenc` binary.
+    `argv_builder(output_path, started_at) -> argv` is injected so tests can
+    substitute a trivial stdin-to-file copier instead of a real `opusenc`
+    binary. `started_at` is the arrival time of the segment's first chunk,
+    which the encoder records in the file itself.
     """
 
     def __init__(
@@ -219,7 +301,7 @@ class OpusSegmentWriter:
         *,
         output_dir: Path,
         channel: str,
-        argv_builder: Callable[[Path], list[str]],
+        argv_builder: Callable[[Path, float], list[str]],
         popen: Callable[..., subprocess.Popen] = subprocess.Popen,
         now_fn: Callable[[], float] = time.time,
     ) -> None:
@@ -242,7 +324,7 @@ class OpusSegmentWriter:
         bucket = hour_bucket_start(ts)
         final_path = free_segment_path(self.output_dir, self.channel, bucket)
         partial_path = final_path.with_suffix(final_path.suffix + ".partial")
-        argv = self._argv_builder(partial_path)
+        argv = self._argv_builder(partial_path, ts)
         proc = self._popen(argv, stdin=subprocess.PIPE)
         self._proc = proc
         self._current_bucket = bucket
