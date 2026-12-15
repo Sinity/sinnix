@@ -727,6 +727,29 @@ def test_the_prune_drops_keys_the_sweep_no_longer_emits(world) -> None:
     assert "capture:fixture" in json.loads(world["state"].read_text())
 
 
+def test_a_failure_reported_during_a_sweep_survives_its_prune(
+    world, monkeypatch
+) -> None:
+    """The OnFailure hook can record a unit while a sweep is probing; that
+    sweep never observed the key, so its prune must not erase it."""
+    real = health.sweep_mounts
+
+    def concurrent_hook(*args, **kwargs):
+        health.emit_failure(
+            "late",
+            "exit-code",
+            world["inventory"],
+            health.Emitter(world["state"], world["ledger"], world["recorder"]),
+            manager="user",
+        )
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(health, "sweep_mounts", concurrent_hook)
+    world["run"]()
+    state = json.loads(world["state"].read_text())
+    assert state["service:user:late.service"]["status"] == "failed"
+
+
 def test_evidence_fields_survive_a_round_trip() -> None:
     evidence = "manager=user;active_state=failed;result=timeout;wanted_by="
     assert health.evidence_field(evidence, "result") == "timeout"

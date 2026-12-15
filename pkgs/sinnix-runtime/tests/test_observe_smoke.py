@@ -900,3 +900,17 @@ def test_compiler_cache_counts_targets_and_sizes_them(tmp_path):
     )
     assert "cargo targets: 1 checkouts" in rendered
     assert storage.compiler_cache(tmp_path / "absent")["available"] is False
+
+
+def test_agent_gateway_bounds_the_owner_response_while_reading(
+    monkeypatch, tmp_path
+) -> None:
+    # An oversized answer is refused by the shared streaming client rather
+    # than buffered in full and measured afterwards.
+    flood = tmp_path / "agentctl"
+    flood.write_text("#!/bin/sh\nexec head -c 4194304 /dev/zero\n")
+    flood.chmod(0o755)
+    monkeypatch.setenv("AGENTCTL_EXECUTABLE", str(flood))
+    out = agent_gateway.collect_agent_gateway(limit=5)
+    assert out["available"] is False
+    assert "protocol bound" in out["error"]

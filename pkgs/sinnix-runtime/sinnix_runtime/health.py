@@ -536,7 +536,7 @@ class Emitter:
         calm = status in CALM_STATUSES
         self.notifier("normal" if calm else "critical", title, body)
 
-    def prune(self) -> None:
+    def prune(self, observed: dict[str, Any] | None = None) -> None:
         """Drop any state key this run did not emit.
 
         Only the full sweep knows the complete current emission-key universe,
@@ -547,6 +547,13 @@ class Emitter:
         keep = set(self.emitted_keys)
         with modify_json(self.state, {}, mode=0o664) as document:
             for key in [key for key in document if key not in keep]:
+                # A key added or changed after the sweep observed state (the
+                # OnFailure hook reporting during probes) is not this sweep's
+                # to judge; it survives until a later sweep sees it.
+                if observed is not None and (
+                    key not in observed or observed[key] != document[key]
+                ):
+                    continue
                 del document[key]
 
 
@@ -1311,6 +1318,7 @@ def sweep(
 ) -> Emitter:
     """Check current inventory and record confirmed health transitions."""
     captures = captures_of(inventory)
+    baseline = current_state(emitter.state)
     services = [
         *observed(inventory, "service"),
         *reported_failures_outside(inventory, emitter.state),
@@ -1325,7 +1333,7 @@ def sweep(
     sweep_mounts(mounts_of(inventory), emitter)
     sweep_services(services, properties, emitter)
     sweep_sockets(sockets, properties, emitter)
-    emitter.prune()
+    emitter.prune(baseline)
     return emitter
 
 

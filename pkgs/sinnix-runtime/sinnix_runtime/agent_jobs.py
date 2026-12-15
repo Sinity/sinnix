@@ -30,8 +30,9 @@ class AgentCtlClient:
         self.runner = runner
         self.timeout_seconds = timeout_seconds
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, limit: int = MAX_SNAPSHOT_JOBS) -> dict[str, Any]:
         """The bounded agentctl job snapshot."""
+        limit = max(1, min(limit, MAX_SNAPSHOT_JOBS))
         value = self._call(
             (
                 self.command,
@@ -39,7 +40,7 @@ class AgentCtlClient:
                 "job",
                 "snapshot",
                 "--limit",
-                str(MAX_SNAPSHOT_JOBS),
+                str(limit),
             )
         )
         if (
@@ -53,7 +54,7 @@ class AgentCtlClient:
             raise AgentCtlError(
                 "agentctl job snapshot did not print a bounded job document"
             )
-        if len(value["jobs"]) > MAX_SNAPSHOT_JOBS or any(
+        if len(value["jobs"]) > limit or any(
             not isinstance(job, dict) for job in value["jobs"]
         ):
             raise AgentCtlError("agentctl job snapshot has invalid job rows")
