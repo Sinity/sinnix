@@ -32,7 +32,6 @@ in
     ./tests/aichat-roster.nix
     ./tests/dependency-recovery.nix
     ./tests/agent-gateway-manifest.nix
-    ./tests/chrome-agent-window.nix
     ./tests/browser-workflow.nix
     ./tests/interactive-storage.nix
     ./tests/desktop-file-navigation.nix

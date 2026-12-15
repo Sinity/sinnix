@@ -275,6 +275,10 @@ let
       inherit sinnix-rank-core rankDesktopTools;
     };
 
+    # The shared Chrome's CDP client and agent-window placement; the
+    # desktop-control skill, the gateway's browser routes and F7 call it.
+    sinnix-chrome-control = pkgs.callPackage ../pkgs/sinnix-chrome-control/pkg.nix { };
+
     sinnix-capture = sinnixCaptureLib;
 
     sinnix-capture-a11y = pkgs.callPackage ../pkgs/sinnix-capture-a11y/pkg.nix {

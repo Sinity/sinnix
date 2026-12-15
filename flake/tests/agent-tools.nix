@@ -220,6 +220,7 @@ in
         ];
         homeFiles = laneWrapperFiles ++ [
           ".local/bin/mcp-firecrawl"
+          ".local/bin/sinnix-chrome-control"
           ".local/bin/mcp-polylogue"
           ".local/bin/mcp-sinex"
           ".config/hermes/skills"
@@ -231,11 +232,6 @@ in
           ".codex/worker.config.toml"
         ];
         fixtureAssets = [
-          {
-            target = ".local/bin/sinnix-chrome-control";
-            source = ../../dots/_ai/skills/desktop-control/scripts/chrome-control.sh;
-            executable = true;
-          }
           {
             target = ".local/bin/sinnix-hypr-control";
             source = ../../dots/_ai/skills/desktop-control/scripts/hypr-control.sh;
@@ -778,8 +774,9 @@ in
             SINEX_TOKEN_FILE="$HOME/synthetic-agent.token" \
               "$HOME/.local/bin/mcp-sinex" --help > mcp-sinex-help
             grep -q 'mcp' mcp-sinex-help
+            "$HOME/.local/bin/sinnix-chrome-control" --help > chrome-control-help
+            grep -q 'agent-window' chrome-control-help
             for helper in \
-              "$HOME/.local/bin/sinnix-chrome-control" \
               "$HOME/.local/bin/sinnix-hypr-control" \
               "$HOME/.local/bin/sinnix-keyboard-control" \
               "$HOME/.local/bin/sinnix-kitty-control" \

@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   perSystem =
-    { system, ... }:
+    { system, sinnixScriptRegistry, ... }:
     let
       pkgs = inputs.nixpkgs.legacyPackages.${system};
     in
@@ -12,23 +12,20 @@
             nativeBuildInputs = [
               pkgs.bash
               pkgs.coreutils
-              pkgs.curl
               pkgs.jq
               pkgs.python3
               pkgs.shellcheck
-              pkgs.websocat
             ];
           }
           ''
-            chrome="$TMPDIR/sinnix-chrome-control"
+            chrome=${sinnixScriptRegistry.packageSet.sinnix-chrome-control}/bin/sinnix-chrome-control
             hypr="$TMPDIR/sinnix-hypr-control"
             keyboard="$TMPDIR/sinnix-keyboard-control"
-            cp ${../../dots/_ai/skills/desktop-control/scripts/chrome-control.sh} "$chrome"
             cp ${../../dots/_ai/skills/desktop-control/scripts/hypr-control.sh} "$hypr"
             cp ${../../dots/_ai/skills/desktop-control/scripts/keyboard-control.sh} "$keyboard"
-            chmod +x "$chrome" "$hypr" "$keyboard"
-            patchShebangs "$chrome" "$hypr" "$keyboard"
-            shellcheck -S warning "$chrome" "$hypr" "$keyboard"
+            chmod +x "$hypr" "$keyboard"
+            patchShebangs "$hypr" "$keyboard"
+            shellcheck -S warning "$hypr" "$keyboard"
             ${pkgs.bash}/bin/bash ${./hyprland-lua-tools.sh} "$chrome" "$hypr" "$keyboard"
             touch "$out"
           '';

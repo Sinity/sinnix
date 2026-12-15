@@ -5,8 +5,10 @@ description: "Control the operator's desktop: shared Chrome through CDP, Kitty r
 
 # Desktop control
 
-Use the installed `sinnix-*` shell helpers below. Their maintenance sources
-live in `scripts/` beside this file; each command's `--help` lists its syntax.
+Use the installed `sinnix-*` helpers below; each command's `--help` lists its
+syntax. `sinnix-chrome-control` is the Sinnix package
+`pkgs/sinnix-chrome-control`; the other helpers' sources live in `scripts/`
+beside this file.
 Run `sinnix-observe` when you need a correlated host inventory. Hyprland
 operations require a running compositor; Kitty needs remote control enabled.
 

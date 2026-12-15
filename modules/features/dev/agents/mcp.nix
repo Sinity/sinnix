@@ -52,10 +52,10 @@ mkFeatureModule {
       codexRoleFiles = lib.mapAttrsToList (_: role: "codex/${role.config_file}") (
         lib.filterAttrs (_: role: builtins.isAttrs role && role ? config_file) codexDefaults.agents
       );
-      # Browser control goes through sinnix-chrome-control, which attaches
-      # to the operator's running Chrome and opens its own agent window.
-      # Live dots path, not `inputs.self + ...`: a store copy would mean a
-      # rebuild before any edit to these control scripts could be exercised.
+      # Browser control is the packaged sinnix-chrome-control (pkgs/), which
+      # attaches to the operator's running Chrome and opens its own agent
+      # window. The remaining desktop-control shell helpers use the live dots
+      # path, not `inputs.self + ...`, so an edit is exercised without a rebuild.
       # Consumers reference it via mkOutOfStoreSymlink rather than string
       # interpolation, or Nix copies the directory into the store.
       desktopControlScripts = dotsRoot + "/_ai/skills/desktop-control/scripts";
@@ -275,7 +275,7 @@ mkFeatureModule {
                   force = true;
                 };
                 ".local/bin/sinnix-chrome-control" = {
-                  source = config.lib.file.mkOutOfStoreSymlink "${desktopControlScripts}/chrome-control.sh";
+                  source = "${scriptPkgs.sinnix-chrome-control}/bin/sinnix-chrome-control";
                   force = true;
                 };
                 ".local/bin/sinnix-hypr-control" = {

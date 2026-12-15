@@ -156,6 +156,11 @@
           '';
         };
         sinnix-capture-a11y.name = "sinnix-capture-a11y";
+        sinnix-chrome-control = {
+          name = "sinnix-chrome-control";
+          # The click fixture evaluates the real geometry expression.
+          extraInputs = [ pkgs.nodejs ];
+        };
         sinnix-phone-dispatcher.name = "sinnix-phone-dispatcher";
         sinnix-shell-ai = {
           name = "sinnix-shell-ai";
@@ -335,6 +340,12 @@
         # debounce.py -- caught by three tests (two unit, one daemon
         # integration: 3 failed, 16 passed); reverted after confirming red.
         sinnix-capture-a11y-suite = suite suiteSpecs.sinnix-capture-a11y;
+
+        # Provably fails when: a failed agent-window transaction keeps its
+        # target or its compositor rules, or moves operator focus. Shown by
+        # test_unverified_placement_closes_only_the_created_target and the
+        # timeout/disappearance cases against a fake CDP and hyprctl.
+        sinnix-chrome-control-suite = suite suiteSpecs.sinnix-chrome-control;
 
         # Provably fails when: send_token dedup stops recognizing a token
         # it's already seen. Verified by making seen_token() always return
