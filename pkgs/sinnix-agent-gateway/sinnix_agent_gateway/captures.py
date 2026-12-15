@@ -12,6 +12,10 @@ from .config import GatewayConfig
 from .owner_execution import ExecutionProfile, OwnerExecution, OwnerRoute
 
 
+# Reading a lane validates the entire index, even when no rows match "since".
+CAPTURE_QUERY_TIMEOUT_SECONDS = 20
+
+
 class CaptureInventoryUnavailableError(RuntimeError):
     """The capture authority could not be read or interpreted."""
 
@@ -249,7 +253,7 @@ class CaptureService:
                 command,
                 ExecutionProfile(
                     route=OwnerRoute("capture-query"),
-                    timeout_seconds=20,
+                    timeout_seconds=CAPTURE_QUERY_TIMEOUT_SECONDS,
                     max_stdout_bytes=self.config.max_result_bytes,
                 ),
             )

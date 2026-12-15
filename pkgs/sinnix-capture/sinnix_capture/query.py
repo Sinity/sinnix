@@ -1,6 +1,6 @@
 """Query surface over sidecar indexes: per-lane deltas since a timestamp.
 
-Reads only the small ``{lane}-index.jsonl`` sidecar (never the payload
+Reads only the ``{lane}-index.jsonl`` sidecar (never the payload
 files), so enrichment consumers can poll every lane cheaply without
 per-lane glue. With no complete index rows, nonempty retained payload files
 make the query fail rather than report a measured zero. This check reads only
@@ -127,8 +127,19 @@ def lane_delta(capture_root: Path | str, lane: str, since_ts: float = 0.0) -> di
                     # An interrupted append can leave only the last line
                     # incomplete. A terminated malformed line still raises.
                     break
-                entry = json.loads(line)
-                if not isinstance(entry, dict) or not {"ts", "seq"} <= entry.keys():
+                # Native index rows start with a UTF-8 object key. Bypass
+                # JSON's encoding detection on these rows, while keeping the
+                # previous decoder for other retained input.
+                entry = json.loads(
+                    line.decode("utf-8", "surrogatepass")
+                    if line.startswith(b'{"')
+                    else line
+                )
+                if (
+                    not isinstance(entry, dict)
+                    or "ts" not in entry
+                    or "seq" not in entry
+                ):
                     raise ValueError(
                         f"capture index record lacks timestamp/sequence: {index_path}"
                     )

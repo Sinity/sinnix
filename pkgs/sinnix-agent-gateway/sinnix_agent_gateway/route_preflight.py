@@ -4,6 +4,7 @@ import json
 from typing import Any, Callable
 
 from .captures import (
+    CAPTURE_QUERY_TIMEOUT_SECONDS,
     CaptureInventoryUnavailableError,
     queryable_capture_lanes,
 )
@@ -149,6 +150,7 @@ class GatewayRoutePreflight:
                             for record in value
                         )
                     ),
+                    timeout_seconds=CAPTURE_QUERY_TIMEOUT_SECONDS,
                 )
             )
 
