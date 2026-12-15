@@ -448,6 +448,15 @@ or failing, `btrbk-genome` fails and notifies while the SSDs keep taking and
 expiring snapshots. Only `btrbk-genome` publishes the genome acquisition
 inventory.
 
+A nested subvolume appears in its parent's cut only as an empty stub, so the
+Realm cut, its archive and a successful coverage audit all omit its contents.
+After each Realm cut and retention, `btrbk-realm` lists the live nested
+subvolumes and fails, naming them, when one is neither a regenerable root
+(the Realm coverage's noncanonical paths) nor declared in
+`jobs.nested_boundaries.realm.covered` with the source that covers it. Give
+retained material its own backup source or verified cold archive before
+declaring it; a declaration alone is not coverage.
+
 ### Local snapshots are kept by count
 
 `sinnix-backup take-snapshots <group>`, which runs btrbk, keeps the newest eight

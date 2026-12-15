@@ -573,6 +573,21 @@ let
         ];
       };
       local_dumps_root = "${realmRoot}/state/db-dumps";
+      # A nested subvolume is an empty stub in its parent's snapshot, so the
+      # Realm cut and its archive silently omit it. After each cut the realm
+      # group lists the live nested subvolumes and fails on any that is
+      # neither regenerable (the coverage's noncanonical roots) nor declared
+      # here with the native source that covers it.
+      nested_boundaries.realm = {
+        root = realmRoot;
+        regenerable = realmCoverage.noncanonical;
+        covered = {
+          ".btrfs" = "the Realm root's own snapshots";
+          "backup/restic" = "restic repositories: a backup destination, not a source";
+          "state/machine-telemetry" = "the telemetry daily dump and weekly seal (modules/services/machine-telemetry.nix)";
+          "state/machine-telemetry-backup-snapshots" = "transient cuts the telemetry dump deletes";
+        };
+      };
       genome = lib.optionalAttrs (backupCfg.genomeRoot != null) {
         source = toString backupCfg.genomeRoot;
         acquisition_inventory = genomeAcquisitionInventory;

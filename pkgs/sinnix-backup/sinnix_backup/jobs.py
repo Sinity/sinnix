@@ -99,9 +99,19 @@ def take_snapshots(config: BackupConfig, group: str) -> int:
         source = config.source(label)
         if source.local_snapshots is not None:
             drain.retain_newest(config, source)
+    uncovered = _undeclared_nested_subvolumes(config, group)
+    if uncovered:
+        print(
+            f"{group}: nested subvolumes outside every snapshot and backup source: "
+            + ", ".join(uncovered)
+            + "; their parent's cut holds only an empty stub. Give each a backup"
+            " source or declare it in nested_boundaries (modules/backup.nix)",
+            file=sys.stderr,
+            flush=True,
+        )
     genome = config.sources.get("genome")
     if genome is None or "genome" not in labels:
-        return 0
+        return 1 if uncovered else 0
     # Every successful acquisition, unchanged sources included, publishes
     # only snapshot metadata for the unprivileged health reader.
     settings = config.jobs["genome"]
@@ -112,7 +122,31 @@ def take_snapshots(config: BackupConfig, group: str) -> int:
     markers.publish_marker(
         Path(settings["acquisition_inventory"]), json.dumps(inventory) + "\n"
     )
-    return 0
+    return 1 if uncovered else 0
+
+
+def _undeclared_nested_subvolumes(config: BackupConfig, group: str) -> list[str]:
+    """Live subvolumes below the group's root that no declared boundary covers."""
+    boundaries = config.jobs.get("nested_boundaries", {}).get(group)
+    if boundaries is None:
+        return []
+    declared = [*boundaries["regenerable"], *boundaries["covered"]]
+    listing = subprocess.run(
+        ["btrfs", "subvolume", "list", "-o", boundaries["root"]],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    undeclared = []
+    for line in listing.splitlines():
+        # `ID n gen n top level n path <path>`; the path may contain spaces.
+        _, separator, path = line.partition(" path ")
+        if not separator:
+            continue
+        path = path.removeprefix("<FS_TREE>/")
+        if not any(path == root or path.startswith(root + "/") for root in declared):
+            undeclared.append(path)
+    return sorted(undeclared)
 
 
 def archive_sinex_stores(config: BackupConfig) -> int:

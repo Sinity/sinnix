@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
@@ -390,14 +391,21 @@ def test_take_snapshots_acquires_and_retains_only_its_group(fixture_config, monk
     _config_path, config = fixture_config
     assert "genome" in config.acquisitions and "realm" in config.acquisitions
     commands, retained = [], []
-    monkeypatch.setattr(
-        jobs.subprocess, "run", lambda command, **kwargs: commands.append(command)
-    )
+    nested = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        listing = "".join(
+            f"ID {index} gen 1 top level 5 path {path}\n" for index, path in enumerate(nested)
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=listing)
+
+    monkeypatch.setattr(jobs.subprocess, "run", run)
     monkeypatch.setattr(
         drain, "retain_newest", lambda config, source: retained.append(source.label)
     )
     assert jobs.take_snapshots(config, "realm") == 0
-    [command] = commands
+    command = commands[0]
     assert command[-2:] == ["run", "realm"]
     assert "--lockfile=/run/lock/btrbk-realm.lock" in command
     assert retained == list(config.acquisitions["realm"])
@@ -405,3 +413,34 @@ def test_take_snapshots_acquires_and_retains_only_its_group(fixture_config, monk
     assert not Path(config.jobs["genome"]["acquisition_inventory"]).exists()
     with pytest.raises(ValueError):
         jobs.take_snapshots(config, "no-such-group")
+
+
+def test_realm_cut_fails_on_an_undeclared_nested_subvolume(fixture_config, monkeypatch, capfd):
+    """A nested subvolume is an empty stub in the Realm cut; one that no
+    backup source or regenerable boundary covers fails the snapshot unit
+    after the cut and retention, naming the path."""
+    from sinnix_backup import drain, jobs
+
+    _config_path, config = fixture_config
+    boundaries = config.jobs["nested_boundaries"]["realm"]
+    nested = [
+        ".btrfs/snapshot/realm.20260101T000000+0000",
+        "state/machine-telemetry",
+        boundaries["regenerable"][0],
+        "archive/retained with space",
+    ]
+
+    def run(command, **kwargs):
+        listing = "".join(
+            f"ID {index} gen 1 top level 5 path {path}\n" for index, path in enumerate(nested)
+        )
+        return subprocess.CompletedProcess(command, 0, stdout=listing)
+
+    monkeypatch.setattr(jobs.subprocess, "run", run)
+    monkeypatch.setattr(drain, "retain_newest", lambda config, source: [])
+    assert jobs.take_snapshots(config, "realm") == 1
+    err = capfd.readouterr().err
+    assert "archive/retained with space" in err
+    assert "state/machine-telemetry" not in err
+    nested.pop()
+    assert jobs.take_snapshots(config, "realm") == 0
