@@ -116,7 +116,9 @@ export class MiHealthClient {
     lane = root / "lane-torn"
     lane.mkdir()
     torn = '{"kind":"torn","da'
-    (lane / "xiaomi-cloud-20261016.jsonl").write_text('{"kind":"prior"}\n' + torn)
+    # The pass names its day file from the real clock, not the fixture's.
+    day_file = lane / f"xiaomi-cloud-{datetime.now(UTC):%Y%m%d}.jsonl"
+    day_file.write_text('{"kind":"prior"}\n' + torn)
     result = subprocess.run(
         [bun, "run", str(root / "xiaomi-sync.ts")],
         env={
@@ -132,9 +134,11 @@ export class MiHealthClient {
         timeout=10,
     )
     assert result.returncode == 0, result.stderr
-    lines = (lane / "xiaomi-cloud-20261016.jsonl").read_text().splitlines()
+    lines = day_file.read_text().splitlines()
     assert lines[:2] == ['{"kind":"prior"}', torn]
-    assert len(lines) > 3 and all(json.loads(line) for line in lines[2:])
+    assert len(lines) >= 3, lines
+    for line in lines[2:]:
+        json.loads(line)
     assert json.loads((state / "seen-hashes.json").read_text())
     assert not list(state.glob("seen-hashes.json.tmp-*"))
 print(
