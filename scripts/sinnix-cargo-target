@@ -37,7 +37,7 @@ cargo_needs_target() {
 }
 
 usage() {
-  echo "usage: sinnix-cargo-target [--select-only | --cargo ARGS... | --release CHECKOUT... | --release-orphans | --prune-incremental TARGET]" >&2
+  echo "usage: sinnix-cargo-target [--select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune-incremental TARGET]" >&2
   exit 2
 }
 
@@ -60,31 +60,50 @@ entry_checkout() {
   printf '%s\n' "$checkout"
 }
 
-# Remove one entry while none of its Cargo build locks is held. The entry is
-# renamed under the primary lock first, so a build that starts afterwards
-# selects a fresh target instead of writing into one being deleted; an
-# interrupted removal leaves the `.evicting.` name, which the same checks
-# release later.
+# The one retirement of a cache entry, for a removed checkout (--release,
+# --release-orphans) and for an idle one (--evict, used by `agentctl worktree
+# build-output`). The entry's stable lock (beside it, so it survives the
+# rename) excludes a selection in progress; every Cargo build lock in the
+# target is then held through the rename, so neither a debug, release nor
+# cross-target build can be writing into it, and a build that starts later
+# selects a fresh target. An interrupted removal leaves the `.evicting.` name,
+# which the same checks release later. Any failure returns nonzero.
 release_entry() {
-  local entry="$1" checkout="$2" lock trash name
-  while IFS= read -r lock; do
-    if ! flock --nonblock "$lock" true; then
+  local entry="$1" checkout="$2" what="$3" lock trash name guard fd
+  local -a held=()
+  name="$(basename "$entry")"
+  name="${name#.evicting.}"
+  trash="$(dirname "$entry")/.evicting.$name"
+  exec {guard}>>"$(dirname "$entry")/.$name.lock" || return 1
+  held+=("$guard")
+  if ! flock --nonblock "$guard"; then
+    echo "sinnix-cargo-target: the target of $checkout is being selected; kept" >&2
+    close_fds "${held[@]}"
+    return 1
+  fi
+  while IFS= read -r -d '' lock; do
+    if ! exec {fd}<"$lock" || ! flock --nonblock "$fd"; then
+      [ -z "${fd:-}" ] || held+=("$fd")
       echo "sinnix-cargo-target: a build holds the target of $checkout; kept" >&2
+      close_fds "${held[@]}"
       return 1
     fi
-  done < <(find "$entry/target" -maxdepth 3 -name .cargo-lock 2>/dev/null)
-  name="$(basename "$entry")"
-  trash="$(dirname "$entry")/.evicting.${name#.evicting.}"
-  lock="$entry/target/debug/.cargo-lock"
-  if [ "$entry" != "$trash" ]; then
-    if [ -e "$lock" ]; then
-      flock --nonblock "$lock" mv -T -- "$entry" "$trash" || return 1
-    else
-      mv -T -- "$entry" "$trash"
-    fi
+    held+=("$fd")
+    fd=
+  done < <(find "$entry/target" -maxdepth 3 -name .cargo-lock -type f -print0 2>/dev/null)
+  if [ "$entry" != "$trash" ] && ! mv -T -- "$entry" "$trash"; then
+    close_fds "${held[@]}"
+    return 1
   fi
-  rm -rf -- "$trash"
-  echo "sinnix-cargo-target: released the target of removed checkout $checkout"
+  close_fds "${held[@]}"
+  rm -rf -- "$trash" || return 1
+  [ ! -e "$trash" ] || return 1
+  echo "sinnix-cargo-target: released the target of $what checkout $checkout"
+}
+
+close_fds() {
+  local fd
+  for fd in "$@"; do exec {fd}>&-; done
 }
 
 # Source left without Git metadata, or a dangling symlink, still counts as the
@@ -110,8 +129,27 @@ release() {
     for entry in "$dir/$name" "$dir/.evicting.$name"; do
       [ -d "$entry" ] && [ ! -L "$entry" ] || continue
       [ "$(entry_checkout "$entry" || true)" = "$checkout" ] || continue
-      release_entry "$entry" "$checkout" || status=1
+      release_entry "$entry" "$checkout" removed || status=1
     done
+  done
+  return "$status"
+}
+
+# The target of a checkout that still exists but is idle; the caller
+# (`agentctl worktree build-output`) has judged it idle and not live.
+evict() {
+  local checkout="$1" dir name entry status=0
+  [[ "$checkout" = /* ]] && [ -d "$checkout" ] && [ ! -L "$checkout" ] || {
+    echo "sinnix-cargo-target: not an existing checkout: $checkout" >&2
+    return 1
+  }
+  checkout="$(realpath "$checkout")"
+  dir="$cache_root/$(id -u)"
+  name="$(hash_of "$checkout")"
+  for entry in "$dir/$name" "$dir/.evicting.$name"; do
+    [ -d "$entry" ] && [ ! -L "$entry" ] || continue
+    [ "$(entry_checkout "$entry" || true)" = "$checkout" ] || continue
+    release_entry "$entry" "$checkout" idle || status=1
   done
   return "$status"
 }
@@ -129,7 +167,7 @@ release_orphans() {
     entry="${entry%/}"
     checkout="$(entry_checkout "$entry")" || continue
     checkout_gone "$checkout" || continue
-    release_entry "$entry" "$checkout" || true
+    release_entry "$entry" "$checkout" removed || true
   done
 }
 
@@ -173,6 +211,11 @@ case "${1:-}" in
   shift
   [ "$#" -ge 1 ] || usage
   release "$@"
+  exit
+  ;;
+--evict)
+  [ "$#" -eq 2 ] || usage
+  evict "$2"
   exit
   ;;
 --release-orphans)
@@ -225,6 +268,11 @@ if [ "$populate" -eq 0 ]; then
   printf '%s\n' "$target"
   exit 0
 fi
+# Shared with eviction's exclusive hold: an entry is never retired while
+# it is being selected.
+mkdir -p "$cache_root/$UID"
+exec {selecting}>>"$cache_root/$UID/.$(hash_of "$checkout").lock"
+flock --shared "$selecting"
 new_target=0
 [ -d "$target" ] || new_target=1
 mkdir -p "$target"
@@ -338,6 +386,7 @@ if [ ! -e "$target/CACHEDIR.TAG" ]; then
     '# For information about cache directory tags see https://bford.info/cachedir/' \
     >"$target/CACHEDIR.TAG"
 fi
+exec {selecting}>&-
 if [ "$new_target" -eq 1 ]; then
   # Detached: the build that asked for a target never waits on deleting
   # another checkout's.

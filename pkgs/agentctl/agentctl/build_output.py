@@ -229,6 +229,7 @@ def report(
             {
                 "path": str(child),
                 "name": child.name,
+                "identity": _identity(child),
                 "git": gitcmd.git_directories(child) is not None,
                 "outputs": items,
                 "bytes": sum(size for size in sizes if size is not None)
@@ -247,23 +248,30 @@ def report(
     }
 
 
-def _remove_cache_entry(entry: Path) -> None:
-    """Remove one compiler cache entry no build is using.
+def _evict_cache(checkout: Path) -> None:
+    """Retire this checkout's compiler cache entries through the selector.
 
-    The entry is renamed while its primary build lock is held, as
-    `sinnix-cargo-target --release` does, so a build that starts afterwards
-    selects a fresh target instead of writing into one being deleted.
+    `sinnix-cargo-target --evict` is the one implementation of entry
+    retirement: it excludes a selection in progress and holds every Cargo
+    build lock of the target through the rename, so no build can lose a
+    target it is writing.
     """
-    trash = entry.with_name(f".evicting.{entry.name.removeprefix('.evicting.')}")
-    if entry != trash:
-        primary = entry / "target" / "debug" / ".cargo-lock"
-        if primary.is_file():
-            with primary.open("rb") as handle:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                entry.rename(trash)
-        else:
-            entry.rename(trash)
-    shutil.rmtree(trash)
+    selector = shutil.which("sinnix-cargo-target")
+    if selector is None:
+        raise BuildOutputError("sinnix-cargo-target is not on PATH; cache kept")
+    try:
+        result = subprocess.run(
+            [selector, "--evict", str(checkout.resolve())],
+            capture_output=True,
+            text=True,
+            timeout=DU_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise BuildOutputError(f"cache eviction failed: {error}") from error
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()
+        raise BuildOutputError(detail[-1] if detail else "cache eviction failed")
 
 
 def cache_free_bytes() -> int:
@@ -279,15 +287,25 @@ def cache_free_bytes() -> int:
     return stat.f_bavail * stat.f_frsize
 
 
-def _remove_outputs(row: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+def _remove_outputs(
+    row: dict[str, Any], current: dict[str, Any]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Remove what both the selection and a fresh observation list as output."""
+    still = {item["path"] for item in current["outputs"]}
     removed, errors = [], []
+    checkout = Path(row["path"])
+    evicted = False
     for item in row["outputs"]:
         path = Path(item["path"])
         try:
+            if item["path"] not in still:
+                raise BuildOutputError("no longer build output; kept")
             if item["kind"] == "cargo-cache":
-                _remove_cache_entry(path.parent)
+                if not evicted:
+                    _evict_cache(checkout)
+                    evicted = True
             else:
-                if path.parent != Path(row["path"]) or path.is_symlink():
+                if path.parent != checkout or path.is_symlink():
                     raise BuildOutputError("not a directory of this checkout")
                 shutil.rmtree(path)
         except (OSError, BuildOutputError) as error:
@@ -295,6 +313,14 @@ def _remove_outputs(row: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str
             continue
         removed.append({"worktree": row["name"], **item})
     return removed, errors
+
+
+def _identity(path: Path) -> list[int] | None:
+    try:
+        observed = path.lstat()
+    except OSError:
+        return None
+    return [observed.st_dev, observed.st_ino]
 
 
 def expire(
@@ -350,7 +376,20 @@ def expire(
             kept.append({"name": row["name"], "reason": reason})
             continue
         if apply:
-            gone, errors = _remove_outputs(row)
+            # Revalidate at removal: activity, the checkout's identity, and
+            # which directories are still ignored, untracked output.
+            current = report(
+                config,
+                roots=[Path(root) for root in listing["roots"]],
+                paths=[Path(row["path"])],
+                now=now,
+                measure=False,
+            )["worktrees"][0]
+            if current["live"] or current["identity"] != row["identity"]:
+                reason = "; ".join(current["live"]) or "checkout changed"
+                kept.append({"name": row["name"], "reason": reason})
+                continue
+            gone, errors = _remove_outputs(row, current)
             kept += [{"name": row["name"], "reason": error} for error in errors]
         else:
             gone = [{"worktree": row["name"], **item} for item in row["outputs"]]

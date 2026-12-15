@@ -136,6 +136,11 @@ def worktrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_pueue: FakeP
         git(tree, "add", ".")
         git(
             tree,
+            # A detached auto-maintenance would race the timestamp pass below.
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
             "-c",
             "user.name=Fixture",
             "-c",
@@ -340,3 +345,64 @@ def test_a_marker_without_a_target_is_not_output(
     }
     assert [item["kind"] for item in rows["fresh"]["outputs"]] == ["in-tree"]
     assert rows["fresh"]["bytes"] is not None
+
+
+def test_expiry_revalidates_each_checkout_at_removal(
+    config: Config, worktrees: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Output that became tracked, or a checkout that became live, after
+    selection is kept."""
+    real_report = build_output.report
+    sleepers: list[subprocess.Popen] = []
+
+    def report(*args, **kwargs):
+        listing = real_report(*args, **kwargs)
+        if kwargs.get("measure", True):  # the selection pass
+            git(worktrees / "old", "add", "-f", "target/artifact")
+            sleepers.append(
+                subprocess.Popen(["sleep", "30"], cwd=worktrees / "other-old")
+            )
+        return listing
+
+    monkeypatch.setattr(build_output, "report", report)
+    try:
+        applied = build_output.expire(
+            config, idle_days=30, apply=True, roots=[worktrees]
+        )
+    finally:
+        for sleeper in sleepers:
+            sleeper.kill()
+            sleeper.wait()
+    assert applied["removed"] == []
+    assert (worktrees / "old" / "target" / "artifact").exists()
+    assert (worktrees / "other-old" / "target" / "artifact").exists()
+    reasons = {item["name"]: item["reason"] for item in applied["kept"]}
+    assert "no longer build output" in reasons["old"]
+    assert "process(es) work here" in reasons["other-old"]
+
+
+def test_cache_eviction_keeps_a_target_a_release_build_holds(
+    config: Config, worktrees: Path, tmp_path: Path
+) -> None:
+    import fcntl
+
+    entry = cache_entry(tmp_path, worktrees / "old", 40)
+    release = entry / "target" / "release"
+    release.mkdir()
+    (release / ".cargo-lock").write_text("")
+    planned = build_output.report(config, roots=[worktrees])
+    assert planned  # the selection sees no held lock yet
+    with (release / ".cargo-lock").open() as held:
+        real_held_locks = build_output._held_locks
+        build_output._held_locks = lambda _entry: []  # a build starting later
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            applied = build_output.expire(
+                config, idle_days=0, apply=True, roots=[worktrees], paths=[worktrees / "old"]
+            )
+        finally:
+            build_output._held_locks = real_held_locks
+    assert entry.exists() and (release / ".cargo-lock").exists()
+    reasons = [item["reason"] for item in applied["kept"]]
+    assert any("a build holds" in reason for reason in reasons), reasons
+    assert not (worktrees / "old" / "target").exists()

@@ -182,7 +182,10 @@
               "beads-with-dolt"
               "pueue"
             ]
-          ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies;
+          ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies
+          # Build-output eviction and checkout cleanup retire compiler
+          # targets through the selector, as the host's units do.
+          ++ [ sinnixScriptRegistry.packageSet.sinnix-cargo-target ];
         };
       };
       suite =

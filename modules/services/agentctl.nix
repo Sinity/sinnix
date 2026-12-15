@@ -232,6 +232,8 @@ mkServiceModule {
         {
           manager = "user";
           environment.SINNIX_CARGO_CACHE_ROOT = cargoCacheRoot;
+          # Compiler targets are retired by their one owner, the selector.
+          path = [ scriptPkgs.sinnix-cargo-target ];
           execStart = lib.concatStringsSep " " [
             "${scriptPkgs.agentctl}/bin/agentctl worktree build-output"
             "--expire-idle-days 1"

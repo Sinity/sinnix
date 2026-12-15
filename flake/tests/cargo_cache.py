@@ -853,6 +853,51 @@ class CargoCache(unittest.TestCase):
         for index in (0, 1, 3):
             self.assertTrue(renamed[index].exists())
 
+    def test_an_idle_checkout_is_evicted_only_when_no_build_or_selection_holds_it(self):
+        self.provision()
+        checkout = self.checkout.resolve()
+        entry = self.make_target(checkout)
+        release = entry / "target" / "release"
+        release.mkdir()
+        (release / ".cargo-lock").touch()
+        held = (release / ".cargo-lock").open()
+        fcntl.flock(held, fcntl.LOCK_EX)
+        refused = self.select("--evict", str(checkout), check=False)
+        held.close()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("a build holds", refused.stderr)
+        self.assertTrue(entry.exists(), "a release build keeps its target")
+        selecting = (entry.parent / f".{entry.name}.lock").open("a")
+        fcntl.flock(selecting, fcntl.LOCK_SH)
+        refused = self.select("--evict", str(checkout), check=False)
+        selecting.close()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertTrue(entry.exists(), "a selection in progress keeps its target")
+        other = self.make_target(self.root / "removed-elsewhere")
+        (other / "checkout").write_text(f"{checkout}\n")  # mismatched hash
+        output = self.select("--evict", str(checkout)).stdout
+        self.assertIn("released the target of idle checkout", output)
+        self.assertFalse(entry.exists())
+        self.assertTrue(other.exists())
+        self.assertNotEqual(
+            self.select("--evict", str(self.root / "absent"), check=False).returncode, 0
+        )
+
+    def test_a_failed_removal_is_reported_as_a_failure(self):
+        self.provision()
+        entry = self.make_target(self.root / "removed")
+        stuck = entry / "target" / "debug" / "deps"
+        (stuck / "artifact").write_text("x")
+        stuck.chmod(0o500)
+        trash = entry.with_name(".evicting." + entry.name)
+        self.addCleanup(
+            lambda: [p.chmod(0o700) for p in (trash / "target" / "debug" / "deps",)
+                     if p.exists()]
+        )
+        result = self.release(self.root / "removed", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("released", result.stdout)
+
     def test_making_a_new_target_releases_those_of_removed_checkouts(self):
         self.provision()
         orphan = self.make_target(self.root / "removed-earlier")

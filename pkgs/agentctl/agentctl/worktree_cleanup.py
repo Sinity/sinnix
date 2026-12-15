@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import os
 import shutil
+import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Sequence
@@ -13,6 +14,7 @@ from typing import Any, Iterator, Sequence
 from . import gitcmd, github, pueue, worktrees
 from .config import Config
 from .environment import cargo_cache_root
+from .limits import CALL_TIMEOUT_SECONDS
 from .projects import ProjectAdapter
 from .worktrees import Worktree, WorktreeError
 
@@ -225,6 +227,30 @@ def _external_cache(path: Path) -> Path | None:
     return parent
 
 
+def _release_cache(checkout: Path) -> None:
+    """Release a removed checkout's compiler target through its one owner,
+    `sinnix-cargo-target --release`, which keeps a target a build holds."""
+    selector = shutil.which("sinnix-cargo-target")
+    if selector is None:
+        raise CleanupError(
+            "sinnix-cargo-target is not on PATH; the compiler target stays "
+            "until the next orphan release"
+        )
+    try:
+        result = subprocess.run(
+            [selector, "--release", str(checkout)],
+            capture_output=True,
+            text=True,
+            timeout=CALL_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise CleanupError(f"compiler target release failed: {error}") from error
+    if result.returncode != 0:
+        detail = result.stderr.strip().splitlines()
+        raise CleanupError(detail[-1] if detail else "compiler target release failed")
+
+
 def _recovery_ref(root: Path, path: Path, head: str) -> str:
     token = hashlib.sha256(str(path).encode()).hexdigest()[:16]
     ref = f"refs/agentctl/recovery/checkouts/{token}/{head}"
@@ -346,14 +372,11 @@ def clean(
                 if checkout_only and tree.branch is None:
                     raise CleanupError("--checkout-only requires a named local branch")
                 cache = _external_cache(path)
+                resolved = path.resolve()
                 _remove(project, tree, head)
                 removed.append(name)
                 if cache:
-                    if _external_cache(path) != cache:
-                        raise CleanupError(
-                            f"compiler cache changed before removal: {cache}"
-                        )
-                    shutil.rmtree(cache)
+                    _release_cache(resolved)
                 if published is None:
                     continue
                 if tree.branch:

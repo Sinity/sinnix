@@ -92,7 +92,7 @@ marker's mtime records the last preparation.
 A target goes with its checkout. `sinnix-cargo-target --release CHECKOUT`
 removes the target of a checkout path that is gone; worktrunk's user
 `post-remove` hook runs it for every `wt remove`, and `agentctl worktree clean`
-removes the target itself as part of its result. A checkout removed another
+runs it for the checkout it retires. A checkout removed another
 way (a bare `git worktree remove`, `rm -rf`) leaves its target until the next
 new target is made: making one starts `sinnix-cargo-target --release-orphans`
 in the background at idle I/O priority, which releases every target whose
@@ -101,8 +101,12 @@ marked checkout path is gone.
 An existing checkout keeps its target, regardless of idle age or filesystem
 use; a source directory without `.git` or a dangling symlink still counts as
 existing. Unknown or mismatched checkout markers are retained, and a held Cargo
-build lock keeps a target. A released target is renamed under its build lock
-before deletion, so a build that starts later selects a fresh target; an
+build lock keeps a target. The selector is the one implementation of target
+retirement (`--release`, `--release-orphans` and `--evict`). It takes the
+entry's lock beside the entry exclusively, so a selection in progress keeps
+the target, then holds every Cargo build lock of the target (debug, release
+and cross-target profiles) through the rename, so a build that starts later
+selects a fresh target; any failed rename or removal exits nonzero. An
 interrupted removal leaves the `.evicting.` name, which meets the same checks.
 
 Interactive shells and direnv leave incrementality to Cargo's selected profile
@@ -146,9 +150,11 @@ less than N GiB free, or the listed build output totals more than N GiB by
 recently used first. Without `--apply` the selection is listed, with free
 space estimated from `du` sizes; `--apply` removes it and rereads free space
 after each checkout. Sources, Git state and the checkout itself are never
-touched, and the next build recreates what was removed. A compiler cache
-entry is renamed under its build lock before deletion, as
-`sinnix-cargo-target --release` does.
+touched, and the next build recreates what was removed. Immediately before
+removing a checkout's output, `--apply` observes it again and keeps it if it
+became live, the checkout path names another directory, or a directory is no
+longer ignored, untracked output. Compiler cache entries are retired by
+`sinnix-cargo-target --evict CHECKOUT` with the checks above.
 
 ## Where build output lives and what removes it
 
@@ -159,7 +165,7 @@ beside the worktrees, with the shared sccache at
 60 GiB, most of it `incremental/`, which selection prunes as described
 above. Four things remove targets:
 
-- `agentctl worktree clean` removes the target with the checkout it retires.
+- `agentctl worktree clean` releases the target of the checkout it retires.
 - `wt remove` runs `sinnix-cargo-target --release` for the removed path.
 - Making a new target releases every target whose checkout path is gone
   (a bare `git worktree remove` or `rm -rf`).
