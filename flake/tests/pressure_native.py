@@ -80,24 +80,38 @@ def probe():
             def watch():
                 # Inject the two PSI readings only. Run the real monitor,
                 # admission lock and kernel kills without exhausting the host.
-                relief.full = lambda path: 14.0 if path.name == "memory" else 33.0
+                def sample(path):
+                    pct = 14.0 if path.name == "memory" else 33.0
+                    return pct, int(time.monotonic() * pct * 10000)
+
+                relief.full = sample
                 relief.run(tree, pools, request, "--watch")
 
             handler = multiprocessing.get_context("fork").Process(target=watch)
             handler.start()
             try:
-                assert cache.wait(timeout=25) == -signal.SIGKILL
+                start = time.monotonic()
+                assert cache.wait(timeout=8) == -signal.SIGKILL
+                print(
+                    f"monitor start to compiler exit: {time.monotonic() - start:.3f}s",
+                    flush=True,
+                )
                 assert all(p.poll() is None for p in work + protected)
                 assert not exclusion.wait_for_recovery(
                     cancelled=lambda: True, announce=print
                 )
+                # A shell expanding arguments has the same protection and
+                # selection rules as the compiler, even before exec.
+                shell = spawn("agent-tool.slice/expansion.scope", 530)
+                assert shell.wait(timeout=16) == -signal.SIGKILL
+                assert all(p.poll() is None for p in work + protected)
                 # F9 during the cooldown must still reach new compiler workers.
                 work.extend([spawn("sccache.service"), spawn("sccache.service")])
                 start = time.monotonic()
                 request.touch()
                 assert all(p.wait(timeout=5) == -signal.SIGKILL for p in work)
                 assert not request.exists()
-                print(f"manual request to last exit: {time.monotonic()-start:.3f}s")
+                print(f"manual request to last exit: {time.monotonic() - start:.3f}s")
                 assert handler.is_alive()
             finally:
                 handler.terminate()

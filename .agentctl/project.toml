@@ -227,14 +227,12 @@ exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index", "--retai
 arguments = "required"
 pool = "bulk"
 timeout_seconds = 7200
-unit_properties = ["MemoryMax=3G", "MemorySwapMax=0"]
 
 [operations.fs_index_scan]
 description = "Scan managed filesystems and publish one coherent index generation"
 exec = ["sinnix-fs", "scan", "--out-dir", "/realm/state/fs-index"]
 pool = "bulk"
 timeout_seconds = 21600
-unit_properties = ["MemoryMax=3G", "MemorySwapMax=0"]
 
 [operations.verify_report_navigation]
 retry_after_reboot = true

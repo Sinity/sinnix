@@ -33,24 +33,17 @@ let
       exit 64
     fi
   '';
-  # The evaluator never returns memory, so one process evaluating a whole tier
-  # holds every NixOS fixture the tier instantiates at once. Each worker
-  # evaluates one check at a time and is replaced once it passes
-  # checkEvalWorkerMiB, so a worker's peak is that threshold plus the largest
-  # single check, and the tier's is that times the workers. nix-eval-jobs
-  # refuses a check whose worker alone exceeds workers * checkEvalWorkerMiB;
-  # backup-borg-hook-runtime, which evaluates several backup hosts, reaches
-  # about 2.3 GiB, so three workers of 1 GiB give a 3 GiB per-check budget.
-  # The workers run without the flake eval cache: they contend for its one
-  # SQLite file, and AgentCTL already reuses a check run on an unchanged tree.
+  # Nix retains evaluated fixtures. Keep independent workers so the evaluator
+  # can recycle them between checks. Let nix-eval-jobs manage their memory:
+  # the former 1 GiB override made concurrent checks kill and retry each
+  # other even with ample free RAM. Avoid the shared SQLite evaluation cache.
   checkEvalWorkers = 3;
-  checkEvalWorkerMiB = 1024;
   loadCheckTargets = outputName: ''
     if ! _check_jobs=$(${pkgs.nix-eval-jobs}/bin/nix-eval-jobs \
         --flake "$_flake_dir#${outputName}.${system}" \
         --option accept-flake-config true \
         --option eval-cache false \
-        --workers ${toString checkEvalWorkers} --max-memory-size ${toString checkEvalWorkerMiB}); then
+        --workers ${toString checkEvalWorkers}); then
       echo "sinnix: failed to evaluate ${outputName}" >&2
       exit 1
     fi

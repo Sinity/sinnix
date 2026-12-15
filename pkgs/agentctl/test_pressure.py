@@ -7,27 +7,28 @@ from agentctl import exclusion, relief
 from agentctl.config import _pools
 
 
-def test_stalls_must_coincide_and_persist():
+def test_rolling_and_current_stalls_must_coincide():
     p = relief.Pressure()
-    for sec in range(60):
-        assert not p.due(sec, 6, 90, 2)
-    for sec in range(60, 120):
-        assert not p.due(sec, 23, 4, 2)
-    for sec in range(120, 130):
-        assert not p.due(sec, 14, 33, 5)
-    assert p.due(130, 14, 33, 5)
-    assert not p.due(131, 23, 80, 4)
-    # A gap in observations cannot substitute for ten seconds of pressure.
-    assert not p.due(190, 23, 80, 4)
-    for sec in range(191, 200):
-        assert not p.due(sec, 25, 0, 30)
-    assert p.due(200, 25, 0, 30)
+
+    def sample(sec, mem, io, app):
+        return p.due(sec, (mem, sec * 180000), (io, sec * 350000), (app, 0))
+
+    assert not sample(0, 0, 0, 0)
+    assert not sample(1, 6, 90, 0)
+    assert not sample(2, 23, 4, 0)
+    assert sample(3, 14, 33, 0)
+    for sec in range(4, 13):
+        assert not sample(sec, 14, 33, 0)
+    assert sample(13, 14, 33, 0)
+    assert not sample(30, 14, 33, 0)  # gap in observations
+    assert not p.due(31, (14, 5400000), (33, 10500000), (0, 0))  # stale averages
+    assert p.due(32, (14, 5500000), (0, 10500000), (25, 250000))
 
 
-def test_reads_full_avg10(tmp_path):
+def test_reads_full_avg10_and_total(tmp_path):
     path = tmp_path / "io.pressure"
     path.write_text("some avg10=90\nfull avg10=13.4 avg60=80 total=12345\n")
-    assert relief.full(path) == 13.4
+    assert relief.full(path) == (13.4, 12345)
 
 
 def group(path: Path, mib: int, procs="123\n"):

@@ -57,12 +57,12 @@ This is a local regression check; the scan operation's systemd accounting
 on a full scan remains the operational acceptance check (target <=1.5 times
 the resulting generation size).
 
-DuckDB sessions use a 1 GiB buffer and two workers, sized to the scan
-operation's 3G memory bound. Prefix judgments use disjoint lexical
-intervals so the join can spill when it cannot fit in memory. Writers spill to a private directory under
-`/mnt/nvme-1tb/development/scratch` that is removed when the statement ends. A failure for lack
-of memory names that limit and where it is set. Read-only queries run in
-DuckDB's safe mode and cannot write files.
+DuckDB chooses the buffer pool size and worker count for each session.
+Prefix judgments use disjoint lexical intervals so the join can spill to
+scratch. Writers use a private spill directory and remove it when the
+statement ends. An engine error retains DuckDB's own diagnostic. For
+SIGKILL check the pressure service and kernel logs to determine the cause.
+Read-only queries run in DuckDB's safe mode and cannot write files.
 
 ## Content fingerprints
 

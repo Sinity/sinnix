@@ -123,7 +123,8 @@ let
     export SINNIX_CLAUDE_PROFILE=${lib.escapeShellArg profile}
     # Tool commands and MCP servers run in their own scopes in
     # agent-tool.slice, stopped with the session that started them.
-    export CLAUDE_CODE_SHELL_PREFIX=${lib.escapeShellArg "${scriptPkgs.agent-tool-command}/bin/agent-tool-command"}
+    # A session can span switches. Resolve the active wrapper on each call.
+    export CLAUDE_CODE_SHELL_PREFIX=/run/current-system/sw/bin/agent-tool-command
     # Print mode stops background tasks (workflows, background agents) a
     # fixed time after the last turn and still exits 0. Inside an agentctl
     # job the job's declared deadline is the one deadline, so wait for them.

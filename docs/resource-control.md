@@ -3,9 +3,9 @@
 Ordinary builds can use idle CPU, memory and swap. The desktop gets
 priority during contention. Sustained stalls on the host and in applications
 trigger selective termination of disposable work. F9 stops that work on demand.
-An operation can also declare [unit properties](agentctl.md). The filesystem
-index scan and restore run in 3 GiB without swap because DuckDB otherwise
-sizes itself from the host. `verify_job_limits` checks explicit limits.
+An operation can also declare [unit properties](agentctl.md).
+`verify_job_limits` exercises explicit limits in a test job. The filesystem
+index uses [DuckDB's own resource settings](filesystem-index.md).
 
 ## Where things run
 
@@ -119,8 +119,9 @@ unswappable while desktop pages are still eligible for eviction. A shared
 soft memory limit can stall a supervisor on behalf of a child. Cargo
 selects its own worker count unless a caller or project specifies one.
 Explicit descriptor and invocation limits still apply. Direct agent shell
-commands retain a 6 GiB and 512 MiB swap limit per scope to contain
-pathological expansions before exec. Builds belong in declared operations.
+commands use the same pressure policy as builds. Their scopes cover argument
+expansion before exec, so a runaway shell can be stopped independently
+of the agent supervising it. Builds belong in declared operations.
 
 The shared compiler server launches workers in its own unit. Cache misses
 are charged there, outside the calling job's limits. The server takes the
@@ -204,15 +205,18 @@ workers retain memory but show very little pressure themselves.
 
 Once a second it reads the kernel's 10-second full PSI averages. It requires
 host memory stalls of at least 10% and either application I/O or application
-memory stalls of at least 25% for ten consecutive seconds. A gap over five
-seconds resets the observation. It stops the largest eligible group with
+memory stalls of at least 25%. It checks the same thresholds against
+the change in cumulative stall time over the latest sampling interval.
+This catches rapid growth without waiting another ten seconds and prevents
+a stale average from stopping fresh work. Gaps over five seconds invalidate
+the interval. It stops the largest eligible group with
 at least 512 MiB of resident anonymous and shared memory. If the Nix daemon has at least
 that much and exceeds the largest candidate, a disposable job running
 `nix build` goes first. The daemon accounts for all its builders together.
 Stopping a client withdraws its request and leaves the daemon, other
 clients and shared builds alone. The journal records the daemon total
-separately from the selected client. Another action
-requires fresh sustained pressure. Read `journalctl --user -u sinnix-pressure`
+separately from the selected client. Automatic actions are at least
+ten seconds apart and require fresh evidence of stalls. Read `journalctl --user -u sinnix-pressure`
 for the measurements, chosen units and any surviving groups.
 
 **F9** requests immediate relief through a file in the user's runtime

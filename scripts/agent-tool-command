@@ -69,8 +69,8 @@ fi
 # (agentOomScoreAdjust.work in flake/data/runtime-defaults.nix).
 echo 800 > /proc/self/oom_score_adj 2>/dev/null || true
 
-# Direct shell expansion can run away before exec. Keep the per-command
-# safeguard local. Heavy builds run via AgentCTL and do not enter this scope.
+# Keep expansion and descendants in the same disposable scope so the
+# pressure service and F9 can stop them even before the command execs.
 # Bind the command's lifetime to the agent. Use a fixed description because
 # systemd otherwise records the command text in the journal.
 agent_unit=${own#*/agent-cli.slice/}
@@ -81,5 +81,4 @@ case "$agent_unit" in
 esac
 exec systemd-run --user --scope --quiet --collect --expand-environment=no \
   --description="Agent tool command" --slice=agent-tool.slice \
-  -p MemoryMax=6G -p MemorySwapMax=512M \
   -p "BindsTo=$agent_unit" -p "After=$agent_unit" -- "${cmd[@]}"

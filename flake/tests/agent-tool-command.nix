@@ -26,7 +26,7 @@
           $run "cat /proc/self/cgroup > seq$i"
         done
         bash -c 'echo $$ > pid.outer; exec agent-tool-command "echo \$\$ > pid.inner"'
-        $run 'cg=$(cut -d: -f3 /proc/self/cgroup); cat /sys/fs/cgroup"$cg"/memory.{max,swap.max}' > limits
+        $run 'cg=$(cut -d: -f3 /proc/self/cgroup); cat /sys/fs/cgroup"$cg"/memory.{high,max,swap.max}' > limits
         $run 'exit 7'
         echo $? > status
         $run -- bash -c 'cat /proc/self/cgroup > argv'
@@ -126,8 +126,8 @@
               for scope in scopes:
                   assert leaf.match(scope), scope
 
-          with subtest("each command is bounded independently of its siblings"):
-              assert read(f"{out}/limits").splitlines() == [str(6 * 2**30), str(512 * 2**20)]
+          with subtest("each command can use available memory and swap"):
+              assert read(f"{out}/limits").splitlines() == ["max", "max", "max"]
 
           with subtest("a command keeps its PID, status, OOM rank and mark"):
               assert read(f"{out}/pid.outer") == read(f"{out}/pid.inner")

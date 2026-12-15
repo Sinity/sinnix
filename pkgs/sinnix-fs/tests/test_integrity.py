@@ -322,7 +322,7 @@ def test_nested_prefix_ledger_completes_with_a_bounded_buffer(tmp_path, monkeypa
     monkeypatch.setattr(
         fs,
         "DUCKDB_SETTINGS",
-        fs.DUCKDB_SETTINGS.replace(fs.DUCKDB_MEMORY_LIMIT, "256MiB"),
+        "SET memory_limit='256MiB'; SET threads=2; " + fs.DUCKDB_SETTINGS,
     )
     assert fs.ledger_run(tmp_path) == 0
     assert sql(db, "SELECT count(*) AS n FROM inherited_judgments") == [{"n": 360000}]
@@ -439,7 +439,9 @@ def test_scan_exclusion_is_a_component_boundary_not_a_lexical_prefix():
     assert fs.content_excluded("/realm/state/polylogue")
     assert fs.content_excluded("/realm/state/polylogue/inside")
     assert fs.content_excluded("/realm/state/polylogue-report") is None
-    assert fs.content_excluded("/mnt/nvme-1tb/state/polylogue/data/polylogue/index/index.db")
+    assert fs.content_excluded(
+        "/mnt/nvme-1tb/state/polylogue/data/polylogue/index/index.db"
+    )
     assert fs.content_excluded("/realm/tmp")
     assert fs.content_excluded("/mnt/nvme-1tb/development/scratch/anything")
     assert fs.content_excluded("/realm/tmp-other") is None
@@ -625,15 +627,19 @@ def test_repeated_physical_root_spellings_are_not_counted_twice(tmp_path, monkey
     assert json.loads(content.read_text())["path"] == str(root / "note.md")
 
 
-def test_all_internal_duckdb_sessions_have_bounded_buffers_and_workers(tmp_path):
+def test_internal_duckdb_sessions_use_the_engine_resource_defaults(tmp_path):
     fs = load()
-    db = tmp_path / "bounded.duckdb"
+    db = tmp_path / "defaults.duckdb"
     query = "SELECT current_setting('memory_limit'), current_setting('threads')"
     writer = fs.run_duckdb_file(db, "CREATE TABLE proof AS " + query, "budget")
     assert writer.returncode == 0, writer.stderr
     reader = fs.duckdb_query(db, query)
     assert reader.returncode == 0, reader.stderr
-    assert reader.stdout.strip() == "1.0 GiB|2"
+    default = subprocess.check_output(
+        ["duckdb", "-no-init", "-noheader", "-list", ":memory:", "-c", query],
+        text=True,
+    )
+    assert reader.stdout.strip() == default.strip()
     # The write/materialization route must apply the same policy as readers.
     stored = fs.duckdb_query(db, "SELECT * FROM proof")
     assert stored.returncode == 0, stored.stderr
@@ -686,11 +692,12 @@ def test_writers_spill_to_a_scratch_directory_removed_afterwards(
     assert sorted(path.name for path in db.parent.iterdir()) == ["spill.duckdb"]
 
 
-def test_a_memory_failure_names_the_limit_and_where_it_is_set(tmp_path, monkeypatch):
+def test_duckdb_diagnostics_distinguish_exhaustion_from_external_kill(
+    tmp_path, monkeypatch
+):
     """Fails if DuckDB running out of memory reads as an unexplained failure."""
     fs = load()
     monkeypatch.setattr(fs, "DUCKDB_SCRATCH_ROOT", tmp_path / "absent")
-    monkeypatch.setattr(fs, "DUCKDB_MEMORY_LIMIT", "16MiB")
     monkeypatch.setattr(
         fs, "DUCKDB_SETTINGS", "SET memory_limit='16MiB'; SET threads=1;"
     )
@@ -703,15 +710,14 @@ def test_a_memory_failure_names_the_limit_and_where_it_is_set(tmp_path, monkeypa
         "exhaust",
     )
     assert exhausted.returncode != 0
-    assert exhausted.stderr.startswith(
-        "DuckDB exceeded its memory limit of 16MiB (DUCKDB_MEMORY_LIMIT in "
-    )
     assert "Out of Memory Error" in exhausted.stderr
+    assert "MiB" in exhausted.stderr
 
-    killed = fs.name_memory_limit(subprocess.CompletedProcess(["duckdb"], -9, "", ""))
-    assert killed.stderr.startswith("DuckDB was killed (SIGKILL)")
-    assert "16MiB" in killed.stderr
-    unrelated = fs.name_memory_limit(
+    killed = fs.describe_exit(
+        subprocess.CompletedProcess(["duckdb"], -9, "", "details")
+    )
+    assert killed.stderr == "DuckDB was killed (SIGKILL).\ndetails"
+    unrelated = fs.describe_exit(
         subprocess.CompletedProcess(["duckdb"], 1, "", "Parser Error: syntax")
     )
     assert unrelated.stderr == "Parser Error: syntax"

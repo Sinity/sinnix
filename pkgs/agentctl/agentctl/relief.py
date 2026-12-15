@@ -12,34 +12,44 @@ from . import exclusion
 from .config import DEFAULT_CONFIG_PATH, _pools
 
 MIB = 1 << 20
-SUSTAIN = 10
+REASSESS = 10
 COOLDOWN = 20
 
 
-def full(path: Path) -> float:
-    """PSI percentage of time all runnable tasks were stalled, avg10."""
+def full(path: Path) -> tuple[float, int]:
+    """Full stalls as the kernel's ten-second average and cumulative µs."""
     for line in path.read_text().splitlines():
         if line.startswith("full "):
-            return float(dict(item.split("=") for item in line.split()[1:])["avg10"])
+            fields = dict(item.split("=") for item in line.split()[1:])
+            return float(fields["avg10"]), int(fields["total"])
     raise ValueError(f"no full pressure in {path}")
+
+
+def distressed(memory: float, app_io: float, app_memory: float) -> bool:
+    return memory >= 10 and (app_io >= 25 or app_memory >= 25)
 
 
 class Pressure:
     def __init__(self):
-        self.since = None
-        self.last = None
+        self.previous = None
+        self.next_action = 0
 
-    def due(self, now: float, memory: float, app_io: float, app_memory: float) -> bool:
-        # A saturated disk alone is common. Also catch pure memory stalls
-        # when there is little physical I/O (compressed swap).
-        if memory < 10 or (app_io < 25 and app_memory < 25):
-            self.since = None
-        elif self.since is None or now - self.last > 5:
-            self.since = now
-        self.last = now
-        if self.since is None or now - self.since < SUSTAIN:
+    def due(self, now: float, memory, app_io, app_memory) -> bool:
+        averages, totals = zip(memory, app_io, app_memory)
+        previous = self.previous
+        self.previous = now, totals
+        if previous is None or now < self.next_action or not distressed(*averages):
             return False
-        self.since = None
+        then, old = previous
+        elapsed = now - then
+        if not 0 < elapsed <= 5:
+            return False
+        # avg10 already smooths bursts. Require matching stalls in the
+        # latest interval so a fading average cannot kill new work.
+        recent = [(a - b) / (elapsed * 10_000) for a, b in zip(totals, old)]
+        if not distressed(*recent):
+            return False
+        self.next_action = now + REASSESS
         return True
 
 
@@ -235,9 +245,7 @@ def run(
                     continue
                 if not pressure.due(time.monotonic(), memory, app_io, app_memory):
                     continue
-                reason = (
-                    f"pressure memory={memory} app_io={app_io} app_memory={app_memory}"
-                )
+                reason = f"pressure memory={memory[0]} app_io={app_io[0]} app_memory={app_memory[0]}"
             victims = targets(agent, pools, manual, daemon=daemon)
             if not victims and not manual:
                 continue

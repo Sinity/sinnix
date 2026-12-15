@@ -65,19 +65,9 @@ def safe(value):
     return value
 
 
-# DuckDB otherwise sizes buffers and workers from the whole host, even inside
-# the unit's memory boundary. The fs_index_scan and fs_index_restore
-# operations run in a 3G envelope with no swap (unit_properties in
-# .agentctl/project.toml). Give the buffer manager 1 GiB
-# so the remaining envelope covers allocations outside that manager, the
-# scanning Python process and file metadata; the buffer limit is not a
-# bound on the complete process working set.
-#
-# A bounded buffer manager is not sufficient for pipe input: DuckDB retains
-# its pipe-read buffers outside spillable memory. Use seekable temporary
-# scan files (the retained October scan was measured to fit with file input).
-DUCKDB_MEMORY_LIMIT = "1GiB"
-DUCKDB_SETTINGS = f"SET memory_limit='{DUCKDB_MEMORY_LIMIT}'; SET threads=2; SET preserve_insertion_order=false;"
+# Let DuckDB size its buffer pool and workers. Seekable scan inputs let
+# it spill to scratch instead of retaining pipe buffers outside the pool.
+DUCKDB_SETTINGS = "SET preserve_insertion_order=false;"
 # Outside a managed job, keep large temporary data on the scratch volume.
 # Without that volume, use the unpublished generation beside its database.
 DUCKDB_SCRATCH_ROOT = Path(
@@ -95,23 +85,11 @@ def scratch_root(fallback: Path) -> Path:
     return fallback
 
 
-def name_memory_limit(
-    result: subprocess.CompletedProcess,
-) -> subprocess.CompletedProcess:
-    """Make a memory failure say which limit was hit and where it is set."""
+def describe_exit(result: subprocess.CompletedProcess) -> subprocess.CompletedProcess:
+    # SIGKILL alone cannot distinguish F9, pressure relief and kernel OOM.
+    # Keep DuckDB's own diagnostics, including its actual buffer limit.
     if result.returncode == -9:
-        reason = (
-            "DuckDB was killed (SIGKILL), most likely by the memory limit of the "
-            f"unit running it; its own limit is {DUCKDB_MEMORY_LIMIT}"
-        )
-    elif result.returncode and "Out of Memory Error" in (result.stderr or ""):
-        reason = f"DuckDB exceeded its memory limit of {DUCKDB_MEMORY_LIMIT}"
-    else:
-        return result
-    result.stderr = (
-        f"{reason} (DUCKDB_MEMORY_LIMIT in sinnix_fs/inventory.py, sized to the "
-        f"MemoryMax of the fs_index_scan operation).\n{result.stderr or ''}"
-    )
+        result.stderr = f"DuckDB was killed (SIGKILL).\n{result.stderr or ''}"
     return result
 
 
@@ -138,7 +116,7 @@ def run_duckdb_file(
     try:
         command = ["duckdb", "-bail", "-no-init", str(db), "-f", str(script)]
         if producer is None:
-            return name_memory_limit(
+            return describe_exit(
                 subprocess.run(command, text=True, capture_output=True, check=False)
             )
         # SQL comes from -f; inherited pipe descriptors carry the scan rows.
@@ -163,7 +141,7 @@ def run_duckdb_file(
                 process.kill()
                 process.communicate()
                 raise
-            return name_memory_limit(
+            return describe_exit(
                 subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
             )
     finally:
@@ -172,7 +150,7 @@ def run_duckdb_file(
 
 
 def duckdb_query(db: Path, sql: str) -> subprocess.CompletedProcess:
-    return name_memory_limit(
+    return describe_exit(
         subprocess.run(
             [
                 "duckdb",
@@ -1964,7 +1942,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_query(args: argparse.Namespace) -> int:
     generation = resolve_generation(args.index_dir)
     # Read-only databases still permit external COPY writes. Safe mode locks
-    # external access off. Set budgets before safe mode locks configuration;
+    # external access off. Apply settings before safe mode locks configuration;
     # never execute caller SQL until safe mode is enabled. Skip user init files.
     proc = subprocess.run(
         [
