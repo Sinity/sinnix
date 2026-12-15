@@ -229,10 +229,15 @@ def test_export_modes_keep_head_patch_and_extras_separate(tmp_path: Path) -> Non
         server, "projects.export", {"target": {"project": "fixture"}, "max_bytes": 1}
     )
     assert refusal["error"]["code"] == "response_bound"
+    assert refusal["error"]["details"]["available_modes"] == []
+    refusal = call(
+        server,
+        "projects.export",
+        {"target": {"project": "fixture"}, "mode": "full", "max_bytes": 1},
+    )
     assert refusal["error"]["details"]["available_modes"] == [
         "tracked",
         "tracked+untracked",
-        "full",
     ]
 
 

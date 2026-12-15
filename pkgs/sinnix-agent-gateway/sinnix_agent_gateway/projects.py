@@ -34,13 +34,18 @@ class ProjectPreconditionError(ProjectError):
 
 
 class ProjectExportSizeError(ProjectError):
-    def __init__(self, size: int, count: int, max_bytes: int, max_files: int):
+    def __init__(
+        self, size: int, count: int, max_bytes: int, max_files: int, mode: str
+    ):
+        modes = ["tracked", "tracked+untracked", "full"]
         self.details = {
             "measured_bytes": size,
             "file_count": count,
             "max_bytes": max_bytes,
             "max_files": max_files,
-            "available_modes": ["tracked", "tracked+untracked", "full"],
+            "mode": mode,
+            # Only strictly smaller representations can satisfy the same bound.
+            "available_modes": modes[: modes.index(mode)],
         }
         super().__init__("checkout export exceeds its byte or file bound")
 
@@ -909,7 +914,7 @@ class ProjectService:
             total += patch.stat().st_size
             count = len(entries) + len(selected)
             if total > max_bytes or count > max_files:
-                raise ProjectExportSizeError(total, count, max_bytes, max_files)
+                raise ProjectExportSizeError(total, count, max_bytes, max_files, mode)
             rows = []
 
             written = patch.stat().st_size
@@ -955,7 +960,7 @@ class ProjectService:
                         written += len(chunk)
                         if written > max_bytes:
                             raise ProjectExportSizeError(
-                                written, count, max_bytes, max_files
+                                written, count, max_bytes, max_files, mode
                             )
                         digest.update(chunk)
                         if component == "extras.zip":

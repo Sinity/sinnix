@@ -148,8 +148,8 @@ otherwise reads name a checkout id from `projects.list`.
   submodules are explicitly refused. Export applies no private/secret classifier.
   `max_files` (default 20,000) and `max_bytes` (default 64,000,000, counting
   uncompressed source plus patch bytes) refuse the complete export with
-  `response_bound`, measured sizes and available modes. They never paginate or
-  truncate it. Repeated unchanged exports produce identical ZIP bytes.
+  `response_bound`, measured sizes and the narrower modes still available.
+  They never paginate or truncate it. Repeated unchanged exports produce identical ZIP bytes.
 - `projects.change` with `change.operation: apply_patch` can include
   `change.verification: {operation, operation_args}` to enqueue a declared
   operation through the same owner as `operations.run`. The result includes
