@@ -254,6 +254,24 @@ def test_hourly_persist_releases_the_cut_after_a_failed_archive(fixture_config, 
     assert not config.state_file("persist-hourly.last-success").exists()
 
 
+def test_hourly_persist_seeds_its_cache_past_an_interrupted_seed(fixture_config, host):
+    """A seed copy that died part way must not block later runs."""
+    config_path, config = fixture_config
+    hourly_persist_setup(config, host)
+    repository_config = config.repository("persist").path / "config"
+    repository_id = next(
+        line.split(" ")[2]
+        for line in repository_config.read_text().splitlines()
+        if line.startswith("id = ")
+    )
+    write_files(config.cache_directory / repository_id, {"config": "seeded", "files": "cache"})
+    write_files(config.hourly_cache_directory / f".seed-{repository_id}", {"config": "partial"})
+    assert run(config_path, "hourly-persist") == 0
+    target = config.hourly_cache_directory / repository_id
+    assert (target / "files").read_text() == "cache"
+    assert not [p for p in config.hourly_cache_directory.iterdir() if p.name.startswith(".seed-")]
+
+
 def test_sinex_stores_archive_and_daily_marker(fixture_config, host):
     config_path, config = fixture_config
     [store] = config.jobs["sinex_store_paths"]

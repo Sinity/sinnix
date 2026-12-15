@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -245,10 +246,20 @@ def _seed_hourly_cache(config: BackupConfig, repository_config: Path) -> None:
     repository_id = lines[0].split(" ")[2]
     target = config.hourly_cache_directory / repository_id
     seed = config.cache_directory / repository_id
-    if repository_id and not target.exists() and seed.is_dir():
-        staging = config.hourly_cache_directory / f".seed-{repository_id}"
-        shutil.copytree(seed, staging, symlinks=True)
-        staging.rename(target)
+    if not repository_id or target.exists() or not seed.is_dir():
+        return
+    # The caller holds the Borg lock, so any staging left here belongs to an
+    # earlier run that died part way; it never became the cache.
+    for stale in config.hourly_cache_directory.glob(f".seed-{repository_id}*"):
+        shutil.rmtree(stale)
+    staging = Path(
+        tempfile.mkdtemp(prefix=f".seed-{repository_id}-", dir=config.hourly_cache_directory)
+    )
+    try:
+        shutil.copytree(seed, staging / "cache", symlinks=True)
+        (staging / "cache").rename(target)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def archive_hourly_persist(config: BackupConfig) -> int:

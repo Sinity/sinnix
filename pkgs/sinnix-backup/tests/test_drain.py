@@ -1099,3 +1099,39 @@ def test_a_drain_skips_a_queued_snapshot_deleted_by_count(backup_root, monkeypat
     created = [cmd for cmd in host.commands() if cmd[:2] == ["borg", "create"]]
     assert len(created) == 1
     assert any("::realm-" + newest.name in part for part in created[0])
+
+
+def test_a_drain_unmounts_its_bind_only_while_holding_the_lock(backup_root, monkeypatch):
+    """Between snapshots another job may hold the lock and mount its own input
+    at the same bind path; the drain must not unmount it from there."""
+    config_path, config = write_fixture_config(backup_root)
+    host = FakeHost(backup_root, config.lock_path)
+    host.apply(monkeypatch)
+    monkeypatch.setenv("TMPDIR", str(config.scratch_directory))
+    pressure = backup_root / "io-pressure"
+    pressure.write_text(SETTLED)
+    monkeypatch.setattr(drain, "IO_PRESSURE", pressure)
+    source = config.source("realm")
+    repo = config.repository("realm").path
+    repo.parent.mkdir(parents=True, exist_ok=True)
+    borg_output("init", "--encryption=none", str(repo))
+    source.snapshot_directory.mkdir(parents=True)
+    host.snapshot(source.snapshot_directory, "realm.20260401T000000+0000", {"f": "1"})
+    unlocked = []
+    unmount = drain._unmount
+
+    def checked_unmount(bind_path):
+        descriptor = os.open(config.lock_path, os.O_WRONLY | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            unlocked.append(bind_path)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(descriptor)
+        unmount(bind_path)
+
+    monkeypatch.setattr(drain, "_unmount", checked_unmount)
+    assert cli.main(["drain", "realm", "--config", str(config_path)]) == 0
+    assert unlocked == []

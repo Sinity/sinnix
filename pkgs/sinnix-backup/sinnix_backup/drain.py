@@ -180,7 +180,11 @@ def drain(config: BackupConfig, label: str) -> int:
 
             retire_acknowledged_snapshots(config, source, latest, lock)
         finally:
-            _unmount(bind_path)
+            # Each snapshot's archive unmounts its own bind under the lock.
+            # Between snapshots another job may hold the lock and have its
+            # input mounted at the same path, so only a holder unmounts.
+            if lock.taken:
+                _unmount(bind_path)
             lock.release()
     return 0
 
