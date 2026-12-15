@@ -344,6 +344,11 @@ def snapshot(root, boot, proc, runtime):
         SNAPSHOTS_TO_KEEP:
     ]:
         expired.unlink()
+    # A snapshot interrupted by the end of an earlier boot leaves its
+    # temporary file behind; nothing can complete it any more.
+    for abandoned in root.glob(".snapshot-*.json.atomic-tmp-*"):
+        if f"-{boot}.json." not in abandoned.name:
+            abandoned.unlink(missing_ok=True)
     print(
         f"Saved {len(kitty)} Kitty windows, Chrome {'open' if chrome else 'closed'}, {len(jobs)} jobs."
     )
@@ -360,6 +365,16 @@ def read_snapshot(root, boot):
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return None
+
+
+def lua_string(value):
+    """Quote *value* as a Lua string literal for `hyprctl eval`."""
+    escaped = "".join(
+        f"\\{ord(char):03d}" if char in '"\\' or ord(char) < 32 or ord(char) == 127
+        else char
+        for char in value
+    )
+    return f'"{escaped}"'
 
 
 def single_line(value):
@@ -486,25 +501,33 @@ def restore(root, boot, runtime, executable):
             ["kitty", "--class", window["class"], "--session", str(path)]
         )
         workspace = window["workspace"]
+        rules = ""
         if type(workspace) is int and workspace > 0:
-            command = f"[workspace {workspace} silent] {command}"
+            rules = f", {{ workspace = {lua_string(f'{workspace} silent')} }}"
         else:
             receipt["errors"].append(
                 f"Kitty window {number + 1} has no matched numbered workspace"
             )
+        # Hyprland's Lua configuration accepts only Lua dispatcher expressions.
+        expression = f"hl.dispatch(hl.dsp.exec_cmd({lua_string(command)}{rules}))"
         try:
-            if call("hyprctl", "dispatch", "exec", command) != "ok":
-                raise RuntimeError("Hyprland refused the launch")
+            answer = call("hyprctl", "eval", expression)
+            if answer != "ok":
+                raise RuntimeError(answer or "Hyprland refused the launch")
             receipt["kitty_windows_started"] += 1
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            receipt["errors"].append(f"Kitty window {number + 1} could not be started")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            receipt["errors"].append(
+                f"Kitty window {number + 1} could not be started: {single_line(str(error))}"
+            )
         put_json(receipt_path, receipt)
     if saved["chrome"]:
         try:
             call("sinnix-chrome")
             receipt["chrome_started"] = True
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            receipt["errors"].append("Chrome could not be started")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            receipt["errors"].append(
+                f"Chrome could not be started: {single_line(str(error))}"
+            )
         put_json(receipt_path, receipt)
     for job in interrupted_jobs(saved["jobs"]):
         receipt["jobs"].append(job)

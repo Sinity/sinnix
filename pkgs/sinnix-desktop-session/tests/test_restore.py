@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -17,6 +18,17 @@ session = importlib.util.module_from_spec(
     importlib.util.spec_from_loader(LOADER.name, LOADER)
 )
 LOADER.exec_module(session)
+LAUNCH = re.compile(
+    r'hl\.dispatch\(hl\.dsp\.exec_cmd\((?P<command>"(?:[^"\\]|\\\d{3})*")'
+    r'(?:, \{ workspace = (?P<rule>"[^"]*") \})?\)\)'
+)
+
+
+def lua_value(literal):
+    """Decode the Lua decimal escapes the launcher writes."""
+    return re.sub(r"\\(\d{3})", lambda m: chr(int(m[1])), literal[1:-1])
+
+
 BOOT = "a" * 32
 PREVIOUS = "b" * 32
 CLAUDE = "11111111-1111-4111-8111-111111111111"
@@ -191,14 +203,15 @@ def test_snapshot_restore_native_session_grammar(tmp_path, monkeypatch, desktop)
         {**snapshot, "boot_id": BOOT, "kitty": [], "chrome": False},
     )
     session.restore(root, BOOT, runtime, "/fixture/desktop-session")
-    launches = [
-        argv[3] for argv in commands if argv[:3] == ("hyprctl", "dispatch", "exec")
+    expressions = [argv[2] for argv in commands if argv[:2] == ("hyprctl", "eval")]
+    parsed = [LAUNCH.fullmatch(expression) for expression in expressions]
+    assert all(parsed), expressions
+    assert [lua_value(match["rule"]) for match in parsed] == [
+        "3 silent",
+        "7 silent",
+        "3 silent",
     ]
-    assert [command.split("]")[0] for command in launches] == [
-        "[workspace 3 silent",
-        "[workspace 7 silent",
-        "[workspace 3 silent",
-    ]
+    launches = [lua_value(match["command"]) for match in parsed]
     # Ask the actual Kitty parser for its parsed program arguments, not just
     # whether the file happens to contain an ID or a directory.
     parse = """
@@ -338,3 +351,58 @@ def test_terminal_resumes_inside_the_captured_shell(
         session.reopen_terminal(tmp_path / "gone", harness, ident)
         assert Path.cwd() == tmp_path
         assert commands[-1] == (shell, [shell])
+
+
+def test_lua_string_round_trips_quotes_and_control_characters():
+    value = 'kitty --session "/run/a b"\\x\n'
+    literal = session.lua_string(value)
+    assert "\n" not in literal and literal.count('"') == 2
+    assert lua_value(literal) == value
+
+
+def test_restore_reports_hyprland_refusal(tmp_path, monkeypatch, desktop):
+    proc, clients = desktop
+
+    def call(*argv):
+        if argv == ("hyprctl", "-j", "clients"):
+            return json.dumps(clients)
+        if argv[:3] == ("agentctl", "job", "list"):
+            return "[]"
+        if argv[:2] == ("hyprctl", "eval"):
+            raise RuntimeError("error: unknown effect")
+        return "ok"
+
+    monkeypatch.setattr(session, "call", call)
+    root, runtime = tmp_path / "state", tmp_path / "run"
+    runtime.mkdir()
+    session.snapshot(root, PREVIOUS, proc, runtime)
+    session.restore(root, BOOT, runtime, "/fixture/desktop-session")
+    receipt = session.get_json(root / "restore.json")
+    assert receipt["kitty_windows_started"] == 0
+    assert receipt["errors"][0] == (
+        "Kitty window 1 could not be started: error: unknown effect"
+    )
+
+
+def test_snapshot_removes_temporaries_left_by_an_earlier_boot(
+    tmp_path, monkeypatch, desktop
+):
+    proc, clients = desktop
+
+    def call(*argv):
+        if argv == ("hyprctl", "-j", "clients"):
+            return json.dumps(clients)
+        if argv[:3] == ("agentctl", "job", "list"):
+            return "[]"
+        return "active"
+
+    monkeypatch.setattr(session, "call", call)
+    root = tmp_path / "state"
+    root.mkdir()
+    stale = root / f".snapshot-1-{PREVIOUS}.json.atomic-tmp-0123"
+    current = root / f".snapshot-2-{BOOT}.json.atomic-tmp-4567"
+    stale.write_text("{")
+    current.write_text("{")
+    session.snapshot(root, BOOT, proc, tmp_path)
+    assert not stale.exists()
+    assert current.exists()
