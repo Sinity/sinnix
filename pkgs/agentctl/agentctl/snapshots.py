@@ -105,9 +105,7 @@ def _slot(project_id: str, preferred: int) -> Iterator[int]:
         for slot in order if not blocking else order[:1]:
             handle = _lock_path(project_id, slot).open("a")
             try:
-                fcntl.flock(
-                    handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
-                )
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
             except BlockingIOError:
                 handle.close()
                 continue
@@ -148,7 +146,9 @@ def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> None:
             owned=True,
         )
         # Ignored files (build output, caches) stay for the next job.
-        _git(path, "clean", "-d", "--force", "--quiet", timeout=CHECKOUT_TIMEOUT_SECONDS)
+        _git(
+            path, "clean", "-d", "--force", "--quiet", timeout=CHECKOUT_TIMEOUT_SECONDS
+        )
     if _git(path, "rev-parse", "HEAD^{tree}") != snapshot["tree"] or _git(
         path, "status", "--porcelain=v1", "--untracked-files=all"
     ):

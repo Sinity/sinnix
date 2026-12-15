@@ -487,7 +487,9 @@ def test_write_is_attributed_to_caller_never_store_identity(stock, monkeypatch):
 
     monkeypatch.setattr(beads, "_request", record)
     created = beads.write(
-        "fx", "createIssue", {"title": "Zeta", "issue_type": "task", "priority": 3},
+        "fx",
+        "createIssue",
+        {"title": "Zeta", "issue_type": "task", "priority": 3},
         actor=AGENT,
     )
     assert created["id"].startswith("fx-")
@@ -500,7 +502,9 @@ def test_write_is_attributed_to_caller_never_store_identity(stock, monkeypatch):
 def test_write_without_authenticated_actor_is_refused(stock, actor):
     beads, _, _ = stock
     with pytest.raises(BeadsError) as refused:
-        beads.write("fx", "createIssue", {"title": "Eta", "issue_type": "task"}, actor=actor)
+        beads.write(
+            "fx", "createIssue", {"title": "Eta", "issue_type": "task"}, actor=actor
+        )
     assert refused.value.code == "invalid_request"
 
 

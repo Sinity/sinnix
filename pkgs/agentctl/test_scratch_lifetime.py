@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 from agentctl import owners, pueue, run
-from test_run import outcome_of, user_manager, write_launch
 from conftest import child_environment
+from test_run import outcome_of, user_manager, write_launch
 
 
 def scratch_launch(tmp_path, monkeypatch, **overrides):
@@ -362,7 +362,9 @@ def test_a_retry_reclaims_only_the_directory_an_attempt_recorded_creating(tmp_pa
     assert not run._created_here(record, scratch)
     observed = scratch.lstat()
     record.write_text(
-        json.dumps({"path": str(scratch), "dev": observed.st_dev, "ino": observed.st_ino})
+        json.dumps(
+            {"path": str(scratch), "dev": observed.st_dev, "ino": observed.st_ino}
+        )
     )
     assert run._created_here(record, scratch)
     scratch.rmdir()

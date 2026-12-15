@@ -514,7 +514,9 @@ class BeadsService:
         anyone else.
         """
         if not isinstance(actor, str) or not actor.strip():
-            raise BeadsError("Beads write has no authenticated actor", "invalid_request")
+            raise BeadsError(
+                "Beads write has no authenticated actor", "invalid_request"
+            )
         claimed = body.get("actor")
         if claimed is not None and claimed != actor:
             raise BeadsError(

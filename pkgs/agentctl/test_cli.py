@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import subprocess
 import sys
@@ -1305,10 +1304,14 @@ def test_job_wait_reports_host_pressure_per_interval_and_the_job_peak(
     lines = [
         line for line in capsys.readouterr().err.splitlines() if "pressure" in line
     ]
-    assert lines == [
-        "waiting: pressure memory some 12.5% full 4.2%, io some 30.0% full 20.0%; "
-        "job memory 812 MiB"
-    ] * 2
+    assert (
+        lines
+        == [
+            "waiting: pressure memory some 12.5% full 4.2%, io some 30.0% full 20.0%; "
+            "job memory 812 MiB"
+        ]
+        * 2
+    )
     assert units and units[0].startswith("agentctl-")
 
     log = Path(read_launch(cli_config, fake_pueue.task(task_id))["log_path"])

@@ -174,18 +174,19 @@
         sinnix-capture.name = "sinnix-capture";
         agentctl = {
           name = "agentctl";
-          extraInputs = builtins.filter (
-            p:
-            lib.elem (p.pname or (lib.getName p)) [
-              "git"
-              "beads"
-              "beads-with-dolt"
-              "pueue"
-            ]
-          ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies
-          # Build-output eviction and checkout cleanup retire compiler
-          # targets through the selector, as the host's units do.
-          ++ [ sinnixScriptRegistry.packageSet.sinnix-cargo-target ];
+          extraInputs =
+            builtins.filter (
+              p:
+              lib.elem (p.pname or (lib.getName p)) [
+                "git"
+                "beads"
+                "beads-with-dolt"
+                "pueue"
+              ]
+            ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies
+            # Build-output eviction and checkout cleanup retire compiler
+            # targets through the selector, as the host's units do.
+            ++ [ sinnixScriptRegistry.packageSet.sinnix-cargo-target ];
         };
       };
       suite =

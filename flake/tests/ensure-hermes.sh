@@ -31,7 +31,9 @@ test "$(cat "$HERMES_HOME/.env")" = example
 export HERMES_HOME="$root/h2" HERMES_INSTALL_DIR="$root/h2/hermes-agent"
 mkdir -p "$HERMES_INSTALL_DIR"
 echo precious >"$HERMES_INSTALL_DIR/data"
-if "$ensure" 2>/dev/null; then echo "unrecognized dir accepted" >&2; exit 1; fi
+if "$ensure" 2>/dev/null; then
+  echo "unrecognized dir accepted" >&2; exit 1
+fi
 test "$(cat "$HERMES_INSTALL_DIR/data")" = precious
 
 # A linked worktree (.git is a file) of a different repository survives.
@@ -42,7 +44,9 @@ export HERMES_HOME="$root/h3" HERMES_INSTALL_DIR="$root/h3/hermes-agent"
 mkdir -p "$HERMES_HOME"
 git -C "$other" worktree add -q "$HERMES_INSTALL_DIR"
 echo work >"$HERMES_INSTALL_DIR/edit"
-if "$ensure" 2>/dev/null; then echo "foreign worktree accepted" >&2; exit 1; fi
+if "$ensure" 2>/dev/null; then
+  echo "foreign worktree accepted" >&2; exit 1
+fi
 test "$(cat "$HERMES_INSTALL_DIR/edit")" = work
 
 echo ok

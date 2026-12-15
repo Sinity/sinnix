@@ -2513,7 +2513,16 @@ def test_a_job_started_inside_a_live_share_passes_a_waiting_measurement(
 
 def _git_fixture(path: Path, *arguments: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", *arguments],
+        [
+            "git",
+            "-C",
+            str(path),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            *arguments,
+        ],
         check=True,
         capture_output=True,
         text=True,
@@ -2567,7 +2576,11 @@ def test_snapshot_job_keeps_exact_source_while_the_checkout_is_edited(
     launch = _snapshot_launch(
         tmp_path,
         origin,
-        ["sh", "-c", 'cat value new > "$TMPDIR/../seen"; mkdir -p ../target; echo kept > ../target/cache'],
+        [
+            "sh",
+            "-c",
+            'cat value new > "$TMPDIR/../seen"; mkdir -p ../target; echo kept > ../target/cache',
+        ],
     )
     # The capture changed nothing the writer owns.
     assert _git_fixture(origin, "status", "--porcelain=v1") == status_before
@@ -2591,15 +2604,17 @@ def test_snapshot_job_keeps_exact_source_while_the_checkout_is_edited(
     # failure is a failure bound to its own exact tree.
     _git_fixture(origin, "add", "-A")
     _git_fixture(origin, "commit", "-q", "-m", "next")
-    launch = _snapshot_launch(
-        tmp_path, origin, ["sh", "-c", "grep -q requested value"]
-    )
+    launch = _snapshot_launch(tmp_path, origin, ["sh", "-c", "grep -q requested value"])
     later = json.loads(launch.read_text())["source_snapshot"]
     assert main([str(launch)]) != 0
     outcome = outcome_of(tmp_path)
     assert outcome["outcome"] == "failed"
     assert outcome["execution_receipt"]["binding"] == "snapshot"
-    assert outcome["execution_receipt"]["snapshot"]["tree"] == later["tree"] != snapshot["tree"]
+    assert (
+        outcome["execution_receipt"]["snapshot"]["tree"]
+        == later["tree"]
+        != snapshot["tree"]
+    )
     assert (checkout / "target" / "cache").read_text() == "kept\n"
     assert not (checkout / "pkg" / "new").exists() or later["tree"] != snapshot["tree"]
     worktree_list = _git_fixture(origin, "worktree", "list", "--porcelain")
@@ -2619,7 +2634,7 @@ def test_snapshot_job_that_changes_its_own_source_is_not_bound(
 
     # The next job gets a clean checkout of its own snapshot again.
     launch = _snapshot_launch(
-        tmp_path, integration_checkout, ["sh", "-c", "test \"$(cat value)\" = committed"]
+        tmp_path, integration_checkout, ["sh", "-c", 'test "$(cat value)" = committed']
     )
     assert main([str(launch)]) == 0
     assert outcome_of(tmp_path)["execution_receipt"]["binding"] == "snapshot"

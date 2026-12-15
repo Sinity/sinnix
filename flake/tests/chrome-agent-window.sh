@@ -350,9 +350,9 @@ assert_bulk_text() {
   env PATH="$fixture_root/bin:$PATH" FAKE_STATE="$state" FAKE_CDP_SCENARIO=match \
     "$helper" inject-text agent-target --selector '[contenteditable=true]' --text-file "$state/prompt.txt" \
     >"$state/stdout" 2>"$state/stderr" || {
-    cat "$state/stderr" >&2
-    return 1
-  }
+      cat "$state/stderr" >&2
+      return 1
+    }
   cmp "$state/prompt.txt" "$state/inserted-text"
   jq -se 'length == 2 and .[0].method == "Runtime.evaluate" and .[1].method == "Input.insertText"' \
     "$state/requests.jsonl" >/dev/null

@@ -398,7 +398,11 @@ def test_cache_eviction_keeps_a_target_a_release_build_holds(
         try:
             fcntl.flock(held, fcntl.LOCK_EX)
             applied = build_output.expire(
-                config, idle_days=0, apply=True, roots=[worktrees], paths=[worktrees / "old"]
+                config,
+                idle_days=0,
+                apply=True,
+                roots=[worktrees],
+                paths=[worktrees / "old"],
             )
         finally:
             build_output._held_locks = real_held_locks

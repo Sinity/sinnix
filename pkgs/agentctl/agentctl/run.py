@@ -42,9 +42,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from contextlib import contextmanager
 from typing import Any, Iterator, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
@@ -984,7 +984,9 @@ def _run(
                     log_path.write_text(f"could not stop previous unit {unit}\n")
                     return refused(scratch_error=error)
     if launch.get("source_error"):
-        log_path.write_text(f"could not check out the source snapshot: {launch['source_error']}\n")
+        log_path.write_text(
+            f"could not check out the source snapshot: {launch['source_error']}\n"
+        )
         return refused()
     if not Path(launch["working_directory"]).is_dir():
         log_path.write_text(

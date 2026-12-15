@@ -68,7 +68,11 @@ def interval_line(view: Mapping[str, Any]) -> str:
     ]
     unit = job_unit(view) if view.get("phase") == "running" else None
     memory = unit_memory(unit) if unit else None
-    job = f"job memory {memory // 2**20} MiB" if memory is not None else "job memory unavailable"
+    job = (
+        f"job memory {memory // 2**20} MiB"
+        if memory is not None
+        else "job memory unavailable"
+    )
     return f"waiting: pressure {', '.join(parts)}; {job}"
 
 

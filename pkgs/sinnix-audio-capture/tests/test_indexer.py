@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 import pytest
-
 from sinnix_audio_capture import indexer
 from sinnix_audio_capture.indexer import (
     SpeechSpan,

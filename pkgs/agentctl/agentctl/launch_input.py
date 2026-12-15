@@ -270,7 +270,10 @@ def write_input(
     # untouched.  launch inputs retain their crash-durable file and directory
     # fsync contract and private mode.
     payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
-    if submission and len(payload) > MAX_LAUNCH_INPUT_BYTES - LAUNCH_INPUT_RESERVE_BYTES:
+    if (
+        submission
+        and len(payload) > MAX_LAUNCH_INPUT_BYTES - LAUNCH_INPUT_RESERVE_BYTES
+    ):
         raise QueueInputError(
             f"launch input of {len(payload)} bytes exceeds the "
             f"{MAX_LAUNCH_INPUT_BYTES - LAUNCH_INPUT_RESERVE_BYTES}-byte submission bound"

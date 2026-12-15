@@ -701,7 +701,11 @@ def start_operation(
                 "descriptor": project.digest,
                 "assignments": list(assignments),
                 **({"unit_limits": limits} if limits else {}),
-                **({"source": operation.source} if operation.source != "checkout" else {}),
+                **(
+                    {"source": operation.source}
+                    if operation.source != "checkout"
+                    else {}
+                ),
             },
             sort_keys=True,
         ).encode()
@@ -1124,7 +1128,14 @@ def _retain_terminal(
     retained.setdefault("queue_task_id", view["task_id"])
     observed = {
         key: view[key]
-        for key in ("phase", "terminal", "exit_code", "result", "started_at", "ended_at")
+        for key in (
+            "phase",
+            "terminal",
+            "exit_code",
+            "result",
+            "started_at",
+            "ended_at",
+        )
     }
     if view["attempt"] == 0:
         # The queue is the only owner of this terminal observation.
@@ -1300,9 +1311,7 @@ def retry(
             # the same admission as a start.
             lock = admitted.enter_context(_label_lock(config, task.label).open("a"))
             fcntl.flock(lock, fcntl.LOCK_EX)
-            active = [
-                other for other in _unfinished(task.label) if other != task_id
-            ]
+            active = [other for other in _unfinished(task.label) if other != task_id]
             if active:
                 raise job_queries.JobError(
                     f"{task.label} is a singleton and task(s) {active} are still active"

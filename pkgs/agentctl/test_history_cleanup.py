@@ -280,9 +280,7 @@ def test_cleanup_retains_queue_terminal_of_an_allocated_attempt_without_outcome(
     fake_pueue._set(task.task_id, started_at=(begun - timedelta(seconds=1)).isoformat())
     artifacts.begin(read_launch(config, task), "fixture-input")
     fake_pueue.fail(task.task_id, exit_code=137)
-    fake_pueue._set(
-        task.task_id, ended_at=(begun + timedelta(minutes=1)).isoformat()
-    )
+    fake_pueue._set(task.task_id, ended_at=(begun + timedelta(minutes=1)).isoformat())
     job_id = job_queries.job_id_of(task)
     assert job_queries.get_job(task.task_id, config, job_id)["attempt"] == 1
 

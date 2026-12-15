@@ -2292,7 +2292,9 @@ def test_a_command_exit_status_that_matches_a_wrapper_code_stays_failed(
     document = read_launch(config, task)
     begun = artifacts.begin(document, "fixture-input")
     outcome_path_for(document["log_path"]).write_text(
-        json.dumps({"attempt": begun["attempt"], "outcome": "failed", "exit_code": status})
+        json.dumps(
+            {"attempt": begun["attempt"], "outcome": "failed", "exit_code": status}
+        )
     )
     fake_pueue.fail(task.task_id, exit_code=status)
 

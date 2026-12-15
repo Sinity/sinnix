@@ -5,7 +5,6 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-
 from sinnix_agent_gateway import redaction
 from sinnix_agent_gateway.audit import AuditService
 from sinnix_agent_gateway.config import GatewayConfig
