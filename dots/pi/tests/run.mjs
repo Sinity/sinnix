@@ -187,9 +187,11 @@ test("the questions preset limits tools, adds its instructions and drops the glo
 			{ path: "/some/project/AGENTS.md", content: "project" },
 		],
 	});
+	// Earlier packages' handlers add their loaders to the live tools and to selectedTools.
 	state.active.push("tool_search");
-	const during = { systemPromptOptions: options() };
+	const during = { systemPromptOptions: { ...options(), selectedTools: [...state.active, "tool_search"] } };
 	await fire("before_agent_start", during, ctx);
+	assert.deepEqual(during.systemPromptOptions.selectedTools, state.active);
 	assert.deepEqual(
 		during.systemPromptOptions.contextFiles.map((file) => file.content),
 		["project"],
@@ -212,6 +214,26 @@ test("the questions preset limits tools, adds its instructions and drops the glo
 	resumed.state.entries.push({ type: "custom", customType: "sinnix-preset", data: { name: "questions" } });
 	await resumed.fire("session_start", { reason: "resume" }, fakeContext(resumed.state).ctx);
 	assert.ok(resumed.state.active.includes("ask_operator") && !resumed.state.active.includes("bash"));
+
+	// Turning it off there restores the selection recorded before the preset, not the preset's own.
+	const recordedBefore = state.entries.find((entry) => entry.data?.name === "questions").data.before;
+	assert.deepEqual(recordedBefore.tools, ["read", "bash", "edit", "write"]);
+	const resumedOff = fakePi();
+	presets(resumedOff.pi);
+	resumedOff.state.active = ["read", "grep"];
+	resumedOff.state.entries.push({ type: "custom", customType: "sinnix-preset", data: { name: "questions", before: recordedBefore } });
+	const resumedCtx = fakeContext(resumedOff.state).ctx;
+	await resumedOff.fire("session_start", { reason: "resume" }, resumedCtx);
+	await resumedOff.state.commands.get("preset").handler("off", resumedCtx);
+	assert.deepEqual(resumedOff.state.active, ["read", "bash", "edit", "write"]);
+
+	// Resuming after an off that no turn followed restores that selection over the transcript's.
+	const afterOff = fakePi();
+	presets(afterOff.pi);
+	afterOff.state.active = ["read", "grep"];
+	afterOff.state.entries.push(...resumedOff.state.entries);
+	await afterOff.fire("session_start", { reason: "resume" }, fakeContext(afterOff.state).ctx);
+	assert.deepEqual(afterOff.state.active, ["read", "bash", "edit", "write"]);
 });
 
 const fiveItems = [

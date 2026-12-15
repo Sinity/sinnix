@@ -60,10 +60,14 @@ let
     # Local paths: pi loads them in place and installs nothing. Sinnix's own
     # package comes first so its command guard sees a tool call before any
     # other extension, and is read live from the checkout like the skills.
+    # Its presets extension loads last instead: pi runs before_agent_start
+    # handlers in load order, and the web and subagent packages add their
+    # loader tools there, so a preset's tool list must be applied after them.
     packages = [
       "${dotsRoot}/pi"
     ]
-    ++ map (path: "${piPackages}/${path}") piPackages.packagePaths;
+    ++ map (path: "${piPackages}/${path}") piPackages.packagePaths
+    ++ [ "${dotsRoot}/pi/extensions/presets.ts" ];
   };
   settingsFile = jsonFormat.generate "pi-settings.json" settings;
 

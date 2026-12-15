@@ -736,16 +736,18 @@ in
             ' "$pi_mcp" >/dev/null
 
             # Declared settings: the ChatGPT sign-in as default, Sinnix's own
-            # package first and read from the checkout, the rest store paths.
+            # package first and read from the checkout, its presets last, the rest
+            # store paths.
             jq -e --arg own ${agentToolsRuntimeConfig.sinnix.paths.dotsRoot}/pi '
               .defaultProvider == "openai" and
               (.defaultModel | length > 0) and
               .enableInstallTelemetry == false and
               .packages[0] == $own and
-              (.packages[1:] | length) == 4 and
-              ([.packages[1:][] | startswith("/nix/store/")] | all)
+              .packages[-1] == ($own + "/extensions/presets.ts") and
+              (.packages[1:-1] | length) == 4 and
+              ([.packages[1:-1][] | startswith("/nix/store/")] | all)
             ' "$pi_settings" >/dev/null
-            for package in $(jq -r '.packages[1:][]' "$pi_settings"); do
+            for package in $(jq -r '.packages[1:-1][]' "$pi_settings"); do
               test -e "$package"
             done
 

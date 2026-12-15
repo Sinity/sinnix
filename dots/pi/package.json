@@ -6,7 +6,11 @@
   "type": "module",
   "pi": {
     "extensions": [
-      "./extensions/*.ts"
+      "./extensions/ask.ts",
+      "./extensions/compare.ts",
+      "./extensions/guard.ts",
+      "./extensions/loom.ts",
+      "./extensions/plan-billing.ts"
     ],
     "changelogPath": "",
     "prompts": [

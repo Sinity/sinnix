@@ -29,6 +29,13 @@ export interface Preset {
 	thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 }
 
+interface Saved {
+	tools: string[];
+	/** "provider/model-id". */
+	model?: string;
+	thinking?: Preset["thinking"];
+}
+
 const ENTRY_TYPE = "sinnix-preset";
 const OFF = "off";
 
@@ -68,7 +75,11 @@ function sameDirectory(path: string, directory: string): boolean {
 export default function presets(pi: ExtensionAPI) {
 	const available = loadPresets();
 	let active: Preset | undefined;
-	let before: { tools: string[]; model: ExtensionContext["model"]; thinking: Preset["thinking"] } | undefined;
+	/**
+	 * The selection a preset replaced, restored by `/preset off`. It is recorded with each preset
+	 * entry, because a resumed session starts with the preset's own tools already selected.
+	 */
+	let before: Saved | undefined;
 
 	pi.registerFlag("preset", {
 		description: `Start in a preset (${[...available.keys()].join(", ")})`,
@@ -81,7 +92,11 @@ export default function presets(pi: ExtensionAPI) {
 	}
 
 	async function activate(preset: Preset, ctx: ExtensionContext, record: boolean): Promise<void> {
-		before ??= { tools: pi.getActiveTools(), model: ctx.model, thinking: pi.getThinkingLevel() };
+		before ??= {
+			tools: pi.getActiveTools(),
+			model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+			thinking: pi.getThinkingLevel(),
+		};
 		if (preset.model) {
 			const [provider, ...id] = preset.model.split("/");
 			const model = ctx.modelRegistry.find(provider, id.join("/"));
@@ -92,43 +107,58 @@ export default function presets(pi: ExtensionAPI) {
 		if (preset.thinking) pi.setThinkingLevel(preset.thinking);
 		pi.setActiveTools(knownTools(preset));
 		active = preset;
-		if (record) pi.appendEntry(ENTRY_TYPE, { name: preset.name });
+		if (record) pi.appendEntry(ENTRY_TYPE, { name: preset.name, before });
 		ctx.ui.setStatus("preset", `preset: ${preset.name}`);
 	}
 
 	async function deactivate(ctx: ExtensionContext, record: boolean): Promise<void> {
+		const restored = before;
 		if (before) {
-			if (before.model) await pi.setModel(before.model);
+			const [provider, ...id] = before.model?.split("/") ?? [];
+			const model = provider ? ctx.modelRegistry.find(provider, id.join("/")) : undefined;
+			if (model) await pi.setModel(model);
 			if (before.thinking) pi.setThinkingLevel(before.thinking);
 			pi.setActiveTools(before.tools);
 		}
 		active = undefined;
 		before = undefined;
-		if (record) pi.appendEntry(ENTRY_TYPE, { name: OFF });
+		if (record) pi.appendEntry(ENTRY_TYPE, { name: OFF, before: restored });
 		ctx.ui.setStatus("preset", undefined);
 	}
 
-	/** The preset this session was last left in, from its own record. */
-	function recorded(ctx: ExtensionContext): string | undefined {
-		let name: string | undefined;
+	/** The preset this session was last left in, and the selection it replaced, from its own record. */
+	function recorded(ctx: ExtensionContext): { name: string; before?: Saved; turnSince: boolean } | undefined {
+		let last: { name: string; before?: Saved; turnSince: boolean } | undefined;
 		for (const entry of ctx.sessionManager.getEntries() as Array<{ type: string; customType?: string; data?: any }>) {
-			if (entry.type === "custom" && entry.customType === ENTRY_TYPE) name = entry.data?.name;
+			if (entry.type === "custom" && entry.customType === ENTRY_TYPE) last = { ...entry.data, turnSince: false };
+			else if (last && entry.type === "message") last.turnSince = true;
 		}
-		return name;
+		return last;
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
 		const flagged = pi.getFlag("preset");
-		const wanted = recorded(ctx) ?? (typeof flagged === "string" ? flagged : undefined);
-		if (!wanted || wanted === OFF) return;
+		const record = recorded(ctx);
+		const wanted = record?.name ?? (typeof flagged === "string" ? flagged : undefined);
+		if (!wanted) return;
+		if (wanted === OFF) {
+			// Pi resumes with the tools the transcript last declared. When no turn followed
+			// `/preset off`, those are still the preset's, so restore the selection it recorded.
+			if (record?.before && !record.turnSince && Array.isArray(record.before.tools)) pi.setActiveTools(record.before.tools);
+			return;
+		}
 		const preset = available.get(wanted);
 		if (!preset) {
 			ctx.ui.notify(`Unknown preset "${wanted}". Available: ${[...available.keys()].join(", ")}`, "error");
 			return;
 		}
-		await activate(preset, ctx, recorded(ctx) !== wanted);
+		if (record?.before && Array.isArray(record.before.tools)) before = record.before;
+		await activate(preset, ctx, record?.name !== wanted);
 	});
 
+	// Settings load this extension after every other package, so this handler runs after the web and
+	// subagent packages add their loader tools in theirs. A handler may also edit selectedTools
+	// directly, and pi lets that edit win over the live tools, so the preset sets both.
 	pi.on("before_agent_start", async (event) => {
 		const options = event.systemPromptOptions;
 		if (!active) {
@@ -142,8 +172,9 @@ export default function presets(pi: ExtensionAPI) {
 		}
 		options.sections ??= {};
 		options.sections.preset = active.instructions;
-		// A tool server that connects late can switch tools on; the preset's list wins.
-		pi.setActiveTools(knownTools(active));
+		const tools = knownTools(active);
+		pi.setActiveTools(tools);
+		options.selectedTools = [...tools];
 	});
 
 	pi.registerCommand("preset", {
