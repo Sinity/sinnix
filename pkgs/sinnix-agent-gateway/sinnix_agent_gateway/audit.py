@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -17,6 +18,19 @@ from .contracts import PRINCIPAL
 from .redaction import redact_structure
 
 GENESIS_HASH = "0" * 64
+
+# One writer per process: threads in this process take this lock before
+# SQLite's write lock, so they queue here instead of timing out on
+# "database is locked" when the disk is slow. busy_timeout still covers
+# other processes.
+_PROCESS_LOCKS: dict[Path, threading.RLock] = {}
+_PROCESS_LOCKS_GUARD = threading.Lock()
+
+
+def _process_lock(path: Path) -> threading.RLock:
+    key = path.resolve()
+    with _PROCESS_LOCKS_GUARD:
+        return _PROCESS_LOCKS.setdefault(key, threading.RLock())
 
 
 def _canonical(value: Any) -> bytes:
@@ -33,6 +47,12 @@ class AuditService:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        with _process_lock(self.path):
+            with self._open() as connection:
+                yield connection
+
+    @contextmanager
+    def _open(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         try:
             connection.execute("pragma busy_timeout=30000")
