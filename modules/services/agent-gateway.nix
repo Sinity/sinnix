@@ -1,4 +1,4 @@
-# The OpenAI Secure MCP endpoint for the operator's own ChatGPT.
+# One private MCP server shared by the operator's hosted clients.
 #
 # Single-user and operator-only: the gateway has the operator's full power by
 # design. Remote shells and jobs run with the operator's environment, API keys
@@ -27,11 +27,6 @@ let
   jsonFormat = pkgs.formats.json { };
   gatewayBin = "${scriptPkgs.sinnix-agent-gateway}/bin/sinnix-agent-gateway";
   tunnelClient = scriptPkgs.tunnel-client;
-  brokeredMcpServers = [
-    "lynchpin"
-    "polylogue"
-    "sinex"
-  ];
   mcpBrokerCommands = {
     lynchpin = "${mcpTools.mcpLynchpinBin}/bin/mcp-lynchpin";
     polylogue = "${mcpTools.mcpPolylogueBin}/bin/mcp-polylogue";
@@ -40,7 +35,7 @@ let
   mcpBrokerServers = lib.mapAttrs (
     name: server:
     let
-      brokered = builtins.elem name brokeredMcpServers;
+      brokered = builtins.hasAttr name mcpBrokerCommands;
     in
     {
       inherit (server) description transport tier;
@@ -163,6 +158,7 @@ mkServiceModule {
       default = [ ];
       description = "Canonical project IDs the gateway serves; empty means every configured project.";
     };
+    claude.enable = lib.mkEnableOption "authenticated Claude web access via Tailscale Funnel";
     tunnelIdFile = lib.mkOption {
       type = lib.types.str;
       default = "/run/agenix/openai-tunnel-id";
@@ -180,12 +176,15 @@ mkServiceModule {
   configFn =
     { cfg, ... }:
     let
+      claudeSocket = "/run/sinnix-claude/proxy.sock";
+      claudeVerifier = "/home/${userName}/.local/state/sinnix/agent-gateway/claude.bcrypt";
       configFile = jsonFormat.generate "sinnix-agent-gateway.json" {
         inherit (cfg) stateDir;
         endpoint.scope.projects = cfg.projects;
         projects = config.sinnix.projects.entries;
         privateProjectCatalogFile = config.sinnix.projects.privateCatalogFile;
         inherit mcpBrokerServers;
+        chromeControlCommand = "${scriptPkgs.sinnix-chrome-control}/bin/sinnix-chrome-control";
         packageManifestPath = "${scriptPkgs.sinnix-agent-gateway}/share/sinnix-agent-gateway/manifest.json";
       };
       manifestGate = pkgs.writeShellScript "sinnix-agent-gateway-manifest-check" ''
@@ -230,6 +229,52 @@ mkServiceModule {
           mode = "0700";
         }
       ];
+
+      # Only the authenticated proxy is reachable through Funnel. Keep its
+      # socket separate from the user MCP unit's runtime directory so neither
+      # server removes the other's socket when it restarts.
+      systemd.services = lib.mkIf cfg.claude.enable {
+        sinnix-claude-proxy = {
+          description = "Authenticate Claude requests to the private Sinnix MCP server";
+          unitConfig.ConditionPathExists = claudeVerifier;
+          serviceConfig = {
+            Type = "notify";
+            User = userName;
+            RuntimeDirectory = "sinnix-claude";
+            RuntimeDirectoryMode = "0700";
+            UMask = "0077";
+            ExecStart = "${pkgs.caddy}/bin/caddy run --config ${./agent-gateway.Caddyfile} --adapter caddyfile";
+            Restart = "on-failure";
+          };
+          environment = {
+            CLAUDE_SOCKET = claudeSocket;
+            CLAUDE_VERIFIER = claudeVerifier;
+            MCP_SOCKET = "/run/user/${
+              toString config.users.users.${userName}.uid
+            }/sinnix-agent-gateway/mcp.sock";
+          };
+        };
+        # Only tailscaled needs root to forward to a Unix socket. Foreground
+        # mode withdraws the public listener when the unit stops.
+        sinnix-claude-funnel = {
+          description = "Serve the authenticated Claude endpoint over Tailscale HTTPS";
+          wantedBy = lib.optionals cfg.autoStart [ "sinnix-background.target" ];
+          after = [
+            "tailscaled.service"
+            "sinnix-claude-proxy.service"
+          ];
+          requires = [
+            "tailscaled.service"
+            "sinnix-claude-proxy.service"
+          ];
+          unitConfig.ConditionPathExists = claudeVerifier;
+          serviceConfig = {
+            ExecStart = "${config.services.tailscale.package}/bin/tailscale funnel --https=443 unix:${claudeSocket}";
+            Restart = "on-failure";
+            RestartSec = "10s";
+          };
+        };
+      };
 
       sinnix.networking.operatorOnlyLocalPorts = lib.concatMap (project: [
         config.sinnix.projects.entries.${project}.taskAuthority.servePort

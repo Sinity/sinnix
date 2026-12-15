@@ -1,0 +1,20 @@
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+http://:80 {
+	bind unix/{$CLAUDE_SOCKET}|0600
+	handle /mcp {
+		basic_auth {
+			import {$CLAUDE_VERIFIER}
+		}
+		reverse_proxy unix/{$MCP_SOCKET} {
+			header_up Host localhost:8000
+			header_up -Authorization
+			flush_interval -1
+		}
+	}
+	respond 404
+}

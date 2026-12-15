@@ -15,7 +15,7 @@ same AgentCTL arguments after checking the installed CLI version with
 `agentctl agent --help`.
 
 The agent gateway is one MCP server (official Python SDK) that gives the
-operator's ChatGPT typed access to this machine. Every action is one MCP tool.
+operator's ChatGPT and Claude accounts typed access to this machine. Every action is one MCP tool.
 The input schema in `tools/list` comes from the Pydantic model used to validate
 requests. The action's output model validates its result inside the gateway.
 
@@ -33,9 +33,38 @@ socket in the user runtime directory. Jobs are pueue tasks owned by agentctl
 (`docs/agentctl.md`); the gateway calls agentctl in process and is not a second
 job controller. Local agents use the agentctl CLI directly.
 
+## Claude web connection
+
+The optional `sinnix.services.agent-gateway.claude.enable` route serves the
+same private MCP socket, tool manifest and receipts through a second transport.
+It leaves the OpenAI tunnel and its credentials alone.
+
+- Enable tailnet HTTPS and grant the Funnel node attribute only to the
+  workstation's exact Tailscale address. Its certificate name becomes public.
+  Do not grant the attribute to the entire tailnet.
+- Generate a high-entropy random password solely for this connector. In the
+  operator's private `~/.local/state/sinnix/agent-gateway/claude.bcrypt`, store
+  a single line with `claude`, a space and the bcrypt hash. Use mode 0600.
+  Keep the password and the authorization header out of the Nix store, command
+  arguments and logs. Neither service starts without the verifier.
+- The system's `sinnix-claude-funnel` runs in the foreground on HTTPS 443 and
+  forwards only to the private Unix socket of `sinnix-claude-proxy`. Caddy runs
+  as the operator, checks HTTP Basic authentication on every MCP request,
+  removes the credential and forwards to the local MCP socket. No TCP listener
+  is added on the LAN. Other paths return 404.
+- In Claude's custom connector, use the workstation HTTPS URL ending in
+  `/mcp`. Choose API key, Authorization (no prefix), and the complete Basic
+  header value formed from the base64 encoding of `claude`, a colon and the
+  password. Remove the temporary provisioning material after enrollment.
+  Verify tool discovery and a real call from a new chat. Tool approval
+  settings in the two clients are independent.
+- To revoke, stop the Funnel and proxy units and remove the verifier before
+  restarting or switching. For rotation, replace the verifier and restart
+  both services, then update the connector. This leaves ChatGPT connected.
+
 ## Authority
 
-The gateway is single-user. It serves the operator's ChatGPT with the
+The gateway is single-user. It serves both clients with the
 operator's full power: reads, writes and jobs, with no read-only mode or
 per-caller permissions. `actor` labels audit records; it does not select a
 role. The configured project scope narrows repository discovery and project

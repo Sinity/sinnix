@@ -11,6 +11,42 @@ in
     in
     {
       checks = lib.optionalAttrs (system == "x86_64-linux") {
+        agent-gateway-claude =
+          let
+            host = inputs.self.nixosConfigurations.sinnix-prime.config;
+            proxy = host.systemd.services.sinnix-claude-proxy;
+            funnel = host.systemd.services.sinnix-claude-funnel;
+          in
+          assert lib.hasSuffix "unix:${proxy.environment.CLAUDE_SOCKET}" funnel.serviceConfig.ExecStart;
+          assert proxy.serviceConfig.User == host.sinnix.user.name;
+          pkgs.runCommand "agent-gateway-claude"
+            {
+              nativeBuildInputs = [
+                pkgs.caddy
+                pkgs.curl
+              ];
+            }
+            ''
+              export HOME=$TMPDIR CLAUDE_SOCKET=$TMPDIR/edge.sock MCP_SOCKET=$TMPDIR/backend.sock
+              export CLAUDE_VERIFIER=$TMPDIR/verifier
+              echo "claude $(caddy hash-password --plaintext fixture --bcrypt-cost 5)" > "$CLAUDE_VERIFIER"
+              caddy run --config ${../../modules/services/agent-gateway.Caddyfile} --adapter caddyfile &
+              pid=$!
+              trap 'kill "$pid"' EXIT
+              for i in {1..100}; do [ ! -S "$CLAUDE_SOCKET" ] || break; sleep 0.05; done
+              status() {
+                curl --unix-socket "$CLAUDE_SOCKET" -sS -o /dev/null -w '%{http_code}' "$@"
+              }
+              for method in GET POST DELETE; do
+                test "$(status -X "$method" http://localhost/mcp)" = 401
+              done
+              test "$(status -u claude:wrong http://localhost/mcp)" = 401
+              test "$(status -u claude:fixture http://localhost/other)" = 404
+              # Only a valid credential should reach the absent backend.
+              test "$(status -u claude:fixture http://localhost/mcp)" = 502
+              touch "$out"
+            '';
+
         agent-gateway-runtime =
           pkgs.runCommand "agent-gateway-runtime-check"
             {
