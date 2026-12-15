@@ -6,20 +6,23 @@ description: "Query past AI sessions through Polylogue, message another running 
 # Polylogue
 
 Polylogue archives AI conversations and agent sessions. The installed
-`polylogue` command uses the rewrite's live archive, shared with the daemon,
-hooks, browser host and `mcp-polylogue`.
+`polylogue` command uses the live archive, shared with the daemon, hooks,
+browser host and `mcp-polylogue`.
 
 ## Read history
 
 1. The MCP server exposes `polylogue_read`, `polylogue_write` and
-   `polylogue_act`. Use the installed tool schemas for operation names and
-   arguments. For CLI syntax, use `polylogue --help` and `polylogue help read`.
+   `polylogue_act`. The tool schemas name operations and step fields; `help`
+   with a verb as `topic` gives that step's field types and allowed values.
+   For CLI syntax, use `polylogue --help` and `polylogue help read`.
 2. Put the quoted selection first, then the verb and its options. Use
    `polylogue 'repo:NAME since:7d'` to list sessions, or
    `polylogue 'session:ORIGIN:ID' read --view dialogue` to read one session.
    Keep returned IDs intact, including colons.
 3. Follow the returned continuation through the relevant messages before
-   making a claim about prior work. Check `polylogue status --json` for
+   making a claim about prior work. A reply's `next: LABEL: CALL` lines run
+   unchanged; a step's cursor stays inside that step. Ask for
+   `format: "json"` only when a program needs the structured answer. Check `polylogue status --json` for
    freshness when a result is incomplete or empty. When the archive cannot
    serve Claude history, [claude-sessions](../claude-sessions/SKILL.md) reads
    the original transcripts.
