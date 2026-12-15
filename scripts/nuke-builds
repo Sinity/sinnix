@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # @sinnix-package
-# description: Emergency load shedding for runaway background, build, and LSP work
-# runtimeInputs: coreutils systemd procps gnugrep libnotify util-linux
+# description: Emergency load shedding for runaway agent jobs, tools and background work
+# runtimeInputs: coreutils systemd libnotify util-linux
 # Emergency load shedding for the F9 recovery binding.
 #
-# SAFETY: Uses pgrep without -f to match process names only (not full command line)
-# This prevents killing everything running from /nix/store/
+# Agent work is shed by cgroup, not by process name: every AgentCTL job runs
+# under agent-ctl.slice (one agent-ctl-<pool>.slice per pool) and every agent
+# tool command or MCP server under agent-tool.slice, so killing those slices
+# reaches exactly that work, including the compilers and test runners it
+# started, and nothing else. A job's Nix build ends with its client. The
+# agent sessions themselves (agent-cli.slice), live services and capture are
+# left running.
 
 set -euo pipefail
 
@@ -18,38 +23,22 @@ SYSTEM_UNITS=(
   "borgbackup-job-realm.service"
   "btrbk.service"
   "btrbk.timer"
-  # A Sinex import; sinexd starts again when it stops. Live capture is not shed.
 )
 
-
-# Build tools and compilers (exact process names)
-BUILD_PROCS=(
-  "gcc" "g++" "clang" "clang++" "rustc"
-  "cc1" "cc1plus" "ld" "lld" "mold"
-  "cargo" "cmake" "make" "ninja" "meson" "pytest"
-  "nix-daemon" "nix-build" "nix"
+AGENT_SLICES=(
+  "agent-ctl.slice"
+  "agent-tool.slice"
 )
 
-# LSP servers (exact process names)
-LSP_PROCS=(
-  "rust-analyzer" "clangd" "pyright" "gopls"
-  "tsserver" "nil" "lua-language-server"
-  "bash-language-server" "yaml-language-server"
-)
-
-BACKGROUND_PROCS=(
-  "borg" "borgmatic" "btrbk"
-)
-
-ALL_PROCS=("${BUILD_PROCS[@]}" "${LSP_PROCS[@]}" "${BACKGROUND_PROCS[@]}")
-
-stop_units() {
-  local -a units=("$@")
-  timeout 2s systemctl stop --no-block "${units[@]}" 2>/dev/null || true
-  sleep 0.5
-  timeout 2s systemctl kill --kill-who=all --signal=TERM "${units[@]}" 2>/dev/null || true
-  sleep 1
-  timeout 2s systemctl kill --kill-who=all --signal=KILL "${units[@]}" 2>/dev/null || true
+# F9 runs this through sudo; the agent slices belong to the invoking user's
+# manager.
+user_systemctl() {
+  if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+    [ -n "${SUDO_USER:-}" ] || return 0
+    timeout 2s systemctl --user --machine="$SUDO_USER@.host" "$@"
+  else
+    timeout 2s systemctl --user "$@"
+  fi
 }
 
 notify() {
@@ -60,37 +49,21 @@ notify() {
 
 echo "Emergency load shedding..."
 
+user_systemctl kill --signal=TERM "${AGENT_SLICES[@]}" 2>/dev/null || true
+
 # Live product services (polylogue-live, sinexd, capture producers) are never
 # shed: stopping them loses capture, and they are not build work.
 if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-  stop_units "${SYSTEM_UNITS[@]}"
+  timeout 2s systemctl stop --no-block "${SYSTEM_UNITS[@]}" 2>/dev/null || true
+  sleep 0.5
+  timeout 2s systemctl kill --kill-who=all --signal=TERM "${SYSTEM_UNITS[@]}" 2>/dev/null || true
 fi
 
-killed=0
-for proc in "${ALL_PROCS[@]}"; do
-  # -x (exact name), never -f: -f would match every process running from
-  # /nix/store and kill the world.
-  pids=$(pgrep -x "$proc" 2>/dev/null || true)
-
-  if [ -n "$pids" ]; then
-    echo "  Killing $proc: $pids"
-
-    kill -TERM $pids 2>/dev/null || true
-    sleep 0.5
-
-    for pid in $pids; do
-      if kill -0 "$pid" 2>/dev/null; then
-        kill -KILL "$pid" 2>/dev/null || true
-        ((killed++)) || true
-      fi
-    done
-  fi
-done
-
-if [ "$killed" -gt 0 ]; then
-  notify "Emergency Shed" "Stopped background units and killed $killed processes" -u normal
-  echo "Killed $killed processes"
-else
-  notify "Emergency Shed" "Stopped background units" -u normal
-  echo "No matching processes found"
+sleep 1
+user_systemctl kill --signal=KILL "${AGENT_SLICES[@]}" 2>/dev/null || true
+if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+  timeout 2s systemctl kill --kill-who=all --signal=KILL "${SYSTEM_UNITS[@]}" 2>/dev/null || true
 fi
+
+notify "Emergency Shed" "Killed agent jobs and tools; stopped backup units" -u normal
+echo "Killed ${AGENT_SLICES[*]}"
