@@ -551,6 +551,12 @@ assert lib.assertMsg (
             && lib.all (name: config.systemd.services ? ${name}) backupJobNames
             && lib.all (surface: surface.captures == [ ]) (lib.attrValues borgSurfaces)
             && config.sinnix.runtime.units.btrbk.captures != [ ]
+            # The paused coordinator no longer takes the telemetry dump, so
+            # its own daily timer and freshness observation return.
+            && config.systemd.timers.machine-telemetry-sqlite-backup.enable
+            && config.sinnix.runtime.units ? machine-telemetry-sqlite-backup-timer
+            && lib.any (capture: capture.name == "telemetry-daily-dump")
+              config.sinnix.runtime.units.machine-telemetry-sqlite-backup.captures
           )
           "With archive backups off, backup jobs stay defined with no archival timer, freshness lane or destination capacity alert. Btrbk keeps its schedule";
         assert lib.assertMsg

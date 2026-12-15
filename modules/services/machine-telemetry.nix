@@ -25,6 +25,8 @@ let
   # Lives on /realm, not /persist (worn MX500); still inside the /realm
   # btrbk→borg coverage.
   backupRoot = "/realm/state/db-dumps/machine-telemetry";
+  # The nightly coordinator takes the daily dump only while archive backups run.
+  nightlyDump = config.sinnix.backup.enable && config.sinnix.backup.archive.enable;
   backupSnapshotRoot = "${realmRoot}/state/machine-telemetry-backup-snapshots";
   # The daily backup copies only the active file, which weekly sealing keeps
   # small, and checks its header; sealed files get one full check each.
@@ -354,9 +356,11 @@ mkServiceModule {
         }
       )
       {
-        # Backup hosts acquire this dump through the nightly coordinator.
-        # Telemetry-only hosts keep the independent schedule above.
-        systemd.timers.machine-telemetry-sqlite-backup.enable = lib.mkIf config.sinnix.backup.enable false;
+        # Hosts with archive backups acquire this dump through the nightly
+        # coordinator. Others, including backup hosts whose archive
+        # schedule is paused, keep the independent daily schedule above:
+        # the live database is a nested subvolume no Realm snapshot holds.
+        systemd.timers.machine-telemetry-sqlite-backup.enable = lib.mkIf nightlyDump false;
 
         systemd.tmpfiles.rules = [
           "d ${config.sinnix.paths.machinePaths.experiment} 0775 ${username} users -"
@@ -474,6 +478,13 @@ mkServiceModule {
           machine-telemetry-sqlite-backup = {
             unit = "machine-telemetry-sqlite-backup.service";
             notifyOnFailure = true;
+            # Each dump adds a file, which renews the directory's mtime.
+            captures = lib.optional (!nightlyDump) {
+              name = "telemetry-daily-dump";
+              path = backupRoot;
+              staleAfterSeconds = 30 * 3600;
+              eventDriven = true;
+            };
           };
           machine-telemetry-seal = {
             unit = "machine-telemetry-seal.service";
@@ -482,7 +493,7 @@ mkServiceModule {
           machine-telemetry-seal-timer = {
             unit = "machine-telemetry-seal.timer";
           };
-          machine-telemetry-sqlite-backup-timer = lib.mkIf (!config.sinnix.backup.enable) {
+          machine-telemetry-sqlite-backup-timer = lib.mkIf (!nightlyDump) {
             unit = "machine-telemetry-sqlite-backup.timer";
           };
         };
