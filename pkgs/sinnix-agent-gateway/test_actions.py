@@ -1245,3 +1245,47 @@ def test_files_search_overflow_preserves_non_utf8_filename(tmp_path, monkeypatch
     row = json.loads(snapshot.read_text())
     assert os.fsencode(row["path"]) == raw_path
     assert row["text"] == "needle"
+
+
+def test_files_patch_waits_for_a_concurrent_gateway_mutation(tmp_path: Path) -> None:
+    import hashlib
+    import threading
+    import time
+
+    server = create_server(config(tmp_path))
+    runtime = server._sinnix_revision_publisher.runtime
+    target = tmp_path / "notes.md"
+    target.write_text("one\n")
+    before = hashlib.sha256(target.read_bytes()).hexdigest()
+    outcome: list[dict] = []
+
+    def patcher():
+        outcome.append(
+            structured(
+                call(
+                    server,
+                    "files.patch",
+                    {
+                        "target": {"path": str(target)},
+                        "edit": {
+                            "mode": "range",
+                            "start_line": 1,
+                            "end_line": 1,
+                            "replacement": "patched",
+                        },
+                        "expected_sha256": before,
+                        "idempotency_key": "concurrent-patch",
+                    },
+                )
+            )
+        )
+
+    with runtime.files.mutation_lock(target):
+        thread = threading.Thread(target=patcher)
+        thread.start()
+        time.sleep(0.3)
+        assert outcome == [], "patch did not wait for the path lock"
+        target.write_text("first\n")
+    thread.join(10)
+    assert outcome[0]["error"]["code"] == "precondition_failed", outcome
+    assert target.read_text() == "first\n"

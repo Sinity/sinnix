@@ -7,10 +7,13 @@ import os
 import shutil
 import stat
 import tempfile
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
 from sinnix_lib.atomic import atomic_publish
+from sinnix_lib.lock import flock
 
 from .config import GatewayConfig
 
@@ -86,7 +89,15 @@ def rename_noreplace(source: Path, destination: Path) -> None:
         raise OSError(code, os.strerror(code), str(source))
 
 
-def _copy_exclusive(source: Path, destination: Path) -> None:
+def _fsync_directory(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _copy_exclusive(source: Path, destination: Path, *, durable: bool = False) -> None:
     """Stage privately, then publish without replacing another writer's path."""
     temporary: Path | None = None
     try:
@@ -96,18 +107,51 @@ def _copy_exclusive(source: Path, destination: Path) -> None:
             temporary = Path(outgoing.name)
             with source.open("rb") as incoming:
                 shutil.copyfileobj(incoming, outgoing)
+            if durable:
+                shutil.copystat(source, outgoing.name, follow_symlinks=False)
+                outgoing.flush()
+                os.fsync(outgoing.fileno())
         try:
             rename_noreplace(temporary, destination)
         except FileExistsError as exc:
             raise FileError("destination already exists") from exc
+        temporary = None
+        if durable:
+            _fsync_directory(destination.parent)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
 
+class PartialMoveError(FileError):
+    """The destination is durable but the source could not be removed."""
+
+
 class HostFileService:
     def __init__(self, config: GatewayConfig):
         self.config = config
+
+    @contextmanager
+    def mutation_lock(self, *paths: Path | str) -> Iterator[None]:
+        """Serialize cooperating gateway mutations of the same canonical paths.
+
+        Independent writers outside the gateway are not covered; preconditions
+        stay advisory with respect to them.
+        """
+        keys = sorted(
+            {
+                hashlib.sha256(
+                    os.fsencode(Path(path).expanduser().absolute().resolve())
+                ).hexdigest()
+                for path in paths
+            }
+        )
+        with ExitStack() as stack:
+            for key in keys:
+                stack.enter_context(
+                    flock(self.config.state_dir / "file-locks" / f"{key}.lock")
+                )
+            yield
 
     def _resolve(self, path: str, *, existing: bool) -> Path:
         candidate = Path(path).expanduser()
@@ -161,6 +205,25 @@ class HostFileService:
         destination: str | None = None,
         expected_sha256: str | None = None,
     ) -> dict[str, Any]:
+        locked = [path] if destination is None else [path, destination]
+        with self.mutation_lock(*locked):
+            return self._write_locked(
+                operation,
+                path,
+                content=content,
+                destination=destination,
+                expected_sha256=expected_sha256,
+            )
+
+    def _write_locked(
+        self,
+        operation: str,
+        path: str,
+        *,
+        content: str | None,
+        destination: str | None,
+        expected_sha256: str | None,
+    ) -> dict[str, Any]:
         candidate = Path(path).expanduser()
         if not candidate.is_absolute():
             candidate = Path.home() / candidate
@@ -211,8 +274,10 @@ class HostFileService:
                     # Cross-filesystem transfer cannot be globally atomic.
                     # Preserve both objects and report it if source removal
                     # fails; do not blindly remove the only complete copy.
-                    _copy_exclusive(target, destination_path)
-                    shutil.copystat(target, destination_path, follow_symlinks=False)
+                    # The destination's bytes, metadata and directory entry
+                    # are synced before the source is removed so that a crash
+                    # never leaves only a durable deletion.
+                    _copy_exclusive(target, destination_path, durable=True)
                     if (
                         _sha256(destination_path) != before_hash
                         or _sha256(target) != before_hash
@@ -223,9 +288,10 @@ class HostFileService:
                     try:
                         target.unlink()
                     except OSError as unlink_error:
-                        raise FileError(
-                            "cross-filesystem copy exists but source removal failed; both paths retained for reconciliation"
+                        raise PartialMoveError(
+                            "cross-filesystem copy is durable but source removal failed; both paths retained for reconciliation"
                         ) from unlink_error
+                    _fsync_directory(target.parent)
             return {
                 "operation": operation,
                 "path": str(target),

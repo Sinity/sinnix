@@ -186,9 +186,94 @@ def test_cross_filesystem_unlink_failure_reports_both_preserved_objects(
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "unlink", block_source)
-    with pytest.raises(FileError, match="both paths retained"):
+    from sinnix_agent_gateway.files import PartialMoveError
+
+    with pytest.raises(PartialMoveError, match="both paths retained"):
         service(tmp_path).write("move", str(source), destination=str(destination))
     assert source.read_text() == destination.read_text() == "payload"
+
+
+def test_cross_filesystem_move_syncs_destination_before_removing_source(
+    tmp_path, monkeypatch
+):
+    import errno
+    import os
+
+    from sinnix_agent_gateway import files
+
+    source_dir = tmp_path / "a"
+    destination_dir = tmp_path / "b"
+    source_dir.mkdir()
+    destination_dir.mkdir()
+    source = source_dir / "source"
+    destination = destination_dir / "destination"
+    source.write_text("payload")
+    events: list[str] = []
+    original_rename = files.rename_noreplace
+
+    def cross_device(incoming, outgoing):
+        if incoming == source:
+            raise OSError(errno.EXDEV, "fixture crossing")
+        events.append("publish")
+        return original_rename(incoming, outgoing)
+
+    original_fsync = os.fsync
+
+    def record_fsync(descriptor):
+        target = os.readlink(f"/proc/self/fd/{descriptor}")
+        events.append(f"fsync:{Path(target).name}")
+        return original_fsync(descriptor)
+
+    original_unlink = Path.unlink
+
+    def record_unlink(self, *args, **kwargs):
+        if self == source:
+            events.append("unlink-source")
+        return original_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(files, "rename_noreplace", cross_device)
+    monkeypatch.setattr(files.os, "fsync", record_fsync)
+    monkeypatch.setattr(Path, "unlink", record_unlink)
+    service(tmp_path).write("move", str(source), destination=str(destination))
+    assert destination.read_text() == "payload" and not source.exists()
+    removal = events.index("unlink-source")
+    publish = events.index("publish")
+    assert any(e.startswith("fsync:.copy-") for e in events[:publish]), events
+    assert "fsync:b" in events[publish:removal], events
+    assert "fsync:a" in events[removal:], events
+
+
+def test_concurrent_gateway_replace_with_same_precondition_conflicts(tmp_path):
+    import threading
+    import time
+
+    target = tmp_path / "fixture.txt"
+    target.write_text("before")
+    operator = service(tmp_path)
+    before = operator.stat(str(target))["sha256"]
+    outcome: list[object] = []
+
+    def second_writer():
+        try:
+            outcome.append(
+                operator.write(
+                    "replace", str(target), content="second", expected_sha256=before
+                )
+            )
+        except FileError as exc:
+            outcome.append(exc)
+
+    with operator.mutation_lock(target):
+        thread = threading.Thread(target=second_writer)
+        thread.start()
+        time.sleep(0.3)
+        assert outcome == [], "writer did not wait for the path lock"
+        # The first accepted edit publishes while holding the lock.
+        target.write_text("first")
+    thread.join(5)
+    assert isinstance(outcome[0], FileError)
+    assert "expected_sha256" in str(outcome[0])
+    assert target.read_text() == "first"
 
 
 @pytest.mark.parametrize("fail_read", [False, True])

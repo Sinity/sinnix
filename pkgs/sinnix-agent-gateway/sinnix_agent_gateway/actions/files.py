@@ -26,7 +26,7 @@ from ..action import (
 )
 from ..content import Artifact, attach, is_text, sha256_of, sniff_media_type
 from ..contracts import PRINCIPAL, VerbFamily
-from ..files import FileError
+from ..files import FileError, PartialMoveError
 from ..locators import FileLocator, encode_file_ref
 from ..owner_execution import (
     ExecutionProfile,
@@ -1216,7 +1216,17 @@ def _patch(runtime: Runtime, inp: PatchInput) -> PatchResult:
         raise ProtocolError("invalid_request", "path is not a regular file")
     if target.is_symlink():
         raise ProtocolError("invalid_request", "patching symlinks is not supported")
-    before = sha256_of(target)
+    # Serialize with files.change and other patches of the same path; the
+    # precondition, transformation and publication then use one observation.
+    with runtime.files.mutation_lock(target):
+        return _patch_locked(target, inp)
+
+
+def _patch_locked(target: Path, inp: PatchInput) -> PatchResult:
+    import hashlib
+
+    original = target.read_bytes()
+    before = hashlib.sha256(original).hexdigest()
     expected = inp.expected_sha256
     if inp.preconditions:
         extra = set(inp.preconditions) - {"expected_sha256"}
@@ -1231,7 +1241,6 @@ def _patch(runtime: Runtime, inp: PatchInput) -> PatchResult:
             "file changed since it was read",
             details={"expected_sha256": expected, "current_sha256": before},
         )
-    original = target.read_bytes()
     try:
         text = original.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -1280,8 +1289,6 @@ def _patch(runtime: Runtime, inp: PatchInput) -> PatchResult:
             fsync=True,
             mode=stat_module.S_IMODE(target.stat().st_mode),
         )
-    import hashlib
-
     after = hashlib.sha256(encoded).hexdigest()
     return PatchResult(
         ref=encode_file_ref(str(target)),
@@ -1357,6 +1364,11 @@ class ChangeResult(GatewayModel):
     bytes: int | None = None
     previous_sha256: str | None = None
     sha256: str | None = None
+    source_retained: bool = Field(
+        default=False,
+        description="A move published the destination durably but could not remove the source; both paths exist.",
+    )
+    warning: str | None = None
     next_actions: list[str] = Field(default_factory=list)
 
 
@@ -1402,6 +1414,19 @@ def _change(runtime: Runtime, inp: ChangeInput) -> ChangeResult:
                 destination=destination,
                 expected_sha256=expected,
             )
+    except PartialMoveError as exc:
+        # The effect happened: report it instead of a pre-effect refusal.
+        return ChangeResult(
+            ref=ref,
+            path=path,
+            operation=op.operation,
+            destination=destination,
+            destination_ref=destination_ref,
+            removed=False,
+            source_retained=True,
+            warning=str(exc),
+            next_actions=["files.stat", "files.change"],
+        )
     except FileError as exc:
         message = str(exc)
         if "expected_sha256" in message:

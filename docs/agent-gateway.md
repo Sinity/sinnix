@@ -98,7 +98,14 @@ Read a returned message by using its reference as `selection` and adding
   calls through agentctl launch identities. Machine actions and process stop
   reconcile only exact confirmed owner receipts.
 - **Preconditions** are best-effort checks unless the owner guarantees an
-  atomic compare-and-write (Beads `expected_version` in `beads.changeset`, file `expected_sha256`).
+  atomic compare-and-write (Beads `expected_version` in `beads.changeset`).
+  File `expected_sha256` is atomic among gateway mutations: `files.patch`,
+  `files.change` and `files.changeset` serialize per canonical path, so
+  concurrent gateway edits get `precondition_failed` instead of a lost
+  update. Writers outside the gateway are not serialized.
+- **Cross-filesystem moves** sync the destination before removing the source.
+  When source removal then fails, `files.change` returns
+  `source_retained: true` with both paths present rather than an error.
 
 **Locators.** Use the fields declared by each target's schema. File targets,
 for example, accept a host path, and job targets accept a numeric task ID.
