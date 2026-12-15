@@ -62,7 +62,9 @@ done
 
 test -f "$agents_dir/implementer.md"
 worker_granted=$(frontmatter_field "$agents_dir/implementer.md" tools)
-printf '%s' "$worker_granted" | grep -Fq '*'
+for tool in Bash Read Edit Write; do
+  printf '%s' "$worker_granted" | grep -q "\b$tool\b"
+done
 
 test -f "$schemas_dir/triage.schema.json"
 jq -e '.type == "object" and .additionalProperties == false and (.required | length) > 0' \

@@ -1265,11 +1265,13 @@ in
               pkgs.coreutils
               pkgs.gawk
               pkgs.gnugrep
+              pkgs.tmux
               pkgs.jq
             ];
           }
           ''
             ${pkgs.bash}/bin/bash ${../../flake/tests/agent-definitions.sh} ${../../dots/claude/agents}
+            ${pkgs.python3}/bin/python ${./engineering-owners.py} ${../../dots/_ai/skills/orchestrate/scripts/sinnix-owner}
             touch "$out"
           '';
     in
