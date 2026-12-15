@@ -3,7 +3,8 @@
 # (Polylogue's brief first, then acknowledged outages and recent Sinex
 # sources); a pasted session ID brings its takeover context. Shell commands
 # pass the destructive-command guard Claude Code runs (Codex reports every
-# shell tool as `Bash`). The attention hook raises a desktop
+# shell tool as `Bash`). After a tool call in another checkout than the
+# session's start, project-context.py adds that checkout's instructions. The attention hook raises a desktop
 # notification when an attended session asks for permission or ends a turn
 # longer than ten minutes; the prompt hook stamps the turn's start for it.
 # Plain helper imported by mcp.nix, which installs the file as /etc/codex/hooks.json.
@@ -59,7 +60,19 @@ jsonFormat.generate "codex-hooks.json" {
       }
       (capture "PreToolUse")
     ];
-    PostToolUse = [ (capture "PostToolUse") ];
+    PostToolUse = [
+      (capture "PostToolUse")
+      {
+        # Instructions of another checkout the session works in.
+        hooks = [
+          {
+            type = "command";
+            command = "${dotsRoot}/claude/hooks/project-context.py codex";
+            timeout = 3;
+          }
+        ];
+      }
+    ];
     SessionEnd = [ (capture "SessionEnd") ];
     SubagentStart = [ (capture "SubagentStart") ];
     SubagentStop = [ (capture "SubagentStop") ];

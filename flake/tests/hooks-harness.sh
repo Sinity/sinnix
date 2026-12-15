@@ -306,4 +306,38 @@ esac
 test "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"compact"}' |
   jq -r '.hookSpecificOutput.additionalContext')" = BRIEF
 
+# Work in another checkout brings that checkout's instructions once, from its
+# root down to the touched directory; the start checkout and a file identical
+# to the global instructions are not repeated. Both clients run the hook.
+ctx="$test_root/ctx"
+mkdir -p "$ctx/repo/.git" "$ctx/repo/sub/deep" "$ctx/linked" "$ctx/home/.codex" "$ctx/run"
+printf 'ROOT RULES\n' >"$ctx/repo/AGENTS.md"
+printf 'NESTED RULES\n' >"$ctx/repo/sub/AGENTS.md"
+printf 'GLOBAL\n' >"$ctx/home/.codex/AGENTS.md"
+printf 'GLOBAL\n' >"$ctx/repo/sub/deep/AGENTS.md"
+printf 'gitdir: %s\n' "$ctx/repo/.git/worktrees/linked" >"$ctx/linked/.git"
+printf 'LINKED RULES\n' >"$ctx/linked/AGENTS.md"
+context_hook() {
+  printf '%s' "$2" | HOME="$ctx/home" XDG_RUNTIME_DIR="$ctx/run" "$hooks_dir/project-context.py" $1
+}
+read_payload() { jq -cn --arg s "$1" --arg c "$2" --arg f "$3" '{session_id: $s, cwd: $c, tool_input: {file_path: $f}}'; }
+out=$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/sub/deep/x.txt")" | jq -r '.hookSpecificOutput.additionalContext')
+case $out in *"ROOT RULES"*"NESTED RULES"*) ;; *) echo "project context missing: $out" >&2; exit 1 ;; esac
+case $out in *GLOBAL*) echo 'project context repeated the global instructions' >&2; exit 1 ;; esac
+test -z "$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/AGENTS.md")")"
+test -z "$(context_hook claude-code "$(read_payload s2 "$ctx/repo/sub" "$ctx/repo/x")")"
+printf 'ROOT RULES v2\n' >"$ctx/repo/AGENTS.md"
+context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/x")" | jq -e '.hookSpecificOutput.additionalContext | contains("v2")' >/dev/null
+context_hook claude-code "$(read_payload s3 "$ctx/repo" "$ctx/linked/f")" | jq -e '.hookSpecificOutput.additionalContext | contains("LINKED RULES")' >/dev/null
+jq -cn --arg cmd "cd $ctx/repo && make" '{session_id: "c1", cwd: "/", tool_input: {command: $cmd}}' |
+  HOME="$ctx/home" XDG_RUNTIME_DIR="$ctx/run" "$hooks_dir/project-context.py" codex |
+  jq -e '.hookSpecificOutput.additionalContext | contains("ROOT RULES")' >/dev/null
+test -z "$(context_hook codex 'not-json')"
+for source in "$settings" "$codex_hooks"; do
+  jq -e '[.hooks.PostToolUse[].hooks[]?.command] | any(contains("/project-context.py"))' "$source" >/dev/null || {
+    echo "PostToolUse in $source does not run project-context.py" >&2
+    exit 1
+  }
+done
+
 echo 'hooks harness passed'

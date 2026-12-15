@@ -139,6 +139,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "@dotsRoot@/claude/hooks/project-context.py claude-code",
+            "timeout": 3
+          }
+        ]
       }
     ],
     "Notification": [
