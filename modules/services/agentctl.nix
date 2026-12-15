@@ -97,11 +97,11 @@ mkServiceModule {
         measurement = "independent";
       };
       normal = {
-        parallel = 3;
+        parallel = 2;
         disposable = true;
       };
       bulk = {
-        parallel = 2;
+        parallel = 1;
         disposable = true;
       };
       # Landing queues and other long-lived services agents depend on. Their

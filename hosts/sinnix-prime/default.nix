@@ -166,6 +166,9 @@
   # it to the running daemon (docs/resource-control.md).
   home-manager.users.${config.sinnix.user.name}.systemd.user.services.polylogue-live.Service = {
     MemoryMax = "20G";
+    # A host saturated by builds can delay the daemon's heartbeat past 30 s;
+    # a watchdog restart then forces a costly catch-up. Allow two minutes.
+    WatchdogSec = lib.mkForce 120;
     MemoryLow = "6G";
   };
 
