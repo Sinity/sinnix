@@ -420,12 +420,13 @@ Each pool declares how it meets a measurement (`measurement`). Every pool
 that uses CPU or the disk `yields`: its wrapper holds a shared lock in
 `$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measure`
 (`exclusive`) wrapper holds it exclusively. A measure job therefore starts
-once running jobs have finished, including agent CLI runs in `codex`, and
+once running jobs have finished, and
 holds new ones off from the moment it starts waiting until it ends. A waiting
 job shows as running, holds its pool slot, logs that it is waiting, and its
 timeout starts only with its command. Its cancellation takes effect while it
-waits. The `service` pool is `independent`: a landing's checks run as jobs of
-yielding pools. A job started from inside a yielding job (an agent's check)
+waits. The `service` and `codex` pools are `independent`: a landing's checks and an
+agent run's builds run as jobs of yielding pools, and an agent CLI's own run
+is mostly API-bound and lasts hours. A job started from inside a yielding job (an agent's check)
 takes no lock, since its parent's share already keeps a measurement out and
 waiting behind one would deadlock the parent. A measure job must not itself
 wait on a job in a yielding pool.

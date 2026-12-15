@@ -654,6 +654,22 @@ in
           "measure"
           "system-build"
         ]) "Agent CLIs, services, measurements and system builds are never oomd's candidates";
+        # Only measure is exclusive; agent CLI runs and landings never hold a
+        # measurement off, and everything else waits for one.
+        assert lib.assertMsg (lib.all
+          (
+            pool:
+            pools.${pool}.measurement == (
+              if pool == "measure" then
+                "exclusive"
+              else if pool == "codex" || pool == "service" then
+                "independent"
+              else
+                "yields"
+            )
+          )
+          (lib.attrNames pools)
+        ) "Measurement roles: measure exclusive, codex and service independent, the rest yield";
         assert lib.assertMsg (
           services.noctalia.Service.Slice == "desktop-shell.slice"
         ) "The desktop shell must run under desktop.slice";

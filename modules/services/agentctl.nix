@@ -64,8 +64,8 @@ mkServiceModule {
               (pkgs/agentctl/agentctl/exclusion.py): `exclusive` jobs run
               only when no yielding job runs, `yields` jobs wait while one
               runs, and `independent` jobs ignore it. Everything that uses
-              CPU or the disk yields; only work whose own load runs as
-              nested jobs is independent.
+              CPU or the disk yields; work whose own load runs as nested
+              jobs, and API-bound agent CLI runs, are independent.
             '';
           };
           disposable = lib.mkOption {
@@ -88,9 +88,13 @@ mkServiceModule {
     # and a waiting supervisor must not hold a slot its own jobs need.
     default = {
       # An agent CLI's session and the work it has paid for die with it.
+      # Its runs are mostly API-bound and last hours, so it does not hold a
+      # measurement off; the builds and checks it starts run as jobs of the
+      # yielding pools and wait for one like any other.
       codex = {
         parallel = 0;
         disposable = false;
+        measurement = "independent";
       };
       normal = {
         parallel = 3;
