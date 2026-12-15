@@ -17,9 +17,9 @@ craft is in `writing-for-agents`; this skill covers the package.
    near misses that should not. Check whether an existing skill already owns
    the route; extending it beats adding a sibling.
 2. Write the frontmatter: `name` in lowercase-hyphen form matching the
-   directory, and a `description` of at most 35 words that leads with the
-   words those requests use.
-3. Keep `SKILL.md` near 120 lines.
+   directory, and a `description` that leads with the words those requests
+   use.
+3. Keep in `SKILL.md` what changes an agent's decisions on this route.
    Put variant detail, long examples, and checklists in `references/`, linked
    one level deep; put executables in `scripts/`. No README, changelog, or
    install notes, and no copy of the global or repository instructions.

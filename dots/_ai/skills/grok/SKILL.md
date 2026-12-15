@@ -36,7 +36,6 @@ measure → partition → dispatch (wave 1: broad regions)
         → triage + file
         → dispatch (wave 2: narrow narrate-through, cheap models, second pass on hot spots)
         → triage + file
-        → hygiene pass (tracker structure)
         → verify (spot-check every subagent/fork's claimed work)
 ```
 
@@ -104,15 +103,7 @@ file, before concluding anything) is cheap to run with fast/small models
 against narrow single-file or 2–4-file targets. Full technique and prompt
 template in [`references/techniques.md`](references/techniques.md).
 
-### 6. Hygiene
-
-After a large filing wave, the tracker itself needs a pass: `bd lint` (or
-equivalent) for structural completeness, formalizing prose-only
-cross-references into real dependency/relate edges, attaching orphans to the
-right parent, backfilling labels. This is graph/metadata work, not
-re-investigation — keep the two separate.
-
-### 7. Verify
+### 6. Verify
 
 Trust but verify. A subagent or fork's summary describes what it _intended_
 to do; before reporting a campaign's results as done, spot-check a handful of
@@ -136,6 +127,5 @@ run.
 3. Dispatch wave 1, or jump straight to a narrate-through wave 2 if the ask is
    narrower.
 4. Triage, cross-reference, file — batched, not per-finding.
-5. Run the hygiene pass if this is a large multi-wave campaign.
-6. Verify and report a dense summary: counts, standout findings, what was
+5. Verify and report a dense summary: counts, standout findings, what was
    deliberately skipped and why.

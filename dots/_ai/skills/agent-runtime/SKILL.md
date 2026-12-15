@@ -34,8 +34,7 @@ checkout unchanged during that check, or verify an isolated revision rather
 than stopping unrelated writers. Distinguish actual test results from their
 applicability. Put worker worktrees under
 `/mnt/nvme-1tb/development/worktree/<name>` (Unix socket paths must stay at
-or under 107 bytes) and lock each with `git worktree lock --reason <why>`.
-Retire a finished checkout with
+or under 107 bytes). Retire a finished checkout with
 `agentctl worktree clean <project> --path <checkout>`; it checks publication,
 process/job use and local edits. Always pass `--path`. `job clean` removes
 terminal queue rows while retaining result evidence. Temporary scratch follows

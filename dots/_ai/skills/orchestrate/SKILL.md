@@ -45,10 +45,6 @@ enforce them. A queued submission may report unknown. Check the recipient's
 native conversation for the request before treating it as received or
 attempting another route.
 
-The coordinator owns any shared status projection. Update it at meaningful
-changes using evidence from the native owners. A relay carries the
-coordinator's account under the same write scope.
-
 When a later step needs a generated artifact, publish it through its owner or
 the job's declared output path before the worker exits. Return its native
 reference or checksum so the next reader can verify the same artifact. Job

@@ -42,8 +42,9 @@ add blanket resource limits. Respect upstream hardening; avoid arbitrary
 sandboxing of Sinnix's own user services that require normal access.
 Root-run destructive tools retain narrow write scope.
 
-Declared operation pools are `sinnix.services.agentctl.pools`; apply changes
-with `agentctl pools apply`, not a pueued restart. Scheduled declared
+Declared operation pools are `sinnix.services.agentctl.pools`, each with its
+own slice; a switch applies their widths (`agentctl pools apply`, which only
+restores the declaration). Never restart pueued. Scheduled declared
 operations use `agentctl job start --if-idle <project> <operation>`.
 Do not add supervisors duplicating native service state.
 
@@ -82,11 +83,7 @@ writers, rollback and continuation before interrupting the operator or agent.
 A vanished process is not a reason to kill another. Avoid competing writers
 during a cutover. Verify `nixos-version --configuration-revision` and the
 actual changed behavior after activation. A Sinex bump may need its manual
-schema upgrade: sinexd then fails with "database is at schema version N,
-this build declares version M" and keeps retrying with a growing delay
-(a later Sinex stops instead). Run `systemctl stop sinexd`, then
-`systemctl start sinex-schema-upgrade` and wait for it to finish (one
-transaction, possibly long), then `systemctl start sinexd`.
+schema upgrade; `modules/services/sinex/bridge.nix` holds the procedure.
 
 Use native temporary/job lifetimes rather than filesystem-wide permissions
 or another cleanup registry.

@@ -35,9 +35,8 @@ each mutation names its exact target and is verified against the frozen state.
    ask for the artifact or access that would allow it.
 2. **Minimize.** Cut one element at a time until every remaining element is
    needed. The minimal case becomes the regression fixture.
-3. **Hypothesize.** Write three to five ranked, falsifiable hypotheses ("if X,
-   then changing Y removes it") before testing any; one idea anchors, a list
-   does not. Record disproved ones on the owning task.
+3. **Hypothesize.** Consider competing falsifiable explanations ("if X, then
+   changing Y removes it") before testing one; a single idea anchors.
 4. **Instrument.** One prediction per probe, one variable at a time. A
    debugger beats logs; targeted logs beat logging everything; tag debug
    output with a unique prefix so removal is one grep. For performance,

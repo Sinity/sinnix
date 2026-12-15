@@ -16,7 +16,6 @@ follow the repository's own rules.
   session's internal names: task codes, module and plan names, coined labels.
   Before sending, reread it as that reader and replace each with what the
   thing is, or have a fresh agent write it from the facts and this skill.
-  A plan or status gives each open item's remaining time.
 - Write plain, specific, declarative sentences. Lead with the point; a claim
   earns an adjective only with the evidence beside it.
 - State the fact in place of a defensive caveat or a promise of care:
