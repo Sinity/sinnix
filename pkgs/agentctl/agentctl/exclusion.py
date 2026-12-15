@@ -32,7 +32,14 @@ BUILD_POOLS = frozenset({"compile", "bulk", "normal"})
 POLL_SECONDS = 1.0
 
 
+# Names another lock directory, for wrappers that must not meet the host's
+# jobs: the test suite's own pueued and its wrappers.
+DIRECTORY_VARIABLE = "AGENTCTL_EXCLUSION_DIR"
+
+
 def lock_directory() -> Path:
+    if configured := os.environ.get(DIRECTORY_VARIABLE):
+        return Path(configured)
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     return Path(runtime) / "agentctl"
 

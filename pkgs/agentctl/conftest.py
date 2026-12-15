@@ -29,11 +29,11 @@ from agentctl.pueue import PueueError, PueueGroupError, PueueTimeout, Status, Ta
 def _private_measurement_lock(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep test wrappers off the host's measurement lock (exclusion)."""
+    """Keep test wrappers, in process or spawned, off the host's measurement lock."""
     from agentctl import exclusion
 
     directory = tmp_path_factory.mktemp("measurement-lock")
-    monkeypatch.setattr(exclusion, "lock_directory", lambda: directory)
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(directory))
 
 
 @dataclass
