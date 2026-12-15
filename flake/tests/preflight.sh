@@ -10,16 +10,12 @@ mkdir -p "$tmp/home/persisted" "$tmp/home/unpersisted" "$tmp/var" "$tmp/bin"
 export PATH="$tmp/bin:$PATH"
 truncate -s 101M "$tmp/home/persisted/keep.bin"
 truncate -s 101M "$tmp/home/unpersisted/private.bin"
-printf 'MemTotal:       1000000 kB\nMemAvailable:   1000 kB\n' >"$tmp/meminfo"
-printf 'some avg10=1.00 avg60=2.00 avg300=3.00 total=4\n' >"$tmp/pressure"
 
 set +e
 output="$({
   SINNIX_PREFLIGHT_HOME_ROOT="$tmp/home" \
     SINNIX_PREFLIGHT_VARLIB_ROOT="$tmp/var" \
     SINNIX_PREFLIGHT_PERSISTED_PREFIXES="$tmp/home/persisted" \
-    SINNIX_PREFLIGHT_MEMINFO="$tmp/meminfo" \
-    SINNIX_PREFLIGHT_MEMORY_PRESSURE="$tmp/pressure" \
     SINNIX_PREFLIGHT_NVIDIA_MODULE_VERSION=570.1 \
     SINNIX_PREFLIGHT_NVIDIA_USERSPACE_VERSION=560.1 \
     SINNIX_PREFLIGHT_SNAPSHOT_FREE_KIB=100 \
@@ -47,13 +43,11 @@ fi
 # floor is a genuine blocker with a genuine threshold, so demand more free
 # space than any machine has.
 set +e
-switch_output="$(SINNIX_PREFLIGHT_MIN_NIX_FREE_KB=999999999999 \
-  SINNIX_PREFLIGHT_MEMINFO="$tmp/meminfo" "$preflight" switch 2>&1)"
+switch_output="$(SINNIX_PREFLIGHT_MIN_NIX_FREE_KB=999999999999 "$preflight" switch 2>&1)"
 status=$?
 set -e
 [ "$status" -eq 75 ]
 grep -Fq 'BLOCK nix-storage' <<<"$switch_output"
 
-SINNIX_PREFLIGHT_FORCE=1 SINNIX_PREFLIGHT_MIN_NIX_FREE_KB=999999999999 \
-  SINNIX_PREFLIGHT_MEMINFO="$tmp/meminfo" "$preflight" switch >/dev/null
+SINNIX_PREFLIGHT_FORCE=1 SINNIX_PREFLIGHT_MIN_NIX_FREE_KB=999999999999 "$preflight" switch >/dev/null
 echo 'preflight fixture passed'

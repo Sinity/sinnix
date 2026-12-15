@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Run read-only reboot and switch safety checks before changing generations
-# runtimeInputs: bash coreutils findutils gawk gnugrep procps systemd util-linux jq pueue
+# runtimeInputs: bash coreutils findutils gawk jq pueue
 set -euo pipefail
 
 mode="${1:-}"
@@ -83,7 +83,7 @@ check_generation() {
   local current booted
   current="$(readlink -f /run/current-system 2>/dev/null || echo unavailable)"
   booted="$(readlink -f /run/booted-system 2>/dev/null || echo unavailable)"
-  if [ "$mode" = reboot ] && [ "$current" != "$booted" ]; then
+  if [ "$current" != "$booted" ]; then
     report 1 generation-pairing "current=${current##*/}, booted=${booted##*/}"
   else
     report 0 generation-pairing "current=${current##*/}, booted=${booted##*/}"
@@ -119,26 +119,13 @@ check_snapshot() {
   fi
 }
 
-check_flake() {
-  local flake_dir dirty lock_changes
-  flake_dir="${SINNIX_FLAKE_DIR:-$(pwd)}"
-  dirty="$(git -C "$flake_dir" status --porcelain 2>/dev/null | wc -l || true)"
-  lock_changes="$(git -C "$flake_dir" diff -- flake.lock 2>/dev/null | wc -l || true)"
-  if [ "$dirty" -gt 0 ] || [ "$lock_changes" -gt 0 ]; then
-    report 1 flake-drift "dirty_paths=$dirty, lock_diff_lines=$lock_changes"
-  else
-    report 0 flake-drift "clean flake tree and unchanged lockfile"
-  fi
-}
-
 check_work() {
-  local jobs leases
+  local jobs
   jobs="$(pueue status --json 2>/dev/null | jq '[.tasks[] | select(.status == "Running" or (.status | type == "object" and has("Running")))] | length' 2>/dev/null || echo 0)"
-  leases="$(systemctl --user list-units --state=active --no-legend 2>/dev/null | awk '$1 ~ /sinnix-(build|agent|borg)/ {n++} END {print n+0}' || true)"
-  if [ "$jobs" -gt 0 ] || [ "$leases" -gt 0 ]; then
-    report 1 live-work "agentctl_jobs=${jobs}, active_work_units=${leases}"
+  if [ "$jobs" -gt 0 ]; then
+    report 1 live-work "agentctl_jobs=${jobs}"
   else
-    report 0 live-work "no active agent or build units observed"
+    report 0 live-work "no running agentctl jobs"
   fi
 }
 
@@ -165,8 +152,10 @@ else
   # `until ! pgrep -f 'nh os switch'` loop was running -- a process whose only
   # crime was mentioning the string. A real mutex plus a text probe layered on
   # top is strictly worse than the mutex alone.
-  check_generation
-  check_flake
+  #
+  # Nor is there a flake-drift or generation check: the switch command itself
+  # refuses a dirty source, and a switch always changes the current
+  # generation, so neither could report anything that blocks.
 fi
 
 if [ "$mode" = switch ] && [ "$worst" -ge 2 ] && [ "$force" != 1 ]; then
