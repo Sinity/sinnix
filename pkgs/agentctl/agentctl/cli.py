@@ -33,8 +33,10 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from . import (
+    agents,
     assignments,
     build_output,
+    completion,
     job_queries,
     launch,
     operator_view,
@@ -72,6 +74,7 @@ FOLLOW_POLL_SECONDS = 1.0
 MAX_EVENT_LINE_BYTES = 1024 * 1024
 
 _REFUSALS = (
+    agents.AgentError,
     assignments.AssignmentError,
     ConfigError,
     JobError,
@@ -114,7 +117,19 @@ def _job_id_option(target: argparse.ArgumentParser) -> None:
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="agentctl",
-        description="Declared project jobs, their retained results, and checkout cleanup.",
+        description="Run engineering owners and jobs by project name. Inspect their terminals, results and checkouts.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Quick start
+  agentctl project list
+  agentctl project path polylogue analysis
+  agentctl project instructions polylogue
+  agentctl start polylogue archive --brief 'Unify read paths and verify the result'
+  agentctl ls
+  agentctl peek archive
+  agentctl watch archive     (read-only)
+  agentctl attach archive    (steer, Ctrl-b d detaches)
+
+These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for scope options.""",
     )
     root.add_argument(
         "--config", type=Path, help="agentctl.json (default /etc/sinnix/agentctl.json)"
@@ -124,9 +139,26 @@ def parser() -> argparse.ArgumentParser:
     )
     verbs = root.add_subparsers(dest="verb", required=True)
 
+    agents.register(verbs, _output_arguments)
+    verbs.add_parser("completion", help="emit shell completion code").add_argument(
+        "shell", choices=("bash", "zsh")
+    )
     project = verbs.add_parser("project", help="the configured project descriptors")
     project_verbs = project.add_subparsers(dest="project_verb", required=True)
-    _output_arguments(project_verbs.add_parser("list"))
+    _output_arguments(
+        project_verbs.add_parser("list", help="show project IDs and checkouts")
+    )
+    path = project_verbs.add_parser(
+        "path", help="print the registered checkout, project home or artifact directory"
+    )
+    path.add_argument("project", help="registered project ID")
+    path.add_argument("kind", nargs="?", default="repo", choices=agents.PATH_KINDS)
+    _output_arguments(path)
+    guide = project_verbs.add_parser(
+        "instructions", help="read project AGENTS.md files from anywhere"
+    )
+    guide.add_argument("projects", metavar="PROJECT", nargs="+")
+    _output_arguments(guide)
     for name in ("get", "operations"):
         one = project_verbs.add_parser(name)
         one.add_argument("selector", nargs="?", metavar="project", help=PROJECT_HELP)
@@ -936,6 +968,31 @@ def _events(arguments: argparse.Namespace, config: Config, out: Output) -> int:
 
 
 def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
+    if arguments.project_verb == "path":
+        path = agents.project_path(config, arguments.project, arguments.kind)
+        out.read(
+            {"project": arguments.project, "kind": arguments.kind, "path": str(path)},
+            str(path),
+        )
+        return EXIT_OK
+    if arguments.project_verb == "instructions":
+        guides = []
+        for selector in arguments.projects:
+            path = agents.project_root(config, selector) / "AGENTS.md"
+            try:
+                guides.append(
+                    {
+                        "project": selector,
+                        "path": str(path),
+                        "content": path.read_text(),
+                    }
+                )
+            except OSError as exc:
+                raise ConfigError(str(exc)) from exc
+        out.read(
+            guides, "\n".join(f"== {g['path']} ==\n{g['content']}" for g in guides)
+        )
+        return EXIT_OK
     if arguments.project_verb == "list":
         catalog = config.catalog()
         document = {
@@ -945,7 +1002,10 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                 for root, reason in sorted(catalog.unavailable.items())
             ],
         }
-        lines = [f"{row['id']:14} {row['root']}" for row in document["projects"]]
+        lines = [
+            operator_view.accent(row["id"].ljust(22)) + " " + row["root"]
+            for row in document["projects"]
+        ]
         lines.extend(
             f"{'(out of service)':14} {row['root']}: {row['reason']}"
             for row in document["unavailable"]
@@ -1033,6 +1093,8 @@ def _assignment(arguments: argparse.Namespace, out: Output) -> int:
 
 def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     verb = arguments.verb
+    if verb == "agent":
+        return agents.dispatch(arguments, config, out)
     if verb == "project":
         return _project(arguments, config, out)
     if verb == "job":
@@ -1115,6 +1177,9 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
 
 def main(argv: Sequence[str] | None = None) -> int:
     words = list(sys.argv[1:] if argv is None else argv)
+    if words[:1] == ["__complete"]:
+        return completion.complete(parser(), words[1:])
+    words = completion.expand(words)
     # Job start forwards arguments after a bare `--` to its operation,
     # wherever the options before it ended up. Other verbs reject them.
     extra: list[str] = []
@@ -1143,6 +1208,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments.extra = extra
     out = Output(as_json=arguments.json)
     try:
+        if arguments.verb == "completion":
+            print(completion.script(arguments.shell), end="")
+            return EXIT_OK
         if arguments.verb == "assignment":
             # A worker inside a job records results without agentctl's config.
             return _assignment(arguments, out)

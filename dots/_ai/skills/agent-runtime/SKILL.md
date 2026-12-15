@@ -7,7 +7,7 @@ description: Run, wait for, recover, or clean AgentCTL jobs and worktrees using 
 
 Pueue owns queue/concurrency; systemd owns the unit; AgentCTL records launch,
 attempts, logs and results. Git owns checkout and publication. Interactive
-engineering owners use `sinnix-owner` under the user's CLI slice. Use
+engineering owners use `agentctl start PROJECT NAME --brief 'scope'` under the user's CLI slice. Use
 `agentctl job` for their builds and finite operations. A job finishing does
 not close a bead or establish delivery.
 

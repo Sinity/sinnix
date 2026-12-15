@@ -1,5 +1,38 @@
 # agentctl
 
+## Independent engineering owners
+
+Use the registered project name in any directory. A specific checkout
+path also works for an isolated launch.
+
+```sh
+agentctl project list
+agentctl project instructions polylogue sinex
+agentctl project path polylogue analysis
+agentctl start polylogue archive --harness codex --brief 'Unify read paths. Verify and publish.'
+agentctl ls
+agentctl peek archive
+agentctl watch archive
+agentctl attach archive
+```
+
+Detach with Ctrl-b then d. Exit the native CLI to end its terminal.
+`agentctl agent start` and `agentctl agent list` are the long forms.
+Use `--bead ID` for one claim. With `--label LABEL` or `--parent ID`,
+multiple named owners can claim distinct ready work from the same selection.
+Use `--interactive` for a blank terminal, or `--resume ORIGIN:UUID` to
+reopen a closed session explicitly. There is no dispatcher or restart loop.
+Claude receives the project guide on startup. Codex loads it from its
+checkout. Check nested instructions before editing in either CLI.
+
+Nix installs Bash and Zsh completions. For an existing interactive shell,
+run `source <(agentctl completion zsh)` or `source <(agentctl completion bash)`.
+Tables highlight headings on terminals. Use `NO_COLOR=1` for plain output
+or `--json` for structured responses. `agentctl owners` reports ownership
+of disk space. Use `agentctl ls` for engineering terminals.
+
+## Finite jobs
+
 `agentctl` runs declared project operations as queued jobs, reads their
 retained results, and retires completed checkouts. It is an in-process CLI with
 no daemon and keeps no copy of another owner's state.

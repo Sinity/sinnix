@@ -77,6 +77,7 @@ def create_server(config: GatewayConfig, transport: str = "stdio") -> MCPServer:
 
     instructions = (
         "Use the named tools in tools/list. "
+        "Read AGENTS.md with projects.read_many before working on a project. Resolve retained report paths with agentctl project path ID analysis, never reconstruct a path from prior chat. For a user-scoped engineering campaign check agents.list, launch each independent CLI with agents.start, and inspect with agents.peek. The user can steer with agentctl attach NAME. No automatic dispatch. Use operations.run for finite jobs. "
         "mcp.tools lists tools from connected services such as Polylogue and Sinex. "
         "Wait for jobs with jobs.wait, using the returned target and output offset. "
         "For an uncertain change, read its receipt with audit.operation before retrying."

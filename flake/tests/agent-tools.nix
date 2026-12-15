@@ -1271,7 +1271,8 @@ in
           }
           ''
             ${pkgs.bash}/bin/bash ${../../flake/tests/agent-definitions.sh} ${../../dots/claude/agents}
-            ${pkgs.python3}/bin/python ${./engineering-owners.py} ${../../dots/_ai/skills/orchestrate/scripts/sinnix-owner}
+            export PYTHONPATH="${sinnixScriptRegistry.packageSet.agentctl}/${pkgs.python3.sitePackages}:${sinnixScriptRegistry.packageSet.sinnix-lib}/${pkgs.python3.sitePackages}"
+            ${pkgs.python3}/bin/python ${./engineering-owners.py}
             touch "$out"
           '';
     in

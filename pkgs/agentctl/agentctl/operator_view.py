@@ -8,6 +8,7 @@ module dispatches.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -211,6 +212,16 @@ def collect(
     )
 
 
+def accent(value: str) -> str:
+    if (
+        sys.stdout.isatty()
+        and "NO_COLOR" not in os.environ
+        and os.environ.get("TERM") != "dumb"
+    ):
+        return f"\033[1;36m{value}\033[0m"
+    return value
+
+
 def table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
     """Aligned columns; the last column is never padded."""
     cells = [[str(value) for value in row] for row in rows]
@@ -226,6 +237,7 @@ def table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
                 for index, value in enumerate(row)
             ).rstrip()
         )
+    lines[0] = accent(lines[0])
     return "\n".join(lines)
 
 

@@ -18,27 +18,31 @@ single owner for a coupled change when splitting would cost more than it saves.
 
 ## Launch and reach owners
 
-Choose a project checkout. Each owner runs an interactive Claude Code or
+Start anywhere. Resolve `agentctl project list` and read
+`agentctl project instructions PROJECT`. Use the agreed scope to launch
+directly. Check `agentctl ls` for existing owners first. Never dispatch
+work just because the queue is nonempty. Describe the agreed stopping
+condition in the brief. Each owner runs an interactive Claude Code or
 Codex CLI in a private tmux server under the user's agent CLI slice.
 These are alternative examples with an existing selection in Beads.
 
 ```sh
-sinnix-owner start archive query --label campaign --brief 'Consolidate duplicate read paths'
-sinnix-owner start storage --harness codex --parent project-abc
-sinnix-owner start reader --bead project-xyz
-sinnix-owner start scout --interactive --harness codex
+agentctl start polylogue archive query --label campaign --brief 'Consolidate duplicate read paths'
+agentctl start polylogue storage --harness codex --parent project-abc
+agentctl start polylogue reader --bead project-xyz
+agentctl start polylogue scout --interactive --harness codex
 ```
 
-Use `--repo PATH` for another checkout. One `--brief` alone can specify a
+Replace the project ID with a checkout path for intentional isolation. One `--brief` alone can specify a
 bounded outcome. `--model` overrides the harness default. Choose capability by
 the judgment required. Check actual routing and the
 [model notes](references/model-landscape.md) when comparing options.
 
 ```sh
-sinnix-owner ls
-sinnix-owner peek archive
-sinnix-owner watch query
-sinnix-owner attach archive
+agentctl ls
+agentctl peek archive
+agentctl watch query
+agentctl attach archive
 ```
 
 Check the first screen for trust, login or permission requests. The operator
@@ -46,12 +50,18 @@ can steer in the native prompt with `attach`. Press Ctrl-b then d to detach.
 Exit the CLI itself to end it. `watch` attaches read-only. Never type blindly
 into a peer's terminal.
 
-Owners run `sinnix-owner identify` in their own shell. The identified flag
-records that check-in only. Use the native reference in `sinnix-owner ls`
+Owners run `agentctl agent identify` in their own shell. The identified flag
+records that check-in only. Use the native reference in `agentctl ls`
 with `polylogue session:ORIGIN:ID send 'TEXT'` for peer messages. Check the
 conversation if delivery is uncertain. Queuing alone proves no action. Ask
 the delegating owner to reach its own native child helpers through the
 harness. Give independent work its own terminal.
+
+Use `agentctl project path PROJECT analysis` for evidence worth keeping.
+Do not derive the project home from a worktree. For ChatGPT, use the
+gateway's `agents.list`, `agents.start` and `agents.peek`. Return the owner
+names and attach commands. Stop after the requested launches and initial
+checks unless the operator asks for ongoing monitoring.
 
 ## Work until the selected scope is exhausted
 
@@ -84,10 +94,10 @@ harness. Give independent work its own terminal.
 
 After a CLI exit or reboot, reconcile its session and claims. Find the ID
 in Polylogue or the harness and use the same name and checkout with
-`sinnix-owner start NAME --repo PATH --resume ORIGIN:UUID`. A resumed CLI can
+`agentctl start PROJECT NAME --resume ORIGIN:UUID`. A resumed CLI can
 wait at the prompt. Supply `--brief` for an explicit next turn. An idle
 terminal, missing process or ended chat alone does not determine work status.
 
-The [launcher](scripts/sinnix-owner) has no persistent queue or restart
+AgentCTL has no persistent queue or restart
 daemon. It leaves the current campaign intact and claims work only through
 owners that actually take a turn.

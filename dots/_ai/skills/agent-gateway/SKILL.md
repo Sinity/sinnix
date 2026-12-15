@@ -9,6 +9,20 @@ Use the named MCP tools. The client gets their schemas from `tools/list`.
 Locally, run `sinnix-agent-gateway call <action> --input '<json>'` or
 `sinnix-agent-gateway manifest --tool <action>`.
 
+For a new engineering campaign, read each project's AGENTS.md with
+`projects.read_many`. Agree on scope, completion and boundaries with the
+operator. Check `agents.list`, then use `agents.start` once per independent
+owner with the project ID, name, brief and a distinct idempotency key.
+Optionally select one bead, label or parent. Use `agents.peek` to verify
+the first screen. Report `agentctl attach NAME` for steering or
+`agentctl watch NAME` for observation. A terminal can be waiting for
+input. Its existence alone establishes no progress. Do not launch a
+replacement on timeout or reboot. Inspect the receipt and live owners.
+For retained evidence use `agentctl project path PROJECT analysis`.
+If the client has cached an older manifest, use `shell.run` with the
+same AgentCTL arguments after checking the installed CLI version with
+`agentctl agent --help`.
+
 - Use `projects.context` for current Git, Beads and job evidence about one
   project. Use `projects.diff` for its changes and `projects.read_many` for
   several files in a checkout. Use `machine.units.get` and

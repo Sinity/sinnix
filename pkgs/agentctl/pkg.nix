@@ -11,6 +11,7 @@
   nix,
   systemd,
   libnotify,
+  tmux,
   sinnix-lib,
   sinnix-phone-dispatcher,
   ...
@@ -30,6 +31,7 @@ let
     nix
     systemd
     libnotify
+    tmux
   ];
 in
 python3Packages.buildPythonApplication {
@@ -57,12 +59,17 @@ python3Packages.buildPythonApplication {
     ":"
     (lib.makeBinPath runtimeDependencies)
   ];
+  postFixup = ''
+    mkdir -p "$out/share/zsh/site-functions" "$out/share/bash-completion/completions"
+    "$out/bin/agentctl" completion zsh > "$out/share/zsh/site-functions/_agentctl"
+    "$out/bin/agentctl" completion bash > "$out/share/bash-completion/completions/agentctl"
+  '';
   passthru = { inherit runtimeDependencies; };
 
   pythonImportsCheck = [ "agentctl" ];
 
   meta = {
-    description = "agentctl: declared project jobs, their retained results, and checkout cleanup";
+    description = "agentctl: interactive engineering owners, declared project jobs, their retained results, and checkout cleanup";
     mainProgram = "agentctl";
   };
 }

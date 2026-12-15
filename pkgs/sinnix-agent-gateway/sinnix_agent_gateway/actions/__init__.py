@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..action import Action, validate_actions
 from . import (
     activity,
+    agents,
     artifacts,
     audit,
     beads,
@@ -29,6 +30,7 @@ REVISION = "v3-typed-actions"
 ALL_ACTIONS: tuple[Action, ...] = validate_actions(
     (
         *gateway.ACTIONS,
+        *agents.ACTIONS,
         *files.ACTIONS,
         *organization.ACTIONS,
         *projects.ACTIONS,

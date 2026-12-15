@@ -39,13 +39,19 @@ state in notes, wrappers or registries.
 
 ## Projects, execution and verification
 
-- Start anywhere. Resolve the project(s) and checkout(s) implicated by the task
-  with Git and `agentctl project list`; read the applicable repository and
-  nested instructions before working there. Launch project-specific workers
-  with the actual harness project cwd, not just a shell command's cwd.
-  Keep each owner's context focused on the projects it changes.
+- Resolve named projects with `agentctl project list`. Read
+  `agentctl project instructions ID [ID...]` on entry and when changing
+  projects. In an explicit worktree use its instructions and read nested
+  AGENTS.md before editing. Give project workers the actual checkout cwd.
+- For retained findings resolve `agentctl project path ID analysis` first.
+  Use the registered home even from a worktree. Never reconstruct a path
+  from an old prompt, a worktree parent or a guessed /realm/project slug.
+  Keep disposable inputs and logs in managed scratch. Keep the actionable
+  result with its issue or source. Reuse an existing collection when saving
+  original evidence. Skip empty directories and generic README templates.
 - For a campaign, agree on the outcomes, limits and acceptance with the
-  operator. Launch independent, inspectable CLI owners with `sinnix-owner`
+  operator. For requested launches, inspect `agentctl ls`, then use
+  `agentctl start PROJECT NAME --brief 'outcome and limits'` from anywhere
   (see `orchestrate`). The strategy session can leave. Owners claim coherent
   work in Beads, coordinate overlapping changes directly and carry delivery
   through closure. Use subordinate agents for bounded help. Let existing
