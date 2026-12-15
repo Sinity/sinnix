@@ -224,8 +224,11 @@ mkFeatureModule {
                 };
                 # Phone (Redmi Note 11) over the tailnet, Termux sshd. The user
                 # is Termux's per-install Android UID, not a stable name.
+                # Its address comes from tailscaled's peer table, not this
+                # public repository; MagicDNS is off on this host.
                 "phone" = {
-                  HostName = "100.111.240.107";
+                  HostName = "redmi-note-11-1";
+                  ProxyCommand = "${pkgs.bash}/bin/bash -c 'exec ${pkgs.netcat-openbsd}/bin/nc \"$(${pkgs.tailscale}/bin/tailscale ip -4 %h)\" %p'";
                   User = "u0_a460";
                   Port = 8022;
                   ServerAliveInterval = 30;

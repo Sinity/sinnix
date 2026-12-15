@@ -2,7 +2,10 @@
 #
 # Started on demand behind the socket-activated proxy on 127.0.0.1:8080
 # (backend 8079) and stopped when idle; republished by the hub on its tailnet
-# frontend. Single-operator mode disables the login form. RAG/document
+# frontend. Accounts are required: the hub republishes it on the tailnet and
+# every local account can reach the loopback proxy, while an Open WebUI admin
+# can install server-side Python Tools. The operator's account password is
+# the `open-webui-password` secret; signup is closed. RAG/document
 # chat uses the Ollama embedding model; TTS read-aloud / voice-call points at the
 # enabled local speech provider. STT is left at Open WebUI's
 # built-in local engine.
@@ -73,7 +76,8 @@ mkAiService {
         port = helpers.data.ports.openWebui.backend;
         environment = {
           OLLAMA_BASE_URL = "http://127.0.0.1:${toString helpers.data.ports.ollama.public}";
-          WEBUI_AUTH = "False"; # single-user localhost
+          WEBUI_AUTH = "True";
+          ENABLE_SIGNUP = "False";
           ANONYMIZED_TELEMETRY = "False";
           DO_NOT_TRACK = "True";
           # LiteLLM lanes in the model picker alongside the raw ollama tags —

@@ -14,7 +14,6 @@ umask 077
 
 # Prefer tailnet, then mDNS, the last authenticated host, and a bounded LAN
 # sweep. SINNIX_PHONE_IP overrides selection; SSH verifies every candidate.
-PHONE_TS_IP_DEFAULT="100.111.240.107"
 PHONE_MDNS_NAME="${SINNIX_PHONE_MDNS:-redmi-note-11.local}"
 PHONE_HOST_CACHE="${SINNIX_PHONE_STATE_DIR:-/realm/state/sinnix-phone}/last-host"
 
@@ -59,17 +58,19 @@ mkdir -p "${SINNIX_PHONE_SSH_CONTROL_DIR:-$HOME/.cache/sinnix-phone-ssh}"
 
 # Re-enrolling the Android client creates a new Tailscale node identity and
 # therefore a new 100.64/10 address. Resolve the currently-online Android peer
-# by its stable device hostname before consulting any remembered address; the
-# numeric default is only the final diagnostic fallback when tailscaled is not
-# available locally.
+# by its stable device hostname before consulting any remembered address.
+# `tailscale_phone_ip any` also accepts the offline peer: its address is the
+# diagnostic fallback, so the repository carries no tailnet address.
 tailscale_phone_ip() {
-  tailscale status --json 2>/dev/null \
-    | jq -r '
+  local online="${1:-online}" address
+  address="$(tailscale status --json 2>/dev/null \
+    | jq -r --arg online "$online" '
         [.Peer[]
-          | select(.Online == true and .OS == "android" and .HostName == "Redmi Note 11")
+          | select(($online == "any" or .Online == true) and .OS == "android" and .HostName == "Redmi Note 11")
           | .TailscaleIPs[]
           | select(test("^[0-9]+\\."))][0] // empty
-      ' 2>/dev/null
+      ' 2>/dev/null)"
+  [ -n "$address" ] && echo "$address"
 }
 
 # Reachability is not identity. Authenticate each candidate against the
@@ -90,7 +91,7 @@ resolve_phone_host() {
   fi
   cached="$(cat "$PHONE_HOST_CACHE" 2>/dev/null || true)"
   tailnet="$(tailscale_phone_ip || true)"
-  for candidate in "$tailnet" "$PHONE_TS_IP_DEFAULT" "$PHONE_MDNS_NAME" $cached; do
+  for candidate in "$tailnet" "$PHONE_MDNS_NAME" $cached; do
     [ -n "$candidate" ] || continue
     if phone_answers "$candidate"; then
       mkdir -p "$(dirname "$PHONE_HOST_CACHE")" 2>/dev/null || true
@@ -117,12 +118,13 @@ resolve_phone_host() {
   fi
   # Nothing answered. Return the tailnet address so callers fail against a
   # meaningful target and their own timeouts report it.
-  echo "$PHONE_TS_IP_DEFAULT"
+  tailscale_phone_ip any || echo "$PHONE_MDNS_NAME"
   return 1
 }
 
 PHONE_TS_IP="${SINNIX_PHONE_IP:-$(tailscale_phone_ip || true)}"
-PHONE_TS_IP="${PHONE_TS_IP:-$PHONE_TS_IP_DEFAULT}"
+PHONE_TS_IP="${PHONE_TS_IP:-$(tailscale_phone_ip any || true)}"
+PHONE_TS_IP="${PHONE_TS_IP:-$PHONE_MDNS_NAME}"
 PHONE_SSH_HOST=""
 ADB_TARGET=""
 LAKE_ROOT="${SINNIX_PHONE_LAKE:-/realm/device/shared/phone}"

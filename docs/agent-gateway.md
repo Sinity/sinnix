@@ -351,15 +351,15 @@ directories use the Nix sandbox's private tmpfs.
 ## Configuration and deployment
 
 ```nix
-sinnix.services.agent-gateway = {
-  enable = true;
-  tunnelId = "tunnel_...";
-  # runtimeKeyFile defaults to /run/agenix/openai-tunnel-runtime-key.
-};
+sinnix.services.agent-gateway.enable = true;
+# The tunnel id and runtime key are the agenix secrets openai-tunnel-id and
+# openai-tunnel-runtime-key (tunnelIdFile, runtimeKeyFile).
 ```
 
 **Units.** The gateway runs a tunnel unit and an MCP unit, keeps its state in
-`~/.local/state/sinnix/agent-gateway/operator`, and serves tunnel health on port 3088. The tunnel client also starts a
+`~/.local/state/sinnix/agent-gateway/operator`, and serves tunnel health and admin only on the operator's socket
+`$XDG_RUNTIME_DIR/sinnix-agent-tunnel/health.sock`; its admin API starts Codex
+threads, so it never listens on TCP. The tunnel client also starts a
 `codex app-server`, so ChatGPT can reach the local Codex.
 
 - **MCP unit:** runs in `agent-tool.slice`, with agent work's priority ([resource control](resource-control.md)).
@@ -373,7 +373,8 @@ the package-generated manifest. `manifest-check` runs the same comparison.
 **Deploying.** After provisioning the tunnel id and runtime key:
 
 1. `switch`.
-2. Check `/healthz` and `/readyz` on the health port.
+2. Check `/healthz` and `/readyz`:
+   `curl --unix-socket "$XDG_RUNTIME_DIR/sinnix-agent-tunnel/health.sock" http://localhost/readyz`.
 3. Refresh the ChatGPT connector, then inspect the schema it actually exposes.
    For example, `jobs.wait` takes a target with numeric `task_id` and optional
    string `job_id`. If the client still requires numeric `job_id`, its cached

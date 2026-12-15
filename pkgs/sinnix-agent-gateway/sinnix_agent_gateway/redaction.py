@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any
 
-from sinnix_lib.secrets import env_name_is_secret
+from sinnix_lib.secrets import env_name_is_secret, mask_secret_values, secret_values
 
 _SECRET_WORDS = r"api[_-]?key|authorization|password|secret|token"
 # An optional auth scheme belongs to the value: "Authorization: Bearer x"
@@ -23,7 +25,20 @@ _SECRET_VALUE = re.compile(
 REDACTED = "[REDACTED]"
 
 
+@cache
+def _known_secret_values() -> tuple[bytes, ...]:
+    """The gateway's own secrets, which it holds in its environment.
+
+    Shape patterns miss credentials with no recognizable prefix; masking the
+    actual values catches them wherever they appear, as AgentCTL does.
+    """
+    return secret_values(os.environ)
+
+
 def redact(value: str) -> str:
+    known = _known_secret_values()
+    if known:
+        value = mask_secret_values(value.encode(), known).decode("utf-8", "replace")
     value = _SECRET_ASSIGNMENT.sub(lambda m: f"{m.group(1)}={REDACTED}", value)
     return _KEY_SHAPE.sub(REDACTED, value)
 

@@ -163,19 +163,18 @@ mkServiceModule {
       default = [ ];
       description = "Canonical project IDs the gateway serves; empty means every configured project.";
     };
-    tunnelId = lib.mkOption {
+    tunnelIdFile = lib.mkOption {
       type = lib.types.str;
-      description = "Non-secret OpenAI tunnel identifier.";
+      default = "/run/agenix/openai-tunnel-id";
+      description = ''
+        Agenix file holding the OpenAI tunnel identifier. Not a credential,
+        but a private deployment fact that stays out of this public source.
+      '';
     };
     runtimeKeyFile = lib.mkOption {
       type = lib.types.str;
       default = "/run/agenix/openai-tunnel-runtime-key";
       description = "Agenix runtime key of the OpenAI tunnel.";
-    };
-    healthPort = lib.mkOption {
-      type = lib.types.port;
-      default = 3088;
-      description = "Loopback health, readiness, metrics, and UI port of the tunnel client.";
     };
   };
   configFn =
@@ -258,9 +257,6 @@ mkServiceModule {
             unit = "sinnix-agent-gateway.service";
             manager = "user";
             notifyOnFailure = true;
-            activation = {
-              publicEndpoint = "127.0.0.1:${toString cfg.healthPort}";
-            };
           };
           agent-gateway-mcp = {
             unit = "sinnix-agent-gateway-mcp.service";
@@ -376,7 +372,10 @@ mkServiceModule {
                   "network-online.target"
                   "sinnix-agent-gateway-mcp.service"
                 ];
-                ConditionPathExists = cfg.runtimeKeyFile;
+                ConditionPathExists = [
+                  cfg.runtimeKeyFile
+                  cfg.tunnelIdFile
+                ];
                 StartLimitIntervalSec = 300;
                 StartLimitBurst = 8;
               };
@@ -386,18 +385,33 @@ mkServiceModule {
                 # server at once (default 10); the rest queue inside it while
                 # the control plane's per-command response deadline runs. A
                 # ChatGPT fleet of 16 tabs exceeds 10.
-                ExecStart = ''
-                  ${tunnelClient}/bin/tunnel-client run \
-                    --control-plane.tunnel-id ${lib.escapeShellArg cfg.tunnelId} \
-                    --control-plane.api-key file:%d/runtime-key \
-                    --mcp.server-url ${lib.escapeShellArg "url=http://localhost:8000/mcp,channel=main,unix-socket=%t/sinnix-agent-gateway/mcp.sock"} \
+                # A script, so the tunnel id is read from its credential at
+                # start rather than written into the unit.
+                ExecStart = "${pkgs.writeShellScript "sinnix-agent-tunnel" ''
+                  set -euo pipefail
+                  CONTROL_PLANE_TUNNEL_ID="$(<"$CREDENTIALS_DIRECTORY/tunnel-id")"
+                  export CONTROL_PLANE_TUNNEL_ID
+                  exec ${tunnelClient}/bin/tunnel-client run \
+                    --control-plane.api-key "file:$CREDENTIALS_DIRECTORY/runtime-key" \
+                    --mcp.server-url "url=http://localhost:8000/mcp,channel=main,unix-socket=$XDG_RUNTIME_DIR/sinnix-agent-gateway/mcp.sock" \
                     --mcp.startup-wait-timeout 30s \
                     --mcp.max-concurrent-requests 32 \
-                    --health.listen-addr 127.0.0.1:${toString cfg.healthPort} \
+                    --health.unix-socket "$RUNTIME_DIRECTORY/health.sock" \
                     --log.format json \
                     --log.level warn
-                '';
-                LoadCredential = "runtime-key:${cfg.runtimeKeyFile}";
+                ''}";
+                LoadCredential = [
+                  "runtime-key:${cfg.runtimeKeyFile}"
+                  "tunnel-id:${cfg.tunnelIdFile}"
+                ];
+                # The health/admin server also starts Codex threads and turns,
+                # so it must answer only the operator: a socket in a 0700
+                # directory, never a loopback TCP port that other local
+                # accounts and DNS-rebound pages can reach. Its own directory,
+                # because systemd empties a RuntimeDirectory when its owning
+                # unit restarts and the MCP unit restarts independently.
+                RuntimeDirectory = "sinnix-agent-tunnel";
+                RuntimeDirectoryMode = "0700";
                 Restart = "always";
                 RestartSec = "5s";
                 UMask = "0077";

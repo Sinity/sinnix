@@ -173,7 +173,7 @@ Choose any advertised model with the client's model option. Glimmer suits bounde
 
 Open `http://127.0.0.1:8080` or its hub frontend on port 8881; the first request starts it, which takes a while on a cold start. It stops after 10 minutes without connections; an open tab's websocket counts as a connection. `sinnix ai start|stop open-webui` controls it explicitly.
 
-The hub frontend applies the hub's own request checks and then forwards as a native client. There is no login (`WEBUI_AUTH=False`, single operator).
+The hub frontend applies the hub's own request checks and then forwards as a native client. Open WebUI requires its own login (`WEBUI_AUTH=True`, signup closed); the operator's password is the `open-webui-password` secret. Its admins can run server-side Python Tools, so neither the tailnet nor loopback is treated as authentication.
 
 The configuration provides Ollama models and LiteLLM model routes, including the direct llama.cpp profiles, through `OPENAI_API_BASE_URLS`. Document embeddings use the roster's Ollama embedding model. The actual model list still depends on those owners being reachable.
 

@@ -26,7 +26,9 @@ let
     "deepgram-api-key"
     "firecrawl-api-key"
     "openai-api-key"
+    "openai-tunnel-id"
     "openai-tunnel-runtime-key"
+    "open-webui-password"
     "phone-authorized-key"
     "private-project-catalog"
     "voyage-api-key"
@@ -103,6 +105,9 @@ let
     "airvpn-seed-key".exportEnv = false;
     "airvpn-seed-psk".exportEnv = false;
     "openai-tunnel-runtime-key".exportEnv = false;
+    "openai-tunnel-id".exportEnv = false;
+    # The operator's Open WebUI login, kept where the operator can read it.
+    "open-webui-password".exportEnv = false;
   };
 
   secretSpecs = lib.mapAttrs (

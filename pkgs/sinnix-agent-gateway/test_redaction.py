@@ -4,6 +4,9 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
+from sinnix_agent_gateway import redaction
 from sinnix_agent_gateway.audit import AuditService
 from sinnix_agent_gateway.config import GatewayConfig
 from sinnix_agent_gateway.redaction import env_name_is_secret, redact, redact_env
@@ -19,6 +22,26 @@ def test_env_name_tokens_catch_missed_secret_names() -> None:
     assert not env_name_is_secret("KEYBOARD")
     assert not env_name_is_secret("PATH")
     assert not env_name_is_secret("PLAIN")
+
+
+def test_redact_masks_held_secret_values_of_any_shape(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fails if a credential without a known prefix or label leaks.
+
+    The value is plain words in prose, so only masking by value finds it.
+    """
+    value = "plainshapedcredential42"
+    monkeypatch.setenv("FIXTURE_SERVICE_KEY", value)
+    redaction._known_secret_values.cache_clear()
+    try:
+        masked = redact(f"upstream said {value} was refused")
+        assert value not in masked
+        assert masked.startswith("upstream said [REDACTED")
+        assert masked.endswith(" was refused")
+        assert value not in redact_env({"NOTE": f"saw {value}"})["NOTE"]
+    finally:
+        redaction._known_secret_values.cache_clear()
 
 
 def test_redact_env_redacts_names_and_credential_shaped_values() -> None:

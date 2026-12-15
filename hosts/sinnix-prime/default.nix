@@ -46,10 +46,7 @@
   sinnix.features.cli.docling.enable = false;
   sinnix.persistence.enable = true;
   sinnix.services = {
-    agent-gateway = {
-      enable = true;
-      tunnelId = "tunnel_6a2eb972c3bc8191be437670f455ebd9";
-    };
+    agent-gateway.enable = true;
     # US-only OpenAI egress lane: ChatGPT desktop, default Codex and
     # OpenAI/ChatGPT browser origins only. Other traffic remains direct.
     proton-openai.enable = true;
