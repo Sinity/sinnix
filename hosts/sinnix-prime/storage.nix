@@ -182,6 +182,15 @@ in
   # Borg archives were paused from 2026-11-23 while /outer-realm was read-only;
   # the operator resumed them on 2026-12-15.
   sinnix.backup.archive.enable = true;
+  # The parent snapshot holds only a stub. Keep the disk image and the
+  # acquired datasets on local snapshots only, preserving the rest in Borg.
+  sinnix.backup.recovery = {
+    subvolume = "archive/backup/outer-realm-recovery-20261202";
+    localOnly = [
+      "curious-datasets"
+      "archive/windows_install.img"
+    ];
+  };
   # restic repositories on this drive back up Sinex and Polylogue, whose live
   # stores are on the Kingston drive (modules/backup-restic.nix).
   sinnix.backup.restic.enable = true;

@@ -1,9 +1,9 @@
 # Backups
 
 The data products, Sinex and Polylogue, are backed up four times a day with restic into
-repositories on Realm's drive (see "restic: Sinex and Polylogue"). Everything
-else is in Borg repositories on the HDD at `/outer-realm/backup/`, whose
-archive jobs are paused. Nothing is stored off-site.
+repositories on Realm's drive (see "restic: Sinex and Polylogue").
+Borg archives the other scheduled datasets to the HDD at
+`/outer-realm/backup/`. Nothing is stored off-site.
 
 ## How the jobs run
 
@@ -28,12 +28,19 @@ current second copy, and the sweep says so. The `btrbk-*` timers keep taking sna
 nightly dumps (Polylogue, telemetry) are started only by the coordinator, so
 they pause too. The restic backups have their own timers and do not pause.
 
-On sinnix-prime, the HGST at `/outer-realm` is mounted read-only for
-recovery. Use `borg --bypass-lock` for read operations against its existing
-repositories. Archive writers and automated scrubs of this filesystem stay
-off while it serves as the recovery source.
+On sinnix-prime the HDD is writable again. The recovered collection on
+Realm is a separate subvolume. The Realm group snapshots the whole collection
+under `.btrfs/recovery`. The `recovery-*` series in the Realm repository
+archives those cuts except for the two `sinnix.backup.recovery.localOnly`
+paths (acquired datasets and the disk image). Local snapshots share the
+source disk. Losing that disk loses those local-only paths.
 
-`sinnix-backup plan <label>` (`persist`, `realm` or `genome`) shows what the
+The Realm archive job processes the task stores first. If one source fails,
+it still tries the remaining independent cuts and reports failure. When the
+weekly Beads drill and nightly coordinator start together after downtime,
+the drill waits for the coordinator to finish before looking for an archive.
+
+`sinnix-backup plan <label>` (including `realm`, `recovery` and `beads-state`) shows what the
 drain would do, without taking the Borg lock or changing anything: the policy
 hash, each queued snapshot with the archive name and complete `borg create`
 arguments it would get, and the snapshots the drain would then delete. If a
@@ -314,7 +321,10 @@ sizes, filesystem free bytes and the time of the last compaction in
 `/persist/root/.cache/borg-drain/capacity.json`. Free space falls every night
 and the weekly compaction returns what pruning freed, so nightly figures say
 nothing about growth. The forecast compares free space measured right after
-each compaction, over at least six days. It alerts when that trend projects
+each compaction, over at least six days. It applies that rate to current free
+space. A measurement gap longer than a weekly cycle requires new compaction
+observations before forecasting again. The cycle headroom check stays active
+through the gap. It alerts when that trend projects
 the destination full within 30 days, the time to buy and seed another disk, or
 when less space is free than one compaction cycle has consumed. A new
 destination starts a new history.
@@ -440,7 +450,8 @@ only; the drains check archives themselves under the Borg lock.
 
 ### Snapshot units, one per filesystem
 
-Acquisition is split by backing filesystem: `btrbk-realm`, `btrbk-persist`,
+Acquisition is split by backing filesystem: `btrbk-realm` (root and
+recovery collection), `btrbk-persist`,
 `btrbk-development` (every Kingston source: the Polylogue archive, Sinex
 state, Codex, Beads and the project homes) and `btrbk-genome` (the HDD).
 Each requires only its own volumes, runs `btrbk run <group>` under its own
@@ -748,10 +759,10 @@ the comparison. This checks a tree copy, not a Borg archive.
 | Sealed telemetry         | `machine-telemetry-seal`          | Sunday 04:30                                 | each sealed SQLite file passes a structural check once                                                                                       |
 | Repository integrity     | `borgbackup-verify`               | paused with archives; Sunday 13:00 when on   | Borg's segment CRCs, advanced in time-limited partial passes                                                                                 |
 | `/realm` coverage sample | `borgbackup-coverage-audit-realm` | paused with archives                         | all paths and metadata match, plus up to 128 files / 1 GiB of contents compared                                                              |
-| Beads restore check      | `sinnix-borg-beads-check`         | paused with archives; Thursday 12:00 when on | every task database restored from the latest realm archive and opened offline; waits up to three hours for the Borg lock and fails past that |
+| Beads restore check      | `sinnix-borg-beads-check`         | paused with archives; Thursday 12:00 when on | every task database restored from the latest archive of its owning snapshot source and opened offline; waits up to three hours for the Borg lock and fails past that |
 | Sampled restore          | `sinnix-backup-custody-sample`    | paused with archives; Thursday 13:00 when on | one file per dataset restored from its newest Borg copy: length against the listing, SHA-256 against the live file                           |
 
-While `sinnix.backup.archive.enable` is false, as on sinnix-prime today, the
+While `sinnix.backup.archive.enable` is false, the
 Borg checks have no timer and run only when started by hand.
 
 The coverage sample checks only the newest archive, so files that exist only
@@ -817,12 +828,9 @@ stays in memory and shares the Borg lock. For a compressed telemetry dump, `agen
 
 ## Known gaps
 
-- **Borg copies stopped on 2026-11-22.** `/outer-realm` is mounted read-only
-  for recovery, so every dataset whose only copy is Borg (Realm, Persist,
-  genome, the development subvolumes, Beads, Polylogue state, retained Sinex)
-  reports `no-current-copy` until the series has a writable destination.
-- **No off-site copy.** A failed HDD loses every Borg backup; the restic
+- **Resumed archives need verification.** Check current receipts with
+  `sinnix-backup custody`. A writable destination alone proves no coverage.
+- **No off-site copy.** A failed HDD loses every Borg backup. The restic
   repositories share the machine with the live stores, on another drive.
-- **The HDD also holds `/outer-realm/archive`**, primary data with no other
-  copy. When the disk fills, new archives fail and snapshots accumulate on
-  `/realm`.
+- **Other files share the backup disk.** Its free space includes changes
+  outside the repositories. Check the disk inventory before any removal.

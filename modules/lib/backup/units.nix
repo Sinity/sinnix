@@ -13,6 +13,7 @@
   polylogueArchive,
   polylogueArchiveSnapshots,
   sinexStateSnapshots,
+  extraLabels,
   developmentLabels,
   developmentVolume,
   dumpUnits,
@@ -119,7 +120,7 @@ in
         "d ${backupConfig.sources.${label}.snapshot_directory} 0750 root users -"
         "d ${backupConfig.sources.${label}.bind_path} 0700 root root -"
         "d ${stateDirectory}/${label}.latest-archived.by-snapshot 0750 root users -"
-      ]) developmentLabels
+      ]) extraLabels
     );
   }
 
@@ -151,7 +152,7 @@ in
                 "${pkgs.coreutils}/bin/install -d -m 0750 -o root -g users ${
                   lib.escapeShellArg backupConfig.sources.${label}.snapshot_directory
                 }"
-              ) (lib.filter has developmentLabels);
+              ) (lib.filter has extraLabels);
           };
           # One restore point per drain window.
           timer = calendar "*-*-* 00,06,12,18:00:00" true;
@@ -173,15 +174,20 @@ in
     };
     serviceConfig = timeouts "24h";
     execStart =
-      if developmentLabels == [ ] then
+      if extraLabels == [ ] then
         sinnixBackup "drain realm"
       else
         toString (
           pkgs.writeShellScript "archive-realm-and-development" ''
-            set -e
-            ${lib.concatMapStringsSep "\n" (label: sinnixBackup "drain ${label}") (
-              [ "realm" ] ++ developmentLabels
+            # A failed source must not prevent the independent cuts from
+            # being archived. Put the small task stores before bulk data.
+            status=0
+            ${lib.concatMapStringsSep "\n" (label: "${sinnixBackup "drain ${label}"} || status=1") (
+              lib.optional (builtins.elem "beads-state" extraLabels) "beads-state"
+              ++ [ "realm" ]
+              ++ lib.remove "beads-state" extraLabels
             )}
+            exit "$status"
           ''
         );
   })
@@ -344,10 +350,15 @@ in
   # Not an observed surface, so mkScheduledJob attaches the failure notice.
   (mkBackupJob "sinnix-borg-beads-check" {
     description = "Restore check for every Beads task store";
-    unit = {
+    # On timer catch-up the first archive may not exist until the
+    # coordinator runs. Do not start a whole nightly run for a drill.
+    unit = onBackupDisk [ ] // {
       stopIfChanged = false;
-    }
-    // onBackupDisk [ ];
+      after = [
+        outerRealmMountUnit
+        "borgbackup-drain-coordinator.service"
+      ];
+    };
     serviceConfig = {
       PrivateTmp = true;
       # Up to three hours waiting for the Borg lock, then the restores.
@@ -362,10 +373,15 @@ in
   # archive metadata up to the chosen member and that member's chunks.
   (mkBackupJob "sinnix-backup-custody-sample" {
     description = "Restore one sampled file from each dataset's newest Borg copy";
-    unit = {
+    # On timer catch-up the first archive may not exist until the
+    # coordinator runs. Do not start a whole nightly run for a drill.
+    unit = onBackupDisk [ ] // {
       stopIfChanged = false;
-    }
-    // onBackupDisk [ ];
+      after = [
+        outerRealmMountUnit
+        "borgbackup-drain-coordinator.service"
+      ];
+    };
     serviceConfig = {
       PrivateTmp = true;
       TimeoutStartSec = "4h";

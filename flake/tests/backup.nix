@@ -267,6 +267,13 @@ assert lib.assertMsg (
           inputs.sinex.nixosModules.default
           (_: {
             networking.hostName = "backup-custom-authority";
+            sinnix.backup.recovery = {
+              subvolume = "archive/rescued";
+              localOnly = [
+                "large/image"
+                "downloads"
+              ];
+            };
             sinnix.backup.enable = true;
             sinnix.services = {
               "machine-telemetry".enable = true;
@@ -654,6 +661,32 @@ assert lib.assertMsg (
             && builtins.elem "d /realm/state/cache/borg 0700 root root -" rules
           )
           "Operator probes must read receipts with nightly/change-aware budgets while credentials stay private";
+        assert lib.assertMsg (
+          let
+            policy = backupJson customAuthorityEval;
+            source = policy.sources.recovery;
+            btrbk = customAuthorityEval.config.environment.etc."btrbk/btrbk.conf".text;
+            retention = lib.findFirst (
+              repo: repo.repository == "realm"
+            ) null policy.jobs.maintenance.repositories;
+          in
+          builtins.elem "recovery" policy.acquisitions.realm
+          && policy.jobs.nested_boundaries.realm.covered ? "archive/rescued"
+          && lib.hasInfix "subvolume archive/rescued" btrbk
+          && lib.hasInfix "group recovery realm" btrbk
+          && source.repository == "realm"
+          &&
+            source.coverage.borg_excludes == [
+              "run/borgbackup-snapshot-inputs/recovery/large/image"
+              "run/borgbackup-snapshot-inputs/recovery/downloads"
+            ]
+          && policy.custody.datasets.recovery.root == "/realm/archive/rescued"
+          && builtins.elem "recovery" policy.nightly.drain_sources
+          && builtins.elem "recovery-*" retention.active
+        ) "A nested recovery cut must be acquired, archived and retained with scoped exclusions";
+        assert lib.assertMsg
+          (builtins.elem "borgbackup-drain-coordinator.service" services.sinnix-borg-beads-check.after)
+          "Simultaneous timer catch-up must let the coordinator create the first task archive before the drill";
         assert lib.assertMsg (
           let
             stores = (backupJson customAuthorityEval).jobs.beads.stores;

@@ -86,7 +86,7 @@ let
   # group with no sources defines no unit.
   allAcquisitionGroups = {
     realm = {
-      sources = [ "realm" ];
+      sources = [ "realm" ] ++ recoveryLabels;
       volumes = [ realmRoot ];
     };
     persist = {
@@ -118,6 +118,17 @@ let
     beads-state = taskStateRoot;
   };
   developmentLabels = lib.attrNames developmentSources;
+  inherit (backupCfg) recovery;
+  recoveryLabels = lib.optional (recovery != null) "recovery";
+  # Each of these nested cuts has a separate Borg series in the Realm
+  # repository. Acquisition stays with the filesystem that owns the source.
+  extraSources =
+    developmentSources
+    // lib.optionalAttrs (recovery != null) {
+      recovery = "${realmRoot}/${recovery.subvolume}";
+    };
+  extraLabels = lib.attrNames extraSources;
+  sourceVolume = label: if label == "recovery" then realmRoot else developmentVolume;
   beadsSource = if developmentSources ? beads-state then "beads-state" else "realm";
   beadsRoot = developmentSources.beads-state or realmRoot;
   # The restore check verifies declared stores and discovers the other stores
@@ -399,7 +410,7 @@ let
       "polylogue-archive"
       "genome"
     ]
-    ++ developmentLabels
+    ++ extraLabels
   ) (label: if label == "persist" then "persist" else "realm");
   custodyDirectory = "${borgDrainStateRoot}/custody";
   sampleCheck =
@@ -497,13 +508,15 @@ let
     );
     checks = lib.optional (label == beadsSource) (receipt "Beads restore check" beadsCheckLog 1814400);
     exclusions =
-      if label == "codex-state" then
+      if label == "recovery" then
+        allowMissing recovery.localOnly
+      else if label == "codex-state" then
         codexStateExclusions
       else if label == "development-projects" then
         developmentProjectExclusions
       else
         [ ];
-  }) developmentSources;
+  }) extraSources;
   custody = lib.mapAttrs (name: dataset: mkDataset dataset name) custodyDatasets;
   # What backup.json carries: exclusions are already in each source's coverage.
   custodyConfig = lib.mapAttrs (_: dataset: removeAttrs dataset [ "exclusions" ]) custody;
@@ -656,7 +669,7 @@ let
     }
     // lib.mapAttrs (label: _path: {
       repository = "realm";
-      snapshot_directory = "${developmentVolume}/.btrfs/${label}";
+      snapshot_directory = "${sourceVolume label}/.btrfs/${label}";
       name_glob = "${label}.*";
       bind_path = "${borgSnapshotBindRoot}/${label}";
       archive_prefix = label;
@@ -665,7 +678,7 @@ let
       create_check = true;
       files_cache_suffix = label;
       local_snapshots = localSnapshots;
-    }) developmentSources
+    }) extraSources
     // lib.optionalAttrs (backupCfg.genomeRoot != null) {
       genome = {
         repository = "realm";
@@ -690,7 +703,7 @@ let
         "realm"
         "persist"
       ]
-      ++ developmentLabels
+      ++ extraLabels
       ++ lib.optional (polylogueArchive != null) "polylogue-archive"
       ++ lib.optional (backupCfg.genomeRoot != null) "genome";
       verify_unit = "borgbackup-verify.service";
@@ -747,6 +760,10 @@ let
             "the telemetry daily dump and weekly seal (modules/services/machine-telemetry.nix)";
           "state/machine-telemetry-backup-snapshots" = "transient cuts the telemetry dump deletes";
         }
+        // lib.optionalAttrs (recovery != null) {
+          ${recovery.subvolume} =
+            "dedicated recovery snapshots and Borg series, except the declared local-only paths";
+        }
         // lib.optionalAttrs (lib.hasPrefix "${realmRoot}/" polylogueStateRoot) {
           ${lib.removePrefix "${realmRoot}/" polylogueStateRoot} =
             "retained Polylogue predecessor state: polylogue-sqlite-backup dumps and borgbackup-job-polylogue-state";
@@ -788,7 +805,7 @@ let
           (keep "persist" "persist-* hourly-persist-*" "sinnix-prime-persist-*")
           (keep "realm" (
             "realm-* genome-genome.* polylogue-archive-*"
-            + lib.concatMapStrings (label: " ${label}-*") developmentLabels
+            + lib.concatMapStrings (label: " ${label}-*") extraLabels
           ) "sinnix-prime-realm-* machine-telemetry-dumps-*")
           (keep "sinex-blobs" "sinex-blobs-*" "")
           (keep "polylogue-state" "polylogue-state-*" "")
@@ -827,7 +844,7 @@ let
           "realm"
           "sinex-blobs"
         ]
-        ++ developmentLabels
+        ++ extraLabels
         ++ lib.optional (polylogueArchive != null) "polylogue-archive";
       };
     };
@@ -880,13 +897,14 @@ let
   ''
   + lib.concatStrings (
     lib.mapAttrsToList (label: path: ''
-      volume ${developmentVolume}
+      volume ${sourceVolume label}
         snapshot_dir .btrfs/${label}
-        subvolume ${lib.removePrefix "${developmentVolume}/" path}
+        subvolume ${lib.removePrefix "${sourceVolume label}/" path}
           snapshot_name ${label}
-          group ${label} development
+          ${lib.optionalString (label == "recovery") "snapshot_create always"}
+          group ${label} ${if label == "recovery" then "realm" else "development"}
           snapshot_preserve_min all
-    '') developmentSources
+    '') extraSources
   )
   + lib.optionalString (backupCfg.genomeRoot != null) ''
     volume ${neoOuterRealm}
@@ -938,6 +956,21 @@ in
         and archive freshness and destination capacity alerts are paused. btrbk snapshots and their
         deletion by count stay scheduled either way.
       '';
+    };
+    recovery = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            subvolume = lib.mkOption { type = lib.types.str; };
+            localOnly = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+            };
+          };
+        }
+      );
+      default = null;
+      description = "A recovery subvolume relative to Realm, with paths relative to its root to retain only on local snapshots.";
     };
     polylogueStateRoot = lib.mkOption {
       type = lib.types.str;
@@ -1052,7 +1085,7 @@ in
               captures = [ (markerCapture "live-small" borgHourlyMaxAgeSec) ];
             };
             borgbackup-job-realm = watchedUnit "borgbackup-job-realm" {
-              captures = map (label: drainCapture label "freshness ${label}") ([ "realm" ] ++ developmentLabels);
+              captures = map (label: drainCapture label "freshness ${label}") ([ "realm" ] ++ extraLabels);
             };
             borgbackup-job-polylogue-archive = lib.mkIf (polylogueArchive != null) (
               watchedUnit "borgbackup-job-polylogue-archive" {
@@ -1136,7 +1169,7 @@ in
           allAcquisitionGroups
           ;
         inherit (backupCfg) genomeRoot;
-        inherit developmentLabels developmentVolume;
+        inherit extraLabels developmentLabels developmentVolume;
         archiveEnable = backupCfg.archive.enable;
       }
     )

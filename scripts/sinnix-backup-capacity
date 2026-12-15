@@ -4,10 +4,9 @@
 # runtimeInputs: coreutils util-linux
 """Record the destination's free space and forecast when it fills.
 
-Free space falls every night and weekly compaction returns what pruning freed,
-so the forecast compares free space measured right after each compaction:
-that series moves only with real growth. Each measurement records the epoch
-of the last compaction, read from the maintenance job's marker.
+Weekly compaction returns space freed by pruning. Estimate the growth rate
+from the first measurement after each compaction, then project it from the
+free bytes available now. The maintenance job publishes the compaction time.
 """
 
 import argparse
@@ -19,17 +18,7 @@ import subprocess
 from pathlib import Path
 
 
-def after_compaction(rows):
-    # The first measurement after each compaction.
-    points = []
-    for row in rows:
-        compacted = row.get("compacted_epoch")
-        if compacted is None or compacted > row["epoch"]:
-            continue
-        if points and points[-1]["compacted_epoch"] == compacted:
-            continue
-        points.append(row)
-    return points
+WEEK = 7 * 86400
 
 
 def trend(history, current):
@@ -41,21 +30,27 @@ def trend(history, current):
         ),
         key=lambda row: row["epoch"],
     )
-    points = after_compaction(rows)
-    # The largest fall in free space within one compaction cycle: the room
-    # the destination needs before the next compaction returns it.
+    points = []
     cycle_drop = 0
-    for start, following in zip(points, [*points[1:], None], strict=True):
-        cycle = [
-            row
-            for row in rows
-            if row["epoch"] >= start["epoch"]
-            and (following is None or row["epoch"] < following["epoch"])
-        ]
-        cycle_drop = max(
-            cycle_drop,
-            start["available_bytes"] - min(row["available_bytes"] for row in cycle),
-        )
+    cycle_start = rows[0]["available_bytes"]
+    last_epoch = rows[0]["epoch"]
+    last_compaction = None
+    for row in rows:
+        free = row["available_bytes"]
+        epoch = row["epoch"]
+        compacted = row.get("compacted_epoch")
+        # A whole unobserved maintenance cycle breaks the trend. Keep
+        # prior space requirements, but never re-count a stale marker.
+        if epoch - last_epoch > WEEK:
+            points.clear()
+            cycle_start = free
+        if compacted is not None and compacted <= epoch and compacted != last_compaction:
+            if epoch - compacted <= WEEK:
+                points.append(row)
+            cycle_start = free
+            last_compaction = compacted
+        cycle_drop = max(cycle_drop, cycle_start - free)
+        last_epoch = epoch
     record = {"compaction_points": len(points), "cycle_drop_bytes": cycle_drop}
     if len(points) < 2 or points[-1]["epoch"] - points[0]["epoch"] < 6 * 86400:
         return record | {
@@ -73,7 +68,7 @@ def trend(history, current):
         "status": "observed",
         "span_days": (last["epoch"] - first["epoch"]) / 86400,
         "net_bytes_per_day": rate,
-        "days_remaining": last["available_bytes"] / rate if rate > 0 else None,
+        "days_remaining": current["available_bytes"] / rate if rate > 0 else None,
     }
 
 
@@ -146,6 +141,8 @@ def main():
     temporary.write_text(json.dumps([*history, current], indent=2) + "\n")
     temporary.replace(args.state)
     print(json.dumps(current), flush=True)
+    if current["available_bytes"] < current["trend"]["cycle_drop_bytes"]:
+        raise SystemExit("Less free space than one observed compaction cycle consumed")
     if current["alert"]:
         raise SystemExit(f"Backup destination projected full within {ALERT_DAYS} days")
 

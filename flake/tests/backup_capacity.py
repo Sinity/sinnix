@@ -45,8 +45,29 @@ growing = (
 )
 forecast = trend(growing[:-1], growing[-1])
 assert forecast["net_bytes_per_day"] == 10 * gib
-assert forecast["days_remaining"] == 31
-assert not alert(forecast, growing[-1]["available_bytes"])
+assert forecast["days_remaining"] == 25
+assert alert(forecast, growing[-1]["available_bytes"])
+# A large offload changes headroom immediately, even before compaction.
+freed = dict(growing[-1], available_bytes=800 * gib)
+revised = trend(growing[:-1], freed)
+assert revised["days_remaining"] == 80
+assert not alert(revised, freed["available_bytes"])
+
+# A persistent timer catches up after a multi-week pause. Its old marker
+# cannot anchor a new trend, even after the first successful compaction.
+resumed = week(40, 900 * gib, 5 * gib, 14 * day)
+first = week(47, 880 * gib, 5 * gib, 47 * day)
+second = week(54, 866 * gib, 5 * gib, 54 * day)
+paused = trend(growing, resumed[0])
+assert paused["status"] == "insufficient_history"
+assert paused["compaction_points"] == 0
+assert not alert(paused, resumed[0]["available_bytes"])
+assert alert(paused, 40 * gib)
+# Space consumed during catch-up still counts towards the cycle guard.
+catch_up = dict(resumed[1], available_bytes=400 * gib)
+assert alert(trend(growing + resumed[:1], catch_up), catch_up["available_bytes"])
+assert trend(growing + resumed, first[0])["compaction_points"] == 1
+assert trend(growing + resumed + first, second[0])["net_bytes_per_day"] == 2 * gib
 shorter = growing[:14] + week(14, 250 * gib, 10 * gib, 14 * day)
 assert alert(trend(shorter[:-1], shorter[-1]), shorter[-1]["available_bytes"])
 
