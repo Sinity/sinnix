@@ -529,10 +529,7 @@ let
           name: "${polylogueArchiveRoot}/archive/${name}.db"
         );
         tasks_root = taskStateRoot;
-        tasks_excludes = [
-          "migration-backups"
-          "**/dolt-server.log"
-        ];
+        tasks_excludes = [ "**/dolt-server.log" ];
         # Producer spools: frames sinexd has not yet acknowledged.
         sinex_spools = lib.optionals sinexEnabled [
           "${config.services.sinex.stateDir}/spool"

@@ -72,7 +72,6 @@ def live_sources(config):
         tasks,
         {
             "sinnix/.beads/metadata.json": "{}",
-            "migration-backups/copy": "old",
             "sinnix/dolt-server.log": "log",
         },
     )
@@ -133,8 +132,6 @@ def test_hourly_live_accepts_only_the_changed_file_warning(
         "--lock-wait",
         "60",
         "--stats",
-        "--exclude",
-        str(tasks).lstrip("/") + "/migration-backups",
         "--exclude",
         "**/dolt-server.log",
         "::" + archive,

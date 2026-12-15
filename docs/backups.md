@@ -618,7 +618,7 @@ The Polylogue state archive leaves out the live databases the dump job copies
 and their WAL and SHM files, so it never copies a database mid-write, plus the
 live hook tree, which it reads from a read-only cut; retired database files
 beside them stay covered. The hourly live-small archive leaves out
-`migration-backups` and Dolt server logs under `state/tasks`.
+Dolt server logs under `state/tasks`.
 
 The initrd keeps three local pre-wipe root snapshots on the root filesystem.
 Historical archives in `/outer-realm/backup/borg-root-snapshots-v1` remain
