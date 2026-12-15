@@ -15,10 +15,10 @@
   ...
 }:
 let
-  version = "26.928.31416";
+  version = "26.1212.32238";
   src = fetchurl {
     url = "https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb";
-    hash = "sha256-xGNyfx7V3O14M4yOKmXYib0VMnb/Nz/XdpjMua8y0YE=";
+    hash = "sha256-iQ31Tcs4WJBr051w4V3yrzG3XsDw2RPO3DUMtPT40+s=";
   };
   libraries = with pkgs; [
     alsa-lib
