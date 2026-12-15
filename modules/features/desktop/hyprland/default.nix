@@ -151,18 +151,6 @@ in
         pkgs.uwsm
       ];
 
-      security.sudo.extraRules = [
-        {
-          users = [ user ];
-          commands = [
-            {
-              command = "${scriptPkgs.nuke-builds}/bin/nuke-builds";
-              options = [ "NOPASSWD" ];
-            }
-          ];
-        }
-      ];
-
       # -------------------------------------------------------------------------
       # User Level Configuration (Home Manager)
       # -------------------------------------------------------------------------

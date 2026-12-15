@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""After an activation: every letter key passes through the keyboard remapper.
+"""After an activation: letters and the emergency key pass through the remapper.
 
 An active unit can still swallow letters, so this runs the installed keyboard job of
 interception-tools (from its udevmon configuration) against a synthetic
 keyboard, with scribe-tap writing to a scratch directory, reads the clone
-exclusively (the compositor never sees these keys) and reports which letter
+exclusively (the compositor never sees these keys) and reports which key
 presses and releases arrive. Exit 0 when all do or no remapper is installed.
 
 usage: keyboard-probe.py   (as root)
@@ -68,6 +68,7 @@ KEY_NAMES = {
     49: "N",
     50: "M",
     40: "APOSTROPHE",
+    67: "F9",
 }
 
 
@@ -167,7 +168,7 @@ def main():
         for code in KEY_NAMES:
             for value in (1, 0):
                 src.stdin.write(
-                    ev(EV_MSC, 4, 0x70000 + code)
+                    ev(EV_MSC, 4, 0x70042 if code == 67 else 0x70000 + code)
                     + ev(EV_KEY, code, value)
                     + ev(EV_SYN, 0, 0)
                 )
@@ -187,7 +188,7 @@ def main():
             file=sys.stderr,
         )
         return 6
-    print(f"keyboard probe: all {len(KEY_NAMES)} letter keys passed the remapper")
+    print(f"keyboard probe: all {len(KEY_NAMES)} keys including F9 passed the remapper")
     return 0
 
 

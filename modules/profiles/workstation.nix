@@ -193,10 +193,8 @@ in
         # and the slices of pools declared disposable in
         # sinnix.services.agentctl.pools carry ManagedOOMMemoryPressure
         # (runtime-defaults; agent CLIs, services and measurements do not).
-        # At agent.slice's ceiling reclaim can thrash for hours without the
-        # kernel killer firing (2026-12-14), so a stalled agent cgroup is
-        # killed on pressure. No root, system or user-wide slice is watched,
-        # so the desktop and agent CLIs are never oomd's candidates.
+        # This detects stalls inside the affected pool. The pressure
+        # handler separately observes the host and desktop (agentctl.nix).
         systemd.oomd = {
           enable = true;
           enableRootSlice = false;
@@ -234,6 +232,7 @@ in
             [Service]
             UMask=${config.systemd.services."user@".serviceConfig.UMask}
             MemoryLow=${toString runtimeDefaults.userTreeMemoryLowMiB}M
+            MemoryMin=${toString runtimeDefaults.userTreeMemoryMinMiB}M
             X-RestartIfChanged=false
             X-StopIfChanged=false
           '';
@@ -247,8 +246,10 @@ in
             inherit sliceConfig;
           }) runtimeInventory.slices.system
           // {
-            "user-${primaryUserUid}".sliceConfig.MemoryLow =
-              "${toString runtimeDefaults.userTreeMemoryLowMiB}M";
+            "user-${primaryUserUid}".sliceConfig = {
+              MemoryMin = "${toString runtimeDefaults.userTreeMemoryMinMiB}M";
+              MemoryLow = "${toString runtimeDefaults.userTreeMemoryLowMiB}M";
+            };
           };
         systemd.user.slices = lib.mapAttrs (_: sliceConfig: {
           inherit sliceConfig;

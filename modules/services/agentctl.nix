@@ -71,8 +71,7 @@ mkServiceModule {
           disposable = lib.mkOption {
             type = lib.types.bool;
             description = ''
-              Whether systemd-oomd may kill this pool's jobs when its slice
-              stalls on memory (flake/data/runtime-defaults.nix). Only work
+              Whether pressure relief and F9 may kill this pool's jobs. Only work
               that can simply run again is disposable: not an agent CLI, a
               measurement, a service or a system build.
             '';
@@ -280,6 +279,19 @@ mkServiceModule {
       )
       {
         environment.etc."sinnix/agentctl.json".source = configFile;
+        systemd.user.services.sinnix-pressure = {
+          description = "Keep the desktop responsive under build pressure";
+          wantedBy = [ "default.target" ];
+          unitConfig.ConditionUser = userName;
+          restartTriggers = [ configFile ];
+          serviceConfig = {
+            ExecStart = "${scriptPkgs.agentctl}/bin/nuke-builds --watch";
+            Slice = "session.slice";
+            MemoryMin = "32M";
+            Restart = "always";
+            RestartSec = "1s";
+          };
+        };
         # Queued commands and the timers run with the system PATH, not an
         # interactive profile, so the tools agentctl shells out to must be
         # system packages.

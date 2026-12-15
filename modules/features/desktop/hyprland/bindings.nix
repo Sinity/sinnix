@@ -112,8 +112,10 @@ let
     (run "F8" "Toggle the raw-log scratchpad"
       "uwsm app -- ${scriptPkgs.toggle-scratch}/bin/toggle-scratch rawlog"
     )
-    (run "F9" "Emergency stop for runaway builds and background work"
-      "sudo -n ${scriptPkgs.nuke-builds}/bin/nuke-builds"
+    # The shell builtin wakes the resident handler even if fetching the
+    # fallback command from disk takes seconds. Only one consumes the request.
+    (run "F9" "Emergency stop for builds and agent tools"
+      '': > "$XDG_RUNTIME_DIR/sinnix-shed"; exec ${scriptPkgs.agentctl}/bin/nuke-builds --pending''
     )
     (run "SUPER + C" "Open the code editor" "uwsm app -- ${script "open-code-editor"}")
     (run "SUPER + B" "Open a new Chrome window" "uwsm app -- sinnix-chrome --new-window")

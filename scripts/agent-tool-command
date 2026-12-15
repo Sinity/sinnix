@@ -69,14 +69,8 @@ fi
 # (agentOomScoreAdjust.work in flake/data/runtime-defaults.nix).
 echo 800 > /proc/self/oom_score_adj 2>/dev/null || true
 
-# A cargo build started here bypasses agentctl's pools; keep one from taking
-# every core and its memory (docs/resource-control.md). An explicit value
-# stays. Heavy builds belong in a declared operation.
-export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-
-# Leave room for sibling tools inside agent-tool.slice (8 GiB + 1 GiB
-# swap). Bound the whole process tree, including shell expansion before
-# exec. A soft limit here could leave the command stalled indefinitely.
+# Direct shell expansion can run away before exec. Keep the per-command
+# safeguard local. Heavy builds run via AgentCTL and do not enter this scope.
 # Bind the command's lifetime to the agent. Use a fixed description because
 # systemd otherwise records the command text in the journal.
 agent_unit=${own#*/agent-cli.slice/}

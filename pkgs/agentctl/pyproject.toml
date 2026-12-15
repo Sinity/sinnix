@@ -11,6 +11,7 @@ dependencies = []
 
 [project.scripts]
 agentctl = "agentctl.cli:main"
+nuke-builds = "agentctl.relief:main"
 agentctl-run = "agentctl.run:main"
 agentctl-devenv = "agentctl.devenv:main"
 

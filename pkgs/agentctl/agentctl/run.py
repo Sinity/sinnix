@@ -94,9 +94,7 @@ class Outcome(str, Enum):
     INCOMPLETE = "incomplete"
 
 
-# Pool slices sit under agent-ctl.slice, inside agent.slice and its memory
-# ceiling; slice names encode that hierarchy. Unit names keep their
-# own prefix.
+# Pool slices sit under agent-ctl.slice. Unit names keep their own prefix.
 POOL_SLICE_PREFIX = "agent-ctl"
 UNIT_PREFIX = "agentctl"
 # Every pool declared in the host configuration (sinnix.services.agentctl.pools)
@@ -692,16 +690,6 @@ def _service_command(
     log_path: Path,
 ) -> list[str]:
     unit_properties = tuple(launch.get("unit_properties") or ())
-    # One job never takes the whole agent ceiling from its siblings
-    # unless its descriptor or invocation declares its own MemoryMax.
-    if not any(setting.startswith("MemoryMax=") for setting in unit_properties):
-        unit_properties = ("MemoryMax=10G", *unit_properties)
-    # Cargo otherwise starts one rustc per core (24) inside that ceiling.
-    # A descriptor that sets or unsets CARGO_BUILD_JOBS keeps its choice.
-    if "CARGO_BUILD_JOBS" not in environment and "CARGO_BUILD_JOBS" not in launch.get(
-        "unset_environment", ()
-    ):
-        environment = {**environment, "CARGO_BUILD_JOBS": "6"}
     properties = [
         f"RuntimeMaxSec={launch['timeout_seconds'] or 'infinity'}",
         "Type=exec",
@@ -1122,7 +1110,8 @@ def _run(
 
     # How this pool meets a measurement; a job started inside one that holds
     # the shared lock borrows that share while it is live (exclusion).
-    role = load_config().pool_measurement.get(pool or "", exclusion.INDEPENDENT)
+    config = load_config()
+    role = config.pool_measurement.get(pool or "", exclusion.INDEPENDENT)
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
     with (
@@ -1142,6 +1131,11 @@ def _run(
             )
             log.flush()
         # A measurement and the pools that yield exclude each other (exclusion).
+        if admitted and pool in config.disposable_pools:
+            admitted = exclusion.wait_for_recovery(
+                cancelled=lambda: _marker_targets(marker, launch["attempt"]),
+                announce=announce,
+            )
         if not admitted or _marker_targets(marker, launch["attempt"]):
             outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
         else:

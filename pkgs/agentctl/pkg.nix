@@ -10,6 +10,7 @@
   pueue,
   nix,
   systemd,
+  libnotify,
   sinnix-lib,
   sinnix-phone-dispatcher,
   ...
@@ -28,6 +29,7 @@ let
     pueue
     nix
     systemd
+    libnotify
   ];
 in
 python3Packages.buildPythonApplication {

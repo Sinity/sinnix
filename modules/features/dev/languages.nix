@@ -147,7 +147,10 @@ mkFeatureModule {
             # Clients still receive compiler diagnostics and cache statistics.
             StandardOutput = "null";
             StandardError = "null";
+            # Cache misses run rustc in the server's cgroup.
             Slice = "agent.slice";
+            OOMScoreAdjust = helpers.data.runtimeDefaults.agentOomScoreAdjust.work;
+            OOMPolicy = "kill";
             Restart = "on-failure";
             RestartSec = "2s";
           };

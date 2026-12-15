@@ -110,7 +110,6 @@ in
         coreDiagnostics
         ++ [
           scriptPkgs.asbl-no-moar
-          scriptPkgs.nuke-builds
           scriptPkgs.sinnix-runtime # sinnix-observe
         ]
       );

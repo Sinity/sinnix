@@ -196,8 +196,8 @@ The same authoritative job identity is exported through the runner-neutral
 `DEVKIT_JOB_RUNNER=agentctl` and `DEVKIT_JOB_ID` interfaces for product tooling.
 
 The wrapper is a child of pueued and stays in `pueued.service` in
-`app.slice`. An out-of-memory kill at the job's own limit or at the shared
-`agent.slice` ceiling is confined to that cgroup. The wrapper can record
+`app.slice`. Pressure relief targets disposable commands directly.
+The wrapper can record
 the job's outcome and the daemon can keep serving the queue
 ([resource control](resource-control.md)). The job unit writes stdout and
 stderr directly to the attempt's files. The wrapper masks secret values
@@ -235,12 +235,11 @@ first, the job is `failed` with the command's status, or 1 if the command
 exited 0 on the stop, and the record's `reason` says so.
 
 An `out-of-memory` job records a kernel kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
-The kernel log (`journalctl -k`) names the cgroup whose limit was hit in
-`oom_memcg=` (the job's own `unit_properties`, or `agent.slice` at its
-shared ceiling); a line without it means the whole machine ran out
-([resource control](resource-control.md)). Job units carry `OOMPolicy=kill`
-and `OOMScoreAdjust=800`, so the kernel picks a job first and the whole unit
-ends with the killed process.
+The kernel log (`journalctl -k`) names a cgroup limit in `oom_memcg=`
+when one applies. Job units carry `OOMPolicy=kill` and `OOMScoreAdjust=800`.
+F9 and the pressure service send SIGKILL to eligible cgroups. These
+terminations appear as signal failures. Check the user journal for
+`sinnix-pressure.service` ([resource control](resource-control.md)).
 
 Terminal outcomes publish retained records and finish events for the event feed. They do not send phone notifications. Producers that require
 operator action use explicit alarm paths.

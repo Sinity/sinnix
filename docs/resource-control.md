@@ -1,21 +1,19 @@
 # Resource control
 
-Agent work can use idle cores. Under contention the host gives interactive
-work more CPU weight, protects its working set and limits aggregate agent
-memory and swap. The kernel's out-of-memory killer also has an order of
-preference. Unlisted settings use kernel and systemd defaults. An operation's descriptor may also give its
-job unit `unit_properties` ([agentctl](agentctl.md)). Sinnix's own
-declare two: the filesystem index's scan and restore run in 3 GiB without
-swap because DuckDB sizes itself from the host otherwise
-(`pkgs/sinnix-fs/sinnix_fs/inventory.py`), and `verify_job_limits` checks
-the mechanism itself.
+Ordinary builds can use idle CPU, memory and swap. The desktop gets
+priority during contention. Sustained stalls on the host and in applications
+trigger selective termination of disposable work. F9 stops that work on demand.
+An operation can also declare [unit properties](agentctl.md). The filesystem
+index scan and restore run in 3 GiB without swap because DuckDB otherwise
+sizes itself from the host. `verify_job_limits` checks explicit limits.
 
 ## Where things run
 
 In the user manager, every kind of agent work runs below `agent.slice`:
 interactive agent CLIs (`agent-cli.slice`), their tool commands and stdio MCP
-servers (`agent-tool.slice`), and the agentctl job plane (`agent-ctl.slice`
-and its per-pool children, [agentctl](agentctl.md)). Its siblings are the
+servers (`agent-tool.slice`), the AgentCTL job plane (`agent-ctl.slice`
+and its per-pool children, [agentctl](agentctl.md)), and the shared Rust
+compiler cache (`sccache.service`). Its siblings are the
 operator's: `app.slice` (applications, the browser, terminals, the Polylogue
 daemon), `session.slice` (compositor, Xwayland, PipeWire), `desktop.slice`
 (the desktop shell) and `background.slice`. On the system side, `user.slice`
@@ -63,9 +61,11 @@ cover the whole path for each group.
 | `desktop.slice`                                      | 512 MiB                          | desktop shell                                                                                                         | peak 0.41 GiB                                                                                                                                                                                                            |
 | `system.slice`                                       | 2.5 GiB, shared by use           | PostgreSQL (1 GiB of shared buffers; 1.2 GiB resident and 0.6 GiB swapped at the time) and the Sinex daemon (0.4 GiB) | system swap 0.2 to 1.2 GiB over three days; the nightly backup and telemetry reach 9.8 GiB, mostly file cache, and stay unprotected                                                                                      |
 
-The protection figures total 14 GiB on a 31 GiB machine.
-`agent.slice` carries no protection (`flake/tests/agent-tools.nix` checks it).
-Use Below to compare each claim with that group's busy working set.
+The preferred working sets total 14 GiB. `MemoryMin` additionally protects
+up to 512 MiB already in use by the session and 128 MiB by the desktop,
+with the same 640 MiB allowance on every ancestor. The resident pressure
+handler claims 32 MiB within the session. Unused protection leaves RAM
+available for builds. Agent slices carry no protection.
 
 With the [multi-generation LRU](https://github.com/gregkh/linux/blob/v7.3.6/mm/vmscan.c#L4784-L4815),
 global reclaim can defer a group below its low boundary and then revisit
@@ -111,47 +111,23 @@ cache, so the operator raised it from 12G (a 9 GiB budget). When Polylogue takes
 the allowance as a setting, `MemoryMax` goes and that setting carries the
 budget.
 
-## Agent memory ceiling
+## Build memory and parallelism
 
-The whole agent tree shares `MemoryMax=24G` and `MemorySwapMax=3G`. The
-operator raised it from 16G so that a Polylogue daemon measured as agent work
-gets the same index-writer budget as the live one: under 16G it was capped
-at a 12 GiB budget. The bounds below are relations, not separate budgets:
-one command's scope is smaller than `agent-tool.slice`, which is smaller
-than `agent.slice`, and one job's default is smaller than `agent.slice`
-(`checks.runtime-surface-policy`).
-A shared `MemoryHigh` also throttles the agent supervising the work. A
-single growing shell under the former 13 GiB threshold left the CLI
-stalled for most of each minute without reaching the hard limit.
+The shared agent tree and ordinary AgentCTL jobs have no default memory
+or swap ceiling. A swap ceiling can make a large anonymous build heap
+unswappable while desktop pages are still eligible for eviction. A shared
+soft memory limit can stall a supervisor on behalf of a child. Cargo
+selects its own worker count unless a caller or project specifies one.
+Explicit descriptor and invocation limits still apply. Direct agent shell
+commands retain a 6 GiB and 512 MiB swap limit per scope to contain
+pathological expansions before exec. Builds belong in declared operations.
 
-Each direct command and its children run with `MemoryMax=6G` and
-`MemorySwapMax=512M` in their own scope (`scripts/agent-tool-command`).
-This includes shell expansion before a program starts. All commands and
-stdio MCP servers together have `MemoryMax=8G` and `MemorySwapMax=1G`
-on `agent-tool.slice`. A single command can exhaust its own allowance
-without using the last 2 GiB of the tools' memory budget. Concurrent
-commands can still hit the group limit. These limits apply to charged
-memory, including file cache. The kernel can reclaim cache before it
-needs to kill a process. The outer limit still applies to all groups
-combined.
-
-Direct commands have `CPUWeight=50` and `IOWeight=50` on their slice
-and default to `CARGO_BUILD_JOBS=4`. Use a declared AgentCTL operation
-for heavy builds. Each job unit defaults to `MemoryMax=10G` and
-`CARGO_BUILD_JOBS=6` unless its descriptor overrides them. Its pool
-controls how many jobs run together.
-
-On 2026-12-14 parallel cargo builds, mostly started from agent shells, held
-`agent.slice` at the ceiling for about 5.5 hours: executable pages were
-evicted and re-read from the agent drive at up to 1 TB per hour, full memory
-pressure stayed above 90% and full I/O pressure above 70%, the desktop froze
-on I/O, and the kernel's killer never fired. These settings and the
-pressure killer below answer that. A kill there names
-`oom_memcg=` ending in `agent.slice` in the kernel log. Global reclaim
-can also affect the desktop and services while agent usage is below the
-ceiling. When evaluating a change, compare service latency, anonymous
-refaults and full stalls during comparable builds with the same measures
-at idle. Check the agent subtree's `max` and `oom_kill` counters separately.
+The shared compiler server launches workers in its own unit. Cache misses
+are charged there, outside the calling job's limits. The server takes the
+same kernel OOM score as a job, and pressure relief considers its entire
+cgroup. Stopping it interrupts all in-flight cache clients, including clients
+outside the queue. Systemd restarts it. An idle cache with little anonymous
+memory is left alone.
 
 ## CPU and I/O
 
@@ -162,11 +138,11 @@ none of its own; its competition for CPU is agent work, a sibling subtree.
 CPU pressure was low when this was set (under 1% stalled for the daemon and
 the session), so the weight is insurance against build waves.
 
-The session and the operator's applications (`session.slice`,
-`app.slice`) carry an `io.latency` target of 25 ms on the agent drive
-(`/mnt/nvme-1tb`, `IODeviceLatencyTargetSec`). `io.latency` needs no I/O
-scheduler or cost model: when a protected group misses its target, the
-kernel throttles its siblings' I/O on that device, which is `agent.slice`.
+The session and applications have a 25 ms `io.latency` target on the
+filesystems holding `/nix/store`, `/realm` and `/mnt/nvme-1tb`. This covers
+code and profile reads as well as development data. When the kernel detects
+a target miss it can delay less protected siblings on that device. These
+targets do not guarantee end-to-end application latency.
 
 No I/O weight is enforced. The NVMe drives run without an I/O scheduler and the
 SATA drives with `mq-deadline`; neither enforces `io.weight` unless the
@@ -202,42 +178,59 @@ rseqiops=… rrandiops=… wbps=… wseqiops=… wrandiops=…" >
 
 ## Out-of-memory order
 
-With no ceiling binding, the kernel's killer acts only when the whole machine
-runs out, and it kills the largest process after `oom_score_adj`:
+The kernel can keep reclaiming pages while applications stall. If an
+allocation ultimately triggers an OOM kill, the kernel considers memory
+use and the following score adjustments.
 
 | processes                                    | `oom_score_adj` | set by                                                                    |
 | -------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| agentctl job units                           | 800             | `OOMScoreAdjust` in agentctl's `run.py`                                   |
+| AgentCTL jobs and compiler cache             | 800             | `agentctl/run.py` and `modules/features/dev/languages.nix`                 |
 | agent tool commands and MCP servers          | 800             | `scripts/agent-tool-command` before entering the scope                    |
 | units agents start with `systemd-run --user` | 800             | `scripts/agent-systemd-run`                                               |
 | the devkit test database                     | 800             | `modules/services/devkit-pg.nix`                                          |
 | agent CLIs                                   | 500             | the launchers' scope prelude (`modules/features/dev/agents/backends.nix`) |
 | everything else in the user manager          | 200             | systemd's default for a user manager                                      |
 
-Agent work dies first, then agent CLIs, then anything of the operator's. A
-job unit carries `OOMPolicy=kill`, so the whole job ends and agentctl reports
-it `out-of-memory`; a missing `oom_memcg` in the kernel line means the whole
-machine ran out.
+The scores influence kernel selection. A job carries `OOMPolicy=kill`
+so a kernel OOM kills the whole job. A user-requested or pressure-driven
+`cgroup.kill` is a signal termination, recorded separately from kernel OOM.
 
-The kernel's killer acts only when reclaim fails, and a subtree at its
-ceiling can instead thrash for hours. `systemd-oomd` therefore watches
-`agent-tool.slice` and the slices of the pools declared `disposable` in
-`sinnix.services.agentctl.pools` (`ManagedOOMMemoryPressure=kill`); every
-pool has its own `agent-ctl-<pool>.slice` generated from that declaration,
-and agentctl reads the same declaration from `/etc/sinnix/agentctl.json`
-to place a job. When one has stalled on memory for 80% of
-60 seconds, it kills the cgroup below it with the most reclaim, a tool
-command's scope or a job's unit. The `codex` (agent CLIs), `measure`,
-`service` (landing queues) and `system-build` pools are not disposable, so an
-agent run, a measurement, a landing or an activation never dies from its
-neighbours' pressure. Long-lived services agents use, the gateway's MCP server and the
-devkit database, run in `agent-service.slice`: inside the agent ceiling but
-never oomd's candidates. A first setting of 60% over 30 seconds, with an
-8 GiB `MemoryHigh` on `agent-tool.slice` that itself raised pressure, killed
-the gateway, the devkit database and a measurement within minutes.
-Nothing else is watched (`modules/profiles/workstation.nix`), so agent CLIs,
-the desktop and services are never its candidates. Its kills appear in
-`journalctl -u systemd-oomd`.
+## Automatic and manual recovery
+
+`systemd-oomd` handles severe local stalls in tool and disposable pool
+slices (80% memory pressure for 60 seconds). The user service
+`sinnix-pressure.service` also watches for desktop distress when build
+workers retain memory but show very little pressure themselves.
+
+Once a second it reads the kernel's 10-second full PSI averages. It requires
+host memory stalls of at least 10% and either application I/O or application
+memory stalls of at least 25% for ten consecutive seconds. A gap over five
+seconds resets the observation. It stops the largest eligible group with
+at least 512 MiB of resident anonymous and shared memory. If the Nix daemon has at least
+that much and exceeds the largest candidate, a disposable job running
+`nix build` goes first. The daemon accounts for all its builders together.
+Stopping a client withdraws its request and leaves the daemon, other
+clients and shared builds alone. The journal records the daemon total
+separately from the selected client. Another action
+requires fresh sustained pressure. Read `journalctl --user -u sinnix-pressure`
+for the measurements, chosen units and any surviving groups.
+
+**F9** requests immediate relief through a file in the user's runtime
+directory. The binding also starts `nuke-builds --pending` as a fallback
+if the resident handler has not taken the request after 1.5 seconds.
+`nuke-builds` by itself requests the same action from a terminal.
+It targets active units in disposable pools, direct tools (including stdio
+MCP servers), and the busy compiler cache. It writes the kernel's
+`cgroup.kill` files before waiting up to two seconds for exit. The
+notification follows verification. The agent CLI, service, measurement and
+system-build pools and backup units are outside the target set.
+
+Both paths hold new disposable AgentCTL commands at admission for 20 seconds.
+Shared queues keep their state. The kernel releases the admission lock if
+the handler dies. Already admitted work and agents launching new direct
+shell commands may still start. The published job definitions determine
+which pools are disposable. Test with `agentctl job start sinnix verify_pressure`
+in a private delegated cgroup with synthetic pressure and real processes.
 
 ## Swap and kernel settings
 
@@ -249,17 +242,11 @@ space reservation runs out, and the transaction aborts with `-28` although
 the filesystem has free space. `grep btrfs_inhibit_eb_writeback /proc/kallsyms`
 shows whether the running kernel has the fix.
 
-zram is the only swap, zstd, sized at all of RAM (31 GiB logical; the
-module's default is half). It holds the browser's, the daemon's and idle
-agent CLIs' cold pages at about a third of their size: 13 GiB in 4.7 GiB of
-RAM under agent load. zram never evicts, so agent work cannot push the
-operator's cold pages out of it; it can fill it, which costs about 11 GiB of
-RAM, charged to no cgroup. With 14 GiB protected and the system's and
-kernel's few GiB, agent work then runs short first and the order above picks
-the victim. Reclaim, swappiness, watermarks, dirty-page limits, the
-multi-generation LRU and the block schedulers are the kernel's defaults.
-`/tmp` is a tmpfs of the module's default size (half of RAM); agent and job
-scratch lives on disk.
+zram is the only swap, zstd, sized at all of RAM (31 GiB logical).
+Its compressed contents consume physical RAM. Compare `zramctl`, host PSI,
+per-group anonymous refaults and device reads during load. The kernel's
+reclaim, swappiness, watermarks, multi-generation LRU and block schedulers
+use their defaults. Scratch lives on disk. `/tmp` is a tmpfs.
 
 Other bounds that hold memory or set priority, each with its own reason at
 its declaration: the browser's cache and temporary tmpfs (512 MiB each,
@@ -274,11 +261,9 @@ descriptor limit.
 Pueue groups (`sinnix.services.agentctl.pools`) set how many jobs of a pool
 run at once. `measure` runs one job at a time so a measurement has no other
 measurement beside it; `system-build` runs one so activations stay ordered.
-`compile` and `bulk` run two jobs and `normal` three, so builds cannot
-together exhaust agent memory. `codex` (agent CLIs that queue their own
-jobs), `service`, `interactive`, the shell pools and `background` run every
-ready job: they are light or long-lived, and a supervisor waiting in a slot
-must not block the jobs it waits for.
+The `compile` and `normal` pools run two jobs each, `bulk` one.
+Other pools can start every ready job. A supervisor waiting for its jobs
+must leave them a slot.
 
 ## Activating changes to slices
 
@@ -301,8 +286,8 @@ will restart (the keyboard remapper, the greeter, logind, `sshd`,
 NetworkManager, the tailnet daemon) are printed first; after the activation
 the operation checks that each one active before is active again and fails
 loudly if not, and runs `flake/keyboard-probe.py`: the installed keyboard
-remapper job, fed every letter key from a synthetic keyboard, must pass them
-all. The remapper itself is never restarted by an activation, and it grabs a
+remapper must pass letters and F9 on a synthetic keyboard. The probe grabs
+the remapped device exclusively so F9 cannot reach the compositor. The remapper itself is never restarted by an activation, and it grabs a
 keyboard only once no key on it is held (`hosts/sinnix-prime/input/`): a key
 held at the grab stays pressed for the compositor and its later presses are
 swallowed. In a planned reboot

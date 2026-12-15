@@ -117,7 +117,7 @@ mkServiceModule {
         path = userSliceCgroupPath name;
       }) agentctlPoolSliceNames;
       defaultMonitoredCgroups = [
-        # All agent work, under the one ceiling; the three below are its children.
+        # All agent work; the three below are its children.
         {
           label = "user.agent-budget";
           scope = "user";

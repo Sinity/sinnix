@@ -590,53 +590,34 @@ in
           tools = host.systemd.user.slices.agent-tool.sliceConfig;
           gateway = services.sinnix-agent-gateway-mcp.Service;
           inherit (host.sinnix.services.agentctl) pools;
-          # "24G", "512M" -> bytes, for comparing bounds by relation.
-          bytes =
-            size:
-            let
-              unit = lib.substring (lib.stringLength size - 1) 1 size;
-              number = lib.toInt (lib.removeSuffix unit size);
-            in
-            number
-            * {
-              K = 1024;
-              M = 1048576;
-              G = 1073741824;
-            }
-            .${unit};
-          # The per-command scope is set on the command line of
-          # scripts/agent-tool-command, and a job's default ceiling in run.py.
-          scopeSetting =
-            name:
-            lib.head (
-              builtins.match ".*-p ${name}=([0-9]+[KMG]).*" (builtins.readFile ../../scripts/agent-tool-command)
-            );
-          toolScope = {
-            MemoryMax = scopeSetting "MemoryMax";
-            MemorySwapMax = scopeSetting "MemorySwapMax";
-          };
-          jobDefaultMemoryMax = lib.head (
-            builtins.match ''.*"MemoryMax=([0-9]+[KMG])".*'' (
-              builtins.readFile ../../pkgs/agentctl/agentctl/run.py
-            )
-          );
+          handler = host.systemd.user.services.sinnix-pressure.serviceConfig;
+          cache = host.systemd.user.services.sccache.serviceConfig;
         in
+        assert lib.assertMsg (lib.all
+          (
+            slice:
+            lib.all (name: (slice.${name} or "infinity") == "infinity") [
+              "MemoryHigh"
+              "MemoryMax"
+              "MemorySwapMax"
+            ]
+          )
+          [
+            agent
+            tools
+          ]
+        ) "The shared agent tree must allow idle RAM and swap to be used";
         assert lib.assertMsg (
-          (agent.MemoryHigh or "infinity") == "infinity"
-        ) "Direct tools and jobs must not throttle their supervisor at a shared soft limit";
-        # One command's scope, then all commands together, then all agent work:
-        # each bound sits strictly inside the next, so a growing command hits
-        # its own boundary before it can starve its siblings or the supervisor.
-        assert lib.assertMsg (
-          bytes toolScope.MemoryMax < bytes tools.MemoryMax
-          && bytes tools.MemoryMax < bytes agent.MemoryMax
-          && bytes toolScope.MemorySwapMax < bytes tools.MemorySwapMax
-          && bytes tools.MemorySwapMax < bytes agent.MemorySwapMax
-          && bytes jobDefaultMemoryMax < bytes agent.MemoryMax
-        ) "Tool scope < agent-tool.slice < agent.slice, and one job's default < agent.slice";
-        assert lib.assertMsg (
-          tools.ManagedOOMMemoryPressure == "kill"
-        ) "Direct tools need a local ceiling even when pressure stays below oomd's threshold";
+          handler.Slice == "session.slice"
+          && handler.MemoryMin == "32M"
+          && host.systemd.user.slices.session.sliceConfig ? MemoryMin
+          && host.systemd.slices.user.sliceConfig ? MemoryMin
+          && cache.Slice == "agent.slice"
+          && cache.OOMScoreAdjust == 800
+          && cache.OOMPolicy == "kill"
+          && tools.ManagedOOMMemoryPressure == "kill"
+          && builtins.length host.systemd.user.slices.app.sliceConfig.IODeviceLatencyTargetSec == 3
+        ) "Protect recovery and desktop I/O and treat cache misses as compiler work";
         assert lib.assertMsg (lib.all
           (
             pool:

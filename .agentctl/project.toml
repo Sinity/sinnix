@@ -87,6 +87,12 @@ arguments = "required"
 pool = "bulk"
 timeout_seconds = 28800
 
+[operations.verify_pressure]
+description = "Exercise desktop pressure and emergency kills in a private delegated cgroup"
+exec = ["python3", "flake/tests/pressure_native.py"]
+pool = "interactive"
+timeout_seconds = 120
+
 [operations.verify_job_limits]
 retry_after_reboot = true
 description = "Verify declared operation limits in its actual kernel cgroup"

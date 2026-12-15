@@ -40,8 +40,7 @@ let
   # single check, and the tier's is that times the workers. nix-eval-jobs
   # refuses a check whose worker alone exceeds workers * checkEvalWorkerMiB;
   # backup-borg-hook-runtime, which evaluates several backup hosts, reaches
-  # about 2.3 GiB, so three workers of 1 GiB give a 3 GiB budget and keep the
-  # tier's peak inside a job's 10G default.
+  # about 2.3 GiB, so three workers of 1 GiB give a 3 GiB per-check budget.
   # The workers run without the flake eval cache: they contend for its one
   # SQLite file, and AgentCTL already reuses a check run on an unchanged tree.
   checkEvalWorkers = 3;
@@ -196,7 +195,7 @@ let
     # The ways in that were active before must be active again, whatever the
     # activation's own status.
     ${pkgs.python3}/bin/python3 ${./activation-guard.py} --ways-in-active "$link_dir/ways-in" || status=$?
-    # Every letter key must still pass the keyboard remapper's installed job.
+    # Letters and F9 must still pass the keyboard remapper's installed job.
     sudo ${pkgs.python3}/bin/python3 ${./keyboard-probe.py} || status=$?
     exit "$status"
   '';

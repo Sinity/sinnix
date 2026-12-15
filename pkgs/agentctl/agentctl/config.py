@@ -41,6 +41,7 @@ class Config:
     # declaration also decides which of those slices oomd watches.
     # How each declared pool meets a measurement (exclusion.py).
     pool_measurement: Mapping[str, str] = field(default_factory=dict)
+    disposable_pools: frozenset[str] = frozenset()
     # The file this configuration was read from. Every task agentctl queues
     # carries it as AGENTCTL_CONFIG, so the agentctl calls inside a task read
     # the same projects, state directory and event spool as the one that
@@ -92,13 +93,10 @@ def _parallel(name: str, value: Any) -> int:
     return value
 
 
-def _pools(value: Any) -> tuple[dict[str, int], dict[str, str]]:
-    """The declared groups' widths and measurement roles.
-
-    `disposable` is rendered for the slices' oomd policy, which systemd
-    applies; agentctl only checks its type."""
+def _pools(value: Any) -> tuple[dict[str, int], dict[str, str], frozenset[str]]:
+    """Queue widths, measurement roles and interruptible work."""
     if value is None:
-        return {}, {}
+        return {}, {}, frozenset()
     if not isinstance(value, Mapping):
         raise ConfigError("pools must map a pueue group name to its declaration")
     parsed: dict[str, int] = {}
@@ -122,7 +120,7 @@ def _pools(value: Any) -> tuple[dict[str, int], dict[str, str]]:
                 f"pools.{name}.measurement must be one of " + ", ".join(sorted(ROLES))
             )
         roles[name] = role
-    return parsed, roles
+    return parsed, roles, frozenset(k for k, v in value.items() if v.get("disposable"))
 
 
 def _path(value: Any, field: str, fallback: Path) -> Path:
@@ -203,7 +201,7 @@ def load_config(path: Path | None = None) -> Config:
         for name, value in inherited_environment.items()
     ):
         raise ConfigError("inherited_environment must map variable names to strings")
-    pools, pool_measurement = _pools(raw.get("pools"))
+    pools, pool_measurement, disposable_pools = _pools(raw.get("pools"))
     return replace(
         config,
         config_path=location,
@@ -213,6 +211,7 @@ def load_config(path: Path | None = None) -> Config:
         private_project_catalog=private_catalog_path,
         pools=pools,
         pool_measurement=pool_measurement,
+        disposable_pools=disposable_pools,
         inherited_environment=dict(inherited_environment),
     )
 

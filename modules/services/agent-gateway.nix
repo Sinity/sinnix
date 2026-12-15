@@ -434,7 +434,7 @@ mkServiceModule {
                 StartLimitBurst = 8;
               };
               Service = {
-                # The server runs remote agent tools under the agent ceiling,
+                # The server runs remote agent tools in the agent tree,
                 # outside the slices systemd-oomd may kill.
                 Slice = lib.mkDefault "agent-service.slice";
                 # Allow the server's eight-second drain to complete.

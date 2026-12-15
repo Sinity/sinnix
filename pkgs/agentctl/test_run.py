@@ -2452,15 +2452,15 @@ def test_previous_unit_is_stopped_before_existing_scratch_is_refused(
 
 @pytest.mark.parametrize(
     ("environment", "expected"),
-    [({}, "CARGO_BUILD_JOBS=6"), ({"CARGO_BUILD_JOBS": "2"}, "CARGO_BUILD_JOBS=2")],
+    [({}, []), ({"CARGO_BUILD_JOBS": "2"}, ["--setenv=CARGO_BUILD_JOBS=2"])],
     ids=["default", "declared"],
 )
-def test_cargo_parallelism_is_bounded_unless_declared(
+def test_only_declared_limits_and_cargo_parallelism(
     tmp_path: Path,
     fake_systemd: FakeSystemd,
     fake_pueue: FakePueue,
     environment: dict[str, str],
-    expected: str,
+    expected: list[str],
 ) -> None:
     launch = write_launch(
         tmp_path,
@@ -2471,7 +2471,10 @@ def test_cargo_parallelism_is_bounded_unless_declared(
     assert main([str(launch)]) == 0
 
     settings = [a for a in fake_systemd.run_argv() if a.startswith("--setenv=CARGO")]
-    assert settings == [f"--setenv={expected}"]
+    assert settings == expected
+    assert not any(
+        a.startswith(("MemoryMax=", "MemorySwapMax=")) for a in fake_systemd.run_argv()
+    )
 
 
 def test_a_yielding_job_hands_its_share_to_jobs_it_starts(

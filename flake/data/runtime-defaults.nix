@@ -87,6 +87,13 @@ rec {
     # Desktop shell.
     desktop = 512;
   };
+  # Protect the resident handler, compositor and desktop shell even when
+  # best-effort reclaim protection proves insufficient. Only used pages count.
+  userSliceMemoryMinMiB = {
+    session = 512;
+    desktop = 128;
+  };
+  userTreeMemoryMinMiB = lib.foldl' (sum: mib: sum + mib) 0 (lib.attrValues userSliceMemoryMinMiB);
   userTreeMemoryLowMiB = lib.foldl' (sum: mib: sum + mib) 0 (lib.attrValues userSliceMemoryLowMiB);
   # PostgreSQL (1 GiB of shared buffers) and the Sinex daemon, shared by use.
   systemSliceMemoryLowMiB = 2560;
@@ -119,8 +126,12 @@ rec {
     pool: declaration:
     lib.nameValuePair "agent-ctl-${pool}" (lib.optionalAttrs declaration.disposable agentOomKill)
   );
-  # The drive holding agent worktrees, target directories and scratch.
-  agentDrive = "/mnt/nvme-1tb";
+  # Applications fault code and data from all three local SSDs.
+  interactiveDrives = [
+    "/nix/store"
+    "/realm"
+    "/mnt/nvme-1tb"
+  ];
 
   # Removing an active slice stops everything inside it. The activation
   # guard refuses that switch. Retire active slices with boot and a reboot.
@@ -128,6 +139,7 @@ rec {
   slices = {
     system = {
       system.MemoryLow = "${toString systemSliceMemoryLowMiB}M";
+      user.MemoryMin = "${toString userTreeMemoryMinMiB}M";
       user.MemoryLow = "${toString userTreeMemoryLowMiB}M";
       nix-build = { };
     };
@@ -138,7 +150,7 @@ rec {
         "agent-ctl"
         "agent-ctl-shell"
         # Long-lived services agents use (the gateway's MCP server, the
-        # devkit database): inside the agent ceiling, never oomd's victims.
+        # devkit database): inside agent.slice, never oomd's victims.
         "agent-service"
         "desktop-shell"
         "background"
@@ -149,32 +161,24 @@ rec {
         {
           MemoryLow = "${toString mib}M";
         }
-        # The session and the operator's applications get their reads from
-        # the agent drive first: io.latency throttles agent.slice, their
-        # sibling, when their latency target is missed. io.weight would need
-        # io.cost, which costs throughput on these drives (CPU and I/O).
+        // lib.optionalAttrs (userSliceMemoryMinMiB ? ${name}) {
+          MemoryMin = "${toString userSliceMemoryMinMiB.${name}}M";
+        }
         // lib.optionalAttrs (name == "app" || name == "session") {
-          IODeviceLatencyTargetSec = "${agentDrive} 25ms";
+          IODeviceLatencyTargetSec = map (drive: "${drive} 25ms") interactiveDrives;
         }
       ) userSliceMemoryLowMiB
       // {
-        # Agent work uses idle cores and yields 5:1 to its siblings, the
-        # operator's applications and session.
+        # Contended CPU yields to the desktop. Keep anonymous pages
+        # reclaimable even when the build is the largest user of swap.
         agent = {
           CPUWeight = 20;
-          # The siblings' MemoryLow is best effort under global reclaim.
-          # Bound the agent subtree separately (docs/resource-control.md).
-          # A shared MemoryHigh stalls the supervisor on allocations made
-          # by its tools. Keep the host ceiling and bound tools below it.
-          MemoryMax = "24G";
-          MemorySwapMax = "3G";
+          MemoryMax = "infinity";
+          MemorySwapMax = "infinity";
         };
-        # Bound concurrent commands together, including nested scopes.
-        # scripts/agent-tool-command limits each command separately so a
-        # single growing process usually hits its own boundary first.
         agent-tool = agentOomKill // {
-          MemoryMax = "8G";
-          MemorySwapMax = "1G";
+          MemoryMax = "infinity";
+          MemorySwapMax = "infinity";
           CPUWeight = 50;
           IOWeight = 50;
         };
