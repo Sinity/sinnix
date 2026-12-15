@@ -228,6 +228,20 @@ mkFeatureModule {
                   direct_link "$HOME/.config/claude/agents" "${dotsRoot}/claude/agents"
                   direct_link "$HOME/.config/claude/skills" "${dotsRoot}/_ai/skills"
                   direct_link "$HOME/.agents/skills" "${dotsRoot}/_ai/skills"
+                  # A targeted rollout can precede full workstation activation.
+                  # Hand the CLI and completions back to the system package.
+                  preview="$HOME/.local/state/agentctl/cli-preview"
+                  retire_preview() {
+                    if [ "$(readlink "$1" || true)" = "$preview/$2" ]; then
+                      run rm "$1"
+                    fi
+                  }
+                  if [ -L "$preview" ]; then
+                    retire_preview "$HOME/.local/bin/agentctl" bin/agentctl
+                    retire_preview "$HOME/.cache/oh-my-zsh/completions/_agentctl" share/zsh/site-functions/_agentctl
+                    retire_preview "$HOME/.local/share/bash-completion/completions/agentctl" share/bash-completion/completions/agentctl
+                    run rm "$preview"
+                  fi
                   # Retire only the old managed entry point.
                   if [ "$(readlink "$HOME/.local/bin/sinnix-owner" || true)" = "${dotsRoot}/_ai/skills/orchestrate/scripts/sinnix-owner" ]; then
                     run rm "$HOME/.local/bin/sinnix-owner"
