@@ -264,8 +264,9 @@
         excluded_roots = [
           "${realm}/personal/history"
           "${realm}/personal/photo"
-          "${realm}/project/polylogue/analysis/convergence-20261204"
-          "${realm}/project/polylogue/analysis/performance-campaign-20261204"
+          # Benchmark replays and generated indexes, not authored work.
+          "${config.sinnix.paths.activeProjectRoot}/polylogue/analysis/convergence-20261204"
+          "${config.sinnix.paths.activeProjectRoot}/polylogue/analysis/performance-campaign-20261204"
           "${realm}/project/yt-polisher/result"
         ];
         skip = [
