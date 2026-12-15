@@ -1280,3 +1280,34 @@ def test_verify_only_without_a_budget_runs_to_completion(tmp_path: Path) -> None
     )
     assert result.returncode == 0, result.stderr
     assert "structural_check=ok" in result.stdout
+
+
+@pytest.mark.parametrize("immutable", [False, True])
+@pytest.mark.parametrize("kind", ["source", "wal", "journal", "hardlink", "symlink"])
+def test_archive_publication_refuses_to_replace_its_source(tmp_path, immutable, kind):
+    source = tmp_path / "source.sqlite"
+    with sqlite3.connect(source) as connection:
+        connection.execute("PRAGMA journal_mode=DELETE")
+        connection.execute("CREATE TABLE sample(value INTEGER)")
+        connection.execute("INSERT INTO sample VALUES (1)")
+    before = source.read_bytes()
+    output = tmp_path / "archive.sqlite.zst"
+    if kind == "source":
+        output = source
+    elif kind == "wal":
+        output = tmp_path / "source.sqlite-wal"
+    elif kind == "journal":
+        output = tmp_path / "source.sqlite-journal"
+    elif kind == "hardlink":
+        output.hardlink_to(source)
+    else:
+        output.symlink_to(source)
+    result = subprocess.run(
+        [str(SCRIPT), *(["--immutable-source"] if immutable else []), str(source), str(output)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "must not replace its source" in result.stderr or "separate regular file" in result.stderr
+    assert source.read_bytes() == before
+    assert not (tmp_path / "source.sqlite-wal").exists() or kind != "wal"

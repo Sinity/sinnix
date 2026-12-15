@@ -253,6 +253,46 @@ def check_immutable_wal(source_path: Path) -> None:
         raise RuntimeError("immutable SQLite source must not have a WAL")
 
 
+SQLITE_SIDECARS = ("", "-wal", "-shm", "-journal")
+
+
+def validate_archive_path(path: Path, source: Path) -> None:
+    """Refuse an output that names the source database or one of its files.
+
+    Publication renames over the output path, so an alias would replace the
+    database it was meant to protect.
+    """
+    resolved = path.resolve()
+    for suffix in SQLITE_SIDECARS:
+        member = source.with_name(source.name + suffix)
+        if resolved == member.resolve():
+            raise RuntimeError(f"archive {path} must not replace its source {member}")
+        try:
+            if path.exists() and member.exists() and path.samefile(member):
+                raise RuntimeError(f"archive {path} must not replace its source {member}")
+        except FileNotFoundError:
+            pass
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode):
+        raise RuntimeError(f"archive {path} must be a separate regular file")
+
+
+def publish_archive(compressed_path: Path, output_path: Path, source: Path) -> None:
+    os.chmod(compressed_path, 0o600)
+    with open(compressed_path, "rb") as stream:
+        os.fsync(stream.fileno())
+    validate_archive_path(output_path, source)
+    os.replace(compressed_path, output_path)
+    directory = os.open(output_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def backup_database(
     source_path: Path,
     output_path: Path,
@@ -272,6 +312,7 @@ def backup_database(
         raise ValueError("acquisition budget must be finite and positive")
     source_path = source_path.resolve(strict=True)
     check_regular_source(source_path)
+    validate_archive_path(output_path, source_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     scratch = tempfile.TemporaryDirectory(prefix=".sqlite-backup-", dir=output_path.parent)
     raw_path = Path(scratch.name) / "snapshot.sqlite"
@@ -298,9 +339,7 @@ def backup_database(
             compress(source_path, compressed_path)
             compress_seconds = time.monotonic() - compress_started
             archive_bytes = compressed_path.stat().st_size
-            os.chmod(compressed_path, 0o600)
-            os.replace(compressed_path, output_path)
-            os.chmod(output_path, 0o600)
+            publish_archive(compressed_path, output_path, source_path)
             print(
                 "sqlite-backup receipt:"
                 f" source={source_path}"
@@ -348,9 +387,7 @@ def backup_database(
         compress(raw_path, compressed_path)
         compress_seconds = time.monotonic() - compress_started
         archive_bytes = compressed_path.stat().st_size
-        os.chmod(compressed_path, 0o600)
-        os.replace(compressed_path, output_path)
-        os.chmod(output_path, 0o600)
+        publish_archive(compressed_path, output_path, source_path)
         print(
             "sqlite-backup receipt:"
             f" source={source_path}"
