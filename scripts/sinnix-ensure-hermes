@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Idempotently clone/sync the Hermes agent checkout and seed its default state files
-# runtimeInputs: bash coreutils
+# runtimeInputs: bash coreutils util-linux
 #
 # Relies on the caller having already exported HERMES_HOME, HERMES_INSTALL_DIR,
 # and a PATH containing git/uv (the hermes wrapper prelude sets these before
@@ -12,11 +12,37 @@ set -euo pipefail
 : "${HERMES_HOME:?HERMES_HOME must be set}"
 : "${HERMES_INSTALL_DIR:?HERMES_INSTALL_DIR must be set}"
 
-mkdir -p "$HERMES_HOME"
+hermes_repo_url="${HERMES_REPO_URL:-https://github.com/NousResearch/hermes-agent.git}"
 
-if [ ! -d "$HERMES_INSTALL_DIR/.git" ]; then
-  rm -rf "$HERMES_INSTALL_DIR"
-  git clone --depth=1 https://github.com/NousResearch/hermes-agent.git "$HERMES_INSTALL_DIR"
+mkdir -p "$HERMES_HOME" "$(dirname -- "$HERMES_INSTALL_DIR")"
+
+# One lock per installation serializes first-launch clones and dependency
+# syncs; concurrent launches wait instead of interleaving.
+exec 9>"$HERMES_INSTALL_DIR.lock"
+flock 9
+
+is_hermes_checkout() {
+  local top origin
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ "$(realpath -- "$top")" = "$(realpath -- "$1")" ] || return 1
+  origin="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1
+  [ "${origin%.git}" = "${hermes_repo_url%.git}" ]
+}
+
+if [ -e "$HERMES_INSTALL_DIR" ] || [ -L "$HERMES_INSTALL_DIR" ]; then
+  if ! is_hermes_checkout "$HERMES_INSTALL_DIR"; then
+    # Never delete an unrecognized destination: it may be an operator
+    # checkout, a linked worktree, or unrelated data from a bad override.
+    echo "sinnix-ensure-hermes: $HERMES_INSTALL_DIR exists but is not a Hermes checkout of $hermes_repo_url; refusing to replace it" >&2
+    exit 1
+  fi
+else
+  staging="$(mktemp -d "$HERMES_INSTALL_DIR.staging.XXXXXX")"
+  trap 'rm -rf -- "$staging"' EXIT
+  git clone --depth=1 "$hermes_repo_url" "$staging/checkout"
+  mv -T -- "$staging/checkout" "$HERMES_INSTALL_DIR"
+  rm -rf -- "$staging"
+  trap - EXIT
 fi
 
 if [ ! -x "$HERMES_INSTALL_DIR/venv/bin/hermes" ] || ! "$HERMES_INSTALL_DIR/venv/bin/python" -c 'import nemo_relay' >/dev/null 2>&1; then

@@ -1114,6 +1114,20 @@ in
             ${pkgs.bash}/bin/bash ${../../flake/tests/bd-safety.sh} "$hook"
             touch "$out"
           '';
+      ensureHermesFixture =
+        pkgs.runCommand "ensure-hermes-fixture"
+          {
+            nativeBuildInputs = [
+              pkgs.bash
+              pkgs.coreutils
+              pkgs.git
+            ];
+          }
+          ''
+            ${pkgs.bash}/bin/bash ${../../flake/tests/ensure-hermes.sh} \
+              ${sinnixScriptRegistry.packageSet.sinnix-ensure-hermes}/bin/sinnix-ensure-hermes
+            touch "$out"
+          '';
       bdDoltAuthorityFixture =
         pkgs.runCommand "bd-dolt-authority-fixture"
           {
@@ -1305,6 +1319,7 @@ in
         bd-safety-hook = bdSafetyHookFixture;
         bd-dolt-authority = bdDoltAuthorityFixture;
         bd-actor = bdActorFixture;
+        ensure-hermes = ensureHermesFixture;
         chatgpt-conversations = chatgptConversationsFixture;
         desktop-capture = desktopCaptureFixture;
         recovery-skills = recoverySkillsFixture;
