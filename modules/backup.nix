@@ -27,8 +27,10 @@ let
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   username = config.sinnix.user.name;
   backupCfg = config.sinnix.backup;
-  # Without archive backups the Borg units stay defined for manual starts,
-  # and their freshness lanes go, so an unscheduled archive raises no alarm.
+  # Without archive backups the Borg units stay defined for manual starts.
+  # Repository upkeep lanes (integrity, maintenance, capacity) go with the
+  # schedule; the copy and restore-check lanes stay, because a paused series
+  # leaves its datasets without a current second copy.
   archiveCaptures = captures: lib.optionals backupCfg.archive.enable captures;
   genomeSnapshots = "${neoOuterRealm}/.btrfs/genome-snapshots";
 
@@ -340,9 +342,189 @@ let
     ".direnv"
   ];
 
+  codexStateExclusions = allowMissing [
+    "home/packages"
+    "home/tmp"
+    "home/ipc"
+  ];
+  developmentProjectExclusions = allowMissing (
+    lib.concatMap
+      (
+        project:
+        map (name: "${project}/repo/${name}") [
+          "target"
+          ".venv"
+          ".direnv"
+        ]
+      )
+      [
+        "polylogue"
+        "polylogue-sinex-common"
+        "sinex"
+        "sinnix"
+      ]
+  );
+
+  # The custody inventory: each dataset that holds bytes nothing else can
+  # recreate, the copies of it kept off its own subvolume, and the checks
+  # that restored from those copies. `sinnix-backup custody` reports from
+  # it, the health sweep watches every copy and check it names, and the
+  # snapshot sources' Borg exclusions come from its `exclusions`. A copy or
+  # check counts while its receipt is younger than its budget.
+  # docs/backups.md ("Custody") explains the verdicts.
+  receipt = name: path: maxAgeSeconds: {
+    inherit name path;
+    max_age_seconds = maxAgeSeconds;
+  };
+  weekly = 8 * 86400;
+  # `memberRoot`: the directory the archive's member paths are relative to,
+  # the snapshot root for a drained source and / for a direct archive.
+  borgCopy =
+    label: kind: maxAgeSeconds: memberRoot:
+    receipt "borg ${label}" "${borgDrainStateRoot}/${label}.${kind}" maxAgeSeconds
+    // {
+      repository = repositoryOf.${label};
+      member_root = memberRoot;
+    };
+  repositoryOf = {
+    persist-hourly = "persist";
+    live-small = "live-small";
+    sinex-blobs = "sinex-blobs";
+    polylogue-state = "polylogue-state";
+  }
+  // lib.genAttrs (
+    [
+      "realm"
+      "persist"
+      "polylogue-archive"
+      "genome"
+    ]
+    ++ developmentLabels
+  ) (label: if label == "persist" then "persist" else "realm");
+  custodyDirectory = "${borgDrainStateRoot}/custody";
+  sampleCheck =
+    name: receipt "sampled file restore" "${custodyDirectory}/${name}.sample-restore.json" weekly;
+  mkDataset =
+    {
+      root,
+      copies,
+      checks ? [ ],
+      exclusions ? [ ],
+    }:
+    name: {
+      inherit root copies exclusions;
+      restore_checks = checks ++ lib.optional (lib.any (c: c ? repository) copies) (sampleCheck name);
+    };
+  custodyDatasets = {
+    realm = {
+      root = realmRoot;
+      copies = [ (borgCopy "realm" "latest-archived" borgDailyMaxAgeSec realmRoot) ];
+      checks = [ (receipt "independent coverage audit" backupConfig.jobs.audit.record weekly) ];
+      exclusions = realmExclusions;
+    };
+    persist = {
+      root = "/persist";
+      copies = [
+        (borgCopy "persist" "latest-archived" borgDailyMaxAgeSec "/persist")
+        (borgCopy "persist-hourly" "last-success" borgHourlyMaxAgeSec "/persist")
+      ];
+      exclusions = persistExclusions;
+    };
+    polylogue-state = {
+      root = polylogueStateRoot;
+      copies = [ (borgCopy "polylogue-state" "last-success" borgDailyMaxAgeSec "/") ];
+    };
+  }
+  // lib.optionalAttrs (polylogueArchive != null) {
+    polylogue-archive = {
+      root = "${polylogueArchive.volume}/${polylogueArchive.subvolume}";
+      copies =
+        lib.optional config.sinnix.backup.restic.enable (
+          receipt "restic polylogue" "${config.sinnix.backup.restic.root}/polylogue-backup.json"
+            borgDailyMaxAgeSec
+        )
+        ++ [
+          (borgCopy "polylogue-archive" "latest-archived" borgDailyMaxAgeSec
+            "${polylogueArchive.volume}/${polylogueArchive.subvolume}"
+          )
+        ];
+      checks = lib.optional config.sinnix.backup.restic.enable (
+        receipt "restic polylogue restore check"
+          "${config.sinnix.backup.restic.root}/polylogue-restore-check.json"
+          weekly
+      );
+    };
+  }
+  // lib.optionalAttrs (sinexEnabled && config.sinnix.backup.restic.enable && sinexState != null) {
+    sinex = {
+      root = "${sinexState.volume}/${sinexState.subvolume}";
+      copies = [
+        (receipt "restic sinex" "${config.services.sinex.backup.artifactDir}/latest-complete.json"
+          borgDailyMaxAgeSec
+        )
+      ];
+      checks = [
+        (receipt "restic sinex restore check"
+          "${config.services.sinex.backup.artifactDir}/latest-restore-check.json"
+          weekly
+        )
+      ];
+    };
+  }
+  // lib.optionalAttrs (sinexStorePaths != [ ]) {
+    sinex-retained = {
+      root = "/";
+      copies = [ (borgCopy "sinex-blobs" "last-success" borgDailyMaxAgeSec "/") ];
+    };
+  }
+  // lib.optionalAttrs (backupCfg.genomeRoot != null) {
+    genome = {
+      root = toString backupCfg.genomeRoot;
+      copies = [
+        (borgCopy "genome" "latest-archived" borgDailyMaxAgeSec (toString backupCfg.genomeRoot))
+      ];
+      exclusions = genomeExclusions;
+    };
+  }
+  // lib.mapAttrs (label: path: {
+    root = path;
+    copies = [
+      (borgCopy label "latest-archived" borgDailyMaxAgeSec path)
+    ]
+    # The hourly live-small series reads the task stores in place.
+    ++ lib.optional (label == "beads-state") (
+      borgCopy "live-small" "last-success" borgHourlyMaxAgeSec "/"
+    );
+    checks = lib.optional (label == beadsSource) (receipt "Beads restore check" beadsCheckLog 1814400);
+    exclusions =
+      if label == "codex-state" then
+        codexStateExclusions
+      else if label == "development-projects" then
+        developmentProjectExclusions
+      else
+        [ ];
+  }) developmentSources;
+  custody = lib.mapAttrs (name: dataset: mkDataset dataset name) custodyDatasets;
+  # What backup.json carries: exclusions are already in each source's coverage.
+  custodyConfig = lib.mapAttrs (_: dataset: removeAttrs dataset [ "exclusions" ]) custody;
+  # The sampled-restore receipts; every other copy and check receipt the
+  # inventory names already has its own lane (sinnix.runtime.units below,
+  # backup-restic.nix, Sinex's bridge).
+  custodyCaptures = lib.concatLists (
+    lib.mapAttrsToList (
+      name: dataset:
+      map (check: {
+        name = "custody-${name}-sampled-restore";
+        inherit (check) path;
+        eventDriven = true;
+        staleAfterSeconds = check.max_age_seconds;
+      }) (lib.filter (check: check.name == "sampled file restore") dataset.restore_checks)
+    ) custody
+  );
+
   realmExcludes = map (e: e.path) realmExclusions;
-  persistCoverage = mkCoverage "persist" persistExclusions;
-  realmCoverage = mkCoverage "realm" realmExclusions;
+  persistCoverage = mkCoverage "persist" custody.persist.exclusions;
+  realmCoverage = mkCoverage "realm" custody.realm.exclusions;
   genomeCoverage = mkCoverage "genome" genomeExclusions;
   realmExcludeMatchesProtectedPath = import ./lib/backup/protected-paths.nix {
     inherit lib;
@@ -479,34 +661,7 @@ let
       bind_path = "${borgSnapshotBindRoot}/${label}";
       archive_prefix = label;
       replacement_suffix = "";
-      coverage = mkCoverage label (
-        if label == "codex-state" then
-          allowMissing [
-            "home/packages"
-            "home/tmp"
-            "home/ipc"
-          ]
-        else if label == "development-projects" then
-          allowMissing (
-            lib.concatMap
-              (
-                project:
-                map (name: "${project}/repo/${name}") [
-                  "target"
-                  ".venv"
-                  ".direnv"
-                ]
-              )
-              [
-                "polylogue"
-                "polylogue-sinex-common"
-                "sinex"
-                "sinnix"
-              ]
-          )
-        else
-          [ ]
-      );
+      coverage = mkCoverage label custody.${label}.exclusions;
       create_check = true;
       files_cache_suffix = label;
       local_snapshots = localSnapshots;
@@ -545,6 +700,10 @@ let
         "borgbackup-job-sinex-blobs.service" = dailyMarker "sinex-blobs" "sinex";
         "borgbackup-local-dumps.service" = dailyMarker "local-dumps" "localDumps";
       };
+    };
+    custody = {
+      directory = custodyDirectory;
+      datasets = custodyConfig;
     };
     jobs = {
       freshness_seconds = borgDailyMaxAgeSec;
@@ -884,41 +1043,39 @@ in
           )
           // {
             borgbackup-job-persist = watchedUnit "borgbackup-job-persist" {
-              captures = archiveCaptures [ (drainCapture "persist" "freshness persist") ];
+              captures = [ (drainCapture "persist" "freshness persist") ];
             };
             borgbackup-job-persist-hourly = watchedUnit "borgbackup-job-persist-hourly" {
-              captures = archiveCaptures [ (markerCapture "persist-hourly" borgHourlyMaxAgeSec) ];
+              captures = [ (markerCapture "persist-hourly" borgHourlyMaxAgeSec) ];
             };
             borgbackup-job-live-small = watchedUnit "borgbackup-job-live-small" {
-              captures = archiveCaptures [ (markerCapture "live-small" borgHourlyMaxAgeSec) ];
+              captures = [ (markerCapture "live-small" borgHourlyMaxAgeSec) ];
             };
             borgbackup-job-realm = watchedUnit "borgbackup-job-realm" {
-              captures = archiveCaptures (
-                map (label: drainCapture label "freshness ${label}") ([ "realm" ] ++ developmentLabels)
-              );
+              captures = map (label: drainCapture label "freshness ${label}") ([ "realm" ] ++ developmentLabels);
             };
             borgbackup-job-polylogue-archive = lib.mkIf (polylogueArchive != null) (
               watchedUnit "borgbackup-job-polylogue-archive" {
-                captures = archiveCaptures [ (drainCapture "polylogue-archive" "freshness polylogue-archive") ];
+                captures = [ (drainCapture "polylogue-archive" "freshness polylogue-archive") ];
               }
             );
             borgbackup-job-genome = lib.mkIf (backupCfg.genomeRoot != null) (
               watchedUnit "borgbackup-job-genome" {
-                captures = archiveCaptures [ (drainCapture "genome" "acquisition-freshness") ];
+                captures = [ (drainCapture "genome" "acquisition-freshness") ];
               }
             );
             # Declared only when units.nix builds the job.
             borgbackup-job-sinex-blobs = lib.mkIf (sinexStorePaths != [ ]) (
               watchedUnit "borgbackup-job-sinex-blobs" {
-                captures = archiveCaptures [ (markerCapture "sinex-blobs" borgDailyMaxAgeSec) ];
+                captures = [ (markerCapture "sinex-blobs" borgDailyMaxAgeSec) ];
               }
             );
             polylogue-sqlite-backup = watchedUnit "polylogue-sqlite-backup" { };
             borgbackup-job-polylogue-state = watchedUnit "borgbackup-job-polylogue-state" {
-              captures = archiveCaptures [ (markerCapture "polylogue-state" borgDailyMaxAgeSec) ];
+              captures = [ (markerCapture "polylogue-state" borgDailyMaxAgeSec) ];
             };
             borgbackup-coverage-audit-realm = watchedUnit "borgbackup-coverage-audit-realm" {
-              captures = archiveCaptures [
+              captures = [
                 (
                   capture "borg-realm-independent-coverage-audit" backupConfig.jobs.audit.record 691200
                   // probe "audit-status" 10
@@ -944,8 +1101,11 @@ in
                 (capture "backup-capacity" "${borgDrainStateRoot}/capacity.json" 86400)
               ];
             };
+            sinnix-backup-custody-sample = watchedUnit "sinnix-backup-custody-sample" {
+              captures = custodyCaptures;
+            };
             sinnix-borg-beads-check = backupUnit "sinnix-borg-beads-check" {
-              captures = archiveCaptures [ (capture "borg-beads-check" beadsCheckLog 1814400) ];
+              captures = [ (capture "borg-beads-check" beadsCheckLog 1814400) ];
             };
           };
 

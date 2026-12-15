@@ -88,6 +88,9 @@ class BackupConfig:
     # and audit.py. Kept as plain JSON: each key is documented where Nix
     # declares it (modules/backup.nix, backupConfig.jobs).
     jobs: dict[str, Any]
+    # The custody inventory: `directory` for sampled-restore records and
+    # `datasets`, each with its root, copies and restore checks (custody.py).
+    custody: dict[str, Any]
 
     def repository(self, name: str | None) -> Repository:
         if name is None:
@@ -151,6 +154,7 @@ def parse_config(raw: dict[str, Any]) -> BackupConfig:
             },
         ),
         jobs=raw["jobs"],
+        custody=raw["custody"],
     )
 
 

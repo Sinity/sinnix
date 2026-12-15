@@ -11,8 +11,8 @@ Every backup unit runs one command of `sinnix-backup`, the Python package in
 `pkgs/sinnix-backup/`: `drain persist|realm|genome`, `nightly`,
 `take-snapshots`, `sinex-stores`, `polylogue-dumps`,
 `polylogue-state`, `hourly-persist`, `hourly-live`, `maintain`,
-`expire-dumps`, `check-repositories`, `audit-realm` and
-`check-beads-restore`. The capacity record runs its own
+`expire-dumps`, `check-repositories`, `audit-realm`,
+`check-beads-restore`, `custody` and `custody-sample`. The capacity record runs its own
 `sinnix-backup-capacity` script. Every command reads its paths, repositories,
 exclusions and settings from `/etc/sinnix/backup.json`, which
 `modules/backup.nix` builds; `modules/lib/backup/units.nix` declares the
@@ -20,9 +20,11 @@ units, their dependencies, deadlines and timers.
 
 `sinnix.backup.archive.enable = false` pauses archive backups: every Borg
 unit stays defined and starts by hand (`systemctl start <unit>`), but no
-timer starts the drain coordinator, the hourly jobs, capacity, verification
-or the Beads restore check, and the Borg freshness lanes leave the health
-sweep. The `btrbk-*` timers keep taking snapshots and deleting them by count. The
+timer starts the drain coordinator, the hourly jobs, capacity, verification,
+the Beads restore check or the sampled restores, and the repository upkeep
+lanes (integrity, maintenance, capacity) leave the health sweep. The copy and
+restore-check lanes stay: a paused series leaves its datasets without a
+current second copy, and the sweep says so. The `btrbk-*` timers keep taking snapshots and deleting them by count. The
 nightly dumps (Polylogue, telemetry) are started only by the coordinator, so
 they pause too. The restic backups have their own timers and do not pause.
 
@@ -681,6 +683,37 @@ The initrd keeps three local pre-wipe root snapshots on the root filesystem.
 Historical archives in `/outer-realm/backup/borg-root-snapshots-v1` remain
 available through Borg for recovery.
 
+## Custody
+
+`modules/backup.nix` declares one custody inventory: each dataset whose bytes
+nothing else can recreate (Realm, Persist, the development, Codex and Beads
+subvolumes, Polylogue's archive and predecessor state, running and retained
+Sinex, the genome workspace), its root, the copies that hold it elsewhere and
+the checks that restored from those copies. Each copy and check has a receipt
+and an age budget; a copy counts while its receipt is younger than the budget.
+The snapshot sources' Borg exclusions are the datasets' `exclusions`, so what
+a dataset leaves out is declared beside what holds it.
+
+`sinnix-backup custody` (`--json` for the record) gives each dataset one verdict:
+
+- `held`: a current copy and a current restore check;
+- `unchecked`: a current copy that nothing has restored from within budget;
+- `no-current-copy`: no copy within budget.
+
+It exits non-zero unless every dataset is held. It reads only receipt times and
+the sampled-restore records, so it runs unprivileged. The health sweep watches
+the same receipts, whether or not archives are scheduled.
+
+`sinnix-backup custody-sample [dataset ...]` (unit
+`sinnix-backup-custody-sample`) restores one file from each dataset's newest
+Borg copy. It lists the first 4,096 members under the dataset's root, chooses a
+regular file of at most 64 MiB, and extracts it. The restored length must equal
+the listed one. The record keeps the member, its SHA-256 and whether it matches
+the live file (`false` when the file changed since, `null` when it is gone), as
+well as the archive's original size. A failed sample keeps the previous record,
+so its lane goes stale. Read-only repositories are read with `--bypass-lock`.
+Restic copies have their own full restore checks.
+
 ## Is it healthy?
 
 For a preserved filesystem tree, run
@@ -716,9 +749,10 @@ the comparison. This checks a tree copy, not a Borg archive.
 | Repository integrity     | `borgbackup-verify`               | paused with archives; Sunday 13:00 when on   | Borg's segment CRCs, advanced in time-limited partial passes                                                                                 |
 | `/realm` coverage sample | `borgbackup-coverage-audit-realm` | paused with archives                         | all paths and metadata match, plus up to 128 files / 1 GiB of contents compared                                                              |
 | Beads restore check      | `sinnix-borg-beads-check`         | paused with archives; Thursday 12:00 when on | every task database restored from the latest realm archive and opened offline; waits up to three hours for the Borg lock and fails past that |
+| Sampled restore          | `sinnix-backup-custody-sample`    | paused with archives; Thursday 13:00 when on | one file per dataset restored from its newest Borg copy: length against the listing, SHA-256 against the live file                           |
 
 While `sinnix.backup.archive.enable` is false, as on sinnix-prime today, the
-three Borg checks have no timer and run only when started by hand.
+Borg checks have no timer and run only when started by hand.
 
 The coverage sample checks only the newest archive, so files that exist only
 in older archives are covered by the repository check, not by a content
@@ -783,6 +817,10 @@ stays in memory and shares the Borg lock. For a compressed telemetry dump, `agen
 
 ## Known gaps
 
+- **Borg copies stopped on 2026-11-22.** `/outer-realm` is mounted read-only
+  for recovery, so every dataset whose only copy is Borg (Realm, Persist,
+  genome, the development subvolumes, Beads, Polylogue state, retained Sinex)
+  reports `no-current-copy` until the series has a writable destination.
 - **No off-site copy.** A failed HDD loses every Borg backup; the restic
   repositories share the machine with the live stores, on another drive.
 - **The HDD also holds `/outer-realm/archive`**, primary data with no other

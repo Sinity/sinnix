@@ -110,6 +110,7 @@ in
         "d ${stateDirectory} 0750 root users -"
         # Exact record directories, created before the operator's probes run.
         "d ${stateDirectory}/realm.latest-archived.by-snapshot 0750 root users -"
+        "d ${backupConfig.custody.directory} 0750 root users -"
         "d ${stateDirectory}/persist.latest-archived.by-snapshot 0750 root users -"
         "d ${stateDirectory}/genome.latest-archived.by-snapshot 0750 root users -"
         "f ${backupConfig.lock_path} 0600 root root -"
@@ -355,5 +356,21 @@ in
     execStart = sinnixBackup "check-beads-restore";
     # After the nightly run releases the lock, clear of Sunday's check.
     timer = calendar "Thu 12:00:00" true;
+  })
+
+  # One file restored from each dataset's newest Borg copy. Reads only
+  # archive metadata up to the chosen member and that member's chunks.
+  (mkBackupJob "sinnix-backup-custody-sample" {
+    description = "Restore one sampled file from each dataset's newest Borg copy";
+    unit = {
+      stopIfChanged = false;
+    }
+    // onBackupDisk [ ];
+    serviceConfig = {
+      PrivateTmp = true;
+      TimeoutStartSec = "4h";
+    };
+    execStart = sinnixBackup "custody-sample";
+    timer = calendar "Thu 13:00:00" true;
   })
 ]

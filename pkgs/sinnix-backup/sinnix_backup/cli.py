@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import audit, checks, drain, jobs, maintenance, nightly
+from . import audit, checks, custody, drain, jobs, maintenance, nightly
 from .borg import BorgError
 from .config import DEFAULT_PATH, BackupConfig, load_config
 
@@ -151,6 +151,20 @@ def parser() -> argparse.ArgumentParser:
     command("audit-status", "probe: the realm coverage audit is current").set_defaults(
         handler=_audit_status
     )
+    custody_command = command(
+        "custody",
+        "report each dataset's copies and restore checks; fails while one lacks either",
+    )
+    custody_command.add_argument("--json", action="store_true")
+    custody_command.set_defaults(
+        handler=lambda c, a: custody.print_report(custody.report(c), a.json)
+    )
+    sample_command = command(
+        "custody-sample",
+        "restore one sampled file from each dataset's newest Borg copy",
+    )
+    sample_command.add_argument("datasets", nargs="*")
+    sample_command.set_defaults(handler=lambda c, a: custody.sample(c, a.datasets))
     return root
 
 

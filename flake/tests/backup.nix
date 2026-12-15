@@ -539,9 +539,17 @@ assert lib.assertMsg (
               monitorsArchive =
                 host:
                 lib.any (mount: mount.path == host.sinnix.paths.outerRealm) host.sinnix.runtime.inventory.mounts;
-              borgSurfaces = lib.filterAttrs (
-                name: _: lib.hasPrefix "borgbackup-" name || name == "sinnix-borg-beads-check"
-              ) config.sinnix.runtime.units;
+              # Repository upkeep pauses with the archives; copy and
+              # restore-check lanes stay, since a paused series leaves its
+              # datasets without a current second copy.
+              upkeepSurfaces = lib.getAttrs [
+                "borgbackup-verify"
+                "borgbackup-maintenance"
+                "borgbackup-capacity"
+              ] config.sinnix.runtime.units;
+              laneNames = lib.concatMap (surface: map (lane: lane.name) surface.captures) (
+                lib.attrValues config.sinnix.runtime.units
+              );
             in
             !(lib.any (name: lib.hasInfix "borg" name) enabledTimers)
             # restic backups do not belong to the paused Borg sequence.
@@ -577,7 +585,13 @@ assert lib.assertMsg (
                   "development"
                 ]
             && lib.all (name: config.systemd.services ? ${name}) backupJobNames
-            && lib.all (surface: surface.captures == [ ]) (lib.attrValues borgSurfaces)
+            && lib.all (surface: surface.captures == [ ]) (lib.attrValues upkeepSurfaces)
+            && lib.all (lane: builtins.elem lane laneNames) [
+              "borg-realm-archive"
+              "borg-persist-archive"
+              "borg-beads-check"
+              "custody-realm-sampled-restore"
+            ]
             && lib.all (group: config.sinnix.runtime.units ? "btrbk-${group}") [
               "realm"
               "persist"
@@ -591,7 +605,7 @@ assert lib.assertMsg (
               capture: capture.name == "telemetry-daily-dump"
             ) config.sinnix.runtime.units.machine-telemetry-sqlite-backup.captures
           )
-          "With archive backups off, backup jobs stay defined with no archival timer, freshness lane or destination capacity alert. Btrbk keeps its schedule";
+          "With archive backups off, backup jobs stay defined with no archival timer or upkeep lane; copy and restore-check lanes stay. Btrbk keeps its schedule";
         assert lib.assertMsg
           (
             let

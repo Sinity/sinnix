@@ -1,0 +1,315 @@
+"""The custody inventory: which datasets have a current, restorable second copy.
+
+Nix declares each dataset with the copies that hold it and the checks that
+restored from them (backup.json `custody`, modules/backup.nix). A copy or
+check counts while its receipt is younger than its budget. `report` reads
+only receipt times and the sampled-restore records, so it runs unprivileged;
+`sample` restores one file from each dataset's newest Borg copy as root.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from . import markers
+from .borg import BorgLock, borg_environment, run_borg
+from .config import BackupConfig
+
+# Archive members read before choosing one, so a sample never lists a whole
+# multi-million-file archive.
+SAMPLE_WINDOW = 4096
+# Larger members are skipped so one sample stays a small restore.
+SAMPLE_MAX_BYTES = 64 * 1024 * 1024
+LOCK_WAIT_SECONDS = 3 * 60 * 60
+
+
+def _age(path: Path, now: float) -> float | None:
+    try:
+        return now - Path(path).stat().st_mtime
+    except OSError:
+        return None
+
+
+def _entry_state(entry: dict[str, Any], now: float) -> dict[str, Any]:
+    age = _age(Path(entry["path"]), now)
+    return {
+        "name": entry["name"],
+        "path": entry["path"],
+        "age_seconds": None if age is None else int(age),
+        "current": age is not None and age <= entry["max_age_seconds"],
+    }
+
+
+def _sample_record(path: Path) -> dict[str, Any] | None:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def dataset_state(name: str, dataset: dict[str, Any], now: float) -> dict[str, Any]:
+    copies = [_entry_state(entry, now) for entry in dataset["copies"]]
+    checks = [_entry_state(entry, now) for entry in dataset["restore_checks"]]
+    if not any(copy["current"] for copy in copies):
+        verdict = "no-current-copy"
+    elif not any(check["current"] for check in checks):
+        verdict = "unchecked"
+    else:
+        verdict = "held"
+    sampled = next(
+        (
+            record
+            for entry in dataset["restore_checks"]
+            if entry["name"] == "sampled file restore"
+            for record in [_sample_record(Path(entry["path"]))]
+            if record is not None
+        ),
+        None,
+    )
+    return {
+        "dataset": name,
+        "root": dataset["root"],
+        "verdict": verdict,
+        "copies": copies,
+        "restore_checks": checks,
+        # The newest Borg copy's original size, from the last sampled restore.
+        "archived_bytes": None
+        if sampled is None
+        else sampled.get("archive_original_bytes"),
+        "sampled": sampled,
+    }
+
+
+def report(config: BackupConfig, now: float | None = None) -> list[dict[str, Any]]:
+    moment = time.time() if now is None else now
+    datasets = config.custody.get("datasets", {})
+    return [dataset_state(name, datasets[name], moment) for name in sorted(datasets)]
+
+
+def _age_text(seconds: int | None) -> str:
+    if seconds is None:
+        return "never"
+    if seconds < 2 * 3600:
+        return f"{seconds // 60} min ago"
+    if seconds < 3 * 86400:
+        return f"{seconds // 3600} h ago"
+    return f"{seconds // 86400} d ago"
+
+
+def print_report(states: list[dict[str, Any]], as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(states, indent=2))
+    else:
+        for state in states:
+            print(f"{state['dataset']}: {state['verdict']}  ({state['root']})")
+            for kind in ("copies", "restore_checks"):
+                for entry in state[kind]:
+                    mark = "ok" if entry["current"] else "STALE"
+                    label = "copy" if kind == "copies" else "check"
+                    print(
+                        f"  {label} {entry['name']}: {_age_text(entry['age_seconds'])} [{mark}]"
+                    )
+    return 0 if all(state["verdict"] == "held" for state in states) else 1
+
+
+def _members(
+    location: str, paths: list[str], env: dict[str, str], options: list[str]
+) -> Iterator[tuple[str, int, str]]:
+    """(type, size, path) of the archive's first members, then stops Borg.
+
+    Borg handles SIGINT as an interruption and releases its repository lock.
+    """
+    process = subprocess.Popen(
+        [
+            "borg",
+            "list",
+            *options,
+            "--format",
+            "{type} {size} {path}{NUL}",
+            location,
+            *paths,
+        ],
+        env=env,
+        stdout=subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    buffer = b""
+    seen = 0
+    try:
+        while seen < SAMPLE_WINDOW:
+            chunk = process.stdout.read1(65536)
+            if not chunk:
+                break
+            buffer += chunk
+            *records, buffer = buffer.split(b"\0")
+            for record in records:
+                kind, size, path = record.decode("utf-8", "surrogateescape").split(
+                    " ", 2
+                )
+                seen += 1
+                yield kind, int(size), path
+                if seen >= SAMPLE_WINDOW:
+                    break
+    finally:
+        if process.poll() is None:
+            process.send_signal(signal.SIGINT)
+        process.stdout.close()
+        status = process.wait()
+    if status != 0 and seen == 0:
+        raise ValueError(f"borg list {location} exited with status {status}")
+
+
+def _read_options(repository_path: Path) -> list[str]:
+    """`--bypass-lock` for a repository on a read-only mount, where Borg cannot
+    create its lock; nothing can write such a repository meanwhile."""
+    return (
+        ["--bypass-lock"] if os.statvfs(repository_path).f_flag & os.ST_RDONLY else []
+    )
+
+
+def _sha256_stream(command: list[str], env: dict[str, str]) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    total = 0
+    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE)
+    assert process.stdout is not None
+    for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
+        digest.update(chunk)
+        total += len(chunk)
+    if process.wait() != 0:
+        raise ValueError(
+            f"{' '.join(command[:2])} exited with status {process.returncode}"
+        )
+    return digest.hexdigest(), total
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _relative(root: str, member_root: str) -> list[str]:
+    """The archive path that selects `root` inside a copy rooted at `member_root`."""
+    relative = Path(root).relative_to(member_root)
+    return [] if str(relative) == "." else [str(relative)]
+
+
+def sample_dataset(
+    config: BackupConfig, name: str, dataset: dict[str, Any], rng: random.Random
+) -> dict[str, Any]:
+    """Restore one file from the dataset's newest Borg copy and compare it."""
+    copies = sorted(
+        (
+            (path.stat().st_mtime, copy)
+            for copy in dataset["copies"]
+            if "repository" in copy
+            for path in [Path(copy["path"])]
+            if path.exists()
+        ),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    if not copies:
+        raise ValueError(f"{name} has no Borg copy to restore from")
+    _, copy = copies[0]
+    fields = markers.read_marker(Path(copy["path"])) or {}
+    archive = fields.get("archive")
+    if not archive:
+        raise ValueError(f"{copy['path']} names no archive")
+    repository = config.repository(copy["repository"])
+    env = borg_environment(config, repository)
+    location = f"{repository.url}::{archive}"
+    options = _read_options(repository.path)
+    members = _members(
+        location, _relative(dataset["root"], copy["member_root"]), env, options
+    )
+    candidates = [
+        (size, path)
+        for kind, size, path in members
+        if kind == "-" and 0 < size <= SAMPLE_MAX_BYTES
+    ]
+    if not candidates:
+        raise ValueError(
+            f"no regular file within the first {SAMPLE_WINDOW} members of {archive}"
+        )
+    size, member = rng.choice(candidates)
+    digest, restored = _sha256_stream(
+        ["borg", "extract", *options, "--stdout", location, member], env
+    )
+    if restored != size:
+        raise ValueError(
+            f"{archive}:{member} restored {restored} bytes, the archive lists {size}"
+        )
+    live = Path(copy["member_root"]) / member
+    try:
+        matches_live: bool | None = (
+            live.stat().st_size == size and _file_sha256(live) == digest
+        )
+    except OSError:
+        matches_live = None
+    info = json.loads(
+        run_borg(["info", *options, "--json", location], env, capture=True).stdout
+    )
+    stats = info["archives"][0].get("stats", {})
+    return {
+        "dataset": name,
+        "copy": copy["name"],
+        "repository": copy["repository"],
+        "archive": archive,
+        "archive_original_bytes": stats.get("original_size"),
+        "member": member,
+        "bytes": size,
+        "sha256": digest,
+        # None: the live file is gone; False: it changed since the archive.
+        "matches_live": matches_live,
+        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def sample(config: BackupConfig, only: list[str] | None = None) -> int:
+    """One sampled restore per dataset with a Borg copy; a failure keeps the old record."""
+    custody = config.custody
+    directory = Path(custody["directory"])
+    markers.make_directory(directory, 0o750, "users")
+    rng = random.Random()
+    failed = False
+    lock = BorgLock(config.lock_path)
+    for name, dataset in sorted(custody["datasets"].items()):
+        if only and name not in only:
+            continue
+        if not any("repository" in copy for copy in dataset["copies"]):
+            continue
+        if not lock.wait(LOCK_WAIT_SECONDS):
+            print(
+                f"{name}: the Borg lock stayed held; no sample taken", file=sys.stderr
+            )
+            failed = True
+            continue
+        try:
+            record = sample_dataset(config, name, dataset, rng)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f"{name}: sampled restore failed: {error}", file=sys.stderr)
+            failed = True
+            continue
+        finally:
+            lock.release()
+        markers.publish_marker(
+            directory / f"{name}.sample-restore.json", json.dumps(record) + "\n", 0o640
+        )
+        print(
+            f"{name}: restored {record['member']} ({record['bytes']} B) from {record['archive']};"
+            f" matches live: {record['matches_live']}"
+        )
+    return 1 if failed else 0
