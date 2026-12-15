@@ -1,0 +1,58 @@
+id = "sinity/sinnix-launcher"
+name = "Sinnix Launcher"
+version = "0.1.0"
+plugin_api = 9
+author = "Sinity"
+license = "MIT"
+dependencies = ["agentctl", "kitty", "sinnix-chrome", "sqlite3"]
+tags = ["launcher", "browser", "projects"]
+icon = "search"
+description = "Keyboard routes to browser history and bookmarks, project checkouts and Sinnix actions."
+
+# Browser: Chrome's own History and Bookmarks in the shared profile, read
+# when queried (History through an immutable read-only snapshot). Results
+# open as Chrome app windows. Exact title or URL matches rank first.
+[[launcher_provider]]
+id = "browser"
+entry = "browser.luau"
+prefix = "b"
+glyph = "world"
+include_in_global_search = false
+
+  [[launcher_provider.category]]
+  label = "History"
+  glyph = "history"
+
+  [[launcher_provider.category]]
+  label = "Bookmarks"
+  glyph = "bookmark"
+
+# Projects: AgentCTL's declared projects; a terminal, agent or editor opens
+# in the project's checkout.
+[[launcher_provider]]
+id = "projects"
+entry = "projects.luau"
+prefix = "p"
+glyph = "folder-code"
+include_in_global_search = true
+
+  [[launcher_provider.category]]
+  label = "Terminal"
+  glyph = "terminal"
+
+  [[launcher_provider.category]]
+  label = "Agent"
+  glyph = "robot"
+
+  [[launcher_provider.category]]
+  label = "Editor"
+  glyph = "code"
+
+# Sinnix actions: a declared, reversible list; nothing here reboots or stops
+# work.
+[[launcher_provider]]
+id = "actions"
+entry = "actions.luau"
+prefix = "s"
+glyph = "settings-bolt"
+include_in_global_search = true

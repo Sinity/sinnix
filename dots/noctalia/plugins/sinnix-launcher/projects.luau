@@ -1,0 +1,93 @@
+--!nonstrict
+-- Project checkouts from AgentCTL's declared projects.
+--
+-- Source: `agentctl project list --json`, re-read at most once per
+-- PROJECT_TTL seconds. Each matching project offers a terminal, an agent
+-- (Claude Code) and an editor, all started in the project's checkout root.
+
+local PROJECT_TTL = 60
+local projects = nil
+local projectsReadAt = -PROJECT_TTL
+
+local function quote(value: string): string
+  return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+local function matches(query: string, haystack: string): boolean
+  local lowered = haystack:lower()
+  for term in query:lower():gmatch("%S+") do
+    if not lowered:find(term, 1, true) then
+      return false
+    end
+  end
+  return true
+end
+
+local KINDS = {
+  { key = "t", label = "Terminal", glyph = "terminal", program = "" },
+  { key = "a", label = "Agent", glyph = "robot", program = " claude" },
+  { key = "e", label = "Editor", glyph = "code", program = " nvim ." },
+}
+
+function projectRows(query: string, listed)
+  local rows = {}
+  for _, project in listed do
+    local root = project.root
+    if type(root) == "string" and matches(query, (project.id or "") .. " " .. (project.display_name or "") .. " " .. root) then
+      for _, kind in KINDS do
+        table.insert(rows, {
+          id = kind.key .. ":" .. root,
+          title = (project.display_name or project.id) .. " - " .. kind.label,
+          subtitle = root,
+          glyph = kind.glyph,
+          category = kind.label,
+        })
+      end
+    end
+  end
+  return rows
+end
+
+function launchCommand(id: string): string?
+  local key, root = id:match("^(%a):(.+)$")
+  for _, kind in KINDS do
+    if kind.key == key then
+      return "kitty --directory " .. quote(root) .. kind.program
+    end
+  end
+  return nil
+end
+
+local generation = 0
+
+function onQuery(query)
+  generation += 1
+  local mine = generation
+  if projects and os.time() - projectsReadAt < PROJECT_TTL then
+    launcher.setResults(query, projectRows(query, projects))
+    return
+  end
+  noctalia.runAsync("agentctl project list --json", function(result)
+    local parsed = result.exitCode == 0 and noctalia.json.decode(result.stdout)
+    if type(parsed) == "table" and type(parsed.projects) == "table" then
+      projects, projectsReadAt = parsed.projects, os.time()
+    end
+    if mine ~= generation then
+      return
+    end
+    if not projects then
+      launcher.setResults(query, {
+        { id = "", title = "Projects unavailable", subtitle = result.stderr, glyph = "alert-triangle" },
+      })
+      return
+    end
+    launcher.setResults(query, projectRows(query, projects))
+  end, 10000)
+end
+
+function onActivate(id)
+  local command = launchCommand(id)
+  if command then
+    noctalia.runAsync(command)
+  end
+end

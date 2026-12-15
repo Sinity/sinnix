@@ -93,6 +93,8 @@ mkFeatureModule {
           home.file.".local/share/noctalia/pinned/official/timer".source = "${officialPlugins}/timer";
           home.file.".local/share/noctalia/local/sinnix-bar".source =
             ../../../dots/noctalia/plugins/sinnix-bar;
+          home.file.".local/share/noctalia/local/sinnix-launcher".source =
+            ../../../dots/noctalia/plugins/sinnix-launcher;
 
           home.packages = with pkgs; [
             nvibrant # digital vibrance (nvibrant plugin)

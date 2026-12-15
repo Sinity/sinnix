@@ -64,16 +64,32 @@
                 pkgs.bash
                 pkgs.coreutils
                 pkgs.luau
+                pkgs.sqlite
               ];
             }
             ''
               # Manifest/settings cross-check, then a real parse of every entry:
               # `noctalia plugins lint` does not compile Luau, so a syntax error
               # would otherwise surface only at live shell load.
-              noctalia plugins lint ${../../dots/noctalia/plugins/sinnix-bar}
-              for entry in ${../../dots/noctalia/plugins/sinnix-bar}/*.luau; do
-                luau-compile --binary "$entry" > /dev/null
+              for plugin in ${../../dots/noctalia/plugins/sinnix-bar} ${../../dots/noctalia/plugins/sinnix-launcher}; do
+                noctalia plugins lint "$plugin"
+                for entry in "$plugin"/*.luau; do
+                  luau-compile --binary "$entry" > /dev/null
+                done
               done
+              # Run each launcher provider against host stubs; the browser
+              # provider's SQL runs on a fixture History database.
+              for provider in browser projects actions; do
+                { cat ${./noctalia-launcher-stubs.luau}
+                  printf 'PROVIDER = "%s"\n' "$provider"
+                  cat ${../../dots/noctalia/plugins/sinnix-launcher}/$provider.luau ${./noctalia-launcher-cases.luau}
+                } > "$provider-case.luau"
+                luau "$provider-case.luau" > "$provider.out"
+              done
+              head -n 1 browser.out > history.sql
+              sqlite3 history.db < ${./noctalia-launcher-history.sql}
+              sqlite3 history.db < history.sql > history.rows
+              cmp ${./noctalia-launcher-history.expected} history.rows
               touch "$out"
             '';
         noctalia-config-validate =
