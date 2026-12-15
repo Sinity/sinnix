@@ -780,9 +780,46 @@ assert lib.assertMsg (
           last = json.loads(machine.succeed("cat /backup/polylogue-backup.json"))
           assert last["cut"] == "polylogue-archive.20260101T180000+0000" and last["snapshots"] == 4, last
 
+          def raw_snapshot(name):
+              # A snapshot written without the job's read-back: what an
+              # interrupted run or restic's partial-snapshot exit 3 leaves.
+              machine.succeed(
+                  f"cd /mnt/k/.btrfs/polylogue-archive/polylogue-archive.{name} && "
+                  "RESTIC_PASSWORD_FILE=/etc/restic-fixture/password "
+                  f"restic --repo=/backup/polylogue backup --quiet --tag=cut:polylogue-archive.{name} ."
+              )
+          def carrying(name):
+              return [s for s in json.loads(machine.succeed(
+                  "RESTIC_PASSWORD_FILE=/etc/restic-fixture/password restic --repo=/backup/polylogue snapshots --json"
+              )) if f"cut:polylogue-archive.{name}" in s["tags"]]
+
+          # An unverified snapshot does not mark its cut backed up: the next
+          # run replaces it with a verified one.
+          cut("20260102T000000+0000")
+          raw_snapshot("20260102T000000+0000")
+          adopted = json.loads(job("snapshot"))
+          assert adopted["cut"] == "polylogue-archive.20260102T000000+0000", adopted
+          assert [s["id"] for s in carrying("20260102T000000+0000")] == [adopted["snapshot"]], adopted
+
+          # The restore check reads the newest verified snapshot, not a newer
+          # unverified one.
+          cut("20260102T060000+0000")
+          raw_snapshot("20260102T060000+0000")
+          check = json.loads(job("restore-check"))
+          assert check["snapshot"] == adopted["snapshot"], check
+          job("snapshot")
+
           # A snapshot whose cut is gone cannot be compared, and says so.
-          machine.succeed("btrfs subvolume delete /mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260101T180000+0000")
+          machine.succeed("btrfs subvolume delete /mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260102T060000+0000")
           machine.fail(env + "polylogue-restic-backup restore-check")
+
+          # A failing segment query fails the check rather than counting
+          # however many rows it printed.
+          machine.succeed("sqlite3 /mnt/k/archive/inputs.db 'DROP TABLE segment_file'")
+          cut("20260102T120000+0000")
+          job("snapshot")
+          machine.fail(env + "polylogue-restic-backup restore-check")
+          machine.succeed("test -z \"$(ls -A /scratch)\"")
         '';
       };
       # Nix filters extended-attribute syscalls in the builder. The guest

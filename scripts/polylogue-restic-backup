@@ -5,8 +5,15 @@
 #
 # polylogue-restic-backup snapshot        back up each cut newer than the last one
 #                                         backed up, oldest first
-# polylogue-restic-backup restore-check   restore the newest snapshot to scratch
-#                                         and compare it with the cut it came from
+# polylogue-restic-backup restore-check   restore the newest verified snapshot to
+#                                         scratch and compare it with its cut
+#
+# A snapshot counts as backed up only once the job has read it back and
+# published its receipt. restic can leave a snapshot of the files it could
+# read (exit 3), and a run can stop between creating a snapshot and checking
+# it; such a snapshot carries its cut tag but no receipt. The receipt names
+# the newest verified snapshot, and cuts are backed up oldest first, so every
+# cut up to the receipt's is verified and every later snapshot is not.
 #
 # modules/backup-restic.nix runs both as root units and sets:
 #   RESTIC_REPOSITORY   the local restic repository
@@ -51,6 +58,16 @@ pin_cut() {
   flock -s "$pin"
 }
 
+# The snapshot the receipt names, if the repository still holds it.
+verified_snapshot() {
+  local receipt="$RECEIPT_DIRECTORY/polylogue-backup.json" id
+  [[ -e "$receipt" ]] || return 0
+  id=$(jq -er .snapshot "$receipt")
+  # A receipt whose snapshot the repository no longer holds verifies nothing.
+  jq -e --arg id "$id" 'any(.[]; .id == $id)' "$1" >/dev/null || return 0
+  printf '%s\n' "$id"
+}
+
 # The cut a snapshot was taken from, from its `cut:` tag.
 cut_of='[(.tags // [])[] | select(startswith("cut:")) | ltrimstr("cut:")] | if length == 1 then .[0] else error("snapshot \(.id) has no single cut tag") end'
 
@@ -74,10 +91,11 @@ snapshot)
     exit 1
   fi
   restic snapshots --json >"$RUNTIME_DIRECTORY/before.json"
-  # Every cut newer than the newest one already backed up, oldest first, so
-  # snapshot times follow cut order and the restore check's newest snapshot
-  # is the newest cut. A cut older than the newest backed-up one stays out.
-  done_cut=$(jq -r "[.[] | $cut_of] | max // empty" "$RUNTIME_DIRECTORY/before.json")
+  # Every cut newer than the newest verified one, oldest first, each with
+  # the previous verified snapshot as parent. A cut older than the newest
+  # verified one stays out.
+  previous=$(verified_snapshot "$RUNTIME_DIRECTORY/before.json")
+  done_cut=$(jq -r --arg id "$previous" ".[] | select(.id == \$id) | $cut_of" "$RUNTIME_DIRECTORY/before.json")
   pending=()
   for cut in "${cuts[@]}"; do
     name=$(basename -- "$cut")
@@ -87,10 +105,13 @@ snapshot)
     echo "$(basename -- "$newest") is already backed up" >&2
     exit 0
   fi
-  previous=$(jq -r 'max_by(.time) | .id // empty' "$RUNTIME_DIRECTORY/before.json")
   for cut in "${pending[@]}"; do
     name=$(basename -- "$cut")
     pin_cut "$cut"
+    # An unverified snapshot of this cut may lack files; drop it so the one
+    # taken now is the cut's only snapshot. Its data stays until a prune.
+    mapfile -t stale < <(jq -r --arg cut "$name" ".[] | select(($cut_of) == \$cut) | .id" "$RUNTIME_DIRECTORY/before.json")
+    ((${#stale[@]} == 0)) || restic forget "${stale[@]}" >&2
     # Each snapshot is taken from inside its cut, so it holds the archive's
     # files at its root whatever the cut is named, and every cut is one
     # series. With the previous snapshot as parent, restic reads only files
@@ -130,9 +151,13 @@ restore-check)
   check="$RESTORE_SCRATCH/$(date -u +%Y%m%dT%H%M%SZ)"
   trap 'rm -rf -- "$check" "$check.work"' EXIT
   mkdir -p -- "$check.work"
-  newest=$(restic snapshots --json | jq -c 'max_by(.time) // error("no snapshot of the archive")')
-  id=$(jq -er .id <<<"$newest")
-  name=$(jq -er "$cut_of" <<<"$newest")
+  restic snapshots --json >"$check.work/snapshots.json"
+  id=$(verified_snapshot "$check.work/snapshots.json")
+  [[ -n "$id" ]] || {
+    echo "no verified snapshot of the archive; run the backup first" >&2
+    exit 1
+  }
+  name=$(jq -er --arg id "$id" ".[] | select(.id == \$id) | $cut_of" "$check.work/snapshots.json")
   cut="$SNAPSHOT_DIRECTORY/$name"
   [[ -d "$cut" ]] || {
     echo "the cut $name behind snapshot $id is no longer kept; run the backup again, then this check" >&2
@@ -168,6 +193,7 @@ restore-check)
     commits=$(jq -c --arg file "$file" --argjson commit "$commit" '.[$file] = $commit' <<<"$commits")
   done
   # Every segment holds at least the bytes inputs.db says are committed.
+  sqlite3 "$check/inputs.db" 'SELECT name, committed_length FROM segment_file' >"$check.work/segments"
   segments=0
   while IFS='|' read -r segment committed; do
     size=$(stat -c %s -- "$check/$segment")
@@ -176,7 +202,7 @@ restore-check)
       exit 1
     }
     segments=$((segments + 1))
-  done < <(sqlite3 "$check/inputs.db" 'SELECT name, committed_length FROM segment_file')
+  done <"$check.work/segments"
 
   jq -n --arg checked "$(date -u +%FT%TZ)" --arg id "$id" --arg cut "$name" \
     --argjson files "$files" --argjson bytes "$bytes" --argjson segments "$segments" \
