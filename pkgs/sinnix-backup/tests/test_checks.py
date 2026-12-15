@@ -77,6 +77,48 @@ def check(config_path):
     return cli.main(["check-beads-restore", "--config", str(config_path)])
 
 
+def test_beads_own_cut_retries_unacknowledged_archive_and_restores(beads):
+    config_path, config, host = beads
+    data = json.loads(config_path.read_text())
+    label = "beads-state"
+    source = data["sources"]["realm"].copy()
+    source.update(
+        name_glob=label + ".*",
+        archive_prefix=label,
+        files_cache_suffix=label,
+        replacement_suffix="",
+        coverage=dict(source["coverage"], noncanonical=[], borg_excludes=[]),
+    )
+    data["sources"][label] = source
+    settings = data["jobs"]["beads"]
+    settings.update(source=label, discover_root="")
+    for store in settings["stores"]:
+        store["path"] = store["path"].removeprefix("state/tasks/")
+    config_path.write_text(json.dumps(data))
+    name = label + ".20260402T010000+0000"
+    cut = host.snapshot(
+        Path(source["snapshot_directory"]),
+        name,
+        {
+            path.removeprefix("state/tasks/"): text
+            for path, text in BEADS_STORES.items()
+        },
+    )
+    # A completed Borg write without a valid receipt is not proof. The
+    # retry must bind its own archive ID and leave the first one untouched.
+    archive = label + "-" + name
+    host.borg("create", config.repository("realm").url + "::" + archive, ".", cwd=cut)
+    assert cli.main(["drain", label, "--config", str(config_path)]) == 0
+    assert check(config_path) == 0
+    rows = [json.loads(line) for line in Path(settings["log"]).read_text().splitlines()]
+    assert {row["archive"] for row in rows} == {archive + "-producer-v1"}
+    assert {row["store"] for row in rows} == {
+        path.removeprefix("state/tasks/").removesuffix("/metadata.json")
+        for path in BEADS_STORES
+        if path.endswith("/metadata.json")
+    }
+
+
 def test_beads_restore_records_every_store_only_after_all_restore(
     beads, backup_root, capfd
 ):

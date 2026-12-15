@@ -516,7 +516,7 @@ def create_archive(
             )
         except CHECK_FAILURES as error:
             raise ValueError(
-                f"Could not bind Borg create to snapshot; retaining {source.label} snapshot {snapshot}"
+                f"Could not bind Borg create to snapshot; retaining {source.label} snapshot {snapshot}: {error}"
             ) from error
         record = {**record, "create_seconds": seconds}
         try:

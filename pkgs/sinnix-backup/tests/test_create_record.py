@@ -263,8 +263,16 @@ class ProducerReceiptFixture(unittest.TestCase):
 
 class DrainFixture(unittest.TestCase):
     def test_producer_timestamp_for_each_lane_and_collision(self):
-        for lane in ("realm", "genome"):
-            for suffix in ("", "-coverage-v3"):
+        for lane in (
+            "realm",
+            "genome",
+            "recovery",
+            "beads-state",
+            "codex-state",
+            "development-projects",
+            "polylogue-archive",
+        ):
+            for suffix in ("", "-coverage-v3", "-producer-v1"):
                 with self.subTest(lane=lane, suffix=suffix):
                     archive = f"{lane}-{lane}.20260402T033000+0200{suffix}"
                     command = borg.snapshot_create_command(
@@ -288,3 +296,12 @@ class DrainFixture(unittest.TestCase):
                 {"borg_excludes": []},
                 timestamp=borg.archive_timestamp("genome-realm.20260402T033000+0200"),
             )
+
+    def test_cut_timestamp_rejects_mismatches_and_unknown_retry_names(self):
+        for name in (
+            "beads-state-codex-state.20260402T033000+0200",
+            "recovery-recovery.20260402T033000+0200-other",
+            "realm-realm.20260402T033000+0200-producer-v0",
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                borg.archive_timestamp(name)

@@ -215,9 +215,10 @@ def cut_timestamp(snapshot: str) -> str:
 
 
 def archive_timestamp(archive: str) -> str:
-    """The cut timestamp named by a realm or genome archive."""
-    match = re.match(
-        r"^(?P<label>realm|genome)-(?P<cut>(?P=label)\.\d{8}T\d{6}[+-]\d{4})(?:-|$)",
+    """Read the cut time only when the archive series matches its snapshot."""
+    match = re.fullmatch(
+        r"(?P<label>[a-z][a-z0-9-]*)-(?P<cut>(?P=label)\.\d{8}T\d{6}[+-]\d{4})"
+        r"(?:-(?:coverage|producer)-v[1-9]\d*)?",
         archive,
     )
     if match is None:
