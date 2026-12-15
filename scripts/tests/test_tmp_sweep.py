@@ -106,6 +106,7 @@ class SweepTest(unittest.TestCase):
                     {
                         "roots": lambda: [root],
                         "held_directories": lambda *_: {str(held)},
+                        "active_queue_paths": lambda: [],
                     },
                 ),
                 contextlib.redirect_stdout(io.StringIO()),
@@ -114,6 +115,39 @@ class SweepTest(unittest.TestCase):
             self.assertFalse(dead.exists())
             for path in (held, live, protected):
                 self.assertEqual((path / "payload").read_text(), "fixture")
+
+    def real_sweep_recognized(self, queue):
+        """Real mode on one abandoned recognized tree with the given queue reader."""
+        with tempfile.TemporaryDirectory() as root:
+            dead = Path(root, "sinnix-router-poll.999999999.ABC123")
+            dead.mkdir()
+            (dead / "payload").write_text("fixture")
+            os.utime(dead, (1, 1))
+            with (
+                patch.dict(
+                    MODULE["main"].__globals__,
+                    {
+                        "roots": lambda: [root],
+                        "held_directories": lambda *_: set(),
+                        "active_queue_paths": lambda: queue(dead),
+                    },
+                ),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                result = MODULE["main"](["sweep"])
+            return result, dead.exists()
+
+    def test_real_mode_honours_queue_custody_of_recognized_scratch(self):
+        result, kept = self.real_sweep_recognized(lambda dead: [str(dead / "prompt")])
+        self.assertEqual(result, 0)
+        self.assertTrue(kept)
+
+    def test_real_mode_unreadable_queue_retains_recognized_scratch(self):
+        def unavailable(_):
+            raise PermissionError("queue unavailable")
+
+        result, kept = self.real_sweep_recognized(unavailable)
+        self.assertTrue(kept)
 
     @unittest.skipIf(os.getuid() == 0, "removal requires a non-root fixture owner")
     def test_allocator_is_rechecked_after_holder_scan(self):
@@ -127,6 +161,7 @@ class SweepTest(unittest.TestCase):
                     {
                         "roots": lambda: [root],
                         "held_directories": lambda *_: set(),
+                        "active_queue_paths": lambda: [],
                     },
                 ),
                 patch.dict(
@@ -192,6 +227,7 @@ class SweepTest(unittest.TestCase):
                     "collect_candidates": lambda *_: ({path: (1, 2, 1000)}, 0),
                     "held_directories": scan,
                     "inspect_tree": lambda *_, **__: (7, 1, False),
+                    "active_queue_paths": lambda: [],
                     "paced_remove": remove,
                 },
             ),
@@ -604,6 +640,7 @@ class ManagedSweepTest(unittest.TestCase):
                     "MANAGED_ROOT": str(self.root),
                     "roots": lambda: [str(self.root)],
                     "drop_privileges": lambda *_: None,
+                    "active_queue_paths": lambda: [],
                     "paced_remove": lambda *_: self.fail(
                         "removed unclassified evidence"
                     ),

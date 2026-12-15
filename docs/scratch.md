@@ -81,8 +81,9 @@ could contain the only copy of work outside refs and reflogs.
 
 The owner's pueue queue and AgentCTL launch inputs protect scratch paths of
 unfinished tasks, including running and paused Codex lanes whose processes
-have no open scratch handle. An unreadable queue or launch input retains all
-managed candidates. Bare Git repositories require owner reconciliation.
+have no open scratch handle, in dry-run and real runs alike. The queue is read
+after dropping to the owner; an unreadable queue or launch input retains every
+candidate. Bare Git repositories require owner reconciliation.
 The process holder scan also covers `AGENTCTL_SCRATCH`.
 
 Run `sudo sinnix-tmp-sweep --dry-run --owner "$USER"` to list recognized deletion candidates and general review proposals,

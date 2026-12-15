@@ -476,14 +476,16 @@ def main(argv: list[str]) -> int:
         if owner:
             os.environ.update(HOME=owner.pw_dir, XDG_RUNTIME_DIR=f"/run/user/{uid}",
                               XDG_CONFIG_HOME=owner.pw_dir + "/.config")
+        # Queue custody applies to every candidate in both modes; it is read
+        # as the owner, and an unreadable queue retains everything.
         queue_paths: list[str] = []
         queue_unknown = False
-        if general:
+        if every:
             try:
                 queue_paths = active_queue_paths()
             except (OSError, ValueError, KeyError, subprocess.SubprocessError, VisibilityError) as error:
                 queue_unknown = True
-                print(f"sinnix-tmp-sweep: retaining managed scratch: queue unavailable: {error}")
+                print(f"sinnix-tmp-sweep: retaining candidates: queue unavailable: {error}")
     except (OSError, VisibilityError, subprocess.SubprocessError) as error:
         print(f"sinnix-tmp-sweep: retaining candidates: {error}", file=sys.stderr)
         return 1
@@ -499,8 +501,7 @@ def main(argv: list[str]) -> int:
             if not dry_run and (budget[0] <= 0 or deadline is not None and time.monotonic() >= deadline):
                 print("sinnix-tmp-sweep: deletion budget reached; remaining candidates deferred")
                 break
-            if (path in held or queue_holds(path, queue_paths)
-                    or queue_unknown and path in general):
+            if path in held or queue_unknown or queue_holds(path, queue_paths):
                 kept += 1
                 continue
             try:
