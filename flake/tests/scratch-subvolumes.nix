@@ -47,7 +47,6 @@
         assert lib.all (name: builtins.elem name service.before) [
           "local-fs.target"
           "systemd-tmpfiles-setup.service"
-          "realm-scaffold.service"
           "user@1000.service"
         ];
         assert lib.hasInfix "--boot-only" service.serviceConfig.ExecStart;

@@ -46,7 +46,6 @@ in
         before = [
           "local-fs.target"
           "systemd-tmpfiles-setup.service"
-          "realm-scaffold.service"
           "user@${toString config.users.users.${config.sinnix.user.name}.uid}.service"
         ]
         ++ map (fs: mountUnit fs.mountPoint) consumerMounts;

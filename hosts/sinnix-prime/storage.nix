@@ -79,11 +79,6 @@ let
   username = config.sinnix.user.name;
   home = config.users.users.${username}.home;
   primaryGroupName = config.users.users.${username}.group;
-  # The old databases and Chrome's unpacked extension share the XDG mount.
-  # The live archive has its own subvolumes on the Kingston.
-  polylogueDbRoot = "${realmRoot}/state/polylogue";
-  polylogueShareMount = "/home/${username}/.local/share/polylogue";
-
   realmFsUuid = "43701cf7-7880-4e0c-9725-b6e12d91898a";
   realmFsDevice = "/dev/disk/by-uuid/${realmFsUuid}";
   realmDiscard = "discard=async";
@@ -106,7 +101,6 @@ let
       "x-systemd.before=systemd-tmpfiles-setup.service"
     ];
   };
-  polylogueScratch = "${kingstonMount}/polylogue-scratch";
   polylogueHome = "${config.sinnix.services.polylogue.dataHome}/polylogue";
   polylogueIndex = "${polylogueHome}/index";
   polylogueArchive = "${polylogueHome}/archive";
@@ -150,15 +144,14 @@ in
   sinnix.runtime.monitoredMounts = [ { path = kingstonMount; } ];
   sinnix.services.polylogue.dataHome = "${kingstonMount}/state/polylogue/data";
   sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
-  sinnix.backup.polylogueStateRoot = polylogueDbRoot;
   sinnix.backup.polylogueArchive = {
     volume = kingstonMount;
     subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
   };
-  # /var/lib/sinex-current is the volume's top-level `sinex` subvolume.
+  # /var/lib/sinex-current is the Kingston's `state/sinex` subvolume.
   sinnix.backup.sinexState = {
     volume = kingstonMount;
-    subvolume = "sinex";
+    subvolume = "state/sinex";
   };
   # 2026-11-23: the operator turned archive backups off for now. Borg units
   # stay defined for manual starts; btrbk snapshots keep their schedule.
@@ -245,7 +238,7 @@ in
       device = "/dev/disk/by-uuid/${kingstonFsUuid}";
       fsType = "btrfs";
       options = [
-        "subvol=/sinex"
+        "subvol=/state/sinex"
         "compress=zstd:3"
         "noatime"
         "discard=async"
@@ -348,7 +341,8 @@ in
 
   home-manager.users.${username}.systemd.user.services.polylogue-live.Service = {
     ExecCondition = toString checkPolylogueStorage;
-    Environment = [ "SQLITE_TMPDIR=${polylogueScratch}" ];
+    # SQLite spills into the archive's staging scratch subvolume.
+    Environment = [ "SQLITE_TMPDIR=${polylogueStaging}" ];
   };
 
   systemd = {
@@ -384,74 +378,10 @@ in
       timerConfig.OnCalendar = "*-*-* 07:00:00";
     };
 
-    services.realm-scaffold = {
-      description = "Create /realm-backed bind mount source directories and DB subvolumes";
-      requires = [ "realm.mount" ];
-      after = [ "realm.mount" ];
-      before = [
-        "home-${username}-.local-share-polylogue.mount"
-      ];
-      unitConfig.DefaultDependencies = false;
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = lib.getExe (
-          pkgs.writeShellApplication {
-            name = "realm-scaffold";
-            runtimeInputs = [
-              pkgs.btrfs-progs
-              pkgs.coreutils
-              pkgs.e2fsprogs
-            ];
-            text = ''
-              if ! btrfs subvolume show ${lib.escapeShellArg polylogueDbRoot} >/dev/null 2>&1; then
-                btrfs subvolume create ${lib.escapeShellArg polylogueDbRoot}
-                chattr +C ${lib.escapeShellArg polylogueDbRoot} || true
-              fi
-              chown ${username}:${primaryGroupName} ${lib.escapeShellArg polylogueDbRoot}
-              chmod 0700 ${lib.escapeShellArg polylogueDbRoot}
-              chattr +C ${lib.escapeShellArg polylogueDbRoot} || true
-            '';
-          }
-        );
-      };
-    };
-
-    services.sinnix-polylogue-scratch = {
-      description = "Prepare private Polylogue SQLite and replay scratch on the Kingston";
-      wantedBy = [ "multi-user.target" ];
-      unitConfig.RequiresMountsFor = [ kingstonMount ];
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = lib.getExe (
-          pkgs.writeShellApplication {
-            name = "sinnix-polylogue-scratch";
-            runtimeInputs = [
-              pkgs.btrfs-progs
-              pkgs.coreutils
-            ];
-            text = ''
-              ${checkKingston} ${lib.escapeShellArg kingstonMount}
-              scratch=${lib.escapeShellArg polylogueScratch}
-              test ! -L "$scratch"
-              if [ ! -e "$scratch" ]; then
-                btrfs subvolume create "$scratch"
-              fi
-              ${checkKingston} "$scratch"
-              btrfs subvolume show "$scratch" >/dev/null
-              chown ${username}:${primaryGroupName} "$scratch"
-              chmod 0700 "$scratch"
-            '';
-          }
-        );
-      };
-    };
-
     tmpfiles.rules = lib.mkAfter [
       "d /swap 0750 root root -"
       "h ${config.nix.settings.build-dir} - - - - +C"
       "d /home/${username}/.local/share 0700 ${username} ${primaryGroupName} -"
-      "d ${polylogueShareMount} 0700 ${username} ${primaryGroupName} -"
       # The session producer fsyncs small appends; on CoW each one rewrote whole
       # extents (5.6 GB written for 44 MB of frames). New segments inherit No_COW.
       "d ${config.services.sinex.session.stateDir}/spool 0700 ${username} ${primaryGroupName} -"
@@ -462,23 +392,7 @@ in
       "h ${realmRoot}/state/stashbox - - - - +C"
     ];
 
-    # Preserve the registered unpacked directory under XDG_DATA_HOME.
     mounts = [
-      {
-        what = polylogueDbRoot;
-        where = polylogueShareMount;
-        type = "none";
-        options = "bind,x-systemd.requires-mounts-for=${realmRoot}";
-        wantedBy = [ "local-fs.target" ];
-        requires = [
-          "realm.mount"
-          "realm-scaffold.service"
-        ];
-        after = [
-          "realm.mount"
-          "realm-scaffold.service"
-        ];
-      }
       {
         what = "/dev/disk/by-uuid/36213474-7e7f-4df7-8fb6-264d9a2e9643";
         where = "/mnt/pendrv";
@@ -530,7 +444,6 @@ in
   ];
   sinnix.persistence.initrdScaffold.directories = lib.mkAfter [
     "/home/${username}/.local/share"
-    polylogueShareMount
   ];
 
   # Each also installs its mkfs and fsck tools (exfat: exfatprogs).

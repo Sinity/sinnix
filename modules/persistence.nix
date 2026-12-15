@@ -237,6 +237,10 @@ in
       # Sinex runtime
       ".local/share/sinex" # content-store and runtime state
 
+      # Polylogue's XDG data home: the unpacked extension and inbox; the
+      # archive itself is on the Kingston.
+      ".local/share/polylogue"
+
       # Large data
       ".local/share/uv" # uv-managed Python installs
       ".insightface" # InsightFace face-recognition models
