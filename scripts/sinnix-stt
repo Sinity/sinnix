@@ -491,27 +491,12 @@ def default_lanes() -> list[str]:
 AUDIO_SUFFIXES = {".m4a", ".opus", ".webm", ".wav", ".flac", ".mp3", ".ogg"}
 
 
-def ledger_seen() -> set[tuple[str, str, int]]:
-    """Completed recordings, identified within their source lane.
-
-    Size is part of the key for the same reason the ambient audit keys on it: a
-    chunk repaired from a truncated transfer keeps its name and is a different
-    file, and its old transcript describes audio that was never fully there.
-    """
-    seen: set[tuple[str, str, int]] = set()
-    try:
-        fd = os.open(LEDGER, os.O_RDONLY | os.O_NONBLOCK)
-    except FileNotFoundError:
-        # A genuinely absent ledger is new history; a dangling pointer is
-        # unusable retained history and must not trigger duplicate work.
-        try:
-            LEDGER.lstat()
-        except FileNotFoundError:
-            return seen
-        raise
+def _identities(path: Path, seen: set[tuple[str, str, int]]) -> None:
+    """Add the lane-qualified recording identities named by one JSONL file."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(f"transcript history is not a regular file: {LEDGER}")
+            raise OSError(f"transcript history is not a regular file: {path}")
         stream = os.fdopen(fd, encoding="utf-8", errors="replace")
     except BaseException:
         os.close(fd)
@@ -535,6 +520,36 @@ def ledger_seen() -> set[tuple[str, str, int]]:
                 and size >= 0
             ):
                 seen.add((lane, name, size))
+
+
+def ledger_seen() -> set[tuple[str, str, int]]:
+    """Completed recordings, identified within their source lane.
+
+    Completion is derived from the transcript rows themselves (each carries
+    lane, file and bytes), so there is no second record that an interruption
+    can leave behind the transcript. The retired completion ledger is still
+    read as history for recordings transcribed before rows carried a lane.
+
+    Size is part of the key for the same reason the ambient audit keys on it: a
+    chunk repaired from a truncated transfer keeps its name and is a different
+    file, and its old transcript describes audio that was never fully there.
+    """
+    seen: set[tuple[str, str, int]] = set()
+    try:
+        _identities(LEDGER, seen)
+    except FileNotFoundError:
+        # A genuinely absent ledger is new history; a dangling pointer is
+        # unusable retained history and must not trigger duplicate work.
+        try:
+            LEDGER.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise
+    if TRANSCRIPT_DIR.is_dir():
+        for path in sorted(TRANSCRIPT_DIR.glob("*.jsonl")):
+            if path != LEDGER and path.is_file():
+                _identities(path, seen)
     return seen
 
 
@@ -544,7 +559,7 @@ def cmd_recordings(args: argparse.Namespace) -> int:
         return 1
     TRANSCRIPT_DIR.mkdir(parents=True, exist_ok=True)
 
-    # One pass at a time: the ledger is read once at the start, so overlapping
+    # One pass at a time: completion is read once at the start, so overlapping
     # passes both see it empty and re-transcribe the same chunks. Readers
     # dedupe, so the cost is wasted work, not wrong data. Non-blocking -- a
     # second pass exits rather than queueing, since the next tick is close.
@@ -588,17 +603,8 @@ def cmd_recordings(args: argparse.Namespace) -> int:
 
             day = _day_of(path)
             out = TRANSCRIPT_DIR / f"{day}.jsonl"
+            # The transcript row is the completion record.
             append_jsonl(out, record, ensure_ascii=False)
-            append_jsonl(
-                LEDGER,
-                {
-                    "file": path.name,
-                    "bytes": size,
-                    "lane": lane,
-                    "speech_seconds": record.get("speech_seconds", 0),
-                    "at": utc_ts(),
-                },
-            )
             done += 1
             if record.get("undecodable"):
                 undecodable += 1

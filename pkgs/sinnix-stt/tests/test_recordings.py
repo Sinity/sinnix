@@ -29,7 +29,7 @@ def recordings(tmp_path, monkeypatch):
     def transcribe(paths, **kwargs):
         calls.extend(paths)
         return [
-            {"file": str(path), "speech_seconds": 1, "text": path.read_text()}
+            {"file": path.name, "speech_seconds": 1, "text": path.read_text()}
             for path in paths
         ]
 
@@ -56,7 +56,7 @@ def test_cli_creates_private_transcripts_under_a_permissive_parent_umask(recordi
     assert calls == [phone, mic]
     assert stat.S_IMODE(module.TRANSCRIPT_DIR.stat().st_mode) == 0o700
     outputs = list(module.TRANSCRIPT_DIR.iterdir())
-    assert module.LEDGER in outputs
+    assert module.LEDGER not in outputs
     assert module.TRANSCRIPT_DIR / ".recordings.lock" in outputs
     assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in outputs)
 
@@ -115,11 +115,6 @@ def test_same_name_and_size_in_different_lanes_transcribe_once_each(recordings):
     run_recordings(module)
     run_recordings(module)
     assert calls == [phone, mic]
-    rows = [json.loads(line) for line in module.LEDGER.read_text().splitlines()]
-    assert [(row["lane"], row["file"], row["bytes"]) for row in rows] == [
-        ("phone", "same.opus", 4),
-        ("src-mic", "same.opus", 4),
-    ]
     transcripts = [
         json.loads(line)
         for path in module.TRANSCRIPT_DIR.glob("*.jsonl")
@@ -130,6 +125,23 @@ def test_same_name_and_size_in_different_lanes_transcribe_once_each(recordings):
         ("phone", "room"),
         ("src-mic", "desk"),
     }
+    assert sorted((row["lane"], row["file"], row["bytes"]) for row in transcripts) == [
+        ("phone", "same.opus", 4),
+        ("src-mic", "same.opus", 4),
+    ]
+
+
+def test_a_transcript_row_alone_marks_its_recording_complete(recordings):
+    """An interruption after the transcript row is written leaves no second
+    record to lag behind it, so the recording is not transcribed again."""
+    module, calls, phone, mic = recordings
+    module.TRANSCRIPT_DIR.mkdir()
+    (module.TRANSCRIPT_DIR / "20260101.jsonl").write_text(
+        json.dumps({"lane": "phone", "file": phone.name, "bytes": 4, "text": "room"})
+        + "\n"
+    )
+    run_recordings(module)
+    assert calls == [mic]
 
 
 def test_legacy_row_without_lane_does_not_hide_current_sources(recordings):
