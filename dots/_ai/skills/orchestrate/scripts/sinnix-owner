@@ -87,7 +87,7 @@ def prompt(args, owner):
     return (
         f"You are independent engineering owner {owner}, actor owner-{owner}. "
         "Run sinnix-owner identify from your own shell and read the shared orchestrate and beads "
-        "instructions. Reconcile any existing claims for this actor before taking more work. "
+        "instructions. If the actor or owner differs, stop before claiming. Reconcile existing claims first. "
         f"{scope} Own integration, verification, publication and disposition of the affected beads. "
         "Coordinate directly with peers and honor repository delivery rules. "
         "No supervising agent will collect your result."
@@ -110,6 +110,10 @@ def launch(args, owner, root):
         argv = ["claude", "--name", owner, "--session-id", native]
     else:
         argv = ["codex", "--cd", str(root)]
+    if harness == "codex":
+        # A shared app-server can run this owner's commands with the actor
+        # and terminal environment of whichever owner first started it.
+        argv.insert(1, "--no-daemon")
     if args.model:
         argv += ["--model", args.model]
     if args.resume:
