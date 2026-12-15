@@ -27,6 +27,7 @@ mkFeatureModule {
         act
         actionlint
         yamllint
+        hadolint
         # Pre-push security and dependency/image scanning.
         gitleaks
         trivy
