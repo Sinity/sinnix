@@ -187,38 +187,42 @@ mkServiceModule {
           surface = config.sinnix.runtime.units.machine-telemetry-seal;
         }
         {
-          script = ''
-            set -euo pipefail
-            umask 077
-            exec 9>>${lib.escapeShellArg "${dbRoot}/.maintenance.lock"}
-            flock -n 9 || { echo "telemetry maintenance is already active" >&2; exit 75; }
-            writer_was_active=0
-            resume_writer() {
-              if [ "$writer_was_active" -eq 1 ]; then
+          execStart = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "machine-telemetry-seal";
+              runtimeInputs = [
+                pkgs.coreutils
+                pkgs.e2fsprogs
+                pkgs.systemd
+                pkgs.util-linux
+                machineTelemetry
+              ];
+              text = ''
+                umask 077
+                exec 9>>${lib.escapeShellArg "${dbRoot}/.maintenance.lock"}
+                flock -n 9 || { echo "telemetry maintenance is already active" >&2; exit 75; }
                 writer_was_active=0
-                systemctl start machine-telemetry.service
-              fi
+                resume_writer() {
+                  if [ "$writer_was_active" -eq 1 ]; then
+                    writer_was_active=0
+                    systemctl start machine-telemetry.service
+                  fi
+                }
+                trap resume_writer EXIT
+                trap 'exit 143' INT TERM
+                if systemctl is-active --quiet machine-telemetry.service; then
+                  writer_was_active=1
+                  systemctl stop machine-telemetry.service
+                fi
+                machine-telemetry-segments seal --db ${lib.escapeShellArg dbPath}
+                resume_writer
+                flock -u 9
+                machine-telemetry-segments archive --db ${lib.escapeShellArg dbPath} --output ${lib.escapeShellArg backupRoot}
+                machine-telemetry-segments verify --db ${lib.escapeShellArg dbPath} --records ${lib.escapeShellArg "${backupRoot}/verified"}
+                chown -R ${lib.escapeShellArg username}:users ${lib.escapeShellArg "${backupRoot}/verified"}
+              '';
             }
-            trap resume_writer EXIT
-            trap 'exit 143' INT TERM
-            if systemctl is-active --quiet machine-telemetry.service; then
-              writer_was_active=1
-              systemctl stop machine-telemetry.service
-            fi
-            machine-telemetry-segments seal --db ${lib.escapeShellArg dbPath}
-            resume_writer
-            flock -u 9
-            machine-telemetry-segments archive --db ${lib.escapeShellArg dbPath} --output ${lib.escapeShellArg backupRoot}
-            machine-telemetry-segments verify --db ${lib.escapeShellArg dbPath} --records ${lib.escapeShellArg "${backupRoot}/verified"}
-            chown -R ${lib.escapeShellArg username}:users ${lib.escapeShellArg "${backupRoot}/verified"}
-          '';
-          path = [
-            pkgs.coreutils
-            pkgs.e2fsprogs
-            pkgs.util-linux
-            machineTelemetry
-            scriptPkgs.sinnix-sqlite-backup
-          ];
+          );
           # chattr +i on the sealed file needs root.
           user = "root";
           serviceConfig = {
@@ -252,73 +256,74 @@ mkServiceModule {
           surface = config.sinnix.runtime.units.machine-telemetry-sqlite-backup;
         }
         {
-          script = ''
-            set -euo pipefail
+          execStart = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "machine-telemetry-sqlite-backup";
+              runtimeInputs = [
+                pkgs.btrfs-progs
+                pkgs.coreutils
+                pkgs.sqlite
+                pkgs.systemd
+                pkgs.util-linux
+                machineTelemetry
+                scriptPkgs.sinnix-sqlite-backup
+              ];
+              text = ''
+                umask 077
+                install -d -m 0700 -o ${lib.escapeShellArg username} -g users ${lib.escapeShellArg backupRoot}
 
-            umask 077
-            install -d -m 0700 -o ${lib.escapeShellArg username} -g users ${lib.escapeShellArg backupRoot}
+                stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                final=${lib.escapeShellArg backupRoot}/telemetry-"$stamp".sqlite.zst
 
-            stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-            final=${lib.escapeShellArg backupRoot}/telemetry-"$stamp".sqlite.zst
-
-            snapshot="${backupSnapshotRoot}/telemetry-$stamp-$INVOCATION_ID"
-            snapshot_created=0
-            writer_was_active=0
-            resume_writer() {
-              if [ "$writer_was_active" -eq 1 ]; then
-                writer_was_active=0
-                systemctl start machine-telemetry.service
-              fi
-            }
-            cleanup() {
-              resume_writer
-              if [ "$snapshot_created" -eq 1 ]; then
-                btrfs subvolume delete "$snapshot" >/dev/null
+                snapshot="${backupSnapshotRoot}/telemetry-$stamp-$INVOCATION_ID"
                 snapshot_created=0
-              fi
+                writer_was_active=0
+                resume_writer() {
+                  if [ "$writer_was_active" -eq 1 ]; then
+                    writer_was_active=0
+                    systemctl start machine-telemetry.service
+                  fi
+                }
+                cleanup() {
+                  resume_writer
+                  if [ "$snapshot_created" -eq 1 ]; then
+                    btrfs subvolume delete "$snapshot" >/dev/null
+                    snapshot_created=0
+                  fi
+                }
+                trap cleanup EXIT
+                # A default-handled SIGTERM ends the shell without running its EXIT
+                # trap, and every stamped snapshot has its own name, so the
+                # subvolumes of every cancelled run would otherwise accumulate.
+                trap 'cleanup; exit 143' INT TERM
+
+                # The database is NOCOW, so cloning its file is not a reliable
+                # constant-time operation. A read-only subvolume snapshot freezes
+                # the checkpointed input; the helper then compresses it directly.
+                exec 9>>${lib.escapeShellArg "${dbRoot}/.maintenance.lock"}
+                flock -n 9 || { echo "telemetry maintenance is already active" >&2; exit 75; }
+                machine-telemetry-segments check --db ${lib.escapeShellArg dbPath}
+                if systemctl is-active --quiet machine-telemetry.service; then
+                  writer_was_active=1
+                  systemctl stop machine-telemetry.service
+                fi
+                sqlite3 ${lib.escapeShellArg dbPath} 'PRAGMA wal_checkpoint(TRUNCATE);'
+                if [ -s ${lib.escapeShellArg "${dbPath}-wal"} ]; then
+                  echo "machine telemetry WAL remained after checkpoint" >&2
+                  exit 1
+                fi
+                btrfs subvolume snapshot -r ${lib.escapeShellArg dbRoot} "$snapshot"
+                snapshot_created=1
+                resume_writer
+                flock -u 9
+                sinnix-sqlite-backup \
+                  --immutable-source \
+                  --check-mode header \
+                  "$snapshot/telemetry.sqlite" "$final"
+                chown ${lib.escapeShellArg username}:users "$final"
+              '';
             }
-            trap cleanup EXIT
-            # A default-handled SIGTERM ends the shell without running its EXIT
-            # trap, and every stamped snapshot has its own name, so the
-            # subvolumes of every cancelled run would otherwise accumulate.
-            trap 'cleanup; exit 143' INT TERM
-
-            # The database is NOCOW, so cloning its file is not a reliable
-            # constant-time operation. A read-only subvolume snapshot freezes
-            # the checkpointed input; the helper then compresses it directly.
-            exec 9>>${lib.escapeShellArg "${dbRoot}/.maintenance.lock"}
-            flock -n 9 || { echo "telemetry maintenance is already active" >&2; exit 75; }
-            machine-telemetry-segments check --db ${lib.escapeShellArg dbPath}
-            if systemctl is-active --quiet machine-telemetry.service; then
-              writer_was_active=1
-              systemctl stop machine-telemetry.service
-            fi
-            sqlite3 ${lib.escapeShellArg dbPath} 'PRAGMA wal_checkpoint(TRUNCATE);'
-            if [ -s ${lib.escapeShellArg "${dbPath}-wal"} ]; then
-              echo "machine telemetry WAL remained after checkpoint" >&2
-              exit 1
-            fi
-            btrfs subvolume snapshot -r ${lib.escapeShellArg dbRoot} "$snapshot"
-            snapshot_created=1
-            resume_writer
-            flock -u 9
-            sinnix-sqlite-backup \
-              --immutable-source \
-              --check-mode header \
-              "$snapshot/telemetry.sqlite" "$final"
-            chown ${lib.escapeShellArg username}:users "$final"
-
-          '';
-          path = [
-            pkgs.coreutils
-            pkgs.findutils
-            pkgs.gawk
-            pkgs.btrfs-progs
-            pkgs.sqlite
-            pkgs.util-linux
-            machineTelemetry
-            scriptPkgs.sinnix-sqlite-backup
-          ];
+          );
           # Btrfs subvolume snapshots require CAP_SYS_ADMIN; the published
           # artifact is handed back to the operator below.
           user = "root";
@@ -370,22 +375,29 @@ mkServiceModule {
           before = [ "machine-telemetry.service" ];
           requires = [ "realm.mount" ];
           after = [ "realm.mount" ];
-          path = [
-            pkgs.btrfs-progs
-            pkgs.coreutils
-            pkgs.e2fsprogs
-          ];
-          serviceConfig.Type = "oneshot";
-          script = ''
-            install -d -m 0775 -o ${username} -g users ${dataRoot}
-            if ! btrfs subvolume show ${lib.escapeShellArg dbRoot} >/dev/null 2>&1; then
-              btrfs subvolume create ${lib.escapeShellArg dbRoot}
-              chattr +C ${lib.escapeShellArg dbRoot} || true
-            fi
-            chown ${username}:users ${lib.escapeShellArg dbRoot}
-            chmod 0700 ${lib.escapeShellArg dbRoot}
-            chattr +C ${lib.escapeShellArg dbRoot} || true
-          '';
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "machine-telemetry-db-scaffold";
+                runtimeInputs = [
+                  pkgs.btrfs-progs
+                  pkgs.coreutils
+                  pkgs.e2fsprogs
+                ];
+                text = ''
+                  install -d -m 0775 -o ${username} -g users ${dataRoot}
+                  if ! btrfs subvolume show ${lib.escapeShellArg dbRoot} >/dev/null 2>&1; then
+                    btrfs subvolume create ${lib.escapeShellArg dbRoot}
+                    chattr +C ${lib.escapeShellArg dbRoot} || true
+                  fi
+                  chown ${username}:users ${lib.escapeShellArg dbRoot}
+                  chmod 0700 ${lib.escapeShellArg dbRoot}
+                  chattr +C ${lib.escapeShellArg dbRoot} || true
+                '';
+              }
+            );
+          };
         };
 
         # Append one JSONL line per NixOS generation activation, letting

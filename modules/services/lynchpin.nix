@@ -130,22 +130,27 @@ mkServiceModule {
         systemd.services.lynchpin-local-attrs = {
           description = "Prepare Lynchpin local cache directories";
           wantedBy = [ "multi-user.target" ];
-          path = [
-            pkgs.coreutils
-            pkgs.e2fsprogs
-          ];
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
+            ExecStart = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "lynchpin-local-attrs";
+                runtimeInputs = [
+                  pkgs.coreutils
+                  pkgs.e2fsprogs
+                ];
+                text = ''
+                  install -d -m 0700 -o sinity -g users ${lib.escapeShellArg localRoot}
+                  install -d -m 0775 -o sinity -g users ${lib.escapeShellArg machineTelemetryLakeRoot}
+                  for dir in ${localHotDirArgs}; do
+                    install -d -m 0700 -o sinity -g users "$dir"
+                    chattr +C "$dir" || true
+                  done
+                '';
+              }
+            );
           };
-          script = ''
-            install -d -m 0700 -o sinity -g users ${lib.escapeShellArg localRoot}
-            install -d -m 0775 -o sinity -g users ${lib.escapeShellArg machineTelemetryLakeRoot}
-            for dir in ${localHotDirArgs}; do
-              install -d -m 0700 -o sinity -g users "$dir"
-              chattr +C "$dir" || true
-            done
-          '';
         };
       }
 

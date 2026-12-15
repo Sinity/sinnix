@@ -24,35 +24,49 @@ let
   mkScrubService = name: fs: {
     description = "Night-window btrfs scrub of ${fs.mountpoint}";
     unitConfig.RequiresMountsFor = [ fs.mountpoint ];
-    path = [
-      pkgs.btrfs-progs
-      pkgs.coreutils
-      pkgs.gnugrep
-    ];
-    serviceConfig.StateDirectory = "sinnix-scrub";
-    # A cancelled scrub can resume from Btrfs's own status. A completed
-    # or skipped scrub has nothing to cancel.
-    postStop = ''
-      status=$(btrfs scrub status ${fs.mountpoint} || true)
-      if printf '%s\n' "$status" | grep -qE 'Status:[[:space:]]+running'; then
-        btrfs scrub cancel ${fs.mountpoint}
-      fi
-    '';
-    script = ''
-      stamp=/var/lib/sinnix-scrub/${name}.completed
-      status=$(btrfs scrub status ${fs.mountpoint} || true)
-      if printf '%s\n' "$status" | grep -qE 'Status:[[:space:]]+(aborted|interrupted)'; then
-        btrfs scrub resume -B ${fs.mountpoint}
-      elif [ ! -f "$stamp" ] || [ $(( $(date +%s) - $(date -r "$stamp" +%s) )) -ge ${
-        toString (fs.cycleDays * 86400)
-      } ]; then
-        btrfs scrub start -B ${fs.mountpoint}
-      else
-        exit 0
-      fi
-      date -Iseconds > "$stamp"
-    '';
+    serviceConfig = {
+      StateDirectory = "sinnix-scrub";
+      ExecStart = lib.getExe (
+        pkgs.writeShellApplication {
+          name = "sinnix-scrub-${name}";
+          runtimeInputs = scrubInputs;
+          text = ''
+            stamp=/var/lib/sinnix-scrub/${name}.completed
+            status=$(btrfs scrub status ${fs.mountpoint} || true)
+            if printf '%s\n' "$status" | grep -qE 'Status:[[:space:]]+(aborted|interrupted)'; then
+              btrfs scrub resume -B ${fs.mountpoint}
+            elif [ ! -f "$stamp" ] || [ $(( $(date +%s) - $(date -r "$stamp" +%s) )) -ge ${
+              toString (fs.cycleDays * 86400)
+            } ]; then
+              btrfs scrub start -B ${fs.mountpoint}
+            else
+              exit 0
+            fi
+            date -Iseconds > "$stamp"
+          '';
+        }
+      );
+      # A cancelled scrub can resume from Btrfs's own status. A completed
+      # or skipped scrub has nothing to cancel.
+      ExecStopPost = lib.getExe (
+        pkgs.writeShellApplication {
+          name = "sinnix-scrub-${name}-cancel";
+          runtimeInputs = scrubInputs;
+          text = ''
+            status=$(btrfs scrub status ${fs.mountpoint} || true)
+            if printf '%s\n' "$status" | grep -qE 'Status:[[:space:]]+running'; then
+              btrfs scrub cancel ${fs.mountpoint}
+            fi
+          '';
+        }
+      );
+    };
   };
+  scrubInputs = [
+    pkgs.btrfs-progs
+    pkgs.coreutils
+    pkgs.gnugrep
+  ];
   scrubTimer = {
     wantedBy = [ "timers.target" ];
     timerConfig.OnCalendar = "*-*-* 01:00:00";
@@ -355,10 +369,12 @@ in
     services.sinnix-scrub-kingston = mkScrubService "kingston" scrubTargets.kingston;
     services.sinnix-scrub-window-end = {
       description = "End the night scrub window";
-      serviceConfig.Type = "oneshot";
-      script = "systemctl stop ${
-        lib.concatMapStringsSep " " (n: "sinnix-scrub-${n}.service") (lib.attrNames scrubTargets)
-      }";
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${pkgs.systemd}/bin/systemctl stop ${
+          lib.concatMapStringsSep " " (n: "sinnix-scrub-${n}.service") (lib.attrNames scrubTargets)
+        }";
+      };
     };
     timers.sinnix-scrub-root = scrubTimer;
     timers.sinnix-scrub-realm = scrubTimer;
@@ -376,21 +392,28 @@ in
         "home-${username}-.local-share-polylogue.mount"
       ];
       unitConfig.DefaultDependencies = false;
-      serviceConfig.Type = "oneshot";
-      path = [
-        pkgs.btrfs-progs
-        pkgs.coreutils
-        pkgs.e2fsprogs
-      ];
-      script = ''
-        if ! btrfs subvolume show ${lib.escapeShellArg polylogueDbRoot} >/dev/null 2>&1; then
-          btrfs subvolume create ${lib.escapeShellArg polylogueDbRoot}
-          chattr +C ${lib.escapeShellArg polylogueDbRoot} || true
-        fi
-        chown ${username}:${primaryGroupName} ${lib.escapeShellArg polylogueDbRoot}
-        chmod 0700 ${lib.escapeShellArg polylogueDbRoot}
-        chattr +C ${lib.escapeShellArg polylogueDbRoot} || true
-      '';
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = lib.getExe (
+          pkgs.writeShellApplication {
+            name = "realm-scaffold";
+            runtimeInputs = [
+              pkgs.btrfs-progs
+              pkgs.coreutils
+              pkgs.e2fsprogs
+            ];
+            text = ''
+              if ! btrfs subvolume show ${lib.escapeShellArg polylogueDbRoot} >/dev/null 2>&1; then
+                btrfs subvolume create ${lib.escapeShellArg polylogueDbRoot}
+                chattr +C ${lib.escapeShellArg polylogueDbRoot} || true
+              fi
+              chown ${username}:${primaryGroupName} ${lib.escapeShellArg polylogueDbRoot}
+              chmod 0700 ${lib.escapeShellArg polylogueDbRoot}
+              chattr +C ${lib.escapeShellArg polylogueDbRoot} || true
+            '';
+          }
+        );
+      };
     };
 
     services.sinnix-polylogue-scratch = {
@@ -400,24 +423,28 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
+        ExecStart = lib.getExe (
+          pkgs.writeShellApplication {
+            name = "sinnix-polylogue-scratch";
+            runtimeInputs = [
+              pkgs.btrfs-progs
+              pkgs.coreutils
+            ];
+            text = ''
+              ${checkKingston} ${lib.escapeShellArg kingstonMount}
+              scratch=${lib.escapeShellArg polylogueScratch}
+              test ! -L "$scratch"
+              if [ ! -e "$scratch" ]; then
+                btrfs subvolume create "$scratch"
+              fi
+              ${checkKingston} "$scratch"
+              btrfs subvolume show "$scratch" >/dev/null
+              chown ${username}:${primaryGroupName} "$scratch"
+              chmod 0700 "$scratch"
+            '';
+          }
+        );
       };
-      path = [
-        pkgs.btrfs-progs
-        pkgs.coreutils
-      ];
-      script = ''
-        set -eu
-        ${checkKingston} ${lib.escapeShellArg kingstonMount}
-        scratch=${lib.escapeShellArg polylogueScratch}
-        test ! -L "$scratch"
-        if [ ! -e "$scratch" ]; then
-          btrfs subvolume create "$scratch"
-        fi
-        ${checkKingston} "$scratch"
-        btrfs subvolume show "$scratch" >/dev/null
-        chown ${username}:${primaryGroupName} "$scratch"
-        chmod 0700 "$scratch"
-      '';
     };
 
     tmpfiles.rules = lib.mkAfter [

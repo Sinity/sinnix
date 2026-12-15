@@ -160,11 +160,17 @@ mkFeatureModule {
           }
           {
             manager = "user";
-            script = ''
-              if ${scriptPkgs.sinnix-quest}/bin/sinnix-quest doctor >/dev/null; then
-                exec ${scriptPkgs.sinnix-quest}/bin/sinnix-quest media prune --apply
-              fi
-            '';
+            execStart = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "sinnix-quest-media-prune";
+                runtimeInputs = [ scriptPkgs.sinnix-quest ];
+                text = ''
+                  if sinnix-quest doctor >/dev/null; then
+                    exec sinnix-quest media prune --apply
+                  fi
+                '';
+              }
+            );
             timer = {
               onCalendar = "*-*-* 03:30:00";
               persistent = true;

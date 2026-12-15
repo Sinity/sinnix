@@ -121,28 +121,32 @@ in
             Type = "oneshot";
             RemainAfterExit = true;
           };
-          path = [
-            pkgs.btrfs-progs
-            pkgs.coreutils
-          ];
-          script = ''
-            set -eu
-            root=${lib.escapeShellArg cfg.root}
-            install -d -m 0711 -o root -g root "$(dirname "$root")"
-            test ! -L "$root"
-            if [ -d "$root" ] && ! btrfs subvolume show "$root" >/dev/null 2>&1; then
-              rmdir "$root"
-            fi
-            if [ ! -e "$root" ]; then
-              btrfs subvolume create "$root"
-            fi
-            btrfs subvolume show "$root" >/dev/null
-            chown root:root "$root"
-            chmod 0711 "$root"
-            ${lib.concatMapStrings (d: ''
-              install -d -m 0700 -o ${lib.escapeShellArg d.user} -g ${lib.escapeShellArg d.group} ${lib.escapeShellArg d.path}
-            '') cfg.repositoryDirectories}
-          '';
+          serviceConfig.ExecStart = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "restic-layout";
+              runtimeInputs = [
+                pkgs.btrfs-progs
+                pkgs.coreutils
+              ];
+              text = ''
+                root=${lib.escapeShellArg cfg.root}
+                install -d -m 0711 -o root -g root "$(dirname "$root")"
+                test ! -L "$root"
+                if [ -d "$root" ] && ! btrfs subvolume show "$root" >/dev/null 2>&1; then
+                  rmdir "$root"
+                fi
+                if [ ! -e "$root" ]; then
+                  btrfs subvolume create "$root"
+                fi
+                btrfs subvolume show "$root" >/dev/null
+                chown root:root "$root"
+                chmod 0711 "$root"
+                ${lib.concatMapStrings (d: ''
+                  install -d -m 0700 -o ${lib.escapeShellArg d.user} -g ${lib.escapeShellArg d.group} ${lib.escapeShellArg d.path}
+                '') cfg.repositoryDirectories}
+              '';
+            }
+          );
         };
       }
       (lib.mkIf (polylogueArchive != null) (
@@ -174,21 +178,25 @@ in
               requires = [ "restic-layout.service" ];
               after = [ "restic-layout.service" ];
               unitConfig.RequiresMountsFor = [ cfg.root ];
-              path = [ pkgs.restic ];
               serviceConfig = {
                 Type = "oneshot";
                 LoadCredential = credential;
                 UMask = "0077";
+                ExecStart = lib.getExe (
+                  pkgs.writeShellApplication {
+                    name = "polylogue-restic-init";
+                    runtimeInputs = [ pkgs.restic ];
+                    text = ''
+                      if test -e ${polylogueRepository}/config; then
+                        echo "repository already exists at ${polylogueRepository}" >&2
+                        exit 0
+                      fi
+                      RESTIC_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/restic-password" \
+                        restic --repo=${polylogueRepository} init
+                    '';
+                  }
+                );
               };
-              script = ''
-                set -euo pipefail
-                if test -e ${polylogueRepository}/config; then
-                  echo "repository already exists at ${polylogueRepository}" >&2
-                  exit 0
-                fi
-                RESTIC_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/restic-password" \
-                  restic --repo=${polylogueRepository} init
-              '';
             };
           }
           # btrbk cuts the archive at 00, 06, 12 and 18; each run backs up

@@ -18,10 +18,9 @@
 # the systemd.user twin, ready to merge into a module's config.
 #
 # Job spec keys (all optional unless noted):
-#   execStart             full ExecStart string (this or script, exactly one)
-#   script                inline shell body (NixOS `script =` semantics);
-#                         for jobs whose body is a generated script rather
-#                         than a packaged binary
+#   execStart             full ExecStart string (required); a generated
+#                         body is a pkgs.writeShellApplication, so its
+#                         commands come from runtimeInputs
 #   timer                 { onCalendar | intervalSec (seconds, rendered as a
 #                           calendar step, so it must divide its minute,
 #                           hour or day evenly),
@@ -89,13 +88,11 @@ let
     }
   );
   serviceConfig =
-    assert lib.assertMsg (
-      (j ? execStart) != (j ? script)
-    ) "mkScheduledJob ${unitName}: exactly one of execStart or script";
+    assert lib.assertMsg (j ? execStart) "mkScheduledJob ${unitName}: execStart is required";
     {
       Type = "oneshot";
+      ExecStart = j.execStart;
     }
-    // lib.optionalAttrs (j ? execStart) { ExecStart = j.execStart; }
     // lib.optionalAttrs (j ? user) { User = j.user; }
     // (j.serviceConfig or { });
   # Failure reporting is a property of unit registration, not of each module
@@ -119,7 +116,6 @@ let
   }
   // lib.optionalAttrs (j ? path) { path = j.path; }
   // lib.optionalAttrs (j ? environment) { environment = j.environment; }
-  // lib.optionalAttrs (j ? script) { script = j.script; }
   // (j.unit or { });
   timerBody = {
     wantedBy = [ "timers.target" ];

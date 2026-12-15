@@ -143,61 +143,70 @@ mkServiceModule {
           RequiresMountsFor = [ torrentInbox ];
           PartOf = [ neoOuterRealmMount ];
         };
-        path = with pkgs; [
-          coreutils
-          findutils
-          systemd
-          util-linux
-        ];
-        script = ''
-          set -euo pipefail
-
-          max_gib="''${TRANSMISSION_SPARSIFY_MAX_LOGICAL_GIB:-256}"
-          force="''${TRANSMISSION_SPARSIFY_FORCE:-0}"
-          restore_marker="$RUNTIME_DIRECTORY/was-active"
-          rm -f "$restore_marker"
-          plan="$(mktemp)"
-          cleanup() {
-            rm -f "$plan"
-          }
-          trap cleanup EXIT
-
-          find ${lib.escapeShellArg torrentInbox} -xdev -type f -name "*.part" -print0 > "$plan"
-
-          count=0
-          bytes=0
-          while IFS= read -r -d "" path; do
-            size="$(stat -c %s -- "$path")"
-            count="$((count + 1))"
-            bytes="$((bytes + size))"
-          done < "$plan"
-
-          max_bytes="$((max_gib * 1024 * 1024 * 1024))"
-          echo "transmission-sparsify: found $count partial file(s), $bytes logical byte(s), budget $max_gib GiB"
-
-          if [ "$force" != 1 ] && [ "$bytes" -gt "$max_bytes" ]; then
-            echo "transmission-sparsify: refusing scan above budget; set TRANSMISSION_SPARSIFY_FORCE=1 to override" >&2
-            exit 78
-          fi
-
-          if systemctl is-active --quiet transmission.service; then
-            touch "$restore_marker"
-          fi
-          systemctl stop transmission.service
-          while IFS= read -r -d "" path; do
-            echo "transmission-sparsify: punching holes in $path"
-            fallocate -d -- "$path"
-          done < "$plan"
-        '';
-        postStop = ''
-          if [ -f "''${RUNTIME_DIRECTORY:?}/was-active" ]; then
-            systemctl start transmission.service
-          fi
-        '';
         serviceConfig = {
           Type = "oneshot";
           RuntimeDirectory = "transmission-sparsify";
           RuntimeDirectoryMode = "0700";
+          ExecStart = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "transmission-sparsify";
+              runtimeInputs = with pkgs; [
+                coreutils
+                findutils
+                systemd
+                util-linux
+              ];
+              text = ''
+                max_gib="''${TRANSMISSION_SPARSIFY_MAX_LOGICAL_GIB:-256}"
+                force="''${TRANSMISSION_SPARSIFY_FORCE:-0}"
+                restore_marker="$RUNTIME_DIRECTORY/was-active"
+                rm -f "$restore_marker"
+                plan="$(mktemp)"
+                cleanup() {
+                  rm -f "$plan"
+                }
+                trap cleanup EXIT
+
+                find ${lib.escapeShellArg torrentInbox} -xdev -type f -name "*.part" -print0 > "$plan"
+
+                count=0
+                bytes=0
+                while IFS= read -r -d "" path; do
+                  size="$(stat -c %s -- "$path")"
+                  count="$((count + 1))"
+                  bytes="$((bytes + size))"
+                done < "$plan"
+
+                max_bytes="$((max_gib * 1024 * 1024 * 1024))"
+                echo "transmission-sparsify: found $count partial file(s), $bytes logical byte(s), budget $max_gib GiB"
+
+                if [ "$force" != 1 ] && [ "$bytes" -gt "$max_bytes" ]; then
+                  echo "transmission-sparsify: refusing scan above budget; set TRANSMISSION_SPARSIFY_FORCE=1 to override" >&2
+                  exit 78
+                fi
+
+                if systemctl is-active --quiet transmission.service; then
+                  touch "$restore_marker"
+                fi
+                systemctl stop transmission.service
+                while IFS= read -r -d "" path; do
+                  echo "transmission-sparsify: punching holes in $path"
+                  fallocate -d -- "$path"
+                done < "$plan"
+              '';
+            }
+          );
+          ExecStopPost = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "transmission-sparsify-restore";
+              runtimeInputs = [ pkgs.systemd ];
+              text = ''
+                if [ -f "''${RUNTIME_DIRECTORY:?}/was-active" ]; then
+                  systemctl start transmission.service
+                fi
+              '';
+            }
+          );
         };
       };
     };

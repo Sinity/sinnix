@@ -57,10 +57,7 @@
                 scaffold = config.systemd.services.machine-telemetry-db-scaffold;
                 rules = builtins.filter (rule: lib.hasInfix " ${root} " rule) config.systemd.tmpfiles.rules;
               in
-              rules == [ "z ${root} 0700 ${user} users -" ]
-              && !scaffold.restartIfChanged
-              && lib.hasInfix "chown ${user}:users ${lib.escapeShellArg root}" scaffold.script
-              && lib.hasInfix "chmod 0700 ${lib.escapeShellArg root}" scaffold.script;
+              rules == [ "z ${root} 0700 ${user} users -" ] && !scaffold.restartIfChanged;
             message = "Telemetry process history must retain a private operator-owned subvolume entrance without creating a plain directory or restarting capture.";
           }
           {

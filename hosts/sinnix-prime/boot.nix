@@ -118,18 +118,24 @@
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-    };
-    script = ''
-      disable_aspm() {
-        dev="$1"
-        value="$(${pkgs.pciutils}/bin/setpci -s "$dev" CAP_EXP+0x10.w)"
-        masked="$(printf '%04x' "$((0x$value & ~0x3))")"
-        ${pkgs.pciutils}/bin/setpci -s "$dev" CAP_EXP+0x10.w="$masked"
-      }
+      ExecStart = lib.getExe (
+        pkgs.writeShellApplication {
+          name = "sinnix-disable-nvme-aspm";
+          runtimeInputs = [ pkgs.pciutils ];
+          text = ''
+            disable_aspm() {
+              dev="$1"
+              value="$(setpci -s "$dev" CAP_EXP+0x10.w)"
+              masked="$(printf '%04x' "$((0x$value & ~0x3))")"
+              setpci -s "$dev" CAP_EXP+0x10.w="$masked"
+            }
 
-      disable_aspm 00:06.0
-      disable_aspm 02:00.0
-    '';
+            disable_aspm 00:06.0
+            disable_aspm 02:00.0
+          '';
+        }
+      );
+    };
   };
 
   hardware.enableRedistributableFirmware = true;

@@ -113,9 +113,13 @@
               pkgs.util-linux
               (selectorFor host)
             ];
-            provision = pkgs.writeText "cargo-cache-provision" unit.script;
+            provision = unit.serviceConfig.ExecStart;
           }
           ''
+            # The fixture substitutes btrfs and chown on PATH, so run the
+            # unit's body without its runtimeInputs prefix.
+            sed '/^export PATH=/d' "$provision" > provision.sh
+            provision="$PWD/provision.sh"
             PYTHONPATH=${../../pkgs/agentctl}:${../../pkgs/sinnix-lib} \
               python ${./cargo_cache.py} "$provision" ${../../scripts/sinnix-cargo-target} ${../../scripts/sinnix-direnvrc}
             explicit="$TMPDIR/explicit-target"
@@ -142,10 +146,16 @@
               pkgs.bash
               pkgs.coreutils
             ];
-            startScript = pkgs.writeText "transmission-sparsify-start" unit.script;
-            stopScript = pkgs.writeText "transmission-sparsify-stop" unit.postStop;
+            startScript = unit.serviceConfig.ExecStart;
+            stopScript = unit.serviceConfig.ExecStopPost;
           }
           ''
+            # The fixture substitutes systemctl and fallocate on PATH, so run
+            # the unit's bodies without their runtimeInputs prefix.
+            sed '/^export PATH=/d' "$startScript" > start.sh
+            sed '/^export PATH=/d' "$stopScript" > stop.sh
+            startScript="$PWD/start.sh"
+            stopScript="$PWD/stop.sh"
             python ${./transmission_sparsify.py} "$startScript" "$stopScript"
             touch "$out"
           '';

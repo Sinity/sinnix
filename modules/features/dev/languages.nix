@@ -64,10 +64,6 @@ mkFeatureModule {
           wantedBy = [ "multi-user.target" ];
           unitConfig.RequiresMountsFor = [ cargoCacheRoot ];
           after = [ "systemd-tmpfiles-setup.service" ];
-          path = [
-            pkgs.btrfs-progs
-            pkgs.coreutils
-          ];
           environment = {
             CARGO_CACHE_ROOT = cargoCacheRoot;
             CARGO_CACHE_USER = user;
@@ -75,24 +71,32 @@ mkFeatureModule {
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
+            ExecStart = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "sinnix-cargo-cache";
+                runtimeInputs = [
+                  pkgs.btrfs-progs
+                  pkgs.coreutils
+                ];
+                text = ''
+                  if [ -L "$CARGO_CACHE_ROOT" ]; then
+                    echo "Cargo cache root is a symlink: $CARGO_CACHE_ROOT" >&2
+                    exit 1
+                  fi
+                  if [ -e "$CARGO_CACHE_ROOT" ]; then
+                    if ! btrfs subvolume show "$CARGO_CACHE_ROOT" >/dev/null 2>&1; then
+                      echo "Cargo cache root already exists as an ordinary path; preserve it for reconciliation: $CARGO_CACHE_ROOT" >&2
+                      exit 1
+                    fi
+                  else
+                    btrfs subvolume create "$CARGO_CACHE_ROOT"
+                  fi
+                  chown "$CARGO_CACHE_USER:users" "$CARGO_CACHE_ROOT"
+                  chmod 0700 "$CARGO_CACHE_ROOT"
+                '';
+              }
+            );
           };
-          script = ''
-            set -euo pipefail
-            if [ -L "$CARGO_CACHE_ROOT" ]; then
-              echo "Cargo cache root is a symlink: $CARGO_CACHE_ROOT" >&2
-              exit 1
-            fi
-            if [ -e "$CARGO_CACHE_ROOT" ]; then
-              if ! btrfs subvolume show "$CARGO_CACHE_ROOT" >/dev/null 2>&1; then
-                echo "Cargo cache root already exists as an ordinary path; preserve it for reconciliation: $CARGO_CACHE_ROOT" >&2
-                exit 1
-              fi
-            else
-              btrfs subvolume create "$CARGO_CACHE_ROOT"
-            fi
-            chown "$CARGO_CACHE_USER:users" "$CARGO_CACHE_ROOT"
-            chmod 0700 "$CARGO_CACHE_ROOT"
-          '';
         };
         # The compiler cache server shared by every build: jobs, worktrees and
         # interactive shells. It must not live inside any of them; a server
