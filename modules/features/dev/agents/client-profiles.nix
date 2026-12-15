@@ -32,12 +32,21 @@ let
       log_dir = "${paths.codexStateRoot}/logs";
       sqlite_home = "${paths.codexStateRoot}/sqlite";
       projects = codexDefaults.projects // trusted;
-      mcp_servers = lib.mapAttrs renderCodexServer (selectClientServersForProfile "default" "codex");
+      mcp_servers = lib.mapAttrs renderCodexServer codexServers;
     }
   );
+  # `codex exec -p worker`: a coordinator-started worker keeps the global and
+  # repository instructions and its built-in tools, without the skill catalog
+  # or registry MCP servers (about 2.6k first-call tokens on 2026-12-15).
+  codexWorkerProfileFile = tomlFormat.generate "codex-worker.config.toml" {
+    skills.include_instructions = false;
+    mcp_servers = lib.mapAttrs (_: _: { enabled = false; }) codexServers;
+  };
+  codexServers = selectClientServersForProfile "default" "codex";
 in
 {
   inherit
     codexSystemConfigFile
+    codexWorkerProfileFile
     ;
 }

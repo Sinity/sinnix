@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: "Implements a coherent change in the shared integration checkout and returns the local commit and focused verification to the coordinator."
-tools: "*"
+tools: [Bash, Read, Edit, Write, Glob, Grep]
 maxTurns: 1000
 ---
 
@@ -22,3 +22,6 @@ checks and remaining risks. Leave publication, task closure, integration
 checks and deployment to the coordinator unless explicitly assigned
 delivery ownership. When assigned delivery, follow the repository's
 protected checks and verify the delivered result.
+
+Shared skills are not listed here; read
+~/.claude/skills/<name>/SKILL.md when a task needs one.

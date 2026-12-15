@@ -99,7 +99,7 @@ mkFeatureModule {
         mcpPolylogueText
         mcpSinexText
         ;
-      inherit (clientProfiles) codexSystemConfigFile;
+      inherit (clientProfiles) codexSystemConfigFile codexWorkerProfileFile;
     in
     lib.mkMerge [
       {
@@ -242,6 +242,8 @@ mkFeatureModule {
                 force = true;
               })
               // {
+                # Codex reads `-p <name>` only from $CODEX_HOME/<name>.config.toml.
+                ".codex/worker.config.toml".source = codexWorkerProfileFile;
                 ".config/claude/agents" = {
                   source = mkDotsFile "/claude/agents";
                   force = true;

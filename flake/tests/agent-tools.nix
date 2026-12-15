@@ -228,6 +228,7 @@ in
           ".codex/agents/explorer.toml"
           ".codex/agents/implementer.toml"
           ".codex/agents/review.toml"
+          ".codex/worker.config.toml"
         ];
         fixtureAssets = [
           {
