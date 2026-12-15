@@ -22,6 +22,7 @@ from sinnix_lib.secrets import mask_secret_values, masked_window, secret_values
 from . import artifacts, pueue
 from .config import Config
 from .launch_input import secret_environment
+from .limits import MAX_LAUNCH_INPUT_BYTES
 from .pueue import PueueError, PueueTimeout, Task
 from .run import (
     CANCELLED_EXIT_CODE,
@@ -38,10 +39,6 @@ from .run import (
 )
 
 QUEUE_RUN_EXECUTABLE = "agentctl-run"
-# A launch input carries argv and a resolved environment; the largest this
-# workstation has queued is 21 KB. The bound is what keeps a task from naming
-# an arbitrarily large file and having agentctl read it.
-MAX_LAUNCH_INPUT_BYTES = 1_048_576
 # Bound on an outcome file read back; the largest historical one is 1.4 MB.
 MAX_OUTCOME_BYTES = 2 * MAX_LAUNCH_INPUT_BYTES
 MAX_SNAPSHOT_ROWS = 100

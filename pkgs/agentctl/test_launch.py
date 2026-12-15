@@ -2299,3 +2299,16 @@ def test_a_command_exit_status_that_matches_a_wrapper_code_stays_failed(
     view = job_queries.get_job(task.task_id, config, started["job_id"])
     assert view["attempt"] == 1
     assert (view["phase"], view["exit_code"]) == ("failed", status)
+
+
+def test_a_launch_too_large_to_read_back_is_refused_before_submission(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    project = load_project_adapter(project_root)
+    declared = [f"assignment-{index:07d}-{'x' * 40}" for index in range(30_000)]
+    with pytest.raises(JobError, match="launch input"):
+        launch.start_operation(
+            config, project, project.operation("check"), assignments=declared
+        )
+    assert fake_pueue._tasks == {}
+    assert not list(config.inputs_dir.glob("*.json"))

@@ -35,3 +35,11 @@ def valid_timeout_seconds(value: object, *, kind: str) -> bool:
         <= value
         <= maximum_timeout_seconds(kind)
     )
+
+# A launch input carries argv and a resolved environment; the largest this
+# workstation has queued is 21 KB. The bound is what keeps a task from naming
+# an arbitrarily large file and having agentctl read it.
+MAX_LAUNCH_INPUT_BYTES = 1_048_576
+# Room a submitted input keeps for later acknowledgement and terminal fields,
+# so an accepted launch always stays readable under the bound.
+LAUNCH_INPUT_RESERVE_BYTES = 16_384

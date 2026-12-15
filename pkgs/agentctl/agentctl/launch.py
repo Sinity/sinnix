@@ -372,7 +372,10 @@ def enqueue(
         launch["result_path"] = str(config.jobs_dir / f"{job_id}.result")
     input_path = config.inputs_dir / f"{job_id}.json"
     prepare_started = time.monotonic()
-    write_input(input_path, launch)
+    try:
+        write_input(input_path, launch, submission=True)
+    except QueueInputError as error:
+        raise job_queries.JobError(str(error)) from error
     prepared = time.monotonic()
     if before_enqueue is not None:
         before_enqueue(job_id)

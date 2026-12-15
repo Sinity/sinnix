@@ -20,7 +20,7 @@ from sinnix_lib.secrets import env_name_is_secret
 from .assignments import AssignmentError
 from .assignments import validate as validate_assignments
 from .environment import valid_unset_name
-from .limits import RESULT_KINDS
+from .limits import LAUNCH_INPUT_RESERVE_BYTES, MAX_LAUNCH_INPUT_BYTES, RESULT_KINDS
 
 REQUIRED_FIELDS = (
     "job_id",
@@ -219,8 +219,13 @@ def _private_directory(path: Path) -> None:
         path.chmod(0o700)
 
 
-def write_input(path: Path, document: Mapping[str, Any]) -> None:
+def write_input(
+    path: Path, document: Mapping[str, Any], *, submission: bool = False
+) -> None:
     """Atomically publish a private input so acknowledgement cannot tear it.
+
+    A `submission` must leave room under the read bound for the fields
+    acknowledgement and cleanup add later; otherwise it is refused unwritten.
 
     A launch environment's secret-named values never reach this file: they go
     to the runtime directory and the input records their names.
@@ -265,6 +270,11 @@ def write_input(path: Path, document: Mapping[str, Any]) -> None:
     # untouched.  launch inputs retain their crash-durable file and directory
     # fsync contract and private mode.
     payload = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+    if submission and len(payload) > MAX_LAUNCH_INPUT_BYTES - LAUNCH_INPUT_RESERVE_BYTES:
+        raise QueueInputError(
+            f"launch input of {len(payload)} bytes exceeds the "
+            f"{MAX_LAUNCH_INPUT_BYTES - LAUNCH_INPUT_RESERVE_BYTES}-byte submission bound"
+        )
     atomic_publish(path, payload, fsync=True, mode=0o600)
 
 
