@@ -470,6 +470,13 @@ match. Failures retain the cut under `state/cache/polylogue-backup-hooks/cuts`
 for recovery; the temporary view is removed on exit. An absent hooks directory
 is archived as empty, while unavailable roots and nested subvolumes fail.
 
+The Python-era Polylogue state that this Borg job and its hook cut were built
+for was retired on 15 December 2026 to `/realm/archive/app-state/polylogue/`.
+`polylogueStateRoot` now defaults to `~/.local/share/polylogue`, an ordinary
+persisted directory rather than a Btrfs subvolume, so a manual run of the
+disabled `polylogue-state` job fails at the cut. The live archive is covered by
+its btrbk cuts and restic.
+
 ### Telemetry
 
 The coordinator's final `borgbackup-local-dumps` job keeps at least the seven newest daily
