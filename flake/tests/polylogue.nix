@@ -122,7 +122,7 @@ in
           assert liveService.Unit.X-SwitchMethod == "keep-old";
           assert liveService.Install.WantedBy == [ "default.target" ];
           assert liveService.Service.Type == "notify" && liveService.Service.NotifyAccess == "main";
-          assert liveService.Service.WatchdogSec == 120;
+          assert liveService.Service.WatchdogSec == 30;
           assert liveService.Service.Restart == "always" && liveService.Service.RestartSec == "5s";
           assert liveService.Service.RestartPreventExitStatus == "74 78";
           assert liveService.Service.TimeoutStopSec == "15min";

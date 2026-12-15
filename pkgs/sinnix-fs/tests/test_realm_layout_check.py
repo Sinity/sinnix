@@ -8,6 +8,7 @@ change needs no edit in this file and cannot be ratified by one.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -125,7 +126,8 @@ def test_canonical_node_cannot_be_an_alias(tmp_path):
     prefix = tmp_path / "lake"
     build_lake(prefix)
     node = prefix / "realm" / "personal"
-    node.rmdir()
+    # The node has required children of its own; replace the whole subtree.
+    shutil.rmtree(node)
     node.symlink_to(prefix / "realm" / "projects", target_is_directory=True)
     result = run(prefix)
     assert result.returncode == 1
