@@ -147,13 +147,14 @@ in
       maintenanceWorkMem = "512MB";
       maxWalSize = "16GB";
       checkpointTimeout = "30min";
+      # Per-statement counters; the module preloads pg_stat_statements.
+      statementStatistics.enable = true;
     };
     # Settings Sinex's module has no option for. Logging large temp files
     # identifies queries that spill.
     services.postgresql.settings = {
       huge_pages = "off";
       log_temp_files = "16MB";
-      shared_preload_libraries = "timescaledb,pg_stat_statements";
       track_io_timing = true;
       # Release query work and its transaction when the owning client exits.
       client_connection_check_interval = "1s";
