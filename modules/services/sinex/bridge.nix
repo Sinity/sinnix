@@ -248,6 +248,11 @@ in
     # services.sinex.session owns the user unit, including unlimited retries.
     # Slow retries on this host and stage files on the store filesystem.
     systemd.user.services.sinex-session = {
+      # Source discovery reads WAYLAND_DISPLAY once at start. The compositor
+      # imports it into the user manager before graphical-session.target is
+      # reached; starting earlier leaves clipboard, primary and screen
+      # capture reporting "capture requires wayland" until a restart.
+      after = [ "graphical-session.target" ];
       environment = {
         TMPDIR = "${config.services.sinex.session.stateDir}/tmp";
       }
