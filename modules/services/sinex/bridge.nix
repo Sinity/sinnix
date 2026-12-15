@@ -28,6 +28,9 @@
 # exits with a status its unit does not restart. Run `systemctl stop sinexd`, then
 # `systemctl start sinex-schema-upgrade` and wait for it to finish (one
 # transaction, possibly long), then `systemctl start sinexd`.
+# The switch that brought the new build reports sinexd's start as failed, so
+# the new generation is live but not the boot default; once sinexd runs,
+# run `switch` again (or `boot`) so a reboot keeps the upgraded build.
 {
   config,
   helpers,

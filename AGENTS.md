@@ -83,7 +83,8 @@ writers, rollback and continuation before interrupting the operator or agent.
 A vanished process is not a reason to kill another. Avoid competing writers
 during a cutover. Verify `nixos-version --configuration-revision` and the
 actual changed behavior after activation. A Sinex bump may need its manual
-schema upgrade; `modules/services/sinex/bridge.nix` holds the procedure.
+schema upgrade and a second switch; `modules/services/sinex/bridge.nix`
+holds the procedure.
 
 Use native temporary/job lifetimes rather than filesystem-wide permissions
 or another cleanup registry.
