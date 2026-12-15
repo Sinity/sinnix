@@ -24,9 +24,8 @@
 #
 # A Sinex bump that adds schema upgrades needs an explicit step. Until it is
 # taken, sinexd's start fails with "database is at schema version N, this
-# build declares version M; stop sinexd and run `sinexd admin upgrade`" and,
-# under restartForever below, keeps retrying with a growing delay (a later
-# Sinex stops retrying on its own). Run `systemctl stop sinexd`, then
+# build declares version M; stop sinexd and run `sinexd admin upgrade`" and
+# exits with a status its unit does not restart. Run `systemctl stop sinexd`, then
 # `systemctl start sinex-schema-upgrade` and wait for it to finish (one
 # transaction, possibly long), then `systemctl start sinexd`.
 {
@@ -83,13 +82,6 @@ let
     "a+- ${path}-shm - - - - u:${config.services.sinex.user}:rw,m::rw"
     "a+- ${path}-wal - - - - u:${config.services.sinex.user}:rw,m::rw"
   ]) sqlitePaths;
-  # Retry indefinitely with backoff after I/O stalls or startup failures while producers spool frames.
-  restartForever = {
-    StartLimitIntervalSec = 0;
-    RestartSec = "10s";
-    RestartSteps = 6;
-    RestartMaxDelaySec = "5min";
-  };
 in
 {
   config = lib.mkIf (options.services ? sinex && cfg.enable) {
@@ -279,26 +271,10 @@ in
           TimeoutSec = lib.mkForce 1800;
         };
       };
-      sinexd = {
-        unitConfig = {
-          RequiresMountsFor = [ root ];
-          StartLimitIntervalSec = lib.mkForce restartForever.StartLimitIntervalSec;
-        };
-        serviceConfig = {
-          RestartSec = lib.mkForce restartForever.RestartSec;
-          inherit (restartForever) RestartSteps RestartMaxDelaySec;
-        };
-      };
-      sinex-nats = {
-        unitConfig = {
-          RequiresMountsFor = [ root ];
-          StartLimitIntervalSec = lib.mkForce restartForever.StartLimitIntervalSec;
-        };
-        serviceConfig = {
-          RestartSec = lib.mkForce restartForever.RestartSec;
-          inherit (restartForever) RestartSteps RestartMaxDelaySec;
-        };
-      };
+      # The Sinex module restarts it with growing delay and no start limit.
+      sinexd.unitConfig.RequiresMountsFor = [ root ];
+      # The Sinex module restarts it with growing delay and no start limit.
+      sinex-nats.unitConfig.RequiresMountsFor = [ root ];
       sinex-capture-journald = {
         unitConfig.RequiresMountsFor = [ root ];
       };
