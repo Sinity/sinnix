@@ -2179,3 +2179,101 @@ def test_cancel_kills_a_task_that_starts_while_queue_removal_is_attempted(
     assert fake_pueue.removed == []
     assert cancelled["phase"] == "cancelled"
     assert cancelled["cancellation"]["stopped"] is True
+
+
+def _singleton_project(project_root: Path):
+    descriptor = project_root / ".agentctl/project.toml"
+    descriptor.write_text(
+        descriptor.read_text().replace(
+            "[operations.check]\n", "[operations.check]\nsingleton = true\n", 1
+        )
+    )
+    project = load_project_adapter(project_root)
+    assert project.operation("check").singleton
+    return project
+
+
+def test_singleton_admission_belongs_to_every_launch_caller(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    """The gateway calls start_operation directly; it must not bypass the rule."""
+    project = _singleton_project(project_root)
+    operation = project.operation("check")
+    launch.start_operation(config, project, operation)
+    with pytest.raises(JobError, match="singleton"):
+        launch.start_operation(config, project, operation)
+    assert len(fake_pueue._tasks) == 1
+
+
+def test_if_idle_skips_in_the_launch_owner(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    project = load_project_adapter(project_root)
+    operation = project.operation("check")
+    first = launch.start_operation(config, project, operation, if_idle=True)
+    skipped = launch.start_operation(config, project, operation, if_idle=True)
+    assert skipped == {
+        "skipped": True,
+        "label": launch.label_for(project.project_id, "check"),
+        "active": [first["task_id"]],
+    }
+    assert len(fake_pueue._tasks) == 1
+
+
+def test_singleton_keyed_replay_returns_its_job_before_admission(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    project = _singleton_project(project_root)
+    operation = project.operation("check")
+    first = launch.start_operation(config, project, operation, idempotency_key="k")
+    again = launch.start_operation(config, project, operation, idempotency_key="k")
+    assert again["job_id"] == first["job_id"] and again["reused"] is True
+
+
+def test_concurrent_singleton_starts_admit_one(
+    fake_pueue: FakePueue,
+    config: Config,
+    project_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = _singleton_project(project_root)
+    operation = project.operation("check")
+    original = launch.active_tasks
+    outcomes: list[object] = []
+
+    def contender() -> None:
+        try:
+            outcomes.append(launch.start_operation(config, project, operation))
+        except JobError as error:
+            outcomes.append(error)
+
+    racer = threading.Thread(target=contender)
+
+    def observe(*arguments, **keywords):
+        observed = original(*arguments, **keywords)
+        if racer.ident is None:
+            racer.start()
+            racer.join(0.5)
+        return observed
+
+    monkeypatch.setattr(launch, "active_tasks", observe)
+    launch.start_operation(config, project, operation)
+    racer.join(10)
+    assert len(fake_pueue._tasks) == 1
+    assert len(outcomes) == 1 and isinstance(outcomes[0], JobError)
+
+
+def test_retry_obeys_the_singleton_rule(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    project = _singleton_project(project_root)
+    operation = project.operation("check")
+    first = launch.start_operation(config, project, operation)
+    fake_pueue.fail(first["task_id"], exit_code=1)
+    second = launch.start_operation(config, project, operation)
+    with pytest.raises(JobError, match="singleton"):
+        launch.retry(config, first["task_id"])
+    assert fake_pueue.restarted == []
+    fake_pueue.succeed(second["task_id"])
+    launch.retry(config, first["task_id"])
+    assert fake_pueue.restarted == [first["task_id"]]

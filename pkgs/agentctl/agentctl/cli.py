@@ -517,26 +517,6 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             f"{revision or 'no Git revision'}",
             file=sys.stderr,
         )
-        active = (
-            launch.active_tasks(project, operation)
-            if arguments.if_idle or operation.singleton
-            else []
-        )
-        if active and not arguments.if_idle:
-            raise JobError(
-                f"{launch.label_for(project.project_id, operation.name)} is a "
-                f"singleton and task(s) {active} are still active"
-            )
-        if active:
-            skipped = {
-                "skipped": True,
-                "label": launch.label_for(project.project_id, operation.name),
-                "active": active,
-            }
-            out.write(
-                skipped, f"{skipped['label']} skipped: task(s) {active} still active"
-            )
-            return EXIT_OK
         # Read before this job is added, so the list names only the others.
         ahead = launch.announced_jobs(config) if operation.announce else []
         started = launch.start_operation(
@@ -554,7 +534,14 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                 if arguments.assignments is not None
                 else ()
             ),
+            if_idle=arguments.if_idle,
         )
+        if started.get("skipped"):
+            out.write(
+                started,
+                f"{started['label']} skipped: task(s) {started['active']} still active",
+            )
+            return EXIT_OK
         ahead = [row for row in ahead if row["task_id"] != started.get("task_id")]
         if ahead:
             started["announced_ahead"] = ahead

@@ -16,12 +16,12 @@ import re
 import time
 import tomllib
 import uuid
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import batched
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 
@@ -299,6 +299,7 @@ def enqueue(
     priority: int = 0,
     announce: bool = False,
     retry_after_reboot: bool = False,
+    singleton: bool = False,
     assignments: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Write the launch input, add the pueue task, return the job view.
@@ -349,6 +350,8 @@ def enqueue(
             launch["revision"] = revision
     if retry_after_reboot:
         launch["retry_after_reboot"] = True
+    if singleton:
+        launch["singleton"] = True
     if assignments:
         launch["assignments"] = list(assignments)
     if idempotency_key is not None:
@@ -635,8 +638,15 @@ def start_operation(
     priority: int = 0,
     assignments: Sequence[str] = (),
     unit_limits: Sequence[str] = (),
+    if_idle: bool = False,
 ) -> dict[str, Any]:
     """Launch an operation; an idempotency key makes a repeated launch return the same job.
+
+    Admission is owned here, so every caller (CLI, gateway) inherits it: an
+    exact keyed replay is answered first; then a singleton operation is
+    refused, and an `if_idle` request returns a `skipped` record, while
+    another task of the operation is unfinished. The check and the queue
+    addition are serialized per operation label.
 
     `assignments` are the ids the job must finish; it succeeds only when each
     has a recorded result.
@@ -653,18 +663,21 @@ def start_operation(
     if (pool := default_branch_pool(project, operation.name)) is not None:
         operation = replace(operation, pool=pool)
     if idempotency_key is None:
-        return _start_operation(
-            config,
-            project,
-            operation,
-            workspace=workspace,
-            extra_argv=extra_argv,
-            unit_limits=limits,
-            binding=binding,
-            fresh=fresh,
-            priority=priority,
-            assignments=assignments,
-        )
+        with _admission(config, project, operation, if_idle=if_idle) as skipped:
+            if skipped is not None:
+                return skipped
+            return _start_operation(
+                config,
+                project,
+                operation,
+                workspace=workspace,
+                extra_argv=extra_argv,
+                unit_limits=limits,
+                binding=binding,
+                fresh=fresh,
+                priority=priority,
+                assignments=assignments,
+            )
     job_id = _idempotent_job_id(idempotency_key)
     config.inputs_dir.mkdir(parents=True, exist_ok=True)
     fingerprint = hashlib.sha256(
@@ -692,19 +705,58 @@ def start_operation(
         existing = lookup_operation_request(config, idempotency_key)
         if existing is not None:
             return existing
-        return _start_operation(
-            config,
-            project,
-            operation,
-            workspace=workspace,
-            extra_argv=extra_argv,
-            unit_limits=limits,
-            binding=binding,
-            idempotency_key=idempotency_key,
-            request_digest=fingerprint,
-            priority=priority,
-            assignments=assignments,
-        )
+        with _admission(config, project, operation, if_idle=if_idle) as skipped:
+            if skipped is not None:
+                return skipped
+            return _start_operation(
+                config,
+                project,
+                operation,
+                workspace=workspace,
+                extra_argv=extra_argv,
+                unit_limits=limits,
+                binding=binding,
+                idempotency_key=idempotency_key,
+                request_digest=fingerprint,
+                priority=priority,
+                assignments=assignments,
+            )
+
+
+def _label_lock(config: Config, label: str) -> Path:
+    config.inputs_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(label.encode()).hexdigest()[:32]
+    return config.inputs_dir / f"admission-{digest}.lock"
+
+
+@contextmanager
+def _admission(
+    config: Config,
+    project: ProjectAdapter,
+    operation: ProjectOperation,
+    *,
+    if_idle: bool,
+) -> Iterator[dict[str, Any] | None]:
+    """Hold the label's admission lock across the idle check and queue addition.
+
+    Yields a `skipped` record for an `if_idle` request that finds other
+    unfinished tasks; raises for a busy singleton; otherwise yields None.
+    """
+    if not (if_idle or operation.singleton):
+        yield None
+        return
+    label = label_for(project.project_id, operation.name)
+    with _label_lock(config, label).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        active = active_tasks(project, operation)
+        if active and if_idle:
+            yield {"skipped": True, "label": label, "active": active}
+            return
+        if active:
+            raise job_queries.JobError(
+                f"{label} is a singleton and task(s) {active} are still active"
+            )
+        yield None
 
 
 def default_branch_pool(project: ProjectAdapter, operation: str) -> str | None:
@@ -825,6 +877,7 @@ def _start_operation(
         environment_receipt=environment_receipt,
         announce=operation.announce,
         retry_after_reboot=operation.retry_after_reboot,
+        singleton=operation.singleton,
         assignments=assignments,
     )
     if tree_receipt is not None:
@@ -844,7 +897,10 @@ def _start_operation(
 
 def active_tasks(project: ProjectAdapter, operation: ProjectOperation) -> list[int]:
     """Unfinished tasks of this operation; `job start --if-idle` skips while any exist."""
-    label = label_for(project.project_id, operation.name)
+    return _unfinished(label_for(project.project_id, operation.name))
+
+
+def _unfinished(label: str) -> list[int]:
     return [
         task.task_id
         for task in pueue.tasks().values()
@@ -1216,6 +1272,30 @@ def retry(
         raise job_queries.JobError("a reboot retry requires the saved job id")
     task = job_queries.task_by_id(task_id, job_id)
     document = job_queries.read_launch_input(config, task) or {}
+    with ExitStack() as admitted:
+        if document.get("singleton") is True:
+            # A retry is another unfinished job of the operation; it takes
+            # the same admission as a start.
+            lock = admitted.enter_context(_label_lock(config, task.label).open("a"))
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            active = [
+                other for other in _unfinished(task.label) if other != task_id
+            ]
+            if active:
+                raise job_queries.JobError(
+                    f"{task.label} is a singleton and task(s) {active} are still active"
+                )
+        return _retry(config, task_id, job_id, task, document, interrupted_start)
+
+
+def _retry(
+    config: Config,
+    task_id: int,
+    job_id: str | None,
+    task: Task,
+    document: Mapping[str, Any],
+    interrupted_start: str | None,
+) -> dict[str, Any]:
     log = document.get("log_path")
     if interrupted_start is not None and not log:
         raise job_queries.JobError("the captured launch input is unavailable")
