@@ -25,6 +25,17 @@ from agentctl.config import Config
 from agentctl.pueue import PueueError, PueueGroupError, PueueTimeout, Status, Task
 
 
+@pytest.fixture(autouse=True)
+def _private_measurement_lock(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep test wrappers off the host's measurement lock (exclusion)."""
+    from agentctl import exclusion
+
+    directory = tmp_path_factory.mktemp("measurement-lock")
+    monkeypatch.setattr(exclusion, "lock_directory", lambda: directory)
+
+
 @dataclass
 class FakePueue:
     """An in-memory pueue daemon: enough surface for the launch route."""

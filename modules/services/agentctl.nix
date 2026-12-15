@@ -72,7 +72,8 @@ mkServiceModule {
       background.parallel = 0;
       compile.parallel = 2;
       # A measurement's numbers are only valid with no other measurement
-      # beside it.
+      # beside it; agentctl also keeps compile, bulk and normal jobs out of
+      # its way (pkgs/agentctl/agentctl/exclusion.py).
       measure.parallel = 1;
       # One workstation build or activation at a time.
       system-build.parallel = 1;

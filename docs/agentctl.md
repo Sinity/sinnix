@@ -414,6 +414,16 @@ a time so a measurement has no other measurement beside it, and
 settings changes widths without restarting the daemon or its running jobs.
 Builds in one checkout serialise on its Cargo target directory's lock.
 
+A measurement also excludes the building pools, `compile`, `bulk` and
+`normal` (`exclusion.py`). Their wrappers hold a shared lock in
+`$XDG_RUNTIME_DIR/agentctl` while their command runs; a `measure` wrapper
+holds it exclusively. A measure job therefore starts once running builds and
+tests have finished, and holds new ones off from the moment it starts waiting
+until it ends. A waiting job shows as running, holds its pool slot, logs that
+it is waiting, and its timeout starts only with its command. Its cancellation
+takes effect while it waits. A measure job must not itself wait on a job in
+a building pool.
+
 **Pausing work.** `pueue pause --group <pool> --wait` stops new jobs in a
 group while its running jobs finish. `pueue start --group <pool>` resumes it.
 

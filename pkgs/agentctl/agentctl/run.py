@@ -49,7 +49,7 @@ from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
-from . import artifacts, assignments, pueue
+from . import artifacts, assignments, exclusion, pueue
 from .launch_input import QueueInputError, read_input, secret_environment
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
 
@@ -1051,14 +1051,27 @@ def _run(
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_bytes(b"")
     stdout_path.write_bytes(b"")
-    with open(log_path, "ab") as log, open(stdout_path, "ab") as stdout:
+    def announce(text: str) -> None:
+        log.write(text.encode())
+        log.flush()
+
+    with (
+        open(log_path, "ab") as log,
+        open(stdout_path, "ab") as stdout,
+        exclusion.held(
+            pool,
+            cancelled=lambda: _marker_targets(marker, launch["attempt"]),
+            announce=announce,
+        ) as admitted,
+    ):
         if lost_secrets:
             log.write(
                 "secret environment no longer held (runtime directory was "
                 f"reset): {', '.join(lost_secrets)}\n".encode()
             )
             log.flush()
-        if _marker_targets(marker, launch["attempt"]):
+        # A measurement and the building pools exclude each other (exclusion).
+        if not admitted or _marker_targets(marker, launch["attempt"]):
             outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
         else:
             if executable is None:
