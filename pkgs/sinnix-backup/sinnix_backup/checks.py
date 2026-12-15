@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import markers
-from .borg import BorgLock, borg_environment, run_borg
+from .borg import BorgError, BorgLock, borg_environment, run_borg
 from .config import BackupConfig
 from .jobs import STATE_GROUP, take_or_skip
 
@@ -50,6 +50,8 @@ def check_repositories(config: BackupConfig) -> int:
         start = int(time.time())
         deadline = start + INTEGRITY_SECONDS
 
+        outcomes: list[dict[str, Any]] = []
+
         def write_record(state: str) -> None:
             markers.make_directory(config.state_directory, 0o750, STATE_GROUP)
             record = {
@@ -59,30 +61,51 @@ def check_repositories(config: BackupConfig) -> int:
                 "start_epoch": start,
                 "deadline_epoch": deadline,
                 "state": state,
+                "repositories": outcomes,
                 "updated_at": local_timestamp(),
             }
             markers.publish_marker(
                 Path(settings["record"]), compact_json(record) + "\n"
             )
 
-        # Any failure before completion records "failed"; a later
-        # sinnix-borg-check failure leaves the completed record in place.
+        # A failing repository does not stop the others' passes; each
+        # outcome is recorded, and any failure records "failed" and fails the
+        # run. A later sinnix-borg-check failure leaves the completed record.
+        failures: list[str] = []
         try:
             write_record("running")
             for entry in settings["repositories"]:
-                run_borg(
-                    [
-                        "check",
-                        "--repository-only",
-                        "--max-duration",
-                        str(entry["seconds"]),
-                        config.repository(entry["repository"]).url,
-                    ],
-                    env,
+                started = time.monotonic()
+                try:
+                    run_borg(
+                        [
+                            "check",
+                            "--repository-only",
+                            "--max-duration",
+                            str(entry["seconds"]),
+                            config.repository(entry["repository"]).url,
+                        ],
+                        env,
+                    )
+                    result = "ok"
+                except BorgError as error:
+                    result = "failed"
+                    failures.append(f"{entry['repository']}: {error}")
+                outcomes.append(
+                    {
+                        "repository": entry["repository"],
+                        "max_seconds": entry["seconds"],
+                        "elapsed_seconds": round(time.monotonic() - started, 1),
+                        "result": result,
+                    }
                 )
+                write_record("running")
         except BaseException:
             write_record("failed")
             raise
+        if failures:
+            write_record("failed")
+            raise ValueError("repository check failed: " + "; ".join(failures))
         write_record("completed")
     finally:
         # sinnix-borg-check takes the same lock in its own process; holding

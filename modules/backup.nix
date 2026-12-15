@@ -622,11 +622,27 @@ let
       integrity = {
         record = "${borgDrainStateRoot}/integrity-check.json";
         # --max-duration makes each weekly pass resume where the last stopped.
-        repositories = [
-          (checkFor "persist" 1800)
-          (checkFor "realm" 7200)
-          (checkFor "sinex-blobs" 1800)
-        ];
+        # Every declared repository is checked; one without a budget here
+        # fails evaluation rather than silently leaving the weekly pass.
+        repositories =
+          let
+            budgets = {
+              persist = 1800;
+              realm = 7200;
+              sinex-blobs = 1800;
+              # Small repositories: one bounded pass covers them.
+              polylogue-state = 600;
+              live-small = 600;
+            };
+            first = [
+              "persist"
+              "realm"
+              "sinex-blobs"
+            ];
+          in
+          map (name: checkFor name budgets.${name}) (
+            first ++ lib.subtractLists first (lib.attrNames repositoryUrls)
+          );
         expected_jobs = [
           "persist"
           "realm"

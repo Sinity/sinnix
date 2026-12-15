@@ -432,6 +432,10 @@ assert lib.assertMsg (
                   seconds = 1800;
                 }
               ]
+            # Every declared repository, preserved or not, has a weekly pass.
+            &&
+              lib.sort lib.lessThan (map (entry: entry.repository) backup.jobs.integrity.repositories)
+              == lib.sort lib.lessThan (lib.attrNames backup.repositories)
             && lib.hasInfix "MAX_DURATION=1800" checkScript
             && lib.hasInfix "VERIFY_DATA=0" checkScript
             && lib.hasInfix "file:///outer-realm/backup/borg-persist-v1" checkScript

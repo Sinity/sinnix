@@ -715,9 +715,15 @@ The coverage sample checks only the newest archive, so files that exist only
 in older archives are covered by the repository check, not by a content
 comparison.
 
-The weekly repository checker has four hours of partial-check budgets and a
-4h30m service deadline. The main realm pass gets 7,200 seconds, plus another
-1,800-second pass from the no-argument check script. Checks resume Borg's
+The weekly repository checker covers every declared repository, each with
+its own partial-check budget (`jobs.integrity.repositories` in
+`modules/backup.nix`; a repository without a budget fails evaluation): realm
+7,200 seconds, persist and Sinex blobs 1,800 each, and the small
+`polylogue-state` and `live-small` repositories 600 each, plus 1,800-second
+passes for persist and realm from the no-argument check script, all within
+the 4h30m service deadline. A failing repository does not stop the others;
+the integrity record lists each repository's result and elapsed time, and
+any failure fails the run. Checks resume Borg's
 saved segment cursor and verify segment CRCs. They do not cryptographically
 verify archive contents. The checker sets no I/O priority,
 weight or device bandwidth cap. A full-pass horizon therefore
