@@ -1098,21 +1098,19 @@ def _retain_terminal(
     # The live terminal entry proves which task was submitted even if the
     # submitting client lost its acknowledgement.
     retained.setdefault("queue_task_id", view["task_id"])
+    observed = {
+        key: view[key]
+        for key in ("phase", "terminal", "exit_code", "result", "started_at", "ended_at")
+    }
     if view["attempt"] == 0:
         # The queue is the only owner of this terminal observation.
-        retained["terminal_without_attempt"] = {
-            key: view[key]
-            for key in (
-                "phase",
-                "terminal",
-                "exit_code",
-                "result",
-                "started_at",
-                "ended_at",
-            )
-        }
+        retained["terminal_without_attempt"] = observed
     else:
         retained.pop("terminal_without_attempt", None)
+    if view["attempt"] and "outcome" not in view:
+        # The wrapper allocated this attempt but published no outcome; the
+        # queue's end of the wrapper is the strongest remaining evidence.
+        retained["terminal_without_outcome"] = {"attempt": view["attempt"], **observed}
     if retained != document:
         write_input(path, retained)
 

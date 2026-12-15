@@ -784,7 +784,22 @@ def job_detail(
     if record:
         view["outcome"] = record
     view["queue_present"] = task.status != "Archived"
-    if allocation.explicit:
+    # Queue cleanup retained Pueue's end of an attempt that has no receipt.
+    queue_end = launch_input.get("terminal_without_outcome")
+    if (
+        task.status == "Archived"
+        and not record
+        and isinstance(queue_end, dict)
+        and queue_end.get("attempt") == number
+        and number
+    ):
+        view.update(
+            {key: value for key, value in queue_end.items() if key != "attempt"},
+            terminal_evidence="queue",
+        )
+    if "terminal_evidence" in view:
+        pass
+    elif allocation.explicit:
         # An explicit invocation is identified by its own runner receipt.
         # Pueue's row may now describe a retry of the same job.
         from_queue = allocation.is_current

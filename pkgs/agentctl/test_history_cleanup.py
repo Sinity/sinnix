@@ -267,3 +267,40 @@ def test_mass_cleanup_reports_only_removals_accepted_by_native_daemon(
     assert set(pueue.tasks()) == {blocked.task_id, dependent}
     # A dependency visible at scan time keeps its prerequisite out of the batch.
     assert launch.clean_terminal(config, now=now) == []
+
+
+def test_cleanup_retains_queue_terminal_of_an_allocated_attempt_without_outcome(
+    fake_pueue, config, project_root
+):
+    """A wrapper that died after allocating attempt 1 left only Pueue's result."""
+    project = load_project_adapter(project_root)
+    started = launch.start_operation(config, project, project.operation("verify"))
+    task = fake_pueue.task(started["task_id"])
+    begun = datetime.now(UTC)
+    fake_pueue._set(task.task_id, started_at=(begun - timedelta(seconds=1)).isoformat())
+    artifacts.begin(read_launch(config, task), "fixture-input")
+    fake_pueue.fail(task.task_id, exit_code=137)
+    fake_pueue._set(
+        task.task_id, ended_at=(begun + timedelta(minutes=1)).isoformat()
+    )
+    job_id = job_queries.job_id_of(task)
+    assert job_queries.get_job(task.task_id, config, job_id)["attempt"] == 1
+
+    cleaned = launch.clean_terminal(config, now=begun + timedelta(days=2))
+    assert [row["task_id"] for row in cleaned] == [task.task_id]
+    assert fake_pueue.task(task.task_id) is None
+
+    for view in (
+        job_queries.get_job(task.task_id, config, job_id),
+        job_queries.wait(task.task_id, config=config, job_id=job_id),
+        job_queries.wait(task.task_id, config=config, job_id=job_id, attempt=1),
+    ):
+        assert view["attempt"] == 1
+        assert (view["phase"], view["terminal"], view["exit_code"]) == (
+            "failed",
+            True,
+            137,
+        )
+        # Queue evidence of the wrapper's end, not a command receipt.
+        assert view["terminal_evidence"] == "queue"
+        assert "outcome" not in view

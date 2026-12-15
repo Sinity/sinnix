@@ -255,7 +255,10 @@ scratch or starting the new command. Other job units are left to pueue's group
 widths. `job wait` observes completion; an expired wait exits 4 without
 cancelling the job.
 If a queue task ends before the runner allocates an attempt, cleaning it
-retains the final queue outcome. Any preceding run's result is still
+retains the final queue outcome. If the runner allocated an attempt but
+published no outcome, cleaning retains the queue's end of that attempt, bound
+to its number and marked `terminal_evidence: "queue"` (the wrapper ended; the
+command's completion is unconfirmed). Any preceding run's result is still
 available by its attempt number. Cleanup can retain the queue identity
 before the submitting client receives its acknowledgement.
 
