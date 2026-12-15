@@ -56,8 +56,14 @@
             trap 'rm -rf "$_lock_dir"' EXIT
             ${nix} flake update "$@" --output-lock-file "$_lock_dir/flake.lock"
             declare -A _pins=()
+            # Compare with the committed lock: entering this shell after a
+            # product's rev changed in flake.nix has already relocked the
+            # working copy, which would hide the move and skip its fetch and
+            # its Cachix pin.
+            _committed_lock="$_lock_dir/committed.lock"
+            ${pkgs.git}/bin/git show HEAD:flake.lock > "$_committed_lock" 2>/dev/null || cp flake.lock "$_committed_lock"
             for _product in sinex polylogue-rewrite; do
-              _old_lock=$(${pkgs.jq}/bin/jq -cS --arg n "$_product" '.nodes[$n].locked' flake.lock)
+              _old_lock=$(${pkgs.jq}/bin/jq -cS --arg n "$_product" '.nodes[$n].locked' "$_committed_lock")
               _new_lock=$(${pkgs.jq}/bin/jq -cS --arg n "$_product" '.nodes[$n].locked' "$_lock_dir/flake.lock")
               _new=$(${pkgs.jq}/bin/jq -r --arg n "$_product" '.nodes[$n].locked.rev // empty' "$_lock_dir/flake.lock")
               if [ "$_old_lock" = "$_new_lock" ]; then
