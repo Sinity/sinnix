@@ -20,7 +20,23 @@ let
       mountpoint = kingstonMount;
       cycleDays = 30;
     };
+    # Most of this disk's data was written under nodatasum, so a scrub
+    # checks its metadata and only the files written since with checksums.
+    # Metadata errors still deserve early warning.
+    neo-outer-realm = {
+      mountpoint = neoOuterRealm;
+      cycleDays = 90;
+    };
   };
+  # New files in these capture directories are always zstd-compressed.
+  # btrfs's heuristic otherwise leaves part of the terminal recordings
+  # uncompressed although they compress 17-50x; readers see the same bytes.
+  # Each directory is created by its owning module's tmpfiles rule.
+  compressedCaptureDirs = [
+    config.sinnix.paths.capturePaths.asciinema
+    "${config.sinnix.paths.machineRoot}/syslog"
+  ]
+  ++ lib.optional config.sinnix.services.capture-netflow.enable "${config.sinnix.paths.machineRoot}/netflow";
   mkScrubService = name: fs: {
     description = "Night-window btrfs scrub of ${fs.mountpoint}";
     unitConfig.RequiresMountsFor = [ fs.mountpoint ];
@@ -135,6 +151,13 @@ let
   );
 in
 {
+  assertions = map (dir: {
+    assertion =
+      lib.hasPrefix "${realmRoot}/" dir
+      && lib.any (rule: lib.hasPrefix "d ${dir} " rule) config.systemd.tmpfiles.rules;
+    message = "Compressed capture directory ${dir} must lie on ${realmRoot} and be created by a tmpfiles rule.";
+  }) compressedCaptureDirs;
+
   sinnix.paths = {
     developmentVolume = kingstonMount;
     activeProjectRoot = "${kingstonMount}/development/project";
@@ -347,8 +370,11 @@ in
 
   systemd = {
     # Scrub runs only in a night window. On a single-device btrfs filesystem a
-    # scrub detects corruption (metadata is DUP, data is not), so its value is
-    # early warning to restore from backup, not repair. A full pass of /realm
+    # scrub detects corruption in data and metadata but cannot repair it: /realm
+    # keeps single metadata on purpose (DUP doubles metadata writes on a
+    # wear-limited QLC drive, its copies are not independent of that one
+    # device, and the filesystem has no unallocated space for them). Its value
+    # is early warning to restore from backup, not repair. A full pass of /realm
     # (2.9 TiB on QLC NVMe) takes about 38 h at the rate the device sustains
     # under load; run around the clock at a throttled rate it competed with
     # builds and PostgreSQL for days. Each filesystem's pass therefore runs
@@ -356,11 +382,26 @@ in
     # with its progress kept, and the next night resumes it until it finishes.
     #   /            monthly    315 GiB   about one night
     #   /realm       monthly    2.9 TiB   about six nights
+    #   /neo-outer-realm  quarterly  12.7 TB HDD  several nights
     # A new pass starts when the last completed one is older than the cycle;
     # completion dates live in /var/lib/sinnix-scrub.
     services.sinnix-scrub-root = mkScrubService "root" scrubTargets.root;
     services.sinnix-scrub-realm = mkScrubService "realm" scrubTargets.realm;
     services.sinnix-scrub-kingston = mkScrubService "kingston" scrubTargets.kingston;
+    services.sinnix-scrub-neo-outer-realm = mkScrubService "neo-outer-realm" scrubTargets.neo-outer-realm;
+    services.sinnix-capture-compression = {
+      description = "Compress new files in capture directories";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "systemd-tmpfiles-setup.service" ];
+      unitConfig.RequiresMountsFor = [ realmRoot ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        ExecStart = map (
+          dir: "${pkgs.btrfs-progs}/bin/btrfs property set ${lib.escapeShellArg dir} compression zstd"
+        ) compressedCaptureDirs;
+      };
+    };
     services.sinnix-scrub-window-end = {
       description = "End the night scrub window";
       serviceConfig = {
@@ -373,6 +414,7 @@ in
     timers.sinnix-scrub-root = scrubTimer;
     timers.sinnix-scrub-realm = scrubTimer;
     timers.sinnix-scrub-kingston = scrubTimer;
+    timers.sinnix-scrub-neo-outer-realm = scrubTimer;
     timers.sinnix-scrub-window-end = {
       wantedBy = [ "timers.target" ];
       timerConfig.OnCalendar = "*-*-* 07:00:00";
