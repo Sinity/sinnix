@@ -794,10 +794,8 @@ CONTENT_COLLECTION_BOUNDARIES = {
     "/realm/tmp": "temporary execution workspace; promote retained artifacts before cataloging",
     "/mnt/nvme-1tb/development/scratch": "temporary execution workspace; promote retained artifacts before cataloging",
     "/realm/state/polylogue": "Polylogue owns archive contents and native querying",
-    "/realm/state/polylogue-live": "Polylogue owns the live archive and its native querying",
-    "/realm/state/polylogue-census": "preserved Polylogue archive copy",
-    "/realm/state/polylogue-preserved": "preserved Polylogue archive copy",
-    "/realm/state/polylogue-prewipe": "preserved Polylogue archive copy",
+    "/mnt/nvme-1tb/state/polylogue": "Polylogue owns the live archive and its native querying",
+    "/realm/archive/app-state/polylogue": "retired Polylogue state and preserved archive copies",
     "/realm/project/polylogue/history/old-home": "preserved native Polylogue recovery collection",
     "/realm/state/stashbox": "Stashbox owns media catalog and derived resources",
 }

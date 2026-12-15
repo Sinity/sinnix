@@ -9,7 +9,7 @@ umask 077
 target="DP-3"
 resolution="3840x2160"
 fps="120"
-output_dir="/realm/inbox/capture"
+output_dir="/realm/activity/desktop/recording"
 
 usage() {
   cat >&2 <<'EOF'
@@ -22,7 +22,7 @@ Options:
   --target OUTPUT       Monitor connector (default: DP-3)
   --resolution WxH      Output resolution limit (default: 3840x2160)
   --fps FPS             Capture framerate (default: 120)
-  --output-dir DIR      Destination directory (default: /realm/inbox/capture)
+  --output-dir DIR      Destination directory (default: /realm/activity/desktop/recording)
   -h, --help            Show this help
 
 Environment overrides: SINNIX_SCREEN_RECORD_TARGET, SINNIX_SCREEN_RECORD_RESOLUTION,

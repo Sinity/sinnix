@@ -333,6 +333,11 @@ in
   };
 
   config = {
+    # Lynchpin and other capture readers resolve lane placement from this
+    # exported copy of the layout manifest.
+    environment.etc."sinnix/filesystem-layout.json".source =
+      ../pkgs/sinnix-lib/sinnix_lib/filesystem-layout.json;
+
     # Localization
     time.timeZone = "Europe/Warsaw";
     i18n = {

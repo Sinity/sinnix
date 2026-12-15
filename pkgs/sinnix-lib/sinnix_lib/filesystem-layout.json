@@ -15,7 +15,7 @@
       "archive": "Cold or cross-subject history and maintenance evidence.",
       "backup": "restic repositories of Sinex and Polylogue in restic/, a nested subvolume outside Realm's snapshots.",
       "state": "Owner-managed live service state.",
-      "tmp": "Managed execution scratch."
+      "tmp": "Restore-check scratch for the restic repositories; execution scratch is on the Kingston."
     },
     "/outer-realm": {
       "backup": "Owner-managed backup repositories.",
