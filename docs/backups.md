@@ -68,8 +68,12 @@ requires it: systemd-tmpfiles refuses root- or `sinex`-owned paths below
 All three use one password, the agenix secret `restic-password`; Polylogue's
 job and Sinex's units receive it as a systemd credential. All four timers
 (two backups, two weekly restore checks) are persistent, so a run missed
-while the machine was off starts at boot. The backups run at idle I/O and CPU
-priority. A Sinex run takes four to five minutes and reads about 33 GB; a
+while the machine was off starts at boot. The backups run as ordinary
+`system.slice` services at default CPU and I/O priority (`Nice=0`,
+best-effort I/O); nothing lowers them, and on the NVMe drives, which have no
+I/O scheduler, an idle I/O class would not be enforced anyway
+(`docs/resource-control.md`, "CPU and I/O"). Their interference is bounded by
+running every six hours, not by scheduling class. A Sinex run takes four to five minutes and reads about 33 GB; a
 Polylogue run takes two to three minutes and reads the whole archive (about
 100 GB) back from the repository to check its packs.
 
@@ -237,9 +241,31 @@ only, 0700) with the other sources at 00, 06, 12 and 18. `take-snapshots`
 keeps the newest eight. No Borg series reads them; they are local,
 crash-consistent recovery points on the same drive, and the restic pair is
 the backup. Each cut pins the database pages PostgreSQL rewrites until it is
-deleted, two days later. To return to one, stop `sinexd`, `sinex-nats` and
-`postgresql`, move the subvolume aside and put a writable snapshot of the cut
-in its place.
+deleted, two days later.
+
+To return to a cut, the services must end up on the replacement subvolume,
+not on the one a rename only hid. `/var/lib/sinex-current` is its own mount
+of `state/sinex` by path, and renaming the subvolume through the Kingston
+top-level mount does not move that mount.
+
+1. Stop the timers and units that write or read it: `btrbk.timer`,
+   `sinex-backup.timer`, `sinex-backup-restore-check.timer`, then
+   `sinex-session` (user unit), `sinex-capture-journald`, `sinexd`,
+   `sinex-nats`, `postgresql`, and any running `btrbk` or `sinex-backup`.
+   `systemctl list-dependencies --reverse 'var-lib-sinex\x2dcurrent.mount'`
+   lists the current system units.
+2. Unmount `/var/lib/sinex-current` and confirm nothing holds it
+   (`findmnt /var/lib/sinex-current` prints nothing).
+3. In `/mnt/nvme-1tb/state`, rename `sinex` to a dated name; keep it until
+   the end. Create the replacement with
+   `btrfs subvolume snapshot /mnt/nvme-1tb/.btrfs/sinex/<cut> /mnt/nvme-1tb/state/sinex`
+   (without `-r`, so it is writable).
+4. Mount it again (`systemctl start 'var-lib-sinex\x2dcurrent.mount'`) and
+   check that `btrfs subvolume show /var/lib/sinex-current` reports the new
+   subvolume's ID and UUID, not the preserved one's.
+5. Start `postgresql`, `sinex-nats`, `sinexd`, then the producers and the
+   timers. Read recent events through Sinex and let PostgreSQL's recovery
+   complete before deleting the preserved subvolume.
 
 ## Retention
 

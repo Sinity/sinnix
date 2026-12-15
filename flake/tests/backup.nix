@@ -174,7 +174,7 @@ assert lib.assertMsg (
                   "sinex-backup-restore-check"
                 ]
                 && !(lib.any (lib.hasInfix root) config.systemd.tmpfiles.rules);
-              message = "Sinex's backup pair goes to its restic repositories on its own daily timer, at idle priority in the background slice, outside the Borg sequence, with the host's restic; restic-layout, not tmpfiles, creates the repositories under the operator-owned Realm root.";
+              message = "Sinex's backup pair goes to its restic repositories on its own timer, outside the Borg sequence, with the host's restic; restic-layout, not tmpfiles, creates the repositories under the operator-owned Realm root.";
             }
             {
               # Each backup unit runs one sinnix-backup command; the capacity
