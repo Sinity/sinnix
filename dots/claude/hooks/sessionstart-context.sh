@@ -80,7 +80,7 @@ sinex=$(jq -r --argjson hours "${SINEX_SESSIONSTART_RECALL_HOURS:-2}" --argjson 
       (if ($fresh | length) > 0 then
          "Sinex sources with events in the last \($hours)h, newest first (UTC): "
          + ([$fresh[0:$limit][] | "\(.binding) \(.last_event[11:16])"] | join(", "))
-         + ". `sinex_recall` or `sinexctl recall` shows what they recorded."
+         + ". A `sinex_read` recall step or `sinexctl \u0027last \($hours)h\u0027 recall` shows what they recorded."
        else empty end)
     ]
   | join("\n")
