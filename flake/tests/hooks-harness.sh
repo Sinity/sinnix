@@ -45,12 +45,22 @@ run_hook "$agy_hook" '{"toolCall":{"name":"run_command","args":{"CommandLine":"p
   jq -e '.decision == "allow"' >/dev/null
 
 # Inspect every update in a compound command, including after a safe update.
-for denied in 'bd update x --append-notes safe; bd update y --notes replace' 'bd update x --append-notes safe && bd update y --description replace'; do
+for denied in 'bd update x --actor t --append-notes safe; bd update y --actor t --notes replace' 'bd update x --actor t --append-notes safe && bd update y --actor t --description replace'; do
   payload=$(jq -cn --arg command "$denied" '{tool_input: {command: $command}}')
   run_hook "$hooks_dir/pretooluse-bash.py" "$payload" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
 done
-payload=$(jq -cn --arg command 'bd update x --append-notes safe; bd update y --append-notes safe' '{tool_input: {command: $command}}')
+payload=$(jq -cn --arg command 'bd update x --actor t --append-notes safe; bd update y --actor=t --append-notes safe' '{tool_input: {command: $command}}')
 test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$payload")"
+
+# A bd write names its actor; otherwise bd records the checkout's Git user.
+for denied in 'bd close x' 'bd -C /store update x --append-notes n' 'bd show x && bd create t' 'BEADS_ACTOR= bd close x'; do
+  payload=$(jq -cn --arg command "$denied" '{tool_input: {command: $command}}')
+  run_hook "$hooks_dir/pretooluse-bash.py" "$payload" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
+done
+for allowed in 'bd show x' 'bd -C /store list --status open' 'BEADS_ACTOR=agent bd close x' 'bd --actor agent create t'; do
+  payload=$(jq -cn --arg command "$allowed" '{tool_input: {command: $command}}')
+  test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$payload")"
+done
 
 # Leading shell whitespace must not bypass the lock guard. These commands
 # are input to the hook only; the harness never invokes fastboot.

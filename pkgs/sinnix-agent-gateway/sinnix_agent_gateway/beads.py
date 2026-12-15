@@ -503,6 +503,24 @@ class BeadsService:
 
     # ----------------------------------------------------------------- writes
 
-    def write(self, project_id: str, operation: str, body: Mapping[str, Any]) -> Any:
+    def write(
+        self, project_id: str, operation: str, body: Mapping[str, Any], *, actor: str
+    ) -> Any:
+        """Send one stock write attributed to the gateway's own caller.
+
+        Stock Beads takes `actor` from the request body and otherwise falls back
+        to the serving checkout's Git user, so the gateway always supplies the
+        identity of the authenticated connection and refuses a body naming
+        anyone else.
+        """
+        if not isinstance(actor, str) or not actor.strip():
+            raise BeadsError("Beads write has no authenticated actor", "invalid_request")
+        claimed = body.get("actor")
+        if claimed is not None and claimed != actor:
+            raise BeadsError(
+                f"Beads writes are attributed to the authenticated caller {actor!r}; "
+                "omit `actor` from the body",
+                "invalid_request",
+            )
         method, path = _WRITES[operation]
-        return self._request(project_id, method, path, body=dict(body))
+        return self._request(project_id, method, path, body={**body, "actor": actor})

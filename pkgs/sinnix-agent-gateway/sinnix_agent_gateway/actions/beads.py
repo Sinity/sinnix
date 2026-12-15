@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import Field, model_validator
 
 from ..action import Action, Example, MutationControls, RequestControls
+from ..calllog import run_actor
 from ..contracts import VerbFamily
 from ..locators import BeadLocator, ProjectLocator, project_ref
 from ..results import ProtocolError
@@ -264,7 +265,6 @@ _WRITES = {
         "problem under details.owner_error. Add to notes with `patch.append_notes`, which never overwrites another writer's text; "
         "`patch.notes` replaces them.",
         {
-            "actor": "example-worker",
             "items": [
                 {
                     "kind": "update",
@@ -300,7 +300,6 @@ _WRITES = {
         "Create one issue.",
         "Stock `POST /v0/beads/issues`.",
         {
-            "actor": "example-worker",
             "title": "Add bounded result paging",
             "issue_type": "task",
             "priority": 2,
@@ -311,7 +310,6 @@ _WRITES = {
         "Remove one dependency edge.",
         "Stock `POST /v0/beads/dependencies:remove`.",
         {
-            "actor": "example-worker",
             "issue_id": "sinnix-abc2",
             "depends_on_id": "sinnix-abc1",
         },
@@ -332,7 +330,9 @@ def _write_action(name: str) -> Action:
         return NativeResult(
             project_ref=project_ref(project_id),
             owner_operation=operation,
-            owner_result=runtime.beads.write(project_id, operation, inp.body),
+            owner_result=runtime.beads.write(
+                project_id, operation, inp.body, actor=run_actor()
+            ),
         )
 
     return Action(

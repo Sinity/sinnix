@@ -42,6 +42,11 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
+# The authenticated caller a write is bound to; the store's own environment and
+# Git identity are "fixture", which a write must never be attributed to.
+AGENT = "sinnix-gateway:operator:wfr_test"
+
+
 class Store:
     def __init__(self, root: Path):
         self.root = root
@@ -268,10 +273,10 @@ def test_guarded_update_and_stale_refusal(stock):
             "patch": {"title": "Beta guarded"},
         },
     }
-    beads.write("fx", "applyBatch", {"actor": "fixture", "items": [batch]})
+    beads.write("fx", "applyBatch", {"items": [batch]}, actor=AGENT)
     assert beads.get("fx", ids["beta"])["title"] == "Beta guarded"
     with pytest.raises(BeadsError) as stale:
-        beads.write("fx", "applyBatch", {"actor": "fixture", "items": [batch]})
+        beads.write("fx", "applyBatch", {"items": [batch]}, actor=AGENT)
     assert stale.value.code == "precondition_failed"
     assert stale.value.details["owner_error"]["expected_version"] == revision
 
@@ -298,7 +303,7 @@ def test_batch_is_rolled_back_when_its_second_item_is_refused(stock):
         },
     ]
     with pytest.raises(BeadsError) as refused:
-        beads.write("fx", "applyBatch", {"actor": "fixture", "items": items})
+        beads.write("fx", "applyBatch", {"items": items}, actor=AGENT)
     assert refused.value.details["owner_error"]["item_index"] == 1
     after = beads.get("fx", ids["alpha"])
     assert after["title"] == before["title"] and after["revision"] == before["revision"]
@@ -312,7 +317,6 @@ def test_concurrent_appends_keep_both_notes(stock):
             "fx",
             "applyBatch",
             {
-                "actor": text,
                 "items": [
                     {
                         "kind": "update",
@@ -323,6 +327,7 @@ def test_concurrent_appends_keep_both_notes(stock):
                     }
                 ],
             },
+            actor=text,
         )
 
     writers = [threading.Thread(target=append, args=(f"writer-{n}",)) for n in (1, 2)]
@@ -339,13 +344,15 @@ def test_create_and_remove_dependency(stock):
     created = beads.write(
         "fx",
         "createIssue",
-        {"actor": "fixture", "title": "Epsilon", "issue_type": "task", "priority": 2},
+        {"title": "Epsilon", "issue_type": "task", "priority": 2},
+        actor=AGENT,
     )
     assert created["id"].startswith("fx-")
     removed = beads.write(
         "fx",
         "removeDependency",
-        {"actor": "fixture", "issue_id": ids["gamma"], "depends_on_id": ids["beta"]},
+        {"issue_id": ids["gamma"], "depends_on_id": ids["beta"]},
+        actor=AGENT,
     )
     assert removed == {"removed": True}
     assert ids["gamma"] in {row["id"] for row in beads.rows("fx", view="ready")}
@@ -453,7 +460,6 @@ def test_actions_through_the_gateway_server(stock, monkeypatch):
             "project": {"project": "fx"},
             "idempotency_key": "stale-1",
             "body": {
-                "actor": "fixture",
                 "items": [
                     {
                         "kind": "update",
@@ -468,3 +474,44 @@ def test_actions_through_the_gateway_server(stock, monkeypatch):
         },
     )
     assert stale["error"]["code"] == "precondition_failed"
+
+
+def test_write_is_attributed_to_caller_never_store_identity(stock, monkeypatch):
+    beads, _, _ = stock
+    sent = []
+    request = beads._request
+
+    def record(project_id, method, path, query=None, body=None):
+        sent.append(body)
+        return request(project_id, method, path, query, body)
+
+    monkeypatch.setattr(beads, "_request", record)
+    created = beads.write(
+        "fx", "createIssue", {"title": "Zeta", "issue_type": "task", "priority": 3},
+        actor=AGENT,
+    )
+    assert created["id"].startswith("fx-")
+    assert sent == [
+        {"title": "Zeta", "issue_type": "task", "priority": 3, "actor": AGENT}
+    ]
+
+
+@pytest.mark.parametrize("actor", ["", "  "])
+def test_write_without_authenticated_actor_is_refused(stock, actor):
+    beads, _, _ = stock
+    with pytest.raises(BeadsError) as refused:
+        beads.write("fx", "createIssue", {"title": "Eta", "issue_type": "task"}, actor=actor)
+    assert refused.value.code == "invalid_request"
+
+
+def test_body_naming_another_actor_is_refused(stock):
+    beads, _, _ = stock
+    with pytest.raises(BeadsError) as refused:
+        beads.write(
+            "fx",
+            "createIssue",
+            {"actor": "fixture", "title": "Theta", "issue_type": "task"},
+            actor=AGENT,
+        )
+    assert refused.value.code == "invalid_request"
+    assert not beads.find_by_title("fx", "Theta")
