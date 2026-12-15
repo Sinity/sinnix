@@ -48,8 +48,8 @@ mkServiceModule {
       description = "Xiaomi cloud health capture sync pass";
       manager = "user";
       serviceConfig.UMask = "0077";
-      # Scheduled and recovery passes share the write-on-change state.
-      execStart = "${pkgs.util-linux}/bin/flock --exclusive ${stateDir}/sync.lock ${lib.getExe scriptPkgs.sinnix-capture-xiaomi-cloud}";
+      # The executable serializes every writer on its state's sync lock.
+      execStart = lib.getExe scriptPkgs.sinnix-capture-xiaomi-cloud;
       # Keep the writer on the registered lane and shared sync state.
       environment = {
         XIAOMI_CLOUD_LANE = laneDir;

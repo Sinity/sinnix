@@ -248,12 +248,50 @@ pending.push(
   }),
 );
 
-if (pending.length > 0) {
-  const { appendFileSync, mkdirSync } = await import("node:fs");
-  mkdirSync(LANE_DIR, { recursive: true });
-  appendFileSync(dayFile, pending.join("\n") + "\n");
+// The archive is authoritative and the seen-hash file only suppresses
+// re-appending: envelopes become durable first, then the index is replaced
+// atomically. A crash can then only cause a duplicate, never a hash that
+// suppresses an observation absent from the archive.
+const fs = await import("node:fs");
+function syncDirectory(path: string): void {
+  const fd = fs.openSync(path, "r");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
-await Bun.write(SEEN_PATH, JSON.stringify(seen, null, 2) + "\n");
+if (pending.length > 0) {
+  fs.mkdirSync(LANE_DIR, { recursive: true });
+  const fd = fs.openSync(dayFile, "a+");
+  try {
+    // A torn final line from an interrupted pass is kept as it is, but
+    // terminated, so the next envelope starts on a line of its own.
+    const size = fs.fstatSync(fd).size;
+    let prefix = "";
+    if (size > 0) {
+      const last = Buffer.alloc(1);
+      fs.readSync(fd, last, 0, 1, size - 1);
+      if (last[0] !== 0x0a) prefix = "\n";
+    }
+    fs.writeSync(fd, prefix + pending.join("\n") + "\n");
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  syncDirectory(LANE_DIR);
+}
+fs.mkdirSync(STATE_DIR, { recursive: true });
+const seenTemporary = `${SEEN_PATH}.tmp-${process.pid}`;
+const seenFd = fs.openSync(seenTemporary, "w", 0o600);
+try {
+  fs.writeSync(seenFd, JSON.stringify(seen, null, 2) + "\n");
+  fs.fsyncSync(seenFd);
+} finally {
+  fs.closeSync(seenFd);
+}
+fs.renameSync(seenTemporary, SEEN_PATH);
+syncDirectory(STATE_DIR);
 
 console.log(
   `capture-xiaomi-cloud: appended=${appended} unchanged=${unchanged} failures=${failures} sids=${[...bandSids].join(",") || "-"} -> ${dayFile}`,

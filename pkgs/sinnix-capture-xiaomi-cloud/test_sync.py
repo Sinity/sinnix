@@ -109,6 +109,34 @@ export class MiHealthClient {
             assert result.returncode != 0 and receipt["failures"] == 8
             assert not any(row["kind"].startswith("vendor_raw_") for row in data)
             assert not (state / "credential-expired").exists()
+    # An interrupted earlier append left a torn final line: it is kept, and
+    # every envelope of the next pass still lands on a parseable line.
+    state = root / "state-torn"
+    state.mkdir()
+    lane = root / "lane-torn"
+    lane.mkdir()
+    torn = '{"kind":"torn","da'
+    (lane / "xiaomi-cloud-20261016.jsonl").write_text('{"kind":"prior"}\n' + torn)
+    result = subprocess.run(
+        [bun, "run", str(root / "xiaomi-sync.ts")],
+        env={
+            **os.environ,
+            "IMPORTED": str(root / "imported"),
+            "XIAOMI_CLOUD_STATE": str(state),
+            "XIAOMI_CLOUD_LANE": str(lane),
+            "ROWS": "2",
+            "WINDOWS": str(root / "windows-torn"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = (lane / "xiaomi-cloud-20261016.jsonl").read_text().splitlines()
+    assert lines[:2] == ['{"kind":"prior"}', torn]
+    assert len(lines) > 3 and all(json.loads(line) for line in lines[2:])
+    assert json.loads((state / "seen-hashes.json").read_text())
+    assert not list(state.glob("seen-hashes.json.tmp-*"))
 print(
     "Recovery bounds, valid history revisions, capped-response refusal and prior state preservation passed"
 )

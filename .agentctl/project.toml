@@ -249,7 +249,7 @@ timeout_seconds = 420
 
 [operations.xiaomi_cloud_backfill]
 description = "Recover the last 35 days of Xiaomi vendor history through the normal collector"
-exec = ["flock", "--exclusive", "/realm/state/xiaomi-witness/sync.lock", "env", "XIAOMI_CLOUD_WINDOW_DAYS=35", "sinnix", "capture-xiaomi-cloud"]
+exec = ["env", "XIAOMI_CLOUD_WINDOW_DAYS=35", "sinnix", "capture-xiaomi-cloud"]
 pool = "normal"
 timeout_seconds = 1800
 

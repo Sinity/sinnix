@@ -7,6 +7,7 @@
   bun,
   makeWrapper,
   python3,
+  util-linux,
 }:
 
 stdenvNoCC.mkDerivation {
@@ -45,8 +46,17 @@ stdenvNoCC.mkDerivation {
       --replace-fail \
         'const XIAOMI_REQUEST_TIMEOUT_MS = 30_000;' \
         'const XIAOMI_REQUEST_TIMEOUT_MS = 120_000;'
-    makeWrapper ${lib.getExe bun} $out/bin/sinnix-capture-xiaomi-cloud \
-      --add-flags "run $out/share/sinnix-capture-xiaomi-cloud/xiaomi-sync.ts"
+    # Every writer (timer, backfill, manual run) shares one lock on the
+    # sync state, taken here rather than by each caller.
+    cat > $out/bin/sinnix-capture-xiaomi-cloud <<EOF
+    #!${stdenvNoCC.shell}
+    set -eu
+    state="\''${XIAOMI_CLOUD_STATE:-/realm/state/xiaomi-witness}"
+    mkdir -p "\$state"
+    exec ${util-linux}/bin/flock --exclusive "\$state/sync.lock" \\
+      ${lib.getExe bun} run $out/share/sinnix-capture-xiaomi-cloud/xiaomi-sync.ts "\$@"
+    EOF
+    chmod +x $out/bin/sinnix-capture-xiaomi-cloud
     makeWrapper ${lib.getExe bun} $out/bin/sinnix-xiaomi-cloud-login \
       --add-flags "run $out/share/sinnix-capture-xiaomi-cloud/xiaomi-login.ts"
     runHook postInstall
