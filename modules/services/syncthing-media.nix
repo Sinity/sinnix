@@ -6,6 +6,7 @@
 {
   mkServiceModule,
   lib,
+  privateFacts,
   ...
 }@args:
 mkServiceModule {
@@ -39,10 +40,16 @@ mkServiceModule {
         settings = {
           devices.redmi-note-11 = {
             id = "AKGRD25-3B56PTM-ANHPZ4B-HFL7VWF-QDP3OOJ-HSSWVBK-6XAZPRQ-5PVOZQY";
-            addresses = [
-              "tcp://100.111.240.107:22000"
-              "quic://100.111.240.107:22000"
-            ];
+            # The tailnet address is a private fact; without it Syncthing
+            # falls back to discovery.
+            addresses =
+              if privateFacts ? tailnet.phoneAddress then
+                [
+                  "tcp://${privateFacts.tailnet.phoneAddress}:22000"
+                  "quic://${privateFacts.tailnet.phoneAddress}:22000"
+                ]
+              else
+                [ "dynamic" ];
           };
           devices.quest-3 = {
             id = "ZB4K2DB-SXJRE2T-CCVTEAZ-HHQLNJ5-T2UJLZB-CZ2I5A6-QPK5NJ5-G2GFGAO";

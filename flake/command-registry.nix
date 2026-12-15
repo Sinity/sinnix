@@ -101,6 +101,11 @@ let
       echo "sinnix: secret declaration manifest is not readable: $SINNIX_SECRET_DECLARATIONS" >&2
       exit 66
     fi
+    export SINNIX_PRIVATE_FACTS="''${SINNIX_PRIVATE_FACTS:-/realm/state/secrets/sinnix/facts.json}"
+    if [[ ! -r "$SINNIX_PRIVATE_FACTS" ]]; then
+      echo "sinnix: private facts are not readable: $SINNIX_PRIVATE_FACTS" >&2
+      exit 66
+    fi
   '';
   # Both jobs use the shell's immutable source. Only reading the deployment
   # input needs impure evaluation. Nix keys its normal flake evaluation cache
@@ -115,6 +120,7 @@ let
         (import ${./host-input.nix}).snapshot
           (builtins.getEnv "SINNIX_DEV_SHELL_REV")
           (import ${./secret-declarations.nix} { })
+          (import ${./private-facts.nix} { })
       ')
       append_override_arg host-input "path:$_host_input"
       echo "sinnix: source $_invoke_flake_dir at $SINNIX_DEV_SHELL_REV" >&2

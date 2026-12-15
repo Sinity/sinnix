@@ -3,10 +3,10 @@
 # each age path copies the ciphertext exactly as agenix interpolation does.
 {
   snapshot =
-    revision: declarations:
+    revision: declarations: facts:
     builtins.toFile "sinnix-host.json" (
       builtins.toJSON {
-        inherit revision;
+        inherit revision facts;
         files = builtins.mapAttrs (
           _: declaration:
           let

@@ -1,4 +1,12 @@
-{ pkgs, ... }:
+{
+  pkgs,
+  lib,
+  privateFacts,
+  ...
+}:
+let
+  tailnet = privateFacts.tailnet or { };
+in
 {
   system.stateVersion = "24.05";
 
@@ -33,10 +41,14 @@
     termux-reload-settings.enable = true;
   };
 
-  networking.hosts."100.114.9.64" = [
-    "sinnix-prime"
-    "sinnix-prime.tail895743.ts.net"
-  ];
+  # The userland resolver has no MagicDNS; the address comes from the
+  # private facts that `sinnix-phone nix-switch` supplies.
+  networking.hosts = lib.optionalAttrs (tailnet ? primeAddress) {
+    ${tailnet.primeAddress} = [
+      "sinnix-prime"
+    ]
+    ++ lib.optional (tailnet ? domain) "sinnix-prime.${tailnet.domain}";
+  };
 
   home-manager.config = {
     home.stateVersion = "24.05";

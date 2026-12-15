@@ -1688,8 +1688,17 @@ nix-switch)
     revision=$(git -C "$sinnix_dir" rev-parse origin/master)
     flake_ref="github:Sinity/sinnix/$revision#redmi-note-11"
   fi
+  # The public revision carries no tailnet addresses: push the private facts
+  # and override the flake's empty host-input with them.
+  facts_file="${SINNIX_PRIVATE_FACTS:-/realm/state/secrets/sinnix/facts.json}"
+  host_input=/data/data/com.termux.nix/files/home/.sinnix-host-input.json
+  host_input_local="$(mktemp)"
+  jq '{facts: .}' "$facts_file" >"$host_input_local"
+  adb_any push "$host_input_local" /data/local/tmp/sinnix-host-input.json >/dev/null
+  rm -f "$host_input_local"
+  adb_shell_args su 0 -c "cp /data/local/tmp/sinnix-host-input.json $host_input && rm /data/local/tmp/sinnix-host-input.json && chown $NIX_APP_UID:$NIX_APP_UID $host_input && chmod 600 $host_input"
   adb_shell_args su "$NIX_APP_UID" -c \
-    "$(sinnix-remote-command env TMPDIR=/data/data/com.termux.nix/files/usr/tmp /data/data/com.termux.nix/files/usr/bin/login nix-on-droid switch --flake "$flake_ref")"
+    "$(sinnix-remote-command env TMPDIR=/data/data/com.termux.nix/files/usr/tmp /data/data/com.termux.nix/files/usr/bin/login nix-on-droid switch --flake "$flake_ref" --override-input host-input "path:$host_input")"
   nix_userland_fix_labels
   adb_shell_args su "$NIX_APP_UID" -c \
     '/data/data/com.termux.nix/files/usr/bin/login nvim --version' | head -n 1

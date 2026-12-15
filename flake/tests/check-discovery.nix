@@ -286,6 +286,8 @@
               ${builtins.head commands} --no-build
             printf '{ }\n' > "$TMPDIR/secret-declarations.nix"
             export SINNIX_SECRET_DECLARATIONS="$TMPDIR/secret-declarations.nix"
+            printf '{}\n' > "$TMPDIR/private-facts.json"
+            export SINNIX_PRIVATE_FACTS="$TMPDIR/private-facts.json"
             export PATH="${fakeSudo}/bin:$PATH"
             check_activation() {
               name="$1"
@@ -295,6 +297,10 @@
               : > "$ACTIVATION_LOG"
               status=0
               SINNIX_SECRET_DECLARATIONS="$TMPDIR/missing-secret-declarations.nix" "$command" || status=$?
+              test "$status" = 66
+              test ! -s "$ACTIVATION_LOG"
+              status=0
+              SINNIX_PRIVATE_FACTS="$TMPDIR/missing-private-facts.json" "$command" || status=$?
               test "$status" = 66
               test ! -s "$ACTIVATION_LOG"
 

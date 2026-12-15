@@ -30,6 +30,7 @@ in
         (import ./host-input.nix).declarations hostInput.files
       else
         import ./secret-declarations.nix { };
+    privateFacts = hostInput.facts or (import ./private-facts.nix { });
   };
 
   hosts = {

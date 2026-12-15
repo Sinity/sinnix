@@ -51,6 +51,7 @@ let
     # Tests explicitly declare no private host inputs; secret tests inject
     # their own public synthetic declarations.
     secretDeclarations = { };
+    privateFacts = { };
   };
 
   # Mock filesystem roots for test VMs (prevents real FS dependencies)
