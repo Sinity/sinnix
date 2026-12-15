@@ -308,6 +308,9 @@
       discovery = {
         # The operator's Chrome profile, outside Chromium's default locations.
         inputs.chromium = [ "${config.users.users.${config.sinnix.user.name}.home}/.config/chrome-ws" ];
+        # The keyboard logger writes its day files under logs/, below the
+        # keylog lane Sinex finds through the layout file.
+        inputs.keylog = [ "${realm}/activity/desktop/keyboard/logs" ];
         layoutFile = ../../pkgs/sinnix-lib/sinnix_lib/filesystem-layout.json;
         inputRoots = {
           realm = [ realm ];

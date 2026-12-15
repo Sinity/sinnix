@@ -34,8 +34,11 @@ LOCK_WAIT_SECONDS = 3 * 60 * 60
 
 
 def _age(path: Path, now: float) -> float | None:
+    """The receipt's age. A receipt published as a link (Sinex's
+    latest-complete.json) counts from the link, whose target the operator
+    may not be able to read."""
     try:
-        return now - Path(path).stat().st_mtime
+        return now - Path(path).lstat().st_mtime
     except OSError:
         return None
 

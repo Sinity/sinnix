@@ -91,10 +91,21 @@ def test_report_names_each_dataset_without_a_current_copy_or_check(realm, capfd)
         if name != "realm" and not any(copy["current"] for copy in state["copies"])
     )
 
+    # A receipt published as a link counts from the link itself, even when
+    # its target cannot be read.
+    marker = Path(dataset["copies"][0]["path"])
+    target = marker.with_name("unreadable-target")
+    marker.rename(target)
+    marker.symlink_to(target)
+    target.chmod(0)
+    states = {state["dataset"]: state for state in custody.report(config, time.time())}
+    assert states["realm"]["copies"][0]["current"]
+    target.chmod(0o644)
+
     # A copy older than its budget is not a current copy, whatever its checks.
     marker = Path(dataset["copies"][0]["path"])
     old = now - dataset["copies"][0]["max_age_seconds"] - 60
-    os.utime(marker, (old, old))
+    os.utime(marker, (old, old), follow_symlinks=False)
     states = {state["dataset"]: state for state in custody.report(config, now)}
     assert states["realm"]["verdict"] == "no-current-copy"
     capfd.readouterr()
