@@ -45,3 +45,47 @@ in-page browser state, and cached key unlocks end with the old processes.
 Temporary files in `/tmp` disappear and boot sets agent scratch directories
 aside. Kitty windows managed by the WeeChat scratchpad start through their
 own service.
+
+## Cutover
+
+A migration that must stop the agent writers (for example moving a store
+they write) runs through the session tool, so the interruption is planned:
+
+```bash
+sinnix-desktop-session cutover --sudo \
+  --preflight 'test -d /new/store' --message 'Storage moved; continue.' \
+  -- sudo -n /path/to/migrate --apply
+```
+
+The command runs its preflight commands, then starts a transient user unit
+(`sinnix-cutover-<id>.service`, collected when it ends) and returns. The
+calling agent is usually one of the writers, so the work cannot stay in its
+process. Inside the unit:
+
+1. Every preflight command runs again with the unit's own privileges and
+   paths (`--sudo` adds `sudo -n true`). If one fails, no agent is touched.
+2. A desktop notification names the migration and asks the operator not to
+   resume the conversations by hand.
+3. Each foreground Claude Code or Codex session in Kitty gets SIGTERM and
+   `--grace` seconds (30 by default) to exit. A process that has already
+   exited, or whose process ID now belongs to another process, counts as
+   `already-exited`. A process that outlives the grace period is reported
+   and left running, and the migration does not start.
+4. The stopped sessions' terminals get a sane line discipline and leave the
+   alternate screen, mouse reporting and Kitty keyboard modes.
+5. The migration runs. Its outcome (`succeeded`, `failed` with the exit
+   code, or `interrupted` with the signal) is recorded apart from each
+   agent's stop and continuation outcomes.
+6. Each stopped conversation is resumed once in its own pane with the
+   message followed by the cutover's result and receipt path. With
+   `--reboot` and a successful migration the conversations are written into
+   a snapshot taken before they stopped and the host reboots; the restore
+   after login resumes them with the message.
+
+While the unit runs, it holds a lock that ends with its process: the minute
+snapshot skips instead of recording the stopped panes, and restored panes
+open a shell instead of resuming. The receipt
+`${XDG_STATE_HOME:-$HOME/.local/state}/sinnix/session/cutover-<id>.json`
+keeps the last three cutovers. The migration owns its own preflight,
+rollback and authority switch; a failed or interrupted migration leaves the
+agents to continue against whatever authority it left in place.

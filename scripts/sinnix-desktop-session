@@ -6,15 +6,20 @@
 """Snapshot only the data needed to reopen windows, conversations and jobs."""
 
 import argparse
+import fcntl
 import json
 import os
 import re
+import select
 import shlex
+import signal
 import stat
 import subprocess
 import sys
+import termios
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from sinnix_lib.atomic import atomic_publish
@@ -218,6 +223,9 @@ def terminal_details(window, rows, claude, proc):
         # An agent launched as a background shell job does not own the pane.
         if SESSION_ID.fullmatch(session) and fields[2] == fields[5]:
             restore.update(cwd=cwd or restore["cwd"], agent=harness, session=session)
+            # A cutover stops this exact process: the start time tells a
+            # reused process ID apart.
+            restore["process"] = {"pid": pid, "start": fields[19]}
             break
     return restore
 
@@ -292,6 +300,11 @@ def active_jobs():
 
 
 def snapshot(root, boot, proc, runtime):
+    if cutover_active(runtime):
+        # Stopped agents would vanish from the newest snapshot, and a reboot
+        # restores the newest one. The cutover publishes its own.
+        print("A cutover owns the agent sessions; snapshot skipped.")
+        return
     call("systemctl", "--user", "is-active", "graphical-session.target")
     clients = json.loads(call("hyprctl", "-j", "clients"))
     rows = proc_rows(proc)
@@ -412,6 +425,8 @@ def kitty_session(window, executable):
                 pane.get("session", "")
             ):
                 argv.extend([pane["agent"], pane["session"]])
+                if message := pane.get("continue_with"):
+                    argv.append(f"--message={single_line(message)}")
             title = single_line(pane["title"]).replace("$", "$$")
             if title:
                 argv.insert(0, f"--title={title}")
@@ -419,7 +434,17 @@ def kitty_session(window, executable):
     return "\n".join(lines) + "\n"
 
 
-def reopen_terminal(cwd, harness, session):
+def resume_words(harness, session, message=None):
+    return [*RESUME[harness], session, *([message] if message else [])]
+
+
+def reopen_terminal(cwd, harness, session, message=None, runtime=None):
+    if harness and runtime is not None and cutover_active(runtime):
+        print(
+            "A cutover owns the agent sessions. Resume this conversation after it reports completion.",
+            flush=True,
+        )
+        harness = None
     try:
         os.chdir(cwd or Path.home())
     except OSError:
@@ -432,7 +457,7 @@ def reopen_terminal(cwd, harness, session):
     shell = str(Path.home() / ".local/bin/sinnix-captured-shell")
     argv = [shell]
     if harness and SESSION_ID.fullmatch(session):
-        resume = shlex.join([*RESUME[harness], session])
+        resume = shlex.join(resume_words(harness, session, message))
         argv.extend(["-ic", f'{resume}; exec "$SHELL"'])
     os.execv(shell, argv)
 
@@ -609,6 +634,339 @@ def restore(root, boot, runtime, executable):
         )
 
 
+# --- Cutover: stop the agent writers for a migration and continue them ----
+#
+# The cutover runs as a transient user unit, because the agent that asks for
+# it is one of the writers it stops. The unit holds a kernel lock for its own
+# lifetime: while it is held, snapshots and restored panes do not resume the
+# stopped conversations, and the lock ends with the process however it ends.
+
+CUTOVER_GRACE = 30
+# Leave the alternate screen, show the cursor, stop mouse and bracketed-paste
+# reporting, reset Kitty's keyboard flags and attributes.
+TERMINAL_RESET = (
+    "\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l"
+    "\x1b[?2004l\x1b[=0;1u\x1b[0m\r\n"
+)
+
+
+def cutover_lock(runtime):
+    return runtime / "sinnix-desktop-session" / "cutover.lock"
+
+
+@contextmanager
+def cutover_hold(runtime):
+    path = cutover_lock(runtime)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(path, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def cutover_active(runtime):
+    path = cutover_lock(runtime)
+    if not path.exists():
+        return False
+    with open(path, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def live_agents(runtime, proc):
+    """Interactive agent panes: Kitty socket, window, process, terminal."""
+    rows = proc_rows(proc)
+    claude = {
+        pid: (session, cwd)
+        for pid, session, cwd in claude_processes(claude_config_dir(), proc)
+    }
+    agents = []
+    for kitty_pid, instance in kitty_inventory(runtime):
+        for window in instance:
+            for tab in window["tabs"]:
+                for pane in tab["windows"]:
+                    details = terminal_details(pane, rows, claude, proc)
+                    if "process" not in details:
+                        continue
+                    pid = details["process"]["pid"]
+                    try:
+                        terminal = os.readlink(proc / str(pid) / "fd/0")
+                    except OSError:
+                        terminal = ""
+                    agents.append(
+                        {
+                            **details,
+                            "socket": str(runtime / f"kitty-{kitty_pid}"),
+                            "window_id": pane.get("id"),
+                            "terminal": terminal,
+                        }
+                    )
+    return agents
+
+
+def same_process(proc, process):
+    fields = stat_fields(proc, process["pid"])
+    return bool(fields) and len(fields) > 19 and fields[19] == process["start"]
+
+
+def stop_agent(proc, process, grace):
+    """SIGTERM the recorded process and wait for it; never escalate."""
+    try:
+        handle = os.pidfd_open(process["pid"])
+    except ProcessLookupError:
+        return "already-exited"
+    try:
+        # Checked after the descriptor pins the process: a reused ID is
+        # another process and is left alone.
+        if not same_process(proc, process):
+            return "already-exited"
+        try:
+            signal.pidfd_send_signal(handle, signal.SIGTERM)
+        except ProcessLookupError:
+            return "already-exited"
+        ready, _, _ = select.select([handle], [], [], grace)
+        return "stopped" if ready else "still-running"
+    finally:
+        os.close(handle)
+
+
+def restore_terminal(path):
+    """Return the stopped agent's terminal to a usable line discipline."""
+    if not path.startswith("/dev/pts/"):
+        return f"unavailable: {path or 'no terminal'} is not a pseudo-terminal"
+    try:
+        handle = os.open(path, os.O_RDWR | os.O_NOCTTY)
+    except OSError as error:
+        return f"unavailable: {error.strerror}"
+    try:
+        attributes = termios.tcgetattr(handle)
+        attributes[0] |= termios.ICRNL
+        attributes[1] |= termios.OPOST | termios.ONLCR
+        attributes[3] |= termios.ECHO | termios.ICANON | termios.ISIG | termios.IEXTEN
+        termios.tcsetattr(handle, termios.TCSANOW, attributes)
+        os.write(handle, TERMINAL_RESET.encode())
+        restored = termios.tcgetattr(handle)[3]
+    except OSError as error:
+        return f"unavailable: {error.strerror}"
+    finally:
+        os.close(handle)
+    wanted = termios.ECHO | termios.ICANON
+    return "restored" if restored & wanted == wanted else "unavailable: modes did not apply"
+
+
+def run_commands(commands):
+    """Run each command; return the first failure's description or None."""
+    for argv in commands:
+        try:
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL)
+        except OSError as error:
+            return f"{shlex.join(argv)}: {error.strerror}"
+        if result.returncode:
+            return f"{shlex.join(argv)} exited {result.returncode}"
+    return None
+
+
+def migration_outcome(argv):
+    try:
+        code = subprocess.run(argv, stdin=subprocess.DEVNULL).returncode
+    except OSError as error:
+        return {"status": "not-started", "reason": error.strerror}
+    if code == 0:
+        return {"status": "succeeded"}
+    if code < 0:
+        return {"status": "interrupted", "signal": signal.Signals(-code).name}
+    return {"status": "failed", "exit_code": code}
+
+
+def resume_in_place(agent, message):
+    words = shlex.join(resume_words(agent["agent"], agent["session"], message))
+    target = ("kitten", "@", "--to", f"unix:{agent['socket']}")
+    try:
+        call(*target, "send-text", "--match", f"id:{agent['window_id']}", words + "\r")
+        return {"status": "resumed-in-place"}
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        pass
+    # The pane closed with its agent: open the conversation in a new tab.
+    try:
+        call(
+            *target,
+            "launch",
+            "--type=tab",
+            f"--cwd={agent['cwd'] or Path.home()}",
+            *resume_words(agent["agent"], agent["session"], message),
+        )
+        return {"status": "resumed-in-new-tab"}
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        return {"status": "not-resumed", "reason": single_line(str(error))}
+
+
+def notify(title, body):
+    try:
+        call("notify-send", "--", title, body)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        print(f"{title}: {body}", file=sys.stderr)
+
+
+def run_cutover(plan, root, boot, runtime, proc, reboot=None):
+    """Preflight, stop, migrate, then continue each stopped conversation once.
+
+    Nothing is signalled before every preflight command succeeds inside this
+    unit, where privileges and paths are the migration's own. A process that
+    outlives its grace period is reported, not killed, and the migration does
+    not start.
+    """
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    receipt_path = root / f"cutover-{plan['id']}.json"
+    receipt = {"id": plan["id"], "boot_id": boot, "migration": None, "agents": []}
+
+    def publish(status):
+        receipt["status"] = status
+        put_json(receipt_path, receipt)
+
+    with cutover_hold(runtime) as held:
+        if not held:
+            publish("another-cutover-active")
+            return 1
+        publish("preflight")
+        if failure := run_commands(plan["preflight"]):
+            receipt["preflight"] = failure
+            publish("preflight-failed")
+            notify("Cutover not started", f"Preflight failed: {failure}")
+            return 1
+        agents = live_agents(runtime, proc)
+        saved = None
+        if plan["reboot"]:
+            # Captured before any agent stops; it carries the conversations.
+            saved = {"captured_ns": time.time_ns()}
+            clients = json.loads(call("hyprctl", "-j", "clients"))
+            rows = proc_rows(proc)
+            claude = {
+                pid: (session, cwd)
+                for pid, session, cwd in claude_processes(claude_config_dir(), proc)
+            }
+            saved["kitty"] = kitty_windows(
+                kitty_inventory(runtime), clients, rows, claude, proc
+            )
+        notify(
+            "Cutover started",
+            f"Stopping {len(agents)} agent sessions for: {shlex.join(plan['migrate'])}. "
+            "Do not resume them; the cutover continues each one when it ends.",
+        )
+        for agent in agents:
+            outcome = stop_agent(proc, agent["process"], plan["grace"])
+            receipt["agents"].append(
+                {
+                    "agent": agent["agent"],
+                    "session": agent["session"],
+                    "stop": outcome,
+                }
+            )
+            publish("stopping")
+            if outcome == "still-running":
+                break
+        stopped = [
+            (agent, row)
+            for agent, row in zip(agents, receipt["agents"])
+            if row["stop"] != "still-running"
+        ]
+        for agent, row in stopped:
+            row["terminal"] = restore_terminal(agent["terminal"])
+        if len(stopped) < len(receipt["agents"]):
+            status = "stop-incomplete"
+        else:
+            publish("migrating")
+            receipt["migration"] = migration_outcome(plan["migrate"])
+            status = f"migration-{receipt['migration']['status']}"
+        message = " ".join(
+            filter(
+                None,
+                [plan["message"], f"Cutover {plan['id']} ended: {status}. Receipt: {receipt_path}"],
+            )
+        )
+        if saved is not None and status == "migration-succeeded":
+            for window in saved["kitty"]:
+                for tab in window["tabs"]:
+                    for pane in tab["panes"]:
+                        if pane.get("agent"):
+                            pane["continue_with"] = message
+            put_json(
+                root / f"snapshot-{time.time_ns()}-{boot}.json",
+                {
+                    "boot_id": boot,
+                    **saved,
+                    "chrome": False,
+                    "jobs": [],
+                    "errors": [],
+                },
+            )
+            for row in receipt["agents"]:
+                row["continuation"] = {"status": "after-reboot"}
+            publish(status)
+            try:
+                (reboot or (lambda: call("systemctl", "reboot")))()
+                return 0
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+                receipt["reboot"] = single_line(str(error))
+        for agent, row in stopped:
+            row["continuation"] = resume_in_place(agent, message)
+        publish(status)
+    for expired in sorted(root.glob("cutover-*.json"), reverse=True)[
+        SNAPSHOTS_TO_KEEP:
+    ]:
+        expired.unlink()
+    notify("Cutover ended", f"{status}. Receipt: {receipt_path}")
+    return 0 if status == "migration-succeeded" else 1
+
+
+def start_cutover(args, runtime):
+    """Preflight here for quick feedback, then run the cutover detached."""
+    preflight = [shlex.split(command) for command in args.preflight]
+    if args.sudo:
+        preflight.insert(0, ["sudo", "-n", "true"])
+    if failure := run_commands(preflight):
+        sys.exit(f"Cutover not started: preflight failed: {failure}")
+    if cutover_active(runtime):
+        sys.exit("Cutover not started: another cutover is running.")
+    plan = {
+        "id": str(time.time_ns()),
+        "preflight": preflight,
+        "migrate": args.migrate,
+        "grace": args.grace,
+        "reboot": args.reboot,
+        "message": args.message,
+    }
+    directory = runtime / "sinnix-desktop-session"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    path = directory / f"cutover-{plan['id']}.plan.json"
+    put_json(path, plan)
+    unit = f"sinnix-cutover-{plan['id']}"
+    environment = [
+        f"--setenv={name}={os.environ[name]}"
+        for name in ("PATH", "CLAUDE_CONFIG_DIR", "XDG_STATE_HOME")
+        if name in os.environ
+    ]
+    call(
+        "systemd-run",
+        "--user",
+        "--collect",
+        f"--unit={unit}",
+        "--description=Desktop session cutover",
+        *environment,
+        "--",
+        sys.executable,
+        os.path.abspath(__file__),
+        "cutover-run",
+        str(path),
+    )
+    print(f"Cutover {plan['id']} runs as {unit}.service; receipt under {state_dir()}.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     verbs = parser.add_subparsers(dest="verb", required=True)
@@ -619,9 +977,31 @@ def main():
     terminal.add_argument("cwd")
     terminal.add_argument("harness", choices=RESUME, nargs="?")
     terminal.add_argument("session", nargs="?")
+    terminal.add_argument("--message")
+    cutover = verbs.add_parser(
+        "cutover", help="stop agent sessions, run a migration, continue them"
+    )
+    cutover.add_argument("--preflight", action="append", default=[])
+    cutover.add_argument("--sudo", action="store_true")
+    cutover.add_argument("--grace", type=float, default=CUTOVER_GRACE)
+    cutover.add_argument("--reboot", action="store_true")
+    cutover.add_argument("--message")
+    cutover.add_argument("migrate", nargs="+")
+    cutover_run = verbs.add_parser("cutover-run")
+    cutover_run.add_argument("plan", type=Path)
     args = parser.parse_args()
     if args.verb == "terminal":
-        reopen_terminal(args.cwd, args.harness, args.session or "")
+        reopen_terminal(
+            args.cwd, args.harness, args.session or "", args.message, runtime_dir()
+        )
+    elif args.verb == "cutover":
+        start_cutover(args, runtime_dir())
+    elif args.verb == "cutover-run":
+        plan = get_json(args.plan)
+        args.plan.unlink(missing_ok=True)
+        sys.exit(
+            run_cutover(plan, state_dir(), current_boot(), runtime_dir(), Path("/proc"))
+        )
     elif args.verb == "snapshot":
         snapshot(state_dir(), current_boot(), Path("/proc"), runtime_dir())
     else:

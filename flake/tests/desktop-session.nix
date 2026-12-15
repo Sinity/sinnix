@@ -68,6 +68,7 @@
                 cp ${../../scripts/sinnix-desktop-session} scripts/sinnix-desktop-session
                 cp ${../../scripts/sinnix-reboot} scripts/sinnix-reboot
                 cp ${../../pkgs/sinnix-desktop-session/tests/test_restore.py} pkgs/sinnix-desktop-session/tests/test_restore.py
+                cp ${../../pkgs/sinnix-desktop-session/tests/test_cutover.py} pkgs/sinnix-desktop-session/tests/test_cutover.py
                 export HOME="$TMPDIR/home"
                 mkdir -m 700 "$HOME"
                 python3 -m pytest -q pkgs/sinnix-desktop-session/tests

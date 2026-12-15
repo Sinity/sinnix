@@ -193,6 +193,10 @@ def test_snapshot_restore_native_session_grammar(tmp_path, monkeypatch, desktop)
     snapshot = session.read_snapshot(root, PREVIOUS)
     assert [w["workspace"] for w in snapshot["kitty"]] == [3, 7, 3]
     assert snapshot["kitty"][0]["geometry"] == {"at": [1, 2], "size": [3, 4]}
+    assert snapshot["kitty"][0]["tabs"][0]["panes"][0]["process"] == {
+        "pid": 33,
+        "start": "0",
+    }
     assert snapshot["chrome"]
     assert len(snapshot["jobs"]) == 4
     assert (next(root.glob("snapshot-*.json")).stat().st_mode & 0o777) == 0o600
