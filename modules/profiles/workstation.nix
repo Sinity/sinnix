@@ -190,8 +190,9 @@ in
         # since MemAvailable already counts reclaimable cache.
 
         # systemd-oomd watches disposable agent work only: agent-tool.slice
-        # and the build pools' slices carry ManagedOOMMemoryPressure
-        # (runtime-defaults; measure, system-build and agent-service are not).
+        # and the slices of pools declared disposable in
+        # sinnix.services.agentctl.pools carry ManagedOOMMemoryPressure
+        # (runtime-defaults; agent CLIs, services and measurements do not).
         # At agent.slice's ceiling reclaim can thrash for hours without the
         # kernel killer firing (2026-12-14), so a stalled agent cgroup is
         # killed on pressure. No root, system or user-wide slice is watched,

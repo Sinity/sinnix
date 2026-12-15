@@ -403,12 +403,14 @@ in the running daemon, keeping every task and pause; restarting pueued instead
 would mark running tasks killed. Each pool's units run in a slice
 `agent-ctl-<pool>.slice` under `agent-ctl.slice`, inside `agent.slice`, whose
 priority it shares with interactive agents and their tools
-([resource control](resource-control.md)). The slices carry no policy of
-their own. pueued and the wrappers are outside `agent.slice`, in
+([resource control](resource-control.md)). A pool declared `disposable`
+has its slice watched by systemd-oomd; the others (agent CLIs, services,
+measurements, system builds) never are. A pueue group the host does not
+declare runs in `agent-ctl-normal.slice`. pueued and the wrappers are outside `agent.slice`, in
 `pueued.service`.
 
-A pool declares a `parallel` width; 0, the default for every pool except
-`measure` and `system-build`, runs every ready job. `measure` runs one job at
+A pool declares a `parallel` width; 0 runs every ready job. The building
+pools `normal`, `bulk` and `compile` run a few at a time. `measure` runs one job at
 a time so a measurement has no other measurement beside it, and
 `system-build` one so builds and activations stay ordered. Applying pool
 settings changes widths without restarting the daemon or its running jobs.

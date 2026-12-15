@@ -305,11 +305,12 @@ in
         let
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
           queueDaemon = hm.systemd.user.services.pueued;
+          userSlices = agentToolsRuntimeConfig.sinnix.runtime.inventory.slices.user;
         in
         # Agent work is what reclaim takes first: no agent slice carries a
         # memory protection (docs/resource-control.md).
-        assert lib.assertMsg (lib.all (name: !(runtimeDefaults.slices.user.${name} ? MemoryLow)) (
-          lib.filter (lib.hasPrefix "agent") (lib.attrNames runtimeDefaults.slices.user)
+        assert lib.assertMsg (lib.all (name: !(userSlices.${name} ? MemoryLow)) (
+          lib.filter (lib.hasPrefix "agent") (lib.attrNames userSlices)
         )) "agent slices must carry no memory protection";
         # The queue daemon's unit, which also holds every job's wrapper, is
         # outside agent work: an out-of-memory kill there leaves the

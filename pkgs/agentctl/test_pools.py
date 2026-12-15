@@ -175,7 +175,14 @@ def test_a_configuration_declaring_no_pools_is_refused(
 
 @pytest.mark.parametrize(
     "declaration",
-    [{"pytest": 0}, {"pytest": "1"}, {"pytest": True}, {"Pytest": 1}, {"pytest": -1}],
+    [
+        {"pytest": 0},
+        {"pytest": "1"},
+        {"pytest": True},
+        {"Pytest": 1},
+        {"pytest": -1},
+        {"pytest": {"parallel": 1, "disposable": "yes"}},
+    ],
 )
 def test_an_invalid_declaration_is_refused(
     declaration: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

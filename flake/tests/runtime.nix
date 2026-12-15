@@ -589,15 +589,64 @@ in
           agent = host.systemd.user.slices.agent.sliceConfig;
           tools = host.systemd.user.slices.agent-tool.sliceConfig;
           gateway = services.sinnix-agent-gateway-mcp.Service;
+          inherit (host.sinnix.services.agentctl) pools;
+          # "24G", "512M" -> bytes, for comparing bounds by relation.
+          bytes =
+            size:
+            let
+              unit = lib.substring (lib.stringLength size - 1) 1 size;
+              number = lib.toInt (lib.removeSuffix unit size);
+            in
+            number * { K = 1024; M = 1048576; G = 1073741824; }.${unit};
+          # The per-command scope is set on the command line of
+          # scripts/agent-tool-command, and a job's default ceiling in run.py.
+          scopeSetting =
+            name:
+            lib.head (
+              builtins.match ".*-p ${name}=([0-9]+[KMG]).*" (
+                builtins.readFile ../../scripts/agent-tool-command
+              )
+            );
+          toolScope = {
+            MemoryMax = scopeSetting "MemoryMax";
+            MemorySwapMax = scopeSetting "MemorySwapMax";
+          };
+          jobDefaultMemoryMax = lib.head (
+            builtins.match ''.*"MemoryMax=([0-9]+[KMG])".*'' (
+              builtins.readFile ../../pkgs/agentctl/agentctl/run.py
+            )
+          );
         in
+        assert lib.assertMsg ((agent.MemoryHigh or "infinity") == "infinity")
+          "Direct tools and jobs must not throttle their supervisor at a shared soft limit";
+        # One command's scope, then all commands together, then all agent work:
+        # each bound sits strictly inside the next, so a growing command hits
+        # its own boundary before it can starve its siblings or the supervisor.
         assert lib.assertMsg (
-          (agent.MemoryHigh or "infinity") == "infinity"
-          && agent.MemoryMax == "24G"
-          && agent.MemorySwapMax == "3G"
-        ) "Direct tools and jobs must not throttle their supervisor at a shared soft limit";
+          bytes toolScope.MemoryMax < bytes tools.MemoryMax
+          && bytes tools.MemoryMax < bytes agent.MemoryMax
+          && bytes toolScope.MemorySwapMax < bytes tools.MemorySwapMax
+          && bytes tools.MemorySwapMax < bytes agent.MemorySwapMax
+          && bytes jobDefaultMemoryMax < bytes agent.MemoryMax
+        ) "Tool scope < agent-tool.slice < agent.slice, and one job's default < agent.slice";
+        assert lib.assertMsg (tools.ManagedOOMMemoryPressure == "kill")
+          "Direct tools need a local ceiling even when pressure stays below oomd's threshold";
+        assert lib.assertMsg (lib.all (
+          pool:
+          let
+            slice = host.systemd.user.slices."agent-ctl-${pool}" or null;
+            watched = slice != null && (slice.sliceConfig.ManagedOOMMemoryPressure or null) == "kill";
+          in
+          slice != null && watched == pools.${pool}.disposable
+        ) (lib.attrNames pools)) "Every agentctl pool has its own slice, and oomd watches it exactly when the pool is disposable";
         assert lib.assertMsg (
-          tools.MemoryMax == "8G" && tools.MemorySwapMax == "1G" && tools.ManagedOOMMemoryPressure == "kill"
-        ) "Direct tools need a local ceiling even when pressure stays below oomd's threshold";
+          lib.all (pool: !pools.${pool}.disposable) [
+            "codex"
+            "service"
+            "measure"
+            "system-build"
+          ]
+        ) "Agent CLIs, services, measurements and system builds are never oomd's candidates";
         assert lib.assertMsg (
           services.noctalia.Service.Slice == "desktop-shell.slice"
         ) "The desktop shell must run under desktop.slice";

@@ -50,6 +50,7 @@ from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
 from . import artifacts, assignments, exclusion, pueue
+from .config import load_config
 from .launch_input import QueueInputError, read_input, secret_environment
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
 
@@ -96,22 +97,9 @@ class Outcome(str, Enum):
 # own prefix.
 POOL_SLICE_PREFIX = "agent-ctl"
 UNIT_PREFIX = "agentctl"
-# The pools with a slice of their own. Any other pueue group (a fixture, the
-# default group) runs under the normal slice.
-POLICY_POOLS = frozenset(
-    {
-        "bulk",
-        "normal",
-        "interactive",
-        "shell-quick",
-        "shell-long",
-        "compile",
-        "background",
-        "measure",
-        "system-build",
-        "codex",
-    }
-)
+# Every pool declared in the host configuration (sinnix.services.agentctl.pools)
+# has a slice of its own. Any other pueue group (a fixture, the default group)
+# runs under the normal slice.
 DEFAULT_SLICE_POOL = "normal"
 RUN_EXECUTABLE = "agentctl-run"
 DESCRIPTION_PREFIX = "agentctl"
@@ -131,9 +119,11 @@ def unit_pool(group: str | None) -> str | None:
     return re.sub(r"[^a-z0-9-]+", "-", group.strip().lower()).strip("-") or None
 
 
-def pool_slice(pool: str) -> str:
-    """The slice carrying a pool's units; pools without a policy share `normal`."""
-    name = pool if pool in POLICY_POOLS else DEFAULT_SLICE_POOL
+def pool_slice(pool: str, declared: Mapping[str, object] | None = None) -> str:
+    """The slice carrying a pool's units; undeclared pools share `normal`."""
+    if declared is None:
+        declared = load_config().pools
+    name = pool if pool in declared else DEFAULT_SLICE_POOL
     return f"{POOL_SLICE_PREFIX}-{name}.slice"
 
 
@@ -663,7 +653,7 @@ def _service_command(
     log_path: Path,
 ) -> list[str]:
     unit_properties = tuple(launch.get("unit_properties") or ())
-    # One job never takes the whole agent ceiling (16 GiB) from its siblings
+    # One job never takes the whole agent ceiling from its siblings
     # unless its descriptor or invocation declares its own MemoryMax.
     if not any(setting.startswith("MemoryMax=") for setting in unit_properties):
         unit_properties = ("MemoryMax=10G", *unit_properties)

@@ -101,7 +101,7 @@ rec {
 
   # systemd-oomd kills the cgroup under one of these slices with the most
   # reclaim once the slice has stalled on memory for 80% of 60 s. Only
-  # disposable agent work is watched: tool commands and the build pools.
+  # disposable agent work is watched: tool commands and disposable pools.
   # Agent CLIs, agent-run services (agent-service.slice), measurements,
   # system builds and the desktop are never candidates
   # (modules/profiles/workstation.nix). At 60% of 30 s it killed the agent
@@ -111,19 +111,14 @@ rec {
     ManagedOOMMemoryPressureLimit = "80%";
     ManagedOOMMemoryPressureDurationSec = "60s";
   };
-  # Pools whose jobs oomd may kill. A measurement must not die from its
-  # neighbours' pressure, and service and system-build jobs are not
-  # disposable.
-  agentOomKillPools = [
-    "codex"
-    "bulk"
-    "normal"
-    "interactive"
-    "shell-quick"
-    "shell-long"
-    "background"
-    "compile"
-  ];
+  # Each agentctl pool's slice, from sinnix.services.agentctl.pools: oomd
+  # watches the pools declared disposable. A measurement must not die from
+  # its neighbours' pressure, and agent CLIs, services and system builds are
+  # not disposable.
+  poolSlices = lib.mapAttrs' (
+    pool: declaration:
+    lib.nameValuePair "agent-ctl-${pool}" (lib.optionalAttrs declaration.disposable agentOomKill)
+  );
   # The drive holding agent worktrees, target directories and scratch.
   agentDrive = "/mnt/nvme-1tb";
 
@@ -149,19 +144,6 @@ rec {
         "background"
         "nix-build"
       ] (_: { })
-      // lib.genAttrs (map (pool: "agent-ctl-${pool}") [
-        "codex"
-        "bulk"
-        "normal"
-        "interactive"
-        "shell-quick"
-        "shell-long"
-        "background"
-        "compile"
-        "measure"
-        "system-build"
-      ]) (_: { })
-      // lib.genAttrs (map (pool: "agent-ctl-${pool}") agentOomKillPools) (_: agentOomKill)
       // lib.mapAttrs (
         name: mib:
         {
@@ -226,12 +208,15 @@ rec {
       units ? { },
       mounts ? [ ],
       captures ? [ ],
+      pools ? { },
     }:
     {
       schema = "sinnix-runtime-inventory-v2";
+      slices = slices // {
+        user = slices.user // poolSlices pools;
+      };
       inherit
         hostname
-        slices
         units
         mounts
         ;

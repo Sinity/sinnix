@@ -43,6 +43,27 @@ def phone_notifications(monkeypatch):
     return calls
 
 
+# The pools a host declares; each has its own slice.
+DECLARED_POOLS = ("normal", "bulk", "compile", "background", "measure", "system-build", "codex", "service")
+
+
+@pytest.fixture(autouse=True)
+def declared_pools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host configuration declaring the pools, never the host's own."""
+    location = tmp_path / "agentctl-pools.json"
+    location.write_text(
+        json.dumps(
+            {
+                "pools": {
+                    pool: {"parallel": 1, "disposable": pool != "measure"}
+                    for pool in DECLARED_POOLS
+                }
+            }
+        )
+    )
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
+
+
 def user_manager() -> None:
     """Skip unless this test can start a real transient service."""
     if not Path(f"/run/user/{os.getuid()}/bus").exists():
@@ -1381,7 +1402,7 @@ def test_the_unit_description_names_the_daemon_pool_and_task(
     assert [event["task_id"] for event in events(tmp_path)] == [task_id, task_id]
 
 
-def test_a_pool_without_a_slice_policy_runs_under_the_normal_slice(
+def test_a_pool_the_host_does_not_declare_runs_under_the_normal_slice(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
     fake_pueue.groups["fixture-land"] = 1
@@ -1395,9 +1416,9 @@ def test_a_pool_without_a_slice_policy_runs_under_the_normal_slice(
 
 
 @pytest.mark.parametrize(
-    "pool", ["compile", "background", "measure", "system-build", "codex"]
+    "pool", ["compile", "background", "measure", "system-build", "codex", "service"]
 )
-def test_each_pool_with_a_declared_slice_runs_in_it(
+def test_each_declared_pool_runs_in_its_own_slice(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue, pool: str
 ) -> None:
     fake_pueue.groups[pool] = 1

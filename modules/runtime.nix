@@ -69,6 +69,7 @@ let
       inherit units;
       captures = config.sinnix.runtime.captures;
       mounts = cfg.runtime.monitoredMounts;
+      inherit (config.sinnix.services.agentctl) pools;
     }
     // {
       # The archive root is configuration, not a guessed XDG sibling.

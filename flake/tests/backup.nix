@@ -38,6 +38,27 @@ let
     "borgbackup-coverage-audit-realm"
     "sinnix-borg-beads-check"
   ];
+  # A systemd time span ("76h15m", "90min", "4h30m") in seconds.
+  spanSeconds =
+    span:
+    let
+      parts = builtins.filter builtins.isList (builtins.split "([0-9]+)(h|min|m|s)" span);
+      unitSeconds = {
+        h = 3600;
+        min = 60;
+        m = 60;
+        s = 1;
+      };
+    in
+    assert lib.assertMsg (parts != [ ]) "not a finite time span: ${span}";
+    lib.foldl' (sum: part: sum + lib.toInt (lib.head part) * unitSeconds.${lib.last part}) 0 parts;
+  # A weekly calendar time "Sun 13:00:00" as seconds since midnight.
+  clockSeconds =
+    calendar:
+    let
+      hms = builtins.match ".* ([0-9]+):([0-9]+):([0-9]+)" calendar;
+    in
+    lib.toInt (builtins.elemAt hms 0) * 3600 + lib.toInt (builtins.elemAt hms 1) * 60;
   packageDirectory = ../../pkgs/sinnix-backup/sinnix_backup;
   packageText = lib.concatMapStrings (name: builtins.readFile (packageDirectory + "/${name}")) (
     lib.filter (lib.hasSuffix ".py") (builtins.attrNames (builtins.readDir packageDirectory))
@@ -372,7 +393,6 @@ assert lib.assertMsg (
             && polylogue.hook_cut_directory == "/realm/state/cache/polylogue-backup-hooks"
             && runsCommand "borgbackup-job-polylogue-state" "polylogue-state"
             && !(timers ? borgbackup-job-polylogue-state)
-            && services.borgbackup-job-polylogue-state.serviceConfig.TimeoutStartSec == "90min"
           )
           "Polylogue state excludes its live databases by name, keeps retired siblings covered, cuts hooks in its private storage, and keeps its deadline inside the nightly coordinator";
         assert lib.assertMsg
@@ -383,8 +403,16 @@ assert lib.assertMsg (
               audit = services.borgbackup-coverage-audit-realm;
             in
             verify.description == "Borg repository integrity checks with bounded partial passes"
-            && verify.serviceConfig.TimeoutStartSec == "4h30m"
-            && timers.borgbackup-verify.timerConfig.OnCalendar == "Sun 13:00:00"
+            # The partial checks' budgets fit its deadline, which ends before
+            # the 18:00 archive window (btrbk's calendar) starts.
+            &&
+              lib.foldl' (sum: entry: sum + entry.seconds) 0 backup.jobs.integrity.repositories
+              < spanSeconds verify.serviceConfig.TimeoutStartSec
+            &&
+              clockSeconds timers.borgbackup-verify.timerConfig.OnCalendar
+              + spanSeconds verify.serviceConfig.TimeoutStartSec
+              <= 18 * 3600
+            && lib.hasInfix "18" timers.btrbk.timerConfig.OnCalendar
             && runsCommand "borgbackup-verify" "check-repositories"
             &&
               lib.take 3 backup.jobs.integrity.repositories == [
@@ -406,7 +434,7 @@ assert lib.assertMsg (
             && lib.hasInfix "file:///outer-realm/backup/borg-persist-v1" checkScript
             && lib.hasInfix "file:///outer-realm/backup/borg-realm-v2" checkScript
             && lib.hasInfix "borg check --repository-only --max-duration \"$MAX_DURATION\" \"$repo\"" checkScript
-            && audit.serviceConfig.TimeoutStartSec == "2h"
+            && spanSeconds audit.serviceConfig.TimeoutStartSec > 0
             && !(timers ? borgbackup-coverage-audit-realm)
             && runsCommand "borgbackup-coverage-audit-realm" "audit-realm"
             && backup.jobs.audit.sample_bytes == 1073741824
@@ -414,13 +442,32 @@ assert lib.assertMsg (
           )
           "Weekly Borg verification must keep its CRC budgets and partial-check semantics while ending before the next archive window";
         assert lib.assertMsg (
-          services.borgbackup-job-persist.serviceConfig.TimeoutStartSec == "4h"
+          spanSeconds services.borgbackup-job-persist.serviceConfig.TimeoutStartSec > 0
         ) "The Persist backlog drain must have a finite per-wake deadline";
+        # Hourly archives end before the next hour's run.
+        assert lib.assertMsg (lib.all (
+          name: spanSeconds services.${name}.serviceConfig.TimeoutStartSec < 3600
+        ) [ "borgbackup-job-persist-hourly" "borgbackup-job-live-small" ])
+          "An hourly archive's deadline must be shorter than its period";
+        # The coordinator runs its children in sequence, so its deadline must
+        # hold every child's deadline; otherwise it stops a child that is
+        # still within its own budget.
         assert lib.assertMsg (
-          services.borgbackup-drain-coordinator.serviceConfig.TimeoutStartSec == "76h15m"
-          && services.borgbackup-job-realm.serviceConfig.TimeoutStartSec == "24h"
-          &&
-            services.borgbackup-drain-coordinator.unitConfig.PropagatesStopTo == [
+          let
+            coordinator = services.borgbackup-drain-coordinator;
+            children = map (lib.removeSuffix ".service") coordinator.unitConfig.PropagatesStopTo;
+            childDeadline =
+              name:
+              let
+                start = services.${name}.serviceConfig.TimeoutStartSec or null;
+              in
+              if start == null || start == "infinity" then 0 else spanSeconds start;
+          in
+          lib.foldl' (sum: name: sum + childDeadline name) 0 children
+          <= spanSeconds coordinator.serviceConfig.TimeoutStartSec
+        ) "The nightly coordinator's deadline must hold its children's deadlines in sequence";
+        assert lib.assertMsg (
+          services.borgbackup-drain-coordinator.unitConfig.PropagatesStopTo == [
               "machine-telemetry-sqlite-backup.service"
               "polylogue-sqlite-backup.service"
               "btrbk.service"
@@ -509,7 +556,7 @@ assert lib.assertMsg (
               probe = name: (builtins.head units.${name}.captures).livenessProbe.command;
               rules = backupRuntimeEval.config.systemd.tmpfiles.rules;
             in
-            services.borgbackup-job-sinex-blobs.serviceConfig.TimeoutStartSec == "6h"
+            spanSeconds services.borgbackup-job-sinex-blobs.serviceConfig.TimeoutStartSec > 0
             && lib.hasSuffix "/bin/sinnix-backup freshness realm" (probe "borgbackup-job-realm")
             && lib.hasSuffix "/bin/sinnix-backup freshness persist" (probe "borgbackup-job-persist")
             && backup.jobs.freshness_seconds == 108000

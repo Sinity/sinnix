@@ -52,6 +52,15 @@ mkServiceModule {
             type = lib.types.ints.unsigned;
             description = "How many tasks this pueue group runs at once; 0 is no limit.";
           };
+          disposable = lib.mkOption {
+            type = lib.types.bool;
+            description = ''
+              Whether systemd-oomd may kill this pool's jobs when its slice
+              stalls on memory (flake/data/runtime-defaults.nix). Only work
+              that can simply run again is disposable: not an agent CLI, a
+              measurement, a service or a system build.
+            '';
+          };
         };
       }
     );
@@ -62,23 +71,59 @@ mkServiceModule {
     # (codex), long-lived services and shells stay unbounded: they are light
     # and a waiting supervisor must not hold a slot its own jobs need.
     default = {
-      codex.parallel = 0;
-      normal.parallel = 3;
-      bulk.parallel = 2;
-      service.parallel = 0;
-      interactive.parallel = 0;
-      shell-quick.parallel = 0;
-      shell-long.parallel = 0;
-      background.parallel = 0;
-      compile.parallel = 2;
+      # An agent CLI's session and the work it has paid for die with it.
+      codex = {
+        parallel = 0;
+        disposable = false;
+      };
+      normal = {
+        parallel = 3;
+        disposable = true;
+      };
+      bulk = {
+        parallel = 2;
+        disposable = true;
+      };
+      # Landing queues and other long-lived services agents depend on.
+      service = {
+        parallel = 0;
+        disposable = false;
+      };
+      interactive = {
+        parallel = 0;
+        disposable = true;
+      };
+      shell-quick = {
+        parallel = 0;
+        disposable = true;
+      };
+      shell-long = {
+        parallel = 0;
+        disposable = true;
+      };
+      background = {
+        parallel = 0;
+        disposable = true;
+      };
+      compile = {
+        parallel = 2;
+        disposable = true;
+      };
       # A measurement's numbers are only valid with no other measurement
       # beside it; agentctl also keeps compile, bulk and normal jobs out of
-      # its way (pkgs/agentctl/agentctl/exclusion.py).
-      measure.parallel = 1;
+      # its way (pkgs/agentctl/agentctl/exclusion.py). It must not die from
+      # its neighbours' pressure either.
+      measure = {
+        parallel = 1;
+        disposable = false;
+      };
       # One workstation build or activation at a time.
-      system-build.parallel = 1;
+      system-build = {
+        parallel = 1;
+        disposable = false;
+      };
     };
-    description = "Each pueue group's width; 0 runs every ready job.";
+    description = "Each pueue group's width and whether oomd may kill its jobs; every pool has its own agent-ctl-<pool>.slice.";
   };
 
   # No runtime surface: the queue is pueued (declared by the CLI feature,

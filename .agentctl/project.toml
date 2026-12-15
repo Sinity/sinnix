@@ -366,5 +366,6 @@ timeout_seconds = 28800
 description = "Run Antigravity with Gemini 4 Neon in this checkout. Pass one prompt as the final argument."
 exec = ["agy", "--model", "gemini-4-neon-high", "--output-format", "stream-json", "--print"]
 arguments = "required"
-pool = "shell-long"
+# An agent CLI, like codex: its pool is never oomd's candidate.
+pool = "codex"
 timeout_seconds = 14400

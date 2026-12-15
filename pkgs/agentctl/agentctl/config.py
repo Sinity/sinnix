@@ -36,6 +36,8 @@ class Config:
     agentctl_executable: str
     private_project_catalog: Path | None = None
     pools: Mapping[str, int] = field(default_factory=dict)
+    # Every declared pool has its own agent-ctl-<pool>.slice; the host's
+    # declaration also decides which of those slices oomd watches.
     # The file this configuration was read from. Every task agentctl queues
     # carries it as AGENTCTL_CONFIG, so the agentctl calls inside a task read
     # the same projects, state directory and event spool as the one that
@@ -88,23 +90,28 @@ def _parallel(name: str, value: Any) -> int:
 
 
 def _pools(value: Any) -> dict[str, int]:
-    """The declared groups and their widths."""
+    """The declared groups and their widths.
+
+    `disposable` is rendered for the slices' oomd policy, which systemd
+    applies; agentctl only checks its type."""
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise ConfigError("pools must map a pueue group name to its parallelism")
+        raise ConfigError("pools must map a pueue group name to its declaration")
     parsed: dict[str, int] = {}
     for name, declaration in value.items():
         if not isinstance(name, str) or POOL_NAME.fullmatch(name) is None:
             raise ConfigError(f"pools has an invalid pueue group name: {name!r}")
         if not isinstance(declaration, Mapping):
             raise ConfigError(f"pools.{name} must be an object with `parallel`")
-        unknown = set(declaration) - {"parallel"}
+        unknown = set(declaration) - {"parallel", "disposable"}
         if unknown:
             raise ConfigError(
                 f"pools.{name} declares unknown field(s): " + ", ".join(sorted(unknown))
             )
         parsed[name] = _parallel(name, declaration.get("parallel"))
+        if not isinstance(declaration.get("disposable", False), bool):
+            raise ConfigError(f"pools.{name}.disposable must be a boolean")
     return parsed
 
 

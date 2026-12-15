@@ -102,15 +102,24 @@ file and running `daemon-reload` in its manager, then compare `memory.low`
 in the cgroup files with the declared values. Never use `systemctl revert`:
 on NixOS it also deletes the generated drop-ins under `/etc/systemd`.
 
-The Polylogue daemon also carries `MemoryMax=12G`
+The Polylogue daemon also carries `MemoryMax=20G`
 (`hosts/sinnix-prime/default.nix`). It is not a cap Sinnix wants: the daemon
 sizes its engine's memory budget from the limit it finds (three quarters,
-9 GiB), so this is how it learns its allowance. When Polylogue takes the
-allowance as a setting, `MemoryMax` goes and that setting carries 9 GiB.
+15 GiB, half of it the index writer's cache), so this is how it learns its
+allowance. A full reindex slows as its random-key indexes outgrow that
+cache, so the operator raised it from 12G (a 9 GiB budget). When Polylogue takes
+the allowance as a setting, `MemoryMax` goes and that setting carries the
+budget.
 
 ## Agent memory ceiling
 
-The whole agent tree shares `MemoryMax=16G` and `MemorySwapMax=3G`.
+The whole agent tree shares `MemoryMax=24G` and `MemorySwapMax=3G`. The
+operator raised it from 16G so that a Polylogue daemon measured as agent work
+gets the same index-writer budget as the live one: under 16G it was capped
+at a 12 GiB budget. The bounds below are relations, not separate budgets:
+one command's scope is smaller than `agent-tool.slice`, which is smaller
+than `agent.slice`, and one job's default is smaller than `agent.slice`
+(`checks.runtime-surface-policy`).
 A shared `MemoryHigh` also throttles the agent supervising the work. A
 single growing shell under the former 13 GiB threshold left the CLI
 stalled for most of each minute without reaching the hard limit.
@@ -212,12 +221,16 @@ machine ran out.
 
 The kernel's killer acts only when reclaim fails, and a subtree at its
 ceiling can instead thrash for hours. `systemd-oomd` therefore watches
-`agent-tool.slice` and the build pools' slices under `agent-ctl.slice`
-(`ManagedOOMMemoryPressure=kill`): when one has stalled on memory for 80% of
+`agent-tool.slice` and the slices of the pools declared `disposable` in
+`sinnix.services.agentctl.pools` (`ManagedOOMMemoryPressure=kill`); every
+pool has its own `agent-ctl-<pool>.slice` generated from that declaration,
+and agentctl reads the same declaration from `/etc/sinnix/agentctl.json`
+to place a job. When one has stalled on memory for 80% of
 60 seconds, it kills the cgroup below it with the most reclaim, a tool
-command's scope or a job's unit. The `measure`, `service` and `system-build`
-pools are not watched, so a measurement never dies from its neighbours'
-pressure. Long-lived services agents use, the gateway's MCP server and the
+command's scope or a job's unit. The `codex` (agent CLIs), `measure`,
+`service` (landing queues) and `system-build` pools are not disposable, so an
+agent run, a measurement, a landing or an activation never dies from its
+neighbours' pressure. Long-lived services agents use, the gateway's MCP server and the
 devkit database, run in `agent-service.slice`: inside the agent ceiling but
 never oomd's candidates. A first setting of 60% over 30 seconds, with an
 8 GiB `MemoryHigh` on `agent-tool.slice` that itself raised pressure, killed
