@@ -15,7 +15,7 @@ import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from sinnix_lib.secrets import mask_secret_values, masked_window, secret_values
 
@@ -42,6 +42,8 @@ QUEUE_RUN_EXECUTABLE = "agentctl-run"
 # Bound on an outcome file read back; the largest historical one is 1.4 MB.
 MAX_OUTCOME_BYTES = 2 * MAX_LAUNCH_INPUT_BYTES
 MAX_SNAPSHOT_ROWS = 100
+# How often a reporting wait describes the host and the job.
+WAIT_REPORT_SECONDS = 60.0
 MAX_SNAPSHOT_TEXT = 256
 
 
@@ -1185,8 +1187,14 @@ def observe_wait(
     job_id: str | None = None,
     config: Config | None = None,
     attempt: int | None = None,
+    report: Callable[[Mapping[str, Any]], None] | None = None,
+    interval_seconds: float = WAIT_REPORT_SECONDS,
 ) -> JobObservation:
-    """Keep the queue row and attempt detail together for follow-up artifact reads."""
+    """Keep the queue row and attempt detail together for follow-up artifact reads.
+
+    With `report`, the wait is sliced into `interval_seconds` and `report`
+    receives the job's current view after each slice it is still unfinished.
+    """
     if attempt is not None and (attempt < 1 or not job_id or config is None):
         raise JobError("waiting for an attempt requires a positive attempt and job id")
 
@@ -1217,10 +1225,23 @@ def observe_wait(
             configured if isinstance(configured, int) and configured > 0 else 3_600
         )
     wait_error = None
-    try:
-        pueue.wait_for_completion(task_id, timeout_seconds=timeout_seconds)
-    except PueueError as error:
-        wait_error = error
+    remaining = timeout_seconds
+    while True:
+        slice_seconds = (
+            min(interval_seconds, remaining) if report is not None else remaining
+        )
+        try:
+            pueue.wait_for_completion(task_id, timeout_seconds=slice_seconds)
+        except PueueTimeout as error:
+            remaining -= slice_seconds
+            if report is None or remaining <= 0:
+                wait_error = error
+                break
+            report(observe(previous_attempt).job)
+            continue
+        except PueueError as error:
+            wait_error = error
+        break
     observation = observe(previous_attempt)
     if observation.job["terminal"]:
         return observation

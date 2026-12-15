@@ -1270,3 +1270,65 @@ def test_cli_queued_job_exposes_native_slot_owner_and_workspace(
     )
     text = capsys.readouterr().out
     assert holder["job_id"] in text and holder["working_directory"] in text
+
+
+def test_job_wait_reports_host_pressure_per_interval_and_the_job_peak(
+    fake_pueue: FakePueue,
+    cli_config: Config,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from agentctl import pressure
+
+    psi = tmp_path / "psi"
+    psi.mkdir()
+    (psi / "memory").write_text(
+        "some avg10=12.50 avg60=3.00 avg300=1.00 total=1\n"
+        "full avg10=4.25 avg60=1.00 avg300=0.50 total=1\n"
+    )
+    (psi / "io").write_text(
+        "some avg10=30.00 avg60=9.00 avg300=2.00 total=1\n"
+        "full avg10=20.00 avg60=5.00 avg300=1.00 total=1\n"
+    )
+    monkeypatch.setenv(pressure.DIRECTORY_VARIABLE, str(psi))
+    units: list[str] = []
+    monkeypatch.setattr(
+        pressure, "unit_memory", lambda unit: units.append(unit) or 812 * 2**20
+    )
+    assert cli.main(["job", "start", "fixture", "check"]) == cli.EXIT_OK
+    started = json.loads(capsys.readouterr().out)
+    task_id = started["task_id"]
+    fake_pueue.running(task_id)
+
+    cli.main(["job", "wait", str(task_id), "--timeout-seconds", "150"])
+    lines = [
+        line for line in capsys.readouterr().err.splitlines() if "pressure" in line
+    ]
+    assert lines == [
+        "waiting: pressure memory some 12.5% full 4.2%, io some 30.0% full 20.0%; "
+        "job memory 812 MiB"
+    ] * 2
+    assert units and units[0].startswith("agentctl-")
+
+    log = Path(read_launch(cli_config, fake_pueue.task(task_id))["log_path"])
+    from agentctl import artifacts as artifact_store
+
+    begun = artifact_store.begin(
+        read_launch(cli_config, fake_pueue.task(task_id)), "fixture-input"
+    )
+    from agentctl.run import outcome_path_for
+
+    outcome_path_for(log).write_text(
+        json.dumps(
+            {
+                "attempt": begun["attempt"],
+                "outcome": "success",
+                "exit_code": 0,
+                "memory_peak_mib": 640,
+            }
+        )
+    )
+    fake_pueue.succeed(task_id)
+    assert cli.main(["job", "wait", str(task_id)]) == cli.EXIT_OK
+    assert "job peak memory 640 MiB" in capsys.readouterr().err

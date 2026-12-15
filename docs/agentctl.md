@@ -38,6 +38,11 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `events tail [--lines N] [--follow] [--project p]`                                                                     | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
 | `pools apply`                                                                                                          | write the declared pool widths into the running pueued                                                                                                                                                                                                                                               |
 
+While it waits, `job wait` prints a line to stderr each minute with host
+memory and I/O pressure (PSI `some`/`full` avg10) and the job unit's current
+memory, and on a finished job its recorded peak memory, so a slow job can be
+attributed to the host without sampling by hand.
+
 `job start --wait --wait-seconds N` and `job wait --timeout-seconds N` bound
 only the caller's wait; a job's runtime limit is always its operation's
 declared `timeout_seconds`. Without an explicit limit, callers wait for one

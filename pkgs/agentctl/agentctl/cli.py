@@ -40,6 +40,7 @@ from . import (
     operator_view,
     owners,
     pools,
+    pressure,
     pueue,
     run,
     worktree_cleanup,
@@ -698,8 +699,11 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             job_id=arguments.job_id,
             config=config,
             attempt=arguments.attempt,
+            report=lambda view: print(pressure.interval_line(view), file=sys.stderr),
         )
         waited = observed.job
+        if peak := pressure.peak_line(waited):
+            print(peak, file=sys.stderr)
         text = out.job_line(waited)
         if waited.get("wait_timed_out"):
             text += " (wait timed out)"
