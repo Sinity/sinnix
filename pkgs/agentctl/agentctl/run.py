@@ -37,6 +37,7 @@ import re
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -392,6 +393,23 @@ def execution_receipt(
         "binding": binding,
         "reason": reason,
     }
+
+
+def _created_here(record: Path, scratch_dir: Path) -> bool:
+    """Whether an attempt of this job recorded creating this very directory."""
+    try:
+        created = json.loads(record.read_text())
+        observed = scratch_dir.lstat()
+    except (OSError, ValueError):
+        return False
+    return (
+        isinstance(created, dict)
+        and created.get("path") == str(scratch_dir)
+        and stat.S_ISDIR(observed.st_mode)
+        and observed.st_uid == os.getuid()
+        and (created.get("dev"), created.get("ino"))
+        == (observed.st_dev, observed.st_ino)
+    )
 
 
 def remove_scratch(path: Path | None) -> str | None:
@@ -944,15 +962,14 @@ def _run(
         and launch.get("environment_receipt") is not None
     )
     start_git = git_observation(Path(launch["working_directory"])) if cached else None
+    created_record = artifacts.root_for(declared_log_path) / "scratch-created.json"
     if (
         unit is not None
         and launch["attempt"] > 1
-        and scratch_dir.is_dir()
-        and not scratch_dir.is_symlink()
-        and scratch_dir.stat().st_uid == os.getuid()
+        and _created_here(created_record, scratch_dir)
     ):
-        # An earlier attempt of this job made it, and that attempt's unit has
-        # just been stopped above: the scratch dies with that attempt.
+        # An earlier attempt of this job made exactly this directory, and that
+        # attempt's unit has just been stopped above: the scratch dies with it.
         if (error := remove_scratch(scratch_dir)) is not None:
             log_path.write_text(
                 f"could not remove the earlier attempt's scratch: {error}\n"
@@ -967,6 +984,17 @@ def _run(
         scratch_dir.mkdir(mode=0o700)
         scratch_owner.path = scratch_dir
         scratch_owner.created = True
+        # Evidence a later attempt needs before reclaiming this directory
+        # if this wrapper dies without removing it.
+        created = scratch_dir.lstat()
+        atomic_publish(
+            created_record,
+            json.dumps(
+                {"path": str(scratch_dir), "dev": created.st_dev, "ino": created.st_ino}
+            ).encode(),
+            fsync=True,
+            mode=0o600,
+        )
     except OSError as error:
         log_path.write_text(f"could not create the scratch directory: {error}\n")
         return refused()

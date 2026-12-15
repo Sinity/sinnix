@@ -339,3 +339,33 @@ def test_only_a_queued_run_sweeps(tmp_path, monkeypatch):
     monkeypatch.setenv("PUEUE_ID", "7")
     assert run.main([str(launch)]) == 0
     assert calls == [True]
+
+
+def test_a_retry_never_removes_scratch_the_first_attempt_refused_to_own(
+    tmp_path, monkeypatch
+):
+    scratch, launch = scratch_launch(tmp_path, monkeypatch, pool="fixture")
+    scratch.mkdir(parents=True)
+    (scratch / "unowned").write_text("synthetic")
+    monkeypatch.setattr(run, "_unit_snapshot", lambda unit: {})
+    monkeypatch.setattr(run, "_unit_is_absent", lambda properties: True)
+    for _attempt in (1, 2):
+        assert run.main([str(launch)]) == run.REFUSED_EXIT_CODE
+        assert (scratch / "unowned").read_text() == "synthetic"
+
+
+def test_a_retry_reclaims_only_the_directory_an_attempt_recorded_creating(tmp_path):
+    scratch = tmp_path / "scratch" / "job-a"
+    scratch.mkdir(parents=True)
+    record = tmp_path / "scratch-created.json"
+    assert not run._created_here(record, scratch)
+    observed = scratch.lstat()
+    record.write_text(
+        json.dumps({"path": str(scratch), "dev": observed.st_dev, "ino": observed.st_ino})
+    )
+    assert run._created_here(record, scratch)
+    scratch.rmdir()
+    scratch.mkdir()  # a replacement is not the recorded directory
+    scratch_other = tmp_path / "keep"
+    scratch_other.mkdir()
+    assert not run._created_here(record, scratch_other)

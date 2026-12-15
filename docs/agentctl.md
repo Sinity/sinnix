@@ -390,7 +390,7 @@ unchanged. Each queued job, before making its own directory, removes the
 scratch of jobs whose task has ended or is gone and that no process works in
 or names in `TMPDIR` or `AGENTCTL_SCRATCH` (`agentctl owners` lists the same
 entries); an unreadable queue removes nothing.
-An existing path is never reused or removed. Cleanup also runs if result
+An existing path is never reused or removed, except that a retry reclaims the directory an earlier attempt of the same job recorded creating (same device and inode) after stopping that attempt's unit. Cleanup also runs if result
 bookkeeping fails after the command ends. If a unit's observation fails,
 agentctl stops that unit before removing its scratch. When termination cannot
 be confirmed, the outcome names the unit and records `scratch.cleanup_error`;
