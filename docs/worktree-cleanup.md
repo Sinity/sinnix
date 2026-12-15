@@ -70,8 +70,9 @@ stale path-package build appear current. Dependency-only seeding preserves
 independent writable targets.
 
 An empty target is seeded once by reflink. The selector matches checkout
-markers against Git's worktrees, tries the three most recently built sibling
-targets and uses the first idle one with eligible dependencies. Once the
+markers against Git's worktrees and prefers siblings with identical Cargo.lock
+contents. Within each group it tries the most recently built targets first,
+skipping busy or ineligible sources until one supplies dependencies. Once the
 target contains artifacts, only Cargo updates them.
 
 Artifact filenames are not content hashes. Builds can produce the same filename

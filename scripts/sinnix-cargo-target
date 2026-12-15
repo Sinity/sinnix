@@ -347,9 +347,18 @@ dependency_packages() {
   ' "$1" "$2"
 }
 
-if [ -f "$checkout/Cargo.lock" ] &&
-  [ -z "$(find "$target" -type f ! -name .cargo-lock ! -name CACHEDIR.TAG \
-    ! -name .sinnix-seed.lock -print -quit)" ]; then
+try_sibling() {
+  local seed="$1" source="$2" packages count
+  packages="$(dependency_packages "$checkout/Cargo.lock" "$source/Cargo.lock")" || return 1
+  [ -n "$packages" ] || return 1
+  count="$(seed_target "$seed" "$packages" 2>/dev/null)" || return 1
+  echo "sinnix-cargo-target: seeded $count units into $target from $source" >&2
+}
+
+seed_from_siblings() {
+  local other debug seed marker source lock_hash
+  local -a fallback=()
+  lock_hash="$(sha256sum <"$checkout/Cargo.lock")" || return 0
   # Match existing targets against Git's worktrees in one pass. Hash only
   # candidates, not every checkout (including those that never built).
   declare -A siblings=()
@@ -357,7 +366,8 @@ if [ -f "$checkout/Cargo.lock" ] &&
     [ "$other" != "$checkout" ] && siblings["$other"]=1
   done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
 
-  tried=0
+  # Prefer the same dependency resolution in recency order. A busy or
+  # unusable target costs only a probe, never the remaining candidates.
   while IFS= read -r debug; do
     seed="${debug%/debug}"
     marker="${seed%/target}/checkout"
@@ -365,14 +375,22 @@ if [ -f "$checkout/Cargo.lock" ] &&
     IFS= read -r source <"$marker" || continue
     [[ "$source" = /* && -n ${siblings[$source]:-} ]] || continue
     [ -f "$source/Cargo.lock" ] && [ "$seed" = "$(target_of "$source")" ] || continue
-    ((++tried <= 3)) || break
-    packages="$(dependency_packages "$checkout/Cargo.lock" "$source/Cargo.lock")" || continue
-    [ -n "$packages" ] || continue
-    if count="$(seed_target "$seed" "$packages" 2>/dev/null)"; then
-      echo "sinnix-cargo-target: seeded $count units into $target from $source" >&2
-      break
+    if [ "$(sha256sum <"$source/Cargo.lock")" = "$lock_hash" ]; then
+      if try_sibling "$seed" "$source"; then return 0; fi
+    else
+      fallback+=("$source")
     fi
   done < <(ls -1dt -- "$cache_root/$UID"/*/target/debug 2>/dev/null)
+  for source in "${fallback[@]}"; do
+    seed="$(target_of "$source")"
+    if try_sibling "$seed" "$source"; then return 0; fi
+  done
+}
+
+if [ -f "$checkout/Cargo.lock" ] &&
+  [ -z "$(find "$target" -type f ! -name .cargo-lock ! -name CACHEDIR.TAG \
+    ! -name .sinnix-seed.lock -print -quit)" ]; then
+  seed_from_siblings
 fi
 
 # Release reads the checkout from this marker; `agentctl worktree build-output`

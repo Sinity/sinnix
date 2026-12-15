@@ -645,6 +645,38 @@ class CargoCache(unittest.TestCase):
         have = {p.name for p in (fallback / "debug" / ".fingerprint").iterdir()}
         self.assertEqual(have, {"dep-0000000000000004"})
 
+    def test_busy_targets_do_not_hide_an_older_idle_source(self):
+        worktree, select_in = self.lanes()
+        older = select_in(worktree("idle"))
+        busy = [select_in(worktree(f"busy-{i}")) for i in range(3)]
+        outputs = self.build_unit(older, "dep-0123456789abcdef", content=b"idle")
+        os.utime(older / "debug", (1_000_000_000,) * 2)
+        for target in busy:
+            self.build_unit(target, "dep-0123456789abcdef")
+            lock = (target / "debug" / ".cargo-lock").open("w")
+            self.addCleanup(lock.close)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        target = select_in(self.checkout)
+        self.assertEqual((target / outputs[0]).read_bytes(), b"idle")
+
+    def test_matching_lockfile_precedes_recency_with_fallback(self):
+        worktree, select_in = self.lanes()
+        older = select_in(worktree("matching"))
+        newer = worktree("different")
+        (newer / "Cargo.lock").write_text(self.LOCK + "# different resolution\n")
+        other = select_in(newer)
+        outputs = self.build_unit(older, "dep-0123456789abcdef", content=b"match")
+        self.build_unit(other, "dep-0123456789abcdef", content=b"fallback")
+        os.utime(older / "debug", (1_000_000_000,) * 2)
+        with (older / "debug" / ".cargo-lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            fallback = select_in(worktree("fallback"))
+            self.assertEqual((fallback / outputs[0]).read_bytes(), b"fallback")
+        # The seeded copy has the same lockfile. Keep it behind the original.
+        os.utime(fallback / "debug", (999_999_999,) * 2)
+        target = select_in(self.checkout)
+        self.assertEqual((target / outputs[0]).read_bytes(), b"match")
+
     def test_a_newer_target_from_an_unrelated_repository_is_not_a_donor(self):
         worktree, select_in = self.lanes()
         sibling = select_in(worktree("sibling"))
