@@ -80,7 +80,7 @@ def test_an_interrupted_seal_finishes_on_rerun(database: Path, monkeypatch) -> N
     real_rename = segments.os.rename
 
     def crash_on_second(source, target):
-        if str(source).endswith(".next"):
+        if ".next" in str(source):
             raise OSError("power lost")
         real_rename(source, target)
 
@@ -95,6 +95,29 @@ def test_an_interrupted_seal_finishes_on_rerun(database: Path, monkeypatch) -> N
     assert manifest["state"] == "ready"
     assert manifest["sealed"][0]["file"] == "telemetry.20261025T000000Z.sqlite"
     assert database.exists()
+
+
+def test_an_interrupted_successor_preparation_does_not_block_rotation(
+    database: Path, monkeypatch
+) -> None:
+    # Power loss after the successor file exists but before the seal is
+    # recorded: the next seal must proceed, and the leftover is not deleted.
+    real_publish = segments._publish
+
+    def crash(*_args, **_kwargs):
+        raise OSError("power lost")
+
+    monkeypatch.setattr(segments, "_publish", crash)
+    with pytest.raises(OSError):
+        seal(database, "20261025T000000Z")
+    leftovers = sorted(p.name for p in database.parent.iterdir() if ".next" in p.name)
+    assert leftovers
+    monkeypatch.setattr(segments, "_publish", real_publish)
+    manifest = seal(database, "20261026T000000Z")
+    assert manifest["state"] == "ready"
+    assert manifest["sealed"][0]["file"] == "telemetry.20261026T000000Z.sqlite"
+    for name in leftovers:
+        assert (database.parent / name).exists()
 
 
 def test_the_collector_refuses_to_start_mid_seal(database: Path, monkeypatch) -> None:

@@ -21,6 +21,7 @@ import argparse
 import fcntl
 import json
 import os
+import secrets
 import sqlite3
 import stat
 import subprocess
@@ -191,7 +192,6 @@ def seal(
     """Seal the active file and start a new one; resume an interrupted seal."""
     database = database.absolute()
     directory = database.parent
-    staging = database.with_name(database.name + ".next")
     with _exclusive(database):
         manifest = read_manifest(database) or {
             "schema": SCHEMA,
@@ -206,11 +206,9 @@ def seal(
         }
         if manifest.get("state") == "sealing":
             pending = manifest["pending"]
+            # Seals recorded before per-invocation names used a fixed ".next".
+            staging = directory / pending.get("next", database.name + ".next")
         elif manifest.get("state") == "ready":
-            if staging.exists():
-                raise RuntimeError(
-                    f"{staging.name} exists without a recorded seal; inspect it"
-                )
             busy = holders(database)
             if busy:
                 raise RuntimeError(
@@ -220,7 +218,17 @@ def seal(
             pending = {"stamp": stamp, "file": f"{database.stem}.{stamp}.sqlite"}
             if (directory / pending["file"]).exists():
                 raise RuntimeError(f"{pending['file']} already exists")
-            _prepare_next(database, staging, initialize)
+            # The successor is prepared under a name owned by this invocation
+            # and recorded in the pending seal, so an interruption before the
+            # record leaves an inert leftover rather than blocking every later
+            # rotation; an unexplained file is never deleted or reused.
+            staging = directory / f"{database.name}.next-{secrets.token_hex(8)}"
+            pending["next"] = staging.name
+            try:
+                _prepare_next(database, staging, initialize)
+            except BaseException:
+                staging.unlink(missing_ok=True)
+                raise
             manifest.update(state="sealing", pending=pending)
             _publish(manifest_path(database), manifest)
         else:
