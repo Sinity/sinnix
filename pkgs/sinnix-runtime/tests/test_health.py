@@ -850,9 +850,11 @@ def test_newest_mtime_reads_a_link_into_a_private_directory(tmp_path, monkeypatc
     monkeypatch.setattr(
         Path,
         "stat",
-        lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "denied"))
-        if self == plain
-        else original(self, *a, **k),
+        lambda self, *a, **k: (
+            (_ for _ in ()).throw(PermissionError(13, "denied"))
+            if self == plain
+            else original(self, *a, **k)
+        ),
     )
     assert health.newest_mtime(plain).reason == "stat-error"
 

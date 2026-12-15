@@ -59,8 +59,8 @@ subvolume and each repository directory for its owner, and every restic unit
 requires it: systemd-tmpfiles refuses root- or `sinex`-owned paths below
 `/realm`, which belongs to the operator.
 
-| Repository                        | Holds                                                                                            | Written by                                         |
-| --------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| Repository                        | Holds                                                                                            | Written by                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
 | `/realm/backup/restic/sinex`      | Sinex's prepared backup: database dump, committed segment prefixes, producer state and manifest  | `sinex-backup` as the `sinex` user, at 04:30, 10:30, 16:30 and 22:30 |
 | `/realm/backup/restic/sinex-keys` | the wrapped data-key dump of the same hold, and the same manifest                                | the same run                                                         |
 | `/realm/backup/restic/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-restic-backup` as root, at 00:30, 06:30, 12:30 and 18:30  |
@@ -188,8 +188,7 @@ restic --repo=/realm/backup/restic/polylogue restore <id> --target=/realm/tmp/re
    operator, mode 0700: btrbk cuts that subvolume, and a plain directory
    there would leave Polylogue without cuts or restic backups. Move the old
    one aside (`mv archive archive.before-restore`), then
-   `btrfs subvolume create archive`, then give it to the operator with mode
-   0700.
+   `btrfs subvolume create archive`, then give it to the operator with mode 0700.
 3. Restore into it as root: `restic restore <id> --target=<that path>`;
    restic keeps the recorded owners and modes.
 4. Start the daemon and run `polylogue status --verify`. Remove the set-aside
@@ -202,12 +201,12 @@ restore check's timer), so no backup takes a hold against the stopped or
 half-restored deployment, and start them again after Sinex serves. On this
 host the parts go back to:
 
-| Restored path                               | Host path                                                                            | Owner and mode                                      |
-| ------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `main/sinex.dump`, `keys/data-keys.dump`    | the database, through `sinexd admin restore-database --from <restore directory>`     | PostgreSQL superuser                                |
-| `main/segments/`                            | `/var/lib/sinex-current/daemon/store/segments/`                                      | `sinex:sinex`, directory 0770, files 0600           |
-| `main/producers/session-sinnix-prime/`      | the session producer's state, `/var/lib/sinex-current/session/`: `positions/`, and `spool/<n>` to the input that entry `n` of its `bindings.json` names (`session/spool/<name>`) | the operator, directories 0700, files 0600 |
-| `main/local-sources/`                       | the daemon's own capture spools: `spool/<n>` to the input that entry `n` of its `bindings.json` names (`/var/lib/sinex-current/daemon/spool/journald`, `.../telemetry`) | `sinex:sinex`, `journald` 0755, `telemetry` 0770 |
+| Restored path                            | Host path                                                                                                                                                                        | Owner and mode                                   |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `main/sinex.dump`, `keys/data-keys.dump` | the database, through `sinexd admin restore-database --from <restore directory>`                                                                                                 | PostgreSQL superuser                             |
+| `main/segments/`                         | `/var/lib/sinex-current/daemon/store/segments/`                                                                                                                                  | `sinex:sinex`, directory 0770, files 0600        |
+| `main/producers/session-sinnix-prime/`   | the session producer's state, `/var/lib/sinex-current/session/`: `positions/`, and `spool/<n>` to the input that entry `n` of its `bindings.json` names (`session/spool/<name>`) | the operator, directories 0700, files 0600       |
+| `main/local-sources/`                    | the daemon's own capture spools: `spool/<n>` to the input that entry `n` of its `bindings.json` names (`/var/lib/sinex-current/daemon/spool/journald`, `.../telemetry`)          | `sinex:sinex`, `journald` 0755, `telemetry` 0770 |
 
 Producer state is optional: without it producers start over from their
 sources. Commits Sinex acknowledged after the backup's hold are lost; a
@@ -650,15 +649,15 @@ the comparison. This checks a tree copy, not a Borg archive.
 
 ## Checks that run on their own
 
-| Check                    | Unit                                    | When                                       | What it shows                                                                                                                                |
-| ------------------------ | --------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Polylogue restic restore | `polylogue-restic-restore-check`        | Wednesday 07:30                            | the newest snapshot restores to the same bytes as its cut; identity, `quick_check`, segment lengths                                          |
-| Sinex restic restore     | `sinex-backup-restore-check`            | Thursday 07:30                             | the newest pair restores and every manifest file matches by length and BLAKE3                                                                |
-| restic receipt freshness | health sweep                            | every minute                               | backup receipts younger than 30 hours, restore-check receipts younger than eight days                                                        |
-| Sealed telemetry         | `machine-telemetry-seal`                | Sunday 04:30                               | each sealed SQLite file passes a structural check once                                                                                       |
-| Repository integrity     | `borgbackup-verify`                     | paused with archives; Sunday 13:00 when on | Borg's segment CRCs, advanced in time-limited partial passes                                                                                 |
-| `/realm` coverage sample | `borgbackup-coverage-audit-realm`       | paused with archives                       | all paths and metadata match, plus up to 128 files / 1 GiB of contents compared                                                              |
-| Beads restore check      | `sinnix-borg-beads-check`               | paused with archives; Thursday 12:00 when on | every task database restored from the latest realm archive and opened offline; waits up to three hours for the Borg lock and fails past that |
+| Check                    | Unit                              | When                                         | What it shows                                                                                                                                |
+| ------------------------ | --------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Polylogue restic restore | `polylogue-restic-restore-check`  | Wednesday 07:30                              | the newest snapshot restores to the same bytes as its cut; identity, `quick_check`, segment lengths                                          |
+| Sinex restic restore     | `sinex-backup-restore-check`      | Thursday 07:30                               | the newest pair restores and every manifest file matches by length and BLAKE3                                                                |
+| restic receipt freshness | health sweep                      | every minute                                 | backup receipts younger than 30 hours, restore-check receipts younger than eight days                                                        |
+| Sealed telemetry         | `machine-telemetry-seal`          | Sunday 04:30                                 | each sealed SQLite file passes a structural check once                                                                                       |
+| Repository integrity     | `borgbackup-verify`               | paused with archives; Sunday 13:00 when on   | Borg's segment CRCs, advanced in time-limited partial passes                                                                                 |
+| `/realm` coverage sample | `borgbackup-coverage-audit-realm` | paused with archives                         | all paths and metadata match, plus up to 128 files / 1 GiB of contents compared                                                              |
+| Beads restore check      | `sinnix-borg-beads-check`         | paused with archives; Thursday 12:00 when on | every task database restored from the latest realm archive and opened offline; waits up to three hours for the Borg lock and fails past that |
 
 While `sinnix.backup.archive.enable` is false, as on sinnix-prime today, the
 three Borg checks have no timer and run only when started by hand.

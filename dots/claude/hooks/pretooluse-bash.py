@@ -295,10 +295,9 @@ def pool_control_guard(stripped, **_):
     if "SINNIX_POOL_CONTROL=1" in stripped:
         return None
     start = r"(^|[;&|]\s*)(sudo\s+(-n\s+)?)?"
-    if (
-        any_line(start + r"pueue\s+(pause|start|parallel|clean|reset)\b", stripped)
-        or any_line(start + r"pueue\s+kill\b[^;&|]*\s(-g|--group|-a|--all)\b", stripped)
-    ):
+    if any_line(
+        start + r"pueue\s+(pause|start|parallel|clean|reset)\b", stripped
+    ) or any_line(start + r"pueue\s+kill\b[^;&|]*\s(-g|--group|-a|--all)\b", stripped):
         return (
             "Job pools are shared by every agent on this host: do not pause, resume, resize or empty one. "
             "Cancel only your own job with `agentctl job cancel`. A coordinator changing pool state on purpose "

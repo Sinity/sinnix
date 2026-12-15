@@ -37,11 +37,15 @@ let
   # holds every NixOS fixture the tier instantiates at once. Each worker
   # evaluates one check at a time and is replaced once it passes
   # checkEvalWorkerMiB, so a worker's peak is that threshold plus the largest
-  # single check (about 1 GiB), and the tier's is that times the workers.
+  # single check, and the tier's is that times the workers. nix-eval-jobs
+  # refuses a check whose worker alone exceeds workers * checkEvalWorkerMiB;
+  # backup-borg-hook-runtime, which evaluates several backup hosts, reaches
+  # about 2.3 GiB, so three workers of 1 GiB give a 3 GiB budget and keep the
+  # tier's peak inside a job's 10G default.
   # The workers run without the flake eval cache: they contend for its one
   # SQLite file, and AgentCTL already reuses a check run on an unchanged tree.
-  checkEvalWorkers = 4;
-  checkEvalWorkerMiB = 512;
+  checkEvalWorkers = 3;
+  checkEvalWorkerMiB = 1024;
   loadCheckTargets = outputName: ''
     if ! _check_jobs=$(${pkgs.nix-eval-jobs}/bin/nix-eval-jobs \
         --flake "$_flake_dir#${outputName}.${system}" \

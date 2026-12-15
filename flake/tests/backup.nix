@@ -51,14 +51,16 @@ let
       };
     in
     assert lib.assertMsg (parts != [ ]) "not a finite time span: ${span}";
-    lib.foldl' (sum: part: sum + lib.toInt (lib.head part) * unitSeconds.${lib.last part}) 0 parts;
+    lib.foldl' (
+      sum: part: sum + lib.toIntBase10 (lib.head part) * unitSeconds.${lib.last part}
+    ) 0 parts;
   # A weekly calendar time "Sun 13:00:00" as seconds since midnight.
   clockSeconds =
     calendar:
     let
       hms = builtins.match ".* ([0-9]+):([0-9]+):([0-9]+)" calendar;
     in
-    lib.toInt (builtins.elemAt hms 0) * 3600 + lib.toInt (builtins.elemAt hms 1) * 60;
+    lib.toIntBase10 (builtins.elemAt hms 0) * 3600 + lib.toIntBase10 (builtins.elemAt hms 1) * 60;
   packageDirectory = ../../pkgs/sinnix-backup/sinnix_backup;
   packageText = lib.concatMapStrings (name: builtins.readFile (packageDirectory + "/${name}")) (
     lib.filter (lib.hasSuffix ".py") (builtins.attrNames (builtins.readDir packageDirectory))
@@ -410,8 +412,7 @@ assert lib.assertMsg (
               < spanSeconds verify.serviceConfig.TimeoutStartSec
             &&
               clockSeconds timers.borgbackup-verify.timerConfig.OnCalendar
-              + spanSeconds verify.serviceConfig.TimeoutStartSec
-              <= 18 * 3600
+              + spanSeconds verify.serviceConfig.TimeoutStartSec <= 18 * 3600
             && lib.hasInfix "18" timers.btrbk.timerConfig.OnCalendar
             && runsCommand "borgbackup-verify" "check-repositories"
             &&
@@ -445,10 +446,13 @@ assert lib.assertMsg (
           spanSeconds services.borgbackup-job-persist.serviceConfig.TimeoutStartSec > 0
         ) "The Persist backlog drain must have a finite per-wake deadline";
         # Hourly archives end before the next hour's run.
-        assert lib.assertMsg (lib.all (
-          name: spanSeconds services.${name}.serviceConfig.TimeoutStartSec < 3600
-        ) [ "borgbackup-job-persist-hourly" "borgbackup-job-live-small" ])
-          "An hourly archive's deadline must be shorter than its period";
+        assert lib.assertMsg (lib.all
+          (name: spanSeconds services.${name}.serviceConfig.TimeoutStartSec < 3600)
+          [
+            "borgbackup-job-persist-hourly"
+            "borgbackup-job-live-small"
+          ]
+        ) "An hourly archive's deadline must be shorter than its period";
         # The coordinator runs its children in sequence, so its deadline must
         # hold every child's deadline; otherwise it stops a child that is
         # still within its own budget.
@@ -468,18 +472,18 @@ assert lib.assertMsg (
         ) "The nightly coordinator's deadline must hold its children's deadlines in sequence";
         assert lib.assertMsg (
           services.borgbackup-drain-coordinator.unitConfig.PropagatesStopTo == [
-              "machine-telemetry-sqlite-backup.service"
-              "polylogue-sqlite-backup.service"
-              "btrbk.service"
-              "borgbackup-job-polylogue-state.service"
-              "borgbackup-job-sinex-blobs.service"
-              "borgbackup-job-realm.service"
-              "borgbackup-job-genome.service"
-              "borgbackup-job-persist.service"
-              "borgbackup-maintenance.service"
-              "borgbackup-coverage-audit-realm.service"
-              "borgbackup-local-dumps.service"
-            ]
+            "machine-telemetry-sqlite-backup.service"
+            "polylogue-sqlite-backup.service"
+            "btrbk.service"
+            "borgbackup-job-polylogue-state.service"
+            "borgbackup-job-sinex-blobs.service"
+            "borgbackup-job-realm.service"
+            "borgbackup-job-genome.service"
+            "borgbackup-job-persist.service"
+            "borgbackup-maintenance.service"
+            "borgbackup-coverage-audit-realm.service"
+            "borgbackup-local-dumps.service"
+          ]
           && lib.all (name: !(builtins.hasAttr name timers)) [
             "polylogue-sqlite-backup"
             "borgbackup-job-polylogue-state"
@@ -536,8 +540,8 @@ assert lib.assertMsg (
             && lib.all (name: builtins.elem name enabledTimers) [
               "sinex-backup"
               "polylogue-restic-backup"
+              "polylogue-restic-restore-check"
             ]
-            && !(config.systemd.timers ? polylogue-restic-restore-check)
             &&
               config.systemd.services.polylogue-restic-backup.environment.SNAPSHOT_DIRECTORY
               == "/mnt/kingston/.btrfs/polylogue-archive"
