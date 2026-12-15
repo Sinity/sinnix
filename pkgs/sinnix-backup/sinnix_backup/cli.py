@@ -20,10 +20,6 @@ UNIT_COMMANDS = {
         "run dumps, snapshots, archives and maintenance in sequence",
         lambda c, a: nightly.run_nightly(c),
     ),
-    "take-snapshots": (
-        "take btrbk snapshots and record genome acquisitions",
-        lambda c, a: jobs.take_snapshots(c),
-    ),
     "sinex-stores": (
         "archive the retained Sinex stores",
         lambda c, a: jobs.archive_sinex_stores(c),
@@ -128,6 +124,12 @@ def parser() -> argparse.ArgumentParser:
     )
     drain_command.add_argument("label")
     drain_command.set_defaults(handler=lambda c, a: drain.drain(c, a.label))
+    take_command = command(
+        "take-snapshots",
+        "take one filesystem group's btrbk snapshots and record genome acquisitions",
+    )
+    take_command.add_argument("group")
+    take_command.set_defaults(handler=lambda c, a: jobs.take_snapshots(c, a.group))
     plan_command = command("plan", "print what the drain would archive, read-only")
     plan_command.add_argument("label")
     plan_command.set_defaults(handler=_plan)

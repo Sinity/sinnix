@@ -334,7 +334,7 @@ timeout_seconds = 1800
 
 [operations.backup_snapshot]
 description = "Take native btrbk source snapshots for backup verification"
-exec = ["sudo", "-n", "systemctl", "start", "btrbk.service"]
+exec = ["sudo", "-n", "systemctl", "start", "btrbk-realm.service", "btrbk-persist.service", "btrbk-development.service", "btrbk-genome.service"]
 pool = "bulk"
 timeout_seconds = 1800
 

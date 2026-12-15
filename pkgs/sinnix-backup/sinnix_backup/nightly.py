@@ -14,10 +14,6 @@ from . import markers, snapshots
 from .config import BackupConfig
 from .drain import CHECK_FAILURES
 
-# The unit that takes the btrbk snapshots of one acquisition.
-SNAPSHOT_UNIT = "btrbk.service"
-
-
 def _now() -> float:
     return time.time()
 
@@ -78,7 +74,9 @@ def run_nightly(config: BackupConfig) -> int:
         if dumps_succeeded:
             # Only a completed acquisition lets a boot catch-up after an
             # interrupted archive phase reuse these dumps and snapshots.
-            if run_step(SNAPSHOT_UNIT):
+            # Every group runs even when another fails; the acquisition
+            # counts as complete only when all of them succeed.
+            if all([run_step(unit) for unit in nightly.snapshot_units]):
                 try:
                     markers.make_directory(state, 0o750, "users")
                     markers.publish_marker(
@@ -94,7 +92,7 @@ def run_nightly(config: BackupConfig) -> int:
                     _print(f"Could not record the acquisition: {error}", error=True)
         else:
             _print(
-                f"backup_phase=coordinator unit={SNAPSHOT_UNIT} status=skipped reason=dump-failure",
+                "backup_phase=coordinator snapshots=skipped reason=dump-failure",
                 error=True,
             )
 

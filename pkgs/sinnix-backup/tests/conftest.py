@@ -17,6 +17,12 @@ import pytest
 from sinnix_backup.config import BackupConfig, parse_config
 
 FIXTURE_CONFIG = os.environ.get("SINNIX_BACKUP_FIXTURE_CONFIG")
+# The coordinator's btrbk units, one per filesystem group of the fixture host.
+SNAPSHOT_UNITS: list[str] = (
+    json.loads(Path(FIXTURE_CONFIG).read_text())["nightly"]["snapshot_units"]
+    if FIXTURE_CONFIG is not None
+    else []
+)
 
 
 def pytest_configure(config: pytest.Config) -> None:

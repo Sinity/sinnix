@@ -382,3 +382,26 @@ def test_polylogue_state_archives_hooks_from_a_cut(fixture_config, host, monkeyp
     assert list(marker) == ["archive", "epoch", "policy_sha256"]
     assert marker["archive"] == archive
     assert marker["policy_sha256"] == policy
+
+
+def test_take_snapshots_acquires_and_retains_only_its_group(fixture_config, monkeypatch):
+    from sinnix_backup import drain, jobs
+
+    _config_path, config = fixture_config
+    assert "genome" in config.acquisitions and "realm" in config.acquisitions
+    commands, retained = [], []
+    monkeypatch.setattr(
+        jobs.subprocess, "run", lambda command, **kwargs: commands.append(command)
+    )
+    monkeypatch.setattr(
+        drain, "retain_newest", lambda config, source: retained.append(source.label)
+    )
+    assert jobs.take_snapshots(config, "realm") == 0
+    [command] = commands
+    assert command[-2:] == ["run", "realm"]
+    assert "--lockfile=/run/lock/btrbk-realm.lock" in command
+    assert retained == list(config.acquisitions["realm"])
+    assert "genome" not in retained
+    assert not Path(config.jobs["genome"]["acquisition_inventory"]).exists()
+    with pytest.raises(ValueError):
+        jobs.take_snapshots(config, "no-such-group")

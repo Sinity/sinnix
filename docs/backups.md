@@ -22,7 +22,7 @@ units, their dependencies, deadlines and timers.
 unit stays defined and starts by hand (`systemctl start <unit>`), but no
 timer starts the drain coordinator, the hourly jobs, capacity, verification
 or the Beads restore check, and the Borg freshness lanes leave the health
-sweep. `btrbk.timer` keeps taking snapshots and deleting them by count. The
+sweep. The `btrbk-*` timers keep taking snapshots and deleting them by count. The
 nightly dumps (Polylogue, telemetry) are started only by the coordinator, so
 they pause too. The restic backups have their own timers and do not pause.
 
@@ -66,9 +66,12 @@ requires it: systemd-tmpfiles refuses root- or `sinex`-owned paths below
 | `/realm/backup/restic/polylogue`  | Polylogue's `archive/`: `archive.json`, the four databases with their WAL files, and `segments/` | `polylogue-restic-backup` as root, at 00:30, 06:30, 12:30 and 18:30  |
 
 All three use one password, the agenix secret `restic-password`; Polylogue's
-job and Sinex's units receive it as a systemd credential. All four timers
-(two backups, two weekly restore checks) are persistent, so a run missed
-while the machine was off starts at boot. The backups run as ordinary
+job and Sinex's units receive it as a systemd credential. Sinex's backup and
+both weekly restore checks have persistent timers, so a run missed while the
+machine was off starts at boot. The Polylogue backup starts when
+`btrbk-development.service` succeeds, which includes that unit's persistent
+catch-up cut at boot, so the catch-up backs up the new cut rather than only
+the previous one; its :30 timer retries a run that failed. The backups run as ordinary
 `system.slice` services at default CPU and I/O priority (`Nice=0`,
 best-effort I/O); nothing lowers them, and on the NVMe drives, which have no
 I/O scheduler, an idle I/O class would not be enforced anyway
@@ -185,7 +188,7 @@ restic --repo=/realm/backup/restic/polylogue restore <id> --target=/realm/tmp/re
    `systemctl --user stop polylogue-live`. Hooks and browser capture are thin
    clients: while it is stopped they keep writing to their spools under
    `~/.local/state/polylogue`, outside the archive, and the daemon takes them
-   in when it starts. Stop the btrbk and restic timers too, so no cut or
+   in when it starts. Stop `btrbk-development.timer` and the restic timers too, so no cut or
    backup reads a half-restored archive.
 2. The archive must be a Btrfs subvolume at its path,
    `/mnt/nvme-1tb/state/polylogue/data/polylogue/archive`, owned by the
@@ -248,10 +251,10 @@ not on the one a rename only hid. `/var/lib/sinex-current` is its own mount
 of `state/sinex` by path, and renaming the subvolume through the Kingston
 top-level mount does not move that mount.
 
-1. Stop the timers and units that write or read it: `btrbk.timer`,
+1. Stop the timers and units that write or read it: `btrbk-development.timer`,
    `sinex-backup.timer`, `sinex-backup-restore-check.timer`, then
    `sinex-session` (user unit), `sinex-capture-journald`, `sinexd`,
-   `sinex-nats`, `postgresql`, and any running `btrbk` or `sinex-backup`.
+   `sinex-nats`, `postgresql`, and any running `btrbk-development` or `sinex-backup`.
    `systemctl list-dependencies --reverse 'var-lib-sinex\x2dcurrent.mount'`
    lists the current system units.
 2. Unmount `/var/lib/sinex-current` and confirm nothing holds it
@@ -361,8 +364,9 @@ an interrupted or failed pass manually with
 process holds the Borg lock.
 
 It starts the configured telemetry and Polylogue SQLite dump units, then asks
-`btrbk.service` for a normal acquisition containing those new dumps. If a dump
-fails, it skips that additional cut and still attempts the independent archive
+each `btrbk-<group>.service` for a normal acquisition containing those new
+dumps; a failed group does not stop the others, but the acquisition then does
+not count as complete. If a dump fails, it skips that additional cut and still attempts the independent archive
 and maintenance jobs, returning failure at the end. The existing six-hour
 btrbk schedule remains; no queued restore point is dropped or coalesced.
 
@@ -432,9 +436,21 @@ cannot read, can preempt the resumable weekly check; the independent coverage
 audit is never preempted. The coordinator decides this from local receipts
 only; the drains check archives themselves under the Borg lock.
 
+### Snapshot units, one per filesystem
+
+Acquisition is split by backing filesystem: `btrbk-realm`, `btrbk-persist`,
+`btrbk-development` (every Kingston source: the Polylogue archive, Sinex
+state, Codex, Beads and the project homes) and `btrbk-genome` (the HDD).
+Each requires only its own volumes, runs `btrbk run <group>` under its own
+lock, keeps only its own sources by count, and has its own persistent timer
+at 00, 06, 12 and 18. The genome disk is optional at boot; when it is absent
+or failing, `btrbk-genome` fails and notifies while the SSDs keep taking and
+expiring snapshots. Only `btrbk-genome` publishes the genome acquisition
+inventory.
+
 ### Local snapshots are kept by count
 
-`sinnix-backup take-snapshots`, which runs btrbk, keeps the newest eight
+`sinnix-backup take-snapshots <group>`, which runs btrbk, keeps the newest eight
 `/realm` and `/persist` snapshots (`localSnapshots` in `modules/backup.nix`)
 and deletes older ones whether or not Borg has archived them, so a paused or
 failing backup never pins deleted data on those filesystems. It deletes under
@@ -667,7 +683,7 @@ equality also requires no itemized changes or deletion entries. Record source
 and destination identities before and after, and keep the source stable during
 the comparison. This checks a tree copy, not a Borg archive.
 
-- **Notifications.** A failed backup unit, `btrbk.service` included, raises
+- **Notifications.** A failed backup unit, each `btrbk-*` unit included, raises
   a critical desktop notification, repeated daily while it stays failed. So
   does a stale restic receipt (see "Freshness").
 - **Do not trust `systemctl --failed` alone.** Every NixOS switch resets the

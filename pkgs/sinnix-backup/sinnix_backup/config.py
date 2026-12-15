@@ -61,6 +61,8 @@ class Nightly:
     final_units: tuple[str, ...]
     # Sources whose pending snapshots stop the weekly integrity check.
     drain_sources: tuple[str, ...]
+    # One btrbk unit per backing filesystem group; each acquires on its own.
+    snapshot_units: tuple[str, ...]
     verify_unit: str
     acquisition_policy: str
     # unit -> (marker path, policy hash); a fresh matching marker skips the unit.
@@ -78,6 +80,9 @@ class BackupConfig:
     lock_wait_seconds: int
     repositories: dict[str, Repository]
     sources: dict[str, SnapshotSource]
+    # Filesystem group -> the source labels its btrbk unit snapshots. A group
+    # is also the btrbk group its subvolume sections carry.
+    acquisitions: dict[str, tuple[str, ...]]
     nightly: Nightly
     # Per-job paths and settings, read by jobs.py, checks.py, maintenance.py
     # and audit.py. Kept as plain JSON: each key is documented where Nix
@@ -129,11 +134,15 @@ def parse_config(raw: dict[str, Any]) -> BackupConfig:
         sources={
             label: _source(label, entry) for label, entry in raw["sources"].items()
         },
+        acquisitions={
+            group: tuple(labels) for group, labels in raw["acquisitions"].items()
+        },
         nightly=Nightly(
             dump_units=tuple(nightly["dump_units"]),
             archive_units=tuple(nightly["archive_units"]),
             final_units=tuple(nightly["final_units"]),
             drain_sources=tuple(nightly["drain_sources"]),
+            snapshot_units=tuple(nightly["snapshot_units"]),
             verify_unit=nightly["verify_unit"],
             acquisition_policy=nightly["acquisition_policy"],
             daily_markers={

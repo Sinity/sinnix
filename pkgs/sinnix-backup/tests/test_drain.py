@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 import sinnix_backup
-from conftest import fixture_config_data, write_fixture_config
+from conftest import SNAPSHOT_UNITS, fixture_config_data, write_fixture_config
 from fakes import FakeHost
 from sinnix_backup import borg, cli, drain, markers, snapshots
 from sinnix_backup.config import SnapshotSource
@@ -864,7 +864,7 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
     coordinator_steps = [
         "machine-telemetry-sqlite-backup.service",
         "polylogue-sqlite-backup.service",
-        "btrbk.service",
+        *SNAPSHOT_UNITS,
         "borgbackup-job-polylogue-state.service",
         "borgbackup-job-sinex-blobs.service",
         "borgbackup-job-realm.service",
@@ -875,10 +875,10 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
         "borgbackup-local-dumps.service",
     ]
     expected_starts = [["start", unit] for unit in coordinator_steps]
-    archive_starts = expected_starts[3:]
+    archive_starts = expected_starts[2 + len(SNAPSHOT_UNITS) :]
     expected_calls = [
         ["systemctl", *call]
-        for call in expected_starts[:3]
+        for call in expected_starts[: 2 + len(SNAPSHOT_UNITS)]
         + [["stop", "borgbackup-verify.service"]]
         + archive_starts
     ]
@@ -932,7 +932,7 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
     restarted_calls = [entry for entry in host.commands() if entry[0] == "systemctl"][
         previous_calls:
     ]
-    assert not any(call[-1] in coordinator_steps[:3] for call in restarted_calls)
+    assert not any(call[-1] in coordinator_steps[: 2 + len(SNAPSHOT_UNITS)] for call in restarted_calls)
     assert restarted_calls[-len(archive_starts) :] == [
         ["systemctl", *call] for call in archive_starts
     ], (

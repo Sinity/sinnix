@@ -12,13 +12,13 @@
   genomeSnapshots,
   polylogueArchive,
   polylogueArchiveSnapshots,
-  sinexState,
   sinexStateSnapshots,
   developmentLabels,
   developmentVolume,
   dumpUnits,
   archiveUnits,
   finalUnits,
+  allAcquisitionGroups,
 }:
 let
   sinnixBackup = command: "${scriptPkgs.sinnix-backup}/bin/sinnix-backup ${command}";
@@ -73,7 +73,7 @@ let
           }
         )
       )
-      (lib.optionalAttrs (job ? timer && name != "btrbk") {
+      (lib.optionalAttrs (job ? timer && !lib.hasPrefix "btrbk-" name) {
         systemd.timers.${name}.enable = lib.mkIf (!archiveEnable) false;
       })
     ];
@@ -122,42 +122,42 @@ in
     );
   }
 
-  # After every snapshotted volume is mounted; the genome HDD mounts slowly.
-  (mkBackupJob "btrbk" {
-    description = "btrbk btrfs snapshot";
-    unit = {
-      after = [
-        "persist.mount"
-        "realm.mount"
-      ];
-      unitConfig.RequiresMountsFor =
-        lib.optional (genomeRoot != null) genomeRoot
-        ++ lib.optional (polylogueArchive != null) polylogueArchive.volume
-        ++ lib.optional (sinexState != null) sinexState.volume
-        ++ lib.optional (developmentLabels != [ ]) developmentVolume;
-    };
-    execStart = sinnixBackup "take-snapshots";
-    serviceConfig = {
-      TimeoutStopSec = "15s";
-      ExecStartPre =
-        lib.optional (genomeRoot != null) "${pkgs.coreutils}/bin/install -d -m 0750 ${genomeSnapshots}"
-        ++ lib.optional (
-          polylogueArchive != null
-        ) "${pkgs.coreutils}/bin/install -d -m 0750 ${polylogueArchiveSnapshots}"
-        # Sinex's cuts hold its keys and tokens: root only.
-        ++ lib.optional (
-          sinexState != null
-        ) "${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${sinexStateSnapshots}"
-        ++ map (
-          label:
-          "${pkgs.coreutils}/bin/install -d -m 0750 -o root -g users ${
-            lib.escapeShellArg backupConfig.sources.${label}.snapshot_directory
-          }"
-        ) developmentLabels;
-    };
-    # One restore point per drain window.
-    timer = calendar "*-*-* 00,06,12,18:00:00" false;
-  })
+  # One snapshot unit per filesystem group (modules/backup.nix), each
+  # requiring only its own volumes. The timers are persistent: a cut missed
+  # while the machine was off is taken at boot, and the Polylogue restic
+  # backup follows the development group's cut.
+  (lib.mkMerge (
+    lib.mapAttrsToList (
+      group:
+      { sources, volumes }:
+      let
+        has = label: builtins.elem label sources;
+      in
+      lib.mkIf (sources != [ ]) (
+        mkBackupJob "btrbk-${group}" {
+          description = "btrbk snapshots of the ${group} filesystem";
+          unit.unitConfig.RequiresMountsFor = volumes;
+          execStart = sinnixBackup "take-snapshots ${group}";
+          serviceConfig = {
+            TimeoutStopSec = "15s";
+            ExecStartPre =
+              lib.optional (has "genome") "${pkgs.coreutils}/bin/install -d -m 0750 ${genomeSnapshots}"
+              ++ lib.optional (has "polylogue-archive") "${pkgs.coreutils}/bin/install -d -m 0750 ${polylogueArchiveSnapshots}"
+              # Sinex's cuts hold its keys and tokens: root only.
+              ++ lib.optional (has "sinex") "${pkgs.coreutils}/bin/install -d -m 0700 -o root -g root ${sinexStateSnapshots}"
+              ++ map (
+                label:
+                "${pkgs.coreutils}/bin/install -d -m 0750 -o root -g users ${
+                  lib.escapeShellArg backupConfig.sources.${label}.snapshot_directory
+                }"
+              ) (lib.filter has developmentLabels);
+          };
+          # One restore point per drain window.
+          timer = calendar "*-*-* 00,06,12,18:00:00" true;
+        }
+      )
+    ) allAcquisitionGroups
+  ))
   (mkBackupJob "borgbackup-job-persist" {
     description = "Drain /persist btrbk snapshots into Borg";
     unit = onBackupDisk [ "persist.mount" ];
@@ -214,7 +214,12 @@ in
   (mkBackupJob "borgbackup-drain-coordinator" {
     description = "Run nightly dumps, snapshot archives and backup maintenance in sequence";
     unit.unitConfig.PropagatesStopTo = map (name: "${name}.service") (
-      dumpUnits ++ [ "btrbk" ] ++ archiveUnits ++ finalUnits
+      dumpUnits
+      ++ map (group: "btrbk-${group}") (
+        lib.attrNames (lib.filterAttrs (_: group: group.sources != [ ]) allAcquisitionGroups)
+      )
+      ++ archiveUnits
+      ++ finalUnits
     );
     # The children's budgets plus the dump and maintenance phases.
     serviceConfig = timeouts "${

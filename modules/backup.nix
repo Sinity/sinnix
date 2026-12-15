@@ -72,6 +72,40 @@ let
     polylogue-state = "borg-polylogue-state-v1";
     live-small = "borg-live-small-v1";
   };
+  # Snapshot acquisition, one btrbk unit per backing filesystem, so an absent
+  # or failing disk (the genome HDD is optional at boot) stops only its own
+  # group's snapshots and retention. Each name is also the btrbk group its
+  # subvolume sections carry; `development` holds every Kingston source.
+  developmentGroupSources =
+    lib.optional (polylogueArchive != null) "polylogue-archive"
+    ++ lib.optional (sinexState != null) "sinex"
+    ++ developmentLabels;
+  # The names are fixed so the module's shape does not depend on config; a
+  # group with no sources defines no unit.
+  allAcquisitionGroups = {
+    realm = {
+      sources = [ "realm" ];
+      volumes = [ realmRoot ];
+    };
+    persist = {
+      sources = [ "persist" ];
+      volumes = [ "/persist" ];
+    };
+    development = {
+      sources = developmentGroupSources;
+      volumes = lib.unique (
+        lib.optional (polylogueArchive != null) polylogueArchive.volume
+        ++ lib.optional (sinexState != null) sinexState.volume
+        ++ lib.optional (developmentLabels != [ ]) developmentVolume
+      );
+    };
+    genome = {
+      sources = lib.optional (backupCfg.genomeRoot != null) "genome";
+      volumes = lib.optional (backupCfg.genomeRoot != null) (toString backupCfg.genomeRoot);
+    };
+  };
+  acquisitionGroups = lib.filterAttrs (_: group: group.sources != [ ]) allAcquisitionGroups;
+  snapshotUnits = map (group: "btrbk-${group}") (lib.attrNames acquisitionGroups);
   # Borg caches are regenerable and kept off the worn root SSD.
   borgCacheDir = "${realmRoot}/state/cache/borg";
   # These roots are subvolumes on the development drive. The Realm root cut
@@ -381,6 +415,7 @@ let
     scratch_directory = scratchRoot;
     lock_wait_seconds = 60;
     repositories = lib.mapAttrs repository repositoryUrls;
+    acquisitions = lib.mapAttrs (_: group: group.sources) acquisitionGroups;
     sources = {
       persist = {
         repository = "persist";
@@ -495,6 +530,7 @@ let
       dump_units = map (name: "${name}.service") dumpUnits;
       archive_units = map (name: "${name}.service") archiveUnits;
       final_units = map (name: "${name}.service") finalUnits;
+      snapshot_units = map (name: "${name}.service") snapshotUnits;
       drain_sources = [
         "realm"
         "persist"
@@ -541,7 +577,7 @@ let
         source = toString backupCfg.genomeRoot;
         acquisition_inventory = genomeAcquisitionInventory;
         max_observation_age_seconds = borgAcquisitionObservationMaxAgeSec;
-        producer_unit = "btrbk.service";
+        producer_unit = "btrbk-genome.service";
       };
       audit = {
         record = "${borgDrainStateRoot}/realm.independent-coverage-audit.json";
@@ -611,7 +647,7 @@ let
     snapshot_preserve_min   latest
     ssh_identity            /etc/ssh/ssh_host_ed25519_key
     transaction_log         /var/log/btrbk.log
-    lockfile                /var/lock/btrbk.lock
+    # Each group's unit passes its own --lockfile, so groups run independently.
 
     # btrbk never deletes: `sinnix-backup take-snapshots` keeps the newest
     # local /realm and /persist snapshots by count, and the drains release
@@ -620,11 +656,13 @@ let
     volume ${realmRoot}
       snapshot_dir   .btrfs/snapshot
       subvolume .
+        group realm
         snapshot_preserve_min   all
 
     volume /persist
       snapshot_dir   .btrfs/snapshot
       subvolume .
+        group persist
         snapshot_preserve_min   all
 
 
@@ -634,7 +672,7 @@ let
       snapshot_dir .btrfs/polylogue-archive
       subvolume ${polylogueArchive.subvolume}
         snapshot_name polylogue-archive
-        group polylogue-archive
+        group polylogue-archive development
         snapshot_preserve_min all
   ''
   + lib.optionalString (sinexState != null) ''
@@ -642,7 +680,7 @@ let
       snapshot_dir .btrfs/sinex
       subvolume ${sinexState.subvolume}
         snapshot_name sinex
-        group sinex
+        group sinex development
         snapshot_preserve_min all
   ''
   + lib.concatStrings (
@@ -651,7 +689,7 @@ let
         snapshot_dir .btrfs/${label}
         subvolume ${lib.removePrefix "${developmentVolume}/" path}
           snapshot_name ${label}
-          group ${label}
+          group ${label} development
           snapshot_preserve_min all
     '') developmentSources
   )
@@ -660,6 +698,7 @@ let
       snapshot_dir .btrfs/genome-snapshots
       subvolume ${lib.removePrefix "${neoOuterRealm}/" (toString backupCfg.genomeRoot)}
           snapshot_name genome
+        group genome
         snapshot_preserve_min all
   '';
 
@@ -779,16 +818,35 @@ in
 
           sinnix.runtime.units = {
             borgbackup-drain-coordinator = watchedUnit "borgbackup-drain-coordinator" { };
-            btrbk = watchedUnit "btrbk" {
-              captures = lib.optional (backupCfg.genomeRoot != null) (
-                capture "genome-acquisition-inventory" genomeAcquisitionInventory
-                  borgAcquisitionObservationMaxAgeSec
-              );
-            };
-            btrbk-timer = {
-              unit = "btrbk.timer";
-              notifyOnFailure = true;
-            };
+          }
+          // lib.listToAttrs (
+            lib.concatMap (
+              group:
+              let
+                name = "btrbk-${group}";
+                enabled = acquisitionGroups ? ${group};
+              in
+              [
+                (lib.nameValuePair name (
+                  lib.mkIf enabled (
+                    watchedUnit name {
+                      captures = lib.optional (name == "btrbk-genome") (
+                        capture "genome-acquisition-inventory" genomeAcquisitionInventory
+                          borgAcquisitionObservationMaxAgeSec
+                      );
+                    }
+                  )
+                ))
+                (lib.nameValuePair "${name}-timer" (
+                  lib.mkIf enabled {
+                    unit = "${name}.timer";
+                    notifyOnFailure = true;
+                  }
+                ))
+              ]
+            ) (lib.attrNames allAcquisitionGroups)
+          )
+          // {
             borgbackup-job-persist = watchedUnit "borgbackup-job-persist" {
               captures = archiveCaptures [ (drainCapture "persist" "freshness persist") ];
             };
@@ -875,11 +933,11 @@ in
           genomeSnapshots
           polylogueArchive
           polylogueArchiveSnapshots
-          sinexState
           sinexStateSnapshots
           dumpUnits
           archiveUnits
           finalUnits
+          allAcquisitionGroups
           ;
         inherit (backupCfg) genomeRoot;
         inherit developmentLabels developmentVolume;

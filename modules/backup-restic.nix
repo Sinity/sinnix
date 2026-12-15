@@ -50,11 +50,11 @@ let
       unit = {
         restartIfChanged = false;
         requires = [ "restic-layout.service" ];
-        # A boot catch-up runs after btrbk's own catch-up cut, and the
-        # restore check after a backup queued with it; both use one lock.
+        # Queued with the development group's cut, the backup runs after
+        # it; the restore check runs after a backup queued with it.
         after = [
           "restic-layout.service"
-          "btrbk.service"
+          "btrbk-development.service"
         ]
         ++ lib.optional (command == "restore-check") "polylogue-restic-backup.service";
         unitConfig.RequiresMountsFor = [
@@ -199,9 +199,14 @@ in
               };
             };
           }
-          # btrbk cuts the archive at 00, 06, 12 and 18; each run backs up
-          # every cut newer than the last one backed up, so a boot catch-up
-          # after a run changes nothing.
+          # btrbk cuts the archive at 00, 06, 12 and 18 and starts this
+          # backup when the cut succeeds, including the persistent catch-up
+          # cut at boot, so a catch-up never backs up only the previous cut.
+          # Each run backs up every cut newer than the last verified one;
+          # the :30 timer retries a run that failed.
+          {
+            systemd.services.btrbk-development.unitConfig.OnSuccess = [ "polylogue-restic-backup.service" ];
+          }
           (lib.sinnix.mkScheduledJob
             {
               unitName = "polylogue-restic-backup";
@@ -211,7 +216,7 @@ in
             (
               polylogueUnit "Back up Polylogue's archive from its newest btrbk cut into restic" "snapshot" {
                 onCalendar = "*-*-* 00,06,12,18:30:00";
-                persistent = true;
+                persistent = false;
               }
             )
           )

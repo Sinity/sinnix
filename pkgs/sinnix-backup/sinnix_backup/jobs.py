@@ -74,13 +74,33 @@ def publish_daily_marker(
     )
 
 
-def take_snapshots(config: BackupConfig) -> int:
-    subprocess.run(["btrbk", "--quiet", "--preserve-snapshots", "run"], check=True)
-    for source in config.sources.values():
+def take_snapshots(config: BackupConfig, group: str) -> int:
+    """Snapshot one filesystem group and keep its newest cuts by count.
+
+    Each group runs as its own unit with its own mounts and btrbk lock, so a
+    missing or failing disk stops only its own group's acquisition and
+    retention.
+    """
+    labels = config.acquisitions.get(group)
+    if labels is None:
+        raise ValueError(f"unknown acquisition group: {group}")
+    subprocess.run(
+        [
+            "btrbk",
+            "--quiet",
+            "--preserve-snapshots",
+            f"--lockfile=/run/lock/btrbk-{group}.lock",
+            "run",
+            group,
+        ],
+        check=True,
+    )
+    for label in labels:
+        source = config.source(label)
         if source.local_snapshots is not None:
             drain.retain_newest(config, source)
     genome = config.sources.get("genome")
-    if genome is None:
+    if genome is None or "genome" not in labels:
         return 0
     # Every successful acquisition, unchanged sources included, publishes
     # only snapshot metadata for the unprivileged health reader.

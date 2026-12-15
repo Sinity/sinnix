@@ -154,7 +154,7 @@ in
     subvolume = "state/sinex";
   };
   # 2026-11-23: the operator turned archive backups off for now. Borg units
-  # stay defined for manual starts; btrbk snapshots keep their schedule.
+  # stay defined for manual starts; the btrbk-* snapshot units keep their schedule.
   sinnix.backup.archive.enable = false;
   # restic repositories on this drive back up Sinex and Polylogue, whose live
   # stores are on the Kingston drive (modules/backup-restic.nix).

@@ -87,7 +87,7 @@ snapshot)
   cut_generation=$(btrfs subvolume show "$newest" | sed -n 's/^[[:space:]]*Gen at creation:[[:space:]]*//p')
   live_generation=$(btrfs subvolume show "$ARCHIVE_ROOT" | sed -n 's/^[[:space:]]*Generation:[[:space:]]*//p')
   if ((age > MAX_CUT_AGE_SECONDS && live_generation > cut_generation)); then
-    echo "the newest cut $(basename -- "$newest") is ${age}s old and $ARCHIVE_ROOT changed after it; check btrbk.service" >&2
+    echo "the newest cut $(basename -- "$newest") is ${age}s old and $ARCHIVE_ROOT changed after it; check btrbk-development.service" >&2
     exit 1
   fi
   restic snapshots --json >"$RUNTIME_DIRECTORY/before.json"

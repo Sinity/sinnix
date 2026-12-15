@@ -5,13 +5,14 @@ from __future__ import annotations
 import sys
 import time
 
+from conftest import SNAPSHOT_UNITS
 from fakes import FakeHost
 from sinnix_backup import cli, markers, nightly
 
 COORDINATOR_STEPS = [
     "machine-telemetry-sqlite-backup.service",
     "polylogue-sqlite-backup.service",
-    "btrbk.service",
+    *SNAPSHOT_UNITS,
     "borgbackup-job-polylogue-state.service",
     "borgbackup-job-sinex-blobs.service",
     "borgbackup-job-realm.service",
@@ -22,7 +23,7 @@ COORDINATOR_STEPS = [
     "borgbackup-local-dumps.service",
 ]
 EXPECTED_STARTS = [["start", unit] for unit in COORDINATOR_STEPS]
-ARCHIVE_STARTS = EXPECTED_STARTS[3:]
+ARCHIVE_STARTS = EXPECTED_STARTS[2 + len(SNAPSHOT_UNITS) :]
 
 # A unit that fails when the sequence holds the Borg lock while it runs.
 LOCK_FREE = "import fcntl, sys\nfcntl.flock(open(sys.argv[1], 'a'), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
@@ -93,7 +94,7 @@ def test_sequence_from_local_markers(backup_root, fixture_config, monkeypatch, c
     fixture.host.flag("fail-unit-polylogue-sqlite-backup.service").touch()
     code, captured, calls = fixture.run()
     assert code == 1, captured.out + captured.err
-    assert ["start", "btrbk.service"] not in calls
+    assert not any(["start", unit] in calls for unit in SNAPSHOT_UNITS)
     assert calls[-len(ARCHIVE_STARTS) :] == ARCHIVE_STARTS
     assert "reason=dump-failure" in captured.err
 
@@ -113,7 +114,7 @@ def test_sequence_from_local_markers(backup_root, fixture_config, monkeypatch, c
     monkeypatch.setattr(nightly, "_now", clock)
     code, captured, calls = fixture.run()
     assert code == 0, captured.out + captured.err
-    assert ["start", "btrbk.service"] not in calls
+    assert not any(["start", unit] in calls for unit in SNAPSHOT_UNITS)
     for unit in (
         "borgbackup-job-polylogue-state.service",
         "borgbackup-job-sinex-blobs.service",
@@ -145,3 +146,19 @@ def test_daily_marker_skips_only_with_current_policy(
     code, captured, calls = fixture.run()
     assert code == 0, captured.out + captured.err
     assert ["start", unit] in calls
+
+
+def test_a_failed_snapshot_group_does_not_stop_the_others(
+    backup_root, fixture_config, monkeypatch, capfd
+):
+    """A missing disk fails its own btrbk unit; the other filesystems are
+    still snapshotted, and the acquisition is not recorded as complete."""
+    fixture = Fixture(backup_root, fixture_config, monkeypatch, capfd)
+    assert len(SNAPSHOT_UNITS) > 1
+    failing = SNAPSHOT_UNITS[0]
+    fixture.host.flag(f"fail-unit-{failing}").touch()
+    code, captured, calls = fixture.run()
+    assert code == 1, captured.out + captured.err
+    for unit in SNAPSHOT_UNITS:
+        assert ["start", unit] in calls
+    assert not (fixture.config.state_directory / "coordinator.acquisition").exists()

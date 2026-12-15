@@ -21,8 +21,10 @@ flock -n 9 || exit 0
 SYSTEM_UNITS=(
   "borgbackup-job-persist.service"
   "borgbackup-job-realm.service"
-  "btrbk.service"
-  "btrbk.timer"
+  "btrbk-realm.service"
+  "btrbk-persist.service"
+  "btrbk-development.service"
+  "btrbk-genome.service"
 )
 
 AGENT_SLICES=(

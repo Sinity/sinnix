@@ -205,7 +205,7 @@ class OnchangeFreshnessFixture(unittest.TestCase):
 
     def test_failed_native_producer_rejects_even_a_previous_fresh_projection(self):
         with patch.object(snapshots, "run", return_value="exit-code"):
-            self.assertFalse(audit.producer_succeeded("btrbk.service"))
+            self.assertFalse(audit.producer_succeeded("btrbk-genome.service"))
 
     def test_stale_policy_or_changed_receipt_binding_fails(self):
         proof = json.loads(self.fields["coverage"])

@@ -20,7 +20,9 @@ let
     evaluated: builtins.fromJSON evaluated.config.environment.etc."sinnix/backup.json".text;
   # Every unit modules/lib/backup/units.nix declares.
   backupJobNames = [
-    "btrbk"
+    "btrbk-realm"
+    "btrbk-persist"
+    "btrbk-genome"
     "borgbackup-job-persist"
     "borgbackup-job-realm"
     "borgbackup-job-genome"
@@ -413,7 +415,7 @@ assert lib.assertMsg (
             &&
               clockSeconds timers.borgbackup-verify.timerConfig.OnCalendar
               + spanSeconds verify.serviceConfig.TimeoutStartSec <= 18 * 3600
-            && lib.hasInfix "18" timers.btrbk.timerConfig.OnCalendar
+            && lib.hasInfix "18" timers.btrbk-realm.timerConfig.OnCalendar
             && runsCommand "borgbackup-verify" "check-repositories"
             &&
               lib.take 3 backup.jobs.integrity.repositories == [
@@ -474,7 +476,9 @@ assert lib.assertMsg (
           services.borgbackup-drain-coordinator.unitConfig.PropagatesStopTo == [
             "machine-telemetry-sqlite-backup.service"
             "polylogue-sqlite-backup.service"
-            "btrbk.service"
+            "btrbk-genome.service"
+            "btrbk-persist.service"
+            "btrbk-realm.service"
             "borgbackup-job-polylogue-state.service"
             "borgbackup-job-sinex-blobs.service"
             "borgbackup-job-realm.service"
@@ -502,7 +506,7 @@ assert lib.assertMsg (
           && runsCommand "borgbackup-drain-coordinator" "nightly"
           && timers.borgbackup-drain-coordinator.timerConfig.OnCalendar == "*-*-* 03:05:00"
           && timers.borgbackup-drain-coordinator.timerConfig.OnBootSec == "45min"
-          && timers.btrbk.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"
+          && timers.btrbk-realm.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"
           &&
             lib.count (
               pattern: pattern == "run/borgbackup-snapshot-inputs/realm/state/cache"
@@ -545,18 +549,43 @@ assert lib.assertMsg (
             &&
               config.systemd.services.polylogue-restic-backup.environment.SNAPSHOT_DIRECTORY
               == "/mnt/kingston/.btrfs/polylogue-archive"
+            # The development group's cut, including its boot catch-up,
+            # starts the Polylogue backup, so a catch-up backup cannot run
+            # only against the previous cut.
+            &&
+              config.systemd.services.btrbk-development.unitConfig.OnSuccess == [
+                "polylogue-restic-backup.service"
+              ]
+            && config.systemd.timers.btrbk-development.timerConfig.Persistent
+            && builtins.elem "btrbk-development.service" config.systemd.services.polylogue-restic-backup.after
             && monitorsArchive backupRuntimeEval.config
             && !monitorsArchive config
-            && config.systemd.timers.btrbk.timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"
+            &&
+              lib.all
+                (
+                  group:
+                  config.systemd.timers."btrbk-${group}".enable
+                  && config.systemd.timers."btrbk-${group}".timerConfig.OnCalendar == "*-*-* 00,06,12,18:00:00"
+                )
+                [
+                  "realm"
+                  "persist"
+                  "development"
+                ]
             && lib.all (name: config.systemd.services ? ${name}) backupJobNames
             && lib.all (surface: surface.captures == [ ]) (lib.attrValues borgSurfaces)
-            && config.sinnix.runtime.units.btrbk.captures != [ ]
+            && lib.all (group: config.sinnix.runtime.units ? "btrbk-${group}") [
+              "realm"
+              "persist"
+              "development"
+            ]
             # The paused coordinator no longer takes the telemetry dump, so
             # its own daily timer and freshness observation return.
             && config.systemd.timers.machine-telemetry-sqlite-backup.enable
             && config.sinnix.runtime.units ? machine-telemetry-sqlite-backup-timer
-            && lib.any (capture: capture.name == "telemetry-daily-dump")
-              config.sinnix.runtime.units.machine-telemetry-sqlite-backup.captures
+            && lib.any (
+              capture: capture.name == "telemetry-daily-dump"
+            ) config.sinnix.runtime.units.machine-telemetry-sqlite-backup.captures
           )
           "With archive backups off, backup jobs stay defined with no archival timer, freshness lane or destination capacity alert. Btrbk keeps its schedule";
         assert lib.assertMsg
@@ -574,8 +603,24 @@ assert lib.assertMsg (
             && lib.hasSuffix "/bin/sinnix-backup audit-status" (probe "borgbackup-coverage-audit-realm")
             && backup.jobs.genome.source == "/neo-outer-realm/content/genome"
             && backup.jobs.genome.max_observation_age_seconds == 64800
-            && backup.jobs.genome.producer_unit == "btrbk.service"
-            && runsCommand "btrbk" "take-snapshots"
+            && backup.jobs.genome.producer_unit == "btrbk-genome.service"
+            && runsCommand "btrbk-genome" "take-snapshots genome"
+            && runsCommand "btrbk-realm" "take-snapshots realm"
+            # Each filesystem group needs only its own volumes, so an absent
+            # genome disk cannot stop the SSDs' snapshots or retention.
+            && services.btrbk-genome.unitConfig.RequiresMountsFor == [ "/neo-outer-realm/content/genome" ]
+            &&
+              lib.all
+                (
+                  group:
+                  !(lib.any (lib.hasPrefix "/neo-outer-realm") services."btrbk-${group}".unitConfig.RequiresMountsFor)
+                  && timers."btrbk-${group}".timerConfig.Persistent
+                )
+                [
+                  "realm"
+                  "persist"
+                ]
+            && (builtins.head units.btrbk-genome.captures).name == "genome-acquisition-inventory"
             && builtins.elem "d /persist/root/.cache/borg-drain 0750 root users -" rules
             &&
               lib.all
