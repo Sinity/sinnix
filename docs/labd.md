@@ -53,5 +53,6 @@ cut and the previous rollback intact until the next successful switch.
 At 03:00 the user timer submits Polylogue's bench full through AgentCTL.
 The exclusive measurement role drains and pauses disposable work.
 At 05:00 the timer cancels only the job it submitted. Missed nights do
-not start during the day. Run the Sinnix verify_labs operation to exercise
+not start during the day. Run the Sinnix verify_labs operation in its exclusive
+measurement pool to exercise
 network isolation, forced cleanup, PostgreSQL recovery and format refusal.

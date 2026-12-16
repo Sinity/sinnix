@@ -131,6 +131,7 @@ mkServiceModule {
       // {
         sinnix = {
           switch.pool = "activation";
+          verify_labs.pool = "measurement";
           boot.pool = "activation";
           build_system.pool = "activation";
           backup_drain.pool = "service";
