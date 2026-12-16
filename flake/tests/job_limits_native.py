@@ -2,7 +2,7 @@
 
 import json
 import os
-import subprocess
+import sys
 from pathlib import Path
 
 
@@ -23,25 +23,20 @@ def main():
             "io.max",
         )
     }
-    operations = json.loads(
-        subprocess.check_output(
-            [
-                "agentctl",
-                "project",
-                "operations",
-                os.environ["AGENTCTL_PROJECT_ID"],
-                "--json",
-            ]
-        )
-    )
-    bounds = next(
-        op["resources"]
-        for op in operations
-        if op["name"] == os.environ["AGENTCTL_OPERATION"]
-    )
-    budget, maximum, expected = (
-        bounds[key] for key in ("budget", "maximum", "expected")
-    )
+    # Read just this operation's samples. Walking every operation's retained
+    # outcomes inside the IO-throttled probe can consume its entire deadline.
+    sys.path[:0] = [
+        str(Path(__file__).resolve().parents[2] / "pkgs" / package)
+        for package in ("agentctl", "sinnix-lib")
+    ]
+    from agentctl import config, resources
+
+    host = config.load_config()
+    project = os.environ["AGENTCTL_PROJECT_ID"]
+    operation = os.environ["AGENTCTL_OPERATION"]
+    history = resources.successes(host, project, [operation])[operation]
+    bounds = resources.derive(host.resource_policy, history)
+    budget, maximum, expected = bounds.budget, bounds.maximum, bounds.expected
     expected_values = {
         "memory.high": min(budget, maximum),
         "memory.max": maximum,
