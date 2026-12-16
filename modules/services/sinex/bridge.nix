@@ -148,7 +148,9 @@ in
     services.sinex.database = {
       sharedBuffers = "1GB";
       effectiveCacheSize = "12GB";
-      workMem = "64MB";
+      # Per sort or hash node; with ~15 Sinex connections this bounds query
+      # memory to a few GB on a 31 GiB desktop.
+      workMem = "32MB";
       maintenanceWorkMem = "512MB";
       maxWalSize = "16GB";
       checkpointTimeout = "30min";
@@ -163,6 +165,11 @@ in
       track_io_timing = true;
       # Release query work and its transaction when the owning client exits.
       client_connection_check_interval = "1s";
+      # Parallel workers multiply every sort and hash budget per query; after a
+      # replay, concurrent derivation feed reads used about 1.2 GiB each and
+      # pushed the host into swap. Each query runs in one process.
+      max_parallel_workers_per_gather = 0;
+      hash_mem_multiplier = 1.0;
     };
 
     # The daemon user owns its two repositories and runs every snapshot.
