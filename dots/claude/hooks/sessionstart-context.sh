@@ -86,7 +86,23 @@ sinex=$(jq -r --argjson hours "${SINEX_SESSIONSTART_RECALL_HOURS:-2}" --argjson 
   | join("\n")
 ' "$work/sinex" 2>/dev/null || true)
 
+# Follow the descriptor, including from a subdirectory of a worktree.
+root=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)
+while [[ $root == /* && $root != / && ! -e $root/.git && ! -f $root/.agentctl/project.toml ]]; do
+  root=${root%/*}
+done
 context=""
+if [[ $root == /* && -r $root/.agentctl/project.toml ]]; then
+  while IFS= read -r line; do
+    if [[ $line =~ ^id[[:space:]]*=[[:space:]]*\"(polylogue|sinex|polylogue_sinex_common)\"$ ]]; then
+      context='Rust on this host: builds, checks and tests need an AgentCTL job for memory limits. Use agentctl project operations "$PWD" and agentctl job start --project "$PWD" focused -- -p PACKAGE -E "test(NAME)" from the checkout root. Use compile for type checks, lint for the no-test gate and check for the full suite. Verification uses a source snapshot. Format inline with nix develop .#format -c cargo fmt --all. Leave landing queues to their running controllers.'
+      if [[ ${BASH_REMATCH[1]} == sinex ]]; then
+        context+=' Before changing versions, refresh the registry with the gen operation. Rehearse upgrades on a disposable copy of deployed state.'
+      fi
+      break
+    fi
+  done < "$root/.agentctl/project.toml"
+fi
 for part in "$brief" "$outages" "$sinex"; do
   [ -n "$part" ] || continue
   if [ -n "$context" ]; then

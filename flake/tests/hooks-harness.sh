@@ -263,6 +263,14 @@ jq -e --arg hook 'attention-notify.py codex' '
 # Without Polylogue, Sinnix or Sinex on PATH the session-start block is empty.
 test -z "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}')"
 
+mkdir -p "$test_root/repo/.agentctl" "$test_root/repo/src"
+for project in polylogue sinex polylogue_sinex_common; do
+  printf 'id = "%s"\n' "$project" >"$test_root/repo/.agentctl/project.toml"
+  PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" \
+    "{\"source\":\"startup\",\"cwd\":\"$test_root/repo/src\"}" |
+    jq -e '.hookSpecificOutput.additionalContext | contains("agentctl job start") and contains(".#format")' >/dev/null
+done
+
 # A hung Sinex status is cut off by its timeout and drops only its part.
 cat >"$test_root/bin/sinexctl" <<EOF
 #!$test_root/bin/bash
