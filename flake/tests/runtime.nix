@@ -702,20 +702,27 @@ in
         EOF_TTS
       '';
       checks.runtime-mount-capacity =
-        pkgs.runCommand "runtime-mount-capacity-check"
-          {
-            nativeBuildInputs = [ pkgs.jq ];
-            mountPath = evaluated.config.sinnix.paths.realmRoot;
-          }
-          ''
-            cat > inventory.json <<'EOF_INVENTORY'
-            ${inventoryJson}
-            EOF_INVENTORY
-            jq -e --arg path "$mountPath" '
-              .mounts | any(.path == $path and .warnPct == 80 and .failPct == 90)
-            ' inventory.json >/dev/null
-            touch "$out"
-          '';
+        let
+          separate = evaluated.extendModules {
+            modules = [ { sinnix.paths.developmentVolume = lib.mkForce "/fixture-volume"; } ];
+          };
+          checkMounts =
+            config:
+            let
+              inherit (config.sinnix) paths runtime;
+              matches = path: lib.filter (mount: mount.path == path) runtime.inventory.mounts;
+            in
+            lib.all (path: matches path == [
+              {
+                inherit path;
+                warnPct = 80;
+                failPct = 90;
+              }
+            ]) [ "/" paths.realmRoot paths.developmentVolume ];
+        in
+        assert checkMounts evaluated.config;
+        assert checkMounts separate.config;
+        pkgs.runCommand "runtime-mount-capacity-check" { } "touch $out";
       # A CPU-only container must evaluate on a host without an NVIDIA driver.
       checks.ai-cpu-container-runtime = pkgs.runCommand "ai-cpu-container-runtime-check" { } ''
         cat > "$out" <<'EOF_INVENTORY'

@@ -164,7 +164,6 @@ in
     codexStateRoot = "${kingstonMount}/state/codex";
     taskStateRoot = "${kingstonMount}/state/tasks";
   };
-  sinnix.runtime.monitoredMounts = [ { path = kingstonMount; } ];
   sinnix.services.polylogue.dataHome = "${kingstonMount}/state/polylogue/data";
   sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
   sinnix.backup.polylogueArchive = {
