@@ -311,6 +311,11 @@ mkServiceModule {
       # that are not live, least recently used first: whatever has been idle
       # a day, and more while the cache's filesystem is short of the floor
       # or the output is over the ceiling (du size, before compression).
+      # A target over 40 GiB goes whenever nothing uses it: main checkouts,
+      # where landing controllers sit for days without building, grew past
+      # 60 GiB. Use of a main checkout's target is a held Cargo lock or a
+      # process with files open there, not a shell in the checkout. Each
+      # removal waits while I/O pressure is high.
       # Sources, Git state and checkouts are never touched; the next build
       # reseeds dependencies from another target and sccache.
       (lib.sinnix.mkScheduledJob
@@ -328,6 +333,7 @@ mkServiceModule {
             "--expire-idle-days 1"
             "--min-free-gib 200"
             "--max-total-gib 500"
+            "--max-target-gib 40"
             "--apply"
           ];
           serviceConfig = {

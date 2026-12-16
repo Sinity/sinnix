@@ -264,6 +264,13 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
         "output totals at most N GiB (du size, before compression)",
     )
     output.add_argument(
+        "--max-target-gib",
+        type=float,
+        metavar="N",
+        help="also select the build output of every checkout that is not live "
+        "and whose compiler target exceeds N GiB (du size)",
+    )
+    output.add_argument(
         "--apply",
         action="store_true",
         help="remove what was selected (default: list it)",
@@ -1141,12 +1148,13 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
                 arguments.expire_idle_days,
                 arguments.min_free_gib,
                 arguments.max_total_gib,
+                arguments.max_target_gib,
             )
             if all(bound is None for bound in bounds):
                 if arguments.apply:
                     raise JobError(
-                        "--apply needs --expire-idle-days, --min-free-gib "
-                        "or --max-total-gib"
+                        "--apply needs --expire-idle-days, --min-free-gib, "
+                        "--max-total-gib or --max-target-gib"
                     )
                 listing = build_output.report(
                     config, roots=arguments.root, paths=arguments.path
@@ -1162,6 +1170,7 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
                 idle_days=arguments.expire_idle_days,
                 min_free_bytes=gib(arguments.min_free_gib),
                 max_total_bytes=gib(arguments.max_total_gib),
+                max_target_bytes=gib(arguments.max_target_gib),
                 apply=arguments.apply,
                 roots=arguments.root,
                 paths=arguments.path,

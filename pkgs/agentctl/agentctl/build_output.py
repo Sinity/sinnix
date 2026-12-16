@@ -20,6 +20,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -168,10 +169,23 @@ def _mtime(path: Path) -> float:
         return 0.0
 
 
-def last_used(path: Path, outputs: Sequence[Path], cache: Sequence[Path]) -> float:
-    """The newest sign of use: Git activity, the checkout, or its build output."""
-    stamps = [_mtime(path), *(_mtime(output) for output in outputs)]
-    directories = gitcmd.git_directories(path)
+def last_used(
+    path: Path,
+    outputs: Sequence[Path],
+    cache: Sequence[Path],
+    *,
+    checkout_signs: bool = True,
+) -> float:
+    """The newest sign of use: Git activity, the checkout, or its build output.
+
+    Without ``checkout_signs`` only the build output counts: a main checkout
+    that a landing controller fetches into every few minutes has not used
+    its target for that.
+    """
+    stamps = [*(_mtime(output) for output in outputs)]
+    if checkout_signs:
+        stamps.append(_mtime(path))
+    directories = gitcmd.git_directories(path) if checkout_signs else None
     if directories is not None:
         git_dir = directories.git_dir
         stamps += [_mtime(git_dir / name) for name in ("HEAD", "index", "logs/HEAD")]
@@ -180,7 +194,7 @@ def last_used(path: Path, outputs: Sequence[Path], cache: Sequence[Path]) -> flo
         stamps += [_mtime(entry / "checkout"), _mtime(entry / "target")]
         stamps += [_mtime(profile) for profile in (entry / "target").glob("*/")]
         stamps += [_mtime(deps) for deps in (entry / "target").glob("*/deps")]
-    return max(stamps)
+    return max(stamps, default=0.0)
 
 
 def _held_locks(entry: Path) -> list[Path]:
@@ -236,27 +250,49 @@ def report(
                 f"not a checkout under the selected roots: {min(unknown)}"
             )
         checkouts = sorted(requested)
-    processes = worktrees.processes_inside([child.resolve() for child in checkouts])
+        cache_only &= requested
+    worked = [child.resolve() for child in checkouts if child not in cache_only]
+    processes = worktrees.processes_inside(worked)
+    # A checkout known only through the cache (a main checkout, a checkout in
+    # session scratch) is judged by its target alone: shells, editors and
+    # long-running controllers sit in main checkouts without building.
+    # Cargo, rustc and build outputs open files in the target.
+    cache_entries = {child: cargo_cache_entries(child) for child in checkouts}
+    building = worktrees.processes_inside(
+        [entry.resolve() for child in cache_only for entry in cache_entries[child]],
+        descriptors=True,
+    )
     tasks = [task for task in pueue.tasks().values() if not task.terminal]
     rows = []
     for child in checkouts:
         resolved = child.resolve()
         scope = "cache" if child in cache_only else "worktree"
         outputs = in_tree_outputs(child) if scope == "worktree" else []
-        cache = cargo_cache_entries(child)
+        cache = cache_entries[child]
         live = []
-        if pids := processes.get(resolved):
-            live.append(f"{len(pids)} process(es) work here (first pid {min(pids)})")
-        for task in tasks:
-            if Path(task.path).is_absolute() and (
-                Path(task.path).resolve() == resolved
-                or resolved in Path(task.path).resolve().parents
-            ):
-                live.append(f"job #{task.task_id} {task.label} {task.status.lower()}")
+        if scope == "worktree":
+            if pids := processes.get(resolved):
+                live.append(
+                    f"{len(pids)} process(es) work here (first pid {min(pids)})"
+                )
+            for task in tasks:
+                if Path(task.path).is_absolute() and (
+                    Path(task.path).resolve() == resolved
+                    or resolved in Path(task.path).resolve().parents
+                ):
+                    live.append(
+                        f"job #{task.task_id} {task.label} {task.status.lower()}"
+                    )
+        else:
+            for entry in cache:
+                if pids := building.get(entry.resolve()):
+                    live.append(
+                        f"{len(pids)} process(es) use its target (first pid {min(pids)})"
+                    )
         for entry in cache:
             if _held_locks(entry):
                 live.append("a build holds its Cargo target lock")
-        used = last_used(child, outputs, cache)
+        used = last_used(child, outputs, cache, checkout_signs=scope == "worktree")
         items = [
             {
                 "path": str(item),
@@ -380,28 +416,75 @@ def _identity(path: Path) -> list[int] | None:
     return [observed.st_dev, observed.st_ino]
 
 
+IO_PRESSURE_LIMIT = 10.0  # percent of time every task stalled on I/O (avg10)
+IO_WAIT_SECONDS = 600
+IO_POLL_SECONDS = 15
+
+
+def io_pressure() -> float | None:
+    """The kernel's ``full avg10`` I/O pressure, or None where unavailable."""
+    try:
+        for line in Path("/proc/pressure/io").read_text().splitlines():
+            if line.startswith("full "):
+                return float(line.split("avg10=", 1)[1].split()[0])
+    except (OSError, IndexError, ValueError):
+        return None
+    return None
+
+
+def wait_for_io(
+    *,
+    limit: float = IO_PRESSURE_LIMIT,
+    wait: float = IO_WAIT_SECONDS,
+    pressure: Callable[[], float | None] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Wait until I/O pressure is under ``limit``; False if it stays high.
+
+    Deleting tens of gigabytes adds Btrfs transaction work exactly when the
+    disk is already the bottleneck; removal waits for a quieter moment and
+    otherwise leaves the work to a later run.
+    """
+    waited = 0.0
+    while True:
+        current = (pressure or io_pressure)()
+        if current is None or current < limit:
+            return True
+        if waited >= wait:
+            return False
+        sleep(IO_POLL_SECONDS)
+        waited += IO_POLL_SECONDS
+
+
 def expire(
     config: Config,
     *,
     idle_days: float | None = None,
     min_free_bytes: int | None = None,
     max_total_bytes: int | None = None,
+    max_target_bytes: int | None = None,
     apply: bool = False,
     roots: Sequence[Path] | None = None,
     paths: Sequence[Path] | None = None,
     now: datetime | None = None,
     free_bytes: Callable[[], int] = cache_free_bytes,
+    io_ready: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Remove the build output of checkouts that are not live, least recently
-    used first: every one idle for at least ``idle_days``, then more while the
-    compiler cache's filesystem has under ``min_free_bytes`` free or the
-    listed build output totals over ``max_total_bytes``.
+    used first: every one idle for at least ``idle_days`` or with a compiler
+    target over ``max_target_bytes``, then more while the compiler cache's
+    filesystem has under ``min_free_bytes`` free or the listed build output
+    totals over ``max_total_bytes``. Removals run one at a time, each after
+    ``io_ready`` reports the disk quiet enough.
 
     Without ``apply`` nothing is removed and the result lists what would be;
     the dry run counts each removal as freeing its full `du` size, which
     overstates what compressed or reflinked output returns.
     """
-    if idle_days is None and min_free_bytes is None and max_total_bytes is None:
+    if all(
+        bound is None
+        for bound in (idle_days, min_free_bytes, max_total_bytes, max_target_bytes)
+    ):
         raise BuildOutputError("give an idle age, a free-space floor or a ceiling")
     if idle_days is not None and idle_days < 0:
         raise BuildOutputError("--expire-idle-days must not be negative")
@@ -419,20 +502,36 @@ def expire(
             max_total_bytes is not None and total > max_total_bytes
         )
 
+    quiet = True
     for row in sorted(rows, key=lambda row: row["last_used_at"]):
         if row["live"]:
             kept.append({"name": row["name"], "reason": "; ".join(row["live"])})
             continue
         idle = idle_days is not None and row["idle_days"] >= idle_days
-        if not idle and not over_bound():
+        oversized = max_target_bytes is not None and any(
+            item["kind"] == "cargo-cache" and (item["bytes"] or 0) > max_target_bytes
+            for item in row["outputs"]
+        )
+        if not idle and not oversized and not over_bound():
             reason = f"used {row['idle_days']} day(s) ago"
             if idle_days is not None:
                 reason += f", under the {idle_days:g}-day limit"
             if min_free_bytes is not None or max_total_bytes is not None:
                 reason += ", inside the space bound"
+            if max_target_bytes is not None:
+                reason += ", target under the size cap"
             kept.append({"name": row["name"], "reason": reason})
             continue
         if apply:
+            quiet = quiet and (io_ready or wait_for_io)()
+            if not quiet:
+                kept.append(
+                    {
+                        "name": row["name"],
+                        "reason": "I/O pressure stayed high; left for a later run",
+                    }
+                )
+                continue
             # Revalidate at removal: activity, the checkout's identity, and
             # which directories are still ignored, untracked output.
             try:
@@ -466,6 +565,7 @@ def expire(
         "idle_days": idle_days,
         "min_free_bytes": min_free_bytes,
         "max_total_bytes": max_total_bytes,
+        "max_target_bytes": max_target_bytes,
         "free_bytes_before": free_before,
         "free_bytes_after": free,
         "total_bytes_before": total_before,

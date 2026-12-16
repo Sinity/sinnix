@@ -157,6 +157,12 @@ def worktrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_pueue: FakeP
     return root
 
 
+@pytest.fixture(autouse=True)
+def quiet_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Removal never waits on the test host's own I/O pressure."""
+    monkeypatch.setattr(build_output, "io_pressure", lambda: 0.0)
+
+
 def cache_entry(tmp_path: Path, checkout: Path, age_days: float) -> Path:
     import hashlib
 
@@ -282,6 +288,78 @@ def test_targets_of_checkouts_outside_the_roots_count_against_the_bound(
     assert (elsewhere / "target" / "artifact").exists()
     assert (elsewhere / "source.txt").read_text() == "source"
     assert str(elsewhere) in {item["worktree"] for item in applied["removed"]}
+
+
+def outside_checkout(tmp_path: Path, worktrees: Path, age_days: float) -> tuple[Path, Path]:
+    """A checkout outside every root, such as a project's main checkout."""
+    checkout = tmp_path / "project" / "repo"
+    shutil.copytree(worktrees / "old", checkout, symlinks=True)
+    stamp = time.time() - age_days * 86400
+    for path in [checkout, *checkout.rglob("*")]:
+        os.utime(path, (stamp, stamp))
+    return checkout, cache_entry(tmp_path, checkout, age_days)
+
+
+def test_a_main_checkout_is_judged_by_its_target_not_by_who_sits_in_it(
+    config: Config,
+    worktrees: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_pueue: FakePueue,
+    project_root: Path,
+) -> None:
+    """Breaks if a shell or a long-running controller in a main checkout keeps
+    an idle target, if fresh Git activity there counts as a build, or if a
+    process using the target itself does not keep it."""
+    monkeypatch.setattr(build_output, "worktree_roots", lambda _config: [worktrees])
+    checkout, entry = outside_checkout(tmp_path, worktrees, 40)
+    git(checkout, "status")  # Git activity is not use of the target
+    project = load_project_adapter(project_root)
+    launch.start_operation(
+        config, project, project.operation("check"), workspace=checkout
+    )
+    shell = subprocess.Popen(["sleep", "30"], cwd=checkout)
+    builder = subprocess.Popen(["sleep", "30"], cwd=entry / "target" / "debug")
+    try:
+        kept = build_output.expire(config, idle_days=30, apply=True)
+        assert entry.exists()
+        reasons = {item["name"]: item["reason"] for item in kept["kept"]}
+        assert "use its target" in reasons[str(checkout)]
+    finally:
+        builder.kill()
+        builder.wait()
+    try:
+        applied = build_output.expire(config, idle_days=30, apply=True)
+    finally:
+        shell.kill()
+        shell.wait()
+    assert not entry.exists()
+    assert str(checkout) in {item["worktree"] for item in applied["removed"]}
+
+
+def test_a_target_over_the_cap_goes_when_not_live_and_pressure_defers_removal(
+    config: Config,
+    worktrees: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Breaks if a recently used target over the cap survives, or if removal
+    proceeds while the disk stays under I/O pressure."""
+    monkeypatch.setattr(build_output, "worktree_roots", lambda _config: [worktrees])
+    checkout, entry = outside_checkout(tmp_path, worktrees, 0)
+    deferred = build_output.expire(
+        config, max_target_bytes=1, apply=True, io_ready=lambda: False
+    )
+    assert entry.exists() and deferred["removed"] == []
+    assert any("I/O pressure" in item["reason"] for item in deferred["kept"])
+    applied = build_output.expire(config, max_target_bytes=1, apply=True)
+    assert not entry.exists()
+    assert (checkout / "source.txt").exists()
+    waits = iter([50.0, 50.0, 2.0])
+    assert build_output.wait_for_io(pressure=lambda: next(waits), sleep=lambda _s: None)
+    assert not build_output.wait_for_io(
+        pressure=lambda: 50.0, sleep=lambda _s: None, wait=30
+    )
 
 
 def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(

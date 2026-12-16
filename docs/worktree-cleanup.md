@@ -145,11 +145,16 @@ Last use is the newest of the checkout directory, its Git `HEAD`, index and
 reflog, the output directories, and the compiler cache's selection marker and
 profile directories. A checkout is live while a process has its working
 directory there, an unfinished job runs there, or a build holds its Cargo
-target lock.
+target lock. A checkout reached only through its cache marker is judged by
+its target alone: its last use comes from the marker and profile directories,
+and it is live only while a build holds the target lock or a process has its
+working directory or an open file in the target. Shells, editors and landing
+controllers that sit in a main checkout for days do not keep an idle target.
 
 `--expire-idle-days N` selects the build output of checkouts that are not live
 and were last used at least N days ago. `--min-free-gib N` and
-`--max-total-gib N` bound space: while the compiler cache's filesystem has
+`--max-total-gib N` bound space (and `--max-target-gib N` selects every
+checkout that is not live whose compiler target exceeds N GiB): while the compiler cache's filesystem has
 less than N GiB free, or the listed build output totals more than N GiB by
 `du`, the output of further checkouts that are not live is selected, least
 recently used first. Without `--apply` the selection is listed, with free
@@ -158,7 +163,10 @@ after each checkout. Sources, Git state and the checkout itself are never
 touched, and the next build recreates what was removed. Immediately before
 removing a checkout's output, `--apply` observes it again and keeps it if it
 became live, the checkout path names another directory, or a directory is no
-longer ignored, untracked output. Compiler cache entries are retired by
+longer ignored, untracked output. Each removal first waits, up to ten minutes, while the kernel's I/O pressure
+(`full avg10` in `/proc/pressure/io`) is at least 10%; if it stays high the
+remaining selections are kept for the next run. Compiler cache entries are
+retired by
 `sinnix-cargo-target --evict CHECKOUT` with the checks above.
 
 ## Where build output lives and what removes it
@@ -175,7 +183,8 @@ above. Four things remove targets:
 - Making a new target releases every target whose checkout path is gone
   (a bare `git worktree remove` or `rm -rf`).
 - The user timer `agentctl-build-output` runs every 15 minutes with
-  `--expire-idle-days 1 --min-free-gib 200 --max-total-gib 500 --apply`, so
+  `--expire-idle-days 1 --min-free-gib 200 --max-total-gib 500
+  --max-target-gib 40 --apply`, so
   build output of checkouts that are not live stays within one day of use
   and within the space bound, whatever number of worktrees exists and
   wherever their checkouts live.
