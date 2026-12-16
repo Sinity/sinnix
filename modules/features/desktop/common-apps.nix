@@ -281,6 +281,7 @@ mkFeatureModule {
             lnch
             libnotify
             scriptPkgs.chatgpt-app
+            scriptPkgs.freefall
             scriptPkgs.learnharness
             scriptPkgs.sinnix-rank-desktop
             scriptPkgs.media-preview-cache

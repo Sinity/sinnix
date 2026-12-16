@@ -56,6 +56,17 @@ let
     }
   ) scratchpadSpecs;
   applications = [
+    (
+      (mkRule "freefall-bar" {
+        class = "^freefall-bar$";
+        float = true;
+        noBlur = true;
+      })
+      // {
+        decorate = false;
+        no_shadow = true;
+      }
+    )
     (mkRule "kitty-focus-opacity" {
       class = "^(kitty)$";
       noBlur = true;

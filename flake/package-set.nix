@@ -251,6 +251,7 @@ let
     tunnel-client = pkgs.callPackage ../pkgs/tunnel-client { };
 
     chatgpt-app = pkgs.callPackage ../pkgs/chatgpt-app { };
+    freefall = pkgs.callPackage ../pkgs/freefall { };
     learnharness = pkgs.callPackage ../pkgs/learnharness { };
     pi-packages = pkgs.callPackage ../pkgs/pi-packages { };
 

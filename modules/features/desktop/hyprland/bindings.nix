@@ -57,6 +57,7 @@ let
       call "window.fullscreen" ''{ mode = "fullscreen", action = "toggle" }''
     ))
     (run "SUPER + D" "Open the app launcher" "noctalia msg panel-toggle launcher")
+    (run "SUPER + SHIFT + D" "Open Freefall controls" "freefall-bar")
     (run "SUPER + Escape" "Lock the session" "noctalia msg session lock")
     (run "SUPER + H" "Focus the window to the left" "${script "kitty-hypr-nav"} focus left")
     (run "SUPER + J" "Focus the window below" "${script "kitty-hypr-nav"} focus down")

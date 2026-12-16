@@ -15,6 +15,7 @@
         "rea"
         "beads"
         "ccusage"
+        "freefall"
         "lynchpin-cli"
         "lynchpin-python"
         "mcp-firecrawl"
