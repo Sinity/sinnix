@@ -39,7 +39,10 @@ priority, so the session's exit never waits on a deletion. The remover waits
 up to ten minutes while a process still carries the session's
 `CLAUDE_CODE_SESSION_ID` or works inside its directories, then renames each
 tree into `claude-<uid>/.released/` and deletes it. A tree still held after
-that stays recorded as ended and goes at the next session's end.
+that stays recorded as ended and goes at the next session's end. A Git
+checkout inside the trees with uncommitted changes, or with commits on no
+branch or remote, likewise keeps them recorded as ended until that work is
+committed; so does a checkout Git cannot answer for.
 
 A session that never reaches its end hook (killed, crashed) remains resumable
 and keeps its scratch. Once it resumes and ends, the hook removes the trees.

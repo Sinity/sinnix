@@ -46,6 +46,48 @@ class SessionScratch(unittest.TestCase):
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
         self.assertEqual(list((self.base / ".released").iterdir()), [])
 
+    def git(self, checkout, *args):
+        subprocess.run(
+            ["git", "-C", str(checkout), *args],
+            check=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_AUTHOR_NAME": "Fixture",
+                "GIT_AUTHOR_EMAIL": "fixture@example.test",
+                "GIT_COMMITTER_NAME": "Fixture",
+                "GIT_COMMITTER_EMAIL": "fixture@example.test",
+            },
+        )
+
+    def test_a_checkout_with_work_only_here_keeps_the_session(self):
+        """Breaks if ending a session deletes uncommitted work, or commits on
+        no branch, in a checkout made inside its scratch; or keeps a checkout
+        whose work is on a branch."""
+        checkout = self.trees[ENDED][1] / "checkout"
+        checkout.mkdir()
+        self.git(checkout, "init", "-q", "-b", "master")
+        (checkout / "file").write_text("one")
+        self.git(checkout, "add", "file")
+        self.git(checkout, "commit", "-qm", "one")
+        (checkout / "file").write_text("uncommitted")
+        self.assertTrue(self.end())
+        hook.remove_ended(self.base, wait=0)
+        self.assertEqual((checkout / "file").read_text(), "uncommitted")
+        self.assertTrue((self.base / ".ended" / ENDED).exists())
+
+        self.git(checkout, "checkout", "-q", "--detach")
+        self.git(checkout, "commit", "-qam", "detached")
+        hook.remove_ended(self.base, wait=0)
+        self.assertTrue(checkout.exists())
+
+        self.git(checkout, "branch", "kept-work")
+        hook.remove_ended(self.base, wait=0)
+        self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
+        self.assertEqual(list((self.base / ".ended").iterdir()), [])
+
     def test_failed_removal_keeps_the_end_marker_for_retry(self):
         self.assertTrue(self.end())
         with patch.object(hook.shutil, "rmtree"):

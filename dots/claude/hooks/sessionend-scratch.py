@@ -17,6 +17,12 @@ WAIT_SECONDS, and handles every session recorded as ended, so a tree kept by
 a straggler goes at the next session end. Removal renames each tree into
 ``.released/`` first, so a half-deleted tree never sits at a session's path.
 
+A Git checkout made inside the trees (a worktree in the session's TMPDIR)
+with uncommitted changes, or with commits on no branch or remote, keeps the
+session's trees; so does a checkout Git cannot answer for. Its end stays
+recorded, so the trees go at a later session end once that work is
+committed.
+
 Usage: sessionend-scratch.py            (the hook; the event on stdin)
        sessionend-scratch.py --remove   (the detached remover)
 """
@@ -87,12 +93,49 @@ def holders(session: str, trees: list[Path]) -> list[int]:
     return found
 
 
+def unfinished_work(trees: list[Path]) -> str | None:
+    """A nested checkout whose work exists only here, or None.
+
+    Only directories outside checkouts are walked; a checkout is judged by
+    Git and not descended into.
+    """
+    environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        environment.pop(key, None)
+    for tree in trees:
+        for directory, subdirectories, files in os.walk(tree):
+            if ".git" not in subdirectories and ".git" not in files:
+                continue
+            subdirectories.clear()
+            for question in (
+                ("status", "--porcelain"),
+                ("rev-list", "-n", "1", "HEAD", "--not", "--branches", "--remotes"),
+            ):
+                try:
+                    answer = subprocess.run(
+                        ["git", "-C", directory, *question],
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        env=environment,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    return f"{directory}: Git did not answer"
+                if answer.returncode != 0:
+                    return f"{directory}: Git did not answer"
+                if answer.stdout.strip():
+                    return f"{directory}: work exists only in this checkout"
+    return None
+
+
 def release(base: Path, session: str) -> bool:
     """Remove one ended session's trees unless something still uses them."""
     trees = session_trees(base, session)
     released = base / ".released"
     paths = trees + list(released.glob(f"{session}.*"))
     if paths and holders(session, paths):
+        return False
+    if unfinished_work(trees):
         return False
     released.mkdir(mode=0o700, exist_ok=True)
     for tree in trees:
