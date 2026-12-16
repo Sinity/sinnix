@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import borg, coverage, create_record, markers, snapshots
+from . import borg, coverage, create_record, markers, restored_captures, snapshots
 from .borg import BorgError, BorgLock
 from .config import BackupConfig, SnapshotSource
 
@@ -362,6 +362,11 @@ def _archive_pinned(
     filesystem = snapshots.filesystem_identity(snapshot_path)
     subprocess.run(["mount", "--bind", str(snapshot_path), str(bind_path)], check=True)
     try:
+        captures = (
+            restored_captures.select(bind_path, source.coverage)
+            if source.create_check
+            else None
+        )
         archives = _archives(config.repository(source.repository).url)
         archive = choose_archive_name(source, snapshot, archives)
         created: CreateResult | None = None
@@ -377,7 +382,12 @@ def _archive_pinned(
                     and recorded in archives
                 ):
                     check = create_record.verify_created(
-                        bind_path, recorded, details[0], source.coverage, pending_record
+                        bind_path,
+                        recorded,
+                        details[0],
+                        source.coverage,
+                        pending_record,
+                        captures=captures,
                     )
                     archive = recorded
             except CHECK_FAILURES:
@@ -385,19 +395,31 @@ def _archive_pinned(
         if source.create_check and check is None and archive in archives:
             try:
                 check = create_record.verify_created(
-                    bind_path, archive, details[0], source.coverage, pending_record
+                    bind_path,
+                    archive,
+                    details[0],
+                    source.coverage,
+                    pending_record,
+                    captures=captures,
                 )
             except CHECK_FAILURES:
                 # An archive without a matching create record was never seen
                 # to succeed; create a separately named archive instead.
                 archive = _unused_name(original, "producer", 1, archives)
         if check is None and archive not in archives:
-            created = create_archive(config, source, snapshot, archive, details)
+            created = create_archive(
+                config, source, snapshot, archive, details, captures
+            )
 
         if source.create_check:
             if check is None:
                 check = create_record.verify_created(
-                    bind_path, archive, details[0], source.coverage, pending_record
+                    bind_path,
+                    archive,
+                    details[0],
+                    source.coverage,
+                    pending_record,
+                    captures=captures,
                 )
         else:
             try:
@@ -412,7 +434,9 @@ def _archive_pinned(
                 # compared in full instead.
                 print(f"Snapshot retained: {error}", file=sys.stderr, flush=True)
                 archive = _unused_name(original, "coverage", 3, archives)
-                created = create_archive(config, source, snapshot, archive, details)
+                created = create_archive(
+                    config, source, snapshot, archive, details, captures
+                )
                 check = _content_check(config, source, archive, details[0], "full")
 
         if created is not None and check.get("archive_id") != created.archive_id:
@@ -427,9 +451,11 @@ def _archive_pinned(
         check = {
             **check,
             **{
-                key: value
-                if check.get(key) is None or check.get(key) is False
-                else check[key]
+                key: (
+                    value
+                    if check.get(key) is None or check.get(key) is False
+                    else check[key]
+                )
                 for key, value in fallback.items()
             },
         }
@@ -470,6 +496,7 @@ def create_archive(
     snapshot: str,
     archive: str,
     details: tuple[str, int, int],
+    captures: restored_captures.Selection | None = None,
 ) -> CreateResult:
     """Run the drain's `borg create` on the bind mount; record it for create-checked sources."""
     command = borg.snapshot_create_command(
@@ -479,10 +506,15 @@ def create_archive(
         details[0],
         source.coverage,
         borg.cut_timestamp(snapshot),
+        restored=captures is not None,
     )
     started = int(time.time())
     try:
-        result = borg.run_borg(command[1:], capture=True)
+        result = borg.run_borg(
+            command[1:],
+            capture=True,
+            patterns=captures.patterns(source.bind_path) if captures else None,
+        )
     except BorgError as error:
         raise ValueError(
             f"borg create failed for {source.label} snapshot {snapshot}; subvolume kept on disk"
@@ -512,7 +544,7 @@ def create_archive(
     if source.create_check:
         try:
             record = create_record.record_create(
-                source.bind_path, archive, source.coverage, stats
+                source.bind_path, archive, source.coverage, stats, captures=captures
             )
         except CHECK_FAILURES as error:
             raise ValueError(

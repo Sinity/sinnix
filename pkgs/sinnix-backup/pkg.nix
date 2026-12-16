@@ -27,6 +27,7 @@ python3Packages.buildPythonPackage {
     ];
   };
   build-system = [ python3Packages.setuptools ];
+  dependencies = [ python3Packages.blake3 ];
   nativeBuildInputs = [ makeWrapper ];
   # The code calls every tool by bare name, so tests can put fakes first on PATH.
   postFixup = ''

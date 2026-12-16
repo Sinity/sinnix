@@ -1,6 +1,6 @@
 """Verify one immutable snapshot against one Borg archive; no deletion here.
 
-Canonical coverage excludes only explicitly declared noncanonical roots. Borg
+Canonical coverage excludes declared roots and verified restored captures. Borg
 patterns and cache markers control creation, but do not prove missing data safe.
 The caller holds the Borg lock and rechecks identity before deleting a snapshot.
 
@@ -21,8 +21,8 @@ snapshot until it was handled (2026-09-14):
 The rule that is deliberately NOT taken from Borg is exclusion. --exclude-caches
 and --exclude-if-present decide what creation writes; they never decide what
 coverage may waive, or a tag file dropped anywhere would authorize deleting the
-only copy of whatever sits beside it. Only the declared noncanonical roots do
-that (see modules/backup.nix).
+only copy of whatever sits beside it. Only declared noncanonical roots and exact
+regular files independently verified in a Sinex restore can be omitted.
 """
 
 import hashlib
@@ -534,6 +534,7 @@ def verify_inventory(
     chrome_extension_caches,
     expected,
     *,
+    restored=frozenset(),
     content_mode="full",
     sample_bytes=1073741824,
     sample_files=128,
@@ -568,6 +569,8 @@ def verify_inventory(
             omitted_roots.append(relative)
             return
         st = path.lstat()
+        if relative in restored and stat.S_ISREG(st.st_mode):
+            return
         if is_unarchivable_type(st.st_mode):
             unarchivable.append(relative)
             return

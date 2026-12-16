@@ -91,6 +91,7 @@ def run_borg(
     accepted: Iterable[int] = (0,),
     capture: bool = False,
     cwd: Path | None = None,
+    patterns: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run `borg <args>`; a status outside `accepted` raises BorgError.
 
@@ -103,6 +104,7 @@ def run_borg(
         text=True,
         stdout=subprocess.PIPE if capture else None,
         cwd=cwd,
+        input=patterns,
     )
     if result.returncode not in tuple(accepted):
         raise BorgError(args, result.returncode)
@@ -233,6 +235,8 @@ def snapshot_create_command(
     snapshot_uuid: str,
     coverage: dict[str, Any],
     timestamp: str | None,
+    *,
+    restored: bool = False,
 ) -> list[str]:
     """The drain's `borg create` command; the only place it is built.
 
@@ -261,6 +265,7 @@ def snapshot_create_command(
             for pattern in coverage["borg_excludes"]
             for part in ("--exclude", pattern)
         ),
+        *(["--exclude-from", "/dev/stdin"] if restored else []),
         "::" + archive,
         str(source).rstrip("/") + "/./",
     ]

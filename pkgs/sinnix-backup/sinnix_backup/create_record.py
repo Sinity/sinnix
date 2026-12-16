@@ -62,7 +62,7 @@ def previous_proof(marker, policy_hash, now, snapshot_directory):
     return proof
 
 
-def record_create(source, archive, coverage, create_stats):
+def record_create(source, archive, coverage, create_stats, *, captures=None):
     policy_hash = policy_identity(coverage, require_borg_excludes=True)
     if coverage.get("producer_contract") != REALM_PRODUCER_CONTRACT:
         raise ValueError("unrecognized producer contract")
@@ -80,6 +80,7 @@ def record_create(source, archive, coverage, create_stats):
             uuid,
             coverage,
             borg.archive_timestamp(archive),
+            restored=captures is not None,
         )
         or created["name"] != archive
     ):
@@ -106,10 +107,11 @@ def record_create(source, archive, coverage, create_stats):
         "command_sha256": hashlib.sha256(json.dumps(command).encode()).hexdigest(),
         **byte_counts,
         "created_epoch": int(time.time()),
+        **({"restored_captures": captures.proof} if captures else {}),
     }
 
 
-def verify_created(source, archive, uuid, coverage, receipt_path):
+def verify_created(source, archive, uuid, coverage, receipt_path, *, captures=None):
     started = time.monotonic()
     policy_hash = policy_identity(coverage, require_borg_excludes=True)
     receipt = json.loads(Path(receipt_path).read_text())
@@ -123,6 +125,7 @@ def verify_created(source, archive, uuid, coverage, receipt_path):
         or uuid != details[0]
         or receipt["archive"] != archive
         or receipt["policy_sha256"] != policy_hash
+        or receipt.get("restored_captures") != (captures.proof if captures else None)
         or not isinstance(receipt["command_line"], list)
         or not receipt["command_line"]
         or receipt["command_line"]
@@ -133,9 +136,12 @@ def verify_created(source, archive, uuid, coverage, receipt_path):
             uuid,
             coverage,
             # Creations recorded before timestamps were passed still verify.
-            borg.archive_timestamp(archive)
-            if "--timestamp" in receipt["command_line"]
-            else None,
+            (
+                borg.archive_timestamp(archive)
+                if "--timestamp" in receipt["command_line"]
+                else None
+            ),
+            restored=captures is not None,
         )
         or receipt["command_sha256"]
         != hashlib.sha256(json.dumps(receipt["command_line"]).encode()).hexdigest()
@@ -170,6 +176,7 @@ def verify_created(source, archive, uuid, coverage, receipt_path):
         "proof_mode": "created",
         "filesystem_uuid": receipt["filesystem_uuid"],
         "producer": REALM_PRODUCER_CONTRACT,
+        **({"restored_captures": captures.proof} if captures else {}),
         "create_receipt_sha256": hashlib.sha256(
             Path(receipt_path).read_bytes()
         ).hexdigest(),

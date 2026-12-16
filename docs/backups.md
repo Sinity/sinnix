@@ -620,6 +620,16 @@ runs a full content comparison, the Realm audit reports stale until it runs
 again, and local dump expiry and genome freshness wait for an archive under
 the new policy.
 
+For a Realm snapshot, a closed capture under the activity root can be left
+out only when the current Sinex backup and restore check identify the same
+hold and both archive snapshots. All required producers must be present.
+The restore check must be within its weekly budget and bind the SHA-256 of
+`capture-files.jsonl`. Each row names a Realm-relative path, byte length,
+BLAKE3 digest and explicit closure state. The backup reads the immutable
+snapshot without following links and compares the complete file before
+excluding that exact path. Changed files and open captures stay covered.
+A missing, empty, malformed or stale inventory excludes nothing.
+
 Borg matches an exclusion against the full path it walks, which begins with
 the snapshot's bind mount, so plain entries are qualified with that path and
 `**` patterns stay match-anywhere. Patterns keep Borg's default fnmatch style,

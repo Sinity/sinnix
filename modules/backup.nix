@@ -537,7 +537,20 @@ let
 
   realmExcludes = map (e: e.path) realmExclusions;
   persistCoverage = mkCoverage "persist" custody.persist.exclusions;
-  realmCoverage = mkCoverage "realm" custody.realm.exclusions;
+  realmCoverage =
+    mkCoverage "realm" custody.realm.exclusions
+    // lib.optionalAttrs (
+      sinexEnabled
+      && config.sinnix.backup.restic.enable
+      && sinexState != null
+      && lib.hasPrefix "${realmRoot}/" config.sinnix.paths.activityRoot
+    ) {
+      sinex_custody = {
+        directory = config.services.sinex.backup.artifactDir;
+        roots = [ (lib.removePrefix "${realmRoot}/" config.sinnix.paths.activityRoot) ];
+        max_age_seconds = weekly;
+      };
+    };
   genomeCoverage = mkCoverage "genome" genomeExclusions;
   realmExcludeMatchesProtectedPath = import ./lib/backup/protected-paths.nix {
     inherit lib;

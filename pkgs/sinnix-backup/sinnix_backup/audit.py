@@ -15,7 +15,7 @@ from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import markers, snapshots
+from . import markers, restored_captures, snapshots
 from .borg import BorgLock, borg_environment, exported
 from .config import BackupConfig
 from .coverage import decode_policy, policy_identity, verify
@@ -264,6 +264,16 @@ def audit_latest(
     ):
         raise ValueError("acknowledged archive identity changed")
     noncanonical, chrome_extension_caches = decode_policy(coverage)
+    restored = frozenset()
+    if "restored_captures" in proof:
+        current = restored_captures.select(source, coverage)
+        if (
+            not current
+            or current.proof["paths_sha256"]
+            != proof["restored_captures"]["paths_sha256"]
+        ):
+            raise ValueError("Sinex no longer proves the archived capture exclusions")
+        restored = current.paths
     if (
         sample_after is None
         and mode == "sampled"
@@ -283,6 +293,7 @@ def audit_latest(
         archive,
         noncanonical,
         chrome_extension_caches,
+        restored=restored,
         content_mode=mode,
         sample_bytes=sample_bytes,
         sample_files=sample_files,
