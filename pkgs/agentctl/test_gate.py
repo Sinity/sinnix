@@ -77,6 +77,8 @@ case "$*" in
 "develop --no-update-lock-file --no-write-lock-file --ignore-environment "*"--command bash -c "*"gate cargo run --locked --quiet -p xtask -- check") ;;
 *) exit 32 ;;
 esac
+test "$DEVKIT_SCRATCH" = "/dev/shm"
+test "$CARGO_TARGET_DIR" = "$AGENTCTL_SCRATCH/target"
 touch "$DEVKIT_JUNIT_DIR/results.xml"
 echo {code} > "$AGENTCTL_SCRATCH/check.status"
 exit {code}
@@ -84,6 +86,7 @@ exit {code}
     script.chmod(0o755)
     monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
     monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
+    monkeypatch.setenv("DEVKIT_SCRATCH", "/dev/shm")
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
     assert (
         gate_check.check(

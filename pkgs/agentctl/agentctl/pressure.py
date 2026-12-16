@@ -155,7 +155,13 @@ class WaitReport:
         end = parse_stamp(job.get("ended_at"))
         queued = parse_stamp(job.get("enqueued_at"))
         seconds = outcome.get("duration_seconds")
-        if seconds is None and start and end:
+        if (
+            seconds is None
+            and start
+            and end
+            and "admission_seconds" not in outcome
+            and "resources" not in outcome
+        ):
             seconds = max(0, (end - start).total_seconds())
         queue = (
             f"{max(0, (start - queued).total_seconds()):.1f}s"

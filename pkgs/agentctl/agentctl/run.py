@@ -685,6 +685,12 @@ def sweep_ended_scratch() -> None:
         remove_scratch(path)
 
 
+def _private_test_tmpfs(launch: Mapping[str, Any]) -> bool:
+    return launch["operation"] == "gate_check" or (
+        launch["project_id"] == "polylogue" and launch["operation"] == "focused"
+    )
+
+
 def _service_command(
     launch: Mapping[str, Any],
     *,
@@ -721,6 +727,10 @@ def _service_command(
         *memory_properties,
         *unit_properties,
     ]
+    if _private_test_tmpfs(launch):
+        # Nextest creates ephemeral databases here. The unit's private mount
+        # dies with its namespace even on cancellation, timeout and OOM.
+        properties.append("TemporaryFileSystem=/dev/shm:mode=1777")
     # systemd applies UnsetEnvironment after assembling the child environment,
     # so remove only names the launch and runner left absent.
     unset = [
@@ -1090,7 +1100,9 @@ def _run(
     if isinstance(head, str) and head:
         environment["AGENTCTL_CHECKOUT_HEAD"] = head
     environment["AGENTCTL_SCRATCH"] = str(scratch_dir)
-    environment["DEVKIT_SCRATCH"] = str(scratch_dir)
+    environment["DEVKIT_SCRATCH"] = (
+        "/dev/shm" if _private_test_tmpfs(launch) else str(scratch_dir)
+    )
     environment["TMPDIR"] = str(scratch_dir)
     assignment_dir = (
         assignments.directory_in(artifacts.root_for(declared_log_path))
@@ -1364,7 +1376,9 @@ def _run(
     }
     if started is not None:
         record["duration_seconds"] = round(time.monotonic() - started, 6)
-        record["admission_seconds"] = round(admission_seconds, 6)
+    else:
+        admission_seconds = time.monotonic() - admission_start
+    record["admission_seconds"] = round(admission_seconds, 6)
     if bounds:
         record["resources"] = {**vars(bounds), "retried": retry}
         if retry:

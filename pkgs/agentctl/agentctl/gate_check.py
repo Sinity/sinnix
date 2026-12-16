@@ -54,7 +54,6 @@ def check(repository, commit, tree, lock, junit):
         os.environ,
         DEVKIT_JUNIT_DIR=str(reports),
         AGENTCTL_CHECKOUT_HEAD=commit,
-        DEVKIT_SCRATCH=str(root.parent),
         CARGO_TARGET_DIR=str(root.parent / "target"),
         GIT_TERMINAL_PROMPT="0",
         GH_PROMPT_DISABLED="1",

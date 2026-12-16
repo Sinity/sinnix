@@ -2713,3 +2713,31 @@ def test_only_a_bound_oom_retries_once(
     assert (
         "MemoryMax=256M" if at_bound else "MemoryMax=128M"
     ) in fake_systemd.run_argv()
+
+
+@pytest.mark.parametrize(
+    "project,operation,private",
+    [
+        ("fixture", "gate_check", True),
+        ("polylogue", "focused", True),
+        ("polylogue", "exec", False),
+        ("fixture", "focused", False),
+    ],
+)
+def test_ephemeral_databases_and_disk_targets(
+    tmp_path, fake_systemd, fake_pueue, project, operation, private
+):
+    launch = write_launch(
+        tmp_path,
+        pool="normal",
+        project_id=project,
+        operation=operation,
+        argv=["sh", "-c", 'printf "%s %s" "$DEVKIT_SCRATCH" "$AGENTCTL_SCRATCH"'],
+    )
+    assert main([str(launch)]) == 0
+    assert (
+        "TemporaryFileSystem=/dev/shm:mode=1777" in fake_systemd.run_argv()
+    ) == private
+    transient, disk = log_of(tmp_path).split()
+    assert transient == ("/dev/shm" if private else disk)
+    assert Path(disk).is_relative_to(tmp_path)

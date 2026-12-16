@@ -167,3 +167,16 @@ def test_waiting_cold_job_drains_before_later_small_job(tmp_path, monkeypatch):
             first, cancelled=cancel, announce=lambda text: None
         ) as admitted:
             assert not admitted
+
+
+def test_cancelled_admission_is_not_command_time(capsys):
+    report = pressure.WaitReport(None)
+    report.finish(
+        {
+            "phase": "cancelled",
+            "started_at": "1970-01-01T00:00:05Z",
+            "ended_at": "1970-01-01T00:10:05Z",
+            "outcome": {"admission_seconds": 600},
+        }
+    )
+    assert "admission 600.0s, runtime unknown" in capsys.readouterr().err
