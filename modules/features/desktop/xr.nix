@@ -54,7 +54,16 @@ mkFeatureModule {
         ];
       }
       (lib.mkIf cfg.alvr.enable {
-        home-manager.users.${user}.home.packages = [ pkgs.alvr ];
+        # ALVR pins FFmpeg 6.0, whose libsvtav1 wrapper no longer builds
+        # against SVT-AV1 4. ALVR encodes AV1 through VAAPI or NVENC, never
+        # SVT-AV1, so its FFmpeg is built without that library.
+        home-manager.users.${user}.home.packages = [
+          (pkgs.alvr.override {
+            ffmpeg-alvr = pkgs.alvr.ffmpeg-alvr.override {
+              ffmpeg_6 = pkgs.ffmpeg_6.override { withSvtav1 = false; };
+            };
+          })
+        ];
         # The streamer only listens while its dashboard/session is launched.
         networking.firewall.interfaces.${lanInterface} = {
           allowedTCPPorts = [
