@@ -471,6 +471,7 @@ def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
     monkeypatch.setattr(session, "kitty_owner", lambda *_: owner)
     calls = []
     monkeypatch.setattr(session, "call", lambda *cmd: calls.append(cmd) or "{}")
+    monkeypatch.setattr(session, "conversations", lambda: [])
     row, missing = session.work_rows(tmp_path)
     assert row["title"] == "make"
     assert missing["title"] == "AgentCTL unavailable"
@@ -496,3 +497,34 @@ def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "execlp", launch)
     with pytest.raises(SystemExit):
         session.open_work(tmp_path, "job:7:run-id:3")
+
+
+def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
+    browser = {"webSocketDebuggerUrl": "ws://localhost/devtools/browser/one"}
+    page = {"id": "ABC", "url": "https://chatgpt.com/c/first", "title": "Example"}
+    focused = []
+
+    def chrome(tool, command, *args):
+        assert tool == "sinnix-chrome-control"
+        if command == "status":
+            return json.dumps(browser)
+        if command == "list-tabs":
+            return json.dumps([page, dict(page, url="https://chatgpt.com/")])
+        assert command == "activate"
+        focused.append(args)
+
+    monkeypatch.setattr(session, "call", chrome)
+    (row,) = session.conversations()
+    assert "unknown" in row["subtitle"]
+    assert "first" not in row["id"]
+    session.open_work(tmp_path, row["id"])
+    for field, value in (("url", "https://chatgpt.com/c/other"), ("id", "DEF")):
+        original = page[field]
+        page[field] = value
+        with pytest.raises(RuntimeError, match="stale"):
+            session.open_work(tmp_path, row["id"])
+        page[field] = original
+    browser["webSocketDebuggerUrl"] += "-restarted"
+    with pytest.raises(RuntimeError, match="stale"):
+        session.open_work(tmp_path, row["id"])
+    assert focused == [("ABC",)]

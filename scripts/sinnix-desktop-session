@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # @sinnix-package
 # description: Save and restore the desktop's working session across boots
-# runtimeInputs: hyprland kitty libnotify systemd @agentctl
+# runtimeInputs: hyprland kitty libnotify systemd @agentctl @sinnix-chrome-control
 # pythonPackages: @sinnix-lib
 """Snapshot only the data needed to reopen windows, conversations and jobs."""
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from sinnix_lib.atomic import atomic_publish
 
@@ -251,6 +253,40 @@ def kitty_owner(socket, pid):
     return f"{current_boot()}:{pid}:{fields[19]}:{socket.stat().st_ino}"
 
 
+def conversations():
+    def incarnation():
+        endpoint = json.loads(call("sinnix-chrome-control", "status"))[
+            "webSocketDebuggerUrl"
+        ]
+        if not endpoint:
+            raise RuntimeError("Chrome did not report a browser identity")
+        return endpoint
+
+    browser = incarnation()
+    pages = json.loads(call("sinnix-chrome-control", "list-tabs", "--json"))
+    if browser != incarnation():
+        raise RuntimeError("Chrome restarted while listing conversations")
+    rows = []
+    for page in pages:
+        url = page.get("url") or ""
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not re.fullmatch(
+            r"(?:chatgpt[.]com/(?:g/[^/]+/)?c|claude[.]ai/chat|gemini[.]google[.]com/app)/[^/]+/?",
+            (parsed.hostname or "") + parsed.path,
+        ):
+            continue
+        identity = json.dumps([browser, page["id"], url]).encode()
+        rows.append(
+            {
+                "id": "page:" + hashlib.sha256(identity).hexdigest(),
+                "page": page["id"],
+                "title": page.get("title") or parsed.hostname,
+                "subtitle": f"{parsed.hostname} · remote activity unknown",
+            }
+        )
+    return rows
+
+
 def work_rows(runtime):
     rows = []
     errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError)
@@ -310,10 +346,26 @@ def work_rows(runtime):
                 "subtitle": single_line(str(error))[:200],
             }
         )
+    try:
+        rows.extend(conversations())
+    except errors as error:
+        rows.append(
+            {
+                "id": "",
+                "title": "Conversations unavailable",
+                "subtitle": single_line(str(error))[:200],
+            }
+        )
     return rows
 
 
 def open_work(runtime, ref):
+    if ref.startswith("page:"):
+        for row in conversations():
+            if row["id"] == ref:
+                call("sinnix-chrome-control", "activate", row["page"])
+                return
+        raise RuntimeError("This conversation is stale. Select its current row in Work.")
     job = re.fullmatch(r"job:(\d+):([a-zA-Z0-9_.-]+):(\d+)", ref)
     if job:
         task, launch, attempt = job.groups()
