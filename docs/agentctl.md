@@ -80,16 +80,17 @@ repositories. A clean checkout does not sandbox arbitrary third-party code.
 Only a matching successful unit and check result can produce a receipt.
 The host creates an Ed25519 key under its private AgentCTL state directory
 (`signing/`, hidden from the check unit). The SSH signature uses namespace
-`agentctl-committed-check-v1` over sorted compact JSON excluding `signature`,
+`agentctl-committed-check-v2` over sorted compact JSON excluding `signature`,
 `digest` and `verified`. The digest is SHA-256 of those same bytes. Receipts
 and per-job JUnit directories live under `gates/PROJECT/COMMIT/` there.
 Neither the key nor reports belong in a checkout or PR.
 
 Exit zero requires a verified signature for the exact project, commit, tree
 and flake lock. Only devkit-land publishes the required `local-check` status.
-A saved success is verified again on reuse. Explicit `--fresh` invalidates it
-before rerunning. Exit 4 reports an unsigned failure or incomplete run.
-Use `job_id` for logs, `job_ref` for the job identity guard and `junit_path`
+A saved success is verified again on reuse. A completed failure is also
+returned for that commit until an explicit `--fresh` request. An incomplete
+attempt can run again. Exit 4 reports an unsigned failure or incomplete run.
+Use `job logs TASK_ID --job-id JOB_ID` and `junit_path`
 for attribution when available. `job get TASK --json` exposes `gate_commit`
 for reproduction even if the original checkout has moved.
 

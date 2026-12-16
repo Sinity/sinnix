@@ -50,20 +50,29 @@ def test_host_signature_and_reuse(config, proposal, monkeypatch):
     def run(config, project, expected, directory):
         calls.append(project.root)
         return dict(
-            expected, job_id=42, outcome="success" if len(calls) == 1 else "failure"
+            expected,
+            task_id=42,
+            job_id="stable",
+            outcome="success" if len(calls) == 1 else "failure",
         )
 
     monkeypatch.setattr(gate, "run", run)
     signed = gate.check(config, proposal)
     assert signed["verified"] and signed["commit"] == proposal.commit
     assert gate.check(config, proposal) == signed and len(calls) == 1
-    receipt = config.state_dir / "gates" / "sinex" / proposal.commit / "receipt.json"
+    receipt = config.state_dir / "gates" / "sinex" / proposal.commit / "receipt-v2.json"
     receipt.write_text(json.dumps(dict(signed, signature="invalid")))
     with pytest.raises(gate.job_queries.JobError, match="verification"):
         gate.check(config, proposal)
     proposal.fresh = True
     assert not gate.check(config, proposal)["verified"]
-    assert not receipt.exists()
+    proposal.fresh = False
+    failed = gate.check(config, proposal)
+    assert failed["outcome"] == "failure" and not failed["verified"]
+    assert len(calls) == 2 and "signature" not in failed
+    proposal.fresh = True
+    gate.check(config, proposal)
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -130,4 +139,6 @@ def test_verdict_requires_matching_unit_and_result(
         "result_view",
         lambda *a: {"value": dict(identity, exit_code=code)},
     )
-    assert gate.run(config, project, identity, config.state_dir)["outcome"] == expected
+    record = gate.run(config, project, identity, config.state_dir)
+    assert record["outcome"] == expected
+    assert (record["task_id"], record["job_id"]) == (1, "fixture")

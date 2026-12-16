@@ -1162,7 +1162,7 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
         receipt = gate.check(config, arguments)
         out.read(
             receipt,
-            f"gate {receipt['commit']} {receipt['outcome']} job {receipt['job_id']}",
+            f"gate {receipt['commit']} {receipt['outcome']} task {receipt['task_id']} job {receipt['job_id']}",
         )
         return EXIT_OK if receipt["verified"] else EXIT_JOB_NOT_SUCCEEDED
     if verb == "agent":

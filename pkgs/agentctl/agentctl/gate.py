@@ -15,7 +15,7 @@ from sinnix_lib.atomic import atomic_publish
 
 from . import gitcmd, job_queries, launch
 
-NAMESPACE = "agentctl-committed-check-v1"
+NAMESPACE = "agentctl-committed-check-v2"
 PROJECTS = {"polylogue", "sinex", "polylogue_sinex_common"}
 
 
@@ -99,7 +99,9 @@ def verify(key, expected, record):
     if (
         any(payload.get(k) != value for k, value in expected.items())
         or payload.get("outcome") != "success"
-        or not isinstance(payload.get("job_id"), int)
+        or type(payload.get("task_id")) is not int
+        or not isinstance(payload.get("job_id"), str)
+        or not payload["job_id"]
     ):
         return False
     data = canonical(payload)
@@ -147,7 +149,6 @@ def sign(key, payload):
 def run(config, project, expected, directory):
     # Use only the host's fixed command and environment. The checkout can be
     # dirty, and the proposal commit need not be reachable from a branch.
-    role = "disposable" if "disposable" in config.pools else "normal"
     env = {
         key: os.environ[key]
         for key in ("HOME", "USER", "LANG", "XDG_RUNTIME_DIR")
@@ -159,7 +160,7 @@ def run(config, project, expected, directory):
         project=project,
         operation="gate_check",
         label=launch.label_for(project.project_id, "gate_check"),
-        group=role,
+        group="disposable",
         argv=[
             sys.executable,
             "-I",
@@ -202,8 +203,8 @@ def run(config, project, expected, directory):
             state = "failure"
     return {
         **expected,
-        "job_id": task,
-        "job_ref": started["job_id"],
+        "task_id": task,
+        "job_id": started["job_id"],
         "attempt": job.get("attempt"),
         "junit_path": reports,
         "outcome": state,
@@ -216,16 +217,22 @@ def check(config, args):
         directory = config.state_dir / "gates" / project.project_id / args.commit
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         key = signing_key(config.state_dir / "signing")
-        receipt = directory / "receipt.json"
+        receipt = directory / "receipt-v2.json"
         with (directory / "check.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if receipt.is_file() and not args.fresh:
                 record = json.loads(receipt.read_bytes())
+                if record.get("outcome") == "failure":
+                    if any(record.get(k) != v for k, v in expected.items()):
+                        raise ValueError("cached failure identity differs")
+                    return {**record, "verified": False}
                 if not verify(key, expected, record):
                     raise ValueError("gate receipt failed verification")
                 return {**record, "verified": True}
             receipt.unlink(missing_ok=True)
             payload = run(config, project, expected, directory)
+            if payload["outcome"] == "failure":
+                atomic_publish(receipt, canonical(payload), fsync=True, mode=0o600)
             if payload["outcome"] != "success":
                 return {**payload, "verified": False}
             record = sign(key, payload)
