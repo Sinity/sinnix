@@ -231,6 +231,10 @@ def serve(dest, product, client_pid, cwd, *command):
         "--ro-bind",
         "/etc/group",
         "/etc/group",
+        # Products key path identity on it (Polylogue reads it at startup).
+        "--ro-bind",
+        "/etc/machine-id",
+        "/etc/machine-id",
         "--symlink",
         str(BIN / "sh"),
         "/bin/sh",
