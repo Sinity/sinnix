@@ -40,6 +40,7 @@ time.sleep(60)
 def verify(labd):
     pg = """
 set -eu
+nats-server --version
 echo "local all all trust" > /tmp/hba
 echo "listen_addresses=''
 unix_socket_directories='/tmp'

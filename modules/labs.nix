@@ -15,6 +15,7 @@ let
     builtins.toJSON {
       user = cfg.user.name;
       perf = toString config.boot.kernelPackages.perf;
+      nats = toString pkgs.nats-server;
       postgres = toString inputs.sinex.packages.${pkgs.stdenv.hostPlatform.system}.postgresql;
       root = "${volume}/state/.labd";
       development = "${volume}/development";

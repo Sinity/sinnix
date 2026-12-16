@@ -13,7 +13,8 @@ Use absolute paths for binaries outside the system PATH.
 LAB_STATE=/lab is writable. Polylogue gets /lab/data/polylogue with archive,
 index and scratch. Sinex gets /lab/postgresql (stale postmaster.pid removed)
 and /lab/daemon/store mapped to the caller. Start a private postmaster
-with a private socket directory, configuration and port. No live sockets,
+with a private socket directory, configuration and port. The lab provides
+`nats-server` for a private JetStream instance on loopback. No live sockets,
 home directory or daemon tokens are mounted.
 
 Products export share/PRODUCT/formats.json in the binary package, containing

@@ -151,7 +151,7 @@ def serve(dest, product, lease, cwd, *command):
         ctl = helper / "pg_ctl"
         ctl.write_text(f'#!/bin/sh\nexec {BIN}/pg_ctl -p {server} "$@"\n')
         ctl.chmod(0o755)
-        search = "/lab/tools:" + search
+        search = "/lab/tools:" + CONFIG["nats"] + "/bin:" + search
         (pg / "postmaster.pid").unlink(missing_ok=True)
         for part in ("postgresql", "daemon/store"):
             mapped(state / part)
