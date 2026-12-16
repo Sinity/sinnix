@@ -606,7 +606,9 @@ in
             ' ${etc."claude-code/managed-settings.json".source} >/dev/null
             sed 's|@dotsRoot@|${agentToolsRuntimeConfig.sinnix.paths.dotsRoot}|g' \
               ${inputs.self}/dots/claude/managed-settings.json > expected-claude-managed-settings.json
-            cmp ${etc."claude-code/managed-settings.json".source} expected-claude-managed-settings.json
+            managed_settings=$(realpath ${etc."claude-code/managed-settings.json".source})
+            test "$(dirname "$managed_settings")" != "${builtins.storeDir}"
+            cmp "$managed_settings" expected-claude-managed-settings.json
 
             ${lib.concatStringsSep "\n" (
               lib.mapAttrsToList (name: profile: ''

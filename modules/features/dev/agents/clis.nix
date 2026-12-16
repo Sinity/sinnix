@@ -55,7 +55,9 @@ mkFeatureModule {
 
       # Hook commands and their executables change in the same generation.
       # Other dots links and the private writable client settings stay live.
-      claudeManagedSettings = pkgs.writeText "claude-managed-settings.json" (
+      # Claude watches the resolved parent of a settings symlink. Give it a
+      # dedicated directory so unrelated Nix builds never trigger store scans.
+      claudeManagedSettings = pkgs.writeTextDir "managed-settings.json" (
         lib.replaceStrings [ "@dotsRoot@" ] [ sinnixCfg.paths.dotsRoot ] (
           builtins.readFile ../../../../dots/claude/managed-settings.json
         )
@@ -305,7 +307,7 @@ mkFeatureModule {
     in
     lib.mkMerge [
       {
-        environment.etc."claude-code/managed-settings.json".source = claudeManagedSettings;
+        environment.etc."claude-code/managed-settings.json".source = "${claudeManagedSettings}/managed-settings.json";
         systemd.tmpfiles.rules = [
           "d ${codexStateRoot} 0700 ${user} users -"
           "d ${codexStateRoot}/logs 0700 ${user} users -"
