@@ -1057,15 +1057,19 @@ def test_worktree_cleanup_uses_the_selected_project(
 ):
     selected = []
 
-    def clean(config, project, *, paths, checkout_only):
-        selected.append((project.project_id, paths, checkout_only))
+    def clean(config, project, *, paths, checkout_only, idle_days):
+        selected.append((project.project_id, paths, checkout_only, idle_days))
         return {"project": project.project_id, "removed": [], "kept": []}
 
     monkeypatch.setattr(cli.worktree_cleanup, "clean", clean)
     target = tmp_path / "completed"
-    paths = ["--path", str(target)] if select_path else ["--all"]
+    paths = ["--path", str(target)] if select_path else ["--all", "--idle-days", "3"]
     assert cli.main(["worktree", "clean", "fixture", "--json", *paths]) == cli.EXIT_OK
-    assert selected == [("fixture", [target] if select_path else None, False)]
+    assert selected == [
+        ("fixture", [target], False, None)
+        if select_path
+        else ("fixture", None, False, 3.0)
+    ]
     assert json.loads(capsys.readouterr().out)["project"] == "fixture"
 
 

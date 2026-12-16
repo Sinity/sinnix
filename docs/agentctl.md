@@ -65,7 +65,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `job snapshot [--limit N]`                                                                                             | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                                            | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
 | `job clean <id> \| --all-terminal`                                                                                     | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; inputs and output stay                                                                                                                                                                                  |
-| `worktree clean [p] (--path P \| --all) [--checkout-only]`                                                             | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
+| `worktree clean [p] (--path P \| --all) [--checkout-only] [--idle-days N]`                                                           | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
 | `worktree build-output [--root D] [BOUNDS] [--apply]`                                                                  | what each checkout's build output occupies and when it was last used; BOUNDS (`--expire-idle-days N`, `--min-free-gib N`, `--max-total-gib N`) remove that output for checkouts that are not live, least recently used first (a dry run without `--apply`)                                           |
 | `view [p]`                                                                                                             | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
 | `events tail [--lines N] [--follow] [--project p]`                                                                     | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
@@ -579,7 +579,9 @@ the task again just before removing it, then confirms which entries are gone.
 Direct Pueue edits and restarts bypass those locks, and Pueue removes by
 numeric ID without checking the job or attempt at removal time.
 
-Worktree retirement runs only when explicitly requested through `worktree clean`.
+Worktree retirement runs through `worktree clean`: on request, and daily for
+published worktrees unused for three days (`--idle-days 3`, the
+`agentctl-worktree-expiry` timer).
 
 ## Descriptors
 

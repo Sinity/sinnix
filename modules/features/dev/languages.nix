@@ -187,6 +187,38 @@ mkFeatureModule {
         };
       })
 
+      # uv never removes cache entries itself: every new package version and
+      # every uv release (a new bucket version) leaves the old entries in
+      # place, and ~/.cache/uv, where tools that do not inherit UV_CACHE_DIR
+      # write, had reached 49 GiB of which 43 GiB was dangling. `uv cache
+      # prune` keeps every entry an installed wheel still references, so the
+      # cache stays warm; it waits for running uv processes rather than
+      # pruning under them.
+      (lib.mkIf cfg.python.enable (
+        lib.sinnix.mkScheduledJob
+          {
+            unitName = "sinnix-uv-cache-prune";
+            description = "Prune dangling uv cache entries";
+          }
+          {
+            manager = "user";
+            # A oneshot runs each command in turn.
+            execStart = map (dir: "${lib.getExe pkgs.uv} cache prune --cache-dir ${dir}") [
+              uvCacheRoot
+              "${config.users.users.${user}.home}/.cache/uv"
+            ];
+            serviceConfig = {
+              IOSchedulingClass = "idle";
+              TimeoutStartSec = "2h";
+            };
+            timer = {
+              onCalendar = "weekly";
+              persistent = true;
+              description = "Weekly uv cache prune";
+            };
+          }
+      ))
+
       # Python with common packages
       (lib.mkIf cfg.python.enable {
         # The uv cache lives beside the worktrees so venvs clone

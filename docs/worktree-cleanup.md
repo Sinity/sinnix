@@ -124,13 +124,17 @@ profile and removes the rest, skipping a profile whose build lock is held.
 ## Build output of idle checkouts
 
 `agentctl worktree build-output` lists every directory under the registered
-worktree roots (`--root` names others) with the disk use of its build output,
-when the checkout was last used and whether it is live. Build output is the
-checkout's own entry in the compiler cache above, plus these directories
-directly inside the checkout when Git ignores them and tracks nothing in them:
-`target`, `node_modules`, `.venv`, `dist`, `build`, `.pytest_cache`,
-`.mypy_cache`, `.ruff_cache`. Sizes come from `du`, so blocks shared by
-reflink between two targets are counted in each.
+worktree roots, and every other existing checkout that owns a target in the
+compiler cache (a project's main checkout, a checkout made in session
+scratch), with the disk use of its build output, when the checkout was last
+used and whether it is live. `--root` examines only the named directories.
+Build output is the checkout's own entry in the compiler cache above, plus,
+for a checkout under a worktree root, these directories directly inside it
+when Git ignores them and tracks nothing in them: `target`, `node_modules`,
+`.venv`, `dist`, `build`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`.
+A checkout reached only through its cache marker offers just the cache entry.
+Sizes come from `du`, so blocks shared by reflink between two targets are
+counted in each; actual reclaim is typically about half the listed size.
 
 Use `--path CHECKOUT` once per finished checkout to limit both the report
 and any expiry to those checkouts. The whole request fails before removal
@@ -173,7 +177,15 @@ above. Four things remove targets:
 - The user timer `agentctl-build-output` runs every 15 minutes with
   `--expire-idle-days 1 --min-free-gib 200 --max-total-gib 500 --apply`, so
   build output of checkouts that are not live stays within one day of use
-  and within the space bound, whatever number of worktrees exists.
+  and within the space bound, whatever number of worktrees exists and
+  wherever their checkouts live.
+
+The user timer `agentctl-worktree-expiry` runs daily `agentctl worktree clean
+PROJECT --all --idle-days 3` for every Git-backed project, so a published
+worktree unused for three days is retired with its target and branch; the
+recovery ref keeps its HEAD. `--idle-days` uses the same signs of use as
+build-output expiry, which keeps a checkout just made from the default branch
+(published by definition) until its owner has left it.
 
 `sinnix-observe` prints the number of targets and their total size, and
 the sccache size, in its storage section.

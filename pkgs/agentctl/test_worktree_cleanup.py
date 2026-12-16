@@ -195,6 +195,25 @@ def test_ancestor_removes_checkout_cache_and_branch_with_recovery(owned):
     )
 
 
+def test_idle_days_keeps_a_fresh_published_checkout_until_it_goes_unused(owned):
+    """Breaks if a scheduled pass retires a checkout just made from the default
+    branch (published by definition) before its owner has used it, or keeps
+    one that has gone unused past the limit."""
+    config, project, path = owned
+    result = cleanup.clean(config, project, idle_days=2)
+    assert result["removed"] == []
+    assert "under the 2-day limit" in result["kept"][0]["reason"]
+    assert path.is_dir()
+
+    old = time.time() - 5 * 86400
+    git_dir = git(path, "rev-parse", "--path-format=absolute", "--git-dir")
+    for stamp in (path, *(f"{git_dir}/{name}" for name in ("HEAD", "index", "logs/HEAD"))):
+        if os.path.exists(stamp):
+            os.utime(stamp, (old, old))
+    result = cleanup.clean(config, project, idle_days=2)
+    assert result["removed"] == ["candidate"] and not path.exists()
+
+
 def test_unique_unpublished_change_is_kept(owned):
     _, _, path = owned
     (path / "feature").write_text("unpublished\n")

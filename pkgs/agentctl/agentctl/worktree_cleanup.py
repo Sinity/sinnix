@@ -7,11 +7,12 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-from . import gitcmd, github, pueue, worktrees
+from . import build_output, gitcmd, github, pueue, worktrees
 from .config import Config
 from .environment import cargo_cache_root
 from .limits import CALL_TIMEOUT_SECONDS
@@ -326,10 +327,18 @@ def clean(
     *,
     paths: Sequence[Path] | None = None,
     checkout_only: bool = False,
+    idle_days: float | None = None,
 ) -> dict[str, Any]:
-    """Retire published worktrees or release explicit checkouts with branches intact."""
+    """Retire published worktrees or release explicit checkouts with branches intact.
+
+    With ``idle_days`` a checkout must also have gone unused that long, by
+    the same signs of use as build-output expiry: a checkout made from the
+    default branch counts as published before its owner has changed it.
+    """
     if checkout_only and not paths:
         raise CleanupError("--checkout-only requires at least one --path")
+    if idle_days is not None and idle_days < 0:
+        raise CleanupError("--idle-days must not be negative")
     selected = {path.absolute() for path in paths} if paths is not None else None
     removed: list[str] = []
     kept: list[dict[str, str]] = []
@@ -364,6 +373,16 @@ def clean(
                     )
                 if path.is_symlink() or not path.is_dir():
                     raise CleanupError("checkout path is a symlink or is unavailable")
+                if idle_days is not None:
+                    used = build_output.last_used(
+                        path, [], build_output.cargo_cache_entries(path)
+                    )
+                    idle = max(0.0, time.time() - used) / 86400
+                    if idle < idle_days:
+                        raise CleanupError(
+                            f"used {idle:.1f} day(s) ago, under the "
+                            f"{idle_days:g}-day limit"
+                        )
                 head = _git(path, "rev-parse", "HEAD")
                 reason = published.missing(head, tree.branch) if published else None
                 reason = reason or _checkout_changes(project, path)

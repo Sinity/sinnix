@@ -339,6 +339,53 @@ mkServiceModule {
           };
         }
       )
+      # A finished worktree otherwise stays until someone asks for its
+      # removal, and dozens accumulate across campaigns. Daily, each project's
+      # worktrees that are published (on the default branch, or the exact
+      # head of a merged pull request), clean, not locked (verification
+      # slots are), without a job or process and unused for three days go
+      # through `worktree clean`, which saves HEAD in a recovery ref first.
+      # Anything it cannot prove finished stays.
+      (lib.sinnix.mkScheduledJob
+        {
+          unitName = "agentctl-worktree-expiry";
+          description = "Retire published worktrees unused for three days";
+        }
+        {
+          manager = "user";
+          environment.SINNIX_CARGO_CACHE_ROOT = cargoCacheRoot;
+          path = [ scriptPkgs.sinnix-cargo-target ];
+          execStart = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "agentctl-worktree-expiry";
+              runtimeInputs = [
+                scriptPkgs.agentctl
+                pkgs.git
+                pkgs.jq
+              ];
+              # Every Git-backed project: worktrees are found through each
+              # repository's own registry, wherever they were made.
+              text = ''
+                status=0
+                while IFS=$'\t' read -r project root; do
+                  git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || continue
+                  agentctl worktree clean "$project" --all --idle-days 3 || status=1
+                done < <(agentctl project list --json | jq -r '.projects[] | "\(.id)\t\(.root)"')
+                exit "$status"
+              '';
+            }
+          );
+          serviceConfig = {
+            IOSchedulingClass = "idle";
+            TimeoutStartSec = "1h";
+          };
+          timer = {
+            onCalendar = "daily";
+            persistent = true;
+            description = "Daily retirement of finished worktrees";
+          };
+        }
+      )
       (lib.sinnix.mkScheduledJob
         {
           unitName = "agentctl-pools";

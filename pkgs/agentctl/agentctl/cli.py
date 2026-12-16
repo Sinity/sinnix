@@ -212,6 +212,13 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
         action="store_true",
         help="remove the checkout and its cache while keeping its branch (requires --path)",
     )
+    clean.add_argument(
+        "--idle-days",
+        type=float,
+        metavar="N",
+        help="also require the checkout to be unused for N days (Git activity, "
+        "the checkout directory or its compiler target)",
+    )
     _project_option(clean)
     _output_arguments(clean)
     output = worktree_verbs.add_parser(
@@ -1120,6 +1127,7 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
                 project,
                 paths=arguments.path,
                 checkout_only=arguments.checkout_only,
+                idle_days=arguments.idle_days,
             )
             kept = [f"{row['branch']}: {row['reason']}" for row in cleaned["kept"]]
             out.write(
