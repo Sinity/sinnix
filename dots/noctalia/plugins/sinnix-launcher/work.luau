@@ -1,14 +1,16 @@
 --!nonstrict
-local pending = false
+local pending = nil
 local latest = ""
 local command = "sinnix-desktop-session work"
 
 function onQuery(query)
   latest = query
   if pending then return end
-  pending = true
-  noctalia.runAsync(command, function(result)
-    pending = false
+  local request = {}
+  pending = request
+  local function finish(result)
+    if pending ~= request then return end
+    pending = nil
     -- Inventory is independent of the filter. Apply only the latest query.
     local filter = latest
     local source = result.exitCode == 0 and noctalia.json.decode(result.stdout)
@@ -26,7 +28,10 @@ function onQuery(query)
       end
     end
     launcher.setResults(filter, rows)
-  end)
+  end
+  if noctalia.runAsync(command, finish) == false then
+    finish({exitCode = 1, stderr = "Could not start Work"})
+  end
 end
 
 function onActivate(id)
