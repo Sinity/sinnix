@@ -2,6 +2,7 @@
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 import sqlite3
 import subprocess
@@ -132,7 +133,7 @@ def rig(tmp_path, monkeypatch):
 
 
 def use_agents(monkeypatch, *agents):
-    monkeypatch.setattr(session, "kitty_owner", lambda *_: "fixture")
+    monkeypatch.setattr(session, "check_destination", lambda *_: True)
     monkeypatch.setattr(
         session, "live_agents", lambda runtime, proc: [a.record for a in agents]
     )
@@ -365,3 +366,29 @@ with open(sys.argv[1], "a") as writer:
     plan = rig.plan(migrate=[sys.executable, "-c", probe, str(lock), str(rig.marker)])
     assert session.run_cutover(plan, rig.root, BOOT, rig.runtime, PROC) == 0
     assert rig.marker.exists()
+
+
+def test_resume_refuses_occupied_pane_and_never_replays_timeout(
+    rig, agents, monkeypatch
+):
+    agent = agents("codex", CODEX).record
+    agent["shell"] = {"pid": 123, "start": "1"}
+    monkeypatch.setattr(session, "kitty_owner", lambda *_: "fixture")
+    fields = ["0"] * 20
+    fields[2], fields[5], fields[19] = "123", "456", "1"
+    monkeypatch.setattr(session, "stat_fields", lambda *_: fields)
+    actions = []
+
+    def command(*args):
+        if args[-1] == "ls":
+            return json.dumps([{"tabs": [{"windows": [{"id": agent["window_id"]}]}]}])
+        actions.append(args[4])
+        raise subprocess.TimeoutExpired(args, 5)
+
+    monkeypatch.setattr(session, "call", command)
+    assert session.resume_in_place(agent, "continue")["status"] == "not-resumed"
+    assert actions == []
+    fields[5] = "123"
+    monkeypatch.setattr(os, "readlink", lambda path: agent["terminal"])
+    assert session.resume_in_place(agent, "continue")["status"] == "unconfirmed"
+    assert actions == ["send-text"]

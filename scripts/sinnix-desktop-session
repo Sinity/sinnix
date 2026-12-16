@@ -800,9 +800,14 @@ def live_agents(runtime, proc):
                         terminal = os.readlink(proc / str(pid) / "fd/0")
                     except OSError:
                         terminal = ""
+                    leader = int(rows[pid][3])
+                    shell = rows.get(leader)
                     agents.append(
                         {
                             **details,
+                            "shell": {"pid": leader, "start": shell[19]}
+                            if shell and leader != pid
+                            else None,
                             "socket": str(socket),
                             "owner": owner,
                             "window_id": pane.get("id"),
@@ -882,7 +887,7 @@ def migration_outcome(argv, runtime):
     try:
         with (runtime / "sinnix-agent-writers.lock").open("a") as writer_lock:
             try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return {"status": "not-started", "reason": "agent writer still active"}
             code = subprocess.run(
@@ -897,32 +902,62 @@ def migration_outcome(argv, runtime):
     return {"status": "failed", "exit_code": code}
 
 
-def resume_in_place(agent, message):
+def check_destination(agent, target):
     socket = Path(agent["socket"])
-    try:
-        if kitty_owner(socket, int(socket.name.rpartition("-")[2])) != agent["owner"]:
-            raise RuntimeError("Kitty owner changed")
-    except (OSError, RuntimeError, ValueError) as error:
-        return {"status": "not-resumed", "reason": str(error)}
-    words = shlex.join(resume_words(agent["agent"], agent["session"], message))
+    pid = int(socket.name.rpartition("-")[2])
+    if kitty_owner(socket, pid) != agent["owner"]:
+        raise RuntimeError("Kitty owner changed")
+    windows = json.loads(call(*target, "ls"))
+    present = any(
+        pane["id"] == agent["window_id"]
+        for window in windows
+        for tab in window["tabs"]
+        for pane in tab["windows"]
+    )
+    if present:
+        shell = agent["shell"]
+        fields = stat_fields(Path("/proc"), shell["pid"]) if shell else None
+        if (
+            not fields
+            or fields[19] != shell["start"]
+            or fields[2] != fields[5]
+            or os.readlink(f"/proc/{shell['pid']}/fd/0") != agent["terminal"]
+        ):
+            raise RuntimeError("Original shell unavailable or terminal occupied")
+    if kitty_owner(socket, pid) != agent["owner"]:
+        raise RuntimeError("Kitty restarted during inspection")
+    return present
+
+
+def resume_in_place(agent, message):
     target = ("kitten", "@", "--to", f"unix:{agent['socket']}")
     try:
-        call(*target, "send-text", "--match", f"id:{agent['window_id']}", words + "\r")
-        return {"status": "resumed-in-place"}
-    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-        pass
-    # The pane closed with its agent: open the conversation in a new tab.
+        present = check_destination(agent, target)
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return {"status": "not-resumed", "reason": single_line(str(error))}
+    words = resume_words(agent["agent"], agent["session"], message)
     try:
+        if present:
+            call(
+                *target,
+                "send-text",
+                "--match",
+                f"id:{agent['window_id']}",
+                shlex.join(words) + "\r",
+            )
+            return {"status": "resumed-in-place"}
+        # Only an observed missing pane permits a new tab. A lost response
+        # does not tell us whether Kitty already started the conversation.
         call(
             *target,
             "launch",
             "--type=tab",
             f"--cwd={agent['cwd'] or Path.home()}",
-            *resume_words(agent["agent"], agent["session"], message),
+            *words,
         )
         return {"status": "resumed-in-new-tab"}
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-        return {"status": "not-resumed", "reason": single_line(str(error))}
+        return {"status": "unconfirmed", "reason": single_line(str(error))}
 
 
 def notify(title, body):
