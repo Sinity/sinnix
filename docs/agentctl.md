@@ -72,7 +72,8 @@ Use a registered project ID or a linked checkout. The proposal may be an
 unreferenced commit. A queued `gate_check` clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
 locked xtask check in `nix develop` with lock updates disabled and a fresh
-target directory. The working copy contributes no changes. The driver
+target directory. Products that run nested flake checks pin Nix in the shell.
+The host PATH is excluded. The working copy contributes no changes. The driver
 rechecks the source after execution. This is for trusted local development
 repositories. A clean checkout does not sandbox arbitrary third-party code.
 
@@ -537,7 +538,9 @@ first job reserves the budget alone and runs without a command deadline.
 The same applies to a cold Nix shell. The runner checks for its locked
 script and live profile in the actual verification checkout. A projection
 from warm jobs cannot bound Nix evaluation after an input change.
-The deadline starts with the command. An OOM at the unit bound retries
+A waiting reservation holds its place as earlier commands drain. Progress
+uses the service start time. The verdict separates queue and admission
+time from command execution. The deadline starts with the command. An OOM at the unit bound retries
 once at twice that bound. A caller's tighter limit still applies.
 
 Each pool declares how it meets a measurement (`measurement`). Every pool

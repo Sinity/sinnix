@@ -186,8 +186,18 @@ def reserve(bounds, *, cancelled, announce):
     demand = bounds.expected
     waiting = False
     with (root / "admission.lock").open("a") as gate:
+        # Keep our place while admitted units drain. Otherwise a steady
+        # stream of smaller jobs can starve the first cold realization.
+        while not exclusion._try(gate.fileno(), fcntl.LOCK_EX):
+            if cancelled():
+                yield False
+                return
+            if not waiting:
+                announce("waiting for memory admission\n")
+                waiting = True
+            time.sleep(exclusion.POLL_SECONDS)
+        waiting = False
         while True:
-            fcntl.flock(gate, fcntl.LOCK_EX)
             used = 0
             for path in root.glob("reservation-*"):
                 try:
@@ -200,7 +210,6 @@ def reserve(bounds, *, cancelled, announce):
                     continue
             if used + demand <= bounds.budget:
                 break
-            fcntl.flock(gate, fcntl.LOCK_UN)
             if cancelled():
                 yield False
                 return

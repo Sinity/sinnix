@@ -1122,6 +1122,7 @@ def _run(
 
     # How this pool meets a measurement; a job started inside one that holds
     # the shared lock borrows that share while it is live (exclusion).
+    admission_start = time.monotonic()
     config = load_config()
     role = config.pool_measurement.get(pool or "", exclusion.INDEPENDENT)
     bounds = None
@@ -1190,6 +1191,7 @@ def _run(
             argv[0] = executable
             append_event(spool_path, {**event, "phase": "started"})
             started = time.monotonic()
+            admission_seconds = started - admission_start
             try:
                 if unit is None or pool is None:
                     outcome, status = _run_bare(argv, launch, environment, stdout, log)
@@ -1362,6 +1364,7 @@ def _run(
     }
     if started is not None:
         record["duration_seconds"] = round(time.monotonic() - started, 6)
+        record["admission_seconds"] = round(admission_seconds, 6)
     if bounds:
         record["resources"] = {**vars(bounds), "retried": retry}
         if retry:

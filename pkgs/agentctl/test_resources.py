@@ -114,3 +114,56 @@ def test_build_keeps_exact_reported_executable(tmp_path, monkeypatch):
     assert Path(result["path"]).read_bytes() == b"built"
     assert result["digest"] == "sha256:" + hashlib.sha256(b"built").hexdigest()
     assert "--release" in result["flags"]
+
+
+def test_wait_separates_memory_admission_from_command(config, monkeypatch, capsys):
+    sample(config, "usual", 10, 100)
+    job = {
+        "project": "fixture",
+        "operation": "check",
+        "phase": "running",
+        "group": "disposable",
+        "input_path": "/input.json",
+        "started_at": "1970-01-01T00:00:05Z",
+    }
+    monkeypatch.setattr("time.time", lambda: 305)
+    monkeypatch.setattr(pressure, "unit_memory", lambda unit: None)
+    monkeypatch.setattr(pressure, "_systemctl", lambda *args: "0")
+    report = pressure.WaitReport(config)
+    report.progress(job)
+    waiting = capsys.readouterr().err
+    assert "300s since dispatch" in waiting and "× median" not in waiting
+    monkeypatch.setattr(pressure, "_systemctl", lambda *args: "20000000")
+    monkeypatch.setattr("time.monotonic", lambda: 50)
+    report.progress(job)
+    assert "30s elapsed, 3.0× median" in capsys.readouterr().err
+    report.finish(
+        {
+            **job,
+            "phase": "succeeded",
+            "outcome": {"duration_seconds": 30, "admission_seconds": 270},
+        }
+    )
+    assert "admission 270.0s, runtime 30s (3.0× median" in capsys.readouterr().err
+
+
+def test_waiting_cold_job_drains_before_later_small_job(tmp_path, monkeypatch):
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    first = resources.derive(POLICY, resources.History())
+    small = resources.derive(POLICY, resources.History((10,), (2,)))
+
+    def cancel():
+        with resources.reserve(
+            small, cancelled=lambda: True, announce=lambda text: None
+        ) as other:
+            assert not other
+        return True
+
+    with resources.reserve(
+        small, cancelled=lambda: False, announce=lambda text: None
+    ) as running:
+        assert running
+        with resources.reserve(
+            first, cancelled=cancel, announce=lambda text: None
+        ) as admitted:
+            assert not admitted

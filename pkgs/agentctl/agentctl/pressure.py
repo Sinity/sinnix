@@ -57,6 +57,18 @@ def unit_memory(unit: str) -> int | None:
     return int(value) if value.isdecimal() else None
 
 
+def command_elapsed(unit):
+    import time
+
+    raw = (
+        _systemctl("show", "--value", "-p", "ExecMainStartTimestampMonotonic", unit)
+        or ""
+    ).strip()
+    if not raw.isdecimal() or not int(raw):
+        return None
+    return max(0, time.monotonic() - int(raw) / 1_000_000)
+
+
 def interval_line(view: Mapping[str, Any]) -> str:
     readings = host_pressure()
     parts = [
@@ -116,8 +128,14 @@ class WaitReport:
         baseline = self.baseline(job)
         start = parse_stamp(job.get("started_at"))
         line = interval_line(job)
-        if start and baseline.durations:
-            elapsed = max(0, time.time() - start.timestamp())
+        elapsed = max(0, time.time() - start.timestamp()) if start else None
+        unit = job_unit(job) if job.get("phase") == "running" else None
+        if unit and baseline.durations:
+            runtime = command_elapsed(unit)
+            if runtime is None and elapsed is not None:
+                line += f", {elapsed:.0f}s since dispatch, command start unobserved"
+            elapsed = runtime
+        if elapsed is not None and baseline.durations:
             usual = statistics.median(baseline.durations)
             line += f", {elapsed:.0f}s elapsed, {elapsed / usual:.1f}× median, "
             line += (
@@ -144,6 +162,8 @@ class WaitReport:
             if start and queued
             else "unknown"
         )
+        if "admission_seconds" in outcome:
+            queue += f", admission {outcome['admission_seconds']:.1f}s"
         summary = self.baseline(job).comparison(seconds, outcome.get("memory_peak_mib"))
         state = (
             "wait timed out"
