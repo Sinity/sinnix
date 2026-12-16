@@ -56,3 +56,11 @@ entry = "actions.luau"
 prefix = "s"
 glyph = "settings-bolt"
 include_in_global_search = true
+
+# Live Kitty panes and 40 current or recent AgentCTL tasks.
+[[launcher_provider]]
+id = "work"
+entry = "work.luau"
+prefix = "w"
+glyph = "list-check"
+include_in_global_search = false

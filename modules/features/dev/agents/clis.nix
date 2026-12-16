@@ -85,7 +85,7 @@ mkFeatureModule {
           ];
         }}
         export PATH="${agentRuntimePath}:$PATH"
-        exec ${antigravityCli}/bin/agy "$@"
+        exec "''${writer[@]}" ${antigravityCli}/bin/agy "$@"
       '';
       antigravityHooks = jsonFormat.generate "antigravity-hooks.json" {
         shell-guard.PreToolUse = [

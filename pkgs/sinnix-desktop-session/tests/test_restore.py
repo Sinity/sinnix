@@ -142,7 +142,11 @@ def desktop(tmp_path, monkeypatch):
         for title, workspace in (("Plain", 3), ("Claude", 3), ("Codex", 7))
     ]
     clients.append({"pid": 200, "class": "google-chrome"})
-    monkeypatch.setattr(session, "kitty_inventory", lambda _: [(100, windows)])
+    monkeypatch.setattr(
+        session,
+        "kitty_inventory",
+        lambda _: [(100, Path("kitty-100"), "owner", windows)],
+    )
     monkeypatch.setattr(session, "previous_boot", lambda: PREVIOUS)
     return proc, clients
 
@@ -244,8 +248,8 @@ print(json.dumps([[tab.name, [pane.launch_spec.args for pane in tab.windows]]
     ] == ["10", "11"]
     notice = next(argv[-1] for argv in commands if argv[0] == "notify-send")
     assert "fixture-10" in notice and "fixture-11" in notice
-    receipt = session.get_json(root / "restore.json")
-    assert [job["status"] for job in receipt["jobs"]] == ["retried", "reported"]
+    report = session.get_json(root / "restore.json")
+    assert [job["status"] for job in report["jobs"]] == ["retried", "reported"]
     before = list(commands)
     session.restore(root, BOOT, runtime, "/fixture/desktop-session")
     assert commands == before
@@ -276,22 +280,22 @@ def test_failed_launch_degrades_keeps_inputs_and_retries_only_failures(
     session.snapshot(root, PREVIOUS, proc, runtime)
     with pytest.raises(RuntimeError, match="1 Kitty windows"):
         session.restore(root, BOOT, runtime, "/fixture/desktop-session")
-    receipt = session.get_json(root / "restore.json")
-    assert receipt["status"] == "restored-with-errors"
-    assert receipt["failed_windows"] == [1]
-    assert "compositor busy" in receipt["errors"][0]
+    report = session.get_json(root / "restore.json")
+    assert report["status"] == "restored-with-errors"
+    assert report["failed_windows"] == [1]
+    assert "compositor busy" in report["errors"][0]
     # The new boot's minute snapshots must not expire the recovery input.
     for _ in range(session.SNAPSHOTS_TO_KEEP + 2):
         session.snapshot(root, BOOT, proc, runtime)
-    assert (root / receipt["snapshot"]).exists()
+    assert (root / report["snapshot"]).exists()
     assert launched == ["3 silent", "3 silent"]
 
     refuse.clear()
     session.restore(root, BOOT, runtime, "/fixture/desktop-session")
     assert launched[2:] == ["7 silent"]
-    receipt = session.get_json(root / "restore.json")
-    assert receipt["status"] == "restored" and receipt["failed_windows"] == []
-    assert receipt["kitty_windows_started"] == 3
+    report = session.get_json(root / "restore.json")
+    assert report["status"] == "restored" and report["failed_windows"] == []
+    assert report["kitty_windows_started"] == 3
 
 
 def test_snapshot_keeps_kitty_window_on_unnumbered_workspace(
@@ -425,9 +429,9 @@ def test_restore_reports_hyprland_refusal(tmp_path, monkeypatch, desktop):
     session.snapshot(root, PREVIOUS, proc, runtime)
     with pytest.raises(RuntimeError):
         session.restore(root, BOOT, runtime, "/fixture/desktop-session")
-    receipt = session.get_json(root / "restore.json")
-    assert receipt["kitty_windows_started"] == 0
-    assert receipt["errors"][0] == (
+    report = session.get_json(root / "restore.json")
+    assert report["kitty_windows_started"] == 0
+    assert report["errors"][0] == (
         "Kitty window 1 could not be started: error: unknown effect"
     )
 
@@ -454,3 +458,73 @@ def test_snapshot_removes_temporaries_left_by_an_earlier_boot(
     session.snapshot(root, BOOT, proc, tmp_path)
     assert not stale.exists()
     assert current.exists()
+
+
+def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
+    socket = tmp_path / "kitty-fixture-10"
+    pane = {"id": 7, "title": "shell", "foreground_processes": [{"cmdline": ["make"]}]}
+    windows = [{"tabs": [{"windows": [pane]}]}]
+    owner = "boot:10:21:55"
+    monkeypatch.setattr(
+        session, "kitty_inventory", lambda _: [(10, socket, owner, windows)]
+    )
+    monkeypatch.setattr(session, "kitty_owner", lambda *_: owner)
+    calls = []
+    monkeypatch.setattr(session, "call", lambda *cmd: calls.append(cmd) or "{}")
+    monkeypatch.setattr(session, "conversations", lambda: [])
+    row, missing = session.work_rows(tmp_path)
+    assert row["title"] == "make"
+    assert missing["title"] == "AgentCTL unavailable"
+    session.open_work(tmp_path, row["id"])
+    assert calls[-1] == (
+        "kitten",
+        "@",
+        "--to",
+        f"unix:{socket}",
+        "focus-window",
+        "--match",
+        "id:7",
+    )
+    owner = "boot:10:99:88"
+    with pytest.raises(RuntimeError, match="stale"):
+        session.open_work(tmp_path, row["id"])
+    assert len(calls) == 2
+
+    def launch(*args):
+        assert args[-5:] == ("7", "--job-id", "run-id", "--attempt", "3")
+        raise SystemExit
+
+    monkeypatch.setattr(os, "execlp", launch)
+    with pytest.raises(SystemExit):
+        session.open_work(tmp_path, "job:7:run-id:3")
+
+
+def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
+    browser = {"webSocketDebuggerUrl": "ws://localhost/devtools/browser/one"}
+    page = {"id": "ABC", "url": "https://chatgpt.com/c/first", "title": "Example"}
+    focused = []
+
+    def chrome(tool, command, *args):
+        assert tool == "sinnix-chrome-control"
+        if command == "status":
+            return json.dumps(browser)
+        if command == "list-tabs":
+            return json.dumps([page, dict(page, url="https://chatgpt.com/")])
+        assert command == "activate"
+        focused.append(args)
+
+    monkeypatch.setattr(session, "call", chrome)
+    (row,) = session.conversations()
+    assert "unknown" in row["subtitle"]
+    assert "first" not in row["id"]
+    session.open_work(tmp_path, row["id"])
+    for field, value in (("url", "https://chatgpt.com/c/other"), ("id", "DEF")):
+        original = page[field]
+        page[field] = value
+        with pytest.raises(RuntimeError, match="stale"):
+            session.open_work(tmp_path, row["id"])
+        page[field] = original
+    browser["webSocketDebuggerUrl"] += "-restarted"
+    with pytest.raises(RuntimeError, match="stale"):
+        session.open_work(tmp_path, row["id"])
+    assert focused == [("ABC",)]

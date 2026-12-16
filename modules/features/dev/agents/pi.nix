@@ -123,7 +123,7 @@ let
       export PI_CLAUDE_CODE_CONFIG_DIR="''${CLAUDE_CONFIG_DIR:-$HOME/.config/claude}"
       export CLAUDE_CODE_TMPDIR="''${CLAUDE_CODE_TMPDIR:-''${TMPDIR:-/tmp}}"
 
-      exec ${piPackage}/bin/pi "$@"
+      exec "''${writer[@]}" ${piPackage}/bin/pi "$@"
     '';
     executable = true;
     force = true;

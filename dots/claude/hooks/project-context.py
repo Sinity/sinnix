@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 """PostToolUse hook: bring a checkout's instructions into context when a
-session works outside the checkout it started in.
+session enters a new checkout or a nested directory.
 
 Claude Code and Codex load AGENTS.md/CLAUDE.md only for the session's start
 directory (and, in Claude Code, its subdirectories). A session started in
@@ -13,8 +13,7 @@ headers), walks each up to its Git checkout (a `.git` directory or a linked
 worktree's `.git` file, so relocated and linked checkouts need no registry),
 and returns as additional context every instruction file from that checkout
 root down to the touched directory that this session has not yet been shown.
-Checkouts that contain the session's start directory are skipped: the harness
-already loaded them. Each file is shown once per session (and subagent); a
+Skip only the instruction chain already loaded at startup. Each file is shown once per session (and subagent); a
 changed file is shown again, and a file identical to the global
 instructions the harness already loaded is not shown.
 
@@ -127,18 +126,20 @@ def main():
     tool_input = payload.get("tool_input")
     if not session or not isinstance(tool_input, dict):
         return
-    start_root, _ = checkout_root(Path(cwd).resolve())
-    start = Path(cwd).resolve()
+    start_root, start = checkout_root(Path(cwd).resolve())
+    startup = set(instruction_files(start_root, start)) if start_root else set()
 
     candidates = {}
     for path in touched_paths(tool_input, cwd):
         root, directory = checkout_root(path)
         if root is None:
             continue
-        if start == root or root in start.parents or root == start_root:
+        # Claude discovers subdirectory instructions inside its own checkout.
+        if root == start_root and sys.argv[1:2] == ["claude-code"]:
             continue
         for file in instruction_files(root, directory):
-            candidates.setdefault(file, root)
+            if file not in startup:
+                candidates.setdefault(file, root)
     if not candidates:
         return
 
@@ -165,8 +166,7 @@ def main():
 
     total = sum(len(text) for _, _, text, _ in fresh)
     parts = [
-        "This tool call touched a checkout other than the one this session "
-        f"started in ({cwd}). Its instructions govern work there:"
+        "Additional instructions apply to paths touched by this tool call."
     ]
     for file, root, text, _ in fresh:
         if total <= INLINE_LIMIT:

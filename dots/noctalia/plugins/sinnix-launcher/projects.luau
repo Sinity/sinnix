@@ -68,14 +68,14 @@ function onQuery(query)
     return
   end
   noctalia.runAsync("agentctl project list --json", function(result)
+    if mine ~= generation then
+      return
+    end
     local parsed = result.exitCode == 0 and noctalia.json.decode(result.stdout)
     if type(parsed) == "table" and type(parsed.projects) == "table" then
       projects, projectsReadAt = parsed.projects, os.time()
     end
-    if mine ~= generation then
-      return
-    end
-    if not projects then
+    if projectsReadAt + PROJECT_TTL <= os.time() then
       launcher.setResults(query, {
         { id = "", title = "Projects unavailable", subtitle = result.stderr, glyph = "alert-triangle" },
       })
