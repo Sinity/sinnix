@@ -54,7 +54,8 @@ can still provide metrics. If the client cannot provide a usable reply,
 the section reports it as unavailable with a gap code.
 
 Named AgentCTL operations schedule heavy and recurring work. Rebuild
-commands share a lock to prevent competing system builds.
+commands share a lock to prevent competing system builds. See [real-state
+labs](docs/labd.md) for offline rehearsal and release checks.
 
 Login sessions and the user manager put temporary work on NVMe at
 `TMPDIR=/mnt/nvme-1tb/development/scratch`; `/tmp` is a small tmpfs and remains the default for

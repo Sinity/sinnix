@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("guard", sys.argv[1])
 guard = importlib.util.module_from_spec(spec)
@@ -41,7 +42,7 @@ with tempfile.TemporaryDirectory() as directory:
     rebuild = fixture(base / "rebuild", 5, 2)
     same = fixture(base / "same", 5, 1)
     guard.CURRENT = guard.ROLLBACK = deployed
-    guard.RECEIPTS = base / "receipts"
+    guard.subprocess.check_output = lambda *args, **kwargs: str(base)
     joined = base / "joined"
     (joined / "bin").mkdir(parents=True)
     (joined / "bin/polylogue").symlink_to(candidate / "bin/polylogue")
@@ -58,27 +59,31 @@ with tempfile.TemporaryDirectory() as directory:
     guard.ROLLBACK = candidate
     expect_refusal(same, "lab rehearsal")
     guard.ROLLBACK = deployed
-    receipt = {"deployed": str(deployed), "candidate": str(candidate), "completed": 100}
-    assert guard.matches(receipt, deployed, candidate, 101)
-    assert not guard.matches(receipt, deployed, same, 101)
-    assert not guard.matches(receipt, same, candidate, 101)
-    assert not guard.matches(receipt, deployed, candidate, 99)
-    assert not guard.matches(receipt, deployed, candidate, 101 + guard.MAX_AGE)
+    receipt = {
+        "deployed": str(deployed),
+        "rollback": str(deployed),
+        "candidate": str(candidate),
+        "completed": 100,
+    }
+    assert guard.matches(receipt, deployed, deployed, candidate, 101)
+    assert not guard.matches(receipt, deployed, deployed, same, 101)
+    assert not guard.matches(receipt, same, deployed, candidate, 101)
+    assert not guard.matches(receipt, deployed, deployed, candidate, 99)
+    assert not guard.matches(
+        receipt, deployed, deployed, candidate, 101 + guard.MAX_AGE
+    )
     (deployed / "share/polylogue/formats.json").unlink()
     guard.check("polylogue", deployed, activate=True)
     expect_refusal(candidate, "lab rehearsal")
+    with patch.object(
+        guard, "rehearsed", lambda _, *args: guard.matches(receipt, *args, 101)
+    ):
+        guard.check("polylogue", candidate, activate=True)
+        # test-system changed the running system but left the profile behind.
+        guard.CURRENT = candidate
+        guard.check("polylogue", candidate, activate=True)
+        guard.ROLLBACK = rebuild
+        expect_refusal(candidate, "lab rehearsal")
+    guard.CURRENT = guard.ROLLBACK = deployed
     (candidate / "share/polylogue/formats.json").unlink()
     expect_refusal(candidate, "lacks")
-    guard.PRE_EXPORT = deployed
-    baseline = guard.previous_vector(deployed, "polylogue")
-    assert baseline["durable"]["inputs"] == 6
-    assert guard.previous_vector(candidate, "polylogue") is None
-    assert guard.previous_vector(deployed, "sinex") is None
-    formats = candidate / "share/polylogue/formats.json"
-    formats.write_text(json.dumps(baseline))
-    guard.check("polylogue", candidate, activate=True)
-    baseline["rebuild"]["parse"] += 1
-    formats.write_text(json.dumps(baseline))
-    expect_refusal(candidate, "lab rehearsal")
-    guard.CURRENT = guard.ROLLBACK = candidate
-    expect_refusal(deployed, "lacks")

@@ -2,6 +2,7 @@
 
 import json
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -9,7 +10,6 @@ from pathlib import Path
 BINARIES = {"polylogue": "polylogue", "sinex": "sinexd"}
 CURRENT = Path("/run/current-system/sw")
 ROLLBACK = Path("/nix/var/nix/profiles/system/sw")
-RECEIPTS = Path("/mnt/nvme-1tb/state/.labd/receipts")
 MAX_AGE = 24 * 60 * 60
 
 
@@ -35,29 +35,8 @@ def vector(root, name):
             for key, value in group.items()
         )
     ):
-        raise ValueError(f"invalid product format vector at {path}")
+        raise ValueError(f"invalid product format versions at {path}")
     return data
-
-
-# The last reader before format exports. Snapshot 35 of c6c8fbcfd1
-# describes this exact output. Never infer formats from a version string.
-PRE_EXPORT = Path("/nix/store/vdcxb2a1gv9nb99fychppa8whi8pf52n-polylogue-0.1.0")
-
-
-def previous_vector(root, name):
-    if name == "polylogue" and root == PRE_EXPORT:
-        return {
-            "durable": {"authored": 7, "inputs": 6, "queries": 1, "vectors": 2},
-            "rebuild": {
-                "base": 1,
-                "parse": 13,
-                "summary": 4,
-                "live": 1,
-                "capture_facts": 2,
-                "search": 3,
-            },
-        }
-    return vector(root, name)
 
 
 def classify(old, new):
@@ -68,27 +47,34 @@ def classify(old, new):
     return "SAFE"
 
 
-def matches(receipt, deployed, candidate, now):
+def matches(receipt, deployed, rollback, candidate, now):
     if not isinstance(receipt, dict):
         return False
     completed = receipt.get("completed")
     return (
         type(completed) in (int, float)
         and 0 <= now - completed <= MAX_AGE
-        and receipt.get("deployed") == str(deployed)
+        and receipt.get("rollback") == str(rollback)
+        and (
+            receipt.get("deployed") == str(deployed)
+            or (deployed == candidate and receipt.get("deployed") == str(rollback))
+        )
         and receipt.get("candidate") == str(candidate)
     )
 
 
-def rehearsed(name, deployed, candidate):
-    path = RECEIPTS / f"{name}.json"
+def rehearsed(name, deployed, rollback, candidate):
+    root = subprocess.check_output([CURRENT / "bin/labd", "root"], text=True).strip()
+    path = Path(root) / "receipts" / f"{name}.json"
     try:
         info = path.lstat()
     except FileNotFoundError:
         return False
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
         return False
-    return matches(json.loads(path.read_text()), deployed, candidate, time.time())
+    return matches(
+        json.loads(path.read_text()), deployed, rollback, candidate, time.time()
+    )
 
 
 def check(name, root, *, activate):
@@ -98,7 +84,7 @@ def check(name, root, *, activate):
     new = vector(candidate, name)
     requires_lab = False
     for role, previous in (("deployed", deployed), ("rollback", rollback)):
-        old = previous_vector(previous, name)
+        old = vector(previous, name)
         verdict = "SAFE" if previous == candidate else classify(old, new)
         print(f"{name} {role} {verdict} {previous} -> {candidate}", flush=True)
         if verdict != "SAFE":
@@ -106,7 +92,7 @@ def check(name, root, *, activate):
             requires_lab = True
     if candidate != deployed and new is None:
         raise ValueError(f"{name} candidate lacks share/{name}/formats.json")
-    if activate and requires_lab and not rehearsed(name, deployed, candidate):
+    if activate and requires_lab and not rehearsed(name, deployed, rollback, candidate):
         raise ValueError(
             f"{name} needs a successful lab rehearsal of this transition within 24h"
         )
@@ -125,5 +111,5 @@ def main(args):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"format guard refused: {error}")

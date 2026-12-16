@@ -8,6 +8,7 @@ import re
 import select
 import subprocess as sp
 import sys
+import tempfile
 import time
 import uuid
 
@@ -45,11 +46,13 @@ def cut(dest, product, readonly=False):
                 f"external PostgreSQL storage: {part}",
             )
     # Cut the index first. The archive may be ahead of it, never behind.
-    for name, path in [(product, source)] + (
-        [("archive", source / ARCHIVE), ("scratch", source / SCRATCH)]
-        if product == "polylogue"
-        else []
-    ):
+    parts = [(product, source)]
+    if product == "polylogue":
+        parts.append(("archive", source / ARCHIVE))
+        # The reader empties scratch on open. Only rollback preserves it.
+        if readonly:
+            parts.append(("scratch", source / SCRATCH))
+    for name, path in parts:
         require(
             path.resolve(strict=True) == path and path.stat().st_ino == 256,
             f"expected a subvolume: {path}",
@@ -61,7 +64,7 @@ def remove(directory):
     if directory.exists():
         for part in directory.iterdir():
             require(
-                part.name in (*PRODUCTS, "archive", "scratch", "work"),
+                part.name in (*PRODUCTS, "archive", "scratch"),
                 "unexpected lab entry",
             )
             subvolume("delete", "-R", part)
@@ -80,13 +83,29 @@ def snapshot():
     print(dest.name)
 
 
-def commit(token):
+def publish_cut(token, *, awaiting_upgrade=False):
     require(re.fullmatch("cut-[a-f0-9]{32}", token), "invalid cut")
     for name in (*PRODUCTS, "archive", "scratch"):
         require((ROOT / token / name).stat().st_ino == 256, "incomplete cut")
+    rotate(token, awaiting_upgrade)
+
+
+def rotate(token, awaiting_upgrade):
+    upgrade = ROOT / "pre-upgrade"
+    if upgrade.is_symlink():
+        # Repeated failed starts must not replace the only pre-migration cut.
+        if awaiting_upgrade:
+            return
+        token = str(upgrade.readlink())
+        require(re.fullmatch("cut-[a-f0-9]{32}", token), "invalid upgrade cut")
+        require((ROOT / token).is_dir(), "missing upgrade cut")
     pending = ROOT / ("next-" + uuid.uuid4().hex)
     pending.symlink_to(token)
+    if awaiting_upgrade:
+        pending.replace(upgrade)
+        return
     pending.replace(ROOT / "rollback")
+    upgrade.unlink(missing_ok=True)
     for old in ROOT.glob("cut-*"):
         if old.name != token:
             remove(old)
@@ -110,16 +129,17 @@ def mapped(path):
     require(path.stat().st_uid == OWNER.pw_uid, "idmapped mount failed")
 
 
-def serve(dest, product, lease, cwd, *command):
+def serve(dest, product, client_pid, cwd, *command):
     # The client stays in the submitting job's cgroup. Losing it also
     # terminates this unit, including when the whole job gets SIGKILL.
-    client = os.pidfd_open(int(lease))
+    client = os.pidfd_open(int(client_pid))
     dest.mkdir()
     cut(dest, product)
-    work = dest / "work"
-    subvolume("create", work)
-    os.chown(work, OWNER.pw_uid, OWNER.pw_gid)
     state = dest / product
+    # Use the disposable snapshot's lifetime. Creating another subvolume
+    # would wait for a filesystem transaction before the client can start.
+    work = Path(tempfile.mkdtemp(dir=state))
+    os.chown(work, OWNER.pw_uid, OWNER.pw_gid)
     runtime = work / "home"
     runtime.mkdir()
     os.chown(runtime, OWNER.pw_uid, OWNER.pw_gid)
@@ -157,6 +177,8 @@ def serve(dest, product, lease, cwd, *command):
             mapped(state / part)
             mounts.extend(["--bind", state / part, "/lab/" + part])
     else:
+        scratch = Path(tempfile.mkdtemp(dir=state))
+        os.chown(scratch, OWNER.pw_uid, OWNER.pw_gid)
         mounts.extend(
             [
                 "--bind",
@@ -166,7 +188,7 @@ def serve(dest, product, lease, cwd, *command):
                 dest / "archive",
                 "/lab/" + str(ARCHIVE),
                 "--bind",
-                dest / "scratch",
+                scratch,
                 "/lab/" + str(SCRATCH),
             ]
         )
@@ -272,11 +294,11 @@ def serve(dest, product, lease, cwd, *command):
     poll.register(client, select.POLLIN)
     poll.register(os.pidfd_open(child.pid), select.POLLIN)
     if any(fd == client for fd, _ in poll.poll()):
-        sys.exit("lab lease ended")
+        sys.exit("lab client exited")
     sys.exit(child.wait() or 0)
 
 
-def launch(lease, product, cwd, command):
+def launch(client_pid, product, cwd, command):
     require(
         product in PRODUCTS and command and command[0].startswith("/"),
         "expected PRODUCT -- /absolute/program ...",
@@ -298,7 +320,7 @@ def launch(lease, product, cwd, command):
     # effective ceiling even when a pool or an ancestor supplied the bound.
     group = (
         Path("/sys/fs/cgroup")
-        / Path(f"/proc/{lease}/cgroup").read_text().strip().split("::/")[1]
+        / Path(f"/proc/{client_pid}/cgroup").read_text().strip().split("::/")[1]
     )
     for file, prop in [
         ("memory.max", "MemoryMax"),
@@ -326,15 +348,35 @@ def launch(lease, product, cwd, command):
         "serve",
         token,
         product,
-        lease,
+        client_pid,
         cwd,
         *command,
     ]
 
 
-def rehearse(lease, product, package, xtask, *options):
+def completed(product, output):
+    if product == "sinex":
+        return (
+            output.rstrip().split("\n")[-1].startswith("VERDICT PASS rehearse-upgrade ")
+        )
+    # bench profile writes the benchmark report followed by the perf summary.
+    report, end = json.JSONDecoder().raw_decode(output.lstrip())
+    profile = json.loads(output.lstrip()[end:])
+    return (
+        isinstance(report, dict)
+        and report.get("outcome") == "completed"
+        and isinstance(profile, dict)
+        and type(profile.get("samples")) is int
+        and profile["samples"] > 0
+    )
+
+
+def rehearse(client_pid, product, package, xtask, *options):
     binary = PRODUCTS[product]
     deployed = (BIN / binary).resolve(strict=True)
+    rollback = (Path("/nix/var/nix/profiles/system/sw/bin") / binary).resolve(
+        strict=True
+    )
     candidate = (Path(package) / "bin" / binary).resolve(strict=True)
     require(
         candidate.parent.parent.parent == Path("/nix/store"), "expected a Nix package"
@@ -343,7 +385,6 @@ def rehearse(lease, product, package, xtask, *options):
     if product == "sinex":
         require(not options, "unexpected rehearsal options")
         command = [xtask, "rehearse-upgrade", "--candidate", str(candidate)]
-        verdict = "VERDICT PASS rehearse-upgrade "
     else:
         require(
             len(options) == 1 and int(options[0]) > 0, "supply expected message count"
@@ -351,33 +392,32 @@ def rehearse(lease, product, package, xtask, *options):
         command = [
             xtask,
             "bench",
-            "full",
+            "profile",
+            "--tool",
+            "perf",
+            "reindex",
+            "--stored",
+            "--within-unit",
             "--binary",
             str(candidate),
-            "--deployed",
-            str(deployed),
             "--sample",
             "/lab/data/polylogue",
             "--archive",
             "/lab/data/polylogue",
+            "--writer-profile",
             "--expected-messages",
             options[0],
+            "--timeout-seconds",
+            "3600",
             "--out",
             "/tmp/results",
         ]
-        verdict = "VERDICT full PASS "
-    last = ""
-    with sp.Popen(
-        launch(lease, product, os.getcwd(), command), stdout=sp.PIPE, text=True
-    ) as proc:
-        for line in proc.stdout:
-            print(line, end="", flush=True)
-            if line.strip():
-                last = line
-        require(
-            proc.wait() == 0 and last.startswith(verdict),
-            "incomplete or failed rehearsal",
-        )
+    result = sp.run(
+        launch(client_pid, product, os.getcwd(), command), stdout=sp.PIPE, text=True
+    )
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    require(completed(product, result.stdout), "incomplete rehearsal")
     receipts = ROOT / "receipts"
     receipts.mkdir(exist_ok=True)
     pending = receipts / uuid.uuid4().hex
@@ -385,6 +425,7 @@ def rehearse(lease, product, package, xtask, *options):
         json.dumps(
             dict(
                 deployed=str(deployed.parent.parent),
+                rollback=str(rollback.parent.parent),
                 candidate=str(candidate.parent.parent),
                 completed=time.time(),
             )
@@ -394,6 +435,9 @@ def rehearse(lease, product, package, xtask, *options):
 
 
 def main(action, *args):
+    if action == "root":
+        print(ROOT)
+        return
     if os.geteuid():
         require(
             os.getuid() == OWNER.pw_uid and action in ("run", "rehearse"),
@@ -415,10 +459,12 @@ def main(action, *args):
     if action == "snapshot":
         snapshot()
     elif action == "commit":
-        commit(*args)
+        publish_cut(*args)
+    elif action == "await-upgrade":
+        publish_cut(*args, awaiting_upgrade=True)
     elif action in ("serve", "clean"):
         token, *rest = args
-        require(re.fullmatch("lab-[a-f0-9]{32}", token), "invalid lease")
+        require(re.fullmatch("lab-[a-f0-9]{32}", token), "invalid lab identifier")
         if action == "clean":
             remove(ROOT / token)
         else:
@@ -426,9 +472,9 @@ def main(action, *args):
     elif action == "rehearse":
         rehearse(*args)
     elif action == "run":
-        lease, product, separator, *command = args
+        client_pid, product, separator, *command = args
         require(separator == "--", "expected -- before command")
-        sys.exit(sp.call(launch(lease, product, os.getcwd(), command)))
+        sys.exit(sp.call(launch(client_pid, product, os.getcwd(), command)))
     else:
         raise ValueError("expected run PRODUCT -- /program ...")
 

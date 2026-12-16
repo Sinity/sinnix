@@ -4,7 +4,6 @@
   config,
   lib,
   pkgs,
-  helpers,
   inputs,
   ...
 }:
@@ -26,34 +25,10 @@ let
   labd = pkgs.writeShellScriptBin "labd" ''
     exec ${pkgs.python3}/bin/python3 -I ${./lib/labd/labd.py} ${declaration} "$@"
   '';
-  tools = helpers.mkSinnixPackagesFor pkgs;
-  nightly = pkgs.writeShellScript "lab-full" ''
-    exec ${pkgs.python3}/bin/python3 -I ${./lib/labd/nightly.py} ${tools.agentctl}/bin/agentctl
-  '';
 in
 {
-  config = lib.mkIf (cfg.machine.isDesktop && cfg.services.polylogue.enable) (
-    lib.mkMerge [
-      {
-        environment.systemPackages = [ labd ];
-        system.build.labd = labd;
-      }
-      (lib.sinnix.mkScheduledJob
-        {
-          unitName = "lab-full";
-          description = "Measure Polylogue Full in an offline state lab";
-        }
-        {
-          manager = "user";
-          execStart = nightly;
-          serviceConfig.TimeoutStartSec = "2h 2min";
-          timer = {
-            onCalendar = "*-*-* 03:00:00";
-            persistent = false;
-            description = "Nightly Full before 05:00";
-          };
-        }
-      )
-    ]
-  );
+  config = lib.mkIf (cfg.machine.isDesktop && cfg.services.polylogue.enable) {
+    environment.systemPackages = [ labd ];
+    system.build.labd = labd;
+  };
 }

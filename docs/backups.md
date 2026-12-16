@@ -255,6 +255,16 @@ crash-consistent recovery points on the same drive, and the restic pair is
 the backup. Each cut pins the database pages PostgreSQL rewrites until it is
 deleted, two days later.
 
+### Restore a state cut
+
+For an activation rollback use the read-only cuts under
+`$(labd root)/rollback`, or `pre-upgrade` during a pending Sinex schema step.
+Preserve post-cut writes separately. For Polylogue, stop the daemon and
+other writers, set the original state aside, restore a writable snapshot of
+`polylogue` and put writable snapshots of `archive` and `scratch` at their
+empty stubs under `data/polylogue` before restarting. For Sinex, substitute
+the cut’s `sinex` subvolume for the btrbk snapshot in step 3 below.
+
 To return to a cut, the services must end up on the replacement subvolume,
 not on the one a rename only hid. `/var/lib/sinex-current` is its own mount
 of `state/sinex` by path, and renaming the subvolume through the Kingston

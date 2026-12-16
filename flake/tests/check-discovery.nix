@@ -273,7 +273,7 @@
             ${pkgs.python3}/bin/python3 ${./rebuild_guard_test.py} "$REBUILD_GUARD"
             ${pkgs.python3}/bin/python3 ${./activation_guard_test.py} ${../activation-guard.py}
             ${pkgs.python3}/bin/python3 ${./format_guard_test.py} ${../format-guard.py}
-            ${pkgs.python3}/bin/python3 ${./nightly_lab_test.py} ${../../modules/lib/labd/nightly.py}
+            ${pkgs.python3}/bin/python3 ${./lab_cut_test.py} ${../../modules/lib/labd/labd.py}
             export SUDO_HOME="$TMPDIR" ACTIVATION_LOG="$TMPDIR/activation"
             ${pkgs.git}/bin/git init -q --bare "$TMPDIR/remote.git"
             ${pkgs.git}/bin/git init -q -b master "$TMPDIR/source"

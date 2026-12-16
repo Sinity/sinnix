@@ -194,7 +194,13 @@ let
       ${pkgs.python3}/bin/python3 ${./activation-guard.py} --ways-in-active "$link_dir/ways-in" || status=$?
       sudo ${pkgs.python3}/bin/python3 ${./keyboard-probe.py} || status=$?
     fi
-    if [ "$status" = 0 ]; then
+    # switch-to-configuration reports a generic unit failure. Inspect the
+    # daemon itself for the manual database upgrade refusal.
+    if [ "$action" != boot ] && [ "$(systemctl show sinexd.service -p ExecMainStatus --value)" = 78 ]; then
+      sudo "$new/sw/bin/labd" await-upgrade "$snapshot"
+      echo "sinexd needs a manual schema upgrade. The pre-upgrade cut is retained." >&2
+      exit 78
+    elif [ "$status" = 0 ]; then
       sudo "$new/sw/bin/labd" commit "$snapshot"
     fi
     exit "$status"

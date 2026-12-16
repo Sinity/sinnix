@@ -9,7 +9,6 @@ import time
 sp.run(
     ["nix", "build", "--no-link", ".#checks.x86_64-linux.check-discovery"], check=True
 )
-root = Path("/mnt/nvme-1tb/state")
 sp.run(
     [sys.executable, "flake/tests/format_guard_test.py", "flake/format-guard.py"],
     check=True,
@@ -31,6 +30,10 @@ for name in sys.argv[1:]:
 if sys.argv[1].startswith("postgresql"):
     assert not Path("/lab/postgresql/postmaster.pid").exists()
     Path("/lab/daemon/store/.lab-write").touch()
+else:
+    scratch = Path("/lab/data/polylogue/scratch")
+    assert not any(scratch.iterdir())
+    (scratch / ".lab-write").touch()
 assert os.access("/lab", os.W_OK)
 print('ready', flush=True)
 time.sleep(60)
@@ -38,6 +41,7 @@ time.sleep(60)
 
 
 def verify(labd):
+    root = Path(sp.check_output([*labd, "root"], text=True).strip())
     pg = """
 set -eu
 nats-server --version
@@ -90,10 +94,7 @@ pg_ctl -D /lab/postgresql -w -m fast stop
             )
             assert client.wait(timeout=15) != 0
             assert (
-                sp.run(
-                    ["sudo", "-n", "test", "!", "-e", root / ".labd" / token]
-                ).returncode
-                == 0
+                sp.run(["sudo", "-n", "test", "!", "-e", root / token]).returncode == 0
             )
             print(
                 f"{product}: ready in {elapsed:.2f}s, isolated, removed after kill",
