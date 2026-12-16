@@ -57,6 +57,17 @@
     # (grep btrfs_inhibit_eb_writeback /proc/kallsyms).
     kernelPackages = pkgs.linuxPackages_7_3;
 
+    # Profiling as the operator (operator decision, 2026-12-16): perf, samply
+    # and friends sample kernel as well as user frames of the user's own
+    # processes (paranoid 1 allows kernel profiling but not raw tracepoints
+    # or CPU-wide events for other users), and kernel addresses resolve to
+    # symbols. bpftrace still needs root: it loads BPF programs, which
+    # unprivileged_bpf_disabled keeps to privileged users.
+    kernel.sysctl = {
+      "kernel.perf_event_paranoid" = 1;
+      "kernel.kptr_restrict" = 0;
+    };
+
     initrd.availableKernelModules = [
       "xhci_pci"
       "ahci"

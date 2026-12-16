@@ -59,6 +59,14 @@ mkFeatureModule {
         yaml-language-server
         pyright
         sysstat
+        # Profilers on the host, not only in a project's devshell. perf
+        # comes from the running kernel's package set so it matches it;
+        # the host lowers perf_event_paranoid so it can see kernel frames.
+        args.config.boot.kernelPackages.perf
+        samply
+        heaptrack
+        inferno
+        hyperfine
         # Attribute block latency and writeback to kernel paths as well as
         # processes; per-process I/O omits Btrfs worker writes.
         bpftrace
