@@ -36,7 +36,9 @@ Receipts expire after 24 hours and identify both resolved Nix packages.
 
 Update compares the candidate against the running generation and the system
 profile that a switch will displace. A durable difference or unknown prior
-format is IRREVERSIBLE. A change confined to derived data is REBUILD.
+format is IRREVERSIBLE. For the first upgrade, the guard knows the exact
+prior Polylogue store output from revision c6c8fbcfd1 and its schema snapshot
+35. This baseline applies only to a previous reader. A change confined to derived data is REBUILD.
 An unchanged package is SAFE even during bootstrap. A changed package must
 export its formats. Switch, test-system and boot check receipts before
 changing the profile. Boot checks and snapshots when staging the boot default.

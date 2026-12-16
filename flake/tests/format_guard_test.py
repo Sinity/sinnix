@@ -69,3 +69,16 @@ with tempfile.TemporaryDirectory() as directory:
     expect_refusal(candidate, "lab rehearsal")
     (candidate / "share/polylogue/formats.json").unlink()
     expect_refusal(candidate, "lacks")
+    guard.PRE_EXPORT = deployed
+    baseline = guard.previous_vector(deployed, "polylogue")
+    assert baseline["durable"]["inputs"] == 6
+    assert guard.previous_vector(candidate, "polylogue") is None
+    assert guard.previous_vector(deployed, "sinex") is None
+    formats = candidate / "share/polylogue/formats.json"
+    formats.write_text(json.dumps(baseline))
+    guard.check("polylogue", candidate, activate=True)
+    baseline["rebuild"]["parse"] += 1
+    formats.write_text(json.dumps(baseline))
+    expect_refusal(candidate, "lab rehearsal")
+    guard.CURRENT = guard.ROLLBACK = candidate
+    expect_refusal(deployed, "lacks")

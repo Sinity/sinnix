@@ -39,6 +39,27 @@ def vector(root, name):
     return data
 
 
+# The last reader before format exports. Snapshot 35 of c6c8fbcfd1
+# describes this exact output. Never infer formats from a version string.
+PRE_EXPORT = Path("/nix/store/vdcxb2a1gv9nb99fychppa8whi8pf52n-polylogue-0.1.0")
+
+
+def previous_vector(root, name):
+    if name == "polylogue" and root == PRE_EXPORT:
+        return {
+            "durable": {"authored": 7, "inputs": 6, "queries": 1, "vectors": 2},
+            "rebuild": {
+                "base": 1,
+                "parse": 13,
+                "summary": 4,
+                "live": 1,
+                "capture_facts": 2,
+                "search": 3,
+            },
+        }
+    return vector(root, name)
+
+
 def classify(old, new):
     if old is None or new is None or old["durable"] != new["durable"]:
         return "IRREVERSIBLE"
@@ -77,7 +98,7 @@ def check(name, root, *, activate):
     new = vector(candidate, name)
     requires_lab = False
     for role, previous in (("deployed", deployed), ("rollback", rollback)):
-        old = vector(previous, name)
+        old = previous_vector(previous, name)
         verdict = "SAFE" if previous == candidate else classify(old, new)
         print(f"{name} {role} {verdict} {previous} -> {candidate}", flush=True)
         if verdict != "SAFE":
