@@ -305,7 +305,7 @@ test "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"s
   jq -r '.hookSpecificOutput.additionalContext')" = BRIEF
 
 # Work in another checkout brings that checkout's instructions once, from its
-# root down to the touched directory; the start checkout and a file identical
+# root down to the touched directory; the startup chain and a file identical
 # to the global instructions are not repeated. Both clients run the hook.
 ctx="$test_root/ctx"
 mkdir -p "$ctx/repo/.git" "$ctx/repo/sub/deep" "$ctx/linked" "$ctx/home/.codex" "$ctx/run"
@@ -330,6 +330,12 @@ case $out in *GLOBAL*)
 esac
 test -z "$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/AGENTS.md")")"
 test -z "$(context_hook claude-code "$(read_payload s2 "$ctx/repo/sub" "$ctx/repo/x")")"
+# Entering a subtree of the original checkout must add its own rules.
+payload=$(read_payload nested "$ctx/repo" "sub/deep/file")
+context_hook codex "$payload" | jq -e '.hookSpecificOutput.additionalContext |
+  contains("NESTED RULES") and (contains("ROOT RULES") | not)' >/dev/null
+test -z "$(context_hook codex "$payload")"
+test -z "$(context_hook codex "$(read_payload local "$ctx/repo/sub" "$ctx/repo/sub/file")")"
 printf 'ROOT RULES v2\n' >"$ctx/repo/AGENTS.md"
 context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/x")" | jq -e '.hookSpecificOutput.additionalContext | contains("v2")' >/dev/null
 context_hook claude-code "$(read_payload s3 "$ctx/repo" "$ctx/linked/f")" | jq -e '.hookSpecificOutput.additionalContext | contains("LINKED RULES")' >/dev/null
