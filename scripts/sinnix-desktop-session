@@ -534,11 +534,11 @@ def snapshot(root, boot, proc, runtime):
 def pinned_snapshot(root):
     """The snapshot a restore still needs: windows it could not start."""
     try:
-        receipt = get_json(root / "restore.json")
+        report = get_json(root / "restore.json")
     except (OSError, ValueError):
         return None
-    if receipt.get("failed_windows") or receipt.get("chrome_failed"):
-        return receipt.get("snapshot")
+    if report.get("failed_windows") or report.get("chrome_failed"):
+        return report.get("snapshot")
     return None
 
 
@@ -694,33 +694,33 @@ def launch_window(launches, number, window, executable):
 
 def restore(root, boot, runtime, executable):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    receipt_path = root / "restore.json"
-    receipt = get_json(receipt_path) if receipt_path.exists() else None
+    report_path = root / "restore.json"
+    report = get_json(report_path) if report_path.exists() else None
     retry = False
-    if receipt is not None and receipt.get("boot_id") == boot:
-        if not (receipt.get("failed_windows") or receipt.get("chrome_failed")):
-            print("A restore receipt already exists for this boot.")
+    if report is not None and report.get("boot_id") == boot:
+        if not (report.get("failed_windows") or report.get("chrome_failed")):
+            print("A restore report already exists for this boot.")
             return
         # Earlier launches failed: retry only those, from the same snapshot.
         retry = True
-        prior = receipt["previous_boot_id"]
+        prior = report["previous_boot_id"]
         try:
-            saved = get_json(root / receipt["snapshot"])
+            saved = get_json(root / report["snapshot"])
         except (OSError, ValueError, KeyError):
             saved = None
         if saved is None:
-            receipt["status"] = "restore-inputs-missing"
-            put_json(receipt_path, receipt)
+            report["status"] = "restore-inputs-missing"
+            put_json(report_path, report)
             raise RuntimeError("the snapshot for the failed launches is gone")
     else:
         prior = previous_boot() if any(root.glob("snapshot-*.json")) else None
         saved = read_snapshot(root, prior)
-        receipt = {"boot_id": boot, "previous_boot_id": prior}
+        report = {"boot_id": boot, "previous_boot_id": prior}
         if saved is None:
-            put_json(receipt_path, {**receipt, "status": "no-previous-boot-snapshot"})
+            put_json(report_path, {**report, "status": "no-previous-boot-snapshot"})
             print("No previous-boot desktop snapshot.")
             return
-        receipt.update(
+        report.update(
             status="restoring",
             snapshot=f"snapshot-{saved['captured_ns']}-{prior}.json",
             captured_ns=saved["captured_ns"],
@@ -734,52 +734,52 @@ def restore(root, boot, runtime, executable):
             errors=[],
             warnings=list(saved["errors"]),
         )
-        put_json(receipt_path, receipt)
+        put_json(report_path, report)
     launches = runtime / "sinnix-desktop-session"
     launches.mkdir(mode=0o700, exist_ok=True)
-    receipt["errors"] = []
-    for number in list(receipt["failed_windows"]):
+    report["errors"] = []
+    for number in list(report["failed_windows"]):
         try:
             warning = launch_window(
                 launches, number, saved["kitty"][number], executable
             )
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-            receipt["errors"].append(
+            report["errors"].append(
                 f"Kitty window {number + 1} could not be started: {single_line(str(error))[:300]}"
             )
         else:
-            receipt["failed_windows"].remove(number)
-            receipt["kitty_windows_started"] += 1
-            if warning and warning not in receipt["warnings"]:
-                receipt["warnings"].append(warning)
-        put_json(receipt_path, receipt)
-    if receipt["chrome_failed"]:
+            report["failed_windows"].remove(number)
+            report["kitty_windows_started"] += 1
+            if warning and warning not in report["warnings"]:
+                report["warnings"].append(warning)
+        put_json(report_path, report)
+    if report["chrome_failed"]:
         try:
             call("sinnix-chrome")
-            receipt["chrome_started"] = True
-            receipt["chrome_failed"] = False
+            report["chrome_started"] = True
+            report["chrome_failed"] = False
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-            receipt["errors"].append(
+            report["errors"].append(
                 f"Chrome could not be started: {single_line(str(error))[:300]}"
             )
-        put_json(receipt_path, receipt)
+        put_json(report_path, report)
     if not retry:
         for job in interrupted_jobs(saved["jobs"]):
-            receipt["jobs"].append(job)
-            put_json(receipt_path, receipt)
-    unresolved = bool(receipt["failed_windows"] or receipt["chrome_failed"])
-    receipt["status"] = "restored-with-errors" if unresolved else "restored"
-    put_json(receipt_path, receipt)
+            report["jobs"].append(job)
+            put_json(report_path, report)
+    unresolved = bool(report["failed_windows"] or report["chrome_failed"])
+    report["status"] = "restored-with-errors" if unresolved else "restored"
+    put_json(report_path, report)
     summary = [
-        f"Started {receipt['kitty_windows_started']} Kitty windows"
-        + (" and Chrome." if receipt["chrome_started"] else ".")
+        f"Started {report['kitty_windows_started']} Kitty windows"
+        + (" and Chrome." if report["chrome_started"] else ".")
     ]
     summary.extend(
         f"AgentCTL {job['job_id']} (task {job['task_id']}): {job['status']}"
-        for job in receipt["jobs"]
+        for job in report["jobs"]
     )
-    summary.extend(receipt["errors"])
-    summary.extend(receipt["warnings"])
+    summary.extend(report["errors"])
+    summary.extend(report["warnings"])
     if unresolved:
         summary.append("Retry: systemctl --user restart sinnix-desktop-restore")
     try:
@@ -787,14 +787,14 @@ def restore(root, boot, runtime, executable):
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         print("Desktop restore notification could not be delivered.", file=sys.stderr)
     print(
-        f"Desktop restore: {receipt['status']}. {len(receipt['jobs'])} interrupted jobs."
+        f"Desktop restore: {report['status']}. {len(report['jobs'])} interrupted jobs."
     )
     if unresolved:
-        # A degraded result, not success: the unit fails and the receipt
+        # A degraded result, not success: the unit fails and the report
         # keeps the snapshot pinned until a retry starts the rest.
         raise RuntimeError(
-            f"{len(receipt['failed_windows'])} Kitty windows"
-            + (" and Chrome" if receipt["chrome_failed"] else "")
+            f"{len(report['failed_windows'])} Kitty windows"
+            + (" and Chrome" if report["chrome_failed"] else "")
             + " could not be started"
         )
 
@@ -1054,12 +1054,12 @@ def run_cutover(plan, root, boot, runtime, proc, reboot=None):
     not start.
     """
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    receipt_path = root / f"cutover-{plan['id']}.json"
-    receipt = {"id": plan["id"], "boot_id": boot, "migration": None, "agents": []}
+    report_path = root / f"cutover-{plan['id']}.json"
+    report = {"id": plan["id"], "boot_id": boot, "migration": None, "agents": []}
 
     def publish(status):
-        receipt["status"] = status
-        put_json(receipt_path, receipt)
+        report["status"] = status
+        put_json(report_path, report)
 
     with cutover_hold(runtime) as held:
         if not held:
@@ -1067,7 +1067,7 @@ def run_cutover(plan, root, boot, runtime, proc, reboot=None):
             return 1
         publish("preflight")
         if failure := run_commands(plan["preflight"]):
-            receipt["preflight"] = failure
+            report["preflight"] = failure
             publish("preflight-failed")
             notify("Cutover not started", f"Preflight failed: {failure}")
             return 1
@@ -1092,7 +1092,7 @@ def run_cutover(plan, root, boot, runtime, proc, reboot=None):
         )
         for agent in agents:
             outcome = stop_agent(proc, agent["process"], plan["grace"])
-            receipt["agents"].append(
+            report["agents"].append(
                 {
                     "agent": agent["agent"],
                     "session": agent["session"],
@@ -1104,23 +1104,23 @@ def run_cutover(plan, root, boot, runtime, proc, reboot=None):
                 break
         stopped = [
             (agent, row)
-            for agent, row in zip(agents, receipt["agents"])
+            for agent, row in zip(agents, report["agents"])
             if row["stop"] != "still-running"
         ]
         for agent, row in stopped:
             row["terminal"] = restore_terminal(agent["terminal"])
-        if len(stopped) < len(receipt["agents"]):
+        if len(stopped) < len(report["agents"]):
             status = "stop-incomplete"
         else:
             publish("migrating")
-            receipt["migration"] = migration_outcome(plan["migrate"], runtime)
-            status = f"migration-{receipt['migration']['status']}"
+            report["migration"] = migration_outcome(plan["migrate"], runtime)
+            status = f"migration-{report['migration']['status']}"
         message = " ".join(
             filter(
                 None,
                 [
                     plan["message"],
-                    f"Cutover {plan['id']} ended: {status}. Receipt: {receipt_path}",
+                    f"Cutover {plan['id']} ended: {status}. Report: {report_path}",
                 ],
             )
         )
@@ -1140,14 +1140,14 @@ def run_cutover(plan, root, boot, runtime, proc, reboot=None):
                     "errors": [],
                 },
             )
-            for row in receipt["agents"]:
+            for row in report["agents"]:
                 row["continuation"] = {"status": "after-reboot"}
             publish(status)
             try:
                 (reboot or (lambda: call("systemctl", "reboot")))()
                 return 0
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-                receipt["reboot"] = single_line(str(error))
+                report["reboot"] = single_line(str(error))
         for agent, row in stopped:
             row["continuation"] = resume_in_place(agent, message)
         publish(status)
@@ -1155,7 +1155,7 @@ def run_cutover(plan, root, boot, runtime, proc, reboot=None):
         SNAPSHOTS_TO_KEEP:
     ]:
         expired.unlink()
-    notify("Cutover ended", f"{status}. Receipt: {receipt_path}")
+    notify("Cutover ended", f"{status}. Report: {report_path}")
     return 0 if status == "migration-succeeded" else 1
 
 
@@ -1199,7 +1199,7 @@ def start_cutover(args, runtime):
         "cutover-run",
         str(path),
     )
-    print(f"Cutover {plan['id']} runs as {unit}.service; receipt under {state_dir()}.")
+    print(f"Cutover {plan['id']} runs as {unit}.service; report under {state_dir()}.")
 
 
 def main():

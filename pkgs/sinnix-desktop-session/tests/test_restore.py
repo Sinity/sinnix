@@ -248,8 +248,8 @@ print(json.dumps([[tab.name, [pane.launch_spec.args for pane in tab.windows]]
     ] == ["10", "11"]
     notice = next(argv[-1] for argv in commands if argv[0] == "notify-send")
     assert "fixture-10" in notice and "fixture-11" in notice
-    receipt = session.get_json(root / "restore.json")
-    assert [job["status"] for job in receipt["jobs"]] == ["retried", "reported"]
+    report = session.get_json(root / "restore.json")
+    assert [job["status"] for job in report["jobs"]] == ["retried", "reported"]
     before = list(commands)
     session.restore(root, BOOT, runtime, "/fixture/desktop-session")
     assert commands == before
@@ -280,22 +280,22 @@ def test_failed_launch_degrades_keeps_inputs_and_retries_only_failures(
     session.snapshot(root, PREVIOUS, proc, runtime)
     with pytest.raises(RuntimeError, match="1 Kitty windows"):
         session.restore(root, BOOT, runtime, "/fixture/desktop-session")
-    receipt = session.get_json(root / "restore.json")
-    assert receipt["status"] == "restored-with-errors"
-    assert receipt["failed_windows"] == [1]
-    assert "compositor busy" in receipt["errors"][0]
+    report = session.get_json(root / "restore.json")
+    assert report["status"] == "restored-with-errors"
+    assert report["failed_windows"] == [1]
+    assert "compositor busy" in report["errors"][0]
     # The new boot's minute snapshots must not expire the recovery input.
     for _ in range(session.SNAPSHOTS_TO_KEEP + 2):
         session.snapshot(root, BOOT, proc, runtime)
-    assert (root / receipt["snapshot"]).exists()
+    assert (root / report["snapshot"]).exists()
     assert launched == ["3 silent", "3 silent"]
 
     refuse.clear()
     session.restore(root, BOOT, runtime, "/fixture/desktop-session")
     assert launched[2:] == ["7 silent"]
-    receipt = session.get_json(root / "restore.json")
-    assert receipt["status"] == "restored" and receipt["failed_windows"] == []
-    assert receipt["kitty_windows_started"] == 3
+    report = session.get_json(root / "restore.json")
+    assert report["status"] == "restored" and report["failed_windows"] == []
+    assert report["kitty_windows_started"] == 3
 
 
 def test_snapshot_keeps_kitty_window_on_unnumbered_workspace(
@@ -429,9 +429,9 @@ def test_restore_reports_hyprland_refusal(tmp_path, monkeypatch, desktop):
     session.snapshot(root, PREVIOUS, proc, runtime)
     with pytest.raises(RuntimeError):
         session.restore(root, BOOT, runtime, "/fixture/desktop-session")
-    receipt = session.get_json(root / "restore.json")
-    assert receipt["kitty_windows_started"] == 0
-    assert receipt["errors"][0] == (
+    report = session.get_json(root / "restore.json")
+    assert report["kitty_windows_started"] == 0
+    assert report["errors"][0] == (
         "Kitty window 1 could not be started: error: unknown effect"
     )
 

@@ -127,7 +127,7 @@ def rig(tmp_path, monkeypatch):
         commands=commands,
         marker=marker,
         plan=plan,
-        receipt=lambda: session.get_json(tmp_path / "state/cutover-1.json"),
+        report=lambda: session.get_json(tmp_path / "state/cutover-1.json"),
         resumes=lambda: [argv for argv in commands if "send-text" in argv],
     )
 
@@ -145,12 +145,12 @@ def test_cutover_stops_restores_migrates_and_continues_each_session_once(
     claude, codex = agents("claude", CLAUDE), agents("codex", CODEX)
     use_agents(monkeypatch, claude, codex)
     assert session.run_cutover(rig.plan(), rig.root, BOOT, rig.runtime, PROC) == 0
-    receipt = rig.receipt()
-    assert receipt["status"] == "migration-succeeded"
+    report = rig.report()
+    assert report["status"] == "migration-succeeded"
     assert rig.marker.exists()
     assert not claude.alive() and not codex.alive()
-    assert [row["stop"] for row in receipt["agents"]] == ["stopped", "stopped"]
-    assert [row["terminal"] for row in receipt["agents"]] == ["restored"] * 2
+    assert [row["stop"] for row in report["agents"]] == ["stopped", "stopped"]
+    assert [row["terminal"] for row in report["agents"]] == ["restored"] * 2
     assert claude.echo() and codex.echo()
     resumes = rig.resumes()
     assert [argv[-1].split()[:3] for argv in resumes] == [
@@ -158,7 +158,7 @@ def test_cutover_stops_restores_migrates_and_continues_each_session_once(
         ["codex", "resume", CODEX],
     ]
     assert all("migration-succeeded" in argv[-1] for argv in resumes)
-    assert [row["continuation"]["status"] for row in receipt["agents"]] == [
+    assert [row["continuation"]["status"] for row in report["agents"]] == [
         "resumed-in-place"
     ] * 2
     assert not session.cutover_active(rig.runtime)
@@ -183,7 +183,7 @@ def test_failed_preflight_touches_no_agent(
         preflight = [["true"], ["test", "-d", str(tmp_path / "missing-destination")]]
     plan = rig.plan(preflight=preflight)
     assert session.run_cutover(plan, rig.root, BOOT, rig.runtime, PROC) == 1
-    assert rig.receipt()["status"] == "preflight-failed"
+    assert rig.report()["status"] == "preflight-failed"
     assert agent.alive() and not agent.echo()
     assert not rig.marker.exists()
     assert rig.resumes() == []
@@ -196,10 +196,10 @@ def test_exited_or_reused_process_is_not_signalled(rig, agents, monkeypatch):
     reused.record["process"]["start"] = "0"
     use_agents(monkeypatch, gone, reused)
     assert session.run_cutover(rig.plan(), rig.root, BOOT, rig.runtime, PROC) == 0
-    receipt = rig.receipt()
-    assert [row["stop"] for row in receipt["agents"]] == ["already-exited"] * 2
+    report = rig.report()
+    assert [row["stop"] for row in report["agents"]] == ["already-exited"] * 2
     assert reused.alive()
-    assert receipt["status"] == "migration-succeeded"
+    assert report["status"] == "migration-succeeded"
     assert len(rig.resumes()) == 2
 
 
@@ -214,9 +214,9 @@ def test_agent_outliving_grace_is_reported_and_blocks_migration(
     use_agents(monkeypatch, first, stubborn, later)
     plan = rig.plan(grace=0.3)
     assert session.run_cutover(plan, rig.root, BOOT, rig.runtime, PROC) == 1
-    receipt = rig.receipt()
-    assert receipt["status"] == "stop-incomplete"
-    assert [row["stop"] for row in receipt["agents"]] == ["stopped", "still-running"]
+    report = rig.report()
+    assert report["status"] == "stop-incomplete"
+    assert [row["stop"] for row in report["agents"]] == ["stopped", "still-running"]
     assert stubborn.alive() and later.alive()
     assert not rig.marker.exists()
     # Only the conversation that was actually stopped continues.
@@ -249,9 +249,9 @@ os.replace(sys.argv[3] + ".new", sys.argv[3])
         ]
     )
     assert session.run_cutover(plan, rig.root, BOOT, rig.runtime, PROC) == 1
-    receipt = rig.receipt()
-    assert receipt["status"] == "migration-interrupted"
-    assert receipt["migration"] == {"status": "interrupted", "signal": "SIGINT"}
+    report = rig.report()
+    assert report["status"] == "migration-interrupted"
+    assert report["migration"] == {"status": "interrupted", "signal": "SIGINT"}
     assert pointer.resolve() == original
     with sqlite3.connect(original) as db:
         assert db.execute("pragma integrity_check").fetchone() == ("ok",)
@@ -266,7 +266,7 @@ def test_competing_cutover_snapshot_and_resume_wait(rig, agents, monkeypatch, tm
     with session.cutover_hold(rig.runtime) as held:
         assert held and session.cutover_active(rig.runtime)
         assert session.run_cutover(rig.plan(), rig.root, BOOT, rig.runtime, PROC) == 1
-        assert rig.receipt()["status"] == "another-cutover-active"
+        assert rig.report()["status"] == "another-cutover-active"
         assert agent.alive()
         session.snapshot(rig.root, BOOT, PROC, rig.runtime)
         assert not list(rig.root.glob("snapshot-*.json"))
@@ -317,7 +317,7 @@ def test_reboot_cutover_publishes_the_pre_stop_conversations(rig, agents, monkey
     )
     text = session.kitty_session(saved["kitty"][0], "/fixture/desktop-session")
     assert "'--message=Continue the storage cutover. Cutover 1 ended" in text
-    assert rig.receipt()["agents"][0]["continuation"] == {"status": "after-reboot"}
+    assert rig.report()["agents"][0]["continuation"] == {"status": "after-reboot"}
 
 
 def test_start_runs_preflight_then_a_collected_transient_unit(
@@ -351,21 +351,32 @@ def test_manual_writer_blocks_migration_and_cannot_enter_during_copy(rig, monkey
     with lock.open("a") as writer:
         session.fcntl.flock(writer, session.fcntl.LOCK_SH)
         assert session.run_cutover(rig.plan(), rig.root, BOOT, rig.runtime, PROC) == 1
-        assert rig.receipt()["migration"]["status"] == "not-started"
+        assert rig.report()["migration"]["status"] == "not-started"
         assert not rig.marker.exists()
+    source = rig.runtime / "original.db"
+    with sqlite3.connect(source) as db:
+        db.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO sessions VALUES (?)", (CODEX,))
     probe = """
-import fcntl, pathlib, sys
+import fcntl, sqlite3, sys
 with open(sys.argv[1], "a") as writer:
     try:
         fcntl.flock(writer, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
-        pathlib.Path(sys.argv[2]).touch()
+        with sqlite3.connect(sys.argv[2]) as source, sqlite3.connect(sys.argv[3]) as target:
+            source.backup(target)
     else:
-        sys.exit(1)
+        sys.exit("a second writer entered during migration")
 """
-    plan = rig.plan(migrate=[sys.executable, "-c", probe, str(lock), str(rig.marker)])
+    plan = rig.plan(
+        migrate=[sys.executable, "-c", probe, str(lock), str(source), str(rig.marker)]
+    )
     assert session.run_cutover(plan, rig.root, BOOT, rig.runtime, PROC) == 0
-    assert rig.marker.exists()
+    with sqlite3.connect(rig.marker) as copied:
+        assert copied.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert copied.execute("SELECT id FROM sessions").fetchall() == [(CODEX,)]
+    with lock.open("a") as writer:
+        session.fcntl.flock(writer, session.fcntl.LOCK_SH | session.fcntl.LOCK_NB)
 
 
 def test_resume_refuses_occupied_pane_and_never_replays_timeout(
