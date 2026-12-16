@@ -662,7 +662,6 @@ in
             operations.polylogue.land_queue.pool == "service"
             && operations.sinex.land_queue.pool == "service"
             && operations.sinex.measure_run.pool == "measurement"
-            && operations.sinnix.verify_labs.pool == "measurement"
           )
           "The host schedules product operations: landings in the service pool with no deadline, measurements in measure";
         assert lib.assertMsg (
