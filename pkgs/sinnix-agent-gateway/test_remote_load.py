@@ -501,6 +501,7 @@ main()
         "isolation-fixture/102",
         "isolation-fixture/103",
     }
+    assert all(row["run_id"] is None for row in calls)
     abandoned_call = next(
         row for row in calls if row["request_id"] == "isolation-fixture/101"
     )
@@ -626,6 +627,7 @@ def test_serve_http_logs_the_tunnel_request_id_and_drains_on_sigterm(
         if event.get("event") == "gateway.call" and event["action"] == "projects.list"
     )
     assert catalog["request_id"] == "wfr_fixture/abcd"
+    assert catalog["run_id"] == "wfr_fixture"
     assert isinstance(catalog["queue_ms"], int)
     assert any(
         event.get("event") == "gateway.shutdown" and event["phase"] == "draining"

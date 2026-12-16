@@ -76,7 +76,8 @@ logs, job state is mode 0700, and launch inputs are excluded from backups.
 
 The tunnel request header supplies the `wfr_...` run label. Bead actors use
 `sinnix-gateway:operator:<run>`; declared and shell jobs retain `actor` and
-`remote_run_id` in their launch binding. Calls without that header retain
+`remote_run_id` in their launch binding, and each `gateway.call` journal line
+records it as `run_id`, so one run's calls read back together. Calls without that header retain
 `sinnix-gateway:operator` and do not invent a remote run. The gateway sets
 every Beads write's `actor` itself and refuses a body naming anyone else, so a
 write is never attributed to the serving store's Git or environment identity.

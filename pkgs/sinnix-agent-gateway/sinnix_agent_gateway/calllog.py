@@ -4,7 +4,8 @@ The OpenAI tunnel-client logs only a terminal line per command (forwarded,
 upstream error, or response deadline reached) keyed by its ``request_id`` and
 the control plane's ``cmd_request_id``. It forwards the latter to this server
 as ``X-Request-Id``, so every line here joins to the tunnel's line for the same
-command, and the ``wfr_…`` prefix groups the calls of one ChatGPT run.
+command, and the ``wfr_…`` prefix groups the calls of one ChatGPT run; each
+line records it as ``run_id``.
 
 Lines go to stderr, which systemd sends to the journal of the MCP unit.
 Argument values pass through the gateway's redaction before they are written;
@@ -209,6 +210,11 @@ class CallRecord:
             "outcome": outcome,
             "code": error.get("code") if isinstance(error, Mapping) else None,
             "request_id": self.http.request_id if self.http else None,
+            # The ChatGPT run this call belongs to, the same label bead
+            # actors and job bindings carry. ChatGPT's calls are stateless
+            # and send no MCP session, so `session_id` is set only for
+            # clients holding a protocol session.
+            "run_id": run_id(self.http),
             "session_id": self.http.session_id if self.http else None,
             "arguments": _summary_text(self.arguments),
             "cwd": _call_cwd(self.arguments),
