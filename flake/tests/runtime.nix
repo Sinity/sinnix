@@ -662,6 +662,22 @@ in
           ${inventoryJson}
           EOF_INVENTORY
         '';
+      # A Sinex build whose schema is newer than the database refuses with 78;
+      # the switch shows sinexd's journal, so its stop step names the procedure.
+      checks.sinex-schema-refusal-notice =
+        let
+          stop = lib.toList inputs.self.nixosConfigurations.sinnix-prime.config.systemd.services.sinexd.serviceConfig.ExecStopPost;
+        in
+        pkgs.runCommand "sinex-schema-refusal-notice-check" { } ''
+          for step in ${lib.escapeShellArgs stop}; do
+            EXIT_CODE=exited EXIT_STATUS=78 "$step" >> refused
+            EXIT_CODE=exited EXIT_STATUS=1 "$step" >> failed
+            EXIT_CODE=killed EXIT_STATUS=TERM "$step" >> failed
+          done
+          grep -Fq 'systemctl start sinex-schema-upgrade' refused
+          test ! -s failed
+          cp refused "$out"
+        '';
       checks.open-webui-tts-provider = pkgs.runCommand "open-webui-tts-provider-check" { } ''
         cat > "$out" <<'EOF_TTS'
         ${builtins.toJSON {

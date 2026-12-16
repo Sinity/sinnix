@@ -25,12 +25,14 @@
 # A Sinex bump that adds schema upgrades needs an explicit step. Until it is
 # taken, sinexd's start fails with "database is at schema version N, this
 # build declares version M; stop sinexd and run `sinexd admin upgrade`" and
-# exits with a status its unit does not restart. Run `systemctl stop sinexd`, then
+# exits with status 78, which its unit does not restart. Activation never
+# runs the upgrade itself: it is one-way and can take long. The switch sets
+# the system profile and installs the bootloader before it starts units, so
+# the new generation is already the boot default when sinexd refuses; the
+# switch reports sinexd as failed, and sinexd's stop step prints the host
+# procedure into that report: `systemctl stop sinexd`, then
 # `systemctl start sinex-schema-upgrade` and wait for it to finish (one
 # transaction, possibly long), then `systemctl start sinexd`.
-# The switch that brought the new build reports sinexd's start as failed, so
-# the new generation is live but not the boot default; once sinexd runs,
-# run `switch` again (or `boot`) so a reboot keeps the upgraded build.
 {
   config,
   helpers,
@@ -282,6 +284,14 @@ in
       };
       # The Sinex module restarts it with growing delay and no start limit.
       sinexd.unitConfig.RequiresMountsFor = [ root ];
+      # Exit 78 is the refusal of an older schema. The switch shows a failed
+      # unit's recent journal, so the operator sees the procedure there.
+      sinexd.postStop = ''
+        if [ "''${EXIT_CODE:-}" = exited ] && [ "''${EXIT_STATUS:-}" = 78 ]; then
+          echo "sinexd waits for its schema upgrade; the boot default already holds this build. Run:"
+          echo "  sudo systemctl stop sinexd && sudo systemctl start sinex-schema-upgrade && sudo systemctl start sinexd"
+        fi
+      '';
       # The Sinex module restarts it with growing delay and no start limit.
       sinex-nats.unitConfig.RequiresMountsFor = [ root ];
       sinex-capture-journald = {
