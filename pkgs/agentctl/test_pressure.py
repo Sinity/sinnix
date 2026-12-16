@@ -287,13 +287,12 @@ def test_a_pool_bounds_its_jobs_and_a_job_may_override(tmp_path):
         json.dumps(
             {
                 "pools": {
-                    "normal": {
-                        "parallel": 2,
-                        "disposable": True,
-                        "unit_properties": ["MemoryHigh=12G", "MemoryMax=16G"],
-                    },
+                    "normal": {"parallel": 2, "disposable": True},
                     "codex": {"parallel": 0, "disposable": False},
-                }
+                },
+                "pool_unit_properties": {
+                    "normal": ["MemoryHigh=12G", "MemoryMax=16G"],
+                },
             }
         )
     )
@@ -327,11 +326,34 @@ def test_a_pool_bounds_its_jobs_and_a_job_may_override(tmp_path):
 
     path.write_text(
         json.dumps(
-            {"pools": {"normal": {"parallel": 2, "unit_properties": ["Nice=5"]}}}
+            {
+                "pools": {"normal": {"parallel": 2}},
+                "pool_unit_properties": {"normal": ["Nice=5"]},
+            }
         )
     )
-    with pytest.raises(ValueError, match="pools.normal.unit_properties"):
+    with pytest.raises(ValueError, match="pool_unit_properties.normal"):
         load_config(path)
+
+
+def test_a_field_this_binary_does_not_know_is_a_warning(tmp_path, capsys):
+    """An agentctl started before an activation reads the newer configuration.
+
+    On 2026-12-16 shells kept a binary that refused a new pool field, and
+    every agentctl call in them failed until they were restarted.
+    """
+    import json
+
+    from agentctl.config import load_config
+
+    path = tmp_path / "agentctl.json"
+    path.write_text(
+        json.dumps({"pools": {"normal": {"parallel": 2, "future_field": 1}}})
+    )
+    assert load_config(path).pools == {"normal": 2}
+    assert "pools.normal: ignoring unknown field(s): future_field" in (
+        capsys.readouterr().err
+    )
 
 
 def test_a_group_pushed_into_swap_still_counts(tmp_path):

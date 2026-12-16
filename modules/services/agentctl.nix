@@ -283,15 +283,14 @@ mkServiceModule {
           private_project_catalog = config.sinnix.projects.privateCatalogFile;
           event_spool = eventSpool;
           agentctl = "${scriptPkgs.agentctl}/bin/agentctl";
-          pools = lib.mapAttrs (
-            _: pool:
-            {
-              inherit (pool) parallel disposable measurement;
-            }
-            // lib.optionalAttrs (pool.unitProperties != [ ]) {
-              unit_properties = pool.unitProperties;
-            }
-          ) cfg.pools;
+          pools = lib.mapAttrs (_: pool: {
+            inherit (pool) parallel disposable measurement;
+          }) cfg.pools;
+          # A table of its own: agentctl binaries from before it existed
+          # refuse unknown pool fields, and long-lived shells keep them.
+          pool_unit_properties = lib.mapAttrs (_: pool: pool.unitProperties) (
+            lib.filterAttrs (_: pool: pool.unitProperties != [ ]) cfg.pools
+          );
           operations = lib.mapAttrs (
             _:
             lib.mapAttrs (

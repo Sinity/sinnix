@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
@@ -129,15 +130,14 @@ def _pools(value: Any) -> tuple[dict[str, int], dict[str, str], frozenset[str]]:
             raise ConfigError(f"pools has an invalid pueue group name: {name!r}")
         if not isinstance(declaration, Mapping):
             raise ConfigError(f"pools.{name} must be an object with `parallel`")
-        unknown = set(declaration) - {
-            "parallel",
-            "disposable",
-            "measurement",
-            "unit_properties",
-        }
+        # A binary older than its configuration (a shell started before an
+        # activation) must keep working: an unknown field is a warning.
+        unknown = set(declaration) - {"parallel", "disposable", "measurement"}
         if unknown:
-            raise ConfigError(
-                f"pools.{name} declares unknown field(s): " + ", ".join(sorted(unknown))
+            print(
+                f"agentctl: pools.{name}: ignoring unknown field(s): "
+                + ", ".join(sorted(unknown)),
+                file=sys.stderr,
             )
         parsed[name] = _parallel(name, declaration.get("parallel"))
         if not isinstance(declaration.get("disposable", False), bool):
@@ -231,22 +231,24 @@ def bind_operation(
 
 
 def _pool_unit_properties(value: Any) -> dict[str, tuple[str, ...]]:
-    """Each pool's default unit limits; a job's own properties come after them."""
-    if not isinstance(value, Mapping):
+    """Each pool's default unit limits; a job's own properties come after them.
+
+    A top-level table rather than a field of each pool, so that binaries
+    from before it existed, which refused unknown pool fields, still read
+    the configuration.
+    """
+    if value is None:
         return {}
+    if not isinstance(value, Mapping):
+        raise ConfigError("pool_unit_properties must map pools to unit properties")
     parsed: dict[str, tuple[str, ...]] = {}
-    for name, declaration in value.items():
-        properties = (
-            declaration.get("unit_properties", [])
-            if isinstance(declaration, Mapping)
-            else []
-        )
+    for name, properties in value.items():
         if not isinstance(properties, list) or not all(
             isinstance(item, str) and supported_unit_property(item)
             for item in properties
         ):
             raise ConfigError(
-                f"pools.{name}.unit_properties must list supported task resource limits"
+                f"pool_unit_properties.{name} must list supported task resource limits"
             )
         if properties:
             parsed[name] = tuple(properties)
@@ -342,7 +344,7 @@ def load_config(path: Path | None = None) -> Config:
         pools=pools,
         pool_measurement=pool_measurement,
         disposable_pools=disposable_pools,
-        pool_unit_properties=_pool_unit_properties(raw.get("pools")),
+        pool_unit_properties=_pool_unit_properties(raw.get("pool_unit_properties")),
         inherited_environment=dict(inherited_environment),
         operations=_operation_settings(raw.get("operations"), pools),
     )
