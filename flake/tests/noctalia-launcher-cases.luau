@@ -37,6 +37,18 @@ elseif provider == "projects" then
   check(launchCommand(rows[3].id) == "kitty --directory '/fixture/sin nix' nvim .", "editor")
   check(launchCommand("x:/fixture") == nil, "unknown kind")
   print("projects ok")
+elseif provider == "work" then
+  DECODE = function() return { { id = "job:7:fixture:2", title = "build" } } end
+  onQuery("old")
+  onQuery("build")
+  PENDING[2]({exitCode = 0, stdout = "fixture"})
+  PENDING[1]({exitCode = 1})
+  check(#RESULTS == 1, "old reply dropped")
+  onActivate(RESULTS[1].rows[1].id)
+  check(COMMANDS[3] == "sinnix-desktop-session work job:7:fixture:2", "exact attempt")
+  onQuery("")
+  PENDING[3]({exitCode = 1})
+  check(RESULTS[2].rows[1].title == "Work unavailable", "missing source")
 elseif provider == "actions" then
   check(#actionRows("") == #ACTIONS, "empty query lists every action")
   check(#actionRows("agent browser") == 1, "word search")

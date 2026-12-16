@@ -89,3 +89,20 @@ open a shell instead of resuming. The receipt
 keeps the last three cutovers. The migration owns its own preflight,
 rollback and authority switch; a failed or interrupted migration leaves the
 agents to continue against whatever authority it left in place.
+
+## Returning to work
+
+Use the launcher’s `w` prefix to search current Kitty panes and up to 40
+AgentCTL tasks. The launcher rereads both sources on each query. A pane
+belongs to a particular boot, Kitty process start and socket inode. A stale
+selection requires choosing a current row. A task with a recorded attempt
+opens that attempt’s log in a separate terminal. An unallocated attempt has
+no log action. Neither action restarts a job.
+
+Managed CLI sessions hold a shared lock on `sinnix-agent-writers.lock` in
+the user runtime directory. The migration takes the exclusive lock after
+stopping the selected agents and releases it before continuation. A competing
+session makes the migration refuse to start. A manual launch during the copy
+exits with status 75. Before the first migration after upgrading, drain
+sessions started with older wrappers. Applications that write directly to
+the store outside the managed launchers still require their own quiescence.

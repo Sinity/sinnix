@@ -893,6 +893,14 @@ in
                 exit 1
               fi
             }
+            export XDG_RUNTIME_DIR="$TMPDIR"
+            lock="$XDG_RUNTIME_DIR/sinnix-agent-writers.lock"
+            if ${pkgs.util-linux}/bin/flock -x "$lock" ${pkgs.bash}/bin/bash codex.sh resume fixture; then
+              echo "Manual resume bypassed migration" >&2
+              exit 1
+            else
+              test "$?" = 75
+            fi
             launch codex.sh scoped
             launch codex.sh scoped exec "fix the build"
             launch codex.sh scoped app-server

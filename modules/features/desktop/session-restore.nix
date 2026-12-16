@@ -59,6 +59,7 @@ mkFeatureModule {
             }
           )
           {
+            environment.systemPackages = [ scriptPkgs.sinnix-desktop-session ];
             sinnix.persistence.home.directories = lib.mkIf (!config.sinnix.features.desktop.browser.enable) [
               ".local/state/sinnix"
             ];

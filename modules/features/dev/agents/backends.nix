@@ -85,6 +85,13 @@ let
       case "''${1:-} ''${2:-}" in
         ${helperPatterns}) ;;
         *)
+          # Keep a shared lease through exec. A migration must refuse if an
+          # agent was resumed after discovery or still owns the old store.
+          exec {writer_fd}>>"''${XDG_RUNTIME_DIR:-/run/user/$UID}/sinnix-agent-writers.lock"
+          if ! ${pkgs.util-linux}/bin/flock -sn "$writer_fd"; then
+            echo "Agent storage is moving. Resume after the cutover finishes." >&2
+            exit 75
+          fi
           case "$(< /proc/self/cgroup)" in
             ${runtimeDefaults.agentContainedCasePattern}) ;;
             *)

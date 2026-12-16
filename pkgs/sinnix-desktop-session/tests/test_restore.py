@@ -142,7 +142,11 @@ def desktop(tmp_path, monkeypatch):
         for title, workspace in (("Plain", 3), ("Claude", 3), ("Codex", 7))
     ]
     clients.append({"pid": 200, "class": "google-chrome"})
-    monkeypatch.setattr(session, "kitty_inventory", lambda _: [(100, windows)])
+    monkeypatch.setattr(
+        session,
+        "kitty_inventory",
+        lambda _: [(100, Path("kitty-100"), "owner", windows)],
+    )
     monkeypatch.setattr(session, "previous_boot", lambda: PREVIOUS)
     return proc, clients
 
@@ -454,3 +458,41 @@ def test_snapshot_removes_temporaries_left_by_an_earlier_boot(
     session.snapshot(root, BOOT, proc, tmp_path)
     assert not stale.exists()
     assert current.exists()
+
+
+def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
+    socket = tmp_path / "kitty-fixture-10"
+    pane = {"id": 7, "title": "shell", "foreground_processes": [{"cmdline": ["make"]}]}
+    windows = [{"tabs": [{"windows": [pane]}]}]
+    owner = "boot:10:21:55"
+    monkeypatch.setattr(
+        session, "kitty_inventory", lambda _: [(10, socket, owner, windows)]
+    )
+    monkeypatch.setattr(session, "kitty_owner", lambda *_: owner)
+    calls = []
+    monkeypatch.setattr(session, "call", lambda *cmd: calls.append(cmd) or "{}")
+    row, missing = session.work_rows(tmp_path)
+    assert row["title"] == "make"
+    assert missing["title"] == "AgentCTL unavailable"
+    session.open_work(tmp_path, row["id"])
+    assert calls[-1] == (
+        "kitten",
+        "@",
+        "--to",
+        f"unix:{socket}",
+        "focus-window",
+        "--match",
+        "id:7",
+    )
+    owner = "boot:10:99:88"
+    with pytest.raises(RuntimeError, match="stale"):
+        session.open_work(tmp_path, row["id"])
+    assert len(calls) == 2
+
+    def launch(*args):
+        assert args[-5:] == ("7", "--job-id", "run-id", "--attempt", "3")
+        raise SystemExit
+
+    monkeypatch.setattr(os, "execlp", launch)
+    with pytest.raises(SystemExit):
+        session.open_work(tmp_path, "job:7:run-id:3")

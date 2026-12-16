@@ -64,6 +64,7 @@ class Agent:
             "cwd": "/fixture/work",
             "process": {"pid": pid, "start": session.stat_fields(PROC, pid)[19]},
             "socket": "/fixture/kitty-1",
+            "owner": "fixture",
             "window_id": pid,
             "terminal": self.terminal,
         }
@@ -131,6 +132,7 @@ def rig(tmp_path, monkeypatch):
 
 
 def use_agents(monkeypatch, *agents):
+    monkeypatch.setattr(session, "kitty_owner", lambda *_: "fixture")
     monkeypatch.setattr(
         session, "live_agents", lambda runtime, proc: [a.record for a in agents]
     )
@@ -340,3 +342,26 @@ def test_start_runs_preflight_then_a_collected_transient_unit(
     assert launch[-2] == "cutover-run"
     assert session.get_json(plan_path)["migrate"] == ["true"]
     assert plan_path.stat().st_mode & 0o777 == 0o600
+
+
+def test_manual_writer_blocks_migration_and_cannot_enter_during_copy(rig, monkeypatch):
+    use_agents(monkeypatch)
+    lock = rig.runtime / "sinnix-agent-writers.lock"
+    with lock.open("a") as writer:
+        session.fcntl.flock(writer, session.fcntl.LOCK_SH)
+        assert session.run_cutover(rig.plan(), rig.root, BOOT, rig.runtime, PROC) == 1
+        assert rig.receipt()["migration"]["status"] == "not-started"
+        assert not rig.marker.exists()
+    probe = """
+import fcntl, pathlib, sys
+with open(sys.argv[1], "a") as writer:
+    try:
+        fcntl.flock(writer, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pathlib.Path(sys.argv[2]).touch()
+    else:
+        sys.exit(1)
+"""
+    plan = rig.plan(migrate=[sys.executable, "-c", probe, str(lock), str(rig.marker)])
+    assert session.run_cutover(plan, rig.root, BOOT, rig.runtime, PROC) == 0
+    assert rig.marker.exists()
