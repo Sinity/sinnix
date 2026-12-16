@@ -79,6 +79,13 @@ case "$agent_unit" in
   *.scope | *.service) ;;
   *) printf 'Cannot find the agent unit in %s\n' "$own" >&2; exit 1 ;;
 esac
+# Each command is bounded in its own scope, so a runaway is reclaimed and
+# then killed there instead of pushing the whole machine into swap: on
+# 2026-12-16 one tool command reached 8 GiB and 4.4 GiB of swap in 2.5
+# minutes and drove the load to 195. Tool commands peak in the hundreds of
+# MiB; builds and tests belong in agentctl jobs. MemoryMax bounds RAM only,
+# so the swap bound is what makes the kernel kill instead of thrash.
 exec systemd-run --user --scope --quiet --collect --expand-environment=no \
   --description="Agent tool command" --slice=agent-tool.slice \
+  -p MemoryHigh=3G -p MemoryMax=6G -p MemorySwapMax=2G \
   -p "BindsTo=$agent_unit" -p "After=$agent_unit" -- "${cmd[@]}"

@@ -126,8 +126,11 @@
               for scope in scopes:
                   assert leaf.match(scope), scope
 
-          with subtest("each command can use available memory and swap"):
-              assert read(f"{out}/limits").splitlines() == ["max", "max", "max"]
+          with subtest("each command is bounded in its own scope"):
+              gib = 1 << 30
+              assert read(f"{out}/limits").splitlines() == [
+                  str(3 * gib), str(6 * gib), str(2 * gib)
+              ]
 
           with subtest("a command keeps its PID, status, OOM rank and mark"):
               assert read(f"{out}/pid.outer") == read(f"{out}/pid.inner")

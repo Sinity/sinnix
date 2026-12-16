@@ -635,6 +635,18 @@ in
           "measure"
           "system-build"
         ]) "Agent CLIs, services, measurements and system builds are never oomd's candidates";
+        assert lib.assertMsg
+          (lib.all (
+            pool:
+            let
+              properties = pools.${pool}.unitProperties;
+              bounds =
+                lib.any (lib.hasPrefix "MemoryMax=") properties
+                && lib.any (lib.hasPrefix "MemorySwapMax=") properties;
+            in
+            if pools.${pool}.disposable then bounds else properties == [ ]
+          ) (lib.attrNames pools))
+          "Every disposable pool bounds each job's RAM and swap; agent CLIs, services, measurements and builds are unbounded";
         # Only measure is exclusive; agent CLI runs and landings never hold a
         # measurement off, and everything else waits for one.
         assert lib.assertMsg (lib.all

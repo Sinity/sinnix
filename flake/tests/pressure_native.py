@@ -107,11 +107,23 @@ def probe():
                 assert all(p.poll() is None for p in work + protected)
                 # F9 during the cooldown must still reach new compiler workers.
                 work.extend([spawn("sccache.service"), spawn("sccache.service")])
+                # A first press under continuing stalls stops the groups over
+                # 64 MiB, largest first, and spares agents' small commands.
+                big = spawn("agent-tool.slice/runaway.scope", 200)
+                medium = spawn("agent-ctl.slice/agent-ctl-normal.slice/test.service", 100)
                 start = time.monotonic()
                 request.touch()
-                assert all(p.wait(timeout=5) == -signal.SIGKILL for p in work)
+                assert big.wait(timeout=5) == -signal.SIGKILL
+                assert medium.wait(timeout=10) == -signal.SIGKILL
+                print(f"first press to second group: {time.monotonic() - start:.3f}s")
+                assert all(p.poll() is None for p in work + protected)
+                # A second press within the window stops everything.
+                time.sleep(relief.SETTLE + 1)
+                start = time.monotonic()
+                request.touch()
+                assert all(p.wait(timeout=8) == -signal.SIGKILL for p in work)
                 assert not request.exists()
-                print(f"manual request to last exit: {time.monotonic() - start:.3f}s")
+                print(f"second press to last exit: {time.monotonic() - start:.3f}s")
                 assert handler.is_alive()
             finally:
                 handler.terminate()
@@ -160,7 +172,7 @@ if __name__ == "__main__":
                 "-p",
                 "MemoryMax=900M",
                 "-p",
-                "RuntimeMaxSec=75",
+                "RuntimeMaxSec=110",
                 sys.executable,
                 str(Path(__file__).resolve()),
                 "--delegated",

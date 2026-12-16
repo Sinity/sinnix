@@ -68,6 +68,15 @@ mkServiceModule {
               jobs, and API-bound agent CLI runs, are independent.
             '';
           };
+          unitProperties = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = ''
+              Limits every job unit of this pool gets before the job's own
+              unit properties (which take precedence), e.g. MemoryHigh and
+              MemoryMax.
+            '';
+          };
           disposable = lib.mkOption {
             type = lib.types.bool;
             description = ''
@@ -85,68 +94,87 @@ mkServiceModule {
     # The pools that build therefore run a few jobs at a time. Agent CLIs
     # (codex), long-lived services and shells stay unbounded: they are light
     # and a waiting supervisor must not hold a slot its own jobs need.
-    default = {
-      # An agent CLI's session and the work it has paid for die with it.
-      # Its runs are mostly API-bound and last hours, so it does not hold a
-      # measurement off; the builds and checks it starts run as jobs of the
-      # yielding pools and wait for one like any other.
-      codex = {
-        parallel = 0;
-        disposable = false;
-        measurement = "independent";
+    default =
+      let
+        # One runaway job is reclaimed (MemoryHigh) and then killed
+        # (MemoryMax, MemorySwapMax) inside its own unit instead of pushing
+        # the machine into swap. Sizes sit above each pool's measured job
+        # peaks (memory.peak, which includes page cache) over the 30 days
+        # to 2026-12-16: p99 / largest successful job, in GiB:
+        # interactive 0.5 / 0.8, shell-quick 2.7 / 8.4, shell-long 9.7 / 10,
+        # compile 4.5 / 6.4, normal 8.7 / 14.5, bulk 8 / 14.3,
+        # background 7.2 / 10.8. MemoryMax bounds RAM only; the swap bound
+        # is what turns a runaway into a kill rather than a thrash.
+        bounded = high: max: {
+          unitProperties = [
+            "MemoryHigh=${high}"
+            "MemoryMax=${max}"
+            "MemorySwapMax=4G"
+          ];
+        };
+      in
+      {
+        # An agent CLI's session and the work it has paid for die with it.
+        # Its runs are mostly API-bound and last hours, so it does not hold a
+        # measurement off; the builds and checks it starts run as jobs of the
+        # yielding pools and wait for one like any other.
+        codex = {
+          parallel = 0;
+          disposable = false;
+          measurement = "independent";
+        };
+        normal = bounded "12G" "16G" // {
+          parallel = 2;
+          disposable = true;
+        };
+        bulk = bounded "14G" "18G" // {
+          parallel = 1;
+          disposable = true;
+        };
+        # Landing queues and other long-lived services agents depend on. Their
+        # checks run as jobs of the other pools, which yield to a measurement;
+        # holding a share for a whole landing would keep measurements out for
+        # hours.
+        service = {
+          parallel = 0;
+          disposable = false;
+          measurement = "independent";
+        };
+        interactive = bounded "2G" "3G" // {
+          parallel = 0;
+          disposable = true;
+        };
+        shell-quick = bounded "6G" "10G" // {
+          parallel = 0;
+          disposable = true;
+        };
+        shell-long = bounded "10G" "14G" // {
+          parallel = 0;
+          disposable = true;
+        };
+        background = bounded "12G" "16G" // {
+          parallel = 0;
+          disposable = true;
+        };
+        compile = bounded "8G" "10G" // {
+          parallel = 2;
+          disposable = true;
+        };
+        # A measurement's numbers are only valid with no other measurement
+        # beside it, and every yielding pool stays out of its way
+        # (pkgs/agentctl/agentctl/exclusion.py). It must not die from its
+        # neighbours' pressure either.
+        measure = {
+          parallel = 1;
+          disposable = false;
+          measurement = "exclusive";
+        };
+        # One workstation build or activation at a time.
+        system-build = {
+          parallel = 1;
+          disposable = false;
+        };
       };
-      normal = {
-        parallel = 2;
-        disposable = true;
-      };
-      bulk = {
-        parallel = 1;
-        disposable = true;
-      };
-      # Landing queues and other long-lived services agents depend on. Their
-      # checks run as jobs of the other pools, which yield to a measurement;
-      # holding a share for a whole landing would keep measurements out for
-      # hours.
-      service = {
-        parallel = 0;
-        disposable = false;
-        measurement = "independent";
-      };
-      interactive = {
-        parallel = 0;
-        disposable = true;
-      };
-      shell-quick = {
-        parallel = 0;
-        disposable = true;
-      };
-      shell-long = {
-        parallel = 0;
-        disposable = true;
-      };
-      background = {
-        parallel = 0;
-        disposable = true;
-      };
-      compile = {
-        parallel = 2;
-        disposable = true;
-      };
-      # A measurement's numbers are only valid with no other measurement
-      # beside it, and every yielding pool stays out of its way
-      # (pkgs/agentctl/agentctl/exclusion.py). It must not die from its
-      # neighbours' pressure either.
-      measure = {
-        parallel = 1;
-        disposable = false;
-        measurement = "exclusive";
-      };
-      # One workstation build or activation at a time.
-      system-build = {
-        parallel = 1;
-        disposable = false;
-      };
-    };
     description = "Each pueue group's width and whether oomd may kill its jobs; every pool has its own agent-ctl-<pool>.slice.";
   };
 
@@ -255,7 +283,15 @@ mkServiceModule {
           private_project_catalog = config.sinnix.projects.privateCatalogFile;
           event_spool = eventSpool;
           agentctl = "${scriptPkgs.agentctl}/bin/agentctl";
-          inherit (cfg) pools;
+          pools = lib.mapAttrs (
+            _: pool:
+            {
+              inherit (pool) parallel disposable measurement;
+            }
+            // lib.optionalAttrs (pool.unitProperties != [ ]) {
+              unit_properties = pool.unitProperties;
+            }
+          ) cfg.pools;
           operations = lib.mapAttrs (
             _:
             lib.mapAttrs (

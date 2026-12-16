@@ -695,6 +695,7 @@ def _service_command(
     environment: Mapping[str, str],
     stdout: Path,
     log_path: Path,
+    pool_properties: Sequence[str] = (),
 ) -> list[str]:
     unit_properties = tuple(launch.get("unit_properties") or ())
     properties = [
@@ -717,6 +718,9 @@ def _service_command(
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",
         f"StandardError=append:{log_path}",
+        # The pool's limits first: systemd-run applies a later assignment of
+        # the same property, so the job's own declaration takes precedence.
+        *pool_properties,
         *unit_properties,
     ]
     # systemd applies UnsetEnvironment after assembling the child environment,
@@ -1163,6 +1167,7 @@ def _run(
                         launch,
                         unit=unit,
                         pool=pool,
+                        pool_properties=config.pool_unit_properties.get(pool, ()),
                         description=unit_description(
                             daemon,
                             pool,

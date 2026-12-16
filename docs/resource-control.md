@@ -196,6 +196,20 @@ The scores influence kernel selection. A job carries `OOMPolicy=kill`
 so a kernel OOM kills the whole job. A user-requested or pressure-driven
 `cgroup.kill` is a signal termination, recorded separately from kernel OOM.
 
+## Per-unit memory bounds
+
+One runaway command must be reclaimed and then killed inside its own cgroup
+before it can push the machine into swap. On 2026-12-16 a single tool command
+reached 8 GiB and 4.4 GiB of swap in 2.5 minutes and drove the load to 195.
+Each agent tool scope (`scripts/agent-tool-command`) runs with
+`MemoryHigh=3G`, `MemoryMax=6G` and `MemorySwapMax=2G`; tool commands peak in
+the hundreds of MiB, and builds and tests belong in AgentCTL jobs. Each
+disposable pool declares bounds above its measured job peaks
+(`sinnix.services.agentctl.pools.<pool>.unitProperties`), which every job
+unit gets before its own `unit_properties`, so an operation can raise them.
+`MemoryMax` bounds RAM only; the swap bound is what makes the kernel kill a
+runaway instead of letting it thrash. The slices themselves stay unbounded.
+
 ## Automatic and manual recovery
 
 `systemd-oomd` handles severe local stalls in tool and disposable pool
@@ -210,23 +224,31 @@ the change in cumulative stall time over the latest sampling interval.
 This catches rapid growth without waiting another ten seconds and prevents
 a stale average from stopping fresh work. Gaps over five seconds invalidate
 the interval. It stops the largest eligible group with
-at least 512 MiB of resident anonymous and shared memory. If the Nix daemon has at least
+at least 512 MiB of anonymous and shared memory, counting what it has in swap: a runaway already pushed into swap is still the cause of the stalls. If the Nix daemon has at least
 that much and exceeds the largest candidate, a disposable job running
 `nix build` goes first. The daemon accounts for all its builders together.
 Stopping a client withdraws its request and leaves the daemon, other
 clients and shared builds alone. The journal records the daemon total
 separately from the selected client. Automatic actions are at least
-ten seconds apart and require fresh evidence of stalls. Read `journalctl --user -u sinnix-pressure`
-for the measurements, chosen units and any surviving groups.
+ten seconds apart and require fresh evidence of stalls. A group that was
+signalled but has not emptied (pages faulting back from swap, a process in D
+state) is reported as dying, not as a failure, and is not chosen again for two
+minutes. Read `journalctl --user -u sinnix-pressure` for the measurements and
+each stopped group with its size and the command line of its largest process
+(secret-named environment values masked).
 
 **F9** requests immediate relief through a file in the user's runtime
 directory. The binding also starts `nuke-builds --pending` as a fallback
 if the resident handler has not taken the request after 1.5 seconds.
 `nuke-builds` by itself requests the same action from a terminal.
 It targets active units in disposable pools, direct tools (including stdio
-MCP servers), and the busy compiler cache. It writes the kernel's
-`cgroup.kill` files before waiting up to two seconds for exit. The
-notification follows verification. The agent CLI, service, measurement and
+MCP servers), and the busy compiler cache. A first press escalates: it stops
+the largest group, measures the stalls for three seconds, and continues with
+the next largest only while they go on. It never stops a group under 64 MiB,
+such as an agent's running shell command. A second press within 30 seconds
+stops every group. Each stop writes the kernel's `cgroup.kill` file and
+waits up to two seconds for the group to empty. The notification says how
+many groups were stopped and whether a second press would stop more. The agent CLI, service, measurement and
 system-build pools and backup units are outside the target set.
 
 Both paths hold new disposable AgentCTL commands at admission for 20 seconds.

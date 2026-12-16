@@ -58,6 +58,9 @@ class Config:
     # How each declared pool meets a measurement (exclusion.py).
     pool_measurement: Mapping[str, str] = field(default_factory=dict)
     disposable_pools: frozenset[str] = frozenset()
+    # Limits every job of a pool's unit gets before its own unit_properties,
+    # so one runaway job is reclaimed or killed inside its own unit.
+    pool_unit_properties: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     # The file this configuration was read from. Every task agentctl queues
     # carries it as AGENTCTL_CONFIG, so the agentctl calls inside a task read
     # the same projects, state directory and event spool as the one that
@@ -126,7 +129,12 @@ def _pools(value: Any) -> tuple[dict[str, int], dict[str, str], frozenset[str]]:
             raise ConfigError(f"pools has an invalid pueue group name: {name!r}")
         if not isinstance(declaration, Mapping):
             raise ConfigError(f"pools.{name} must be an object with `parallel`")
-        unknown = set(declaration) - {"parallel", "disposable", "measurement"}
+        unknown = set(declaration) - {
+            "parallel",
+            "disposable",
+            "measurement",
+            "unit_properties",
+        }
         if unknown:
             raise ConfigError(
                 f"pools.{name} declares unknown field(s): " + ", ".join(sorted(unknown))
@@ -222,6 +230,29 @@ def bind_operation(
     return replace(operation, **changes)
 
 
+def _pool_unit_properties(value: Any) -> dict[str, tuple[str, ...]]:
+    """Each pool's default unit limits; a job's own properties come after them."""
+    if not isinstance(value, Mapping):
+        return {}
+    parsed: dict[str, tuple[str, ...]] = {}
+    for name, declaration in value.items():
+        properties = (
+            declaration.get("unit_properties", [])
+            if isinstance(declaration, Mapping)
+            else []
+        )
+        if not isinstance(properties, list) or not all(
+            isinstance(item, str) and supported_unit_property(item)
+            for item in properties
+        ):
+            raise ConfigError(
+                f"pools.{name}.unit_properties must list supported task resource limits"
+            )
+        if properties:
+            parsed[name] = tuple(properties)
+    return parsed
+
+
 def _path(value: Any, field: str, fallback: Path) -> Path:
     if value is None:
         return fallback
@@ -311,6 +342,7 @@ def load_config(path: Path | None = None) -> Config:
         pools=pools,
         pool_measurement=pool_measurement,
         disposable_pools=disposable_pools,
+        pool_unit_properties=_pool_unit_properties(raw.get("pools")),
         inherited_environment=dict(inherited_environment),
         operations=_operation_settings(raw.get("operations"), pools),
     )
