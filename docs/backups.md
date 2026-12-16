@@ -731,8 +731,12 @@ Borg copy. It lists the first 4,096 members under the dataset's root, chooses a
 regular file of at most 64 MiB, and extracts it. The restored length must equal
 the listed one. The record keeps the member, its SHA-256 and whether it matches
 the live file (`false` when the file changed since, `null` when it is gone), as
-well as the archive's original size. A failed sample keeps the previous record,
-so its lane goes stale. Read-only repositories are read with `--bypass-lock`.
+well as the archive's original size. A sample counts only when its extraction
+time is within budget and its record
+names the dataset, a configured Borg copy and a member under the dataset root.
+A missing or malformed record leaves independent restore checks in effect.
+A failed sample keeps the previous record, so its check goes stale.
+Read-only repositories are read with `--bypass-lock`.
 Restic copies have their own full restore checks.
 
 ## Is it healthy?

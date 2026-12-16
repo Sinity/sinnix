@@ -111,3 +111,48 @@ def test_report_names_each_dataset_without_a_current_copy_or_check(realm, capfd)
     capfd.readouterr()
     assert cli.main(["custody", "--config", str(config_path)]) == 1
     assert "realm: no-current-copy" in capfd.readouterr().out
+
+
+def test_only_a_matching_restore_record_counts_as_a_sample(realm):
+    config_path, config, dataset = realm
+    assert cli.main(["custody-sample", "--config", str(config_path), "realm"]) == 0
+    path = Path(config.custody["directory"]) / "realm.sample-restore.json"
+    record = json.loads(path.read_text())
+
+    def state():
+        return custody.dataset_state("realm", dataset, time.time())
+
+    for bad in [
+        "{",
+        "[]",
+        "{}",
+        *(
+            json.dumps(record | change)
+            for change in [
+                {"dataset": "different"},
+                {"copy": "different"},
+                {"repository": "different"},
+                {"member": "../outside"},
+                {"sha256": "invalid"},
+                {"bytes": False},
+                {"archive": ""},
+                {"checked_at": "2000-01-01T00:00:00+00:00"},
+            ]
+        ),
+    ]:
+        path.write_text(bad)
+        result = state()
+        assert result["verdict"] == "unchecked", bad
+        assert not any(check["current"] for check in result["restore_checks"])
+
+    for match in [False, None]:
+        path.write_text(json.dumps(record | {"matches_live": match}))
+        assert state()["verdict"] == "held"
+
+    path.write_text("[]")
+    independent = path.with_name("independent")
+    independent.touch()
+    dataset["restore_checks"].append(
+        {"name": "independent restore", "path": str(independent), "max_age_seconds": 60}
+    )
+    assert state()["verdict"] == "held"

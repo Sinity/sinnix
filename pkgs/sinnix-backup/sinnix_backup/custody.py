@@ -53,32 +53,81 @@ def _entry_state(entry: dict[str, Any], now: float) -> dict[str, Any]:
     }
 
 
-def _sample_record(path: Path) -> dict[str, Any] | None:
+def _sample_record(
+    path: Path, name: str, dataset: dict[str, Any]
+) -> tuple[dict[str, Any], float] | None:
+    """Only a completed extraction from a declared copy proves a restore."""
     try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
+        record = json.loads(path.read_text())
+        if not isinstance(record, dict) or record.get("dataset") != name:
+            return None
+        copy = next(
+            (
+                entry
+                for entry in dataset["copies"]
+                if "repository" in entry
+                and entry["name"] == record["copy"]
+                and entry["repository"] == record["repository"]
+            ),
+            None,
+        )
+        if copy is None:
+            return None
+        member = Path(record["member"])
+        root = Path(dataset["root"]).relative_to(copy["member_root"])
+        if ".." in member.parts or not member.relative_to(root).parts:
+            return None
+        size = record["bytes"]
+        digest = record["sha256"]
+        original = record.get("archive_original_bytes")
+        if (
+            not isinstance(record["archive"], str)
+            or not record["archive"]
+            or type(size) is not int
+            or size <= 0
+            or not isinstance(digest, str)
+            or len(digest) != 64
+            or len(bytes.fromhex(digest)) != 32
+            or (original is not None and (type(original) is not int or original < 0))
+            or (
+                record["matches_live"] is not None
+                and type(record["matches_live"]) is not bool
+            )
+        ):
+            return None
+        checked = datetime.fromisoformat(record["checked_at"])
+        if checked.tzinfo is None:
+            return None
+        return record, checked.timestamp()
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        # The report still evaluates independent checks if one record is unreadable.
         return None
 
 
 def dataset_state(name: str, dataset: dict[str, Any], now: float) -> dict[str, Any]:
     copies = [_entry_state(entry, now) for entry in dataset["copies"]]
-    checks = [_entry_state(entry, now) for entry in dataset["restore_checks"]]
+    checks = []
+    sampled = None
+    for entry in dataset["restore_checks"]:
+        check = _entry_state(entry, now)
+        if entry["name"] == "sampled file restore":
+            result = _sample_record(Path(entry["path"]), name, dataset)
+            if result is None:
+                check.update(current=False, age_seconds=None)
+            else:
+                sampled, checked = result
+                age = now - checked
+                check["age_seconds"] = int(age)
+                check["current"] = (
+                    check["current"] and 0 <= age <= entry["max_age_seconds"]
+                )
+        checks.append(check)
     if not any(copy["current"] for copy in copies):
         verdict = "no-current-copy"
     elif not any(check["current"] for check in checks):
         verdict = "unchecked"
     else:
         verdict = "held"
-    sampled = next(
-        (
-            record
-            for entry in dataset["restore_checks"]
-            if entry["name"] == "sampled file restore"
-            for record in [_sample_record(Path(entry["path"]))]
-            if record is not None
-        ),
-        None,
-    )
     return {
         "dataset": name,
         "root": dataset["root"],
