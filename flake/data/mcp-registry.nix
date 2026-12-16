@@ -76,8 +76,6 @@ let
           "campaign_evidence"
           "campaign_progress"
           "campaign_scope_delta"
-          "verification_regression"
-          "project_trajectory"
           "project_context"
           "repos"
           "files"

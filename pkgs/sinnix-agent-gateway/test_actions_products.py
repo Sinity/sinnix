@@ -166,7 +166,7 @@ def test_lynchpin_envelope_preserves_metadata_and_inner_unavailability(
 
     async def invoke():
         return await products.owner_product(
-            runtime, "lynchpin", "lynchpin_project", {"action": "project_trajectory"}
+            runtime, "lynchpin", "lynchpin_project", {"action": "project_context"}
         )
 
     product = anyio.run(invoke)
