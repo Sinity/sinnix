@@ -37,6 +37,12 @@
                   && lib.elem "${restore}.service" timer.after;
                 message = "Restore must follow Noctalia and read the saved session before periodic capture";
               }
+              {
+                assertion = lib.elem "/etc/profiles/per-user/${config.sinnix.user.name}/bin" (
+                  lib.splitString ":" user.services.${restore}.environment.PATH
+                );
+                message = "Restore must find the managed Chrome launcher without an interactive shell";
+              }
               (testLib.expect.persistedHomeDir config ".local/state/sinnix"
                 "Desktop session snapshots must survive boot"
               )
@@ -55,6 +61,7 @@
     in
     {
       checks.desktop-session-suite =
+        assert actual.services ? ${restore};
         pkgs.runCommand "desktop-session-suite"
           {
             nativeBuildInputs = [

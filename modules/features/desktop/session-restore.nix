@@ -14,6 +14,7 @@ mkFeatureModule {
       config,
       lib,
       helpers,
+      user,
       pkgs,
       ...
     }:
@@ -69,6 +70,9 @@ mkFeatureModule {
             };
 
             systemd.user.services.${restore} = sessionBound // {
+              # Home Manager installs the scoped Chrome launcher in the user
+              # profile. The user manager supplies a separate PATH at login.
+              path = [ "/etc/profiles/per-user/${user}" ];
               description = "Restore the previous boot's desktop working session";
               after = sessionBound.after ++ [
                 "noctalia.service"
