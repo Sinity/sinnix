@@ -266,16 +266,21 @@ in
 
   config = lib.mkMerge [
     {
-      sinnix.runtime.monitoredMounts = [
-        { path = cfg.paths.realmRoot; }
-        # Allow the bulk media volume to use most of its capacity. A percentage
-        # point on this volume is about 130 GB.
-        {
-          path = cfg.paths.neoOuterRealm;
-          warnPct = 97;
-          failPct = 98;
-        }
-      ];
+      sinnix.runtime.monitoredMounts =
+        map (path: { inherit path; }) (lib.unique [
+          "/"
+          cfg.paths.realmRoot
+          cfg.paths.developmentVolume
+        ])
+        ++ [
+          # Allow the bulk media volume to use most of its capacity. A percentage
+          # point on this volume is about 130 GB.
+          {
+            path = cfg.paths.neoOuterRealm;
+            warnPct = 97;
+            failPct = 98;
+          }
+        ];
     }
     # The health sweep: once a minute, every inventory surface is judged for
     # staleness, failure and recovery, with desktop and phone notices on a

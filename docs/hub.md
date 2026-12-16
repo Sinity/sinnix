@@ -17,7 +17,9 @@ always-on telemetry receiver on its own tailnet port.
 
 `sinnix-health-sweep.timer` runs at the half-minute, after the usual minute
 jobs start. It checks capture freshness, service and socket state, and mount
-usage. Confirmed transitions go to
+usage. It checks the system, Realm and development filesystems once each,
+warning at 80% and reporting failure at 90%. Archive volumes keep their own
+thresholds. Confirmed transitions go to
 `/run/sinnix/health-transitions.jsonl`. `sinnix status` shows failed systemd
 units and active health alerts.
 
