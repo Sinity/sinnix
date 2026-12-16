@@ -359,6 +359,28 @@ def work_rows(runtime):
     return rows
 
 
+def kitty_clients(clients, pid, window):
+    return [
+        client
+        for client in clients
+        if client["pid"] == pid and client["class"] == window["wm_class"]
+    ]
+
+
+def terminal_address(pid, windows, window):
+    # Kitty and Hyprland have no common Wayland window ID. A title can
+    # change with the foreground process and is never a safe focus target.
+    clients = kitty_clients(json.loads(call("hyprctl", "-j", "clients")), pid, window)
+    if len(clients) != 1 or sum(
+        other["wm_class"] == window["wm_class"] for other in windows
+    ) != 1:
+        raise RuntimeError("Terminal window missing or ambiguous. Select it manually.")
+    address = clients[0].get("address", "")
+    if not re.fullmatch(r"0x[0-9a-fA-F]+", address):
+        raise RuntimeError("Terminal window address unavailable")
+    return address
+
+
 def open_work(runtime, ref):
     if ref.startswith("page:"):
         for row in conversations():
@@ -389,6 +411,7 @@ def open_work(runtime, ref):
                     if ref == f"pane:{owner}:{pane['id']}" and owner == kitty_owner(
                         socket, pid
                     ):
+                        address = terminal_address(pid, windows, window)
                         call(
                             "kitten",
                             "@",
@@ -398,6 +421,19 @@ def open_work(runtime, ref):
                             "--match",
                             f"id:{pane['id']}",
                         )
+                        if owner != kitty_owner(socket, pid) or address != terminal_address(
+                            pid, windows, window
+                        ):
+                            raise RuntimeError("Terminal owner changed during focus")
+                        expression = (
+                            'hl.dispatch(hl.dsp.focus({ window = "address:' + address + '" }))'
+                        )
+                        response = call("hyprctl", "eval", expression)
+                        if response != "ok":
+                            raise RuntimeError(f"Hyprland refused focus: {response}")
+                        active = json.loads(call("hyprctl", "-j", "activewindow"))
+                        if active.get("address") != address:
+                            raise RuntimeError("Hyprland did not focus the selected terminal")
                         return
     raise RuntimeError("This terminal is stale. Select its current row in Work.")
 
@@ -416,11 +452,7 @@ def kitty_windows(inventory, clients, rows, claude, proc):
         for window in instance:
             if window["wm_class"] == "scratchpad-weechat":
                 continue
-            peers = [
-                client
-                for client in clients
-                if client["pid"] == pid and client["class"] == window["wm_class"]
-            ]
+            peers = kitty_clients(clients, pid, window)
             matching = [
                 client for client in peers if client["title"] == active_title(window)
             ]

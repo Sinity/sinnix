@@ -463,20 +463,31 @@ def test_snapshot_removes_temporaries_left_by_an_earlier_boot(
 def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
     socket = tmp_path / "kitty-fixture-10"
     pane = {"id": 7, "title": "shell", "foreground_processes": [{"cmdline": ["make"]}]}
-    windows = [{"tabs": [{"windows": [pane]}]}]
+    windows = [{"wm_class": "terminal", "tabs": [{"windows": [pane]}]}]
     owner = "boot:10:21:55"
     monkeypatch.setattr(
         session, "kitty_inventory", lambda _: [(10, socket, owner, windows)]
     )
     monkeypatch.setattr(session, "kitty_owner", lambda *_: owner)
     calls = []
-    monkeypatch.setattr(session, "call", lambda *cmd: calls.append(cmd) or "{}")
+    client = {"pid": 10, "class": "terminal", "address": "0xabc"}
+    clients = [client]
+
+    def run(*cmd):
+        calls.append(cmd)
+        if cmd == ("hyprctl", "-j", "clients"):
+            return json.dumps(clients)
+        if cmd == ("hyprctl", "-j", "activewindow"):
+            return json.dumps(client)
+        return "ok" if cmd[:2] == ("hyprctl", "eval") else "{}"
+
+    monkeypatch.setattr(session, "call", run)
     monkeypatch.setattr(session, "conversations", lambda: [])
     row, missing = session.work_rows(tmp_path)
     assert row["title"] == "make"
     assert missing["title"] == "AgentCTL unavailable"
     session.open_work(tmp_path, row["id"])
-    assert calls[-1] == (
+    assert calls[2] == (
         "kitten",
         "@",
         "--to",
@@ -485,10 +496,21 @@ def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
         "--match",
         "id:7",
     )
+    assert calls[-2] == (
+        "hyprctl",
+        "eval",
+        'hl.dispatch(hl.dsp.focus({ window = "address:0xabc" }))',
+    )
+    assert calls[-1] == ("hyprctl", "-j", "activewindow")
+    clients.append(dict(client, address="0xdef"))
+    before = len(calls)
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        session.open_work(tmp_path, row["id"])
+    assert calls[before:] == [("hyprctl", "-j", "clients")]
     owner = "boot:10:99:88"
     with pytest.raises(RuntimeError, match="stale"):
         session.open_work(tmp_path, row["id"])
-    assert len(calls) == 2
+    assert len(calls) == before + 1
 
     def launch(*args):
         assert args[-5:] == ("7", "--job-id", "run-id", "--attempt", "3")
