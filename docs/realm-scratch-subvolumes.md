@@ -17,10 +17,16 @@ Every target is an exact root already excluded by `realmExclusions` in
 
 - `tmp`, the historical `worktrees`, and `state/cache`.
 - Cargo targets in Polylogue, Polylogue-Sinex Common, and Sinex.
-- Downloaded GGUF weights, Steam's installed games and Codex app-server packages.
+- Downloaded GGUF weights and Steam's installed games.
 - Generated filesystem index generations. The authored judgments and
   references stay in the parent directory and are included in backups.
 - Stash's `state/stashbox/analysis-cache` and `state/stashbox/generated`.
+
+The same service also converts Codex's downloaded app-server releases
+(`home/packages` under the Codex state root, on the development volume), which
+the `codex-state` source's Borg archive already excludes; as a nested subvolume
+they also stay out of its local cuts. The service waits for that volume's
+mount without requiring it.
 
 Missing paths are skipped. Core tmpfiles rules use `v` for `tmp` and
 `state/cache`, creating subvolumes on fresh Btrfs installs while preserving

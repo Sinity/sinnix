@@ -43,7 +43,14 @@
         ];
         assert service.wantedBy == [ "local-fs.target" ];
         assert service.requires == [ "realm.mount" ];
-        assert service.after == [ "realm.mount" ];
+        # The Codex home's volume is waited for, never required.
+        assert service.wants == [ "mnt-nvme\\x2d1tb.mount" ];
+        assert
+          service.after == [
+            "realm.mount"
+            "mnt-nvme\\x2d1tb.mount"
+          ];
+        assert lib.hasInfix "/mnt/nvme-1tb/state/codex/home/packages" service.serviceConfig.ExecStart;
         assert lib.all (name: builtins.elem name service.before) [
           "local-fs.target"
           "systemd-tmpfiles-setup.service"

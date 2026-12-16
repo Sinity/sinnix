@@ -635,7 +635,6 @@ rather than the whole Steam tree.
   `state/containers`, pulled again by the digests the modules pin; the
   containers keep their data on bind mounts under `library/` and `state/`,
   so a named volume created in `state/containers` would not be archived.
-  Codex's downloaded app-server releases.
 - `library/games/steam/steamapps` and `library/models`, earlier locations
   that older snapshots still hold.
 - Caches and scratch: `state/cache`, and the top-level `tmp`, `worktree` and
@@ -658,9 +657,11 @@ Evaluation asserts that the scratch roots in
 `modules/lib/storage/scratch-roots.nix` stay within these exclusions, and that no
 exclusion covers a Beads task store, the ranking domains or
 `library/model/control-vector`, or any of their parents.
-The boot migration also moves generated filesystem indexes, downloaded Codex
-releases, downloaded GGUF weights and Steam's installed games into nested
-subvolumes. New Realm snapshots then stop holding their blocks after removal.
+The boot migration also moves generated filesystem indexes, downloaded GGUF
+weights and Steam's installed games into nested subvolumes, and on the
+development volume Codex's downloaded app-server releases, which the
+`codex-state` archive excludes. New snapshots then stop holding their blocks
+after removal.
 Steam's Proton data stays in the Realm snapshot.
 Existing snapshots retain their original contents until they are deleted.
 
