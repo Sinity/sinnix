@@ -2013,6 +2013,89 @@ def test_without_a_default_branch_descriptor_the_lane_pool_stands(
     assert fake_pueue.task(started["task_id"]).group == "normal"
 
 
+def test_host_settings_override_the_descriptors_scheduling(
+    fake_pueue: FakePueue, config: Config, project_root: Path, tmp_path: Path
+) -> None:
+    # The descriptor says what `check` does; this host decides where it
+    # queues, how long it may run and its unit limits, over the default
+    # branch's pool as well. An undeclared field keeps the descriptor's value.
+    git = ["git", "-C", str(project_root), "-c", "user.name=f", "-c", "user.email=f@x"]
+    descriptor = project_root / ".agentctl/project.toml"
+    lane = descriptor.read_text()
+    subprocess.run([*git[:3], "init", "-q", "-b", "master"], check=True)
+    descriptor.write_text(lane.replace('pool = "normal"', 'pool = "compile"', 1))
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "master"], check=True)
+    subprocess.run(
+        [*git, "update-ref", "refs/remotes/origin/master", "HEAD"], check=True
+    )
+    descriptor.write_text(lane)
+    path = tmp_path / "agentctl.json"
+    path.write_text(
+        json.dumps(
+            {
+                "project_roots": [str(project_root)],
+                "state_dir": str(config.state_dir),
+                "event_spool": str(config.event_spool),
+                "pools": {
+                    name: {"parallel": 1} for name in ("normal", "bulk", "compile")
+                },
+                "operations": {
+                    "fixture": {
+                        "check": {
+                            "pool": "bulk",
+                            "timeout_seconds": 120,
+                            "unit_properties": ["MemoryHigh=2G"],
+                        },
+                        "verify": {"timeout_seconds": 0},
+                    }
+                },
+            }
+        )
+    )
+    host = load_config(path)
+    fake_pueue.groups["bulk"] = 1
+    fake_pueue.groups["compile"] = 1
+    project = load_project_adapter(project_root)
+
+    check = launch.start_operation(host, project, project.operation("check"))
+    task = fake_pueue.task(check["task_id"])
+    assert task.group == "bulk"
+    assert read_launch(host, task)["timeout_seconds"] == 120
+    assert "MemoryHigh=2G" in read_launch(host, task)["unit_properties"]
+
+    verify = project.operation("verify")
+    started = launch.start_operation(host, project, verify)
+    task = fake_pueue.task(started["task_id"])
+    assert task.group == verify.pool
+    assert read_launch(host, task)["timeout_seconds"] == 0
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"check": {"pool": "undeclared"}},
+        {"check": {"timeout_seconds": -1}},
+        {"check": {"unit_properties": ["Nice=5"]}},
+        {"check": {"command": ["true"]}},
+    ],
+)
+def test_host_operation_settings_are_checked_when_read(
+    tmp_path: Path, settings: dict
+) -> None:
+    path = tmp_path / "agentctl.json"
+    path.write_text(
+        json.dumps(
+            {
+                "pools": {"normal": {"parallel": 1}},
+                "operations": {"fixture": settings},
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="operations.fixture.check"):
+        load_config(path)
+
+
 def test_a_lane_descriptor_without_a_workspace_table_reads_origin_master(
     fake_pueue: FakePueue, config: Config, project_root: Path
 ) -> None:

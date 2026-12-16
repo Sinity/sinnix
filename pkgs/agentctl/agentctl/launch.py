@@ -26,7 +26,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 from sinnix_lib.atomic import atomic_publish
 
 from . import artifacts, exclusion, gitcmd, job_queries, pueue, snapshots
-from .config import Config
+from .config import Config, bind_operation
 from .launch_input import (
     QueueInputError,
     invocation_unit_limits,
@@ -665,12 +665,13 @@ def start_operation(
     `snapshot` runs it on a recorded copy of the working copy (snapshots.py),
     as `source = "snapshot"` on the operation does.
     """
+    if (pool := default_branch_pool(project, operation.name)) is not None:
+        operation = replace(operation, pool=pool)
+    operation = bind_operation(config, project.project_id, operation)
     try:
         limits = invocation_unit_limits(operation.unit_properties, unit_limits)
     except QueueInputError as error:
         raise job_queries.JobError(str(error)) from error
-    if (pool := default_branch_pool(project, operation.name)) is not None:
-        operation = replace(operation, pool=pool)
     if snapshot:
         operation = replace(operation, source="snapshot")
     if idempotency_key is None:

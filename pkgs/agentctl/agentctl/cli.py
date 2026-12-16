@@ -29,6 +29,7 @@ import os
 import shlex
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -48,7 +49,13 @@ from . import (
     worktree_cleanup,
 )
 from .build_output import BuildOutputError
-from .config import Config, ConfigError, load_config, resolve_project
+from .config import (
+    Config,
+    ConfigError,
+    bind_operation,
+    load_config,
+    resolve_project,
+)
 from .github import GithubError
 from .job_queries import JobError
 from .operator_view import DEFAULT_JOB_ROWS, Output, TaskReadError, local_clock, table
@@ -1016,10 +1023,14 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     rows = []
     for operation in project.operations:
         pool = launch.default_branch_pool(project, operation.name)
+        bound = bind_operation(
+            config,
+            project.project_id,
+            operation if pool is None else replace(operation, pool=pool),
+        )
         rows.append(
             {
-                **operation.catalog_row(),
-                "pool": operation.pool if pool is None else pool,
+                **bound.catalog_row(),
                 "checkout_pool": operation.pool,
             }
         )

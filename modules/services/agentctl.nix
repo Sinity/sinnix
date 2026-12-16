@@ -150,6 +150,75 @@ mkServiceModule {
     description = "Each pueue group's width and whether oomd may kill its jobs; every pool has its own agent-ctl-<pool>.slice.";
   };
 
+  # Where and how long each product operation runs on this host. A product's
+  # descriptor says what an operation does; these settings take precedence
+  # over its pool, deadline and unit limits (pkgs/agentctl/agentctl/config.py),
+  # so the descriptor can stay portable to a host with other pools.
+  extraOptions.operations = lib.mkOption {
+    type = lib.types.attrsOf (
+      lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            pool = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "The declared pool the operation queues in; null keeps the descriptor's.";
+            };
+            timeoutSeconds = lib.mkOption {
+              type = lib.types.nullOr (lib.types.ints.between 0 28800);
+              default = null;
+              description = "Its runtime deadline, 0 for none; null keeps the descriptor's.";
+            };
+            unitProperties = lib.mkOption {
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
+              default = null;
+              description = "Resource limits for its unit; null keeps the descriptor's.";
+            };
+          };
+        }
+      )
+    );
+    default =
+      let
+        on = pool: timeoutSeconds: { inherit pool timeoutSeconds; };
+        shared = {
+          fmt = on "interactive" 300;
+          lock = on "interactive" 300;
+          exec = on "bulk" 1800;
+          compile = on "compile" 1800;
+          focused = on "normal" 3600;
+          # gh and git calls only, for as long as the landing runs.
+          land_queue = on "service" 0;
+          codex = on "codex" 28800;
+        };
+      in
+      {
+        polylogue = shared // {
+          fast = on "compile" 1800;
+          check = on "bulk" 7200;
+          scenarios = on "bulk" 1800;
+          package = on "bulk" 1800;
+          measure = on "measure" 10800;
+          extension = on "normal" 900;
+          extension_package = on "normal" 900;
+        };
+        sinex = shared // {
+          check = on "compile" 1800;
+          # A contended first build can take an hour; the tests about ten
+          # minutes. Individual nextest deadlines are the crate's own.
+          test = on "bulk" 4500;
+          catalog = on "compile" 1800;
+          package = on "bulk" 2400;
+          bench = on "measure" 14400;
+          measure_run = on "measure" 28800;
+          vm = on "bulk" 7200;
+          development = on "normal" 28800;
+          coverage = on "bulk" 3600;
+        };
+      };
+    description = "Per project and operation, this host's pool, deadline and unit limits over the descriptor's.";
+  };
+
   # No runtime surface: the queue is pueued (declared by the CLI feature,
   # outside agent.slice) and jobs run in the agent-ctl slice hierarchy; the
   # units here drive it.
@@ -187,7 +256,28 @@ mkServiceModule {
           event_spool = eventSpool;
           agentctl = "${scriptPkgs.agentctl}/bin/agentctl";
           inherit (cfg) pools;
+          operations = lib.mapAttrs (
+            _:
+            lib.mapAttrs (
+              _: settings:
+              lib.filterAttrs (_: value: value != null) {
+                inherit (settings) pool;
+                timeout_seconds = settings.timeoutSeconds;
+                unit_properties = settings.unitProperties;
+              }
+            )
+          ) cfg.operations;
         }
+      );
+      undeclaredPools = lib.unique (
+        lib.filter (pool: pool != null && !(cfg.pools ? ${pool})) (
+          lib.concatMap (operations: map (settings: settings.pool) (lib.attrValues operations)) (
+            lib.attrValues cfg.operations
+          )
+        )
+      );
+      unknownProjects = lib.filter (project: !(config.sinnix.projects.entries ? ${project})) (
+        lib.attrNames cfg.operations
       );
     in
     lib.mkMerge [
@@ -278,6 +368,16 @@ mkServiceModule {
         }
       )
       {
+        assertions = [
+          {
+            assertion = undeclaredPools == [ ];
+            message = "sinnix.services.agentctl.operations names undeclared pools: ${lib.concatStringsSep ", " undeclaredPools}";
+          }
+          {
+            assertion = unknownProjects == [ ];
+            message = "sinnix.services.agentctl.operations names projects outside sinnix.projects.entries: ${lib.concatStringsSep ", " unknownProjects}";
+          }
+        ];
         environment.etc."sinnix/agentctl.json".source = configFile;
         systemd.user.services.sinnix-pressure = {
           description = "Keep the desktop responsive under build pressure";

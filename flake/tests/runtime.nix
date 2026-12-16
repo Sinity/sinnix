@@ -651,6 +651,17 @@ in
           )
           (lib.attrNames pools)
         ) "Measurement roles: measure exclusive, codex and service independent, the rest yield";
+        assert lib.assertMsg
+          (
+            let
+              operations = host.sinnix.services.agentctl.operations;
+            in
+            operations.polylogue.land_queue.pool == "service"
+            && operations.polylogue.land_queue.timeoutSeconds == 0
+            && operations.sinex.land_queue.timeoutSeconds == 0
+            && operations.sinex.measure_run.pool == "measure"
+          )
+          "The host schedules product operations: landings in the service pool with no deadline, measurements in measure";
         assert lib.assertMsg (
           services.noctalia.Service.Slice == "desktop-shell.slice"
         ) "The desktop shell must run under desktop.slice";

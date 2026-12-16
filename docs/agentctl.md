@@ -157,9 +157,10 @@ the subsequent Nix build.
 
 ## Jobs
 
-`project operations` and `project get` show the effective pool from the same
-default-branch descriptor that `job start` uses. `checkout_pool` also retains the
-selected checkout's declaration. Commands and arguments still
+`project operations` and `project get` show the effective pool, deadline and
+unit limits that `job start` uses: the host's settings (see Host wiring), else
+the default-branch descriptor's pool and the checkout's other values.
+`checkout_pool` also retains the selected checkout's declaration. Commands and arguments still
 come from that checkout.
 
 `job get` reports the selected job and its group's running and waiting jobs.
@@ -680,8 +681,14 @@ Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
 ## Host wiring
 
 `modules/services/agentctl.nix` renders `/etc/sinnix/agentctl.json`:
-`project_roots`, `event_spool`, `state_dir` and `pools`,
-with each pool as `{parallel}`. It installs `agentctl`, `wt`, `pueue` and
+`project_roots`, `event_spool`, `state_dir`, `pools`, with each pool as
+`{parallel}`, and `operations`. `operations` holds this host's scheduling of
+product operations (`sinnix.services.agentctl.operations`): per project and
+operation, its `pool`, `timeout_seconds` and `unit_properties`. Each field
+set there takes precedence over the descriptor, including the default
+branch's pool, so a product descriptor can declare only what an operation
+does. An unset field keeps the descriptor's value, and a pool that the host
+does not declare is refused when the file is read. It installs `agentctl`, `wt`, `pueue` and
 `gh`, keeps job state (`~/.local/state/agentctl`, a link to
 `/realm/state/agentctl` beside the event spool) off the root disk, and
 declares these units:

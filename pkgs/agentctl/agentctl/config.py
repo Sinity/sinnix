@@ -14,11 +14,13 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .exclusion import INDEPENDENT, ROLES
-from .launch_input import POOL_NAME
+from .launch_input import POOL_NAME, supported_unit_property
+from .limits import MAX_DECLARED_OPERATION_TIMEOUT_SECONDS, valid_timeout_seconds
 from .projects import (
     ProjectAdapter,
     ProjectCatalog,
     ProjectConfigError,
+    ProjectOperation,
     load_project_adapter,
 )
 
@@ -27,6 +29,20 @@ DEFAULT_CONFIG_PATH = Path("/etc/sinnix/agentctl.json")
 
 class ConfigError(ValueError):
     """The configuration file exists but cannot be read as this contract."""
+
+
+@dataclass(frozen=True)
+class OperationSettings:
+    """How this host runs one project's operation, over its descriptor.
+
+    A descriptor says what an operation does; the pool it queues in, its
+    deadline and its unit limits are this host's scheduling. Unset fields
+    keep the descriptor's value.
+    """
+
+    pool: str | None = None
+    timeout_seconds: int | None = None
+    unit_properties: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +64,10 @@ class Config:
     # queued it.
     config_path: Path | None = None
     inherited_environment: Mapping[str, str] = field(default_factory=dict)
+    # project id -> operation name -> this host's settings for it.
+    operations: Mapping[str, Mapping[str, OperationSettings]] = field(
+        default_factory=dict
+    )
 
     @property
     def inputs_dir(self) -> Path:
@@ -121,6 +141,85 @@ def _pools(value: Any) -> tuple[dict[str, int], dict[str, str], frozenset[str]]:
             )
         roles[name] = role
     return parsed, roles, frozenset(k for k, v in value.items() if v.get("disposable"))
+
+
+def _operation_settings(
+    value: Any, pools: Mapping[str, int]
+) -> dict[str, dict[str, OperationSettings]]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ConfigError("operations must map project ids to their operations")
+    parsed: dict[str, dict[str, OperationSettings]] = {}
+    for project_id, operations in value.items():
+        if not isinstance(project_id, str) or not project_id.isidentifier():
+            raise ConfigError(f"operations has an invalid project id: {project_id!r}")
+        if not isinstance(operations, Mapping):
+            raise ConfigError(f"operations.{project_id} must map operation names")
+        rows: dict[str, OperationSettings] = {}
+        for name, settings in operations.items():
+            where = f"operations.{project_id}.{name}"
+            if not isinstance(name, str) or not name.isidentifier():
+                raise ConfigError(f"{where} is not an operation name")
+            if not isinstance(settings, Mapping):
+                raise ConfigError(f"{where} must be an object")
+            unknown = set(settings) - {"pool", "timeout_seconds", "unit_properties"}
+            if unknown:
+                raise ConfigError(
+                    f"{where} declares unknown field(s): " + ", ".join(sorted(unknown))
+                )
+            pool = settings.get("pool")
+            if pool is not None and (
+                not isinstance(pool, str)
+                or POOL_NAME.fullmatch(pool) is None
+                or (pools and pool not in pools)
+            ):
+                raise ConfigError(f"{where}.pool must name a declared pool")
+            timeout = settings.get("timeout_seconds")
+            if timeout is not None and not valid_timeout_seconds(
+                timeout, kind="declared-operation"
+            ):
+                raise ConfigError(
+                    f"{where}.timeout_seconds must be 0 (no runtime deadline) or "
+                    f"between 1 and {MAX_DECLARED_OPERATION_TIMEOUT_SECONDS}"
+                )
+            properties = settings.get("unit_properties")
+            if properties is not None and (
+                not isinstance(properties, list)
+                or not all(
+                    isinstance(item, str) and supported_unit_property(item)
+                    for item in properties
+                )
+            ):
+                raise ConfigError(
+                    f"{where}.unit_properties must list supported task resource or path limits"
+                )
+            rows[name] = OperationSettings(
+                pool=pool,
+                timeout_seconds=timeout,
+                unit_properties=None if properties is None else tuple(properties),
+            )
+        parsed[project_id] = rows
+    return parsed
+
+
+def bind_operation(
+    config: Config, project_id: str, operation: ProjectOperation
+) -> ProjectOperation:
+    """The operation as this host runs it: its settings over the descriptor's."""
+    settings = config.operations.get(project_id, {}).get(operation.name)
+    if settings is None:
+        return operation
+    changes = {
+        name: value
+        for name, value in (
+            ("pool", settings.pool),
+            ("timeout_seconds", settings.timeout_seconds),
+            ("unit_properties", settings.unit_properties),
+        )
+        if value is not None
+    }
+    return replace(operation, **changes)
 
 
 def _path(value: Any, field: str, fallback: Path) -> Path:
@@ -213,6 +312,7 @@ def load_config(path: Path | None = None) -> Config:
         pool_measurement=pool_measurement,
         disposable_pools=disposable_pools,
         inherited_environment=dict(inherited_environment),
+        operations=_operation_settings(raw.get("operations"), pools),
     )
 
 
