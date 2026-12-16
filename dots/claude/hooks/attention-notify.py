@@ -182,6 +182,12 @@ def main():
     if not isinstance(payload, dict) or not attended(name):
         return
     reason = reason_for(name, payload)
+    if (
+        payload.get("hook_event_name") == "Stop"
+        and os.environ.get("SINNIX_OWNER")
+        and payload.get("session_id")
+    ):
+        start_detached(["agentctl", "agent", "idle", str(payload["session_id"])])
     if reason is None:
         return
     label = "Codex" if name == "codex" else "Claude Code"

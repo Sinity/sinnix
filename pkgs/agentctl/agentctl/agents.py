@@ -96,6 +96,127 @@ def metadata(owner):
     }
 
 
+def activity_age(item):
+    ref = item.get("session") or ""
+    try:
+        path = claude_transcript(ref)
+        if ref.startswith("codex:"):
+            suffix = "-" + ref.removeprefix("codex:") + ".jsonl"
+            for fd in Path(f"/proc/{item['pid']}/fd").iterdir():
+                try:
+                    if os.readlink(fd).endswith(suffix):
+                        path = fd
+                        break
+                except OSError:
+                    continue
+        if path is not None:
+            return max(0, int(time.time() - path.stat().st_mtime))
+    except OSError:
+        pass
+    return None
+
+
+def age_text(seconds):
+    if seconds is None:
+        return "-"
+    for scale, unit in ((86400, "d"), (3600, "h"), (60, "m"), (1, "s")):
+        if seconds >= scale or scale == 1:
+            return f"{seconds // scale}{unit}"
+
+
+def owner_environment():
+    from .launch import caller_from_environment
+
+    caller = caller_from_environment()
+    env = [
+        "GIT_TERMINAL_PROMPT=0",
+        "GH_PROMPT_DISABLED=1",
+        "SUDO_ASKPASS=/bin/false",
+        "GIT_ASKPASS=/bin/false",
+        "PIP_NO_INPUT=1",
+        "GCM_INTERACTIVE=never",
+    ]
+    if caller.get("session"):
+        origin = "claude-code" if caller["harness"] == "claude" else "codex"
+        env.append(f"SINNIX_STARTER={origin}:{caller['session']}")
+    return [arg for value in env for arg in ("-e", value)]
+
+
+def claims(cwd):
+    try:
+        result = subprocess.run(
+            ["bd", "list", "--status", "in_progress", "--limit", "0", "--json"],
+            cwd=cwd,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        by_actor = {}
+        for task in json.loads(result.stdout):
+            by_actor.setdefault(task.get("assignee"), []).append(task["id"])
+        return by_actor
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        return None
+
+
+def listing():
+    projects = {}
+    for row in inventory():
+        cwd = row["cwd"]
+        if cwd not in projects:
+            projects[cwd] = claims(cwd)
+        people = projects[cwd]
+        row["claims"] = (
+            None if people is None else people.get("owner-" + row["owner"], [])
+        )
+        row["activity_age_seconds"] = activity_age(row)
+        yield row
+
+
+def notify_idle(session):
+    owner = os.environ.get("SINNIX_OWNER")
+    if not owner or os.environ.get("BEADS_ACTOR") != "owner-" + owner:
+        return
+    item = metadata(name(owner))
+    if not item or not item["session"] or item["session"].partition(":")[2] != session:
+        return
+    held = (claims(item["cwd"]) or {}).get("owner-" + owner)
+    if not held:
+        return
+    message = f"{owner} finished a turn with open claims {', '.join(held)}. Inspect with agentctl peek {owner}."
+    starter = os.environ.get("SINNIX_STARTER", "")
+    if starter != item["session"] and re.fullmatch(
+        r"(codex|claude-code):[0-9a-f-]{36}", starter
+    ):
+        try:
+            subprocess.run(
+                ["polylogue", "session:" + starter, "send", message],
+                check=True,
+                timeout=15,
+            )
+            return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    subprocess.run(
+        [
+            "notify-send",
+            "--app-name=agent-attention",
+            "Idle engineering owner",
+            message,
+        ],
+        check=True,
+        timeout=5,
+    )
+
+
 def inventory():
     for path in sorted(runtime_dir().glob(PREFIX + "*/terminal")):
         if path.is_socket():
@@ -309,6 +430,7 @@ def launch(args, owner, root):
         "BEADS_ACTOR=owner-" + owner,
         "-e",
         "SINNIX_OWNER=" + owner,
+        *owner_environment(),
         *argv,
         ";",
         "set-option",
@@ -478,6 +600,9 @@ def register(verbs, output):
         description="Each owner has an interactive terminal. From anywhere, use agentctl start PROJECT NAME --brief 'scope', then agentctl attach NAME. Detach with Ctrl-b d.",
     )
     actions = agent.add_subparsers(dest="action", required=True)
+    actions.add_parser(
+        "idle", help="report a stopped owner turn with open claims"
+    ).add_argument("session")
     launch_parser = actions.add_parser(
         "start",
         help="open a scoped Claude or Codex terminal",
@@ -532,7 +657,9 @@ def register(verbs, output):
 def dispatch(args, config, out):
     action = args.action
     try:
-        if action == "identify":
+        if action == "idle":
+            notify_idle(args.session)
+        elif action == "identify":
             row = identify()
             out.read(
                 row, f"{row['owner']}  {row['session'] or '-'}  actor {row['actor']}"
@@ -547,7 +674,7 @@ def dispatch(args, config, out):
                 ),
             )
         elif action in ("list", "ls"):
-            rows = list(inventory())
+            rows = list(listing())
             out.read(
                 rows,
                 table(
@@ -556,6 +683,8 @@ def dispatch(args, config, out):
                         "CLI",
                         "clients",
                         "state",
+                        "last",
+                        "claims",
                         "scope",
                         "session",
                         "checkout",
@@ -566,6 +695,10 @@ def dispatch(args, config, out):
                             r["harness"],
                             str(r["attached"]),
                             r["state"],
+                            age_text(r["activity_age_seconds"]),
+                            (", ".join(r["claims"]) or "-")
+                            if r["claims"] is not None
+                            else "?",
                             r["scope"],
                             r["session"] or "-",
                             r["cwd"],

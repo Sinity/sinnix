@@ -1141,12 +1141,12 @@ ACTIONS: tuple[Action, ...] = (
         Input=QueuesInput,
         Output=QueuePage,
         handler=_queues,
-        documentation="shell-quick and shell-long are the shell.run pools. Reads only unfinished tasks, so it stays cheap however long the queue history is.",
+        documentation="disposable and codex are the shell.run pools. Reads only unfinished tasks, so it stays cheap however long the queue history is.",
         examples=(
             Example(title="Every group", input={}),
             Example(
                 title="The shell pools",
-                input={"groups": ["shell-quick", "shell-long"]},
+                input={"groups": ["disposable", "codex"]},
             ),
         ),
     ),

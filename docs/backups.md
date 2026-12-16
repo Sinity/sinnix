@@ -414,9 +414,8 @@ Polylogue state keeps its 90-minute deadline; Sinex blobs have a six-hour
 start deadline instead of an infinite one. A timeout keeps canonical input
 and failed hook cuts for recovery. Its overall deadline is 56h15m, or
 80h15m with genome, so a large retained
-backlog can extend beyond one night. The declared `backup_drain` caller uses `timeout_seconds = 0` (no outer
-AgentCTL deadline), because supported positive caller timeouts stop at eight
-hours. The systemd coordinator keeps its finite 80h15m maximum;
+backlog can extend beyond one night. The `backup_drain` caller runs as an independent service
+without an outer AgentCTL deadline. The systemd coordinator keeps its finite 80h15m maximum;
 systemd remains the owner of child deadlines and cancellation.
 This maximum is not a nightly SLA or
 a waiver of the 36-hour source alert: a large retained backlog can fail that

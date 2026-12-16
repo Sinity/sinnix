@@ -45,6 +45,7 @@ from . import (
     pools,
     pressure,
     pueue,
+    resources,
     run,
     worktree_cleanup,
 )
@@ -147,6 +148,14 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
     verbs = root.add_subparsers(dest="verb", required=True)
 
     agents.register(verbs, _output_arguments)
+    gate = verbs.add_parser(
+        "gate", help="check a committed revision in a fresh pinned Nix checkout"
+    )
+    check = gate.add_subparsers(dest="action", required=True).add_parser("check")
+    check.add_argument("--project", required=True)
+    check.add_argument("--commit", required=True)
+    check.add_argument("--fresh", action="store_true")
+    _output_arguments(check)
     verbs.add_parser("completion", help="emit shell completion code").add_argument(
         "shell", choices=("bash", "zsh")
     )
@@ -541,11 +550,15 @@ def _job_read_command(
 
 def _report_failure(
     config: Config, job: Mapping[str, Any], *, task: pueue.Task | None = None
-) -> None:
+) -> str | None:
     """After a wait, a job that ended without success gets its failure lines
     and log tail on stderr, so the caller needs no second read."""
-    if not job.get("terminal") or job.get("phase") == "succeeded":
-        return
+    if not (job.get("terminal") or job.get("wait_timed_out")):
+        return None
+    command = _job_read_command("logs", job["task_id"], job)
+    print(f"  job log: {command}", file=sys.stderr)
+    if job.get("phase") == "succeeded" or not job.get("terminal"):
+        return None
     attempt = job.get("attempt")
     if attempt == 0:
         return
@@ -560,8 +573,7 @@ def _report_failure(
         return
     for line in lines:
         print(f"  {line}", file=sys.stderr)
-    command = _job_read_command("logs", job["task_id"], job)
-    print(f"  job log: {command}", file=sys.stderr)
+    return next((line for line in lines if job_queries.FAILURE_LINE.search(line)), None)
 
 
 def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
@@ -614,16 +626,26 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                     + launch.announcement_line(row),
                     file=sys.stderr,
                 )
+        report = pressure.WaitReport(config)
+        observed = None
         if arguments.wait and not started.get("terminal"):
-            started = job_queries.wait(
+            observed = job_queries.observe_wait(
                 started["task_id"],
                 timeout_seconds=arguments.wait_seconds,
                 job_id=started.get("job_id"),
                 config=config,
                 attempt=started.get("attempt") or None,
+                report=report.progress,
             )
+            started = observed.job
         out.write(started, out.job_line(started))
-        _report_failure(config, started)
+        if arguments.wait:
+            report.finish(
+                started,
+                _report_failure(
+                    config, started, task=observed.task if observed else None
+                ),
+            )
         if started.get("terminal") or started.get("wait_timed_out"):
             return (
                 EXIT_OK
@@ -755,17 +777,16 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         out.write(job, out.job_line(job))
         return EXIT_OK
     if verb == "wait":
+        report = pressure.WaitReport(config)
         observed = job_queries.observe_wait(
             arguments.task_id,
             timeout_seconds=arguments.timeout_seconds,
             job_id=arguments.job_id,
             config=config,
             attempt=arguments.attempt,
-            report=lambda view: print(pressure.interval_line(view), file=sys.stderr),
+            report=report.progress,
         )
         waited = observed.job
-        if peak := pressure.peak_line(waited):
-            print(peak, file=sys.stderr)
         text = out.job_line(waited)
         if waited.get("wait_timed_out"):
             text += " (wait timed out)"
@@ -776,7 +797,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             if not out.as_json:
                 text = _wait_result_text(waited, text)
         out.read(waited, text)
-        _report_failure(config, waited, task=observed.task)
+        report.finish(waited, _report_failure(config, waited, task=observed.task))
         return EXIT_OK if waited.get("phase") == "succeeded" else EXIT_JOB_NOT_SUCCEEDED
     raise AssertionError(verb)
 
@@ -785,7 +806,7 @@ def _wait_result_text(result: Mapping[str, Any], summary: str) -> str:
     page = result["page"]
     if not page["available"]:
         return f"{summary}\nResult unavailable."
-    if page["complete"]:
+    if page["complete"] and len(page["text"].splitlines()) <= 10:
         return f"{summary}\n{page['text']}"
     command = _job_read_command("result", result["task_id"], page, "--json")
     return f"{summary}\nResult page is partial. Read it with `{command}`."
@@ -1037,16 +1058,29 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         return EXIT_OK
     project = _select_project(config, arguments.project, arguments.selector)
     rows = []
+    histories = (
+        resources.successes(
+            config, project.project_id, [op.name for op in project.operations]
+        )
+        if config.resource_policy
+        else {}
+    )
+    pools = launch.default_branch_pools(project)
     for operation in project.operations:
-        pool = launch.default_branch_pool(project, operation.name)
+        pool = pools.get(operation.name)
         bound = bind_operation(
             config,
             project.project_id,
             operation if pool is None else replace(operation, pool=pool),
         )
+        policy = {}
+        if histories and config.pool_measurement.get(bound.pool) != "independent":
+            bounds = resources.derive(config.resource_policy, histories[bound.name])
+            policy = {"resources": vars(bounds), "timeout_seconds": bounds.deadline}
         rows.append(
             {
                 **bound.catalog_row(),
+                **policy,
                 "checkout_pool": operation.pool,
             }
         )
@@ -1067,7 +1101,9 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                         if row["timeout_seconds"]
                         else "until cancelled"
                     ),
-                    row["description"],
+                    row.get("resources", {}).get("reason", "")
+                    + " "
+                    + row["description"],
                 )
                 for row in rows
             ],
@@ -1120,6 +1156,15 @@ def _assignment(arguments: argparse.Namespace, out: Output) -> int:
 
 def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     verb = arguments.verb
+    if verb == "gate":
+        from . import gate
+
+        receipt = gate.check(config, arguments)
+        out.read(
+            receipt,
+            f"gate {receipt['commit']} {receipt['outcome']} job {receipt['job_id']}",
+        )
+        return EXIT_OK if receipt["verified"] else EXIT_JOB_NOT_SUCCEEDED
     if verb == "agent":
         return agents.dispatch(arguments, config, out)
     if verb == "project":

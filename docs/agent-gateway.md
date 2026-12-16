@@ -253,8 +253,8 @@ For the last 4 KiB, set `offset` to `-4096` in `jobs.get` or `jobs.logs`,
 or use `output_offset=-4096` in `jobs.wait`. Returned offsets are absolute,
 so resuming with `next_offset` also works when the log grows.
 
-`shell.run` picks a pool: `shell-quick` for reads and short commands,
-or `shell-long` for agent CLIs (`claude`, `codex`, `pi`).
+`shell.run` picks a pool: `disposable` for reads and short commands,
+or `codex` for agent CLIs (`claude`, `codex`, `pi`).
 `pool=auto` recognizes agent CLIs inside common command wrappers. Set
 `pool=long` for other long commands. Each job occupies its slot until it
 finishes. `timeout_seconds` sets an optional execution deadline.

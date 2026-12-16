@@ -897,7 +897,7 @@ def test_wait_reports_elapsed_age_after_blocking(
 @pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize(
     "runtime, override, expected",
-    [(28_800, None, 28_800), (28_800, 17, 17), (0, None, 3_600)],
+    [(28_800, None, 28_800), (28_800, 17, 17), (0, 18, 18)],
 )
 def test_job_wait_defaults_to_its_recorded_runtime(
     existing: bool,
@@ -1338,4 +1338,4 @@ def test_job_wait_reports_host_pressure_per_interval_and_the_job_peak(
     )
     fake_pueue.succeed(task_id)
     assert cli.main(["job", "wait", str(task_id)]) == cli.EXIT_OK
-    assert "job peak memory 640 MiB" in capsys.readouterr().err
+    assert "peak 640 MiB" in capsys.readouterr().err

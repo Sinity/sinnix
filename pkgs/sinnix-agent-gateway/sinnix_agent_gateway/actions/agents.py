@@ -25,6 +25,10 @@ class Terminal(GatewayModel):
     identified: bool
     scope: str
     cwd: str
+    created: int | None = None
+    state: str | None = None
+    activity_age_seconds: int | None = None
+    claims: list[str] | None = None
 
 
 class Terminals(GatewayModel):
@@ -84,7 +88,7 @@ async def _call(fn, *args):
 
 
 async def _list(runtime, inp):
-    return Terminals(agents=await _call(lambda: list(agents.inventory())))
+    return Terminals(agents=await _call(lambda: list(agents.listing())))
 
 
 async def _peek(runtime, inp):

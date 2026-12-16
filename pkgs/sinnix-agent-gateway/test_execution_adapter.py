@@ -176,11 +176,11 @@ def test_shell_start_queues_the_argv_inside_the_checkout(
             "checkout_id": "default",
             "argv": ["printf", "fixture"],
             "cwd": "sub",
-            "group": "shell-quick",
+            "group": "disposable",
             "timeout_seconds": 60,
         },
     )
-    assert payload["group"] == "shell-quick"
+    assert payload["group"] == "disposable"
     assert seen["label"] == "fixture:shell"
     assert seen["working_directory"] == (root / "sub").resolve()
     assert seen["argv"] == ("/bin/sh", "-c", "printf", "fixture")
@@ -196,7 +196,7 @@ def test_shell_start_queues_the_argv_inside_the_checkout(
                 "checkout_id": "default",
                 "argv": ["true"],
                 "cwd": "../..",
-                "group": "shell-quick",
+                "group": "disposable",
                 "timeout_seconds": 60,
             },
         )
@@ -210,10 +210,10 @@ def test_shell_start_queues_the_argv_inside_the_checkout(
             "project_id": "fixture",
             "checkout_id": "default",
             "argv": ["claude", "-p", "work"],
-            "group": "shell-long",
+            "group": "codex",
         },
     )
-    assert long["group"] == "shell-long"
+    assert long["group"] == "codex"
     # No ceiling asked for: the unit gets the agent watchdog, not an hour.
     assert seen["timeout_seconds"] == MAX_AGENT_TIMEOUT_SECONDS
 
@@ -484,25 +484,25 @@ def test_an_unfinished_job_answers_with_its_place_in_the_queue(
     busy = pueue.Status(
         {
             40: _task(
-                40, "Running", group="shell-long", started="2026-09-29T09:00:00+00:00"
+                40, "Running", group="codex", started="2026-09-29T09:00:00+00:00"
             ),
-            41: _task(41, "Queued", group="shell-long"),
+            41: _task(41, "Queued", group="codex"),
         },
-        {"shell-long": {"status": "Running", "parallel_tasks": 1}},
+        {"codex": {"status": "Running", "parallel_tasks": 1}},
     )
     monkeypatch.setattr(pueue, "live", lambda: busy)
-    queued = {**JOB_ROW, "group": "shell-long", "task_id": 41}
+    queued = {**JOB_ROW, "group": "codex", "task_id": 41}
     monkeypatch.setattr(job_queries, "get_job", lambda *args, **kwargs: queued)
 
     request = GetInput(target={"task_id": 41})
     queue = _get(runtime, request).queue
-    assert queue.group == "shell-long" and queue.parallel == 1
+    assert queue.group == "codex" and queue.parallel == 1
     assert queue.position == 1 and queue.queued_count == 1
     assert [entry.task_id for entry in queue.occupied_by] == [40]
     assert queue.occupied_by[0].seconds > 0
 
-    rows = runtime.jobs.queues(groups=["shell-long"])["queues"]
-    assert [row["group"] for row in rows] == ["shell-long"]
+    rows = runtime.jobs.queues(groups=["codex"])["queues"]
+    assert [row["group"] for row in rows] == ["codex"]
     assert rows[0]["running_count"] == 1 and rows[0]["queued_count"] == 1
 
     def unavailable() -> pueue.Status:
@@ -531,7 +531,7 @@ def test_remote_run_binding_reaches_job_owner(adapter, monkeypatch, shell):
     try:
         if shell:
             adapter.shell_start(
-                project_id="fixture", argv=["true"], group="shell-quick"
+                project_id="fixture", argv=["true"], group="disposable"
             )
         else:
             adapter.start(project_id="fixture", operation="verify")

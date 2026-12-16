@@ -88,4 +88,4 @@ def test_a_declared_lane_is_taken_as_given() -> None:
 
 
 def test_each_lane_is_its_own_pueue_group() -> None:
-    assert shell_pools.GROUPS == {"quick": "shell-quick", "long": "shell-long"}
+    assert shell_pools.GROUPS == {"quick": "disposable", "long": "codex"}

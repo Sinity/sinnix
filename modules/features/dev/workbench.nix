@@ -67,6 +67,8 @@ mkFeatureModule {
         heaptrack
         inferno
         hyperfine
+        sqlite-analyzer
+        rr
         # Attribute block latency and writeback to kernel paths as well as
         # processes; per-process I/O omits Btrfs worker writes.
         bpftrace

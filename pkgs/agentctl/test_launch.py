@@ -2044,10 +2044,7 @@ def test_host_settings_override_the_descriptors_scheduling(
                     "fixture": {
                         "check": {
                             "pool": "bulk",
-                            "timeout_seconds": 120,
-                            "unit_properties": ["MemoryHigh=2G"],
                         },
-                        "verify": {"timeout_seconds": 0},
                     }
                 },
             }
@@ -2061,14 +2058,16 @@ def test_host_settings_override_the_descriptors_scheduling(
     check = launch.start_operation(host, project, project.operation("check"))
     task = fake_pueue.task(check["task_id"])
     assert task.group == "bulk"
-    assert read_launch(host, task)["timeout_seconds"] == 120
-    assert "MemoryHigh=2G" in read_launch(host, task)["unit_properties"]
+    assert (
+        read_launch(host, task)["timeout_seconds"]
+        == project.operation("check").timeout_seconds
+    )
 
     verify = project.operation("verify")
     started = launch.start_operation(host, project, verify)
     task = fake_pueue.task(started["task_id"])
     assert task.group == verify.pool
-    assert read_launch(host, task)["timeout_seconds"] == 0
+    assert read_launch(host, task)["timeout_seconds"] == verify.timeout_seconds
 
 
 @pytest.mark.parametrize(

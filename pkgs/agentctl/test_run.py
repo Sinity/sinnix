@@ -1419,7 +1419,7 @@ def test_the_unit_description_names_the_daemon_pool_and_task(
     assert [event["task_id"] for event in events(tmp_path)] == [task_id, task_id]
 
 
-def test_a_pool_the_host_does_not_declare_runs_under_the_normal_slice(
+def test_a_pool_the_host_does_not_declare_runs_under_the_disposable_slice(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
     fake_pueue.groups["fixture-land"] = 1
@@ -1428,7 +1428,7 @@ def test_a_pool_the_host_does_not_declare_runs_under_the_normal_slice(
     assert main([str(launch)]) == 0
 
     argv = fake_systemd.run_argv()
-    assert "--slice=agent-ctl-normal.slice" in argv
+    assert "--slice=agent-ctl-disposable.slice" in argv
     assert f"--unit={unit_for(launch, 'fixture-land')}" in argv
 
 
@@ -2070,7 +2070,7 @@ def test_startup_connection_refusal_recovers_without_duplicate_payload(
             str(payload),
         ],
     )
-    assert main([str(launch)]) == 0
+    assert main([str(launch)]) == 0, log_of(tmp_path)
     assert attempts.read_text() == "3"
     assert payload.read_text() == "run\n"
     assert CONNECT_REFUSED in log_of(tmp_path)
@@ -2676,3 +2676,40 @@ def test_snapshot_slots_are_held_exclusively(
                 "fixture-verify-0",
                 "fixture-verify-1",
             }
+
+
+@pytest.mark.parametrize("at_bound", [True, False])
+def test_only_a_bound_oom_retries_once(
+    tmp_path, fake_systemd, fake_pueue, monkeypatch, at_bound
+):
+    from agentctl import resources
+
+    location = Path(os.environ["AGENTCTL_CONFIG"])
+    data = json.loads(location.read_text())
+    data.update(
+        resource_policy={"reserve": 0.05, "protected_mib": 0, "headroom": 2},
+        event_spool=str(tmp_path / "events.jsonl"),
+    )
+    location.write_text(json.dumps(data))
+    monkeypatch.setattr(
+        resources, "successes", lambda *args: {"check": resources.History((64,), (10,))}
+    )
+    fake_systemd.terminal(
+        Result="oom-kill",
+        ExecMainCode="killed",
+        ExecMainStatus="9",
+        MemoryPeak=str((128 if at_bound else 42) * 2**20),
+    )
+    launch = write_launch(
+        tmp_path, pool="normal", argv=["sh", "-c", f"echo started >> {tmp_path}/calls"]
+    )
+    assert main([str(launch)]) == OUT_OF_MEMORY_EXIT_CODE
+    assert (tmp_path / "calls").read_text().splitlines() == ["started"] * (
+        2 if at_bound else 1
+    )
+    record = outcome_of(tmp_path)
+    assert record["resources"]["retried"] is at_bound
+    assert "RuntimeMaxSec=20" in fake_systemd.run_argv()
+    assert (
+        "MemoryMax=256M" if at_bound else "MemoryMax=128M"
+    ) in fake_systemd.run_argv()

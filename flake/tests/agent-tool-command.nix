@@ -82,6 +82,9 @@
               exec ${cgroupProbe}
             '')
           ];
+          environment.etc."sinnix/agentctl.json".text = builtins.toJSON {
+            resource_policy = (import ../data/runtime-defaults.nix { inherit (pkgs) lib; }).agentPolicy;
+          };
           environment.etc."fixture/dots/claude/hooks/probe".source = cgroupProbe;
           environment.etc."fixture-zsh/.zshenv".text = ''
             source ${../../dots/zsh/agent-tool-scope.zsh}
@@ -127,10 +130,9 @@
                   assert leaf.match(scope), scope
 
           with subtest("each command is bounded in its own scope"):
-              gib = 1 << 30
-              assert read(f"{out}/limits").splitlines() == [
-                  str(3 * gib), str(6 * gib), str(2 * gib)
-              ]
+              high, maximum, swap = map(int, read(f"{out}/limits").splitlines())
+              physical = int(read("/proc/meminfo").split()[1]) * 1024
+              assert 0 < swap < high < maximum < physical
 
           with subtest("a command keeps its PID, status, OOM rank and mark"):
               assert read(f"{out}/pid.outer") == read(f"{out}/pid.inner")

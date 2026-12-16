@@ -75,6 +75,7 @@ def _private_measurement_lock(
     from agentctl import exclusion
 
     directory = tmp_path_factory.mktemp("measurement-lock")
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(directory / "fixture.json"))
     monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(directory))
 
 

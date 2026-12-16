@@ -17,6 +17,7 @@ def test_owner_roundtrip(tmp_path, monkeypatch):
         catalog=lambda: SimpleNamespace(get=catalog.__getitem__)
     )
     sessions = []
+    monkeypatch.setattr(agents, "claims", lambda cwd: None)
 
     def launch(args, root):
         assert root == repo and args.names == ["archive"] and args.label == "work"

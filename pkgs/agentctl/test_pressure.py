@@ -276,63 +276,18 @@ def test_nix_builders_can_outweigh_their_client(tmp_path, monkeypatch):
     ]
 
 
-def test_a_pool_bounds_its_jobs_and_a_job_may_override(tmp_path):
+def test_invalid_resource_policy_is_refused(tmp_path):
     import json
 
-    from agentctl import run
     from agentctl.config import load_config
 
     path = tmp_path / "agentctl.json"
     path.write_text(
         json.dumps(
-            {
-                "pools": {
-                    "normal": {"parallel": 2, "disposable": True},
-                    "codex": {"parallel": 0, "disposable": False},
-                },
-                "pool_unit_properties": {
-                    "normal": ["MemoryHigh=12G", "MemoryMax=16G"],
-                },
-            }
+            {"resource_policy": {"reserve": 1, "protected_mib": 0, "headroom": 2}}
         )
     )
-    config = load_config(path)
-    assert config.pool_unit_properties == {
-        "normal": ("MemoryHigh=12G", "MemoryMax=16G")
-    }
-    launch = {
-        "timeout_seconds": 60,
-        "scratch": {"path": str(tmp_path / "scratch")},
-        "working_directory": str(tmp_path),
-        "unit_properties": ["MemoryMax=20G"],
-    }
-    command = run._service_command(
-        launch,
-        unit="fixture.service",
-        pool="normal",
-        description="fixture",
-        argv=["true"],
-        environment={},
-        stdout=tmp_path / "out",
-        log_path=tmp_path / "log",
-        pool_properties=config.pool_unit_properties["normal"],
-    )
-    # systemd-run applies the later of two assignments: the job's own.
-    assignments = [
-        argument for argument in command if argument.startswith("MemoryMax=")
-    ]
-    assert assignments == ["MemoryMax=16G", "MemoryMax=20G"]
-    assert "MemoryHigh=12G" in command
-
-    path.write_text(
-        json.dumps(
-            {
-                "pools": {"normal": {"parallel": 2}},
-                "pool_unit_properties": {"normal": ["Nice=5"]},
-            }
-        )
-    )
-    with pytest.raises(ValueError, match="pool_unit_properties.normal"):
+    with pytest.raises(ValueError, match="resource_policy"):
         load_config(path)
 
 

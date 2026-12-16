@@ -79,3 +79,77 @@ def interval_line(view: Mapping[str, Any]) -> str:
 def peak_line(view: Mapping[str, Any]) -> str | None:
     peak = (view.get("outcome") or {}).get("memory_peak_mib")
     return f"job peak memory {peak} MiB" if isinstance(peak, int) else None
+
+
+class WaitReport:
+    """One baseline per wait. Reserve output space for errors and the verdict."""
+
+    def __init__(self, config):
+        self.config = config
+        self.history = None
+        self.lines = 0
+
+    def baseline(self, job):
+        from . import resources
+
+        if self.history is None:
+            op = job.get("operation")
+            self.history = (
+                resources.successes(
+                    self.config, job.get("project"), [op], exclude=job.get("job_id")
+                )[op]
+                if op and self.config
+                else resources.History()
+            )
+        return self.history
+
+    def progress(self, job):
+        import statistics
+        import sys
+        import time
+
+        from .operator_view import parse_stamp
+
+        if self.lines >= 4:
+            return
+        self.lines += 1
+        baseline = self.baseline(job)
+        start = parse_stamp(job.get("started_at"))
+        line = interval_line(job)
+        if start and baseline.durations:
+            elapsed = max(0, time.time() - start.timestamp())
+            usual = statistics.median(baseline.durations)
+            line += f", {elapsed:.0f}s elapsed, {elapsed / usual:.1f}× median, "
+            line += (
+                f"about {usual - elapsed:.0f}s left"
+                if elapsed < usual
+                else f"{elapsed - usual:.0f}s over median"
+            )
+        print(line, file=sys.stderr)
+
+    def finish(self, job, first=None):
+        import sys
+
+        from .operator_view import parse_stamp
+
+        outcome = job.get("outcome") or {}
+        start = parse_stamp(job.get("started_at"))
+        end = parse_stamp(job.get("ended_at"))
+        queued = parse_stamp(job.get("enqueued_at"))
+        seconds = outcome.get("duration_seconds")
+        if seconds is None and start and end:
+            seconds = max(0, (end - start).total_seconds())
+        queue = (
+            f"{max(0, (start - queued).total_seconds()):.1f}s"
+            if start and queued
+            else "unknown"
+        )
+        summary = self.baseline(job).comparison(seconds, outcome.get("memory_peak_mib"))
+        state = (
+            "wait timed out"
+            if job.get("wait_timed_out")
+            else outcome.get("outcome") or job.get("phase")
+        )
+        detail = f", first failure {first[:200]}" if first else ""
+        sys.stdout.flush()
+        print(f"verdict {state}{detail}, queue {queue}, {summary}", file=sys.stderr)

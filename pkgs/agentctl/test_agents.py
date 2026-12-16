@@ -153,3 +153,56 @@ def test_ls_distinguishes_idle_owners_from_working_ones(tmp_path, monkeypatch):
     )
     assert agents.state(row, now=9_999, text="> ") == "started"
     assert agents.state(_owner_row(identified=True), now=9_999, text="> ") == "working"
+
+
+def test_owner_environment(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "11111111-1111-4111-8111-111111111111")
+    args = agents.owner_environment()
+    assert set(args[::2]) == {"-e"}
+    assert {
+        "GIT_TERMINAL_PROMPT=0",
+        "GH_PROMPT_DISABLED=1",
+        "SUDO_ASKPASS=/bin/false",
+        "SINNIX_STARTER=codex:11111111-1111-4111-8111-111111111111",
+    } <= set(args[1::2])
+
+
+def test_transcript_age_and_claims(tmp_path, monkeypatch):
+    path = _transcript(tmp_path, monkeypatch, "test")
+    monkeypatch.setattr(agents.time, "time", lambda: path.stat().st_mtime + 185)
+    monkeypatch.setattr(
+        agents,
+        "inventory",
+        lambda: iter([_owner_row(), _owner_row(session=None, owner="other")]),
+    )
+    reads = []
+    monkeypatch.setattr(
+        agents, "claims", lambda cwd: reads.append(cwd) or {"owner-fixture": ["test-1"]}
+    )
+    first, second = agents.listing()
+    assert first["claims"] == ["test-1"] and second["claims"] == []
+    assert agents.age_text(first["activity_age_seconds"]) == "3m"
+    assert second["activity_age_seconds"] is None and reads == ["/work"]
+
+
+def test_idle_notification_targets_only_the_starter(monkeypatch):
+    row = _owner_row(identified=True)
+    session = row["session"].partition(":")[2]
+    monkeypatch.setenv("SINNIX_OWNER", "fixture")
+    monkeypatch.setenv("BEADS_ACTOR", "owner-fixture")
+    monkeypatch.setenv("SINNIX_STARTER", "codex:" + session)
+    monkeypatch.setattr(agents, "metadata", lambda owner: row)
+    held = {}
+    monkeypatch.setattr(agents, "claims", lambda cwd: held)
+    sent = []
+    monkeypatch.setattr(
+        agents.subprocess, "run", lambda cmd, **kwargs: sent.append(cmd)
+    )
+    agents.notify_idle(session)
+    held["owner-fixture"] = ["test-1"]
+    agents.notify_idle("different-child")
+    assert not sent
+    agents.notify_idle(session)
+    assert sent[0][:3] == ["polylogue", "session:codex:" + session, "send"]
+    assert "test-1" in sent[0][-1]

@@ -51,7 +51,7 @@ from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
-from . import artifacts, assignments, exclusion, pueue, snapshots
+from . import artifacts, assignments, exclusion, pueue, resources, snapshots
 from .config import load_config
 from .launch_input import QueueInputError, read_input, secret_environment
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
@@ -99,8 +99,8 @@ POOL_SLICE_PREFIX = "agent-ctl"
 UNIT_PREFIX = "agentctl"
 # Every pool declared in the host configuration (sinnix.services.agentctl.pools)
 # has a slice of its own. Any other pueue group (a fixture, the default group)
-# runs under the normal slice.
-DEFAULT_SLICE_POOL = "normal"
+# runs under the disposable slice.
+DEFAULT_SLICE_POOL = "disposable"
 RUN_EXECUTABLE = "agentctl-run"
 DESCRIPTION_PREFIX = "agentctl"
 
@@ -120,7 +120,7 @@ def unit_pool(group: str | None) -> str | None:
 
 
 def pool_slice(pool: str, declared: Mapping[str, object] | None = None) -> str:
-    """The slice carrying a pool's units; undeclared pools share `normal`."""
+    """The slice carrying a pool's units; undeclared pools share `disposable`."""
     if declared is None:
         declared = load_config().pools
     name = pool if pool in declared else DEFAULT_SLICE_POOL
@@ -695,7 +695,7 @@ def _service_command(
     environment: Mapping[str, str],
     stdout: Path,
     log_path: Path,
-    pool_properties: Sequence[str] = (),
+    memory_properties: Sequence[str] = (),
 ) -> list[str]:
     unit_properties = tuple(launch.get("unit_properties") or ())
     properties = [
@@ -718,9 +718,7 @@ def _service_command(
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",
         f"StandardError=append:{log_path}",
-        # The pool's limits first: systemd-run applies a later assignment of
-        # the same property, so the job's own declaration takes precedence.
-        *pool_properties,
+        *memory_properties,
         *unit_properties,
     ]
     # systemd applies UnsetEnvironment after assembling the child environment,
@@ -1046,8 +1044,6 @@ def _run(
         log_path.write_text(f"could not create the scratch directory: {error}\n")
         return refused()
 
-    append_event(spool_path, {**event, "phase": "started"})
-
     # Pass the queue identity to the command so nested calls know they are workers.
     environment = dict(launch["environment"])
     # Secret values join the child's environment only; the launch input and
@@ -1108,6 +1104,9 @@ def _run(
             log_path.write_text(f"could not prepare the assignment record: {error}\n")
             return refused(scratch_error=scratch_owner.cleanup())
         environment[assignments.ENVIRONMENT_VARIABLE] = str(assignment_dir)
+    if launch["operation"] == "build" and launch.get("source_snapshot"):
+        environment["AGENTCTL_BUILD_TREE"] = launch["source_snapshot"]["tree"]
+        environment["AGENTCTL_BUILD_DIRECTORY"] = str(log_path.parent)
     argv = list(launch["argv"])
     executable = shutil.which(argv[0], path=environment.get("PATH", os.defpath))
     properties: dict[str, str] = {}
@@ -1125,6 +1124,27 @@ def _run(
     # the shared lock borrows that share while it is live (exclusion).
     config = load_config()
     role = config.pool_measurement.get(pool or "", exclusion.INDEPENDENT)
+    bounds = None
+    nested = bool(launch.get("inside_measure_share"))
+    if config.resource_policy and role != exclusion.INDEPENDENT:
+        operation = launch["operation"]
+        history = resources.successes(config, launch["project_id"], [operation])[
+            operation
+        ]
+        bounds = resources.derive(config.resource_policy, history)
+        constraints = launch.get("unit_properties", ())
+        launch = {
+            **launch,
+            "timeout_seconds": bounds.deadline,
+            "unit_properties": [
+                v
+                for v in launch.get("unit_properties", ())
+                if v.partition("=")[0]
+                not in {"MemoryHigh", "MemoryMax", "MemorySwapMax"}
+            ],
+        }
+    retry = False
+    started = None
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
     with (
@@ -1137,7 +1157,13 @@ def _run(
             nested=bool(launch.get("inside_measure_share")),
             may_gate=lambda: _running_work_ends_soon(config),
         ) as admitted,
+        resources.reserve(
+            bounds if admitted and not nested else None,
+            cancelled=lambda: _marker_targets(marker, launch["attempt"]),
+            announce=announce,
+        ) as reserved,
     ):
+        admitted = admitted and reserved
         if lost_secrets:
             log.write(
                 "secret environment no longer held (runtime directory was "
@@ -1159,82 +1185,120 @@ def _run(
                 )
                 return refused(scratch_error=scratch_owner.cleanup())
             argv[0] = executable
+            append_event(spool_path, {**event, "phase": "started"})
+            started = time.monotonic()
             try:
                 if unit is None or pool is None:
                     outcome, status = _run_bare(argv, launch, environment, stdout, log)
                 else:
-                    command = _service_command(
-                        launch,
-                        unit=unit,
-                        pool=pool,
-                        pool_properties=config.pool_unit_properties.get(pool, ()),
-                        description=unit_description(
-                            daemon,
-                            pool,
-                            str(event["task_id"])
-                            if event["task_id"] is not None
-                            else launch_input,
-                        ),
-                        argv=argv,
-                        environment=environment,
-                        stdout=stdout_path,
-                        log_path=log_path,
-                    )
-                    # Acceptance can precede a lost startup acknowledgement.
-                    scratch_owner.unit = unit
-                    client = _start_service(
-                        command,
-                        marker,
-                        launch["attempt"],
-                        log,
-                    )
-                    if client is None:
-                        outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
-                    else:
-                        return_code = client.returncode
-                        if return_code == 0:
-                            properties = _wait_for_unit(unit)
-                        else:
-                            properties = _unit_snapshot(unit)
-                            if (
-                                properties is None
-                                or not properties.get("LoadState")
-                                or (
-                                    properties.get("LoadState") == "loaded"
-                                    and not _unit_is_terminal(properties)
-                                )
-                            ):
-                                # An acknowledgement can be lost after acceptance.
-                                # Observe that unit; never resubmit its payload.
-                                properties = _wait_for_unit(unit)
-                        outcome, status = _classify(
-                            _marker_targets(marker, launch["attempt"]),
-                            properties,
+                    while True:
+                        command = _service_command(
+                            launch,
+                            unit=unit,
+                            pool=pool,
+                            memory_properties=bounds.properties(retry, constraints)
+                            if bounds
+                            else (),
+                            description=unit_description(
+                                daemon,
+                                pool,
+                                str(event["task_id"])
+                                if event["task_id"] is not None
+                                else launch_input,
+                            ),
+                            argv=argv,
+                            environment=environment,
+                            stdout=stdout_path,
+                            log_path=log_path,
                         )
-                        # Capture terminal status before releasing this unit.
-                        # Stop also ends retained verifier descendants.
-                        release_error = scratch_owner.release_unit()
-                        if release_error is not None:
-                            log.write(
-                                f"could not stop {unit}: {release_error}\n".encode()
+                        # Acceptance can precede a lost startup acknowledgement.
+                        scratch_owner.unit = unit
+                        client = _start_service(
+                            command,
+                            marker,
+                            launch["attempt"],
+                            log,
+                        )
+                        if client is None:
+                            outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
+                        else:
+                            return_code = client.returncode
+                            if return_code == 0:
+                                properties = _wait_for_unit(unit)
+                            else:
+                                properties = _unit_snapshot(unit)
+                                if (
+                                    properties is None
+                                    or not properties.get("LoadState")
+                                    or (
+                                        properties.get("LoadState") == "loaded"
+                                        and not _unit_is_terminal(properties)
+                                    )
+                                ):
+                                    # An acknowledgement can be lost after acceptance.
+                                    # Observe that unit; never resubmit its payload.
+                                    properties = _wait_for_unit(unit)
+                            outcome, status = _classify(
+                                _marker_targets(marker, launch["attempt"]),
+                                properties,
                             )
-                            outcome, status = (
-                                Outcome.VANISHED,
-                                VANISHED_EXIT_CODE,
-                            )
-                        elif outcome is Outcome.VANISHED:
-                            log.write(
-                                f"unit {unit} vanished (rc {return_code}): systemd no "
-                                "longer knows it, as after a stop from outside the job\n".encode()
-                            )
-                        elif (
-                            outcome is Outcome.FAILED
-                            and properties
-                            and _stopped_from_outside(properties)
+                            # Capture terminal status before releasing this unit.
+                            # Stop also ends retained verifier descendants.
+                            release_error = scratch_owner.release_unit()
+                            if release_error is not None:
+                                log.write(
+                                    f"could not stop {unit}: {release_error}\n".encode()
+                                )
+                                outcome, status = (
+                                    Outcome.VANISHED,
+                                    VANISHED_EXIT_CODE,
+                                )
+                            elif outcome is Outcome.VANISHED:
+                                log.write(
+                                    f"unit {unit} vanished (rc {return_code}): systemd no "
+                                    "longer knows it, as after a stop from outside the job\n".encode()
+                                )
+                            elif (
+                                outcome is Outcome.FAILED
+                                and properties
+                                and _stopped_from_outside(properties)
+                            ):
+                                log.write(
+                                    f"failed: unit {unit} was {STOPPED_FROM_OUTSIDE}\n".encode()
+                                )
+                        if (
+                            not bounds
+                            or retry
+                            or outcome != Outcome.OUT_OF_MEMORY
+                            or not properties
+                            or not resources.hit_bound(properties, bounds)
                         ):
-                            log.write(
-                                f"failed: unit {unit} was {STOPPED_FROM_OUTSIDE}\n".encode()
+                            break
+                        retry = True
+                        first_peak = int(properties["MemoryPeak"])
+                        announce(
+                            f"memory bound {bounds.maximum} MiB reached, retrying once at {2 * bounds.maximum} MiB\n"
+                        )
+                        # ExecStopPost removes scratch on OOM. Recreate only our
+                        # own directory and refresh its inode for crash recovery.
+                        if not scratch_dir.exists():
+                            scratch_dir.mkdir(mode=0o700)
+                            created = scratch_dir.lstat()
+                            atomic_publish(
+                                created_record,
+                                json.dumps(
+                                    {
+                                        "path": str(scratch_dir),
+                                        "dev": created.st_dev,
+                                        "ino": created.st_ino,
+                                    }
+                                ).encode(),
+                                fsync=True,
+                                mode=0o600,
                             )
+                        if stdout_path != log_path:
+                            stdout_path.write_bytes(b"")
+                        started = time.monotonic()
             except OSError as error:
                 action = "control" if scratch_owner.unit is not None else "start"
                 log.write(f"could not {action} the command: {error}\n".encode())
@@ -1293,6 +1357,14 @@ def _run(
         "pool": pool,
         "systemd_result": properties.get("Result") if properties is not None else None,
     }
+    if started is not None:
+        record["duration_seconds"] = round(time.monotonic() - started, 6)
+    if bounds:
+        record["resources"] = {**vars(bounds), "retried": retry}
+        if retry:
+            record["resources"].update(
+                first_peak_bytes=first_peak, retry_maximum=2 * bounds.maximum
+            )
     if outcome is Outcome.FAILED and properties and _stopped_from_outside(properties):
         record["reason"] = STOPPED_FROM_OUTSIDE
     if reconciliation is not None:
@@ -1312,6 +1384,16 @@ def _run(
                 json.dumps(launch.get("environment") or {}, sort_keys=True).encode()
             ).hexdigest(),
         }
+    if (
+        outcome is Outcome.SUCCESS
+        and "AGENTCTL_BUILD_TREE" in environment
+        and result_path
+    ):
+        if record.get("execution_receipt", {}).get("binding") != "snapshot":
+            status = INCOMPLETE_EXIT_CODE
+            record.update(
+                outcome="incomplete", exit_code=status, reason="build tree changed"
+            )
     request = artifacts.cancellation(declared_log_path, launch["attempt"])
     if request:
         record["cancellation"] = request

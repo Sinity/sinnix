@@ -97,6 +97,11 @@ rec {
   userTreeMemoryLowMiB = lib.foldl' (sum: mib: sum + mib) 0 (lib.attrValues userSliceMemoryLowMiB);
   # PostgreSQL (1 GiB of shared buffers) and the Sinex daemon, shared by use.
   systemSliceMemoryLowMiB = 2560;
+  agentPolicy = {
+    protected_mib = userTreeMemoryLowMiB + systemSliceMemoryLowMiB;
+    reserve = 0.05;
+    headroom = 2.0;
+  };
   # Who the kernel kills first when the whole machine runs out: agent jobs,
   # tool commands and units agents start, then agent CLIs, then everything
   # else (the user manager's default, 200). scripts/agent-tool-command,
@@ -148,7 +153,19 @@ rec {
         "agent-cli"
         "agent-tool"
         "agent-ctl"
+        # Existing units keep their original slice until they exit. Removing
+        # a loaded slice on a switch would terminate its writers.
         "agent-ctl-shell"
+        "agent-ctl-shell-long"
+        "agent-ctl-shell-quick"
+        "agent-ctl-normal"
+        "agent-ctl-compile"
+        "agent-ctl-interactive"
+        "agent-ctl-background"
+        "agent-ctl-bulk"
+        "agent-ctl-measure"
+        "agent-ctl-system"
+        "agent-ctl-system-build"
         # Long-lived services agents use (the gateway's MCP server, the
         # devkit database): inside agent.slice, never oomd's victims.
         "agent-service"

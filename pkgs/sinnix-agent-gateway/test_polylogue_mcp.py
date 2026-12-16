@@ -145,7 +145,11 @@ def exercise_packaged_polylogue(tmp_path: Path, executable: str) -> None:
                     "mcp.call",
                     {
                         "target": {"ref": tools["polylogue_read"]["ref"]},
-                        "arguments": {"operation": operation, "arguments": arguments},
+                        "arguments": {
+                            "operation": operation,
+                            "arguments": arguments,
+                            "format": "json",
+                        },
                     },
                 )
                 assert result["result"]["outcome"] == "ok", result

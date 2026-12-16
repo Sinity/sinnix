@@ -791,6 +791,8 @@ def job_detail(
     binding = launch_input.get("binding")
     if binding:
         view["binding"] = binding
+        if launch_input.get("operation") == "gate_check" and isinstance(binding, dict):
+            view["gate_commit"] = binding.get("gate_commit")
     allocation = _select_attempt(
         config, task, launch_input, attempt, previous_attempt=previous_attempt
     )
@@ -816,6 +818,11 @@ def job_detail(
     )
     if record:
         view["outcome"] = record
+        if (
+            isinstance(record.get("resources"), dict)
+            and "deadline" in record["resources"]
+        ):
+            view["timeout_seconds"] = record["resources"]["deadline"]
     view["queue_present"] = task.status != "Archived"
     # Queue cleanup retained Pueue's end of an attempt that has no receipt.
     queue_end = launch_input.get("terminal_without_outcome")
@@ -1128,7 +1135,7 @@ FAILURE_LINE = re.compile(
     r"|^\s*recorded as run \d+"
     r"|^(refused|timed out after|could not (start|control) the command)"
 )
-FAILURE_EXCERPT_LINES = 40
+FAILURE_EXCERPT_LINES = 12
 FAILURE_TAIL_LINES = 8
 
 
@@ -1158,9 +1165,9 @@ def failure_excerpt(
                 matched.append(lines[index + 1])
     room = FAILURE_EXCERPT_LINES - len(tail)
     if len(matched) > room:
-        matched = [
-            f"... {len(matched) - room} earlier failure line(s) omitted"
-        ] + matched[-room:]
+        matched = matched[: room - 1] + [
+            f"... {len(matched) - room + 1} failure line(s) omitted"
+        ]
     return [*matched, *tail]
 
 
@@ -1253,25 +1260,33 @@ def observe_wait(
         return observation
     job_id = view["job_id"]
     previous_attempt = view.get("attempt") if attempt is None else None
-    if timeout_seconds is None:
+    if timeout_seconds is None and not (config and config.resource_policy):
         configured = view.get("timeout_seconds")
-        timeout_seconds = (
-            configured if isinstance(configured, int) and configured > 0 else 3_600
-        )
+        if isinstance(configured, int) and configured > 0:
+            timeout_seconds = configured
     wait_error = None
     remaining = timeout_seconds
     while True:
         slice_seconds = (
-            min(interval_seconds, remaining) if report is not None else remaining
+            interval_seconds
+            if remaining is None
+            else min(interval_seconds, remaining)
+            if report is not None
+            else remaining
         )
         try:
             pueue.wait_for_completion(task_id, timeout_seconds=slice_seconds)
         except PueueTimeout as error:
-            remaining -= slice_seconds
-            if report is None or remaining <= 0:
+            if remaining is not None:
+                remaining -= slice_seconds
+            if remaining is not None and (report is None or remaining <= 0):
                 wait_error = error
                 break
-            report(observe(previous_attempt).job)
+            current = observe(previous_attempt)
+            if current.job["terminal"]:
+                return current
+            if report:
+                report(current.job)
             continue
         except PueueError as error:
             wait_error = error

@@ -68,15 +68,6 @@ mkServiceModule {
               jobs, and API-bound agent CLI runs, are independent.
             '';
           };
-          unitProperties = lib.mkOption {
-            type = lib.types.listOf lib.types.str;
-            default = [ ];
-            description = ''
-              Limits every job unit of this pool gets before the job's own
-              unit properties (which take precedence), e.g. MemoryHigh and
-              MemoryMax.
-            '';
-          };
           disposable = lib.mkOption {
             type = lib.types.bool;
             description = ''
@@ -88,163 +79,67 @@ mkServiceModule {
         };
       }
     );
-    # Agent work's priority decides who yields CPU (docs/resource-control.md),
-    # but not memory: on 2026-12-14 unbounded parallel cargo builds held
-    # agent.slice at its ceiling and thrashed executable pages for hours.
-    # The pools that build therefore run a few jobs at a time. Agent CLIs
-    # (codex), long-lived services and shells stay unbounded: they are light
-    # and a waiting supervisor must not hold a slot its own jobs need.
-    default =
-      let
-        # One runaway job is reclaimed (MemoryHigh) and then killed
-        # (MemoryMax, MemorySwapMax) inside its own unit instead of pushing
-        # the machine into swap. Sizes sit above each pool's measured job
-        # peaks (memory.peak, which includes page cache) over the 30 days
-        # to 2026-12-16: p99 / largest successful job, in GiB:
-        # interactive 0.5 / 0.8, shell-quick 2.7 / 8.4, shell-long 9.7 / 10,
-        # compile 4.5 / 6.4, normal 8.7 / 14.5, bulk 8 / 14.3,
-        # background 7.2 / 10.8. MemoryMax bounds RAM only; the swap bound
-        # is what turns a runaway into a kill rather than a thrash.
-        bounded = high: max: {
-          unitProperties = [
-            "MemoryHigh=${high}"
-            "MemoryMax=${max}"
-            "MemorySwapMax=4G"
-          ];
-        };
-      in
-      {
-        # An agent CLI's session and the work it has paid for die with it.
-        # Its runs are mostly API-bound and last hours, so it does not hold a
-        # measurement off; the builds and checks it starts run as jobs of the
-        # yielding pools and wait for one like any other.
-        codex = {
-          parallel = 0;
-          disposable = false;
-          measurement = "independent";
-        };
-        normal = bounded "12G" "16G" // {
-          parallel = 2;
-          disposable = true;
-        };
-        bulk = bounded "14G" "18G" // {
-          parallel = 1;
-          disposable = true;
-        };
-        # Landing queues and other long-lived services agents depend on. Their
-        # checks run as jobs of the other pools, which yield to a measurement;
-        # holding a share for a whole landing would keep measurements out for
-        # hours.
-        service = {
-          parallel = 0;
-          disposable = false;
-          measurement = "independent";
-        };
-        interactive = bounded "2G" "3G" // {
-          parallel = 0;
-          disposable = true;
-        };
-        shell-quick = bounded "6G" "10G" // {
-          parallel = 0;
-          disposable = true;
-        };
-        shell-long = bounded "10G" "14G" // {
-          parallel = 0;
-          disposable = true;
-        };
-        background = bounded "12G" "16G" // {
-          parallel = 0;
-          disposable = true;
-        };
-        compile = bounded "8G" "10G" // {
-          parallel = 2;
-          disposable = true;
-        };
-        # A measurement's numbers are only valid with no other measurement
-        # beside it, and every yielding pool stays out of its way
-        # (pkgs/agentctl/agentctl/exclusion.py). It must not die from its
-        # neighbours' pressure either.
-        measure = {
-          parallel = 1;
-          disposable = false;
-          measurement = "exclusive";
-        };
-        # One workstation build or activation at a time.
-        system-build = {
-          parallel = 1;
-          disposable = false;
-        };
+    # Only measurements and activations need exclusive queue slots.
+    default = {
+      codex = {
+        parallel = 0;
+        disposable = false;
+        measurement = "independent";
       };
-    description = "Each pueue group's width and whether oomd may kill its jobs; every pool has its own agent-ctl-<pool>.slice.";
+      service = {
+        parallel = 0;
+        disposable = false;
+        measurement = "independent";
+      };
+      disposable = {
+        parallel = 0;
+        disposable = true;
+      };
+      measurement = {
+        parallel = 1;
+        disposable = false;
+        measurement = "exclusive";
+      };
+      activation = {
+        parallel = 1;
+        disposable = false;
+      };
+    };
+    description = "Queue roles and their pressure and measurement behavior.";
   };
 
-  # Where and how long each product operation runs on this host. A product's
-  # descriptor says what an operation does; these settings take precedence
-  # over its pool, deadline and unit limits (pkgs/agentctl/agentctl/config.py),
-  # so the descriptor can stay portable to a host with other pools.
   extraOptions.operations = lib.mkOption {
     type = lib.types.attrsOf (
       lib.types.attrsOf (
         lib.types.submodule {
-          options = {
-            pool = lib.mkOption {
-              type = lib.types.nullOr lib.types.str;
-              default = null;
-              description = "The declared pool the operation queues in; null keeps the descriptor's.";
-            };
-            timeoutSeconds = lib.mkOption {
-              type = lib.types.nullOr (lib.types.ints.between 0 28800);
-              default = null;
-              description = "Its runtime deadline, 0 for none; null keeps the descriptor's.";
-            };
-            unitProperties = lib.mkOption {
-              type = lib.types.nullOr (lib.types.listOf lib.types.str);
-              default = null;
-              description = "Resource limits for its unit; null keeps the descriptor's.";
-            };
+          options.pool = lib.mkOption {
+            type = lib.types.str;
+            description = "Queue role for this operation.";
           };
         }
       )
     );
     default =
-      let
-        on = pool: timeoutSeconds: { inherit pool timeoutSeconds; };
-        shared = {
-          fmt = on "interactive" 300;
-          lock = on "interactive" 300;
-          exec = on "bulk" 1800;
-          compile = on "compile" 1800;
-          focused = on "normal" 3600;
-          # gh and git calls only, for as long as the landing runs.
-          land_queue = on "service" 0;
-          codex = on "codex" 28800;
-        };
-      in
-      {
-        polylogue = shared // {
-          fast = on "compile" 1800;
-          check = on "bulk" 7200;
-          scenarios = on "bulk" 1800;
-          package = on "bulk" 1800;
-          measure = on "measure" 10800;
-          extension = on "normal" 900;
-          extension_package = on "normal" 900;
-        };
-        sinex = shared // {
-          check = on "compile" 1800;
-          # A contended first build can take an hour; the tests about ten
-          # minutes. Individual nextest deadlines are the crate's own.
-          test = on "bulk" 4500;
-          catalog = on "compile" 1800;
-          package = on "bulk" 2400;
-          bench = on "measure" 14400;
-          measure_run = on "measure" 28800;
-          vm = on "bulk" 7200;
-          development = on "normal" 28800;
-          coverage = on "bulk" 3600;
+      lib.genAttrs [ "polylogue" "sinex" "polylogue_sinex_common" ] (_: {
+        land_queue.pool = "service";
+        codex.pool = "codex";
+        bench.pool = "measurement";
+        lab.pool = "measurement";
+        measure.pool = "measurement";
+        measure_run.pool = "measurement";
+      })
+      // {
+        sinnix = {
+          switch.pool = "activation";
+          boot.pool = "activation";
+          build_system.pool = "activation";
+          backup_drain.pool = "service";
+          verify_agent_assignments.pool = "codex";
+          codex.pool = "codex";
+          agy.pool = "codex";
         };
       };
-    description = "Per project and operation, this host's pool, deadline and unit limits over the descriptor's.";
+    description = "Project operations that require a non-default queue role.";
   };
 
   # No runtime surface: the queue is pueued (declared by the CLI feature,
@@ -286,22 +181,8 @@ mkServiceModule {
           pools = lib.mapAttrs (_: pool: {
             inherit (pool) parallel disposable measurement;
           }) cfg.pools;
-          # A table of its own: agentctl binaries from before it existed
-          # refuse unknown pool fields, and long-lived shells keep them.
-          pool_unit_properties = lib.mapAttrs (_: pool: pool.unitProperties) (
-            lib.filterAttrs (_: pool: pool.unitProperties != [ ]) cfg.pools
-          );
-          operations = lib.mapAttrs (
-            _:
-            lib.mapAttrs (
-              _: settings:
-              lib.filterAttrs (_: value: value != null) {
-                inherit (settings) pool;
-                timeout_seconds = settings.timeoutSeconds;
-                unit_properties = settings.unitProperties;
-              }
-            )
-          ) cfg.operations;
+          resource_policy = helpers.data.runtimeDefaults.agentPolicy;
+          operations = cfg.operations;
         }
       );
       undeclaredPools = lib.unique (

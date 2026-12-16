@@ -374,6 +374,8 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
     launch_path = tmp_path / "launch.json"
     log_path = tmp_path / "queue.log"
     job_id = "private-job"
+    private_config = tmp_path / "agentctl.json"
+    private_config.write_text(json.dumps({"pools": {"normal": {"parallel": 1}}}))
     subprocess.run(["pueue", "group", "add", "normal"], check=True)
     subprocess.run(["pueue", "parallel", "-g", "normal", "1"], check=True)
     launch_path.write_text(
@@ -405,6 +407,7 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
         command=(
             "env",
             f"PYTHONPATH={CHILD_PYTHONPATH}",
+            f"AGENTCTL_CONFIG={private_config}",
             # A queued task gets only the allowlisted client environment.
             f"AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}",
             sys.executable,
@@ -518,7 +521,7 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
     # workload; anything else is another program that happens to be queued.
     wrapper = tmp_path / "agentctl-run"
     wrapper.write_text(
-        f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\n"
+        f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={tmp_path / 'fixture.json'}\n"
         f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
         f'exec {sys.executable} -m agentctl.run "$@"\n'
     )
@@ -872,7 +875,7 @@ def test_clean_retains_an_unallocated_failure(
     failure_script = "#!/bin/sh\nexit 23\n"
     if prior_success:
         wrapper.write_text(
-            f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\n"
+            f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={tmp_path / 'fixture.json'}\n"
             f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
             "unset PUEUE_GROUP\n"
             f'exec {sys.executable} -m agentctl.run "$@"\n'

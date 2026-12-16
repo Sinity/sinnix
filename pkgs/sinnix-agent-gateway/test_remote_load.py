@@ -677,7 +677,7 @@ def test_a_remote_shell_still_running_is_logged_as_running(
     running = {
         **DONE,
         "task_id": "53",
-        "group": "shell-long",
+        "group": "codex",
         "state": {"phase": "running", "terminal": False, "exit_code": None},
     }
     fake.responses["job.shell.start"] = running
@@ -700,12 +700,12 @@ def test_a_remote_shell_still_running_is_logged_as_running(
         if "gateway.call" in text
     ]
     assert line["outcome"] == "running"
-    assert (line["task_id"], line["group"]) == (53, "shell-long")
+    assert (line["task_id"], line["group"]) == (53, "codex")
 
     fake.responses["job.shell.start"] = {
         **DONE,
         "task_id": "54",
-        "group": "shell-quick",
+        "group": "disposable",
     }
     call(
         server,

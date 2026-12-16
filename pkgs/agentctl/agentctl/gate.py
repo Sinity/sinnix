@@ -1,0 +1,243 @@
+"""A successful committed-tree check is the only input to the host signer."""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+from sinnix_lib.atomic import atomic_publish
+
+from . import gitcmd, job_queries, launch
+
+NAMESPACE = "agentctl-committed-check-v1"
+PROJECTS = {"polylogue", "sinex", "polylogue_sinex_common"}
+
+
+def git(root, *args):
+    return gitcmd.git(root, "--no-replace-objects", *args, error=job_queries.JobError)
+
+
+def canonical(payload):
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+
+
+def identity(config, selector, commit):
+    if not re.fullmatch("[a-f0-9]{40}", commit):
+        raise ValueError("gate requires a full lowercase commit SHA")
+    catalog = config.catalog()
+    if selector in PROJECTS:
+        selected = catalog.get(selector)
+    else:
+        repo = Path(selector).resolve(strict=True)
+        common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        for project_id in sorted(PROJECTS):
+            try:
+                registered = catalog.get(project_id)
+            except KeyError:
+                continue
+            if common == git(
+                registered.root,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ):
+                selected = replace(registered, root=repo)
+                break
+        else:
+            raise ValueError("gate requires a registered project or linked worktree")
+    repo = selected.root
+    if git(repo, "cat-file", "-t", commit) != "commit":
+        raise ValueError("gate requires a commit object")
+    tree = git(repo, "rev-parse", commit + "^{tree}")
+    lock = subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", repo, "show", commit + ":flake.lock"]
+    )
+    return selected, {
+        "project": selected.project_id,
+        "commit": commit,
+        "tree": tree,
+        "lock_sha256": hashlib.sha256(lock).hexdigest(),
+    }
+
+
+def signing_key(directory):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = directory / "ed25519"
+    with (directory / "key.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not key.exists():
+            subprocess.run(
+                [
+                    "ssh-keygen",
+                    "-q",
+                    "-t",
+                    "ed25519",
+                    "-N",
+                    "",
+                    "-C",
+                    NAMESPACE,
+                    "-f",
+                    str(key),
+                ],
+                check=True,
+            )
+        if key.stat().st_mode & 0o077:
+            raise ValueError("gate signing key is not private")
+    return key
+
+
+def verify(key, expected, record):
+    payload = {
+        k: v for k, v in record.items() if k not in ("digest", "signature", "verified")
+    }
+    if (
+        any(payload.get(k) != value for k, value in expected.items())
+        or payload.get("outcome") != "success"
+        or not isinstance(payload.get("job_id"), int)
+    ):
+        return False
+    data = canonical(payload)
+    if record.get("digest") != "sha256:" + hashlib.sha256(data).hexdigest():
+        return False
+    with tempfile.TemporaryDirectory() as scratch:
+        allowed = Path(scratch) / "allowed"
+        signature = Path(scratch) / "signature"
+        allowed.write_text("agentctl " + key.with_suffix(".pub").read_text())
+        signature.write_text(record["signature"])
+        return (
+            subprocess.run(
+                [
+                    "ssh-keygen",
+                    "-Y",
+                    "verify",
+                    "-f",
+                    str(allowed),
+                    "-I",
+                    "agentctl",
+                    "-n",
+                    NAMESPACE,
+                    "-s",
+                    str(signature),
+                ],
+                input=data,
+                capture_output=True,
+            ).returncode
+            == 0
+        )
+
+
+def sign(key, payload):
+    data = canonical(payload)
+    signature = subprocess.check_output(
+        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(key), "-n", NAMESPACE], input=data
+    )
+    return {
+        **payload,
+        "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+        "signature": signature.decode(),
+    }
+
+
+def run(config, project, expected, directory):
+    # Use only the host's fixed command and environment. The checkout can be
+    # dirty, and the proposal commit need not be reachable from a branch.
+    role = "disposable" if "disposable" in config.pools else "normal"
+    env = {
+        key: os.environ[key]
+        for key in ("HOME", "USER", "LANG", "XDG_RUNTIME_DIR")
+        if key in os.environ
+    }
+    env["PATH"] = "/run/current-system/sw/bin:/run/wrappers/bin"
+    started = launch.enqueue(
+        config,
+        project=project,
+        operation="gate_check",
+        label=launch.label_for(project.project_id, "gate_check"),
+        group=role,
+        argv=[
+            sys.executable,
+            "-I",
+            str(Path(__file__).with_name("gate_check.py")),
+            str(project.root),
+            expected["commit"],
+            expected["tree"],
+            expected["lock_sha256"],
+            str(directory),
+        ],
+        working_directory=project.root,
+        timeout_seconds=0,
+        result_kind="json",
+        environment=env,
+        binding={"gate_commit": expected["commit"]},
+        unit_properties=[f"InaccessiblePaths={config.state_dir.resolve() / 'signing'}"],
+    )
+    task = started["task_id"]
+    observed = job_queries.observe_wait(task, job_id=started["job_id"], config=config)
+    job = observed.job
+    result = job_queries.result_view(config, observed.task, job)
+    value = result.get("value")
+    outcome = job.get("outcome") or {}
+    state = "incomplete"
+    reports = None
+    if isinstance(value, dict) and all(
+        value.get(k) == expected[k] for k in ("commit", "tree", "lock_sha256")
+    ):
+        reports = value.get("junit_path")
+        if (
+            job["phase"] == "succeeded"
+            and outcome.get("outcome") == "success"
+            and outcome.get("exit_code") == 0
+            and value.get("exit_code") == 0
+            and not outcome.get("cancellation")
+            and not job.get("wait_timed_out")
+        ):
+            state = "success"
+        elif outcome.get("outcome") == "failed" and value.get("exit_code", 0) > 0:
+            state = "failure"
+    return {
+        **expected,
+        "job_id": task,
+        "job_ref": started["job_id"],
+        "attempt": job.get("attempt"),
+        "junit_path": reports,
+        "outcome": state,
+    }
+
+
+def check(config, args):
+    try:
+        project, expected = identity(config, args.project, args.commit)
+        directory = config.state_dir / "gates" / project.project_id / args.commit
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        key = signing_key(config.state_dir / "signing")
+        receipt = directory / "receipt.json"
+        with (directory / "check.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if receipt.is_file() and not args.fresh:
+                record = json.loads(receipt.read_bytes())
+                if not verify(key, expected, record):
+                    raise ValueError("gate receipt failed verification")
+                return {**record, "verified": True}
+            receipt.unlink(missing_ok=True)
+            payload = run(config, project, expected, directory)
+            if payload["outcome"] != "success":
+                return {**payload, "verified": False}
+            record = sign(key, payload)
+            if not verify(key, expected, record):
+                raise ValueError("host signature did not verify")
+            atomic_publish(receipt, canonical(record), fsync=True, mode=0o600)
+            return {**record, "verified": True}
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        subprocess.CalledProcessError,
+    ) as error:
+        raise job_queries.JobError(f"gate: {error}") from error

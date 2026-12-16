@@ -317,7 +317,7 @@ def test_interrupted_shell_launch_recovers_exact_job_or_stays_indeterminate(
         return {
             "task_id": "71",
             "job_id": "request-retained",
-            "group": "shell-long",
+            "group": "codex",
             "state": {"phase": "running", "terminal": False, "exit_code": None},
         }
 

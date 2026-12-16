@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Run an agent tool command in a scope bound to the agent
-# runtimeInputs: coreutils systemd
+# runtimeInputs: coreutils systemd jq
 #
 # Entry points:
 #   agent-tool-command '<command string>'   Claude Code's
@@ -79,13 +79,14 @@ case "$agent_unit" in
   *.scope | *.service) ;;
   *) printf 'Cannot find the agent unit in %s\n' "$own" >&2; exit 1 ;;
 esac
-# Each command is bounded in its own scope, so a runaway is reclaimed and
-# then killed there instead of pushing the whole machine into swap: on
-# 2026-12-16 one tool command reached 8 GiB and 4.4 GiB of swap in 2.5
-# minutes and drove the load to 195. Tool commands peak in the hundreds of
-# MiB; builds and tests belong in agentctl jobs. MemoryMax bounds RAM only,
-# so the swap bound is what makes the kernel kill instead of thrash.
+# Tool scopes have no job history. Use the host reserve as their working
+# set and apply the same headroom as queued operations.
+read -r _ memory_kib _ </proc/meminfo
+read -r high maximum swap < <(jq -r --argjson kib "$memory_kib" '
+  .resource_policy | ($kib / 1024 * .reserve | floor) as $base |
+  [($base * .headroom | ceil), ($base * .headroom * .headroom | ceil), $base] | @tsv
+' /etc/sinnix/agentctl.json) || exit 1
 exec systemd-run --user --scope --quiet --collect --expand-environment=no \
   --description="Agent tool command" --slice=agent-tool.slice \
-  -p MemoryHigh=3G -p MemoryMax=6G -p MemorySwapMax=2G \
+  -p "MemoryHigh=${high}M" -p "MemoryMax=${maximum}M" -p "MemorySwapMax=${swap}M" \
   -p "BindsTo=$agent_unit" -p "After=$agent_unit" -- "${cmd[@]}"

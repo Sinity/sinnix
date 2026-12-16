@@ -185,6 +185,7 @@
               lib.elem (p.pname or (lib.getName p)) [
                 "git"
                 "beads"
+                "openssh"
                 "beads-with-dolt"
                 "pueue"
               ]

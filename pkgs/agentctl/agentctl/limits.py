@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-DEFAULT_TIMEOUT_SECONDS = 3_600
 # Agents run until they finish; a coordinator cancels by hand. The value is
 # the unit's watchdog, not a budget: a week, so a stuck agent is still
 # reaped eventually.

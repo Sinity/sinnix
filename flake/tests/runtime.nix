@@ -632,28 +632,19 @@ in
         assert lib.assertMsg (lib.all (pool: !pools.${pool}.disposable) [
           "codex"
           "service"
-          "measure"
-          "system-build"
+          "measurement"
+          "activation"
         ]) "Agent CLIs, services, measurements and system builds are never oomd's candidates";
-        assert lib.assertMsg
-          (lib.all (
-            pool:
-            let
-              properties = pools.${pool}.unitProperties;
-              bounds =
-                lib.any (lib.hasPrefix "MemoryMax=") properties
-                && lib.any (lib.hasPrefix "MemorySwapMax=") properties;
-            in
-            if pools.${pool}.disposable then bounds else properties == [ ]
-          ) (lib.attrNames pools))
-          "Every disposable pool bounds each job's RAM and swap; agent CLIs, services, measurements and builds are unbounded";
+        assert lib.assertMsg (
+          pools.disposable.disposable && pools.disposable.parallel == 0
+        ) "Memory admission chooses disposable job concurrency";
         # Only measure is exclusive; agent CLI runs and landings never hold a
         # measurement off, and everything else waits for one.
         assert lib.assertMsg (lib.all
           (
             pool:
             pools.${pool}.measurement == (
-              if pool == "measure" then
+              if pool == "measurement" then
                 "exclusive"
               else if pool == "codex" || pool == "service" then
                 "independent"
@@ -669,9 +660,8 @@ in
               operations = host.sinnix.services.agentctl.operations;
             in
             operations.polylogue.land_queue.pool == "service"
-            && operations.polylogue.land_queue.timeoutSeconds == 0
-            && operations.sinex.land_queue.timeoutSeconds == 0
-            && operations.sinex.measure_run.pool == "measure"
+            && operations.sinex.land_queue.pool == "service"
+            && operations.sinex.measure_run.pool == "measurement"
           )
           "The host schedules product operations: landings in the service pool with no deadline, measurements in measure";
         assert lib.assertMsg (

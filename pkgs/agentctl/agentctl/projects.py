@@ -12,16 +12,16 @@ import hashlib
 import os
 import re
 import sys
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
+
+import tomllib
 
 from .environment import build_environment, managed_cargo_target, valid_unset_name
 from .launch_input import supported_unit_property
 from .limits import (
     DECLARABLE_RESULT_KINDS,
-    DEFAULT_TIMEOUT_SECONDS,
     MAX_DECLARED_OPERATION_TIMEOUT_SECONDS,
     valid_timeout_seconds,
 )
@@ -198,9 +198,9 @@ class ProjectOperation:
     name: str
     description: str
     command: tuple[str, ...]
-    pool: str = "normal"
+    pool: str = "disposable"
     result: str = "exit"
-    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS
+    timeout_seconds: int = 0
     cache: str = "none"
     source: str = "checkout"
     scratch: str = "nvme"
@@ -436,6 +436,8 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
             if not isinstance(definition[flag], bool):
                 raise ProjectConfigError(f"operations.{name}.{flag} must be a boolean")
             fields[flag] = definition[flag]
+    if name == "build" and command == ("cargo", "xtask", "build"):
+        fields.update(result="json", source="snapshot")
     return ProjectOperation(
         name=name,
         description=description,

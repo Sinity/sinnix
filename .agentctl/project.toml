@@ -23,60 +23,44 @@ source = "snapshot"
 retry_after_reboot = true
 description = "Run default Sinnix checks"
 exec = ["check"]
-pool = "bulk"
 cache = "tree+environment"
-timeout_seconds = 7200
 
 [operations.check_focused]
 source = "snapshot"
 retry_after_reboot = true
 description = "Build explicitly selected Sinnix flake checks"
 exec = ["nix", "build", "--no-link"]
-pool = "bulk"
-timeout_seconds = 1800
 
 [operations.verify_snapshot_restore]
 description = "Restore one small file from an exact scoped Realm or Persist archive and verify its complete digest"
 exec = ["python3", "flake/tests/backup_native_restore.py"]
 arguments = "required"
-pool = "bulk"
 result = "json"
-timeout_seconds = 600
 
 [operations.compare_preserved_tree]
 description = "Compare explicit source and preserved trees read-only, including content and metadata"
 exec = ["sudo", "-n", "rsync", "--archive", "--hard-links", "--acls", "--xattrs", "--numeric-ids", "--dry-run", "--checksum", "--delete", "--itemize-changes", "--stats"]
 arguments = "required"
-pool = "bulk"
-timeout_seconds = 28800
 
 [operations.reverse_engineering_verify]
 description = "Verify firmware extraction and Ghidra decompilation on synthetic inputs"
 exec = ["nix", "develop", ".#reverse-engineering", "--command", "python3", "flake/tests/reverse-engineering.py"]
-pool = "bulk"
-timeout_seconds = 900
 
 [operations.firmware_analysis]
 description = "Run an explicit REA firmware or native analysis command"
 exec = ["nix", "run", ".#rea", "--"]
 arguments = "required"
-pool = "bulk"
-timeout_seconds = 1800
 
 [operations.ghidra_analysis]
 description = "Run Ghidra headless with explicit project and loader arguments"
 exec = ["nix", "develop", ".#reverse-engineering", "--command", "ghidra-analyzeHeadless"]
 arguments = "required"
-pool = "bulk"
-timeout_seconds = 1800
 
 [operations.test_package]
 source = "snapshot"
 description = "Iterate on one Python package: its pytest suite from this checkout, in seconds; pass the package directory under pkgs/ and optional pytest arguments. The package's Nix check stays the proof before landing"
 exec = ["bash", "flake/tests/pkg-test.sh"]
 arguments = "required"
-pool = "interactive"
-timeout_seconds = 1800
 cache = "none"
 
 [operations.verify_telemetry_restore]
@@ -84,291 +68,208 @@ retry_after_reboot = true
 description = "Restore one retained telemetry SQLite zstd artifact and check its structure"
 exec = ["sinnix-sqlite-backup", "--immutable-source", "--verify-only", "--compressed-source", "--max-restore-bytes", "85899345920", "--acquire-budget-seconds", "3600"]
 arguments = "required"
-pool = "bulk"
-timeout_seconds = 28800
 
 [operations.verify_pressure]
 description = "Exercise desktop pressure and emergency kills in a private delegated cgroup"
 exec = ["python3", "flake/tests/pressure_native.py"]
-pool = "interactive"
-timeout_seconds = 120
 
 [operations.verify_job_limits]
 retry_after_reboot = true
 description = "Verify declared operation limits in its actual kernel cgroup"
 exec = ["python3", "flake/tests/job_limits_native.py"]
-pool = "bulk"
 result = "json"
-timeout_seconds = 120
-unit_properties = ["MemoryHigh=1G", "MemoryMax=1536M", "MemorySwapMax=0", "IOReadBandwidthMax=/realm 20M", "IOWriteBandwidthMax=/realm 20M"]
+unit_properties = ["IOReadBandwidthMax=/realm 20M", "IOWriteBandwidthMax=/realm 20M"]
 
 [operations.verify_agent_assignments]
 description = "Live check: a Claude Code supervisor's workflow agents record declared assignments; an injected early exit is reconciled and retried (scripts/tests/verify_agent_assignments.sh)"
 exec = ["bash", "scripts/tests/verify_agent_assignments.sh"]
 arguments = "required"
-pool = "shell-long"
-timeout_seconds = 1800
 
 [operations.verify_agent_recovery]
 description = "Verify pinned CLI recovery and native versions in an isolated HOME"
 exec = ["python3", "scripts/tests/verify_agent_recovery.py"]
 arguments = "required"
-pool = "bulk"
-timeout_seconds = 1800
 
 [operations.check_heavy]
 source = "snapshot"
 retry_after_reboot = true
 description = "Run the heavy Sinnix check tier"
 exec = ["check-heavy"]
-pool = "bulk"
 
 [operations.check_all]
 source = "snapshot"
 retry_after_reboot = true
 description = "Run all Sinnix semantic checks"
 exec = ["check-all"]
-pool = "bulk"
 
 [operations.check_master]
 retry_after_reboot = true
 description = "Manually verify committed master's flake checks"
 exec = ["check-master"]
-pool = "bulk"
-timeout_seconds = 7200
 
 [operations.lint]
 retry_after_reboot = true
 description = "Run maintained Nix and shell linters"
 exec = ["lint"]
-pool = "normal"
 
 [operations.switch]
 description = "Build and activate the workstation configuration"
 exec = ["switch"]
-pool = "system-build"
 # A caller is told which other activations are queued or running, and for whom.
 announce = true
-timeout_seconds = 28800
 
 [operations.boot]
 description = "Build and set the workstation boot default for the next reboot"
 exec = ["boot"]
-pool = "system-build"
 announce = true
-timeout_seconds = 28800
 
 [operations.transcribe]
 description = "Transcribe selected audio files with the local speech engine"
 exec = ["sinnix-stt", "transcribe"]
-pool = "normal"
-timeout_seconds = 3600
 
 [operations.transcribe_review]
 description = "Transcribe selected recordings with Scribe v2 and retain word evidence"
 exec = ["python3", "scripts/sinnix-stt-review"]
-pool = "normal"
-timeout_seconds = 3600
 
 [operations.diarize]
 description = "Identify speaker turns in a selected audio file"
 exec = ["sinnix-stt", "diarize"]
-pool = "normal"
-timeout_seconds = 3600
 
 [operations.ambient_audit]
 description = "Refresh content-bound decode inspections for retained phone audio"
 exec = ["bash", "scripts/sinnix-phone", "ambient-audit"]
-pool = "bulk"
-timeout_seconds = 14400
 
 [operations.phone_app_build]
 retry_after_reboot = true
 description = "Build the phone application and its signing installer"
 exec = ["nix", "build", ".#sinnix-phone-app-install", "--no-link", "--print-out-paths"]
-pool = "bulk"
-timeout_seconds = 3600
 
 [operations.phone_dispatcher_build]
 retry_after_reboot = true
 description = "Build and test the phone upload and repair tools"
 exec = ["nix", "build", ".#checks.x86_64-linux.sinnix-phone-dispatcher-suite", "--no-link", "--print-out-paths"]
-pool = "normal"
-timeout_seconds = 1800
 
 [operations.agent_cli_locks]
 description = "Re-render agent CLI recovery locks from the pinned tarballs"
 exec = ["nix", "run", ".#sinnix-agent-cli-locks"]
-pool = "normal"
-timeout_seconds = 1800
 
 [operations.build_system]
 retry_after_reboot = true
 description = "Build the declared workstation configuration without activation"
 exec = ["build-system"]
-pool = "system-build"
-timeout_seconds = 14400
 
 [operations.eval_system]
 retry_after_reboot = true
 description = "Measure uncached workstation evaluation with native Nix statistics"
 exec = ["env", "NIX_SHOW_STATS=1", "SINNIX_SECRET_DECLARATIONS=/realm/state/secrets/sinnix/runtime.nix", "nix", "eval", "--impure", "--no-eval-cache", ".#nixosConfigurations.sinnix-prime.config.system.build.toplevel.drvPath"]
-pool = "bulk"
-timeout_seconds = 1800
 
 [operations.navigation_audit]
 description = "Audit current entrance links against the private explicit manifest"
 exec = ["sinnix-fs", "links", "--manifest", "/realm/report/catalog/navigation-audit.json"]
-pool = "normal"
 
 [operations.fs_index_restore]
 description = "Restore a coherent filesystem-index generation from explicit dated scan artifacts"
 exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index", "--retained-inputs"]
 arguments = "required"
-pool = "bulk"
-timeout_seconds = 7200
 
 [operations.fs_index_scan]
 description = "Scan managed filesystems and publish one coherent index generation"
 exec = ["sinnix-fs", "scan", "--out-dir", "/realm/state/fs-index"]
-pool = "bulk"
-timeout_seconds = 21600
 
 [operations.verify_report_navigation]
 retry_after_reboot = true
 description = "Verify report-index links in local and served contexts"
 exec = ["nix", "build", "--no-link", ".#checks.x86_64-linux.report-navigation-suite"]
-pool = "normal"
 cache = "tree+environment"
 
 [operations.xiaomi_cloud_login]
 description = "Authenticate the existing Xiaomi cloud capture through browser confirmation"
 exec = ["sinnix", "xiaomi-cloud-login"]
-pool = "normal"
-timeout_seconds = 420
 
 [operations.xiaomi_cloud_backfill]
 description = "Recover the last 35 days of Xiaomi vendor history through the normal collector"
 exec = ["env", "XIAOMI_CLOUD_WINDOW_DAYS=35", "sinnix", "capture-xiaomi-cloud"]
-pool = "normal"
-timeout_seconds = 1800
 
 [operations.filesystem_maintenance]
 description = "Apply a digest-bound filesystem maintenance plan through native owners"
 exec = ["sinnix-fs", "maintain", "apply"]
 arguments = "required"
-pool = "background"
 result = "json"
-timeout_seconds = 3600
 
 [operations.filesystem_accounting]
 retry_after_reboot = true
 description = "Read compression and shared-extent accounting for explicit physical paths"
 exec = ["sinnix-fs", "maintain", "account"]
 arguments = "required"
-pool = "background"
 result = "json"
-timeout_seconds = 7200
 
 [operations.filesystem_usage]
 retry_after_reboot = true
 description = "Measure allocated directory bytes on explicit paths with idle I/O priority"
 exec = ["sudo", "-n", "ionice", "-c", "3", "nice", "-n", "15", "du", "-x", "-B1", "--max-depth=2", "--"]
 arguments = "required"
-pool = "background"
-timeout_seconds = 7200
 
 [operations.filesystem_store_gc_plan]
 retry_after_reboot = true
 description = "List native unreachable Nix store paths without deleting roots or payloads"
 exec = ["nix-store", "--store", "daemon", "--gc", "--print-dead"]
-pool = "background"
-timeout_seconds = 3600
 
 [operations.backup_retention_plan]
 description = "Preview installed Borg retention without deleting archives"
 exec = ["sudo", "-n", "systemctl", "start", "borgbackup-retention-plan.service"]
-pool = "background"
-timeout_seconds = 28800
 
 [operations.backup_restic_polylogue]
 description = "Back up Polylogue's archive from its newest btrbk cut into restic now (skips a cut already backed up)"
 exec = ["sudo", "-n", "systemctl", "start", "polylogue-restic-backup.service"]
-pool = "bulk"
-timeout_seconds = 14400
 
 [operations.backup_restic_sinex]
 description = "Run Sinex's backup now: prepare at a new hold, snapshot main and keys into restic, verify, release"
 exec = ["sudo", "-n", "systemctl", "start", "sinex-backup.service"]
-pool = "bulk"
-timeout_seconds = 14400
 
 [operations.backup_restore_check_polylogue]
 description = "Restore Polylogue's newest restic snapshot to scratch and compare it with its btrbk cut: bytes, archive identity, commit numbers, segment lengths, quick_check"
 exec = ["sudo", "-n", "systemctl", "start", "polylogue-restic-restore-check.service"]
-pool = "bulk"
-timeout_seconds = 14400
 
 [operations.backup_restore_check_sinex]
 description = "Restore Sinex's newest restic snapshot pair to scratch and verify every file against the backup's manifest"
 exec = ["sudo", "-n", "systemctl", "start", "sinex-backup-restore-check.service"]
-pool = "bulk"
-timeout_seconds = 7200
 
 [operations.backup_maintenance]
 description = "Run due installed Borg pruning and compaction"
 exec = ["sudo", "-n", "systemctl", "start", "borgbackup-maintenance.service"]
-pool = "background"
-timeout_seconds = 28800
 
 [operations.backup_capacity]
 description = "Measure installed backup headroom and repository sizes"
 exec = ["sudo", "-n", "systemctl", "start", "borgbackup-capacity.service"]
-pool = "normal"
-timeout_seconds = 1800
 
 [operations.backup_local_dumps]
 description = "Expire older local daily dumps after matching complete Borg restores"
 exec = ["sudo", "-n", "systemctl", "start", "borgbackup-local-dumps.service"]
-pool = "background"
-timeout_seconds = 7500
 
 [operations.backup_archive_inventory]
 retry_after_reboot = true
 description = "Measure logical file-size prefixes in one explicit Borg archive without restoring contents"
 exec = ["python3", "flake/tests/backup_archive_inventory.py"]
 arguments = "required"
-pool = "bulk"
-timeout_seconds = 1800
 
 [operations.backup_snapshot]
 description = "Take native btrbk source snapshots for backup verification"
 exec = ["sudo", "-n", "systemctl", "start", "btrbk-realm.service", "btrbk-persist.service", "btrbk-development.service", "btrbk-genome.service"]
-pool = "bulk"
-timeout_seconds = 1800
 
 [operations.backup_drain]
 description = "Archive and verify pending native source snapshots"
 exec = ["sudo", "-n", "systemctl", "start", "borgbackup-drain-coordinator.service"]
-pool = "background"
 # Native systemd coordinator owns the finite 80h15m maximum deadline.
-# AgentCTL supports bounded deadlines only up to 8h, so add no outer deadline.
-timeout_seconds = 0
 
 [operations.codex]
 description = "Run one Codex worker in this checkout: codex-worker <effort> <prompt-file> <output-schema> <output-dir> [model]"
 exec = ["codex-worker"]
 arguments = "required"
-pool = "codex"
-timeout_seconds = 28800
 
 [operations.agy]
 description = "Run Antigravity with Gemini 4 Neon in this checkout. Pass one prompt as the final argument."
 exec = ["agy", "--model", "gemini-4-neon-high", "--output-format", "stream-json", "--print"]
 arguments = "required"
-# An agent CLI, like codex: its pool is never oomd's candidate.
-pool = "codex"
-timeout_seconds = 14400
 
 [operations.verify_labs]
 description = "Check offline writable product snapshots, cancellation cleanup and activation refusal"

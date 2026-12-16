@@ -13,8 +13,8 @@ import logging
 import os
 import pwd
 import re
+import sys
 import time
-import tomllib
 import uuid
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
@@ -23,9 +23,10 @@ from itertools import batched
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
+import tomllib
 from sinnix_lib.atomic import atomic_publish
 
-from . import artifacts, exclusion, gitcmd, job_queries, pueue, snapshots
+from . import artifacts, exclusion, gitcmd, job_queries, pueue, resources, snapshots
 from .config import Config, bind_operation
 from .launch_input import (
     QueueInputError,
@@ -322,6 +323,16 @@ def enqueue(
         # A queued task may call agentctl again; without the config it would
         # read the default one and answer about another state directory.
         environment["AGENTCTL_CONFIG"] = str(config.config_path)
+    # Give queue readers a projection. The runner recomputes the bound on
+    # admission, so a success while queued can inform the next invocation.
+    if config.resource_policy and config.pool_measurement.get(group) in {
+        exclusion.YIELDS,
+        exclusion.EXCLUSIVE,
+    }:
+        history = resources.successes(config, project.project_id, [operation])[
+            operation
+        ]
+        timeout_seconds = resources.derive(config.resource_policy, history).deadline
     launch: dict[str, Any] = {
         "job_id": job_id,
         "project_id": project.project_id,
@@ -665,7 +676,7 @@ def start_operation(
     `snapshot` runs it on a recorded copy of the working copy (snapshots.py),
     as `source = "snapshot"` on the operation does.
     """
-    if (pool := default_branch_pool(project, operation.name)) is not None:
+    if (pool := default_branch_pools(project).get(operation.name)) is not None:
         operation = replace(operation, pool=pool)
     operation = bind_operation(config, project.project_id, operation)
     try:
@@ -776,13 +787,12 @@ def _admission(
         yield None
 
 
-def default_branch_pool(project: ProjectAdapter, operation: str) -> str | None:
-    """The pool the project's default branch declares for this operation.
+def default_branch_pools(project: ProjectAdapter) -> dict[str, str]:
+    """Read all pool assignments from the default branch once.
 
     Pool placement is host scheduling policy, so it follows the merged
     descriptor rather than whatever a lane's branch carried when it was cut;
-    the branch keeps defining the command and its arguments. None when the
-    base has no descriptor or it does not declare the operation. A descriptor
+    the branch keeps defining the command and its arguments. A descriptor
     without a `[workspace]` table takes `origin/master`.
     """
     base = project.workspace.default_base if project.workspace else "origin/master"
@@ -793,10 +803,16 @@ def default_branch_pool(project: ProjectAdapter, operation: str) -> str | None:
             f"{base}:.agentctl/project.toml",
             error=job_queries.JobError,
         )
-        declared = tomllib.loads(raw)["operations"][operation]["pool"]
+        declared = tomllib.loads(raw)["operations"]
     except (job_queries.JobError, tomllib.TOMLDecodeError, KeyError, TypeError):
-        return None
-    return declared if isinstance(declared, str) else None
+        return {}
+    if not isinstance(declared, dict):
+        return {}
+    return {
+        name: row["pool"]
+        for name, row in declared.items()
+        if isinstance(row, dict) and isinstance(row.get("pool"), str)
+    }
 
 
 def _start_operation(
@@ -876,13 +892,21 @@ def _start_operation(
         if idempotency_key is not None
         else _new_job_id(label_for(project.project_id, operation.name))
     )
+    command = (*operation.command, *extra_argv)
+    if operation.name == "build" and operation.command == ("cargo", "xtask", "build"):
+        command = (
+            sys.executable,
+            "-I",
+            str(Path(__file__).with_name("build_receipt.py")),
+            *command,
+        )
     started = enqueue(
         config,
         project=project,
         operation=operation.name,
         label=label_for(project.project_id, operation.name),
         group=operation.pool,
-        argv=project.environment.command_for((*operation.command, *extra_argv)),
+        argv=project.environment.command_for(command),
         working_directory=working_directory,
         timeout_seconds=operation.timeout_seconds,
         result_kind=operation.result,

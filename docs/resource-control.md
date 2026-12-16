@@ -4,7 +4,7 @@ Ordinary builds can use idle CPU, memory and swap. The desktop gets
 priority during contention. Sustained stalls on the host and in applications
 trigger selective termination of disposable work. F9 stops that work on demand.
 An operation can also declare [unit properties](agentctl.md).
-`verify_job_limits` exercises explicit limits in a test job. The filesystem
+`verify_job_limits` exercises derived memory limits and explicit I/O limits in a test job. The filesystem
 index uses [DuckDB's own resource settings](filesystem-index.md).
 
 ## Where things run
@@ -201,14 +201,26 @@ so a kernel OOM kills the whole job. A user-requested or pressure-driven
 One runaway command must be reclaimed and then killed inside its own cgroup
 before it can push the machine into swap. On 2026-12-16 a single tool command
 reached 8 GiB and 4.4 GiB of swap in 2.5 minutes and drove the load to 195.
-Each agent tool scope (`scripts/agent-tool-command`) runs with
-`MemoryHigh=3G`, `MemoryMax=6G` and `MemorySwapMax=2G`; tool commands peak in
-the hundreds of MiB, and builds and tests belong in AgentCTL jobs. Each
-disposable pool declares bounds above its measured job peaks
-(`sinnix.services.agentctl.pools.<pool>.unitProperties`), which every job
-unit gets before its own `unit_properties`, so an operation can raise them.
-`MemoryMax` bounds RAM only; the swap bound is what makes the kernel kill a
-runaway instead of letting it thrash. The slices themselves stay unbounded.
+The host renders the protected working sets and two factors from
+`flake/data/runtime-defaults.nix`. Reserve 5% of physical RAM and subtract
+the protected system and user working sets. Each top-level finite job
+reserves the median peak of its last 200 measured successes, up to the
+budget. A job without samples reserves all of it. Nested jobs borrow the
+parent admission so a waiting parent cannot deadlock its child. Kernel
+locks release reservations when a wrapper exits, including after a crash.
+
+The unit receives twice its largest measured peak as MemoryMax and
+twice the longest successful runtime as RuntimeMaxSec. MemoryHigh is
+bounded by the host budget. Swap is limited to the difference between
+the maximum and expected use, up to the budget. The first run has the
+budget as its maximum and no deadline. Only an OOM at the unit bound
+retries once at twice the limit. Pressure cancellation does not retry.
+Older observations use attempt start and receipt publication. New ones
+measure the command separately from admission and queueing.
+
+Tool scopes use the rendered reserve as the swap ceiling. Applying the
+headroom factor once and twice gives MemoryHigh and MemoryMax respectively.
+Agent CLIs and service controllers remain independent of finite jobs.
 
 ## Automatic and manual recovery
 
@@ -249,7 +261,7 @@ such as an agent's running shell command. A second press within 30 seconds
 stops every group. Each stop writes the kernel's `cgroup.kill` file and
 waits up to two seconds for the group to empty. The notification says how
 many groups were stopped and whether a second press would stop more. The agent CLI, service, measurement and
-system-build pools and backup units are outside the target set.
+activation pools and backup units are outside the target set.
 
 Both paths hold new disposable AgentCTL commands at admission for 20 seconds.
 Shared queues keep their state. The kernel releases the admission lock if
@@ -284,12 +296,9 @@ descriptor limit.
 
 ## Queue
 
-Pueue groups (`sinnix.services.agentctl.pools`) set how many jobs of a pool
-run at once. `measure` runs one job at a time so a measurement has no other
-measurement beside it; `system-build` runs one so activations stay ordered.
-The `compile` and `normal` pools run two jobs each, `bulk` one.
-Other pools can start every ready job. A supervisor waiting for its jobs
-must leave them a slot.
+The `measurement` and `activation` groups each run one job at a time.
+The `disposable`, `codex` and `service` groups impose no slot limit.
+`agentctl pools apply` preserves paused groups and in-flight jobs.
 
 ## Activating changes to slices
 

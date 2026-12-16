@@ -318,12 +318,12 @@ in
         # The gateway's shell.run pools (sinnix_agent_gateway/shell_pools.py)
         # are declared pools.
         assert lib.assertMsg (
-          declaredPools ? shell-quick && declaredPools ? shell-long
+          declaredPools.disposable.disposable && !declaredPools.codex.disposable
         ) "the gateway shell.run groups must be declared agentctl pools";
         # One measurement at a time keeps its numbers valid; one system build
         # at a time keeps activations ordered.
         assert lib.assertMsg (
-          declaredPools.measure.parallel == 1 && declaredPools.system-build.parallel == 1
+          declaredPools.measurement.parallel == 1 && declaredPools.activation.parallel == 1
         ) "measurements and system builds each run one at a time";
         pkgs.runCommand "sinnix-agent-resource-policy-check" { } ''
           touch "$out"
@@ -850,7 +850,7 @@ in
             # A pool scope systemd named, rather than one named for a launch input.
             expect contained "0::$ctl/agent-ctl-codex.slice/run-p988139-i193814380.scope"
             # A build pool still bounds what it launches.
-            expect contained "0::$ctl/agent-ctl-normal.slice/run-p491309-i193318106.scope"
+            expect contained "0::$ctl/agent-ctl-disposable.slice/run-p491309-i193318106.scope"
             # The queue daemon's unit is outside agent.slice: an agent queued
             # with a bare `pueue add` moves into agent work.
             expect reexec "0::$user/app.slice/pueued.service"
@@ -953,7 +953,7 @@ in
             root = Path("${inputs.self}")
             project = ProjectCatalog([root]).get("sinnix")
             operation = project.operation("backup_snapshot")
-            assert operation.timeout_seconds == 1800
+            assert operation.pool == "disposable"
 
             added = []
 
@@ -973,12 +973,12 @@ in
                 started = launch.start_operation(config, project, operation)
                 written = json.loads(Path(added[0]["command"][1]).read_text())
             assert started["task_id"] == 7
-            assert added[0]["group"] == "bulk"
+            assert added[0]["group"] == "disposable"
             assert added[0]["label"] == "sinnix:backup_snapshot"
             assert added[0]["priority"] == 0
             assert added[0]["command"][0] == "agentctl-run"
             assert tuple(written["argv"]) == project.environment.command_for(operation.command)
-            assert written["timeout_seconds"] == 1800
+            assert written["timeout_seconds"] == 0
             assert written["result_kind"] == "exit"
             PY
             touch "$out"

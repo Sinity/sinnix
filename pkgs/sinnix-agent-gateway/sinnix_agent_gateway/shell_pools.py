@@ -1,7 +1,7 @@
 """Which pool a `shell.run` command belongs in.
 
 Two pueue groups carry gateway shells (declared as agentctl pools):
-``shell-quick`` for reads and short commands, ``shell-long`` for agent CLIs
+``disposable`` for reads and short commands, ``codex`` for agent CLIs
 and anything the caller declares long. A long command the classifier leaves
 in the quick pool holds one of its slots until it finishes.
 
@@ -18,7 +18,7 @@ from typing import Literal
 
 Pool = Literal["quick", "long"]
 
-GROUPS: dict[Pool, str] = {"quick": "shell-quick", "long": "shell-long"}
+GROUPS: dict[Pool, str] = {"quick": "disposable", "long": "codex"}
 
 # Agent command-line harnesses: each one launched from a shell is a session
 # that runs for minutes to hours.

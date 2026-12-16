@@ -5,6 +5,7 @@
   coreutils,
   findutils,
   git,
+  openssh,
   gh,
   beads,
   pueue,
@@ -25,6 +26,7 @@ let
     coreutils
     findutils
     git
+    openssh
     gh
     beads
     pueue

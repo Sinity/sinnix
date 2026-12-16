@@ -757,7 +757,7 @@ def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
         "task_id": "51",
         "label": "fixture:shell",
         "operation": "shell",
-        "group": "shell-quick",
+        "group": "disposable",
     }
     started = call(
         server,
@@ -771,7 +771,7 @@ def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
         },
     )
     assert started["result"]["outcome"] == "ok", started
-    assert started["data"]["group"] == "shell-quick"
+    assert started["data"]["group"] == "disposable"
     assert started["data"]["pool"] == "quick"
     assert started["data"]["outcome"] == "terminal"
     submitted = fake.calls[-1].arguments
@@ -781,7 +781,7 @@ def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
         "checkout_id": "default",
         "argv": ["git", "status"],
         "cwd": "sub",
-        "group": "shell-quick",
+        "group": "disposable",
         "timeout_seconds": 60,
         "result": "exit-status",
         "idempotency_key": runtime.launch_idempotency_key("shell.run", "sh-1"),
@@ -804,7 +804,7 @@ def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
 
 
 QUEUE = {
-    "group": "shell-long",
+    "group": "codex",
     "known": True,
     "status": "Running",
     "parallel": 1,
@@ -842,7 +842,7 @@ QUEUED_SHELL = {
     "kind": "declared-operation",
     "operation": "shell",
     "binding": None,
-    "group": "shell-long",
+    "group": "codex",
     "state": {"phase": "queued", "terminal": False, "exit_code": None},
     "queue": {
         **QUEUE,
@@ -870,11 +870,11 @@ def test_shell_run_starts_agent_clis_in_the_long_lane_and_reads_in_the_quick_one
         (
             ["bash", "-lc", "claude -p 'review' > out.log"],
             "auto",
-            "shell-long",
+            "codex",
             "agent-cli:claude",
         ),
-        (["rg", "claude", "."], "auto", "shell-quick", "default"),
-        (["make", "all"], "long", "shell-long", "declared"),
+        (["rg", "claude", "."], "auto", "disposable", "default"),
+        (["make", "all"], "long", "codex", "declared"),
     )
     for index, (argv, pool, group, reason) in enumerate(cases):
         started = call(
@@ -991,13 +991,13 @@ def test_queues_report_each_groups_occupancy(
 ) -> None:
     server, _, fake = make_server(tmp_path, monkeypatch)
     fake.responses["job.queues"] = {"queues": [QUEUE]}
-    page = call(server, "jobs.queues", {"groups": ["shell-long"]})
+    page = call(server, "jobs.queues", {"groups": ["codex"]})
     assert page["result"]["outcome"] == "ok", page
     (row,) = page["data"]["queues"]
-    assert row["group"] == "shell-long" and row["running_count"] == 1
+    assert row["group"] == "codex" and row["running_count"] == 1
     assert row["running"][0]["command"].endswith("'long work'")
     assert row["queued"][0]["ref"] == "sinnix://jobs/61"
-    assert fake.calls[-1].arguments == {"groups": ["shell-long"]}
+    assert fake.calls[-1].arguments == {"groups": ["codex"]}
 
 
 def test_remote_job_binding_is_visible_without_campaign_binding():

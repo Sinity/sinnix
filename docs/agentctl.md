@@ -38,11 +38,59 @@ release stopped reading it. `ls` shows each owner's state: `starting`,
 `waiting at permission prompt`, `idle: brief not received` (a Claude owner
 without its brief after two minutes), or `not identified`.
 
+The `last` column gives the age of the exact owner transcript. A dash means
+that no timestamp was available. The claims column reads in-progress work
+from Beads and displays `?` if that read fails. A Stop event for the owner
+with remaining claims alerts the launching session, or the desktop when
+unreachable. Child turns cannot trigger that alert. Launchers disable Git,
+GitHub and pip prompts and set Git and sudo askpass to /bin/false. Trust
+and permission prompts still require the operator.
+
 Nix installs Bash and Zsh completions. For an existing interactive shell,
 run `source <(agentctl completion zsh)` or `source <(agentctl completion bash)`.
 Tables highlight headings on terminals. Use `NO_COLOR=1` for plain output
 or `--json` for structured responses. `agentctl owners` reports ownership
 of disk space. Use `agentctl ls` for engineering terminals.
+
+## Build receipts
+
+For a Rust project declaring `cargo xtask build`, use
+`agentctl job start PROJECT build -- --bin NAME` and
+`agentctl job wait TASK --result --json`. The default is release. For a
+profiling binary add `--profile profiling`. Select a single executable.
+AgentCTL passes Cargo's JSON diagnostics option through the declared
+command, enables frame pointers, and keeps the reported executable in the
+attempt directory. The JSON result includes the source snapshot tree,
+`rustc -Vv` toolchain, flags, path and SHA-256 digest. Require a successful
+snapshot-bound attempt and verify the digest before using the binary.
+
+## Local merge checks
+
+For Polylogue, Sinex and their common repository, devkit-land calls
+`agentctl gate check --project CHECKOUT --commit FULL_SHA --json`.
+Use a registered project ID or a linked checkout. The proposal may be an
+unreferenced commit. A queued `gate_check` clones into fresh job scratch,
+checks out that commit detached, verifies its tree and lock, and runs the
+locked xtask check in `nix develop` with lock updates disabled and a fresh
+target directory. The working copy contributes no changes. The driver
+rechecks the source after execution. This is for trusted local development
+repositories. A clean checkout does not sandbox arbitrary third-party code.
+
+Only a matching successful unit and check result can produce a receipt.
+The host creates an Ed25519 key under its private AgentCTL state directory
+(`signing/`, hidden from the check unit). The SSH signature uses namespace
+`agentctl-committed-check-v1` over sorted compact JSON excluding `signature`,
+`digest` and `verified`. The digest is SHA-256 of those same bytes. Receipts
+and per-job JUnit directories live under `gates/PROJECT/COMMIT/` there.
+Neither the key nor reports belong in a checkout or PR.
+
+Exit zero requires a verified signature for the exact project, commit, tree
+and flake lock. Only devkit-land publishes the required `local-check` status.
+A saved success is verified again on reuse. Explicit `--fresh` invalidates it
+before rerunning. Exit 4 reports an unsigned failure or incomplete run.
+Use `job_id` for logs, `job_ref` for the job identity guard and `junit_path`
+for attribution when available. `job get TASK --json` exposes `gate_commit`
+for reproduction even if the original checkout has moved.
 
 ## Finite jobs
 
@@ -84,16 +132,15 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `events tail [--lines N] [--follow] [--project p]`                                                                     | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
 | `pools apply`                                                                                                          | write the declared pool widths into the running pueued                                                                                                                                                                                                                                               |
 
-While it waits, `job wait` prints a line to stderr each minute with host
-memory and I/O pressure (PSI `some`/`full` avg10) and the job unit's current
-memory, and on a finished job its recorded peak memory, so a slow job can be
-attributed to the host without sampling by hand.
+Both wait forms print at most four progress observations, including pressure,
+current memory and elapsed time against this operation's median. The last
+line on stderr gives the verdict, first reported failure, queue time,
+runtime and peak against prior successful attempts. The log command selects
+the same attempt. JSON on stdout remains suitable for callers.
 
 `job start --wait --wait-seconds N` and `job wait --timeout-seconds N` bound
-only the caller's wait; a job's runtime limit is always its operation's
-declared `timeout_seconds`. Without an explicit limit, callers wait for one
-recorded runtime budget. Jobs with no known finite budget use one hour.
-If that budget expires while the job is still observable and unfinished,
+only the caller's wait. On this host the default is to wait for completion.
+If an explicit wait expires while the job is still observable and unfinished,
 the wait reports `wait_timed_out` and exits 4. If Pueue fails to observe
 completion, both commands report the error and exit 3 unless a follow-up
 read establishes a terminal outcome for the selected job or attempt.
@@ -117,7 +164,7 @@ the job's execution. For a JSON report, require a successful job,
 report schema. `value_format` is `text` for a complete raw value and `null`
 when the result is missing or the page is partial. Plain
 `job wait --result` prints the job summary and the complete result text when
-available.
+it fits in ten lines. For larger results it gives the command to read them.
 
 Job details, paged logs and results use the same attempt observation. The
 queue can report an active generation before an allocation can be associated
@@ -478,19 +525,21 @@ priority it shares with interactive agents and their tools
 ([resource control](resource-control.md)). A pool declared `disposable`
 has its slice watched by systemd-oomd; the others (agent CLIs, services,
 measurements, system builds) never are. A pueue group the host does not
-declare runs in `agent-ctl-normal.slice`. pueued and the wrappers are outside `agent.slice`, in
+declare runs in `agent-ctl-disposable.slice`. pueued and the wrappers are outside `agent.slice`, in
 `pueued.service`.
 
-A pool declares a `parallel` width; 0 runs every ready job. The building
-pools `normal`, `bulk` and `compile` run a few at a time. `measure` runs one job at
-a time so a measurement has no other measurement beside it, and
-`system-build` one so builds and activations stay ordered. Applying pool
-settings changes widths without restarting the daemon or its running jobs.
-Builds in one checkout serialise on its Cargo target directory's lock.
+Only `measurement` and `activation` serialize jobs. A width of zero in
+`disposable`, `codex` or `service` lets wrappers start immediately.
+AgentCTL admits finite work against the [host memory budget](resource-control.md).
+`agentctl project operations PROJECT` shows the expected peak, maximum,
+deadline, sample count and calculation. With no measured successes, the
+first job reserves the budget alone and runs without a command deadline.
+The deadline starts with the command. An OOM at the unit bound retries
+once at twice that bound. A caller's tighter limit still applies.
 
 Each pool declares how it meets a measurement (`measurement`). Every pool
 that uses CPU or the disk `yields`: its wrapper holds a shared lock in
-`$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measure`
+`$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measurement`
 (`exclusive`) wrapper holds it exclusively. A measure job therefore starts
 once running jobs have finished, and
 holds new ones off from the moment it starts waiting until it ends. A waiting
@@ -513,15 +562,9 @@ group while its running jobs finish. `pueue start --group <pool>` resumes it.
   back now (for example while PostgreSQL finishes a checkpoint), freeze them:
   `systemctl --user freeze agent-ctl.slice`, and `thaw` it afterwards. Each
   unit shows `FreezerState=frozen-by-parent` while frozen.
-- **Long copies and offloads** belong in the `background` pool. Benchmarks and
-  measurements run in the
-  one-slot `measure` pool, and full system builds, including `switch` and
-  `boot`, in the one-slot `system-build` pool, so neither occupies a `bulk` slot
-  a check is waiting for and an activation never waits behind a product check.
-- **Rust type and lint checks** run in `compile`. Like `normal` and `bulk`,
-  it starts every ready job. Pausing either test pool leaves `compile`
-  running. Jobs in one checkout can still wait for Cargo's target lock.
-  Focused test builds run in `normal`.
+- **Builds, checks and copies** share `disposable`. Pause it to drain work
+  before measurements. Activations and long-lived controllers have separate
+  roles. Cargo still serializes writers to each target directory.
 
 ## Worktrees
 
@@ -621,15 +664,12 @@ default_base = "origin/master"
 [operations.check]
 description = "Formatting, crate boundaries and the workspace test suite"
 exec = ["nix", "develop", "--command", "cargo", "run", "--locked", "-p", "xtask", "--", "check"]
-pool = "bulk"
 result = "exit"
-timeout_seconds = 1200
-unit_properties = ["MemoryHigh=8G"]
 ```
 
 Sinnix declares `switch` for immediate activation and `boot` for setting the
 next boot default. Both invoke the existing devshell wrappers with the same
-bulk pool, NVMe scratch and timeout. `agentctl job start sinnix boot` stages a
+activation pool and NVMe scratch. `agentctl job start sinnix boot` stages a
 generation; reboot remains a separate action.
 
 ### Operation fields
@@ -640,11 +680,10 @@ generation; reboot remains a separate action.
 | `environment`         | string values applied after project inheritance/unsets/values and before entering its environment command; e.g. `{ CARGO_TARGET_DIR = "target" }`                                                                                                                                                                                                 |
 | `pool`                | the pueue group                                                                                                                                                                                                                                                                                                                                   |
 | `result`              | `exit` (default), `json` or `pytest`                                                                                                                                                                                                                                                                                                              |
-| `timeout_seconds`     | 1 to 28,800, or 0 for no limit; default 3,600                                                                                                                                                                                                                                                                                                     |
 | `arguments`           | `none`, or `required` when the caller must pass a selector after `--`                                                                                                                                                                                                                                                                             |
 | `cache`               | `none` (default), or `tree+environment` to answer a request from an active or successful job with the same clean content tree, environment and arguments, in any checkout of the project and at any commit; after the queue entry is cleaned, its retained outcome still answers (`<state_dir>/results/` maps each request key to its newest job) |
 | `scratch`             | `nvme`, the only tier and the default; the retired `none` and `tmpfs` are ignored with a warning                                                                                                                                                                                                                                                  |
-| `unit_properties`     | resource limits for the unit, e.g. `["MemoryMax=3G", "IOReadBandwidthMax=/realm 20M"]`                                                                                                                                                                                                                                                            |
+| `unit_properties`     | resource limits for the unit, e.g. `["IOReadBandwidthMax=/realm 20M"]`                                                                                                                                                                                                                                                            |
 | `announce`            | `true` for an operation that changes the live machine: its caller is told which other announced jobs are queued or running                                                                                                                                                                                                                        |
 | `retry_after_reboot`  | `true` permits automatic retry of a captured attempt killed by reboot. The default is false.                                                                                                                                                                                                                                                      |
 | `singleton`           | `true` allows one unfinished job of the operation per project: any start (CLI or gateway) or retry refuses another (`--if-idle` skips instead); the check and queue addition are serialized, and an exact keyed replay returns its job first.                                                                                                     |
@@ -691,19 +730,14 @@ the operation runs on the project's main checkout.
 ## Limits
 
 Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
-`job_queries.py`. Operations declare their deadline; waiting observes the job until terminal state, and cancellation stops its named unit.
+`job_queries.py`. Successful attempts determine command deadlines on this host, waiting observes the job until terminal state, and cancellation stops its named unit.
 
 ## Host wiring
 
 `modules/services/agentctl.nix` renders `/etc/sinnix/agentctl.json`:
-`project_roots`, `event_spool`, `state_dir`, `pools`, with each pool as
-`{parallel}`, and `operations`. `operations` holds this host's scheduling of
-product operations (`sinnix.services.agentctl.operations`): per project and
-operation, its `pool`, `timeout_seconds` and `unit_properties`. Each field
-set there takes precedence over the descriptor, including the default
-branch's pool, so a product descriptor can declare only what an operation
-does. An unset field keeps the descriptor's value, and a pool that the host
-does not declare is refused when the file is read. It installs `agentctl`, `wt`, `pueue` and
+the registered roots, event spool, pools, project role overrides and
+`resource_policy`. A role override takes precedence over the descriptor.
+Ordinary work defaults to `disposable`. It installs `agentctl`, `wt`, `pueue` and
 `gh`, keeps job state (`~/.local/state/agentctl`, a link to
 `/realm/state/agentctl` beside the event spool) off the root disk, and
 declares these units:
