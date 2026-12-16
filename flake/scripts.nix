@@ -35,6 +35,7 @@ let
     inherit lib pkgs;
     siblingExtras = {
       agentctl = externalPackages.agentctl;
+      sinnix-chrome-control = externalPackages.sinnix-chrome-control;
       sinnix-capture = externalPackages.sinnix-capture;
       # Importable, not executable: named by a script's `pythonPackages`
       # frontmatter, which builds that script's shebang interpreter with the
