@@ -133,3 +133,53 @@ def test_a_nested_job_after_its_parent_ended_waits_for_the_measurement(
         polls = iter(range(20))
         with nested(tmp_path, cancelled=lambda: next(polls, None) is None) as admitted:
             assert admitted is False
+
+
+def test_a_measurement_behind_a_long_job_leaves_other_builds_running(
+    tmp_path: Path,
+) -> None:
+    """Red if a waiting measurement holds new builds out behind hours of work.
+
+    A Borg seed with no deadline held the shared lock while a measurement
+    waited with the gate, and every new build and test queued behind both
+    until the measurement was cancelled.
+    """
+    long_job, _ = hold("yields", tmp_path)
+    ends_soon = threading.Event()
+    measured = threading.Event()
+
+    def measure() -> None:
+        with exclusion.held(
+            "exclusive",
+            cancelled=lambda: False,
+            announce=lambda _text: None,
+            directory=tmp_path,
+            poll_seconds=0.01,
+            may_gate=ends_soon.is_set,
+            recheck_seconds=0.02,
+        ) as admitted:
+            assert admitted
+            measured.set()
+
+    with long_job:
+        thread = threading.Thread(target=measure, daemon=True)
+        thread.start()
+        time.sleep(0.1)
+        # Behind a job that may run for hours, builds keep being admitted.
+        newcomer, messages = hold("yields", tmp_path, cancelled=lambda: True)
+        with newcomer as admitted:
+            assert admitted
+        assert messages == []
+        # Once the running work is due to end, the measurement takes the gate
+        # and new builds wait behind it.
+        ends_soon.set()
+        time.sleep(0.1)
+        polls = iter(range(10))
+        blocked, _ = hold(
+            "yields", tmp_path, cancelled=lambda: next(polls, None) is None
+        )
+        with blocked as admitted:
+            assert admitted is False
+        assert not measured.is_set()
+    assert measured.wait(5)
+    thread.join(5)

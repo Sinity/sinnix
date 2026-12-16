@@ -2397,3 +2397,70 @@ def test_a_launch_too_large_to_read_back_is_refused_before_submission(
         )
     assert fake_pueue._tasks == {}
     assert not list(config.inputs_dir.glob("*.json"))
+
+
+def test_running_work_is_due_to_end_only_within_every_deadline(
+    monkeypatch: pytest.MonkeyPatch, config: Config
+) -> None:
+    from datetime import UTC, datetime
+
+    from agentctl.pueue import Status
+
+    now = datetime(2026, 12, 16, 3, 0, tzinfo=UTC)
+    host = replace(
+        config,
+        pool_measurement={
+            "bulk": "yields",
+            "background": "yields",
+            "service": "independent",
+        },
+    )
+
+    def task(task_id: int, group: str, started: str, status: str = "Running") -> Task:
+        return Task(
+            task_id=task_id,
+            label=f"fixture:{task_id}",
+            group=group,
+            status=status,
+            result=None,
+            exit_code=None,
+            path="/",
+            dependencies=(),
+            started_at=started,
+        )
+
+    deadlines: dict[int, int] = {}
+    monkeypatch.setattr(
+        job_queries,
+        "read_launch_input",
+        lambda _config, row: {"timeout_seconds": deadlines[row.task_id]},
+    )
+
+    def ends(rows: list[Task]) -> bool:
+        monkeypatch.setattr(
+            pueue, "status", lambda: Status({row.task_id: row for row in rows}, {})
+        )
+        return job_queries.running_work_ends_within(host, 1800, now=now)
+
+    # A check started 20 minutes ago with a 30-minute deadline ends in time.
+    deadlines[1] = 1800
+    assert ends([task(1, "bulk", "2026-12-16T02:40:00+00:00")])
+    # A seed without a deadline may hold the host indefinitely.
+    deadlines[2] = 0
+    assert not ends(
+        [
+            task(1, "bulk", "2026-12-16T02:40:00+00:00"),
+            task(2, "background", "2026-12-16T01:00:00+00:00"),
+        ]
+    )
+    # A two-hour test that has just started is not due yet.
+    deadlines[3] = 7200
+    assert not ends([task(3, "bulk", "2026-12-16T02:55:00+00:00")])
+    # Independent pools and finished tasks hold no share.
+    deadlines[4] = 0
+    assert ends(
+        [
+            task(4, "service", "2026-12-15T00:00:00+00:00"),
+            task(2, "background", "2026-12-16T01:00:00+00:00", status="Done"),
+        ]
+    )

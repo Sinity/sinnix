@@ -156,6 +156,13 @@ def cancel_marker_for(log_path: object) -> Path:
     return _sibling(log_path, ".cancel")
 
 
+def _running_work_ends_soon(config: Any) -> bool:
+    # job_queries reads results through this module, so it is imported here.
+    from .job_queries import running_work_ends_within
+
+    return running_work_ends_within(config, exclusion.GATE_HORIZON_SECONDS)
+
+
 def _marker_targets(marker: Path, attempt: int) -> bool:
     try:
         record = json.loads(marker.read_text())
@@ -1124,6 +1131,7 @@ def _run(
             cancelled=lambda: _marker_targets(marker, launch["attempt"]),
             announce=announce,
             nested=bool(launch.get("inside_measure_share")),
+            may_gate=lambda: _running_work_ends_soon(config),
         ) as admitted,
     ):
         if lost_secrets:

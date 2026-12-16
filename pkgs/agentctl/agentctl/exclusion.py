@@ -18,10 +18,16 @@ Once the parent has ended (a detached child, a later retry), a running
 measurement holds the lock exclusively and the nested job waits like any
 other; its own pool role still decides whether it locks at all.
 
-Waiting prefers the measurement. A second lock, the gate, is taken
-exclusively by a waiting measure job and briefly shared by a starting build,
-so a steady stream of builds cannot starve a measurement: once a measure job
-waits, new builds wait behind it.
+Waiting prefers the measurement, within a bound. A second lock, the gate, is
+taken exclusively by a waiting measure job and briefly shared by a starting
+build, so a steady stream of builds cannot starve a measurement: once a
+measure job holds the gate, new builds wait behind it. It takes the gate only
+when every running yielding job is due to end soon (`may_gate`, judged by
+their declared deadlines): behind a job that may run for hours (a Borg seed,
+a corpus rebuild, anything without a deadline) the measurement waits without
+the gate, takes the host whenever it is clear, and the other pools keep
+admitting work. Otherwise one waiting measurement would hold every new build
+and test for as long as the longest running job.
 
 The locks are `flock`s on files in the user's runtime directory. The kernel
 releases them when the wrapper exits however it exits, so nothing has to clean
@@ -45,6 +51,10 @@ ROLES = frozenset({EXCLUSIVE, YIELDS, INDEPENDENT})
 # Set in the environment of a command whose wrapper holds the shared lock.
 SHARE_VARIABLE = "AGENTCTL_MEASURE_SHARE"
 POLL_SECONDS = 1.0
+# How long a waiting measurement may keep new builds out while the running
+# ones drain; and how often, before then, it asks whether they will.
+GATE_HORIZON_SECONDS = 1800
+GATE_RECHECK_SECONDS = 60.0
 
 
 # Names another lock directory, for wrappers that must not meet the host's
@@ -76,8 +86,14 @@ def held(
     directory: Path | None = None,
     poll_seconds: float = POLL_SECONDS,
     nested: bool = False,
+    may_gate: Callable[[], bool] = lambda: True,
+    recheck_seconds: float = GATE_RECHECK_SECONDS,
 ) -> Iterator[bool]:
-    """Hold the role's side of the measurement lock; yield False if cancelled first."""
+    """Hold the role's side of the measurement lock; yield False if cancelled first.
+
+    A measurement takes the gate once `may_gate()` says the running work will
+    drain soon; until then it takes the main lock only when nothing holds it.
+    """
     if role not in (EXCLUSIVE, YIELDS):
         yield True
         return
@@ -89,10 +105,19 @@ def held(
     try:
         started = time.monotonic()
         waited = False
+        gated = False
+        draining = False
+        asked: float | None = None
         while True:
             if measuring:
                 # Holding the gate keeps new builds out while running ones drain.
-                acquired = _try(gate, fcntl.LOCK_EX) and _try(main, fcntl.LOCK_EX)
+                now = time.monotonic()
+                if not draining and (asked is None or now - asked >= recheck_seconds):
+                    asked = now
+                    draining = may_gate()
+                if draining and not gated:
+                    gated = _try(gate, fcntl.LOCK_EX)
+                acquired = _try(main, fcntl.LOCK_EX)
             elif nested:
                 acquired = _try(main, fcntl.LOCK_SH)
             else:

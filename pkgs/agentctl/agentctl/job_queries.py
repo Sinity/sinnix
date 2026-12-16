@@ -93,6 +93,40 @@ def read_launch_input(config: Config, task: Task) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def running_work_ends_within(
+    config: Config,
+    horizon_seconds: float,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Whether every running job of a yielding pool is due to end within the horizon.
+
+    A job's declared deadline bounds how long it can still hold the shared
+    measurement lock; a job without one may hold it indefinitely. An
+    unreadable queue answers True, so a measurement keeps its preference.
+    """
+    from .exclusion import INDEPENDENT, YIELDS
+
+    try:
+        running = [
+            task for task in pueue.status().tasks.values() if task.status == "Running"
+        ]
+    except PueueError:
+        return True
+    moment = now or datetime.now(UTC)
+    for task in running:
+        if config.pool_measurement.get(task.group, INDEPENDENT) != YIELDS:
+            continue
+        launch = read_launch_input(config, task) or {}
+        timeout = launch.get("timeout_seconds")
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout <= 0:
+            return False
+        elapsed = _age_seconds(task.started_at, moment)
+        if elapsed is None or timeout - elapsed > horizon_seconds:
+            return False
+    return True
+
+
 def _age_seconds(stamp: str | None, now: datetime) -> float | None:
     if not stamp:
         return None
