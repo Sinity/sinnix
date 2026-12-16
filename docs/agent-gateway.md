@@ -33,6 +33,23 @@ socket in the user runtime directory. Jobs are pueue tasks owned by agentctl
 (`docs/agentctl.md`); the gateway calls agentctl in process and is not a second
 job controller. Local agents use the agentctl CLI directly.
 
+## ChatGPT orientation
+
+The [Gateway skill](../dots/_ai/skills/agent-gateway/SKILL.md#chatgpt-instructions)
+holds the text for interactive use. On web or desktop, open Settings →
+Personalization → Custom instructions → ChatGPT. Enable instructions if
+prompted. Add the fenced text to the existing instructions and save.
+[OpenAI’s setup guide](https://help.openai.com/en/articles/8096356-chatgpt-custom-instructions)
+also covers mobile. Installing the local skill leaves account settings alone.
+
+Check in a fresh conversation with the connector enabled. Ask “How is
+Sinex doing?” and compare the answer with the project and job reads. Ask
+“What is happening with bare recall?” and check that the answer resolves
+the issue by topic and distinguishes the branch, tests and deployment.
+“Where should I resume?” needs a current owner or an explicit ambiguity.
+“Rewrite this sentence” needs no project lookup. None of these checks
+requires a scheduled trigger, a worker launch or a project change.
+
 ## Claude web connection
 
 The optional `sinnix.services.agent-gateway.claude.enable` route serves the

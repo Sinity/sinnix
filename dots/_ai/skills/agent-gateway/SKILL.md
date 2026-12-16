@@ -1,6 +1,6 @@
 ---
 name: agent-gateway
-description: Use Sinnix Agent Gateway to read projects and files, inspect the workstation, or run and follow declared operations over MCP.
+description: Use Sinnix Agent Gateway for project status, active agents, what to continue next, workstation inspection and declared operations over MCP.
 ---
 
 # Agent Gateway
@@ -8,6 +8,28 @@ description: Use Sinnix Agent Gateway to read projects and files, inspect the wo
 Use the named MCP tools. The client gets their schemas from `tools/list`.
 Locally, run `sinnix-agent-gateway call <action> --input '<json>'` or
 `sinnix-agent-gateway manifest --tool <action>`.
+
+## ChatGPT instructions
+
+```text
+For questions about my computer, projects, agents, progress, what to do next or where to resume, first discover the enabled Sinnix Agent Gateway tools. Skip this for unrelated questions. Verify access with a small read. Resolve the project and active work from current evidence. Treat remembered IDs as leads. If several sessions fit, label the candidates and ask before acting on one.
+
+Start with projects.context for a named project. Check each component’s availability and date even when the call succeeds. If incomplete, use the relevant owner directly. Use Beads for obligations, Polylogue for conversations, Sinex for captured evidence, live agents and jobs for execution, Git and the forge for delivery, and test results or installed behavior for verification. Report these separately. Distinguish the time of a read from the latest indexed evidence.
+
+Check nested results. An empty answer, missing coverage, a timeout and a permission denial mean different things. Narrow oversized reads. Follow original sources when available. Respect denials. Use a local executor only for an authorized capability missing from direct tools. Status requests are read-only. Do not start workers, builds, refreshes or paid calls to answer them.
+```
+
+## Interactive reads
+
+Resolve an unknown checkout with `projects.list`. For a missing job
+component use `jobs.list` scoped to the project, then inspect the relevant
+result. When a Beads list exceeds the response limit, try a narrower
+summary or `beads.get` with a project and unique `title_contains`. An
+ambiguous title needs another distinguishing fact. For a brokered call
+inspect the nested response for an upstream error before quoting it.
+A missing session tool limits what you can establish about live ownership.
+
+## Campaigns
 
 For a new engineering campaign, read each project's AGENTS.md with
 `projects.read_many`. Agree on scope, completion and boundaries with the
