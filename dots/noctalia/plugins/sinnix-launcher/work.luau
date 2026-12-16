@@ -10,7 +10,7 @@ function onQuery(query)
     local source = result.exitCode == 0 and noctalia.json.decode(result.stdout)
     local rows = {}
     if type(source) ~= "table" then
-      table.insert(rows, { id = "", title = "Work unavailable", subtitle = "Try again" })
+      table.insert(rows, { id = "", title = "Work unavailable", subtitle = result.stderr or "No response" })
     else
       for _, row in source do
         local text = (row.title .. " " .. (row.subtitle or "")):lower()

@@ -134,6 +134,9 @@ def main():
         root, directory = checkout_root(path)
         if root is None:
             continue
+        # Claude discovers subdirectory instructions inside its own checkout.
+        if root == start_root and sys.argv[1:2] == ["claude-code"]:
+            continue
         for file in instruction_files(root, directory):
             if file not in startup:
                 candidates.setdefault(file, root)

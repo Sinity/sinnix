@@ -165,9 +165,11 @@ printf '%s' "\$ATTENTION_PAYLOAD" | "\${hook[@]}"
 EOF
   chmod +x "$test_root/harness/$name"
 done
+mkfifo "$test_root/delivered"
 cat >"$test_root/stub/notify-send" <<EOF
 #!$test_root/bin/bash
 printf '%s\n' "\$@" >"$test_root/notice"
+printf done >"$test_root/delivered"
 EOF
 chmod +x "$test_root/stub/notify-send"
 attention_env() {
@@ -181,12 +183,7 @@ attended() {
 }
 # The sender is started detached, so its record can trail the hook's exit.
 expect_notice() {
-  local waited=0
-  while ! test -s "$test_root/notice" && ((waited < 60)); do
-    sleep 0.05
-    waited=$((waited + 1))
-  done
-  if ! test -s "$test_root/notice"; then
+  if ! timeout 30 cat "$test_root/delivered" >/dev/null; then
     echo "No desktop notification for $1 ($2)" >&2
     exit 1
   fi
@@ -339,6 +336,7 @@ payload=$(read_payload nested "$ctx/repo" "sub/deep/file")
 context_hook codex "$payload" | jq -e '.hookSpecificOutput.additionalContext |
   contains("NESTED RULES") and (contains("ROOT RULES") | not)' >/dev/null
 test -z "$(context_hook codex "$payload")"
+test -z "$(context_hook claude-code "$(read_payload claude-local "$ctx/repo" "sub/deep/file")")"
 test -z "$(context_hook codex "$(read_payload local "$ctx/repo/sub" "$ctx/repo/sub/file")")"
 printf 'ROOT RULES v2\n' >"$ctx/repo/AGENTS.md"
 context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/x")" | jq -e '.hookSpecificOutput.additionalContext | contains("v2")' >/dev/null

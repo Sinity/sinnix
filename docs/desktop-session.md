@@ -76,8 +76,10 @@ process. Inside the unit:
 5. The migration runs. Its outcome (`succeeded`, `failed` with the exit
    code, or `interrupted` with the signal) is recorded apart from each
    agent's stop and continuation outcomes.
-6. Each stopped conversation is resumed once in its own pane with the
-   message followed by the cutover's result and receipt path. With
+6. A stopped conversation returns to its original foreground shell. If the
+   pane is gone, the same Kitty instance can open a new tab. An occupied
+   pane or changed owner prevents continuation. A lost reply is reported
+   as `unconfirmed` and is never retried automatically. With
    `--reboot` and a successful migration the conversations are written into
    a snapshot taken before they stopped and the host reboots; the restore
    after login resumes them with the message.
@@ -103,6 +105,4 @@ Managed CLI sessions hold a shared lock on `sinnix-agent-writers.lock` in
 the user runtime directory. The migration takes the exclusive lock after
 stopping the selected agents and releases it before continuation. A competing
 session makes the migration refuse to start. A manual launch during the copy
-exits with status 75. Before the first migration after upgrading, drain
-sessions started with older wrappers. Applications that write directly to
-the store outside the managed launchers still require their own quiescence.
+exits with status 75. Only the managed CLI holds the shared lock. Background children do not inherit it.

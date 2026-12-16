@@ -72,6 +72,9 @@ let
   # gets no scope: a version or help query, and each backend's
   # `helperInvocations` (its leading arguments). Every scope is a unit start
   # in the journal, and other programs start such helpers every few seconds.
+  # flock waits for just the launched CLI. Descendants cannot keep the
+  # descriptor alive after their parent exits.
+  agentWriter = ''${pkgs.util-linux}/bin/flock -sn -E 75 --close "''${XDG_RUNTIME_DIR:-/run/user/$UID}/sinnix-agent-writers.lock"'';
   mkAgentScopePrelude =
     {
       helperInvocations ? [ ],
@@ -82,16 +85,11 @@ let
       ) (agentHelperInvocations ++ helperInvocations);
     in
     ''
+      writer=()
       case "''${1:-} ''${2:-}" in
         ${helperPatterns}) ;;
         *)
-          # Keep a shared lock through exec. A migration must refuse if an
-          # agent was resumed after discovery or still owns the old store.
-          exec {writer_fd}>>"''${XDG_RUNTIME_DIR:-/run/user/$UID}/sinnix-agent-writers.lock"
-          if ! ${pkgs.util-linux}/bin/flock -sn "$writer_fd"; then
-            echo "Agent storage is moving. Resume after the cutover finishes." >&2
-            exit 75
-          fi
+          writer=(${agentWriter})
           case "$(< /proc/self/cgroup)" in
             ${runtimeDefaults.agentContainedCasePattern}) ;;
             *)
@@ -208,7 +206,7 @@ let
         # concurrent subagents accumulate under /tmp/claude-$UID and can
         # exhaust the workstation's bounded /tmp tmpfs.
         ${mkClaudeScratchPrelude profile}${mkClaudeLaunchArgs mcpConfigName workspaceAccess}
-        exec "$STATE/npm/bin/claude" "''${claude_args[@]}" "$@"
+        exec "''${writer[@]}" "$STATE/npm/bin/claude" "''${claude_args[@]}" "$@"
       '';
       executable = true;
       force = true;
@@ -236,7 +234,7 @@ let
         export no_proxy="$NO_PROXY"
       fi
 
-      exec "$STATE/npm/bin/codex" "$@"
+      exec "''${writer[@]}" "$STATE/npm/bin/codex" "$@"
     '';
     executable = true;
     force = true;
@@ -295,7 +293,7 @@ let
         ${ensureHermes}
         ${extraPrelude}
 
-        exec "$HERMES_INSTALL_DIR/venv/bin/${entrypoint}" "$@"
+        exec "''${writer[@]}" "$HERMES_INSTALL_DIR/venv/bin/${entrypoint}" "$@"
       '';
       executable = true;
       force = true;
@@ -304,6 +302,7 @@ in
 {
   inherit
     agentScopePrelude
+    agentWriter
     mkAgentScopePrelude
     codexHelperInvocations
     mkClaudeCodeWrapper

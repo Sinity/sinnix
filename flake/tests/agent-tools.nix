@@ -895,12 +895,17 @@ in
             }
             export XDG_RUNTIME_DIR="$TMPDIR"
             lock="$XDG_RUNTIME_DIR/sinnix-agent-writers.lock"
-            if ${pkgs.util-linux}/bin/flock -x "$lock" ${pkgs.bash}/bin/bash codex.sh resume fixture; then
+            if ${pkgs.util-linux}/bin/flock -x "$lock" ${scopePreludes.writer} true; then
               echo "Manual resume bypassed migration" >&2
               exit 1
             else
               test "$?" = 75
             fi
+            # A surviving child must not keep the migration out.
+            ${scopePreludes.writer} ${pkgs.bash}/bin/bash -c 'sleep 60 & echo $! > child.pid'
+            kill -0 "$(cat child.pid)"
+            ${pkgs.util-linux}/bin/flock -xn "$lock" true
+            kill "$(cat child.pid)"
             launch codex.sh scoped
             launch codex.sh scoped exec "fix the build"
             launch codex.sh scoped app-server
@@ -935,6 +940,7 @@ in
         {
           codex = backends.mkAgentScopePrelude { helperInvocations = backends.codexHelperInvocations; };
           other = backends.agentScopePrelude;
+          writer = backends.agentWriter;
         };
       # The launch route on this repository's own descriptor: the queued
       # command is the descriptor's exec inside its environment, in its pool,

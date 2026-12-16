@@ -270,8 +270,14 @@ def work_rows(runtime):
                                 "subtitle": f"{pane['title']} · {pane.get('cwd', '')}",
                             }
                         )
-    except errors:
-        rows.append({"id": "", "title": "Kitty inventory incomplete"})
+    except errors as error:
+        rows.append(
+            {
+                "id": "",
+                "title": "Kitty inventory incomplete",
+                "subtitle": single_line(str(error))[:200],
+            }
+        )
     try:
         snap = json.loads(
             call("agentctl", "job", "snapshot", "--limit", "40", "--json")
@@ -296,8 +302,14 @@ def work_rows(runtime):
             rows.append(
                 {"id": "", "title": f"{snap['omitted']['total']} more jobs in AgentCTL"}
             )
-    except errors:
-        rows.append({"id": "", "title": "AgentCTL unavailable"})
+    except errors as error:
+        rows.append(
+            {
+                "id": "",
+                "title": "AgentCTL unavailable",
+                "subtitle": single_line(str(error))[:200],
+            }
+        )
     return rows
 
 
@@ -883,13 +895,27 @@ def run_commands(commands):
     return None
 
 
+def active_writers(handle):
+    info = os.fstat(handle.fileno())
+    key = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+    owners = []
+    for line in Path("/proc/locks").read_text().splitlines():
+        fields = line.split()
+        if len(fields) >= 6 and fields[5] == key and fields[3] == "READ":
+            owners.append(f"PID {fields[4]}")
+    return ", ".join(owners) or "holder no longer visible"
+
+
 def migration_outcome(argv, runtime):
     try:
         with (runtime / "sinnix-agent-writers.lock").open("a") as writer_lock:
             try:
                 fcntl.flock(writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                return {"status": "not-started", "reason": "agent writer still active"}
+                return {
+                    "status": "not-started",
+                    "reason": f"agent writer still active: {active_writers(writer_lock)}",
+                }
             code = subprocess.run(
                 argv, stdin=subprocess.DEVNULL, pass_fds=(writer_lock.fileno(),)
             ).returncode

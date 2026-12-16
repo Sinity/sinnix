@@ -22,8 +22,8 @@ The toast goes through the notification daemon under the app name
 it through Do Not Disturb. The daemon draws below fullscreen windows, so when
 the focused window is fullscreen the compositor's own notice is shown as well.
 
-Every failure exits 0 with no output: a notification is never worth a blocked
-turn. The senders are started detached and not waited for.
+A failure to report idle status is logged to stderr. Notifications never
+block the turn. The senders are started detached and not waited for.
 """
 
 import json
