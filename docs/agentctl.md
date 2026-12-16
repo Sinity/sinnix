@@ -25,6 +25,19 @@ reopen a closed session explicitly. There is no dispatcher or restart loop.
 Claude receives the project guide on startup. Codex loads it from its
 checkout. Check nested instructions before editing in either CLI.
 
+`start` returns once the session has begun on its brief: a Claude owner's
+own transcript must record the brief within 90 seconds. A Codex owner has
+no session ID until it identifies, so for it only the screen is checked.
+If the CLI is waiting at a trust or permission prompt instead, `start`
+fails and names the prompt. agentctl never answers one: attach to decide,
+then resume with `--brief`. Every directory is trusted for Claude
+(`CLAUDE_CODE_SANDBOXED` in the launcher), so a trust prompt means a
+release stopped reading it. `ls` shows each owner's state: `starting`,
+`started` (the brief is in its transcript), `working` (it ran
+`agentctl agent identify`), `interactive`, `waiting at trust prompt` or
+`waiting at permission prompt`, `idle: brief not received` (a Claude owner
+without its brief after two minutes), or `not identified`.
+
 Nix installs Bash and Zsh completions. For an existing interactive shell,
 run `source <(agentctl completion zsh)` or `source <(agentctl completion bash)`.
 Tables highlight headings on terminals. Use `NO_COLOR=1` for plain output

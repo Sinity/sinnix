@@ -47,7 +47,10 @@ agentctl watch query
 agentctl attach archive
 ```
 
-Check the first screen for trust, login or permission requests. The operator
+`start` waits until the session has begun on its brief and fails naming any
+trust or permission prompt it sits at; `agentctl ls` shows each owner's
+state, including one waiting at a prompt or idle without its brief. Prompts
+are the operator's decision: report them, never answer them. The operator
 can steer in the native prompt with `attach`. Press Ctrl-b then d to detach.
 Exit the CLI itself to end it. `watch` attaches read-only. Never type blindly
 into a peer's terminal.

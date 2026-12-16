@@ -1,12 +1,14 @@
 """Run independent engineering owners in interactive, reattachable terminals."""
 
 import argparse
+import json
 import os
 import re
 import shutil
 import subprocess
 import time
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from .config import resolve_project
@@ -71,16 +73,16 @@ def metadata(owner):
             *tmux(owner),
             "display-message",
             "-p",
-            "#{pane_pid}\t#{session_attached}\t#{@harness}\t#{@session_ref}\t#{@reported}\t#{@scope}\t#{pane_current_path}",
+            "#{pane_pid}\t#{session_attached}\t#{@harness}\t#{@session_ref}\t#{@reported}\t#{@scope}\t#{session_created}\t#{pane_current_path}",
         ],
         capture_output=True,
         text=True,
     )
     if result.returncode or not result.stdout.strip():
         return None
-    pid, attached, harness, ref, reported, scope, cwd = result.stdout.rstrip(
+    pid, attached, harness, ref, reported, scope, created, cwd = result.stdout.rstrip(
         "\n"
-    ).split("\t", 6)
+    ).split("\t", 7)
     return {
         "owner": owner,
         "harness": harness,
@@ -89,6 +91,7 @@ def metadata(owner):
         "session": ref or None,
         "identified": reported == "yes",
         "scope": scope,
+        "created": int(created) if created.isdigit() else None,
         "cwd": cwd,
     }
 
@@ -98,7 +101,107 @@ def inventory():
         if path.is_socket():
             item = metadata(path.parent.name.removeprefix(PREFIX))
             if item:
+                item["state"] = state(item)
                 yield item
+
+
+# Text a CLI shows while it waits for a person. agentctl only reports these;
+# it never answers one (a trust or permission decision is the operator's).
+PROMPTS = (
+    ("trust", ("I trust this folder", "I trust these settings")),
+    (
+        "permission",
+        (
+            "Do you want to proceed?",
+            "Do you want to make this edit",
+            "Do you want to create",
+            "Would you like to run the following command",
+            "Allow command?",
+        ),
+    ),
+)
+# How long a briefed owner may take before its brief counts as not received.
+BRIEF_GRACE = 120
+
+
+def waiting_prompt(text: str) -> str | None:
+    for kind, markers in PROMPTS:
+        if any(marker in text for marker in markers):
+            return kind
+    return None
+
+
+def claude_transcript(ref: str | None) -> Path | None:
+    if not ref or not ref.startswith("claude-code:"):
+        return None
+    native = ref.removeprefix("claude-code:")
+    home = Path(
+        os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".config" / "claude"
+    )
+    return next(iter(sorted((home / "projects").glob(f"*/{native}.jsonl"))), None)
+
+
+def began(ref: str | None, owner: str, since: int | None) -> bool:
+    """Whether the owner's own transcript holds its brief, given after `since`.
+
+    The CLI writes a user message when the session actually takes the
+    prompt; a terminal that is merely running proves nothing.
+    """
+    path = claude_transcript(ref)
+    if path is None:
+        return False
+    marker = f"independent engineering owner {owner},"
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        if '"type":"user"' not in line.replace(" ", ""):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        content = (record.get("message") or {}).get("content")
+        if isinstance(content, list):
+            content = " ".join(
+                part.get("text", "") for part in content if isinstance(part, dict)
+            )
+        if not isinstance(content, str) or marker not in content:
+            continue
+        stamp = record.get("timestamp")
+        try:
+            moment = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+        except (AttributeError, ValueError):
+            moment = None
+        if since is None or moment is None or moment >= since - 5:
+            return True
+    return False
+
+
+def state(item, *, now: float | None = None, text: str | None = None) -> str:
+    """What the owner is doing, as far as its terminal and transcript show."""
+    if text is None:
+        try:
+            text = screen(item["owner"])
+        except (AgentError, OSError, subprocess.CalledProcessError):
+            text = ""
+    if kind := waiting_prompt(text):
+        return f"waiting at {kind} prompt"
+    if item["identified"]:
+        return "working"
+    if item["scope"] == "interactive":
+        return "interactive"
+    age = (now or time.time()) - (item.get("created") or 0)
+    if item["harness"] == "claude" and began(
+        item["session"], item["owner"], item.get("created")
+    ):
+        return "started"
+    if age < BRIEF_GRACE:
+        return "starting"
+    if item["harness"] == "claude":
+        return "idle: brief not received"
+    return "not identified"
 
 
 def prompt(args, owner):
@@ -294,7 +397,10 @@ def start(args, root):
     rows = []
     for owner in args.names:
         try:
-            rows.append(launch(args, owner, root))
+            row = launch(args, owner, root)
+            if not args.interactive and (args.brief or not args.resume):
+                acknowledge(row)
+            rows.append(row)
         except (
             OSError,
             ValueError,
@@ -310,6 +416,47 @@ def start(args, root):
                 f"{owner}: {reason}. Inspect agentctl ls before retrying"
             ) from error
     return rows
+
+
+ACKNOWLEDGE_SECONDS = 90
+
+
+def acknowledge(row, *, deadline: float = ACKNOWLEDGE_SECONDS, poll: float = 1.0):
+    """Return once the owner's session has begun on its brief.
+
+    A Claude owner's transcript must record the brief. A Codex owner has no
+    session ID until it identifies, so only its screen is checked. A prompt
+    on screen is reported, never answered.
+    """
+    owner = row["owner"]
+    started = time.monotonic()
+    end = started + deadline
+    while True:
+        try:
+            text = screen(owner)
+        except (AgentError, subprocess.CalledProcessError) as error:
+            raise RuntimeError(
+                f"the terminal ended before starting: {error}"
+            ) from error
+        if kind := waiting_prompt(text):
+            raise RuntimeError(
+                f"the session is waiting at a {kind} prompt and has not received "
+                f"its brief; agentctl attach {owner} to decide, then resume it "
+                f"with --brief"
+            )
+        if row["harness"] == "claude":
+            if began(row["session"], owner, row.get("created")):
+                row["state"] = "started"
+                return row
+        elif time.monotonic() - started >= min(deadline, 10):
+            row["state"] = "starting"
+            return row
+        if time.monotonic() >= end:
+            raise RuntimeError(
+                f"the session has not started on its brief after {deadline:.0f}s; "
+                f"agentctl peek {owner}"
+            )
+        time.sleep(poll)
 
 
 def screen(owner):
@@ -395,7 +542,7 @@ def dispatch(args, config, out):
             out.read(
                 rows,
                 "\n".join(
-                    f"{r['owner']}  {r['harness']}  {r['cwd']}  → agentctl attach {r['owner']}"
+                    f"{r['owner']}  {r['harness']}  {r.get('state', '-')}  {r['cwd']}  → agentctl attach {r['owner']}"
                     for r in rows
                 ),
             )
@@ -408,7 +555,7 @@ def dispatch(args, config, out):
                         "owner",
                         "CLI",
                         "clients",
-                        "identified",
+                        "state",
                         "scope",
                         "session",
                         "checkout",
@@ -418,7 +565,7 @@ def dispatch(args, config, out):
                             r["owner"],
                             r["harness"],
                             str(r["attached"]),
-                            "yes" if r["identified"] else "-",
+                            r["state"],
                             r["scope"],
                             r["session"] or "-",
                             r["cwd"],

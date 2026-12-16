@@ -110,6 +110,15 @@ let
   claudeConfigPrelude = ''
     # Keep the atomically replaced global JSON inside the persisted directory.
     export CLAUDE_CONFIG_DIR="''${CLAUDE_CONFIG_DIR:-$HOME/.config/claude}"
+    # Every directory is trusted (operator decision, 2026-12-16): no session
+    # or launched owner may stop at the folder-trust prompt. A trusted path
+    # in .claude.json does not cover them: inside a Git checkout the trust
+    # lookup stops at the checkout root, so every new worktree prompted.
+    # This variable makes the trust check pass for any directory; it grants
+    # no permissions. It is not a documented setting, and the runtime binary
+    # updates past the pinned release: if a release stops reading it,
+    # `agentctl ls` reports an owner waiting at the prompt as stalled.
+    export CLAUDE_CODE_SANDBOXED=1
   '';
 
   # Claude Code's scratch location and selected profile.
