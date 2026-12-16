@@ -109,7 +109,7 @@ def run(effort, prompt, schema, out, model=None):
                     "-C",
                     os.getcwd(),
                     "-m",
-                    model or "gpt-6.2-sol",
+                    model or "gpt-6.3-astra",
                     "-c",
                     f"model_reasoning_effort={effort}",
                     "-c",

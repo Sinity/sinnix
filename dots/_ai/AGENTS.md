@@ -84,6 +84,30 @@ state in notes, wrappers or registries.
   full database or build tree. Use `$TMPDIR`, not ad hoc permanent directories,
   but put worktrees under `/mnt/nvme-1tb/development/worktree/<name>`.
 
+## Model selection for delegated work
+
+- On the existing subscriptions, start substantive implementation, codebase
+  reasoning and architectural investigation with Codex GPT-6.3 Astra
+  Medium. Escalate to High for a concrete difficult judgment; reserve Max
+  or Persistent for exceptional work. Use cheaper models for mechanical
+  scouting, classification and coordination, not for decisions they cannot
+  independently verify.
+- Prefer Gemini 4 Neon Medium for bounded independent read-only audits and
+  High for difficult adversarial or cross-cutting audits. Do not ordinarily
+  assign it edits or delivery. Claude Opus 5.5 is the other general-purpose
+  engineering choice; consider Fable 5.2 for hard design or reasoning when
+  exposed by the subscribed harness. Preserve independent model diversity
+  for consequential reviews instead of having the implementer review itself.
+- Select model, reasoning effort, harness and billing route deliberately at
+  dispatch, checking what the native harness actually supports. Do not
+  silently fall back to paid API/credits or increase spending. These are
+  dated preferences (2026-12-16), not permanent capability rankings.
+  Reassess on model, plan or workload changes using actual completed work
+  and rework per subscription allowance; API-equivalent prices are not
+  included-usage costs. Update this section and affected native defaults
+  when a better allocation is established. See the orchestrate skill's
+  model-landscape reference for attribution and trials.
+
 ## Evidence, privacy and communication
 
 - Lead with results, use ordinary precise words, distinguish observations from

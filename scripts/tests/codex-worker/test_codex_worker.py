@@ -246,4 +246,4 @@ def test_failed_attempt_clears_old_success_and_never_relaunches(
     assert (out / "stderr.log").read_text() == "private-stale-stderr\nprivate-stderr\n"
     assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in out.iterdir())
     [call] = invocations(tmp_path)
-    assert call["args"][call["args"].index("-m") + 1] == "gpt-6.2-sol"
+    assert call["args"][call["args"].index("-m") + 1] == "gpt-6.3-astra"

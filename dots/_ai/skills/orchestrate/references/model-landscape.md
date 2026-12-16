@@ -1,6 +1,8 @@
 # Model allocation and attribution
 
-The table in `../SKILL.md` gives starting assignments, not capability rankings.
+The shared operator instructions (`../../../AGENTS.md`, Model selection for
+delegated work) own the dated model preferences. They are starting assignments,
+not capability rankings.
 Choose from the decisions that remain open, the size of the implementation,
 the evidence available, and the authority the worker needs. Writing the
 specification is part of the work; count it when comparing choices.
@@ -22,6 +24,13 @@ specification is part of the work; count it when comparing choices.
 - Do not restart a running agent only to change its recorded model.
 
 ## Before dispatch
+
+Check the provider's current subscribed model catalog and supported effort
+levels. Use the native harness's model identifier, not a guessed alias.
+Keep requested and observed model and effort distinct; if the preferred model
+is unavailable, select an eligible alternative within the operator's budget
+and report the substitution. Never silently shift from included usage to paid
+credits or API billing. A review assignment should be explicitly read-only.
 
 Revalidate any design or allocation judgment already recorded on the task
 against current code; note the evidence and open choices in a dated task note.
@@ -52,6 +61,14 @@ repetition without a new diagnosis does not justify another retry or a higher
 effort.
 
 ## Allocation trials
+
+Revisit the dated preferences after a material model release, quota or price
+change, availability change, or repeated evidence of a capability mismatch.
+Use Polylogue's native token usage and quota snapshots where available; separate
+uncached and cached input, output including reasoning, wall time, verification
+and downstream rework. Quota reports are account-wide and may be rounded:
+isolate consumption before attributing it to a worker. Do not derive an exact
+subscription tariff from API-equivalent prices or a promotional usage ratio.
 
 Test an allocation rule on work already worth doing, recorded in the owning
 task rather than a separate ledger. A trial needs one decision it could

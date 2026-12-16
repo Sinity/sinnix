@@ -5,13 +5,13 @@
 # MCP servers are merged from the registry into the generated system config.
 # Codex's writable log and database paths come from the workstation layout.
 
-model = "gpt-6-luna"
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 approval_policy = "never"
 sandbox_mode = "danger-full-access"
 project_doc_max_bytes = 262144
 project_doc_fallback_filenames = ["CLAUDE.md"]
-plan_mode_reasoning_effort = "xhigh"
+plan_mode_reasoning_effort = "high"
 
 # The subscription client uses the OpenAI tunnel. General shell tools keep
 # their ordinary egress rather than inheriting that model-specific proxy.
@@ -79,7 +79,7 @@ max_wait_timeout_ms = 3600000
 enabled = true
 interrupt_message = true
 max_concurrent_threads_per_session = 24
-default_subagent_model = "gpt-6.2-sol"
+default_subagent_model = "gpt-6.3-astra"
 default_subagent_reasoning_effort = "medium"
 
 [agents.explorer]

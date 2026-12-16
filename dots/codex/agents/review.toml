@@ -1,8 +1,8 @@
 name = "review"
 description = "Read-only adversarial reviewer that cites exact evidence and tests the strongest counterclaim."
 
-model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 
 # A role file cannot narrow the sandbox: Codex applies only the model,
 # instruction, feature and skill keys of a role and keeps the parent session's

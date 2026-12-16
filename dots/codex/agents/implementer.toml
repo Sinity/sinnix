@@ -1,8 +1,8 @@
 name = "implementer"
 description = "Implements a coherent change for the engineering owner who delegated it."
 
-model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 
 developer_instructions = """
 Implement the assigned outcome in the project's integration checkout.
