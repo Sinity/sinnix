@@ -187,7 +187,10 @@ def main():
         and os.environ.get("SINNIX_OWNER")
         and payload.get("session_id")
     ):
-        start_detached(["agentctl", "agent", "idle", str(payload["session_id"])])
+        try:
+            start_detached(["agentctl", "agent", "idle", str(payload["session_id"])])
+        except OSError as error:
+            print(f"Could not report idle agent: {error}", file=sys.stderr)
     if reason is None:
         return
     label = "Codex" if name == "codex" else "Claude Code"

@@ -880,13 +880,13 @@ def run_commands(commands):
 
 def migration_outcome(argv, runtime):
     try:
-        with (runtime / "sinnix-agent-writers.lock").open("a") as lease:
+        with (runtime / "sinnix-agent-writers.lock").open("a") as writer_lock:
             try:
                 fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return {"status": "not-started", "reason": "agent writer still active"}
             code = subprocess.run(
-                argv, stdin=subprocess.DEVNULL, pass_fds=(lease.fileno(),)
+                argv, stdin=subprocess.DEVNULL, pass_fds=(writer_lock.fileno(),)
             ).returncode
     except OSError as error:
         return {"status": "not-started", "reason": error.strerror}

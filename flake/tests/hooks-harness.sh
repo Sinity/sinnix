@@ -186,6 +186,10 @@ expect_notice() {
     sleep 0.05
     waited=$((waited + 1))
   done
+  if ! test -s "$test_root/notice"; then
+    echo "No desktop notification for $1 ($2)" >&2
+    exit 1
+  fi
   grep -qxF -- "$1" "$test_root/notice"
   grep -qxF -- "$2" "$test_root/notice"
   grep -qxF -- '--app-name=agent-attention' "$test_root/notice"

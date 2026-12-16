@@ -85,7 +85,7 @@ let
       case "''${1:-} ''${2:-}" in
         ${helperPatterns}) ;;
         *)
-          # Keep a shared lease through exec. A migration must refuse if an
+          # Keep a shared lock through exec. A migration must refuse if an
           # agent was resumed after discovery or still owns the old store.
           exec {writer_fd}>>"''${XDG_RUNTIME_DIR:-/run/user/$UID}/sinnix-agent-writers.lock"
           if ! ${pkgs.util-linux}/bin/flock -sn "$writer_fd"; then
