@@ -108,7 +108,10 @@ in
       # a stopped session and while a process still works in it.
       checks.claude-session-scratch = mkRuntimeCheck system {
         name = "claude-session-scratch";
-        nativeBuildInputs = [ inputs.nixpkgs.legacyPackages.${system}.python3 ];
+        nativeBuildInputs = with inputs.nixpkgs.legacyPackages.${system}; [
+          python3
+          gitMinimal
+        ];
         script = ''
           python3 ${./claude_session_scratch.py} ${../../dots/claude/hooks/sessionend-scratch.py}
         '';

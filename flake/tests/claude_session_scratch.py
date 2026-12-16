@@ -63,9 +63,6 @@ class SessionScratch(unittest.TestCase):
         )
 
     def test_a_checkout_with_work_only_here_keeps_the_session(self):
-        """Breaks if ending a session deletes uncommitted work, or commits on
-        no branch, in a checkout made inside its scratch; or keeps a checkout
-        whose work is on a branch."""
         checkout = self.trees[ENDED][1] / "checkout"
         checkout.mkdir()
         self.git(checkout, "init", "-q", "-b", "master")
@@ -85,6 +82,59 @@ class SessionScratch(unittest.TestCase):
 
         self.git(checkout, "branch", "kept-work")
         hook.remove_ended(self.base, wait=0)
+        self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
+        self.assertIn(
+            "commits not on a remote", (self.base / ".ended" / ENDED).read_text()
+        )
+
+    def origin(self):
+        origin = self.root / "origin"
+        origin.mkdir()
+        self.git(origin, "init", "-q", "-b", "master")
+        (origin / "file").write_text("base")
+        self.git(origin, "add", "file")
+        self.git(origin, "commit", "-qm", "published")
+        return origin
+
+    def test_clone_keeps_unpushed_side_branch_until_published(self):
+        origin = self.origin()
+        clone = self.trees[ENDED][1] / "checkout"
+        self.git(self.root, "clone", "-q", origin, clone)
+        self.git(clone, "switch", "-c", "topic")
+        (clone / "file").write_text("unique")
+        self.git(clone, "commit", "-qam", "local")
+        self.git(clone, "switch", "master")
+        self.end()
+        hook.remove_ended(self.base, wait=0)
+        self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
+        self.assertIn(
+            "commits not on a remote", (self.base / ".ended" / ENDED).read_text()
+        )
+        self.git(clone, "push", "origin", "topic")
+        hook.remove_ended(self.base, wait=0)
+        self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
+
+    def test_stash_keeps_clean_clone(self):
+        clone = self.trees[ENDED][0] / "checkout"
+        self.git(self.root, "clone", "-q", self.origin(), clone)
+        (clone / "file").write_text("unique")
+        self.git(clone, "stash", "push")
+        self.end()
+        hook.remove_ended(self.base, wait=0)
+        self.assertIn("local stash", (self.base / ".ended" / ENDED).read_text())
+        self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
+
+    def test_worktree_can_release_when_branch_survives_elsewhere(self):
+        origin = self.origin()
+        checkout = self.trees[ENDED][1] / "linked"
+        self.git(origin, "worktree", "add", "--detach", checkout)
+        self.git(checkout, "commit", "--allow-empty", "-qm", "detached")
+        self.end()
+        hook.remove_ended(self.base, wait=0)
+        self.assertTrue(checkout.exists())
+        self.git(checkout, "branch", "saved")
+        hook.remove_ended(self.base, wait=0)
+        self.git(origin, "rev-parse", "--verify", "saved")
         self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
 

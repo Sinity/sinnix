@@ -39,10 +39,14 @@ priority, so the session's exit never waits on a deletion. The remover waits
 up to ten minutes while a process still carries the session's
 `CLAUDE_CODE_SESSION_ID` or works inside its directories, then renames each
 tree into `claude-<uid>/.released/` and deletes it. A tree still held after
-that stays recorded as ended and goes at the next session's end. A Git
-checkout inside the trees with uncommitted changes, or with commits on no
-branch or remote, likewise keeps them recorded as ended until that work is
-committed; so does a checkout Git cannot answer for.
+that stays recorded as ended and goes at the next session's end. The end marker records the checkout and reason when Git cannot
+confirm that removal is safe. Uncommitted work keeps both trees. When the
+common Git directory is inside either tree, a stash or any commit on HEAD
+or another ref unreachable from remote-tracking refs keeps the session.
+Remote-tracking refs describe the last observed remote state. The hook does
+not contact the remote to verify its current contents. A linked worktree
+can go when its commits remain on branches or remote
+refs in the surviving repository.
 
 A session that never reaches its end hook (killed, crashed) remains resumable
 and keeps its scratch. Once it resumes and ends, the hook removes the trees.
