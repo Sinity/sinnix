@@ -1,4 +1,4 @@
-"""Build output of the checkouts under the worktree roots.
+"""Build output of the checkouts under the worktree roots and in the compiler cache.
 
 A report of what each checkout's build output occupies and when the checkout
 was last used, and an explicit removal of that output for checkouts idle long
@@ -6,6 +6,11 @@ enough. Only regenerable output is ever removed: named directories inside the
 checkout that Git ignores and tracks nothing in, and the checkout's own Cargo
 target in the compiler cache. Sources, the Git state and the checkout itself
 stay.
+
+Every target in the compiler cache counts against the space bound, wherever
+its checkout lives: a project's main checkout, or a checkout an agent made in
+its session scratch. A checkout reached only through its cache marker offers
+just that cache entry; its in-tree directories are not judged.
 """
 
 from __future__ import annotations
@@ -52,6 +57,39 @@ def worktree_roots(config: Config) -> list[Path]:
         if row.get("workspace")
     }
     return sorted(roots) or [DEFAULT_ROOT]
+
+
+def cache_checkouts() -> list[Path]:
+    """Existing checkouts that own a target in this user's compiler cache.
+
+    Only an entry whose marker is a regular file naming an absolute path that
+    hashes to the entry's own name is trusted, as `sinnix-cargo-target`
+    requires before retiring it. A checkout path that is gone is left to the
+    selector's orphan release.
+    """
+    parent = cargo_cache_root() / str(os.getuid())
+    try:
+        entries = list(parent.iterdir())
+    except OSError:
+        return []
+    found = set()
+    for entry in entries:
+        key = entry.name.removeprefix(".evicting.")
+        marker = entry / "checkout"
+        try:
+            if entry.is_symlink() or marker.is_symlink() or not marker.is_file():
+                continue
+            text = marker.read_bytes().split(b"\n", 1)[0]
+        except OSError:
+            continue
+        checkout = Path(os.fsdecode(text))
+        if not checkout.is_absolute():
+            continue
+        if hashlib.sha256(text).hexdigest()[:32] != key:
+            continue
+        if checkout.is_dir() and not checkout.is_symlink():
+            found.add(checkout)
+    return sorted(found)
 
 
 def cargo_cache_entries(path: Path) -> list[Path]:
@@ -166,8 +204,13 @@ def report(
     paths: Sequence[Path] | None = None,
     now: datetime | None = None,
     measure: bool = True,
+    include_cache: bool | None = None,
 ) -> dict[str, Any]:
+    """List build output; ``include_cache`` (default: when no roots are
+    named) adds the checkouts known only by their compiler cache entry."""
     now = now or datetime.now(UTC)
+    if include_cache is None:
+        include_cache = not roots
     roots = list(roots) if roots else worktree_roots(config)
     checkouts = sorted(
         child
@@ -176,6 +219,15 @@ def report(
         for child in root.iterdir()
         if child.is_dir() and not child.is_symlink()
     )
+    cache_only: set[Path] = set()
+    if include_cache:
+        under_roots = {child.resolve() for child in checkouts}
+        cache_only = {
+            checkout
+            for checkout in cache_checkouts()
+            if checkout.resolve() not in under_roots
+        }
+        checkouts = sorted([*checkouts, *cache_only])
     if paths is not None:
         requested = {path.absolute() for path in paths}
         available = {child.absolute() for child in checkouts}
@@ -189,7 +241,8 @@ def report(
     rows = []
     for child in checkouts:
         resolved = child.resolve()
-        outputs = in_tree_outputs(child)
+        scope = "cache" if child in cache_only else "worktree"
+        outputs = in_tree_outputs(child) if scope == "worktree" else []
         cache = cargo_cache_entries(child)
         live = []
         if pids := processes.get(resolved):
@@ -228,7 +281,10 @@ def report(
         rows.append(
             {
                 "path": str(child),
-                "name": child.name,
+                # Main checkouts share a basename (`repo`); a cache-only row
+                # is named by its path.
+                "name": child.name if scope == "worktree" else str(child),
+                "scope": scope,
                 "identity": _identity(child),
                 "git": gitcmd.git_directories(child) is not None,
                 "outputs": items,
@@ -244,6 +300,7 @@ def report(
         )
     return {
         "roots": [str(root) for root in roots],
+        "include_cache": include_cache,
         "worktrees": rows,
     }
 
@@ -378,13 +435,18 @@ def expire(
         if apply:
             # Revalidate at removal: activity, the checkout's identity, and
             # which directories are still ignored, untracked output.
-            current = report(
-                config,
-                roots=[Path(root) for root in listing["roots"]],
-                paths=[Path(row["path"])],
-                now=now,
-                measure=False,
-            )["worktrees"][0]
+            try:
+                current = report(
+                    config,
+                    roots=[Path(root) for root in listing["roots"]],
+                    paths=[Path(row["path"])],
+                    now=now,
+                    measure=False,
+                    include_cache=listing["include_cache"],
+                )["worktrees"][0]
+            except BuildOutputError as error:  # the checkout or its marker went
+                kept.append({"name": row["name"], "reason": str(error)})
+                continue
             if current["live"] or current["identity"] != row["identity"]:
                 reason = "; ".join(current["live"]) or "checkout changed"
                 kept.append({"name": row["name"], "reason": reason})

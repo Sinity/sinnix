@@ -224,14 +224,16 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
         "--root",
         type=Path,
         action="append",
-        help="examine the checkouts in this directory instead of the "
-        "registered worktree roots (repeatable)",
+        help="examine only the checkouts in this directory instead of the "
+        "registered worktree roots and every checkout with a compiler cache "
+        "target (repeatable)",
     )
     output.add_argument(
         "--path",
         type=Path,
         action="append",
-        help="limit the report and any expiry to this checkout under a worktree root (repeatable)",
+        help="limit the report and any expiry to this checkout under a worktree "
+        "root or with a compiler cache target (repeatable)",
     )
     output.add_argument(
         "--expire-idle-days",

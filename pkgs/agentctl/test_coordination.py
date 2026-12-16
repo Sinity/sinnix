@@ -245,6 +245,45 @@ def test_output_paths_limit_both_the_report_and_removal(
     assert (chosen / "source.txt").exists() and (sibling / "target").exists()
 
 
+def test_targets_of_checkouts_outside_the_roots_count_against_the_bound(
+    config: Config,
+    worktrees: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Breaks if a target whose checkout lives outside every worktree root (a
+    main checkout, a checkout in session scratch) escapes the bound, or if
+    such a checkout loses anything but its compiler cache entry."""
+    monkeypatch.setattr(build_output, "worktree_roots", lambda _config: [worktrees])
+    elsewhere = tmp_path / "scratch" / "session" / "checkout"
+    shutil.copytree(worktrees / "old", elsewhere, symlinks=True)
+    old = time.time() - 40 * 86400
+    for path in [elsewhere, *elsewhere.rglob("*")]:
+        os.utime(path, (old, old))
+    entry = cache_entry(tmp_path, elsewhere, 40)
+    forged = cache_entry(tmp_path, tmp_path / "forged", 40)
+    (forged / "checkout").write_bytes(os.fsencode(elsewhere) + b"\n")
+
+    rows = {row["path"]: row for row in build_output.report(config)["worktrees"]}
+    assert rows[str(elsewhere)]["scope"] == "cache"
+    assert [item["kind"] for item in rows[str(elsewhere)]["outputs"]] == [
+        "cargo-cache"
+    ]
+    # Naming roots explicitly examines only those roots.
+    assert str(elsewhere) not in {
+        row["path"]
+        for row in build_output.report(config, roots=[worktrees])["worktrees"]
+    }
+
+    applied = build_output.expire(config, idle_days=30, apply=True)
+
+    assert not entry.exists()
+    assert forged.exists()  # a marker naming another checkout is not ours
+    assert (elsewhere / "target" / "artifact").exists()
+    assert (elsewhere / "source.txt").read_text() == "source"
+    assert str(elsewhere) in {item["worktree"] for item in applied["removed"]}
+
+
 def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(
     config: Config, worktrees: Path, fake_pueue: FakePueue, project_root: Path
 ) -> None:
