@@ -10,23 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 from agentctl import run
-from agentctl.limits import valid_timeout_seconds
-from agentctl.projects import load_project_adapter
-from conftest import write_project
 from test_run import outcome_of, user_manager, write_launch
 
 
 def test_declared_no_deadline_reaches_foreground_runner(tmp_path: Path) -> None:
-    root = write_project(tmp_path / "project")
-    descriptor = root / ".agentctl" / "project.toml"
-    descriptor.write_text(
-        descriptor.read_text()
-        + '\n[operations.streaming]\ndescription="stream"\nexec=["true"]\ntimeout_seconds=0\n'
-    )
-    assert load_project_adapter(root).operation("streaming").timeout_seconds == 0
-    assert valid_timeout_seconds(0, kind="declared-operation")
-    assert not valid_timeout_seconds(0, kind="agent")
-    assert not valid_timeout_seconds(False, kind="declared-operation")
     launch = write_launch(tmp_path, kind="declared-operation", timeout_seconds=0)
     assert run.main([str(launch)]) == 0
     payload = json.loads(launch.read_text())

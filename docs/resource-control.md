@@ -113,12 +113,10 @@ budget.
 
 ## Build memory and parallelism
 
-The shared agent tree and ordinary AgentCTL jobs have no default memory
-or swap ceiling. A swap ceiling can make a large anonymous build heap
-unswappable while desktop pages are still eligible for eviction. A shared
-soft memory limit can stall a supervisor on behalf of a child. Cargo
-selects its own worker count unless a caller or project specifies one.
-Explicit descriptor and invocation limits still apply. Direct agent shell
+The shared agent tree has no blanket memory or swap ceiling. Finite
+AgentCTL jobs get per-unit limits computed from available memory and
+successful attempts. Cargo selects its own worker count unless a caller
+or project specifies one. Tighter invocation limits still apply. Direct agent shell
 commands use the same pressure policy as builds. Their scopes cover argument
 expansion before exec, so a runaway shell can be stopped independently
 of the agent supervising it. Builds belong in declared operations.

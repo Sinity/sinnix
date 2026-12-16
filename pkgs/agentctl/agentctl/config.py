@@ -1,8 +1,7 @@
 """Where agentctl finds its projects and saved job output.
 
 The host renders `/etc/sinnix/agentctl.json`; `AGENTCTL_CONFIG` overrides the
-path for tests and checkouts under development. Absent both, the defaults
-below describe this workstation.
+path for tests and checkouts under development. Every host supplies its policy.
 """
 
 from __future__ import annotations
@@ -10,7 +9,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
@@ -21,7 +19,6 @@ from .projects import (
     ProjectAdapter,
     ProjectCatalog,
     ProjectConfigError,
-    ProjectOperation,
     load_project_adapter,
 )
 
@@ -38,8 +35,9 @@ class Config:
     event_spool: Path
     state_dir: Path
     agentctl_executable: str
+    resource_policy: Mapping[str, float]
     private_project_catalog: Path | None = None
-    resource_policy: Mapping[str, float] = field(default_factory=dict)
+    test_tmpfs: frozenset[tuple[str, str]] = frozenset()
     pools: Mapping[str, int] = field(default_factory=dict)
     # Every declared pool has its own agent-ctl-<pool>.slice; the host's
     # declaration also decides which of those slices oomd watches.
@@ -74,8 +72,9 @@ def default_state_dir() -> Path:
     return base / "agentctl"
 
 
-def _default(state_dir: Path | None = None) -> Config:
+def _default(policy, state_dir: Path | None = None) -> Config:
     return Config(
+        resource_policy=policy,
         project_roots=(),
         event_spool=Path("/realm/state/agentctl/events.jsonl"),
         state_dir=state_dir or default_state_dir(),
@@ -112,14 +111,10 @@ def _pools(value: Any) -> tuple[dict[str, int], dict[str, str], frozenset[str]]:
             raise ConfigError(f"pools has an invalid pueue group name: {name!r}")
         if not isinstance(declaration, Mapping):
             raise ConfigError(f"pools.{name} must be an object with `parallel`")
-        # A binary older than its configuration (a shell started before an
-        # activation) must keep working: an unknown field is a warning.
         unknown = set(declaration) - {"parallel", "disposable", "measurement"}
         if unknown:
-            print(
-                f"agentctl: pools.{name}: ignoring unknown field(s): "
-                + ", ".join(sorted(unknown)),
-                file=sys.stderr,
+            raise ConfigError(
+                f"pools.{name}: unknown field(s): " + ", ".join(sorted(unknown))
             )
         parsed[name] = _parallel(name, declaration.get("parallel"))
         if not isinstance(declaration.get("disposable", False), bool):
@@ -170,21 +165,22 @@ def _operation_settings(
     return parsed
 
 
-def bind_operation(
-    config: Config, project_id: str, operation: ProjectOperation
-) -> ProjectOperation:
-    """The operation as this host runs it: its settings over the descriptor's."""
-    role = config.operations.get(project_id, {}).get(operation.name, operation.pool)
-    if config.resource_policy:
-        if role not in config.pools:
-            role = "disposable"
-        return replace(operation, pool=role, timeout_seconds=0)
-    return replace(operation, pool=role)
+def operation_pool(config: Config, project_id: str, name: str) -> str:
+    return config.operations.get(project_id, {}).get(name, "disposable")
+
+
+def _test_tmpfs(value):
+    if not isinstance(value, dict) or not all(
+        project.isidentifier()
+        and isinstance(names, list)
+        and all(isinstance(op, str) and op.isidentifier() for op in names)
+        for project, names in value.items()
+    ):
+        raise ConfigError("test_tmpfs must map project IDs to operation lists")
+    return frozenset((project, op) for project, names in value.items() for op in names)
 
 
 def _policy(raw):
-    if raw is None:
-        return {}
     if (
         not isinstance(raw, dict)
         or set(raw) != {"headroom", "reserve", "protected_mib"}
@@ -216,8 +212,6 @@ def load_config(path: Path | None = None) -> Config:
     location = path or Path(os.environ.get("AGENTCTL_CONFIG") or DEFAULT_CONFIG_PATH)
     try:
         raw = json.loads(location.read_text())
-    except FileNotFoundError:
-        return replace(_default(), config_path=location)
     except (OSError, json.JSONDecodeError) as error:
         raise ConfigError(f"could not read {location}: {error}") from error
     if not isinstance(raw, Mapping):
@@ -227,7 +221,9 @@ def load_config(path: Path | None = None) -> Config:
         not isinstance(state_dir, str) or not state_dir.startswith("/")
     ):
         raise ConfigError("state_dir must be an absolute path")
-    config = _default(Path(state_dir) if state_dir else None)
+    config = _default(
+        _policy(raw.get("resource_policy")), Path(state_dir) if state_dir else None
+    )
     private_catalog = raw.get("private_project_catalog")
     if private_catalog is not None and (
         not isinstance(private_catalog, str) or not private_catalog.startswith("/")
@@ -288,7 +284,7 @@ def load_config(path: Path | None = None) -> Config:
         event_spool=_path(raw.get("event_spool"), "event_spool", config.event_spool),
         agentctl_executable=str(raw.get("agentctl") or config.agentctl_executable),
         private_project_catalog=private_catalog_path,
-        resource_policy=_policy(raw.get("resource_policy")),
+        test_tmpfs=_test_tmpfs(raw.get("test_tmpfs", {})),
         pools=pools,
         pool_measurement=pool_measurement,
         disposable_pools=disposable_pools,

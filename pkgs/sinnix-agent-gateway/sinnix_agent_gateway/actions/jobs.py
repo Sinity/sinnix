@@ -935,8 +935,7 @@ class ShellRunInput(MutationControls):
         default=None,
         ge=1,
         le=MAX_AGENT_TIMEOUT_SECONDS,
-        description="A runtime ceiling that kills the job. Omitted, it runs "
-        "until it finishes (a 7-day watchdog).",
+        description="Optional runtime ceiling. Disposable commands also observe the measured deadline.",
     )
     wait: bool = False
     wait_timeout_seconds: int = Field(default=5, ge=1, le=30)
@@ -971,7 +970,9 @@ def _shell_request_digest(inp: ShellRunInput) -> str:
     ).hexdigest()
 
 
-def _start_shell(runtime: Runtime, inp: ShellRunInput, pool: str) -> dict[str, Any]:
+def _start_shell(
+    runtime: Runtime, inp: ShellRunInput, pool: shell_pools.Pool
+) -> dict[str, Any]:
     project_id, workspace, _ = _workspace(runtime, inp.checkout)
     if any(not argument for argument in inp.argv):
         raise ProtocolError("invalid_request", "argv entries must be non-empty")
@@ -982,7 +983,7 @@ def _start_shell(runtime: Runtime, inp: ShellRunInput, pool: str) -> dict[str, A
         checkout_id=workspace or "default",
         argv=inp.argv,
         cwd=inp.cwd,
-        group=shell_pools.GROUPS[pool],
+        group=shell_pools.group(inp.argv, pool),
         timeout_seconds=inp.timeout_seconds,
         idempotency_key=runtime.launch_idempotency_key(
             "shell.run", inp.idempotency_key

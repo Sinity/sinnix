@@ -29,7 +29,6 @@ import os
 import shlex
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -53,8 +52,8 @@ from .build_output import BuildOutputError
 from .config import (
     Config,
     ConfigError,
-    bind_operation,
     load_config,
+    operation_pool,
     resolve_project,
 )
 from .github import GithubError
@@ -1058,32 +1057,16 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         return EXIT_OK
     project = _select_project(config, arguments.project, arguments.selector)
     rows = []
-    histories = (
-        resources.successes(
-            config, project.project_id, [op.name for op in project.operations]
-        )
-        if config.resource_policy
-        else {}
+    histories = resources.successes(
+        config, project.project_id, [op.name for op in project.operations]
     )
-    pools = launch.default_branch_pools(project)
     for operation in project.operations:
-        pool = pools.get(operation.name)
-        bound = bind_operation(
-            config,
-            project.project_id,
-            operation if pool is None else replace(operation, pool=pool),
-        )
-        policy = {}
-        if histories and config.pool_measurement.get(bound.pool) != "independent":
-            bounds = resources.derive(config.resource_policy, histories[bound.name])
-            policy = {"resources": vars(bounds), "timeout_seconds": bounds.deadline}
-        rows.append(
-            {
-                **bound.catalog_row(),
-                **policy,
-                "checkout_pool": operation.pool,
-            }
-        )
+        pool = operation_pool(config, project.project_id, operation.name)
+        row = {**operation.catalog_row(), "pool": pool, "timeout_seconds": 0}
+        if config.pool_measurement.get(pool) != "independent":
+            bounds = resources.derive(config.resource_policy, histories[operation.name])
+            row.update(resources=vars(bounds), timeout_seconds=bounds.deadline)
+        rows.append(row)
     if arguments.project_verb == "get":
         out.read({**project.catalog_row(), "operations": rows})
         return EXIT_OK

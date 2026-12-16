@@ -13,6 +13,7 @@
   systemd,
   libnotify,
   tmux,
+  util-linux,
   sinnix-lib,
   sinnix-phone-dispatcher,
   ...
@@ -34,6 +35,7 @@ let
     systemd
     libnotify
     tmux
+    util-linux
   ];
 in
 python3Packages.buildPythonApplication {

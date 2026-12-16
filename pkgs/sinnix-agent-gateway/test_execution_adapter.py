@@ -82,6 +82,7 @@ def root(tmp_path: Path) -> Path:
 @pytest.fixture
 def adapter(tmp_path: Path, root: Path) -> LocalJobs:
     config = Config(
+        resource_policy={"headroom": 2, "reserve": 0.05, "protected_mib": 0},
         project_roots=(root,),
         event_spool=tmp_path / "events.jsonl",
         state_dir=tmp_path / "state",
@@ -530,9 +531,7 @@ def test_remote_run_binding_reaches_job_owner(adapter, monkeypatch, shell):
     token = RUN_ID.set("wfr_fixture")
     try:
         if shell:
-            adapter.shell_start(
-                project_id="fixture", argv=["true"], group="disposable"
-            )
+            adapter.shell_start(project_id="fixture", argv=["true"], group="disposable")
         else:
             adapter.start(project_id="fixture", operation="verify")
     finally:

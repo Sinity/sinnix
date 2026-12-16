@@ -188,6 +188,7 @@
                 "openssh"
                 "beads-with-dolt"
                 "pueue"
+                "util-linux"
               ]
             ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies
             # Build-output eviction and checkout cleanup retire compiler

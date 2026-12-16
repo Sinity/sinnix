@@ -87,5 +87,7 @@ def test_a_declared_lane_is_taken_as_given() -> None:
     assert shell_pools.choose(["make", "all"], "long") == ("long", "declared")
 
 
-def test_each_lane_is_its_own_pueue_group() -> None:
-    assert shell_pools.GROUPS == {"quick": "disposable", "long": "codex"}
+def test_only_agent_sessions_can_use_the_independent_pool():
+    assert shell_pools.group(["make", "all"], "long") == "disposable"
+    assert shell_pools.group(["claude", "-p", "review"], "long") == "codex"
+    assert shell_pools.group(["claude"], "quick") == "disposable"

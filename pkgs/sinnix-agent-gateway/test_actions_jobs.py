@@ -62,6 +62,7 @@ def make_server(
     runtime = Runtime.create(config)
     fake = FakeJobs(
         config=Config(
+            resource_policy={"headroom": 2, "reserve": 0.05, "protected_mib": 0},
             project_roots=(),
             event_spool=tmp_path / "events.jsonl",
             state_dir=tmp_path / "agentctl",
@@ -874,7 +875,7 @@ def test_shell_run_starts_agent_clis_in_the_long_lane_and_reads_in_the_quick_one
             "agent-cli:claude",
         ),
         (["rg", "claude", "."], "auto", "disposable", "default"),
-        (["make", "all"], "long", "codex", "declared"),
+        (["make", "all"], "long", "disposable", "declared"),
     )
     for index, (argv, pool, group, reason) in enumerate(cases):
         started = call(

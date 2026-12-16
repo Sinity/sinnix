@@ -23,6 +23,7 @@ from agentctl.config import Config
 from agentctl.job_queries import JobError
 from agentctl.projects import load_project_adapter
 from agentctl.run import unit_for
+from conftest import TEST_POLICY
 
 # Child runners need the shared library after replacing the parent PYTHONPATH.
 CHILD_PYTHONPATH = os.pathsep.join(
@@ -375,7 +376,11 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
     log_path = tmp_path / "queue.log"
     job_id = "private-job"
     private_config = tmp_path / "agentctl.json"
-    private_config.write_text(json.dumps({"pools": {"normal": {"parallel": 1}}}))
+    private_config.write_text(
+        json.dumps(
+            {"resource_policy": TEST_POLICY, "pools": {"normal": {"parallel": 1}}}
+        )
+    )
     subprocess.run(["pueue", "group", "add", "normal"], check=True)
     subprocess.run(["pueue", "parallel", "-g", "normal", "1"], check=True)
     launch_path.write_text(
@@ -521,7 +526,7 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
     # workload; anything else is another program that happens to be queued.
     wrapper = tmp_path / "agentctl-run"
     wrapper.write_text(
-        f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={tmp_path / 'fixture.json'}\n"
+        f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={os.environ['AGENTCTL_CONFIG']}\n"
         f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
         f'exec {sys.executable} -m agentctl.run "$@"\n'
     )
@@ -556,6 +561,7 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
         )
     )
     config = Config(
+        resource_policy=TEST_POLICY,
         project_roots=(),
         event_spool=tmp_path / "events.jsonl",
         state_dir=tmp_path / "state",
@@ -814,12 +820,13 @@ def test_native_fixture_cleans_allocations_when_startup_fails(monkeypatch):
 
     monkeypatch.setattr(fixtures.tempfile, "mkdtemp", allocate)
     monkeypatch.setattr(fixtures.subprocess, "run", run)
+    monkeypatch.setattr(fixtures.subprocess, "Popen", run)
     daemon = fixtures.live_pueue.__wrapped__(monkeypatch)
     with pytest.raises(subprocess.CalledProcessError):
         next(daemon)
     assert len(allocated) == 2
     assert all(not path.exists() for path in allocated)
-    assert calls[-1] == ["pueue", "shutdown"]
+    assert calls == [["pueue", "status", "--json"], ["pueued"]]
 
 
 def test_add_passes_a_priority_before_the_command(
@@ -875,7 +882,7 @@ def test_clean_retains_an_unallocated_failure(
     failure_script = "#!/bin/sh\nexit 23\n"
     if prior_success:
         wrapper.write_text(
-            f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={tmp_path / 'fixture.json'}\n"
+            f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={os.environ['AGENTCTL_CONFIG']}\n"
             f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
             "unset PUEUE_GROUP\n"
             f'exec {sys.executable} -m agentctl.run "$@"\n'

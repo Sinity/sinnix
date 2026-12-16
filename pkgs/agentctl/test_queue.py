@@ -11,11 +11,13 @@ from pathlib import Path
 import pytest
 from agentctl import artifacts, job_queries, pueue
 from agentctl.config import Config
+from conftest import TEST_POLICY
 
 
 @pytest.fixture
 def config(tmp_path: Path) -> Config:
     return Config(
+        resource_policy=TEST_POLICY,
         project_roots=(),
         event_spool=tmp_path / "events.jsonl",
         state_dir=tmp_path / "state",

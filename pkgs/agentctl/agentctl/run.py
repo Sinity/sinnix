@@ -51,7 +51,7 @@ from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
-from . import artifacts, assignments, devenv, exclusion, pueue, resources, snapshots
+from . import artifacts, assignments, exclusion, pueue, resources, snapshots
 from .config import load_config
 from .launch_input import QueueInputError, read_input, secret_environment
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
@@ -157,10 +157,39 @@ def cancel_marker_for(log_path: object) -> Path:
 
 
 def _running_work_ends_soon(config: Any) -> bool:
-    # job_queries reads results through this module, so it is imported here.
-    from .job_queries import running_work_ends_within
-
-    return running_work_ends_within(config, exclusion.GATE_HORIZON_SECONDS)
+    """Only launched services can delay a measurement, never queued wrappers."""
+    patterns = [
+        f"{UNIT_PREFIX}-{unit_pool(pool)}-*.service"
+        for pool, role in config.pool_measurement.items()
+        if role == exclusion.YIELDS
+    ]
+    if not patterns:
+        return True
+    raw = _systemctl(
+        "show", "-p", "RuntimeMaxUSec,ExecMainStartTimestampMonotonic", *patterns
+    )
+    if raw is None:
+        return False
+    horizon = time.monotonic() + exclusion.GATE_HORIZON_SECONDS
+    # RuntimeMaxSec is set in whole seconds. systemctl prints a compound span.
+    factors = {"s": 1, "min": 60, "h": 3600, "d": 86400, "w": 604800}
+    for unit in raw.strip().split("\n\n"):
+        fields = dict(line.partition("=")[::2] for line in unit.splitlines())
+        start = fields.get("ExecMainStartTimestampMonotonic", "")
+        if not start or start == "0":
+            continue
+        span = fields.get("RuntimeMaxUSec", "")
+        if not start.isdecimal() or not span:
+            return False
+        end = int(start) / 1_000_000
+        for token in span.split():
+            part = re.fullmatch(r"(\d+)(s|min|h|d|w)", token)
+            if part is None:
+                return False
+            end += int(part[1]) * factors[part[2]]
+        if end > horizon:
+            return False
+    return True
 
 
 def _marker_targets(marker: Path, attempt: int) -> bool:
@@ -685,12 +714,6 @@ def sweep_ended_scratch() -> None:
         remove_scratch(path)
 
 
-def _private_test_tmpfs(launch: Mapping[str, Any]) -> bool:
-    return launch["operation"] == "gate_check" or (
-        launch["project_id"] == "polylogue" and launch["operation"] == "focused"
-    )
-
-
 def _service_command(
     launch: Mapping[str, Any],
     *,
@@ -727,7 +750,7 @@ def _service_command(
         *memory_properties,
         *unit_properties,
     ]
-    if _private_test_tmpfs(launch):
+    if environment.get("DEVKIT_SCRATCH") == "/dev/shm":
         # Nextest creates ephemeral databases here. The unit's private mount
         # dies with its namespace even on cancellation, timeout and OOM.
         properties.append("TemporaryFileSystem=/dev/shm:mode=1777")
@@ -1100,9 +1123,9 @@ def _run(
     if isinstance(head, str) and head:
         environment["AGENTCTL_CHECKOUT_HEAD"] = head
     environment["AGENTCTL_SCRATCH"] = str(scratch_dir)
-    environment["DEVKIT_SCRATCH"] = (
-        "/dev/shm" if _private_test_tmpfs(launch) else str(scratch_dir)
-    )
+    config = load_config()
+    private = (launch["project_id"], launch["operation"]) in config.test_tmpfs
+    environment["DEVKIT_SCRATCH"] = "/dev/shm" if private else str(scratch_dir)
     environment["TMPDIR"] = str(scratch_dir)
     assignment_dir = (
         assignments.directory_in(artifacts.root_for(declared_log_path))
@@ -1116,7 +1139,7 @@ def _run(
             log_path.write_text(f"could not prepare the assignment record: {error}\n")
             return refused(scratch_error=scratch_owner.cleanup())
         environment[assignments.ENVIRONMENT_VARIABLE] = str(assignment_dir)
-    if launch["operation"] == "build" and launch.get("source_snapshot"):
+    if launch.get("artifact") and launch.get("source_snapshot"):
         environment["AGENTCTL_BUILD_TREE"] = launch["source_snapshot"]["tree"]
         environment["AGENTCTL_BUILD_DIRECTORY"] = str(log_path.parent)
     argv = list(launch["argv"])
@@ -1135,19 +1158,23 @@ def _run(
     # How this pool meets a measurement; a job started inside one that holds
     # the shared lock borrows that share while it is live (exclusion).
     admission_start = time.monotonic()
-    config = load_config()
-    role = config.pool_measurement.get(pool or "", exclusion.INDEPENDENT)
+    role = (
+        config.pool_measurement.get(pool, exclusion.YIELDS)
+        if pool
+        else exclusion.INDEPENDENT
+    )
     bounds = None
     nested = bool(launch.get("inside_measure_share"))
-    if config.resource_policy and role != exclusion.INDEPENDENT:
+    if role != exclusion.INDEPENDENT:
         operation = launch["operation"]
         history = resources.successes(config, launch["project_id"], [operation])[
             operation
         ]
-        cold = bool(history.peaks) and devenv.cold_shell(
-            Path(launch["working_directory"]), argv, environment
+        bounds = resources.derive(
+            config.resource_policy,
+            history,
+            requested=launch["timeout_seconds"],
         )
-        bounds = resources.derive(config.resource_policy, history, cold=cold)
         constraints = launch.get("unit_properties", ())
         launch = {
             **launch,
@@ -1166,18 +1193,21 @@ def _run(
     with (
         open(log_path, "ab") as log,
         open(stdout_path, "ab") as stdout,
-        exclusion.held(
-            role,
-            cancelled=lambda: _marker_targets(marker, launch["attempt"]),
-            announce=announce,
-            nested=bool(launch.get("inside_measure_share")),
-            may_gate=lambda: _running_work_ends_soon(config),
-        ) as admitted,
+        # A waiting build must not hold a measurement share. Exclusive
+        # measurements already own the host, so never queue them behind
+        # reservations from builds waiting for that measurement to finish.
         resources.reserve(
-            bounds if admitted and not nested else None,
+            bounds if role == exclusion.YIELDS and not nested else None,
             cancelled=lambda: _marker_targets(marker, launch["attempt"]),
             announce=announce,
         ) as reserved,
+        exclusion.held(
+            role if reserved else exclusion.INDEPENDENT,
+            cancelled=lambda: _marker_targets(marker, launch["attempt"]),
+            announce=announce,
+            nested=nested,
+            may_gate=lambda: _running_work_ends_soon(config),
+        ) as admitted,
     ):
         admitted = admitted and reserved
         if lost_secrets:
@@ -1404,11 +1434,7 @@ def _run(
                 json.dumps(launch.get("environment") or {}, sort_keys=True).encode()
             ).hexdigest(),
         }
-    if (
-        outcome is Outcome.SUCCESS
-        and "AGENTCTL_BUILD_TREE" in environment
-        and result_path
-    ):
+    if outcome is Outcome.SUCCESS and launch.get("artifact") and result_path:
         if record.get("execution_receipt", {}).get("binding") != "snapshot":
             status = INCOMPLETE_EXIT_CODE
             record.update(

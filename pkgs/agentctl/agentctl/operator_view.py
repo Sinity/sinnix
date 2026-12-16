@@ -392,7 +392,11 @@ class Output:
         ):
             timeout = job.get("timeout_seconds")
             budget = (
-                "no runtime deadline"
+                "computed at admission"
+                if timeout == 0
+                and job.get("kind") == "declared-operation"
+                and not job.get("outcome")
+                else "no runtime deadline"
                 if timeout == 0
                 else f"{timeout}s"
                 if timeout is not None

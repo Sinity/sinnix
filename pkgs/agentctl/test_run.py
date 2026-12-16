@@ -32,7 +32,7 @@ from agentctl.run import (
     unit_description,
     unit_for,
 )
-from conftest import FakePueue, child_environment
+from conftest import TEST_POLICY, FakePueue, child_environment
 
 
 @pytest.fixture(autouse=True)
@@ -64,6 +64,9 @@ def declared_pools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     location.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
+                "event_spool": str(tmp_path / "events.jsonl"),
+                "test_tmpfs": {"fixture": ["gate_check"], "test_project": ["focused"]},
                 "pools": {
                     pool: {
                         "parallel": 1,
@@ -74,7 +77,7 @@ def declared_pools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
                         }.get(pool, "yields"),
                     }
                     for pool in DECLARED_POOLS
-                }
+                },
             }
         )
     )
@@ -713,10 +716,11 @@ def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
     for attempt in (1, 2):
         assert main([launch_path]) == 0
         argv = fake_systemd.run_argv()
-        assert f"--unit={unit_for(launch_path, 'normal')}" in argv
-        assert f"--slice={run_module.pool_slice('normal')}" in argv
+        assert f"--unit={unit_for(launch_path, 'disposable')}" in argv
+        assert f"--slice={run_module.pool_slice('disposable')}" in argv
         boundary = argv.index("--")
         assert [value for value in argv[:boundary] if value.startswith("Memory")] == [
+            "MemoryHigh=2147483648",
             "MemoryMax=2147483648",
             "MemorySwapMax=0",
         ]
@@ -2472,9 +2476,9 @@ def test_only_declared_limits_and_cargo_parallelism(
 
     settings = [a for a in fake_systemd.run_argv() if a.startswith("--setenv=CARGO")]
     assert settings == expected
-    assert not any(
-        a.startswith(("MemoryMax=", "MemorySwapMax=")) for a in fake_systemd.run_argv()
-    )
+    bounds = outcome_of(tmp_path)["resources"]
+    assert f"MemoryMax={bounds['maximum']}M" in fake_systemd.run_argv()
+    assert "MemorySwapMax=0M" in fake_systemd.run_argv()
 
 
 def test_a_yielding_job_hands_its_share_to_jobs_it_starts(
@@ -2719,8 +2723,8 @@ def test_only_a_bound_oom_retries_once(
     "project,operation,private",
     [
         ("fixture", "gate_check", True),
-        ("polylogue", "focused", True),
-        ("polylogue", "exec", False),
+        ("test_project", "focused", True),
+        ("test_project", "exec", False),
         ("fixture", "focused", False),
     ],
 )
@@ -2741,3 +2745,50 @@ def test_ephemeral_databases_and_disk_targets(
     transient, disk = log_of(tmp_path).split()
     assert transient == ("/dev/shm" if private else disk)
     assert Path(disk).is_relative_to(tmp_path)
+
+
+def test_measurement_only_considers_admitted_units(monkeypatch, config):
+    from dataclasses import replace
+
+    from agentctl import run
+
+    host = replace(
+        config, pool_measurement={"work": "yields", "service": "independent"}
+    )
+    monkeypatch.setattr(run.time, "monotonic", lambda: 1300)
+
+    def ends(*durations):
+        def show(*args):
+            assert args[-1] == "agentctl-work-*.service"
+            return "\n\n".join(
+                f"RuntimeMaxUSec={duration}\nExecMainStartTimestampMonotonic=100000000"
+                for duration in durations
+            )
+
+        monkeypatch.setattr(run, "_systemctl", show)
+        return run._running_work_ends_soon(host)
+
+    assert ends()
+    assert ends("49min 59s")
+    assert not ends("49min 59s", "50min 1s")
+    assert not ends("infinity")
+
+
+def test_waiting_for_memory_does_not_block_measurement(
+    tmp_path, fake_systemd, fake_pueue, monkeypatch
+):
+    from contextlib import contextmanager
+
+    from agentctl import exclusion, resources
+
+    @contextmanager
+    def reserve(bounds, **kwargs):
+        assert bounds is not None
+        with exclusion.held(
+            exclusion.EXCLUSIVE, cancelled=lambda: True, announce=print
+        ) as acquired:
+            assert acquired
+        yield True
+
+    monkeypatch.setattr(resources, "reserve", reserve)
+    assert main([str(write_launch(tmp_path, pool="normal"))]) == 0

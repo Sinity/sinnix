@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from agentctl import exclusion, relief
 from agentctl.config import _pools
+from conftest import TEST_POLICY
 
 
 def test_rolling_and_current_stalls_must_coincide():
@@ -291,24 +292,22 @@ def test_invalid_resource_policy_is_refused(tmp_path):
         load_config(path)
 
 
-def test_a_field_this_binary_does_not_know_is_a_warning(tmp_path, capsys):
-    """An agentctl started before an activation reads the newer configuration.
-
-    On 2026-12-16 shells kept a binary that refused a new pool field, and
-    every agentctl call in them failed until they were restarted.
-    """
+def test_unknown_pool_field_is_refused(tmp_path):
     import json
 
     from agentctl.config import load_config
 
     path = tmp_path / "agentctl.json"
     path.write_text(
-        json.dumps({"pools": {"normal": {"parallel": 2, "future_field": 1}}})
+        json.dumps(
+            {
+                "resource_policy": TEST_POLICY,
+                "pools": {"fixture": {"parallel": 2, "future_field": 1}},
+            }
+        )
     )
-    assert load_config(path).pools == {"normal": 2}
-    assert "pools.normal: ignoring unknown field(s): future_field" in (
-        capsys.readouterr().err
-    )
+    with pytest.raises(ValueError, match="future_field"):
+        load_config(path)
 
 
 def test_a_group_pushed_into_swap_still_counts(tmp_path):

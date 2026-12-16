@@ -147,7 +147,7 @@ def test_wait_separates_memory_admission_from_command(config, monkeypatch, capsy
     assert "admission 270.0s, runtime 30s (3.0× median" in capsys.readouterr().err
 
 
-def test_waiting_cold_job_drains_before_later_small_job(tmp_path, monkeypatch):
+def test_waiting_first_job_drains_before_later_small_job(tmp_path, monkeypatch):
     monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
     first = resources.derive(POLICY, resources.History())
     small = resources.derive(POLICY, resources.History((10,), (2,)))
@@ -180,3 +180,34 @@ def test_cancelled_admission_is_not_command_time(capsys):
         }
     )
     assert "admission 600.0s, runtime unknown" in capsys.readouterr().err
+
+
+def test_caller_ceiling_applies_to_first_and_measured_commands():
+    from agentctl.resources import History, derive
+    from conftest import TEST_POLICY
+
+    history = History((20,), (8,))
+    assert derive(TEST_POLICY, History(), requested=5).deadline == 5
+    assert derive(TEST_POLICY, history, requested=5).deadline == 5
+    assert derive(TEST_POLICY, history, requested=30).deadline == 16
+
+
+def test_contended_admission_waits_in_kernel_and_can_cancel(tmp_path, monkeypatch):
+    import fcntl
+
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    bounds = resources.derive(POLICY, resources.History())
+    with (tmp_path / "admission.lock").open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with resources.reserve(
+            bounds, cancelled=lambda: True, announce=print
+        ) as admitted:
+            assert not admitted
+
+        def release():
+            fcntl.flock(held, fcntl.LOCK_UN)
+            return False
+
+        with resources.reserve(bounds, cancelled=release, announce=print) as admitted:
+            assert admitted
+            assert len(list(tmp_path.glob("reservation-*"))) == 1

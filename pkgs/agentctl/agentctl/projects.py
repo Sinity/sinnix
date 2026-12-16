@@ -1,7 +1,7 @@
 """Project descriptors: the one thing agentctl owns outright.
 
 A descriptor (`.agentctl/project.toml`) declares what a project's operations
-mean — argv, pool, result contract, timeout, checkout policy — and
+mean — argv, result contract, checkout policy — and
 how to enter its environment. Everything else (queueing, worktrees, review,
 tasks) belongs to pueue, Git, GitHub and Beads.
 """
@@ -20,19 +20,13 @@ import tomllib
 
 from .environment import build_environment, managed_cargo_target, valid_unset_name
 from .launch_input import supported_unit_property
-from .limits import (
-    DECLARABLE_RESULT_KINDS,
-    MAX_DECLARED_OPERATION_TIMEOUT_SECONDS,
-    valid_timeout_seconds,
-)
+from .limits import DECLARABLE_RESULT_KINDS
 
 
 class ProjectConfigError(ValueError):
     """The descriptor is missing or violates the schema-1 contract."""
 
 
-# pueue's group name grammar; the value passes through as the pueue group.
-_POOL_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
 _ENVIRONMENT_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 CACHE_KINDS = frozenset({"none", "tree+environment"})
 # Where the command runs: the caller's checkout, or a recorded copy of it
@@ -74,9 +68,8 @@ _OPERATION_FIELDS = frozenset(
     {
         "description",
         "exec",
-        "pool",
+        "artifact",
         "result",
-        "timeout_seconds",
         "cache",
         "source",
         "scratch",
@@ -198,9 +191,8 @@ class ProjectOperation:
     name: str
     description: str
     command: tuple[str, ...]
-    pool: str = "disposable"
+    artifact: str | None = None
     result: str = "exit"
-    timeout_seconds: int = 0
     cache: str = "none"
     source: str = "checkout"
     scratch: str = "nvme"
@@ -220,9 +212,8 @@ class ProjectOperation:
             "name": self.name,
             "description": self.description,
             "command": list(self.command),
-            "pool": self.pool,
+            "artifact": self.artifact,
             "result": self.result,
-            "timeout_seconds": self.timeout_seconds,
             "cache": self.cache,
             "source": self.source,
             "scratch": self.scratch,
@@ -384,23 +375,10 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
             definition.get("environment", {}), f"operations.{name}.environment"
         )
     }
-    if "pool" in definition:
-        pool = definition["pool"]
-        if not isinstance(pool, str) or not _POOL_NAME.fullmatch(pool):
-            raise ProjectConfigError(f"operations.{name}.pool is invalid")
-        fields["pool"] = pool
     if "result" in definition:
         if definition["result"] not in DECLARABLE_RESULT_KINDS:
             raise ProjectConfigError(f"operations.{name}.result is invalid")
         fields["result"] = definition["result"]
-    if "timeout_seconds" in definition:
-        timeout_seconds = definition["timeout_seconds"]
-        if not valid_timeout_seconds(timeout_seconds, kind="declared-operation"):
-            raise ProjectConfigError(
-                f"operations.{name}.timeout_seconds must be 0 (no runtime deadline) or between 1 and "
-                f"{MAX_DECLARED_OPERATION_TIMEOUT_SECONDS}"
-            )
-        fields["timeout_seconds"] = timeout_seconds
     properties = _optional_string_list(
         definition.get("unit_properties"), f"operations.{name}.unit_properties"
     )
@@ -436,8 +414,16 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
             if not isinstance(definition[flag], bool):
                 raise ProjectConfigError(f"operations.{name}.{flag} must be a boolean")
             fields[flag] = definition[flag]
-    if name == "build" and command == ("cargo", "xtask", "build"):
-        fields.update(result="json", source="snapshot")
+    if "artifact" in definition:
+        if (
+            definition["artifact"] != "rust-binary"
+            or fields.get("result") != "json"
+            or fields.get("source") != "snapshot"
+        ):
+            raise ProjectConfigError(
+                f"operations.{name}.artifact requires rust-binary, a snapshot and a JSON result"
+            )
+        fields["artifact"] = definition["artifact"]
     return ProjectOperation(
         name=name,
         description=description,

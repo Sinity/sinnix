@@ -8,6 +8,7 @@ import json
 import math
 import os
 import statistics
+import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
@@ -141,29 +142,35 @@ class Bounds:
             if (
                 name in limits
                 and size != "infinity"
-                and _memory_limit_bytes(size) < limits[name] * 2**20
+                and _memory_limit_bytes(size) <= _memory_limit_bytes(properties[name])
             ):
                 properties[name] = size
+        if _memory_limit_bytes(properties["MemoryHigh"]) > _memory_limit_bytes(
+            properties["MemoryMax"]
+        ):
+            properties["MemoryHigh"] = properties["MemoryMax"]
         return tuple(f"{name}={size}" for name, size in properties.items())
 
 
-def derive(policy, history, *, cold=False):
+def derive(policy, history, *, requested=0):
     available = budget(policy)
     factor = policy["headroom"]
-    if cold or not history.peaks:
-        reason = "cold Nix shell" if cold else "first run"
+    if not history.peaks:
         return Bounds(
             available,
             available,
             available,
-            0,
-            f"{reason} alone, budget {available} MiB, no deadline",
+            requested,
+            f"first run alone, budget {available} MiB, "
+            + (f"caller deadline {requested}s" if requested else "no deadline"),
         )
     expected = min(available, math.ceil(statistics.median(history.peaks)))
     largest = max(history.peaks)
     longest = max(history.durations)
     maximum = math.ceil(largest * factor)
     deadline = math.ceil(longest * factor)
+    if requested:
+        deadline = min(deadline, requested)
     return Bounds(
         available,
         expected,
@@ -184,18 +191,34 @@ def reserve(bounds, *, cancelled, announce):
     root = exclusion.lock_directory()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     demand = bounds.expected
-    waiting = False
     with (root / "admission.lock").open("a") as gate:
-        # Keep our place while admitted units drain. Otherwise a steady
-        # stream of smaller jobs can starve the first cold realization.
-        while not exclusion._try(gate.fileno(), fcntl.LOCK_EX):
-            if cancelled():
-                yield False
-                return
-            if not waiting:
-                announce("waiting for memory admission\n")
-                waiting = True
-            time.sleep(exclusion.POLL_SECONDS)
+        # Sleep in the kernel's lock queue instead of repeatedly racing newer
+        # arrivals. flock shares our open file description, so its exit leaves
+        # the lock with us and we can interrupt the wait on cancellation.
+        fd = gate.fileno()
+        if not exclusion._try(fd, fcntl.LOCK_EX):
+            announce("waiting for memory admission\n")
+            with subprocess.Popen(
+                ["flock", "--exclusive", str(fd)], pass_fds=(fd,)
+            ) as waiter:
+                try:
+                    while waiter.poll() is None:
+                        if cancelled():
+                            waiter.terminate()
+                            waiter.wait()
+                            yield False
+                            return
+                        try:
+                            waiter.wait(timeout=exclusion.POLL_SECONDS)
+                        except subprocess.TimeoutExpired:
+                            continue  # Check the cancellation marker while still queued.
+                    if waiter.returncode:
+                        raise subprocess.CalledProcessError(
+                            waiter.returncode, waiter.args
+                        )
+                finally:
+                    if waiter.poll() is None:
+                        waiter.kill()
         waiting = False
         while True:
             used = 0

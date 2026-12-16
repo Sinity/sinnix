@@ -28,7 +28,7 @@ OWNER = "systemd-jobs"
 JOB_LIST_ORDERING = "created_at_desc_task_id_desc"
 DEFAULT_CHECKOUT = "default"
 SHELL_OPERATION = "shell"
-SHELL_GROUPS = frozenset(shell_pools.GROUPS.values())
+SHELL_GROUPS = shell_pools.GROUPS
 MAX_LOG_BYTES = 262_144
 
 

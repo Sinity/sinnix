@@ -324,28 +324,3 @@ def test_directory_link_target_edits_invalidate_the_environment(workdir):
     before = devenv.cache_key(tree, INPUTS, "fixture")
     source.write_text("after")
     assert devenv.cache_key(tree, INPUTS, "fixture") != before
-
-
-def test_cold_shell_admission_tracks_locked_script_and_profile(workdir):
-    from agentctl import resources
-
-    tree, _ = workdir
-    argv = ["agentctl-devenv", *[f"--input={name}" for name in INPUTS], "--", "true"]
-    policy = {"protected_mib": 0, "headroom": 2, "reserve": 0.05}
-    history = resources.History((65,), (0.62,))
-
-    def bounds():
-        return resources.derive(
-            policy, history, cold=devenv.cold_shell(tree, argv, os.environ)
-        )
-
-    first = bounds()
-    assert first.deadline == 0 and first.expected == first.budget
-    script = devenv.realize(tree, INPUTS)
-    assert bounds().deadline == 2
-    assert not devenv.cold_shell(tree, ["other"], os.environ)
-    script.with_suffix(".profile").unlink()
-    assert bounds().deadline == 0
-    devenv.realize(tree, INPUTS)
-    (tree / "flake.lock").write_text("changed")
-    assert bounds().deadline == 0

@@ -13,7 +13,7 @@ import pytest
 from agentctl import build_output, cli, job_queries, launch
 from agentctl.config import Config
 from agentctl.projects import ProjectConfigError, load_project_adapter
-from conftest import FakePueue, read_launch
+from conftest import TEST_POLICY, FakePueue, read_launch
 
 
 def announced(project_root: Path):
@@ -85,6 +85,7 @@ def test_second_caller_of_an_announced_operation_is_told_who_holds_it(
     location.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "state_dir": str(config.state_dir),
                 "event_spool": str(config.event_spool),
@@ -272,9 +273,7 @@ def test_targets_of_checkouts_outside_the_roots_count_against_the_bound(
 
     rows = {row["path"]: row for row in build_output.report(config)["worktrees"]}
     assert rows[str(elsewhere)]["scope"] == "cache"
-    assert [item["kind"] for item in rows[str(elsewhere)]["outputs"]] == [
-        "cargo-cache"
-    ]
+    assert [item["kind"] for item in rows[str(elsewhere)]["outputs"]] == ["cargo-cache"]
     # Naming roots explicitly examines only those roots.
     assert str(elsewhere) not in {
         row["path"]
@@ -290,7 +289,9 @@ def test_targets_of_checkouts_outside_the_roots_count_against_the_bound(
     assert str(elsewhere) in {item["worktree"] for item in applied["removed"]}
 
 
-def outside_checkout(tmp_path: Path, worktrees: Path, age_days: float) -> tuple[Path, Path]:
+def outside_checkout(
+    tmp_path: Path, worktrees: Path, age_days: float
+) -> tuple[Path, Path]:
     """A checkout outside every root, such as a project's main checkout."""
     checkout = tmp_path / "project" / "repo"
     shutil.copytree(worktrees / "old", checkout, symlinks=True)
@@ -353,6 +354,7 @@ def test_a_target_over_the_cap_goes_when_not_live_and_pressure_defers_removal(
     assert entry.exists() and deferred["removed"] == []
     assert any("I/O pressure" in item["reason"] for item in deferred["kept"])
     applied = build_output.expire(config, max_target_bytes=1, apply=True)
+    assert str(checkout) in {item["worktree"] for item in applied["removed"]}
     assert not entry.exists()
     assert (checkout / "source.txt").exists()
     waits = iter([50.0, 50.0, 2.0])

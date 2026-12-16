@@ -93,40 +93,6 @@ def read_launch_input(config: Config, task: Task) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def running_work_ends_within(
-    config: Config,
-    horizon_seconds: float,
-    *,
-    now: datetime | None = None,
-) -> bool:
-    """Whether every running job of a yielding pool is due to end within the horizon.
-
-    A job's declared deadline bounds how long it can still hold the shared
-    measurement lock; a job without one may hold it indefinitely. An
-    unreadable queue answers True, so a measurement keeps its preference.
-    """
-    from .exclusion import INDEPENDENT, YIELDS
-
-    try:
-        running = [
-            task for task in pueue.status().tasks.values() if task.status == "Running"
-        ]
-    except PueueError:
-        return True
-    moment = now or datetime.now(UTC)
-    for task in running:
-        if config.pool_measurement.get(task.group, INDEPENDENT) != YIELDS:
-            continue
-        launch = read_launch_input(config, task) or {}
-        timeout = launch.get("timeout_seconds")
-        if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout <= 0:
-            return False
-        elapsed = _age_seconds(task.started_at, moment)
-        if elapsed is None or timeout - elapsed > horizon_seconds:
-            return False
-    return True
-
-
 def _age_seconds(stamp: str | None, now: datetime) -> float | None:
     if not stamp:
         return None
@@ -791,7 +757,7 @@ def job_detail(
     binding = launch_input.get("binding")
     if binding:
         view["binding"] = binding
-        if launch_input.get("operation") == "gate_check" and isinstance(binding, dict):
+        if isinstance(binding, dict) and "gate_commit" in binding:
             view["gate_commit"] = binding.get("gate_commit")
     allocation = _select_attempt(
         config, task, launch_input, attempt, previous_attempt=previous_attempt
@@ -1260,10 +1226,6 @@ def observe_wait(
         return observation
     job_id = view["job_id"]
     previous_attempt = view.get("attempt") if attempt is None else None
-    if timeout_seconds is None and not (config and config.resource_policy):
-        configured = view.get("timeout_seconds")
-        if isinstance(configured, int) and configured > 0:
-            timeout_seconds = configured
     wait_error = None
     remaining = timeout_seconds
     while True:

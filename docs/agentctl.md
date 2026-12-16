@@ -54,7 +54,8 @@ of disk space. Use `agentctl ls` for engineering terminals.
 
 ## Build receipts
 
-For a Rust project declaring `cargo xtask build`, use
+For a Rust operation declaring `artifact = "rust-binary"`, `source = "snapshot"`
+and `result = "json"`, use
 `agentctl job start PROJECT build -- --bin NAME` and
 `agentctl job wait TASK --result --json`. The default is release. For a
 profiling binary add `--profile profiling`. Select a single executable.
@@ -219,11 +220,9 @@ the subsequent Nix build.
 
 ## Jobs
 
-`project operations` and `project get` show the effective pool, deadline and
-unit limits that `job start` uses: the host's settings (see Host wiring), else
-the default-branch descriptor's pool and the checkout's other values.
-`checkout_pool` also retains the selected checkout's declaration. Commands and arguments still
-come from that checkout.
+`project operations` and `project get` show the host pool and projected
+resource bounds. The selected checkout supplies commands and arguments.
+The runner calculates limits from successful attempts when the job runs.
 
 `job get` reports the selected job and its group's running and waiting jobs.
 Queued order follows pueue priority (highest first), then task ID, among jobs
@@ -490,7 +489,7 @@ results stay where they were written.
 Claude Code in print mode stops its background tasks (workflows, background
 agents) a fixed time after the last turn and still exits 0. The Claude wrapper
 sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` inside an agentctl job, unless the
-caller set it, so the job's declared timeout is the only deadline.
+caller set it. The unit enforces any applicable execution deadline.
 
 ### Scratch
 
@@ -498,8 +497,7 @@ Every job gets one directory of its own, `/mnt/nvme-1tb/development/scratch/agen
 (mode 0700), exported as `AGENTCTL_SCRATCH`, `DEVKIT_SCRATCH` and `TMPDIR`.
 Build outputs and durable test data stay on disk. For committed merge
 checks and Polylogue focused tests, the service gives devkit a private
-tmpfs at `/dev/shm` via
-`DEVKIT_SCRATCH`. Transient test databases count against the unit memory
+tmpfs at `/dev/shm` via `DEVKIT_SCRATCH`. Transient test databases count against the unit memory
 limit and disappear with the mount namespace. Cargo targets, durable
 test directories and retained JUnit reports remain on disk.
 The unit removes it when it ends, however it ends: its `ExecStopPost` runs
@@ -538,21 +536,19 @@ Only `measurement` and `activation` serialize jobs. A width of zero in
 AgentCTL admits finite work against the [host memory budget](resource-control.md).
 `agentctl project operations PROJECT` shows the expected peak, maximum,
 deadline, sample count and calculation. With no measured successes, the
-first job reserves the budget alone and runs without a command deadline.
-The same applies to a cold Nix shell. The runner checks for its locked
-script and live profile in the actual verification checkout. A projection
-from warm jobs cannot bound Nix evaluation after an input change.
+first job reserves the budget alone. Only an explicit caller deadline applies.
+A missing Nix environment cache does not erase past measurements. The
+recorded command time includes environment setup.
 A waiting reservation holds its place as earlier commands drain. Progress
 uses the service start time. The verdict separates queue and admission
 time from command execution. The deadline starts with the command. An OOM at the unit bound retries
 once at twice that bound. A caller's tighter limit still applies.
 
 Each pool declares how it meets a measurement (`measurement`). Every pool
-that uses CPU or the disk `yields`: its wrapper holds a shared lock in
+that uses CPU or the disk `yields`: its wrapper reserves memory before taking a shared lock in
 `$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measurement`
-(`exclusive`) wrapper holds it exclusively. A measure job therefore starts
-once running jobs have finished, and
-holds new ones off from the moment it starts waiting until it ends. A waiting
+(`exclusive`) wrapper holds it exclusively. Measurements drain new work when the running units have near deadlines.
+They wait without blocking new work behind long or unbounded commands. A waiting
 job shows as running, holds its pool slot, logs that it is waiting, and its
 timeout starts only with its command. Its cancellation takes effect while it
 waits. The `service` and `codex` pools are `independent`: a landing's checks and an
@@ -745,8 +741,8 @@ Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
 ## Host wiring
 
 `modules/services/agentctl.nix` renders `/etc/sinnix/agentctl.json`:
-the registered roots, event spool, pools, project role overrides and
-`resource_policy`. A role override takes precedence over the descriptor.
+the registered roots, event spool, pools, operation placement, private test
+mounts and required `resource_policy`. Only the host selects pools.
 Ordinary work defaults to `disposable`. It installs `agentctl`, `wt`, `pueue` and
 `gh`, keeps job state (`~/.local/state/agentctl`, a link to
 `/realm/state/agentctl` beside the event spool) off the root disk, and

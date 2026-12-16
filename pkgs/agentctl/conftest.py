@@ -28,6 +28,7 @@ from sinnix_lib.secrets import env_name_is_secret
 # What a test's child process may inherit: the variables a child needs to run
 # here and the fixtures' own settings. Anything else in the caller's
 # environment, notably credentials, never reaches a child or its failure output.
+TEST_POLICY = {"headroom": 2, "reserve": 0.05, "protected_mib": 0}
 CHILD_ENVIRONMENT = frozenset(
     {
         "PATH",
@@ -75,6 +76,9 @@ def _private_measurement_lock(
     from agentctl import exclusion
 
     directory = tmp_path_factory.mktemp("measurement-lock")
+    (directory / "fixture.json").write_text(
+        json.dumps({"resource_policy": TEST_POLICY})
+    )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(directory / "fixture.json"))
     monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(directory))
 
@@ -100,6 +104,7 @@ class FakePueue:
         # a configuration defect and the launch must refuse, exactly as it
         # does on the machine.
         default_factory=lambda: {
+            "disposable": 1,
             "default": 1,
             "agent": 6,
             "interactive": 1,
@@ -346,7 +351,7 @@ def live_pueue(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """
     root = Path(tempfile.mkdtemp(prefix="pq", dir=tempfile.gettempdir()))
     runtime = None
-    started = False
+    daemon = None
     try:
         # Only socket/pid files use tmpfs. State and output stay in managed scratch.
         runtime = Path(tempfile.mkdtemp(prefix="pqr", dir="/tmp"))
@@ -381,14 +386,12 @@ def live_pueue(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
             "a daemon answered before this fixture started one: the environment "
             "still points at someone else's pueued"
         )
-        # pueued daemonises but its child inherits the parent's stdio; capturing
-        # into a pipe would block until that child exits, which is never.
-        started = True
+        # Own the foreground process. Shutdown acknowledges the request before
+        # its final state write, so removing the directory must wait for exit.
         with open(root / "daemon.log", "w") as daemon_log:
-            subprocess.run(
-                ["pueued", "-d"],
+            daemon = subprocess.Popen(
+                ["pueued"],
                 env=environment,
-                check=True,
                 stdout=daemon_log,
                 stderr=subprocess.STDOUT,
             )
@@ -399,23 +402,32 @@ def live_pueue(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
             )
             if probe.returncode == 0:
                 break
-            if time.monotonic() > deadline:
+            if daemon.poll() is not None or time.monotonic() > deadline:
                 raise AssertionError(f"pueued did not start: {probe.stderr!r}")
             time.sleep(0.1)
         yield str(home)
     finally:
         try:
-            if started:
-                subprocess.run(
-                    ["pueue", "shutdown"],
-                    env=environment,
-                    capture_output=True,
-                    timeout=30,
-                )
+            if daemon is not None and daemon.poll() is None:
+                try:
+                    subprocess.run(
+                        ["pueue", "shutdown"],
+                        env=environment,
+                        capture_output=True,
+                        timeout=30,
+                        check=True,
+                    )
+                    daemon.wait(timeout=30)
+                finally:
+                    if daemon.poll() is None:
+                        daemon.kill()
+                        daemon.wait()
         finally:
-            shutil.rmtree(root, ignore_errors=True)
-            if runtime is not None:
-                shutil.rmtree(runtime, ignore_errors=True)
+            try:
+                shutil.rmtree(root)
+            finally:
+                if runtime is not None:
+                    shutil.rmtree(runtime)
 
 
 @pytest.fixture
@@ -532,27 +544,21 @@ default_base = "origin/master"
 [operations.check]
 description = "Fixture check"
 exec = ["true"]
-pool = "normal"
 result = "exit"
 
 [operations.verify_quick]
 description = "Fixture quick verification"
 exec = ["fixture-verify-quick"]
-pool = "pytest"
 result = "exit"
-timeout_seconds = 120
 
 [operations.verify]
 description = "Fixture typed verification"
 exec = ["fixture-verify"]
-pool = "pytest"
 result = "json"
-timeout_seconds = 120
 
 [operations.nightly]
 description = "Fixture nightly corpus"
 exec = ["fixture-nightly"]
-pool = "bulk"
 """
 
 
@@ -574,6 +580,7 @@ def project_root(tmp_path: Path) -> Path:
 @pytest.fixture
 def config(tmp_path: Path, project_root: Path) -> Config:
     return Config(
+        resource_policy=TEST_POLICY,
         project_roots=(project_root,),
         event_spool=tmp_path / "events.jsonl",
         state_dir=tmp_path / "state",

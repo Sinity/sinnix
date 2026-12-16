@@ -4,7 +4,7 @@ A measurement is only valid on an otherwise quiet host, and pool widths alone
 do not give that: the measure pool runs one job at a time, but the pools
 beside it keep running. Each declared pool says how it meets a measurement
 (`measurement` in sinnix.services.agentctl.pools): the wrapper of a job in a
-pool that `yields` holds a shared lock for as long as its command runs, and
+pool that `yields` first reserves memory, then holds a shared lock for as long as its command runs, and
 the wrapper of a job in an `exclusive` pool holds it exclusively. A
 measurement therefore starts once running work has drained, and no such work
 starts while it runs. An `independent` pool (the landing queues, whose work
@@ -23,7 +23,7 @@ taken exclusively by a waiting measure job and briefly shared by a starting
 build, so a steady stream of builds cannot starve a measurement: once a
 measure job holds the gate, new builds wait behind it. It takes the gate only
 when every running yielding job is due to end soon (`may_gate`, judged by
-their declared deadlines): behind a job that may run for hours (a Borg seed,
+the actual unit deadlines): behind a job that may run for hours (a Borg seed,
 a corpus rebuild, anything without a deadline) the measurement waits without
 the gate, takes the host whenever it is clear, and the other pools keep
 admitting work. Otherwise one waiting measurement would hold every new build

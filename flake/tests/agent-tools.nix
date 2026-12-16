@@ -953,7 +953,6 @@ in
             root = Path("${inputs.self}")
             project = ProjectCatalog([root]).get("sinnix")
             operation = project.operation("backup_snapshot")
-            assert operation.pool == "disposable"
 
             added = []
 
@@ -965,7 +964,7 @@ in
             pueue.task = lambda task_id: None
             with TemporaryDirectory() as state:
                 config = Config(
-                    project_roots=(root,),
+                    resource_policy={"headroom":2,"reserve":0.05,"protected_mib":0},project_roots=(root,),
                     event_spool=Path(state) / "events.jsonl",
                     state_dir=Path(state),
                     agentctl_executable="agentctl",
@@ -995,7 +994,7 @@ in
         home = root / "home"
         home.mkdir()
         config = root / "agentctl.json"
-        config.write_text(json.dumps({"state_dir": str(root / "agentctl")}))
+        config.write_text(json.dumps({"resource_policy":{"headroom":2,"reserve":0.05,"protected_mib":0},"state_dir": str(root / "agentctl")}))
         environment = {
             "HOME": str(home),
             "PATH": "",

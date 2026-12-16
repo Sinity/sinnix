@@ -14,7 +14,13 @@ from typing import Callable
 import pytest
 from agentctl import artifacts, cli, job_queries, operator_view, pueue, run
 from agentctl.config import Config
-from conftest import FakePueue, child_environment, read_launch, write_project
+from conftest import (
+    TEST_POLICY,
+    FakePueue,
+    child_environment,
+    read_launch,
+    write_project,
+)
 
 
 @pytest.fixture
@@ -25,6 +31,7 @@ def cli_config(
     location.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
                 "project_roots": [str(root) for root in config.project_roots],
                 "event_spool": str(config.event_spool),
                 "state_dir": str(config.state_dir),
@@ -52,7 +59,7 @@ def test_job_start_get_logs_and_wait_round_trip(
 
     assert cli.main(["job", "list", "--project", "fixture"]) == 0
     listed = capsys.readouterr().out
-    assert "fixture:check" in listed and "age" in listed and "normal" in listed
+    assert "fixture:check" in listed and "age" in listed and "disposable" in listed
     assert cli.main(["job", "list", "--project", "fixture", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)[0]["label"] == "fixture:check"
 
@@ -895,26 +902,13 @@ def test_wait_reports_elapsed_age_after_blocking(
 
 
 @pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize(
-    "runtime, override, expected",
-    [(28_800, None, 28_800), (28_800, 17, 17), (0, 18, 18)],
-)
-def test_job_wait_defaults_to_its_recorded_runtime(
+def test_job_wait_honors_explicit_wait_limit(
     existing: bool,
-    runtime: int,
-    override: int | None,
-    expected: int,
     fake_pueue: FakePueue,
     cli_config: Config,
     capsys: pytest.CaptureFixture[str],
-    project_root: Path,
 ) -> None:
-    descriptor = project_root / ".agentctl" / "project.toml"
-    descriptor.write_text(
-        descriptor.read_text().replace(
-            "timeout_seconds = 120", f"timeout_seconds = {runtime}"
-        )
-    )
+    expected = 17
     command = ["job", "start", "fixture", "verify_quick"]
     if existing:
         assert cli.main(command) == cli.EXIT_OK
@@ -930,8 +924,7 @@ def test_job_wait_defaults_to_its_recorded_runtime(
     else:
         command += ["--wait"]
         option = "--wait-seconds"
-    if override is not None:
-        command.extend([option, str(override)])
+    command.extend([option, str(expected)])
     before = fake_pueue.clock
     assert cli.main(command + ["--json"]) == cli.EXIT_JOB_NOT_SUCCEEDED
     assert json.loads(capsys.readouterr().out)["wait_timed_out"] is True
@@ -1093,28 +1086,21 @@ def test_worktree_clean_needs_exactly_one_scope(monkeypatch, capsys, words):
     assert "needs either --path CHECKOUT or --all" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("timeouts", [(900, 1800), (0, 0)])
 def test_launch_and_get_expose_the_bound_descriptor_not_the_workspace_descriptor(
     fake_pueue: FakePueue,
     cli_config: Config,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
-    timeouts: tuple[int, int],
 ) -> None:
     registered = cli_config.project_roots[0]
     checkout = write_project(tmp_path / "candidate")
-    for root, timeout in ((registered, timeouts[0]), (checkout, timeouts[1])):
+    for root in (registered, checkout):
         descriptor = root / ".agentctl/project.toml"
         descriptor.write_text(
-            descriptor.read_text().replace(
-                'exec = ["true"]', f'exec = ["true"]\ntimeout_seconds = {timeout}'
-            )
+            descriptor.read_text()
             + '\n[environment.values]\nBOUND_SELECTION_TEST_VALUE = "synthetic-private-value"\n'
         )
-    for project, root, timeout in (
-        ("fixture", registered, timeouts[0]),
-        (str(checkout), checkout, timeouts[1]),
-    ):
+    for project, root in (("fixture", registered), (str(checkout), checkout)):
         assert (
             cli.main(
                 [
@@ -1135,7 +1121,7 @@ def test_launch_and_get_expose_the_bound_descriptor_not_the_workspace_descriptor
             "descriptor_path": str(root / ".agentctl/project.toml"),
             "project_root": str(root),
             "working_directory": str(checkout),
-            "timeout_seconds": timeout,
+            "timeout_seconds": 0,
         }
         assert {key: started[key] for key in expected} == expected
         persisted = read_launch(cli_config, fake_pueue.task(started["task_id"]))
@@ -1146,7 +1132,7 @@ def test_launch_and_get_expose_the_bound_descriptor_not_the_workspace_descriptor
         )
         assert "environment" not in started
         assert "synthetic-private-value" not in captured.out + captured.err
-        timeout_text = "no runtime deadline" if timeout == 0 else f"{timeout}s"
+        timeout_text = "computed at admission"
         for text in (
             str(root / ".agentctl/project.toml"),
             f"descriptor root {root}",
@@ -1157,7 +1143,7 @@ def test_launch_and_get_expose_the_bound_descriptor_not_the_workspace_descriptor
         descriptor = root / ".agentctl/project.toml"
         descriptor.write_text(
             descriptor.read_text().replace(
-                f"timeout_seconds = {timeout}", "timeout_seconds = 42"
+                "synthetic-private-value", "changed-after-launch"
             )
         )
         assert (
@@ -1205,37 +1191,17 @@ def test_unknown_timeout_is_not_reported_as_an_unlimited_deadline() -> None:
     assert "timeout no runtime deadline" in output.job_line({**base, **zero})
 
 
-def test_operation_inspection_matches_the_default_branch_pool_used_at_launch(
-    fake_pueue, cli_config, project_root, capsys
+def test_operation_inspection_matches_host_pool_at_launch(
+    fake_pueue, cli_config, capsys
 ):
-    git = [
-        "git",
-        "-C",
-        str(project_root),
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.invalid",
-    ]
-    descriptor = project_root / ".agentctl/project.toml"
-    local = descriptor.read_text()
-    subprocess.run([*git[:3], "init", "-q", "-b", "master"], check=True)
-    descriptor.write_text(local.replace('pool = "normal"', 'pool = "compile"', 1))
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-qm", "fixture default"], check=True)
-    subprocess.run(
-        [*git, "update-ref", "refs/remotes/origin/master", "HEAD"], check=True
-    )
-    descriptor.write_text(local)
-    fake_pueue.groups["compile"] = 1
     assert cli.main(["project", "operations", "fixture", "--json"]) == 0
     row = next(r for r in json.loads(capsys.readouterr().out) if r["name"] == "check")
-    assert row["pool"] == "compile" and row["checkout_pool"] == "normal"
+    assert row["pool"] == "disposable" and row["resources"]["deadline"] == 0
     assert cli.main(["project", "get", "fixture", "--json"]) == 0
     project = json.loads(capsys.readouterr().out)
     assert (
         next(r for r in project["operations"] if r["name"] == "check")["pool"]
-        == "compile"
+        == "disposable"
     )
     assert cli.main(["job", "start", "fixture", "check"]) == 0
     started = json.loads(capsys.readouterr().out)

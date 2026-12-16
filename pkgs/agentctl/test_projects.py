@@ -17,7 +17,7 @@ from agentctl.projects import (
     ProjectEnvironmentError,
     load_project_adapter,
 )
-from conftest import write_project
+from conftest import TEST_POLICY, write_project
 
 
 @pytest.mark.parametrize(
@@ -51,9 +51,9 @@ def test_the_fixture_descriptor_loads_every_declared_field(project_root: Path) -
     assert project.environment.command == ("env",)
     assert project.workspace is not None
     assert project.workspace.default_base == "origin/master"
-    assert project.operation("nightly").pool == "bulk"
+    assert "pool" not in project.operation("nightly").catalog_row()
     verify = project.operation("verify")
-    assert (verify.result, verify.timeout_seconds) == ("json", 120)
+    assert verify.result == "json"
     # A descriptor that declares no scratch tier gets scratch on disk.
     assert [operation.scratch for operation in project.operations] == ["nvme"] * 4
     assert [operation.name for operation in project.operations] == [
@@ -141,16 +141,8 @@ def test_a_retired_scratch_tier_falls_back_to_disk_scratch(
     ("fragment", "message"),
     [
         (
-            '[operations.bad]\ndescription = "x"\nexec = ["x"]\npool = "Nope"\n',
-            "pool is invalid",
-        ),
-        (
             '[operations.bad]\ndescription = "x"\nexec = ["x"]\nresult = "last-message"\n',
             "result is invalid",
-        ),
-        (
-            '[operations.bad]\ndescription = "x"\nexec = ["x"]\ntimeout_seconds = 99999\n',
-            "timeout_seconds",
         ),
         ('[operations.bad]\ndescription = "x"\nexec = []\n', "non-empty list"),
         (
@@ -249,7 +241,7 @@ def test_config_reads_the_host_file_and_resolves_projects_by_id_or_path(
 ) -> None:
     location = tmp_path / "agentctl.json"
     location.write_text(
-        '{"project_roots": ["%s"], "agent_runner": "/r/run.sh", "event_spool": "/e/events.jsonl", "state_dir": "/s", "agentctl": "/bin/agentctl"}'
+        '{"resource_policy":{"headroom":2,"reserve":0.05,"protected_mib":0},"project_roots": ["%s"], "agent_runner": "/r/run.sh", "event_spool": "/e/events.jsonl", "state_dir": "/s", "agentctl": "/bin/agentctl"}'
         % project_root
     )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
@@ -273,7 +265,10 @@ def test_a_project_named_from_inside_its_worktree_is_that_worktree(
     tmp_path: Path, project_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     location = tmp_path / "agentctl.json"
-    location.write_text('{"project_roots": ["%s"]}' % project_root)
+    location.write_text(
+        '{"resource_policy":{"headroom":2,"reserve":0.05,"protected_mib":0},"project_roots": ["%s"]}'
+        % project_root
+    )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
     config = load_config()
     worktree = tmp_path / "worktree"
@@ -295,14 +290,16 @@ def test_a_project_named_from_inside_its_worktree_is_that_worktree(
     assert resolve_project(config, str(project_root)).root == project_root
 
 
-def test_an_absent_config_file_yields_the_defaults(
+def test_an_absent_config_file_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("AGENTCTL_CONFIG", str(tmp_path / "missing.json"))
-    config = load_config()
-    assert isinstance(config, Config)
-    assert config.project_roots == ()
-    assert config.event_spool == Path("/realm/state/agentctl/events.jsonl")
+    with pytest.raises(ConfigError, match="could not read"):
+        load_config()
+    location = tmp_path / "missing.json"
+    location.write_text("{}")
+    with pytest.raises(ConfigError, match="resource_policy"):
+        load_config()
 
 
 def test_config_adds_agentctl_projects_from_private_runtime_catalog(
@@ -335,6 +332,7 @@ def test_config_adds_agentctl_projects_from_private_runtime_catalog(
     location.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "private_project_catalog": str(catalog),
             }
@@ -361,6 +359,7 @@ def test_config_rejects_duplicate_private_project_roots(
     location.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "private_project_catalog": str(catalog),
             }
@@ -437,7 +436,9 @@ def test_host_environment_rejects_malformed_values(
     import json
 
     location = tmp_path / "agentctl.json"
-    location.write_text(json.dumps({"inherited_environment": value}))
+    location.write_text(
+        json.dumps({"resource_policy": TEST_POLICY, "inherited_environment": value})
+    )
     with pytest.raises(ConfigError, match="inherited_environment"):
         load_config(location)
 
@@ -449,7 +450,12 @@ def test_host_environment_is_loaded_without_requiring_a_caller_value(
 
     location = tmp_path / "agentctl.json"
     location.write_text(
-        json.dumps({"inherited_environment": {"FIXTURE_ROOT": "/current"}})
+        json.dumps(
+            {
+                "resource_policy": TEST_POLICY,
+                "inherited_environment": {"FIXTURE_ROOT": "/current"},
+            }
+        )
     )
     assert load_config(location).inherited_environment == {"FIXTURE_ROOT": "/current"}
 
@@ -543,3 +549,18 @@ def test_operation_values_override_project_policy_and_satisfy_required_values():
         "OTHER": "override",
         "GIT_OPTIONAL_LOCKS": "0",
     }
+
+
+def test_declared_rust_output_depends_on_snapshot_and_json(project_root):
+    descriptor = project_root / ".agentctl/project.toml"
+    descriptor.write_text(
+        descriptor.read_text()
+        + '\n[operations.package]\ndescription="Compile an executable"\nexec=["cargo","xtask","build"]\nartifact="rust-binary"\n'
+    )
+    with pytest.raises(ProjectConfigError, match="snapshot"):
+        load_project_adapter(project_root)
+    descriptor.write_text(descriptor.read_text() + 'source="snapshot"\nresult="json"\n')
+    assert (
+        load_project_adapter(project_root).operation("package").artifact
+        == "rust-binary"
+    )

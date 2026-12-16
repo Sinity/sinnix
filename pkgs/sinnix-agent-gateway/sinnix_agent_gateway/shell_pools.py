@@ -1,9 +1,7 @@
 """Which pool a `shell.run` command belongs in.
 
-Two pueue groups carry gateway shells (declared as agentctl pools):
-``disposable`` for reads and short commands, ``codex`` for agent CLIs
-and anything the caller declares long. A long command the classifier leaves
-in the quick pool holds one of its slots until it finishes.
+Agent CLIs may start independent sessions. All other commands, including
+explicitly long ones, compete for the disposable memory budget.
 
 Nothing is refused here: the gateway is the operator's full-power shell, and a
 pool is a placement, not a permission.
@@ -18,7 +16,7 @@ from typing import Literal
 
 Pool = Literal["quick", "long"]
 
-GROUPS: dict[Pool, str] = {"quick": "disposable", "long": "codex"}
+GROUPS = frozenset({"disposable", "codex"})
 
 # Agent command-line harnesses: each one launched from a shell is a session
 # that runs for minutes to hours.
@@ -227,3 +225,7 @@ def choose(
     if agent is not None:
         return "long", f"agent-cli:{agent}"
     return "quick", "default"
+
+
+def group(argv: list[str], pool: Pool) -> str:
+    return "codex" if pool == "long" and _agent(argv, 0) else "disposable"

@@ -33,7 +33,7 @@ from agentctl.run import (
 from agentctl.run import (
     main as run_main,
 )
-from conftest import FakePueue, read_launch
+from conftest import TEST_POLICY, FakePueue, read_launch
 
 
 def test_declared_operation_limits_reach_its_queued_launch(
@@ -106,13 +106,13 @@ def test_invalid_launch_input_preserves_existing_private_bytes(tmp_path: Path) -
 def test_start_writes_the_launch_input_and_queues_the_wrapper_in_the_pool(
     fake_pueue: FakePueue, config: Config, project_root: Path
 ) -> None:
-    """Breaks if the argv, pool, label or artifact paths stop coming from the descriptor."""
+    """Breaks if the declared command or the host default queue changes."""
     project = load_project_adapter(project_root)
 
     started = launch.start_operation(config, project, project.operation("verify"))
 
     added = fake_pueue.added[0]
-    assert added["group"] == "pytest"
+    assert added["group"] == "disposable"
     assert added["label"] == "fixture:verify"
     assert added["command"][0] == "agentctl-run"
     assert added["working_directory"] == project_root
@@ -123,9 +123,9 @@ def test_start_writes_the_launch_input_and_queues_the_wrapper_in_the_pool(
     assert input_path.stat().st_mode & 0o777 == 0o600
     written = json.loads(input_path.read_text())
     assert written["argv"] == ["env", "fixture-verify"]
-    assert written["timeout_seconds"] == 120
-    assert written["pool"] == "pytest"
-    assert job_queries.unit_of(fake_pueue.task(1)) == unit_for(input_path, "pytest")
+    assert written["timeout_seconds"] == 0
+    assert written["pool"] == "disposable"
+    assert job_queries.unit_of(fake_pueue.task(1)) == unit_for(input_path, "disposable")
     assert written["result_kind"] == "json"
     assert written["result_path"].endswith(".result")
     assert written["event_spool_path"] == str(config.event_spool)
@@ -230,21 +230,17 @@ def test_an_argument_requiring_operation_is_refused_without_supplied_argv(
     assert written["argv"] == ["env", "true", "--sel"]
 
 
-@pytest.mark.parametrize("timeout", [120, 0])
 @pytest.mark.parametrize("unit_limits", [(), ("MemoryMax=1G", "MemorySwapMax=0")])
 def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
     fake_pueue: FakePueue,
     config: Config,
     project_root: Path,
     monkeypatch: pytest.MonkeyPatch,
-    timeout: int,
     unit_limits: tuple[str, ...],
 ) -> None:
     descriptor = project_root / ".agentctl" / "project.toml"
     descriptor.write_text(
-        descriptor.read_text()
-        .replace("timeout_seconds = 120", f"timeout_seconds = {timeout}")
-        .replace(
+        descriptor.read_text().replace(
             '[operations.verify]\ndescription = "Fixture typed verification"',
             '[operations.verify]\ndescription = "Fixture typed verification"\ncache = "tree+environment"',
         )
@@ -278,7 +274,7 @@ def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
         assert selected["descriptor_path"] == str(descriptor)
         assert selected["project_root"] == str(project_root)
         assert selected["working_directory"] == str(project_root)
-        assert selected["timeout_seconds"] == timeout
+        assert selected["timeout_seconds"] == 0
     written = read_launch(config, fake_pueue.task(first["task_id"]))
     assert written["tree_receipt"] == {
         "head": "a" * 40,
@@ -488,7 +484,7 @@ def test_an_unknown_pool_is_a_typed_refusal_and_leaves_no_input_behind(
     fake_pueue: FakePueue, config: Config, project_root: Path
 ) -> None:
     project = load_project_adapter(project_root)
-    fake_pueue.groups.pop("pytest")
+    fake_pueue.groups.pop("disposable")
 
     with pytest.raises(PueueGroupError):
         launch.start_operation(config, project, project.operation("verify"))
@@ -1169,7 +1165,7 @@ def test_a_declared_scratch_tier_reaches_the_launch_input_and_job_get(
     descriptor = project_root / ".agentctl" / "project.toml"
     descriptor.write_text(
         descriptor.read_text() + '\n[operations.heavy]\ndescription = "Fixture heavy"\n'
-        'exec = ["fixture-heavy"]\npool = "bulk"\nresult = "exit"\nscratch = "nvme"\n'
+        'exec = ["fixture-heavy"]\nresult = "exit"\nscratch = "nvme"\n'
     )
     project = load_project_adapter(project_root)
 
@@ -1243,6 +1239,7 @@ def test_cancelling_a_queued_task_drops_it_out_of_the_queue(
     restarted = job_queries.get_job(
         started["task_id"],
         Config(
+            resource_policy=TEST_POLICY,
             project_roots=config.project_roots,
             event_spool=config.event_spool,
             state_dir=config.state_dir,
@@ -1774,6 +1771,7 @@ def test_every_queued_task_carries_the_config_the_launch_was_started_with(
     location.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "state_dir": str(tmp_path / "state"),
                 "event_spool": str(tmp_path / "events.jsonl"),
@@ -1978,62 +1976,14 @@ def test_a_job_priority_reaches_the_queue(
     assert fake_pueue.added[-1]["priority"] == 0
 
 
-def test_a_lane_branch_takes_its_pool_from_the_default_branch(
-    fake_pueue: FakePueue, config: Config, project_root: Path
-) -> None:
-    # The default branch moved `check` to another pool after the lane's branch
-    # was cut; the lane's own descriptor still names the old one.
-    git = ["git", "-C", str(project_root), "-c", "user.name=f", "-c", "user.email=f@x"]
-    descriptor = project_root / ".agentctl/project.toml"
-    lane = descriptor.read_text()
-    subprocess.run([*git[:3], "init", "-q", "-b", "master"], check=True)
-    descriptor.write_text(lane.replace('pool = "normal"', 'pool = "compile"', 1))
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-qm", "master"], check=True)
-    subprocess.run(
-        [*git, "update-ref", "refs/remotes/origin/master", "HEAD"], check=True
-    )
-    descriptor.write_text(lane)
-    fake_pueue.groups["compile"] = 1
-    project = load_project_adapter(project_root)
-    assert project.operation("check").pool == "normal"
-
-    started = launch.start_operation(config, project, project.operation("check"))
-
-    assert fake_pueue.task(started["task_id"]).group == "compile"
-
-
-def test_without_a_default_branch_descriptor_the_lane_pool_stands(
-    fake_pueue: FakePueue, config: Config, project_root: Path
-) -> None:
-    project = load_project_adapter(project_root)
-
-    started = launch.start_operation(config, project, project.operation("check"))
-
-    assert fake_pueue.task(started["task_id"]).group == "normal"
-
-
-def test_host_settings_override_the_descriptors_scheduling(
+def test_host_selects_pool_without_descriptor_scheduling(
     fake_pueue: FakePueue, config: Config, project_root: Path, tmp_path: Path
 ) -> None:
-    # The descriptor says what `check` does; this host decides where it
-    # queues, how long it may run and its unit limits, over the default
-    # branch's pool as well. An undeclared field keeps the descriptor's value.
-    git = ["git", "-C", str(project_root), "-c", "user.name=f", "-c", "user.email=f@x"]
-    descriptor = project_root / ".agentctl/project.toml"
-    lane = descriptor.read_text()
-    subprocess.run([*git[:3], "init", "-q", "-b", "master"], check=True)
-    descriptor.write_text(lane.replace('pool = "normal"', 'pool = "compile"', 1))
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-qm", "master"], check=True)
-    subprocess.run(
-        [*git, "update-ref", "refs/remotes/origin/master", "HEAD"], check=True
-    )
-    descriptor.write_text(lane)
     path = tmp_path / "agentctl.json"
     path.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "state_dir": str(config.state_dir),
                 "event_spool": str(config.event_spool),
@@ -2058,16 +2008,12 @@ def test_host_settings_override_the_descriptors_scheduling(
     check = launch.start_operation(host, project, project.operation("check"))
     task = fake_pueue.task(check["task_id"])
     assert task.group == "bulk"
-    assert (
-        read_launch(host, task)["timeout_seconds"]
-        == project.operation("check").timeout_seconds
-    )
-
+    assert read_launch(host, task)["timeout_seconds"] == 0
     verify = project.operation("verify")
     started = launch.start_operation(host, project, verify)
     task = fake_pueue.task(started["task_id"])
-    assert task.group == verify.pool
-    assert read_launch(host, task)["timeout_seconds"] == verify.timeout_seconds
+    assert task.group == "disposable"
+    assert read_launch(host, task)["timeout_seconds"] == 0
 
 
 @pytest.mark.parametrize(
@@ -2086,6 +2032,7 @@ def test_host_operation_settings_are_checked_when_read(
     path.write_text(
         json.dumps(
             {
+                "resource_policy": TEST_POLICY,
                 "pools": {"normal": {"parallel": 1}},
                 "operations": {"fixture": settings},
             }
@@ -2093,32 +2040,6 @@ def test_host_operation_settings_are_checked_when_read(
     )
     with pytest.raises(ValueError, match="operations.fixture.check"):
         load_config(path)
-
-
-def test_a_lane_descriptor_without_a_workspace_table_reads_origin_master(
-    fake_pueue: FakePueue, config: Config, project_root: Path
-) -> None:
-    git = ["git", "-C", str(project_root), "-c", "user.name=f", "-c", "user.email=f@x"]
-    descriptor = project_root / ".agentctl/project.toml"
-    text = descriptor.read_text()
-    start = text.index("[workspace]")
-    end = text.index("[operations.", start)
-    lane = text[:start] + text[end:]
-    subprocess.run([*git[:3], "init", "-q", "-b", "master"], check=True)
-    descriptor.write_text(lane.replace('pool = "normal"', 'pool = "compile"', 1))
-    subprocess.run([*git, "add", "-A"], check=True)
-    subprocess.run([*git, "commit", "-qm", "master"], check=True)
-    subprocess.run(
-        [*git, "update-ref", "refs/remotes/origin/master", "HEAD"], check=True
-    )
-    descriptor.write_text(lane)
-    fake_pueue.groups["compile"] = 1
-    project = load_project_adapter(project_root)
-    assert project.workspace is None
-
-    started = launch.start_operation(config, project, project.operation("check"))
-
-    assert fake_pueue.task(started["task_id"]).group == "compile"
 
 
 @pytest.mark.parametrize("same_checkout", [True, False])
@@ -2396,70 +2317,3 @@ def test_a_launch_too_large_to_read_back_is_refused_before_submission(
         )
     assert fake_pueue._tasks == {}
     assert not list(config.inputs_dir.glob("*.json"))
-
-
-def test_running_work_is_due_to_end_only_within_every_deadline(
-    monkeypatch: pytest.MonkeyPatch, config: Config
-) -> None:
-    from datetime import UTC, datetime
-
-    from agentctl.pueue import Status
-
-    now = datetime(2026, 12, 16, 3, 0, tzinfo=UTC)
-    host = replace(
-        config,
-        pool_measurement={
-            "bulk": "yields",
-            "background": "yields",
-            "service": "independent",
-        },
-    )
-
-    def task(task_id: int, group: str, started: str, status: str = "Running") -> Task:
-        return Task(
-            task_id=task_id,
-            label=f"fixture:{task_id}",
-            group=group,
-            status=status,
-            result=None,
-            exit_code=None,
-            path="/",
-            dependencies=(),
-            started_at=started,
-        )
-
-    deadlines: dict[int, int] = {}
-    monkeypatch.setattr(
-        job_queries,
-        "read_launch_input",
-        lambda _config, row: {"timeout_seconds": deadlines[row.task_id]},
-    )
-
-    def ends(rows: list[Task]) -> bool:
-        monkeypatch.setattr(
-            pueue, "status", lambda: Status({row.task_id: row for row in rows}, {})
-        )
-        return job_queries.running_work_ends_within(host, 1800, now=now)
-
-    # A check started 20 minutes ago with a 30-minute deadline ends in time.
-    deadlines[1] = 1800
-    assert ends([task(1, "bulk", "2026-12-16T02:40:00+00:00")])
-    # A seed without a deadline may hold the host indefinitely.
-    deadlines[2] = 0
-    assert not ends(
-        [
-            task(1, "bulk", "2026-12-16T02:40:00+00:00"),
-            task(2, "background", "2026-12-16T01:00:00+00:00"),
-        ]
-    )
-    # A two-hour test that has just started is not due yet.
-    deadlines[3] = 7200
-    assert not ends([task(3, "bulk", "2026-12-16T02:55:00+00:00")])
-    # Independent pools and finished tasks hold no share.
-    deadlines[4] = 0
-    assert ends(
-        [
-            task(4, "service", "2026-12-15T00:00:00+00:00"),
-            task(2, "background", "2026-12-16T01:00:00+00:00", status="Done"),
-        ]
-    )

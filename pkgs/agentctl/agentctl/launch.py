@@ -23,11 +23,10 @@ from itertools import batched
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
 
-import tomllib
 from sinnix_lib.atomic import atomic_publish
 
-from . import artifacts, exclusion, gitcmd, job_queries, pueue, resources, snapshots
-from .config import Config, bind_operation
+from . import artifacts, exclusion, gitcmd, job_queries, pueue, snapshots
+from .config import Config, operation_pool
 from .launch_input import (
     QueueInputError,
     invocation_unit_limits,
@@ -287,6 +286,7 @@ def enqueue(
     environment: Mapping[str, str],
     kind: str = "declared-operation",
     scratch: str = "nvme",
+    artifact: str | None = None,
     after: Sequence[int] = (),
     stashed: bool = False,
     unit_properties: Sequence[str] = (),
@@ -323,16 +323,6 @@ def enqueue(
         # A queued task may call agentctl again; without the config it would
         # read the default one and answer about another state directory.
         environment["AGENTCTL_CONFIG"] = str(config.config_path)
-    # Give queue readers a projection. The runner recomputes the bound on
-    # admission, so a success while queued can inform the next invocation.
-    if config.resource_policy and config.pool_measurement.get(group) in {
-        exclusion.YIELDS,
-        exclusion.EXCLUSIVE,
-    }:
-        history = resources.successes(config, project.project_id, [operation])[
-            operation
-        ]
-        timeout_seconds = resources.derive(config.resource_policy, history).deadline
     launch: dict[str, Any] = {
         "job_id": job_id,
         "project_id": project.project_id,
@@ -351,6 +341,8 @@ def enqueue(
         "event_spool_path": str(config.event_spool),
         "enqueued_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
+    if artifact:
+        launch["artifact"] = artifact
     if caller := caller_from_environment():
         launch["caller"] = caller
     # Started from a job that holds the measurement share (exclusion.py).
@@ -676,9 +668,6 @@ def start_operation(
     `snapshot` runs it on a recorded copy of the working copy (snapshots.py),
     as `source = "snapshot"` on the operation does.
     """
-    if (pool := default_branch_pools(project).get(operation.name)) is not None:
-        operation = replace(operation, pool=pool)
-    operation = bind_operation(config, project.project_id, operation)
     try:
         limits = invocation_unit_limits(operation.unit_properties, unit_limits)
     except QueueInputError as error:
@@ -787,34 +776,6 @@ def _admission(
         yield None
 
 
-def default_branch_pools(project: ProjectAdapter) -> dict[str, str]:
-    """Read all pool assignments from the default branch once.
-
-    Pool placement is host scheduling policy, so it follows the merged
-    descriptor rather than whatever a lane's branch carried when it was cut;
-    the branch keeps defining the command and its arguments. A descriptor
-    without a `[workspace]` table takes `origin/master`.
-    """
-    base = project.workspace.default_base if project.workspace else "origin/master"
-    try:
-        raw = gitcmd.git(
-            project.root,
-            "show",
-            f"{base}:.agentctl/project.toml",
-            error=job_queries.JobError,
-        )
-        declared = tomllib.loads(raw)["operations"]
-    except (job_queries.JobError, tomllib.TOMLDecodeError, KeyError, TypeError):
-        return {}
-    if not isinstance(declared, dict):
-        return {}
-    return {
-        name: row["pool"]
-        for name, row in declared.items()
-        if isinstance(row, dict) and isinstance(row.get("pool"), str)
-    }
-
-
 def _start_operation(
     config: Config,
     project: ProjectAdapter,
@@ -893,7 +854,7 @@ def _start_operation(
         else _new_job_id(label_for(project.project_id, operation.name))
     )
     command = (*operation.command, *extra_argv)
-    if operation.name == "build" and operation.command == ("cargo", "xtask", "build"):
+    if operation.artifact == "rust-binary":
         command = (
             sys.executable,
             "-I",
@@ -905,13 +866,14 @@ def _start_operation(
         project=project,
         operation=operation.name,
         label=label_for(project.project_id, operation.name),
-        group=operation.pool,
+        group=operation_pool(config, project.project_id, operation.name),
         argv=project.environment.command_for(command),
         working_directory=working_directory,
-        timeout_seconds=operation.timeout_seconds,
+        timeout_seconds=0,
         result_kind=operation.result,
         environment=environment,
         scratch=operation.scratch,
+        artifact=operation.artifact,
         unit_properties=(
             *(
                 setting
