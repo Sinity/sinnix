@@ -163,7 +163,7 @@ let
     + " \\";
   # Build the generation, refuse an activation that would stop a slice or the
   # session (flake/activation-guard.py), then activate exactly what was
-  # checked. Arguments: switch|test, the flake reference, then nh's build
+  # checked. Arguments: switch|test|boot, the flake reference, then nh's build
   # arguments.
   guardedActivate = pkgs.writeShellScript "sinnix-guarded-activate" ''
     set -euo pipefail
@@ -179,17 +179,24 @@ let
       echo "sinnix switch: target revision differs from $SINNIX_ACTIVATION_SOURCE_REV; refusing" >&2
       exit 65
     fi
-    ${pkgs.python3}/bin/python3 ${./activation-guard.py} "$new" "/run/current-system" "$link_dir/ways-in"
-    if [ "$action" = switch ]; then
+    if [ "$action" != boot ]; then
+      ${pkgs.python3}/bin/python3 ${./activation-guard.py} "$new" "/run/current-system" "$link_dir/ways-in"
+    fi
+    sudo ${pkgs.python3}/bin/python3 ${./format-guard.py} activate "$new"
+    snapshot="$(sudo "$new/sw/bin/labd" snapshot)"
+    if [ "$action" != test ]; then
       sudo /run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system --set "$new"
     fi
     status=0
     sudo "$new/bin/switch-to-configuration" "$action" || status=$?
-    # The ways in that were active before must be active again, whatever the
-    # activation's own status.
-    ${pkgs.python3}/bin/python3 ${./activation-guard.py} --ways-in-active "$link_dir/ways-in" || status=$?
-    # Letters and F9 must still pass the keyboard remapper's installed job.
-    sudo ${pkgs.python3}/bin/python3 ${./keyboard-probe.py} || status=$?
+    if [ "$action" != boot ]; then
+      # Check live access even when the switch itself failed.
+      ${pkgs.python3}/bin/python3 ${./activation-guard.py} --ways-in-active "$link_dir/ways-in" || status=$?
+      sudo ${pkgs.python3}/bin/python3 ${./keyboard-probe.py} || status=$?
+    fi
+    if [ "$status" = 0 ]; then
+      sudo "$new/sw/bin/labd" commit "$snapshot"
+    fi
     exit "$status"
   '';
   rebuildGuard = pkgs.writeShellScript "sinnix-rebuild-guard" ''
@@ -314,7 +321,7 @@ let
     };
 
     boot = {
-      description = "Build and set the boot default for activation on the next reboot (nh os boot)";
+      description = "Build and set the guarded boot default for activation on the next reboot";
       script = ''
         ${resolveFlakeDir}
         ${rebuildLock "boot"}
@@ -332,9 +339,8 @@ let
           ${rebuildGuard} \
             --owner-pid "$$" --owner-start-ticks "$_rebuild_start_ticks" -- \
           ${pkgs.coreutils}/bin/env -u FLAKE NH_FLAKE="$_invoke_flake_dir" \
-            ${pkgs.nh}/bin/nh os boot \
+            ${guardedActivate} boot \
             "''${_invoke_flake_dir}#sinnix-prime" \
-            --no-rom \
             "''${rebuild_args[@]}" \
             -- --impure "''${nix_override_args[@]}" &
         ${rebuildWait}

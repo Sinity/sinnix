@@ -369,3 +369,7 @@ arguments = "required"
 # An agent CLI, like codex: its pool is never oomd's candidate.
 pool = "codex"
 timeout_seconds = 14400
+
+[operations.verify_labs]
+description = "Check offline writable product snapshots, cancellation cleanup and activation refusal"
+exec = ["python3", "flake/tests/verify_labs.py"]

@@ -107,6 +107,7 @@
                 echo "update:   gh workflow run package -R $_repo -f rev=$_new" >&2
                 exit 1
               fi
+              ${pkgs.python3}/bin/python3 ${./format-guard.py} update "''${_product%-rewrite}" "$_package_path"
               _pins["''${_product%-rewrite}"]=$_package_path
             done
 

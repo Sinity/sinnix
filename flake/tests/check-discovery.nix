@@ -108,7 +108,7 @@
               expectedArgv =
                 {
                   switch = "sinnix-guarded-activate switch";
-                  boot = "nh os boot";
+                  boot = "sinnix-guarded-activate boot";
                   test-system = "sinnix-guarded-activate test";
                   test-vm = "nixos-rebuild build-vm";
                 }
@@ -272,6 +272,8 @@
             done
             ${pkgs.python3}/bin/python3 ${./rebuild_guard_test.py} "$REBUILD_GUARD"
             ${pkgs.python3}/bin/python3 ${./activation_guard_test.py} ${../activation-guard.py}
+            ${pkgs.python3}/bin/python3 ${./format_guard_test.py} ${../format-guard.py}
+            ${pkgs.python3}/bin/python3 ${./nightly_lab_test.py} ${../../modules/lib/labd/nightly.py}
             export SUDO_HOME="$TMPDIR" ACTIVATION_LOG="$TMPDIR/activation"
             ${pkgs.git}/bin/git init -q --bare "$TMPDIR/remote.git"
             ${pkgs.git}/bin/git init -q -b master "$TMPDIR/source"

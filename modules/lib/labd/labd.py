@@ -1,0 +1,440 @@
+"""Transient, offline Btrfs forks of the two declared product stores."""
+
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import select
+import subprocess as sp
+import sys
+import time
+import uuid
+
+SW = Path("/run/current-system/sw")
+BIN = SW / "bin"
+PRODUCTS = {"polylogue": "polylogue", "sinex": "sinexd"}
+ARCHIVE = Path("data/polylogue/archive")
+SCRATCH = Path("data/polylogue/scratch")
+CONFIG = json.loads(Path(sys.argv[1]).read_text())
+ROOT = Path(CONFIG["root"])
+OWNER = pwd.getpwnam(CONFIG["user"])
+SELF = [sys.executable, "-I", str(Path(__file__).resolve()), sys.argv[1]]
+os.environ["PATH"] = str(BIN)
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def subvolume(*args):
+    sp.run(["btrfs", "-q", "subvolume", *args], check=True)
+
+
+def cut(dest, product, readonly=False):
+    source = Path(CONFIG[product])
+    if product == "sinex":
+        pg = source / "postgresql"
+        require(not any((pg / "pg_tblspc").iterdir()), "external tablespaces")
+        for name in ("pg_wal", "base", "global"):
+            part = pg / name
+            require(
+                part.resolve(strict=True) == part
+                and part.stat().st_dev == source.stat().st_dev,
+                f"external PostgreSQL storage: {part}",
+            )
+    # Cut the index first. The archive may be ahead of it, never behind.
+    for name, path in [(product, source)] + (
+        [("archive", source / ARCHIVE), ("scratch", source / SCRATCH)]
+        if product == "polylogue"
+        else []
+    ):
+        require(
+            path.resolve(strict=True) == path and path.stat().st_ino == 256,
+            f"expected a subvolume: {path}",
+        )
+        subvolume("snapshot", *(["-r"] if readonly else []), path, dest / name)
+
+
+def remove(directory):
+    if directory.exists():
+        for part in directory.iterdir():
+            require(
+                part.name in (*PRODUCTS, "archive", "scratch", "work"),
+                "unexpected lab entry",
+            )
+            subvolume("delete", "-R", part)
+        directory.rmdir()
+
+
+def snapshot():
+    dest = ROOT / ("cut-" + uuid.uuid4().hex)
+    dest.mkdir()
+    try:
+        for product in PRODUCTS:
+            cut(dest, product, True)
+    except BaseException:
+        remove(dest)
+        raise
+    print(dest.name)
+
+
+def commit(token):
+    require(re.fullmatch("cut-[a-f0-9]{32}", token), "invalid cut")
+    for name in (*PRODUCTS, "archive", "scratch"):
+        require((ROOT / token / name).stat().st_ino == 256, "incomplete cut")
+    pending = ROOT / ("next-" + uuid.uuid4().hex)
+    pending.symlink_to(token)
+    pending.replace(ROOT / "rollback")
+    for old in ROOT.glob("cut-*"):
+        if old.name != token:
+            remove(old)
+
+
+def mapped(path):
+    info = path.stat()
+    sp.run(
+        [
+            "mount",
+            "--bind",
+            "--map-users",
+            f"{info.st_uid}:{OWNER.pw_uid}:1",
+            "--map-groups",
+            f"{info.st_gid}:{OWNER.pw_gid}:1",
+            path,
+            path,
+        ],
+        check=True,
+    )
+    require(path.stat().st_uid == OWNER.pw_uid, "idmapped mount failed")
+
+
+def serve(dest, product, lease, cwd, *command):
+    # The client stays in the submitting job's cgroup. Losing it also
+    # terminates this unit, including when the whole job gets SIGKILL.
+    client = os.pidfd_open(int(lease))
+    dest.mkdir()
+    cut(dest, product)
+    work = dest / "work"
+    subvolume("create", work)
+    os.chown(work, OWNER.pw_uid, OWNER.pw_gid)
+    state = dest / product
+    runtime = work / "home"
+    runtime.mkdir()
+    os.chown(runtime, OWNER.pw_uid, OWNER.pw_gid)
+    group = Path("/proc/self/cgroup").read_text().strip().split("::/")[1]
+    cg = Path("/sys/fs/cgroup") / group
+    search = CONFIG["perf"] + "/bin:" + str(BIN)
+    mounts = ["--bind", work, "/lab", "--ro-bind", cg, cg]
+    # Prebuilt executables may live in a shared Cargo target outside cwd.
+    for value in command:
+        path = Path(value)
+        if (
+            path.is_absolute()
+            and not path.is_relative_to(cwd)
+            and path.is_relative_to(CONFIG["development"])
+            and path.is_file()
+            and path.resolve().is_relative_to(CONFIG["development"])
+            and path.stat().st_uid == OWNER.pw_uid
+            and os.access(path, os.X_OK)
+        ):
+            mounts.extend(["--ro-bind", path, path])
+    if product == "sinex":
+        pg = state / "postgresql"
+        # pg_ctl resolves its symlink into vanilla PostgreSQL. Select the
+        # matching server wrapper explicitly so TimescaleDB is loaded.
+        server = Path(CONFIG["postgres"]) / "bin/postgres"
+        helper = work / "tools"
+        helper.mkdir(mode=0o755)
+        helper.chmod(0o755)
+        ctl = helper / "pg_ctl"
+        ctl.write_text(f'#!/bin/sh\nexec {BIN}/pg_ctl -p {server} "$@"\n')
+        ctl.chmod(0o755)
+        search = "/lab/tools:" + search
+        (pg / "postmaster.pid").unlink(missing_ok=True)
+        for part in ("postgresql", "daemon/store"):
+            mapped(state / part)
+            mounts.extend(["--bind", state / part, "/lab/" + part])
+    else:
+        mounts.extend(
+            [
+                "--bind",
+                state / "data",
+                "/lab/data",
+                "--bind",
+                dest / "archive",
+                "/lab/" + str(ARCHIVE),
+                "--bind",
+                dest / "scratch",
+                "/lab/" + str(SCRATCH),
+            ]
+        )
+    # Only the checkout, immutable software and fork enter the namespace.
+    # Drop privilege before interpreting any caller-supplied command.
+    parents = [
+        "/nix",
+        "/run",
+        "/run/current-system",
+        "/etc",
+        "/usr",
+        "/usr/bin",
+        "/bin",
+        "/lab",
+        *(str(p) for p in Path(cwd).parents if p != Path("/")),
+    ]
+    for source in [
+        cg,
+        *(Path(mounts[i + 1]) for i, arg in enumerate(mounts) if arg == "--ro-bind"),
+    ]:
+        parents.extend(
+            str(p) for p in source.parents if p != Path("/") and str(p) not in parents
+        )
+    if product == "sinex":
+        parents.append("/lab/daemon")
+    args = [
+        "bwrap",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--die-with-parent",
+        "--ro-bind",
+        "/nix/store",
+        "/nix/store",
+        "--ro-bind",
+        SW,
+        SW,
+        "--ro-bind",
+        "/etc/passwd",
+        "/etc/passwd",
+        "--ro-bind",
+        "/etc/group",
+        "/etc/group",
+        "--symlink",
+        str(BIN / "sh"),
+        "/bin/sh",
+        "--symlink",
+        str(BIN / "env"),
+        "/usr/bin/env",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/dev/shm",
+        "--chmod",
+        "1777",
+        "/dev/shm",
+        "--bind",
+        runtime,
+        "/tmp",
+        "--ro-bind",
+        cwd,
+        cwd,
+        "--chdir",
+        cwd,
+        *mounts,
+        *[arg for parent in parents for arg in ("--chmod", "0755", parent)],
+        "--clearenv",
+        "--setenv",
+        "HOME",
+        "/tmp",
+        "--setenv",
+        "PATH",
+        search,
+        "--setenv",
+        "USER",
+        OWNER.pw_name,
+        "--setenv",
+        "PGCTLTIMEOUT",
+        "240",
+        "--setenv",
+        "LAB_STATE",
+        "/lab",
+        "--setenv",
+        "LANG",
+        "C.UTF-8",
+        "--",
+        BIN / "setpriv",
+        "--no-new-privs",
+        "--reuid",
+        str(OWNER.pw_uid),
+        "--regid",
+        str(OWNER.pw_gid),
+        "--clear-groups",
+        "--inh-caps=-all",
+        "--bounding-set=-all",
+        "--",
+        *command,
+    ]
+    os.umask(0o022)  # bwrap creates the namespace parent directories as root.
+    child = sp.Popen(args)
+    poll = select.poll()
+    poll.register(client, select.POLLIN)
+    poll.register(os.pidfd_open(child.pid), select.POLLIN)
+    if any(fd == client for fd, _ in poll.poll()):
+        sys.exit("lab lease ended")
+    sys.exit(child.wait() or 0)
+
+
+def launch(lease, product, cwd, command):
+    require(
+        product in PRODUCTS and command and command[0].startswith("/"),
+        "expected PRODUCT -- /absolute/program ...",
+    )
+    require(
+        Path(cwd).resolve(strict=True).is_relative_to(CONFIG["development"]),
+        "run from a development checkout",
+    )
+    token = "lab-" + uuid.uuid4().hex
+    print(f"labd unit={token}.service", file=sys.stderr, flush=True)
+    properties = [
+        "PrivateNetwork=yes",
+        "PrivateMounts=yes",
+        "KillMode=control-group",
+        "OOMPolicy=kill",
+        "ExecStopPost=" + " ".join([*SELF, "clean", token]),
+    ]
+    # A system unit cannot join a user manager's slice. Preserve the job's
+    # effective ceiling even when a pool or an ancestor supplied the bound.
+    group = (
+        Path("/sys/fs/cgroup")
+        / Path(f"/proc/{lease}/cgroup").read_text().strip().split("::/")[1]
+    )
+    for file, prop in [
+        ("memory.max", "MemoryMax"),
+        ("memory.swap.max", "MemorySwapMax"),
+    ]:
+        values = [
+            int(v)
+            for parent in (group, *group.parents)
+            if (parent / file).is_file()
+            and (v := (parent / file).read_text().strip()) != "max"
+        ]
+        if values:
+            properties.append(f"{prop}={min(values)}")
+    return [
+        "systemd-run",
+        "--wait",
+        "--pipe",
+        "--collect",
+        "--quiet",
+        "--expand-environment=no",
+        "--unit=" + token,
+        *["--property=" + p for p in properties],
+        "--",
+        *SELF,
+        "serve",
+        token,
+        product,
+        lease,
+        cwd,
+        *command,
+    ]
+
+
+def rehearse(lease, product, package, xtask, *options):
+    binary = PRODUCTS[product]
+    deployed = (BIN / binary).resolve(strict=True)
+    candidate = (Path(package) / "bin" / binary).resolve(strict=True)
+    require(
+        candidate.parent.parent.parent == Path("/nix/store"), "expected a Nix package"
+    )
+    require(Path(xtask).name == "xtask", "expected the product xtask")
+    if product == "sinex":
+        require(not options, "unexpected rehearsal options")
+        command = [xtask, "rehearse-upgrade", "--candidate", str(candidate)]
+        verdict = "VERDICT PASS rehearse-upgrade "
+    else:
+        require(
+            len(options) == 1 and int(options[0]) > 0, "supply expected message count"
+        )
+        command = [
+            xtask,
+            "bench",
+            "full",
+            "--binary",
+            str(candidate),
+            "--deployed",
+            str(deployed),
+            "--sample",
+            "/lab/data/polylogue",
+            "--archive",
+            "/lab/data/polylogue",
+            "--expected-messages",
+            options[0],
+            "--out",
+            "/tmp/results",
+        ]
+        verdict = "VERDICT full PASS "
+    last = ""
+    with sp.Popen(
+        launch(lease, product, os.getcwd(), command), stdout=sp.PIPE, text=True
+    ) as proc:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            if line.strip():
+                last = line
+        require(
+            proc.wait() == 0 and last.startswith(verdict),
+            "incomplete or failed rehearsal",
+        )
+    receipts = ROOT / "receipts"
+    receipts.mkdir(exist_ok=True)
+    pending = receipts / uuid.uuid4().hex
+    pending.write_text(
+        json.dumps(
+            dict(
+                deployed=str(deployed.parent.parent),
+                candidate=str(candidate.parent.parent),
+                completed=time.time(),
+            )
+        )
+    )
+    pending.replace(receipts / f"{product}.json")
+
+
+def main(action, *args):
+    if os.geteuid():
+        require(
+            os.getuid() == OWNER.pw_uid and action in ("run", "rehearse"),
+            "expected run or rehearse",
+        )
+        sys.exit(
+            sp.call(
+                ["/run/wrappers/bin/sudo", "-n", *SELF, action, str(os.getpid()), *args]
+            )
+        )
+    os.umask(0o077)
+    ROOT.mkdir(exist_ok=True)
+    require(
+        ROOT.resolve() == ROOT
+        and ROOT.stat().st_uid == 0
+        and ROOT.stat().st_mode & 0o077 == 0,
+        "unsafe lab directory",
+    )
+    if action == "snapshot":
+        snapshot()
+    elif action == "commit":
+        commit(*args)
+    elif action in ("serve", "clean"):
+        token, *rest = args
+        require(re.fullmatch("lab-[a-f0-9]{32}", token), "invalid lease")
+        if action == "clean":
+            remove(ROOT / token)
+        else:
+            serve(ROOT / token, *rest)
+    elif action == "rehearse":
+        rehearse(*args)
+    elif action == "run":
+        lease, product, separator, *command = args
+        require(separator == "--", "expected -- before command")
+        sys.exit(sp.call(launch(lease, product, os.getcwd(), command)))
+    else:
+        raise ValueError("expected run PRODUCT -- /program ...")
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[2:])
+    except (OSError, ValueError, sp.CalledProcessError) as error:
+        sys.exit(f"labd: {error}")
