@@ -46,8 +46,11 @@ class DevenvError(RuntimeError):
     """The environment could not be realized."""
 
 
-def cache_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+def cache_dir(environment=None) -> Path:
+    env = os.environ if environment is None else environment
+    base = env.get("XDG_CACHE_HOME") or str(
+        Path(env.get("HOME") or Path.home()) / ".cache"
+    )
     return Path(base) / "agentctl" / "devenv"
 
 
@@ -102,6 +105,22 @@ def _nix_version() -> str:
     if completed.returncode != 0:
         raise DevenvError(f"nix --version failed: {completed.stderr.strip()}")
     return completed.stdout.strip()
+
+
+def cold_shell(workdir, argv, environment):
+    """Check the same locked shell as realize, without touching its lifetime."""
+    from .projects import DEVENV_COMMAND
+
+    if not argv or argv[0] != DEVENV_COMMAND or "--" not in argv:
+        return False
+    inputs = [word.removeprefix("--input=") for word in argv[1 : argv.index("--")]]
+    try:
+        key = cache_key(workdir, inputs, _nix_version())
+        script = cache_dir(environment) / f"locked-{key}.sh"
+        return not (script.is_file() and script.with_suffix(".profile").exists())
+    except (OSError, DevenvError):
+        # The actual shell command owns the diagnostic if an input is missing.
+        return True
 
 
 def realize(workdir: Path, inputs: Sequence[str]) -> Path:

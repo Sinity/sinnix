@@ -147,16 +147,17 @@ class Bounds:
         return tuple(f"{name}={size}" for name, size in properties.items())
 
 
-def derive(policy, history):
+def derive(policy, history, *, cold=False):
     available = budget(policy)
     factor = policy["headroom"]
-    if not history.peaks:
+    if cold or not history.peaks:
+        reason = "cold Nix shell" if cold else "first run"
         return Bounds(
             available,
             available,
             available,
             0,
-            f"first run alone, budget {available} MiB, no deadline",
+            f"{reason} alone, budget {available} MiB, no deadline",
         )
     expected = min(available, math.ceil(statistics.median(history.peaks)))
     largest = max(history.peaks)

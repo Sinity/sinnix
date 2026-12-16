@@ -51,7 +51,7 @@ from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
-from . import artifacts, assignments, exclusion, pueue, resources, snapshots
+from . import artifacts, assignments, devenv, exclusion, pueue, resources, snapshots
 from .config import load_config
 from .launch_input import QueueInputError, read_input, secret_environment
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
@@ -1131,7 +1131,10 @@ def _run(
         history = resources.successes(config, launch["project_id"], [operation])[
             operation
         ]
-        bounds = resources.derive(config.resource_policy, history)
+        cold = bool(history.peaks) and devenv.cold_shell(
+            Path(launch["working_directory"]), argv, environment
+        )
+        bounds = resources.derive(config.resource_policy, history, cold=cold)
         constraints = launch.get("unit_properties", ())
         launch = {
             **launch,

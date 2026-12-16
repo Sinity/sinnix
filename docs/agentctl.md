@@ -534,6 +534,9 @@ AgentCTL admits finite work against the [host memory budget](resource-control.md
 `agentctl project operations PROJECT` shows the expected peak, maximum,
 deadline, sample count and calculation. With no measured successes, the
 first job reserves the budget alone and runs without a command deadline.
+The same applies to a cold Nix shell. The runner checks for its locked
+script and live profile in the actual verification checkout. A projection
+from warm jobs cannot bound Nix evaluation after an input change.
 The deadline starts with the command. An OOM at the unit bound retries
 once at twice that bound. A caller's tighter limit still applies.
 
