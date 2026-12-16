@@ -2696,7 +2696,7 @@ def test_only_a_bound_oom_retries_once(
     )
     location.write_text(json.dumps(data))
     monkeypatch.setattr(
-        resources, "successes", lambda *args: {"check": resources.History((64,), (10,))}
+        resources, "histories", lambda *args: {"check": resources.History((64,), (10,))}
     )
     fake_systemd.terminal(
         Result="oom-kill",

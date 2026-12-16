@@ -1,4 +1,4 @@
-"""Admission and progress use the same successful attempts, never queue age."""
+"""Admission and progress use measured command time, never queue age."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from . import exclusion
 class History:
     peaks: tuple[int, ...] = ()
     durations: tuple[float, ...] = ()
+    timeout_seconds: float = 0
 
     def comparison(self, seconds, peak):
         def compare(value, samples, unit):
@@ -39,10 +40,11 @@ class History:
         return f"runtime {compare(seconds, self.durations, 's')}, peak {compare(peak, self.peaks, ' MiB')}"
 
 
-def successes(config, project, operations, *, exclude=None):
+def histories(config, project, operations, *, exclude=None):
     """Read the spool backwards once per selection, verifying immutable receipts."""
     samples = {name: ([], []) for name in operations}
-    wanted = set(operations)
+    timeouts = {}
+    wanted = set(samples)
     needle = b'"project":' + json.dumps(project).encode()
     try:
         stream = config.event_spool.open("rb")
@@ -66,7 +68,7 @@ def successes(config, project, operations, *, exclude=None):
                     if (
                         operation not in wanted
                         or event["project"] != project
-                        or event.get("outcome") != "success"
+                        or event.get("outcome") not in {"success", "timeout"}
                     ):
                         continue
                     job = event["job_id"]
@@ -87,9 +89,22 @@ def successes(config, project, operations, *, exclude=None):
                     if hashlib.sha256(data).hexdigest() != ref["sha256"]:
                         continue
                     record = json.loads(data)
-                    if record["outcome"] != "success":
+                    if record["outcome"] != event["outcome"]:
                         continue
                     seconds = record.get("duration_seconds")
+                    if record["outcome"] == "timeout":
+                        # Newest first. Only measured command time since the
+                        # last success can raise the next invocation's deadline.
+                        if (
+                            not samples[operation][0]
+                            and seconds
+                            and seconds > 0
+                            and math.isfinite(seconds)
+                        ):
+                            timeouts[operation] = max(
+                                timeouts.get(operation, 0), seconds
+                            )
+                        continue
                     if seconds is None:
                         started = json.loads(
                             path.with_name("attempt.json").read_bytes()
@@ -108,7 +123,10 @@ def successes(config, project, operations, *, exclude=None):
                         wanted.remove(operation)
                 except (OSError, ValueError, KeyError, TypeError, OverflowError):
                     continue
-    return {key: History(tuple(p), tuple(d)) for key, (p, d) in samples.items()}
+    return {
+        key: History(tuple(p), tuple(d), timeouts.get(key, 0))
+        for key, (p, d) in samples.items()
+    }
 
 
 def budget(policy):
@@ -168,7 +186,7 @@ def derive(policy, history, *, requested=0):
     largest = max(history.peaks)
     longest = max(history.durations)
     maximum = math.ceil(largest * factor)
-    deadline = math.ceil(longest * factor)
+    deadline = math.ceil(max(longest, history.timeout_seconds) * factor)
     if requested:
         deadline = min(deadline, requested)
     return Bounds(
@@ -178,7 +196,13 @@ def derive(policy, history, *, requested=0):
         deadline,
         f"expects {expected} MiB of {available} MiB, bound {maximum} MiB, "
         f"deadline {deadline}s ({factor}× maxima {largest} MiB, {longest:.2f}s "
-        f"over {len(history.peaks)} successes)",
+        f"over {len(history.peaks)} successes)"
+        + (
+            f", timed out after {history.timeout_seconds:.2f}s since last success"
+            if history.timeout_seconds > longest
+            else ""
+        )
+        + (f", caller deadline {requested}s" if requested else ""),
     )
 
 

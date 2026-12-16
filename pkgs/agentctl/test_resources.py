@@ -8,12 +8,12 @@ from agentctl import build_receipt, exclusion, pressure, resources
 POLICY = {"reserve": 0.05, "protected_mib": 0, "headroom": 2}
 
 
-def sample(config, job, seconds, peak):
+def sample(config, job, seconds, peak, outcome="success"):
     path = config.jobs_dir / f"{job}.attempts/1/output.outcome"
     path.parent.mkdir(parents=True)
     path.write_text(
         json.dumps(
-            {"outcome": "success", "duration_seconds": seconds, "memory_peak_mib": peak}
+            {"outcome": outcome, "duration_seconds": seconds, "memory_peak_mib": peak}
         )
     )
     event = {
@@ -21,7 +21,7 @@ def sample(config, job, seconds, peak):
         "project": "fixture",
         "attempt": 1,
         "job_id": job,
-        "outcome": "success",
+        "outcome": outcome,
         "outcome_ref": {
             "path": str(path),
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -211,3 +211,18 @@ def test_contended_admission_waits_in_kernel_and_can_cancel(tmp_path, monkeypatc
         with resources.reserve(bounds, cancelled=release, announce=print) as admitted:
             assert admitted
             assert len(list(tmp_path.glob("reservation-*"))) == 1
+
+
+def test_only_timeouts_since_last_success_extend_next_deadline(config):
+    def history():
+        return resources.histories(config, "fixture", ["check"])["check"]
+
+    sample(config, "warm", 4, 100)
+    sample(config, "cold", 9.1, 400, "timeout")
+    sample(config, "cancelled", 200, 800, "cancelled")
+    measured = history()
+    assert measured.durations == (4,) and measured.peaks == (100,)
+    assert resources.derive(POLICY, measured).deadline == 19
+    assert resources.derive(POLICY, measured, requested=7).deadline == 7
+    sample(config, "finished", 5, 110)
+    assert resources.derive(POLICY, history()).deadline == 10

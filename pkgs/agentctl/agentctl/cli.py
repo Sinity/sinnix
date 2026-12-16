@@ -1057,7 +1057,7 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         return EXIT_OK
     project = _select_project(config, arguments.project, arguments.selector)
     rows = []
-    histories = resources.successes(
+    histories = resources.histories(
         config, project.project_id, [op.name for op in project.operations]
     )
     for operation in project.operations:

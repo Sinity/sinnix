@@ -107,7 +107,7 @@ class WaitReport:
         if self.history is None:
             op = job.get("operation")
             self.history = (
-                resources.successes(
+                resources.histories(
                     self.config, job.get("project"), [op], exclude=job.get("job_id")
                 )[op]
                 if op and self.config

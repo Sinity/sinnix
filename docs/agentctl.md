@@ -222,7 +222,7 @@ the subsequent Nix build.
 
 `project operations` and `project get` show the host pool and projected
 resource bounds. The selected checkout supplies commands and arguments.
-The runner calculates limits from successful attempts when the job runs.
+The runner calculates limits from recorded attempts when the job runs.
 
 `job get` reports the selected job and its group's running and waiting jobs.
 Queued order follows pueue priority (highest first), then task ID, among jobs
@@ -538,7 +538,9 @@ AgentCTL admits finite work against the [host memory budget](resource-control.md
 deadline, sample count and calculation. With no measured successes, the
 first job reserves the budget alone. Only an explicit caller deadline applies.
 A missing Nix environment cache does not erase past measurements. The
-recorded command time includes environment setup.
+recorded command time includes environment setup. If a run times out, the next
+invocation also uses the longest measured timeout since the last success as
+a lower bound on runtime. Explicit caller deadlines still cap the result.
 A waiting reservation holds its place as earlier commands drain. Progress
 uses the service start time. The verdict separates queue and admission
 time from command execution. The deadline starts with the command. An OOM at the unit bound retries
@@ -736,7 +738,7 @@ the operation runs on the project's main checkout.
 ## Limits
 
 Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
-`job_queries.py`. Successful attempts determine command deadlines on this host, waiting observes the job until terminal state, and cancellation stops its named unit.
+`job_queries.py`. The host derives deadlines from measured command durations. Waiting observes the job until terminal state, and cancellation stops its named unit.
 
 ## Host wiring
 

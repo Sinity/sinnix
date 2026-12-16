@@ -208,7 +208,10 @@ parent admission so a waiting parent cannot deadlock its child. Kernel
 locks release reservations when a wrapper exits, including after a crash.
 
 The unit receives twice its largest measured peak as MemoryMax and
-twice the longest successful runtime as RuntimeMaxSec. MemoryHigh is
+twice the longest successful runtime as RuntimeMaxSec. A timeout since the
+most recent success also contributes its measured command duration to that
+maximum, without changing the typical runtime or reserved memory. A caller
+can always impose a shorter deadline. MemoryHigh is
 bounded by the host budget. Swap is limited to the difference between
 the maximum and expected use, up to the budget. The first run has the
 budget as its maximum and no deadline. Only an OOM at the unit bound

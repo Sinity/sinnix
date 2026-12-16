@@ -1167,7 +1167,7 @@ def _run(
     nested = bool(launch.get("inside_measure_share"))
     if role != exclusion.INDEPENDENT:
         operation = launch["operation"]
-        history = resources.successes(config, launch["project_id"], [operation])[
+        history = resources.histories(config, launch["project_id"], [operation])[
             operation
         ]
         bounds = resources.derive(

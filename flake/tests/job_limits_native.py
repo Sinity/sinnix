@@ -34,7 +34,7 @@ def main():
     host = config.load_config()
     project = os.environ["AGENTCTL_PROJECT_ID"]
     operation = os.environ["AGENTCTL_OPERATION"]
-    history = resources.successes(host, project, [operation])[operation]
+    history = resources.histories(host, project, [operation])[operation]
     bounds = resources.derive(host.resource_policy, history)
     budget, maximum, expected = bounds.budget, bounds.maximum, bounds.expected
     expected_values = {
