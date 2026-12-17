@@ -447,15 +447,8 @@ in
 
     mounts = [
       {
-        what = "/dev/disk/by-uuid/36213474-7e7f-4df7-8fb6-264d9a2e9643";
-        where = "/mnt/pendrv";
-        type = "btrfs";
-        options = "nofail,compress=zstd,x-systemd.device-timeout=5s";
-      }
-      {
-        # By label, which a reformat keeps when it is passed again: the
-        # stick's DOS partition table has a zero disk id, so its partitions
-        # have no PARTUUID. exFAT labels hold at most 11 characters.
+        # The exFAT label keeps the mount stable across partition changes.
+        # exFAT labels hold at most 11 characters.
         what = "/dev/disk/by-label/PendrvMedia";
         where = "/mnt/pendrv-media";
         type = "exfat";
@@ -473,13 +466,6 @@ in
     ];
 
     automounts = [
-      {
-        where = "/mnt/pendrv";
-        wantedBy = [ "multi-user.target" ];
-        automountConfig = {
-          TimeoutIdleSec = "600s";
-        };
-      }
       {
         where = "/mnt/pendrv-media";
         wantedBy = [ "multi-user.target" ];
