@@ -1133,10 +1133,11 @@ def test_launch_and_get_expose_the_bound_descriptor_not_the_workspace_descriptor
         assert "environment" not in started
         assert "synthetic-private-value" not in captured.out + captured.err
         timeout_text = "computed at admission"
+        assert "descriptor" not in captured.err
+        # Each distinct path is named once; the workspace only when it differs.
+        assert ("workspace " in captured.err) == (checkout != root)
         for text in (
-            str(root / ".agentctl/project.toml"),
-            f"descriptor root {root}",
-            f"workspace {checkout}",
+            f"project {root}",
             f"timeout {timeout_text}",
         ):
             assert text in captured.err
@@ -1171,7 +1172,7 @@ def test_launch_and_get_expose_the_bound_descriptor_not_the_workspace_descriptor
         )
         text = capsys.readouterr().out
         assert f"timeout {timeout_text}" in text
-        assert f"descriptor root {root}" in text
+        assert f"project {root}" in text
 
 
 def test_unknown_timeout_is_not_reported_as_an_unlimited_deadline() -> None:

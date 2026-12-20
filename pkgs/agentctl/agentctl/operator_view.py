@@ -416,12 +416,17 @@ class Output:
                 if timeout is not None
                 else "unknown"
             )
-            selection_text = (
-                f"; descriptor {job.get('descriptor_path', 'unknown')}"
-                f"; descriptor root {job.get('project_root', 'unknown')}"
-                f"; workspace {job.get('working_directory', 'unknown')}"
-                f"; timeout {budget}"
-            )
+            # Name each distinct path once: the project root, then the
+            # descriptor and workspace only where they differ from it.
+            root = job.get("project_root", "unknown")
+            descriptor = job.get("descriptor_path", "unknown")
+            workspace = job.get("working_directory", "unknown")
+            selection_text = f"; project {root}"
+            if descriptor != f"{root}/.agentctl/project.toml":
+                selection_text += f"; descriptor {descriptor}"
+            if workspace != root:
+                selection_text += f"; workspace {workspace}"
+            selection_text += f"; timeout {budget}"
         queue_text = ""
         queue = job.get("queue")
         if isinstance(queue, Mapping):

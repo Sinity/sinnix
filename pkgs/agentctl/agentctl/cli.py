@@ -544,7 +544,10 @@ EXAMPLES = {
   agentctl job start polylogue focused -- -p polylogue-store
   agentctl job list --active
   agentctl job logs 22382 --offset -4096
-  agentctl job wait 22382 --result""",
+  agentctl job wait 22382 --result
+
+Writes (start, cancel, retry, clean) print their JSON document on stdout and
+one summary line on stderr; append >/dev/null to read only the summary.""",
     "agentctl worktree": """Examples
   agentctl worktree clean polylogue --all          retire every merged checkout
   agentctl worktree clean sinex --checkout-only --path DIR   keep the branch
