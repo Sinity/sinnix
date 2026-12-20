@@ -67,6 +67,15 @@ os.execv(cmd[0], cmd)
             """name = os.environ["SINNIX_OWNER"]
 os.environ["CODEX_THREAD_ID"] = "00000000-0000-4000-8000-000000000003"
 subprocess.run([sys.executable, "-m","agentctl.cli","agent", "identify"], check=True)
+# start returns once a Claude transcript records the brief.
+if "--session-id" in sys.argv:
+    native = sys.argv[sys.argv.index("--session-id") + 1]
+    projects = os.path.expanduser("~/.config/claude/projects/fixture")
+    os.makedirs(projects, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    record = {"type": "user", "timestamp": stamp, "message": {"content": sys.argv[-1]}}
+    with open(os.path.join(projects, native + ".jsonl"), "w") as out:
+        out.write(json.dumps(record) + "\\n")
 with open(name, "w") as out:
     json.dump([os.environ["BEADS_ACTOR"], sys.argv[1:]], out)
 print("running " + name, flush=True)
@@ -81,7 +90,8 @@ time.sleep(30)
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=10,
+            # A Codex start watches its screen for ten seconds before returning.
+            timeout=30,
         )
         assert (result.returncode != 0) == fail, result
         return result.stdout
@@ -107,7 +117,9 @@ time.sleep(30)
 
     try:
         assert "Follow fixture guidance" in run("project", "instructions", "fixture")
-        assert run("__complete", "start", "").strip() == "fixture"
+        # Each completion line is the value, then a tab and its description.
+        completions = run("__complete", "start", "").splitlines()
+        assert [line.split("\t")[0] for line in completions] == ["fixture"], completions
         run("start", "fixture", "one", fail=True)
         run("start", "fixture", "one", "two", "--bead", "example-1", fail=True)
         run("start", "fixture", "bad/name", "--interactive", fail=True)
@@ -130,7 +142,10 @@ time.sleep(30)
             actor, argv = json.loads((checkout / item["owner"]).read_text())
             assert actor == "owner-" + item["owner"]
             assert "bd ready --label work --unassigned --claim --json" in argv[-1]
-            assert "Follow fixture guidance" in argv
+            # Claude loads the checkout's AGENTS.md natively; agentctl must not
+            # append a second copy as a system prompt.
+            assert "--append-system-prompt" not in argv
+            assert "Follow fixture guidance" not in argv
             assert "AGENTS.md" in argv[-1]
             assert "literal $HOME;" in argv[-1]
         run("start", "fixture", "one", "--interactive", fail=True)

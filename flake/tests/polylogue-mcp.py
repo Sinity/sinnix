@@ -77,11 +77,18 @@ def check_mcp(launcher, env, *flags):
                 "method": "tools/call",
                 "params": {
                     "name": "polylogue_read",
-                    "arguments": {"operation": "status", "arguments": {}},
+                    "arguments": {
+                        "operation": "status",
+                        "arguments": {},
+                        # Polylogue sends structuredContent only for JSON.
+                        "format": "json",
+                    },
                 },
             },
         )
-        answer = response(process, 3)["structuredContent"]
+        reply = response(process, 3)
+        assert "structuredContent" in reply, reply
+        answer = reply["structuredContent"]
         process.stdin.close()
         assert process.wait(timeout=30) == 0
         return status_pid(answer)
@@ -181,10 +188,11 @@ def main():
         with closing(http.client.HTTPConnection("127.0.0.1", 8765, timeout=10)) as web:
             web.request("GET", "/")
             reply = web.getresponse()
-            assert reply.status == 303 and reply.getheader("Location") == "/auth", (
-                reply.status,
-                reply.getheaders(),
-            )
+            # On loopback the same-user peer check guards the reader, so the
+            # operator's own request opens the page without signing in.
+            assert reply.status == 200, (reply.status, reply.getheaders())
+            assert reply.getheader("Content-Type").startswith("text/html")
+            assert reply.getheader("X-Frame-Options") == "DENY"
 
         # Only the managed endpoint can answer from this caller's runtime directory.
         env = dict(os.environ, POLYLOGUE_MCP_SOCKET="/nonexistent/mcp.sock")
