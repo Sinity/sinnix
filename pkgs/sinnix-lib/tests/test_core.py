@@ -20,7 +20,6 @@ from sinnix_lib.systemd import (
     _parse_blocks,
     sd_notify,
     show_units_as_user,
-    watchdog_period,
 )
 
 
@@ -299,15 +298,6 @@ def test_sd_notify_is_silent_without_a_socket(monkeypatch, tmp_path):
     sd_notify("READY=1")
     monkeypatch.setenv("NOTIFY_SOCKET", str(tmp_path / "nobody-listening.sock"))
     sd_notify("READY=1")
-
-
-def test_watchdog_period_is_half_of_watchdog_usec(monkeypatch):
-    monkeypatch.setenv("WATCHDOG_USEC", "30000000")
-    assert watchdog_period() == 15.0
-    monkeypatch.setenv("WATCHDOG_USEC", "not-a-number")
-    assert watchdog_period() == 0.0
-    monkeypatch.delenv("WATCHDOG_USEC")
-    assert watchdog_period() == 0.0
 
 
 def test_unit_probe_timeout_bounds_a_wedged_manager(tmp_path, monkeypatch):

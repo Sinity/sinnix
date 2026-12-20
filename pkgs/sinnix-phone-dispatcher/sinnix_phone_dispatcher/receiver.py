@@ -317,15 +317,11 @@ class _PhoneStreamServer(socketserver.ThreadingTCPServer):
         super().shutdown()
 
 
-def start_phone_stream_server(
+def open_phone_stream_server(
     host: str, port: int, capture_root: Path
 ) -> _PhoneStreamServer:
-    """Start the always-on telemetry receiver as a background thread of this process."""
+    """Bind the always-on telemetry receiver; the caller runs its serving loop."""
     server = _PhoneStreamServer(host, port, capture_root)
-    thread = threading.Thread(
-        target=server.serve_forever, daemon=True, name="phone-stream"
-    )
-    thread.start()
     print(
         f"phone-dispatcher: phone-stream: listening on {host}:{port}, capture_root={capture_root}",
         file=sys.stderr,

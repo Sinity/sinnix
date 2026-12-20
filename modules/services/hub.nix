@@ -452,15 +452,9 @@ mkServiceModule {
               "--phone-stream-port ${toString phoneStreamPort}"
               "--capture-root ${phoneLaneRoot}"
             ];
+            # A serving loop that ends exits the process nonzero (server.py).
             Restart = "on-failure";
             RestartSec = "5s";
-            # sd_notify from the serve loop's own thread (server.py): this
-            # detects a stalled main loop, not an independently blocked HTTP
-            # worker or stream receiver. Type stays simple rather than notify:
-            # the value wanted is the crash detection WatchdogSec buys, not a
-            # start-order dependency on READY.
-            NotifyAccess = "main";
-            WatchdogSec = "60s";
             NoNewPrivileges = true;
             UMask = "0077";
           };

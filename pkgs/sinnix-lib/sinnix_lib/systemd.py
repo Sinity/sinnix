@@ -39,19 +39,6 @@ def sd_notify(message: str) -> None:
         return
 
 
-def watchdog_period() -> float:
-    """Half of WatchdogSec, systemd's own recommended keepalive interval.
-
-    Zero when the unit has no watchdog, which is the caller's signal to skip
-    keepalives entirely rather than to ping as fast as it can.
-    """
-    try:
-        usec = int(os.environ.get("WATCHDOG_USEC", "0"))
-    except ValueError:
-        return 0.0
-    return usec / 2_000_000 if usec > 0 else 0.0
-
-
 def _parse_blocks(text: str) -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {}
     block: dict[str, str] = {}

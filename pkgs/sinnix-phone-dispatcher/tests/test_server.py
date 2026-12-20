@@ -460,3 +460,60 @@ def test_successful_requests_are_not_logged_but_failures_are(capsys):
     assert len(err) == 2
     assert all(line.startswith("phone-dispatcher: ") for line in err)
     assert '"POST /v1/events HTTP/1.1" 400' in err[0]
+
+
+def _serve_until(trigger):
+    """Run cmd_serve on this (main) thread; `trigger` runs once it serves."""
+    import argparse
+    import signal
+    import tempfile
+    import threading
+    import time
+
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+    # Managed scratch paths can exceed AF_UNIX's 108-byte limit; this
+    # directory holds only the short-lived socket.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="phone-") as directory:
+        sock = os.path.join(directory, "dispatcher.sock")
+
+        def fire():
+            deadline = time.monotonic() + 5
+            while not os.path.exists(sock) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            trigger()
+
+        threading.Thread(target=fire, daemon=True).start()
+        args = argparse.Namespace(
+            socket=sock,
+            phone_stream_host=None,
+            phone_stream_port=None,
+            capture_root=None,
+        )
+        try:
+            status = server_mod.cmd_serve(args)
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+        assert not os.path.exists(sock)
+    return status
+
+
+def test_serve_exits_cleanly_on_sigterm():
+    import signal
+
+    assert _serve_until(lambda: os.kill(os.getpid(), signal.SIGTERM)) == 0
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_serve_fails_when_a_serving_loop_dies(monkeypatch, capsys):
+    import threading
+
+    die = threading.Event()
+
+    def service_actions(self):
+        if die.is_set():
+            raise RuntimeError("synthetic serving-loop failure")
+
+    monkeypatch.setattr(server_mod.UnixHTTPServer, "service_actions", service_actions)
+    assert _serve_until(die.set) == 1
+    assert "phone-http serving loop ended" in capsys.readouterr().err

@@ -1,7 +1,7 @@
-"""The live plane: the Unix-socket HTTP API, the `serve` command that starts
-it alongside the phone-stream receiver, and the sd_notify/watchdog wiring
-systemd's Type=simple + NotifyAccess=main + WatchdogSec expects
-(sinnix_lib.systemd: no libsystemd, a datagram to $NOTIFY_SOCKET)."""
+"""The live plane: the Unix-socket HTTP API and the `serve` command that runs
+it alongside the phone-stream receiver. A serving loop that ends without a
+shutdown request ends the process with a failure, so the unit's
+Restart=on-failure replaces it."""
 
 from __future__ import annotations
 
@@ -21,12 +21,11 @@ from typing import Any
 
 from sinnix_lib.http import RequestBodyError, read_body, read_json_object
 from sinnix_lib.ledger import utc_ts
-from sinnix_lib.systemd import sd_notify, watchdog_period
 
 from .execute import execute
 from .glance import build_glance, build_jobs
 from .inbox import InboxFile, confirm_inbox, list_inbox, open_inbox
-from .receiver import start_phone_stream_server
+from .receiver import open_phone_stream_server
 from .state import MAX_BODY, MAX_EVENT_BATCH, MAX_UPLOAD, ensure_dirs
 from .uploads import append_events, events_cursor, store_upload
 
@@ -274,6 +273,19 @@ class UnixHTTPServer(socketserver.ThreadingUnixStreamServer):
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
+    # Each serve_forever() runs on its own thread and the main thread waits
+    # for the first of: a termination signal, or any loop ending. Calling
+    # shutdown() from inside serve_forever() would deadlock, so the main
+    # thread owns it.
+    stop = threading.Event()
+    stopped_loops: list[str] = []
+
+    def request_shutdown(_signum: int, _frame: Any) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGTERM, request_shutdown)
+    signal.signal(signal.SIGINT, request_shutdown)
+
     ensure_dirs()
     sock_path = Path(args.socket)
     sock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -284,13 +296,13 @@ def cmd_serve(args: argparse.Namespace) -> int:
     # this machine has business executing the phone's intents.
     os.chmod(sock_path, 0o600)
 
+    servers: dict[str, socketserver.BaseServer] = {"phone-http": server}
     # The always-on telemetry receiver, absorbed from the retired
     # sinnix-phone-receiver unit. Optional at the CLI level (a host/dev run
     # without a resolved tailscale0 address can still serve the live JSON
     # API), but the systemd unit always passes all three.
-    phone_stream_server = None
     if args.phone_stream_host and args.phone_stream_port and args.capture_root:
-        phone_stream_server = start_phone_stream_server(
+        servers["phone-stream"] = open_phone_stream_server(
             args.phone_stream_host, args.phone_stream_port, Path(args.capture_root)
         )
     else:
@@ -300,42 +312,36 @@ def cmd_serve(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
-    # serve_forever() runs on its own thread so the main thread is free to be
-    # the sd_notify/watchdog loop below -- calling server.shutdown() from the
-    # thread that is itself inside serve_forever() would deadlock, which is
-    # why the retired script-era version spawned a one-shot thread per signal
-    # instead.
-    shutdown_event = threading.Event()
+    def serve(name: str, loop: socketserver.BaseServer) -> None:
+        try:
+            loop.serve_forever()
+        finally:
+            if not stop.is_set():
+                stopped_loops.append(name)
+            stop.set()
 
-    def request_shutdown(_signum: int, _frame: Any) -> None:
-        shutdown_event.set()
-
-    signal.signal(signal.SIGTERM, request_shutdown)
-    signal.signal(signal.SIGINT, request_shutdown)
-
-    server_thread = threading.Thread(
-        target=server.serve_forever, daemon=True, name="phone-http"
-    )
-    server_thread.start()
+    threads = [
+        threading.Thread(target=serve, args=(name, loop), daemon=True, name=name)
+        for name, loop in servers.items()
+    ]
+    for thread in threads:
+        thread.start()
     print(f"serving on {sock_path}", file=sys.stderr)
 
-    sd_notify("READY=1")
-    watchdog = watchdog_period()
     try:
-        while not shutdown_event.is_set():
-            # Pinged from this loop, not a timer thread: the point of the
-            # watchdog is that a wedged process is noticed, and a keepalive
-            # ticking on its own thread regardless of what else is happening
-            # would defeat that.
-            shutdown_event.wait(timeout=watchdog if watchdog else 5.0)
-            if watchdog and not shutdown_event.is_set():
-                sd_notify("WATCHDOG=1")
+        stop.wait()
     finally:
-        server.shutdown()
-        server_thread.join()
-        server.server_close()
+        for loop in servers.values():
+            loop.shutdown()
+        for thread in threads:
+            thread.join()
+        for loop in servers.values():
+            loop.server_close()
         sock_path.unlink(missing_ok=True)
-        if phone_stream_server is not None:
-            phone_stream_server.shutdown()
-            phone_stream_server.server_close()
+    if stopped_loops:
+        print(
+            f"phone-dispatcher: {', '.join(stopped_loops)} serving loop ended; exiting",
+            file=sys.stderr,
+        )
+        return 1
     return 0
