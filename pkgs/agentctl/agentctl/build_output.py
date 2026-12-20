@@ -585,15 +585,26 @@ def size_text(value: int | None) -> str:
     return f"{value} B"
 
 
-def render_report(listing: dict[str, Any]) -> str:
-    lines = [f"{'worktree':<40} {'build output':>12} {'last used':<20} state"]
-    for row in listing["worktrees"]:
-        state = "live: " + "; ".join(row["live"]) if row["live"] else "idle"
-        lines.append(
-            f"{row['name']:<40} {size_text(row['bytes']) if row['outputs'] else 'none':>12} "
-            f"{row['last_used_at'][:16]:<20} {state} ({row['idle_days']} d)"
-        )
-    return "\n".join(lines)
+def render_report(listing: dict[str, Any], width: Any = None) -> str:
+    from .operator_view import TERMINAL, WRAP, table
+
+    if not listing["worktrees"]:
+        return "(no worktrees)"
+    return table(
+        ("worktree", "output", "last used", "idle", "state"),
+        [
+            (
+                row["name"],
+                size_text(row["bytes"]) if row["outputs"] else "none",
+                row["last_used_at"][5:16].replace("T", " "),
+                f"{row['idle_days']}d",
+                "live: " + "; ".join(row["live"]) if row["live"] else "idle",
+            )
+            for row in listing["worktrees"]
+        ],
+        fit={4: WRAP},
+        width=TERMINAL if width is None else width,
+    )
 
 
 def render_expiry(result: dict[str, Any]) -> str:

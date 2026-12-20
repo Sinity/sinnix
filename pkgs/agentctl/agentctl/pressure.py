@@ -93,6 +93,19 @@ def peak_line(view: Mapping[str, Any]) -> str | None:
     return f"job peak memory {peak} MiB" if isinstance(peak, int) else None
 
 
+def _fold(line: str) -> str:
+    """Fold a stderr report at its clauses, then its comma lists, to fit."""
+    import sys
+
+    from . import style
+
+    width = style.columns(sys.stderr)
+    return "\n".join(
+        style.flow(part, width, separator=", ", indent="    ")
+        for part in style.flow(line, width).split("\n")
+    )
+
+
 class WaitReport:
     """One baseline per wait. Reserve output space for errors and the verdict."""
 
@@ -143,7 +156,7 @@ class WaitReport:
                 if elapsed < usual
                 else f"{elapsed - usual:.0f}s over median"
             )
-        print(line, file=sys.stderr)
+        print(_fold(line), file=sys.stderr)
 
     def finish(self, job, first=None):
         import sys
@@ -178,4 +191,6 @@ class WaitReport:
         )
         detail = f", first failure {first[:200]}" if first else ""
         sys.stdout.flush()
-        print(f"verdict {state}{detail}, queue {queue}, {summary}", file=sys.stderr)
+        print(
+            _fold(f"verdict {state}{detail}, queue {queue}, {summary}"), file=sys.stderr
+        )

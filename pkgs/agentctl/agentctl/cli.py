@@ -60,7 +60,15 @@ from .config import (
 )
 from .github import GithubError
 from .job_queries import JobError
-from .operator_view import DEFAULT_JOB_ROWS, Output, TaskReadError, local_clock, table
+from .operator_view import (
+    DEFAULT_JOB_ROWS,
+    DETAIL,
+    WRAP,
+    Output,
+    TaskReadError,
+    local_clock,
+    table,
+)
 from .projects import (
     ProjectAdapter,
     ProjectConfigError,
@@ -778,7 +786,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                 job["queue"] = queue
         except PueueError as error:
             job["queue_unavailable"] = str(error)
-        out.read(job, out.job_line(job))
+        out.read(job, out.job_text(job))
         return EXIT_OK
     if verb == "logs":
         page = job_queries.read_job_artifact(
@@ -833,7 +841,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             raise JobError(f"Result page is partial. Read it with `{command}`.")
         value = result.get("value")
         text = (
-            out.job_line(result)
+            out.job_text(result)
             if result.get("kind") == "exit"
             else (
                 value
@@ -902,6 +910,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         text = out.job_line(waited)
         if waited.get("wait_timed_out"):
             text += " (wait timed out)"
+        text = style.flow(text, style.columns())
         if arguments.result and waited["terminal"]:
             waited = job_queries.result_view(
                 config, observed.task, waited, limit=DEFAULT_ARTIFACT_PAGE_BYTES
@@ -1158,10 +1167,17 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                 for root, reason in sorted(catalog.unavailable.items())
             ],
         }
-        lines = [
-            operator_view.accent(row["id"].ljust(22)) + " " + row["root"]
-            for row in document["projects"]
-        ]
+        lines = (
+            [
+                table(
+                    ("project", "root"),
+                    [(row["id"], row["root"]) for row in document["projects"]],
+                    fit={1: DETAIL},
+                )
+            ]
+            if document["projects"]
+            else []
+        )
         lines.extend(
             f"{'(out of service)':14} {row['root']}: {row['reason']}"
             for row in document["unavailable"]
@@ -1183,28 +1199,27 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     if arguments.project_verb == "get":
         out.read({**project.catalog_row(), "operations": rows})
         return EXIT_OK
-    out.read(
-        rows,
-        table(
-            ("operation", "pool", "result", "timeout", "description"),
-            [
-                (
-                    row["name"],
-                    row["pool"],
-                    row["result"],
-                    (
-                        f"{row['timeout_seconds']}s"
-                        if row["timeout_seconds"]
-                        else "until cancelled"
-                    ),
-                    row.get("resources", {}).get("reason", "")
-                    + " "
-                    + row["description"],
-                )
-                for row in rows
-            ],
-        ),
+    # The budget derivation stays in `project get` and --json; the list
+    # keeps what an operation does and how long it may run.
+    text = table(
+        ("operation", "pool", "result", "timeout", "description"),
+        [
+            (
+                row["name"],
+                row["pool"],
+                row["result"],
+                f"{row['timeout_seconds']}s" if row["timeout_seconds"] else "none",
+                row["description"],
+            )
+            for row in rows
+        ],
+        fit={4: WRAP},
     )
+    if rows:
+        text += "\n" + style.muted(
+            f"memory and deadline budgets: agentctl project get {project.project_id}"
+        )
+    out.read(rows, text)
     return EXIT_OK
 
 
@@ -1402,7 +1417,12 @@ def _report_error(error: Exception, out: Output) -> None:
     if out.as_json:
         print(json.dumps({"error": str(error)}, sort_keys=True))
         return
-    print(f"{style.bad('agentctl:', sys.stderr)} {error}", file=sys.stderr)
+    print(
+        style.flow(
+            f"{style.bad('agentctl:', sys.stderr)} {error}", style.columns(sys.stderr)
+        ),
+        file=sys.stderr,
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover - console entry point

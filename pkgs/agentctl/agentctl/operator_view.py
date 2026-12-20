@@ -216,43 +216,176 @@ def accent(value: str) -> str:
     return style.heading(value)
 
 
+# How a column gives way when a table is wider than the terminal.
+KEEP = "keep"  # always a column, never cut
+WRAP = "wrap"  # prose: continues on aligned lines, or under the row if too narrow
+DETAIL = "detail"  # an exact reference: a labelled, whole line under its row
+TERMINAL: Any = object()  # width sentinel: measure stdout
+# Past this many lines a wrapped cell reads as a ragged strip; the column
+# moves under its row instead.
+MAX_WRAP_LINES = 4
+MIN_WRAP_WIDTH = 24
+BELOW = "    "
+
+
 def table(
     headers: Sequence[str],
     rows: Sequence[Sequence[Any]],
     paint: Mapping[int, Callable[[str], str]] | None = None,
+    *,
+    fit: Mapping[int, str] | None = None,
+    width: int | None = TERMINAL,
 ) -> str:
-    """Aligned columns; the last column is never padded.
+    """Aligned columns within ``width`` cells; the last column is never padded.
 
     ``paint`` colours the cells of the given column indexes; widths count
-    only visible characters, so painted columns stay aligned.
+    only visible cells, so painted columns stay aligned. Without a width
+    (a pipe) every row stays on one line. When the natural layout is too
+    wide, ``fit`` decides how columns give way: DETAIL columns move, from
+    the right, to labelled lines under their row, whole and copyable; then
+    WRAP columns share the squeeze and continue on aligned lines; one
+    that still cannot fit, or would need more than MAX_WRAP_LINES, moves
+    under its row as indented text, labelled unless it is the table's last
+    column. KEEP columns (the default) never move or get cut.
     """
+    if width is TERMINAL:
+        width = style.columns()
     paint = paint or {}
-    cells = [
-        [
-            paint[index](str(value)) if index in paint else str(value)
-            for index, value in enumerate(row)
-        ]
-        for row in rows
-    ]
-    widths = [len(header) for header in headers]
+    fit = fit or {}
+    cells = [[str(value) for value in row] for row in rows]
+    widths = [style.width(header) for header in headers]
     for row in cells:
         for index, value in enumerate(row):
             widths[index] = max(widths[index], style.width(value))
-    lines = []
-    for row in [list(headers), *cells]:
-        lines.append(
-            "  ".join(
-                value
-                if index == len(row) - 1
-                else value + " " * (widths[index] - style.width(value))
-                for index, value in enumerate(row)
-            ).rstrip()
-        )
-    lines[0] = accent(lines[0])
+    shown = list(range(len(headers)))
+    below: list[int] = []
+
+    def total() -> int:
+        return sum(widths[index] for index in shown) + 2 * (len(shown) - 1)
+
+    if width is not None:
+        for index in reversed(range(len(headers))):
+            if total() <= width:
+                break
+            if fit.get(index) == DETAIL and len(shown) > 1:
+                shown.remove(index)
+                below.insert(0, index)
+        natural = list(widths)
+        wrapping = [index for index in shown if fit.get(index) == WRAP]
+        floors = {
+            index: max(
+                [style.width(headers[index])]
+                + [style.width(word) for row in cells for word in row[index].split(" ")]
+            )
+            for index in wrapping
+        }
+        while wrapping and total() > width:
+            for index in wrapping:
+                widths[index] = natural[index]
+            excess = total() - width
+            # Narrow the widest wrapping column a cell at a time, so the
+            # squeeze is shared rather than one column taking all of it.
+            while excess > 0:
+                open_ = [i for i in wrapping if widths[i] > floors[i]]
+                if not open_:
+                    break
+                widest = max(open_, key=lambda i: widths[i])
+                widths[widest] -= 1
+                excess -= 1
+            height = {
+                i: max((len(style.wrap(row[i], widths[i])) for row in cells), default=1)
+                for i in wrapping
+            }
+            if excess <= 0 and max(height.values()) <= MAX_WRAP_LINES:
+                break
+            victim = (
+                max(wrapping, key=lambda i: natural[i])
+                if excess > 0
+                else max(wrapping, key=lambda i: height[i])
+            )
+            wrapping.remove(victim)
+            widths[victim] = natural[victim]
+            if len(shown) > 1:
+                shown.remove(victim)
+                below.append(victim)
+        below.sort()
+
+    def piece(index: int, value: str, limit: int) -> list[str]:
+        lines = style.wrap(value, limit) if style.width(value) > limit else [value]
+        if index not in paint:
+            return lines
+        painted = paint[index](value)
+        if len(lines) == 1:
+            return [painted]
+        return [style.repaint(painted, value, line) for line in lines]
+
+    last = shown[-1]
+    references = [index for index in below if fit.get(index) == DETAIL]
+    label_width = max((style.width(headers[i]) for i in references), default=0)
+
+    def present(row: Sequence[str]) -> list[int]:
+        return [i for i in references if row[i] not in ("", "-")]
+
+    def joined(row: Sequence[str]) -> str:
+        return BELOW + "  ".join(f"{headers[i]} {row[i]}" for i in present(row))
+
+    # One line of references per row only if every row's fits, so the
+    # rows below read alike.
+    one_line = width is None or all(
+        style.width(joined(row)) <= width for row in cells
+    )
+
+    def under(row: Sequence[str]) -> list[str]:
+        out: list[str] = []
+
+        def labelled(index: int, pad: int) -> str:
+            value = paint[index](row[index]) if index in paint else row[index]
+            return f"{style.muted(headers[index].ljust(pad))} {value}"
+
+        if present(row) and one_line:
+            out.append(BELOW + "  ".join(labelled(i, 0) for i in present(row)))
+        else:
+            out.extend(BELOW + labelled(i, label_width) for i in present(row))
+        for index in below:
+            if fit.get(index) == WRAP and row[index] not in ("", "-"):
+                label = (
+                    ""
+                    if index == len(headers) - 1
+                    else headers[index] + " "
+                )
+                limit = max((width or 0) - len(BELOW) - len(label), MIN_WRAP_WIDTH)
+                lines = piece(index, row[index], limit)
+                out.append(BELOW + style.muted(label) + lines[0])
+                out.extend(BELOW + " " * len(label) + line for line in lines[1:])
+        return out
+
+    def emit(row: Sequence[str], header: bool = False) -> list[str]:
+        columns = {
+            index: [row[index]] if header else piece(index, row[index], widths[index])
+            for index in shown
+        }
+        out = []
+        for line in range(max(len(lines) for lines in columns.values())):
+            parts = []
+            for index in shown:
+                lines = columns[index]
+                value = lines[line] if line < len(lines) else ""
+                if index != last:
+                    value += " " * (widths[index] - style.width(value))
+                parts.append(value)
+            out.append("  ".join(parts).rstrip())
+        return out if header else out + under(row)
+
+    lines = [accent(emit(list(headers), header=True)[0])]
+    for row in cells:
+        lines.extend(emit(row))
     return "\n".join(lines)
 
 
-def render(snapshot: Snapshot) -> str:
+def render(snapshot: Snapshot, width: int | None = TERMINAL) -> str:
+    if width is TERMINAL:
+        width = style.columns()
+    inner = None if width is None else max(width - 2, 20)
     now = snapshot.now
     lines = [
         style.heading(
@@ -261,7 +394,7 @@ def render(snapshot: Snapshot) -> str:
     ]
     lines.extend(style.bad(f"  ! {error}") for error in snapshot.errors)
 
-    group_text = []
+    group_rows = []
     for group, status in sorted(snapshot.groups.items()):
         counts = _group_counts(snapshot.tasks, group)
         detail = " ".join(
@@ -283,11 +416,27 @@ def render(snapshot: Snapshot) -> str:
             )
             parallel = global_counts.get("parallel")
             global_detail += f", parallel {parallel if parallel is not None else '?'}"
-        group_text.append(
-            f"{group} global {global_detail}; {snapshot.project_id} {detail or 'idle'}"
-            f"{' PAUSED' if status == 'Paused' else ''}"
+        group_rows.append(
+            (
+                group,
+                global_detail,
+                f"{detail or 'idle'}{' PAUSED' if status == 'Paused' else ''}",
+            )
         )
-    lines.append(style.heading("== queue: ") + (" · ".join(group_text) or "pueue unavailable"))
+    if group_rows:
+        lines.append(style.heading("== queue"))
+        lines.append(
+            _indented(
+                table(
+                    ("pool", "global", snapshot.project_id),
+                    group_rows,
+                    fit={1: WRAP, 2: WRAP},
+                    width=inner,
+                )
+            )
+        )
+    else:
+        lines.append(style.heading("== queue: ") + "pueue unavailable")
 
     failed = [
         task
@@ -326,18 +475,42 @@ def render(snapshot: Snapshot) -> str:
                     for task in active
                 ],
                 {2: style.state},
+                width=inner,
             )
             .replace("\n", "\n  ")
             .join(("  ", ""))
         )
 
     lines.append(style.heading(f"== ready: {len(snapshot.ready)} beads"))
-    for bead in snapshot.ready[:MAX_READY_SHOWN]:
+    if snapshot.ready:
         lines.append(
-            f"  {str(bead.get('id') or ''):18} {str(bead.get('issue_type') or ''):8} "
-            f"{str(bead.get('title') or '')[:70]}"
+            _indented(
+                table(
+                    ("bead", "type", "title"),
+                    [
+                        (
+                            str(bead.get("id") or ""),
+                            str(bead.get("issue_type") or ""),
+                            str(bead.get("title") or ""),
+                        )
+                        for bead in snapshot.ready[:MAX_READY_SHOWN]
+                    ],
+                    fit={2: WRAP},
+                    width=inner,
+                )
+            )
         )
+        if len(snapshot.ready) > MAX_READY_SHOWN:
+            lines.append(
+                style.muted(
+                    f"  {len(snapshot.ready) - MAX_READY_SHOWN} more: bd ready"
+                )
+            )
     return "\n".join(lines)
+
+
+def _indented(text: str) -> str:
+    return "\n".join("  " + line if line else line for line in text.split("\n"))
 
 
 # ---------------------------------------------------------------- CLI output
@@ -365,7 +538,7 @@ class Output:
         """
         indent = 2 if sys.stdout.isatty() else None
         print(json.dumps(document, indent=indent, sort_keys=True))
-        print(summary, file=sys.stderr)
+        print(style.flow(summary, style.columns(sys.stderr)), file=sys.stderr)
 
     def clock(self, stamp: str | None) -> str:
         """Local clock, with the date when the moment is not today."""
@@ -376,6 +549,10 @@ class Output:
         if local.date() == self.now.astimezone().date():
             return local.strftime("%H:%M")
         return local.strftime("%m-%d %H:%M")
+
+    def job_text(self, job: Mapping[str, Any]) -> str:
+        """The job line folded at its clauses to fit the terminal."""
+        return style.flow(self.job_line(job), style.columns())
 
     def job_line(self, job: Mapping[str, Any]) -> str:
         # A blocking wait can outlive the command-start snapshot.
@@ -483,4 +660,5 @@ class Output:
                 6: lambda code: code if code in ("", "0") else style.bad(code),
                 7: style.muted,
             },
+            fit={7: DETAIL},
         )

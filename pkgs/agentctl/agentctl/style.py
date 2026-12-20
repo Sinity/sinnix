@@ -2,6 +2,8 @@
 
 Colour is on only for a terminal: ``NO_COLOR`` or ``TERM=dumb`` turns it
 off, ``FORCE_COLOR`` turns it on (for ``watch -c`` or a pager with ``-R``).
+Layout follows the same rule: a terminal (or an explicit ``COLUMNS``, which
+``watch`` sets) gives a width budget; a pipe gets the unbounded layout.
 JSON output never passes through here.
 """
 
@@ -10,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import unicodedata
 from typing import TextIO
 
 _ANSI = re.compile(r"\033\[[0-9;]*m")
@@ -43,8 +46,95 @@ def paint(text: str, *codes: str, stream: TextIO | None = None) -> str:
 
 
 def width(text: str) -> int:
-    """Columns the text occupies once escape sequences are removed."""
-    return len(_ANSI.sub("", text))
+    """Terminal cells the text occupies once escape sequences are removed.
+
+    Wide (East Asian W/F) characters take two cells; combining marks and
+    format characters take none.
+    """
+    plain = _ANSI.sub("", text)
+    if plain.isascii():
+        return len(plain)
+    return sum(_cells(char) for char in plain)
+
+
+def _cells(char: str) -> int:
+    if unicodedata.combining(char) or unicodedata.category(char) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def columns(stream: TextIO | None = None) -> int | None:
+    """The width budget for text written to ``stream``; None means unbounded.
+
+    An explicit ``COLUMNS`` wins (``watch`` sets it); otherwise only a
+    terminal has a width, so pipes and files keep one record per line.
+    """
+    explicit = os.environ.get("COLUMNS", "")
+    if explicit.isdigit() and int(explicit) > 0:
+        return int(explicit)
+    target = sys.stdout if stream is None else stream
+    try:
+        if not target.isatty():
+            return None
+        return os.get_terminal_size(target.fileno()).columns or None
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def wrap(text: str, limit: int) -> list[str]:
+    """Break ``text`` at spaces into lines of at most ``limit`` cells.
+
+    A separator such as ``, `` or ``; `` stays at the end of its line, so a
+    continued list reads as continued. A single word wider than ``limit``
+    keeps its own line whole rather than being cut.
+    """
+    lines: list[str] = []
+    current = ""
+    for word in text.split(" "):
+        candidate = f"{current} {word}" if current else word
+        if current and width(candidate) > limit:
+            lines.append(current)
+            current = word
+        else:
+            current = candidate
+    lines.append(current)
+    return lines
+
+
+def flow(
+    text: str, limit: int | None, *, separator: str = "; ", indent: str = "  "
+) -> str:
+    """Fold each overlong line at ``separator`` into indented continuations.
+
+    Clauses are packed greedily; a clause is never split, so an exact path
+    or identifier stays whole and copyable.
+    """
+    if limit is None:
+        return text
+    out: list[str] = []
+    for line in text.split("\n"):
+        if width(line) <= limit or separator not in line:
+            out.append(line)
+            continue
+        clauses = line.split(separator)
+        current = clauses[0]
+        for clause in clauses[1:]:
+            candidate = current + separator + clause
+            if width(candidate) > limit:
+                out.append(current + separator.rstrip())
+                current = indent + clause
+            else:
+                current = candidate
+        out.append(current)
+    return "\n".join(out)
+
+
+def repaint(painted: str, plain: str, fragment: str) -> str:
+    """Give ``fragment`` of ``plain`` the escape prefix ``painted`` used."""
+    if painted == plain or plain not in painted:
+        return fragment
+    prefix = painted[: painted.index(plain)]
+    return f"{prefix}{fragment}\033[0m" if prefix and fragment else fragment
 
 
 def heading(text: str) -> str:

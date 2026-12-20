@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,12 @@ def bead(bead_id: str, title: str, *, issue_type: str = "task") -> dict[str, Any
 
 
 NOW = datetime(2026, 9, 3, 9, 0, tzinfo=UTC)
+
+
+def queue_row(text: str, pool: str) -> list[str]:
+    """The cells of one pool's row in the screen's queue table."""
+    line = next(line for line in text.splitlines() if line.startswith(f"  {pool} "))
+    return re.split(r"\s{2,}", line.strip())
 
 
 def test_job_line_reports_cancelled_job_with_failed_scratch_cleanup() -> None:
@@ -93,8 +100,13 @@ def test_render_shows_groups_attention_jobs_with_timing_and_ready() -> None:
     text = operator_view.render(snapshot())
 
     assert "== fixture at" in text
-    assert "normal global unknown; fixture 1 queued 1 stashed PAUSED" in text
-    assert "agent global unknown; fixture 1 running" in text
+    assert "== queue" in text
+    assert queue_row(text, "normal") == [
+        "normal",
+        "unknown",
+        "1 queued 1 stashed PAUSED",
+    ]
+    assert queue_row(text, "agent") == ["agent", "unknown", "1 running"]
     assert "! job 3 fixture:check failed exit 2 at" in text and "(20m ago)" in text
     assert "job 4" not in text
     assert "== jobs: 4 active" in text
@@ -263,11 +275,11 @@ def test_collect_distinguishes_global_occupancy_from_project_work(
         "stashed": 1,
         "global": {"running": 2, "queued": 1, "paused": 1, "stashed": 1, "parallel": 1},
     }
-    assert (
-        "bulk global 2 running 1 queued 1 paused 1 stashed, parallel 1; fixture 1 queued 1 stashed"
-        in text
-    )
-    assert ("fixture 1 queued 1 stashed PAUSED" in text) is group_paused
+    assert queue_row(text, "bulk") == [
+        "bulk",
+        "2 running 1 queued 1 paused 1 stashed, parallel 1",
+        "1 queued 1 stashed" + (" PAUSED" if group_paused else ""),
+    ]
     assert "bulk global idle" not in text
 
     fake_pueue.fail_tasks = True
@@ -316,3 +328,31 @@ def test_ready_beads_reads_bd_ready_in_the_project(tmp_path: Path) -> None:
     executable.write_text("#!/bin/sh\nexit 1\n")
     with pytest.raises(operator_view.TaskReadError):
         operator_view.ready_beads(tmp_path, str(executable))
+
+
+@pytest.mark.parametrize("width", (60, 80, 120))
+def test_render_fits_the_terminal(width: int) -> None:
+    long_title = "Keep a long ready title readable " * 4
+    many = {f"pool{n}": "Running" for n in range(12)}
+    text = operator_view.render(
+        snapshot(
+            groups=many,
+            ready=tuple(bead(f"fx-{n}", long_title) for n in range(10)),
+            global_groups={
+                name: {
+                    "running": 3,
+                    "queued": 9,
+                    "paused": 1,
+                    "stashed": 2,
+                    "parallel": 4,
+                }
+                for name in many
+            },
+        ),
+        width=width,
+    )
+    assert max(operator_view.style.width(line) for line in text.splitlines()) <= width
+    assert "2 more: bd ready" in text
+    # The whole title is still there, in words, under its row.
+    first = text.index("fx-0")
+    assert " ".join(text[first:].split("fx-1")[0].split()[2:]) == long_title.strip()

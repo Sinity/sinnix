@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .config import resolve_project
 from . import style
-from .operator_view import table
+from .operator_view import DETAIL, TERMINAL, WRAP, table
 
 
 class AgentError(ValueError):
@@ -606,6 +606,53 @@ OWNER_GUIDE = """Lifecycle
 Prompts at a trust or permission question are the operator's to answer.
 End an owner by exiting its CLI from attach (/exit or Ctrl-d twice)."""
 
+def render_listing(rows, width=TERMINAL):
+    """Owners first by identity and state; session and checkout stay whole,
+    beside the row when the terminal is wide enough and under it otherwise."""
+    if width is TERMINAL:
+        width = style.columns()
+    if not rows:
+        return (
+            "No live owners. Start one with "
+            + style.command("agentctl start PROJECT NAME --brief 'scope'")
+            + " (see agentctl agent -h)."
+        )
+    return (
+        table(
+            (
+                "owner",
+                "CLI",
+                "clients",
+                "state",
+                "last",
+                "claims",
+                "scope",
+                "session",
+                "checkout",
+            ),
+            [
+                (
+                    r["owner"],
+                    r["harness"],
+                    str(r["attached"]),
+                    r["state"],
+                    age_text(r["activity_age_seconds"]),
+                    (", ".join(r["claims"]) or "-") if r["claims"] is not None else "?",
+                    r["scope"],
+                    r["session"] or "-",
+                    r["cwd"],
+                )
+                for r in rows
+            ],
+            {3: style.state, 7: style.muted, 8: style.muted},
+            fit={3: WRAP, 5: WRAP, 7: DETAIL, 8: DETAIL},
+            width=width,
+        )
+        + "\n"
+        + style.muted(style.flow(NEXT_STEPS, width, separator=" · ", indent=""))
+    )
+
+
 NEXT_STEPS = "peek NAME · watch NAME (read-only) · attach NAME (steer) · detach with Ctrl-b d"
 
 
@@ -699,52 +746,20 @@ def dispatch(args, config, out):
                 rows,
                 "\n".join(
                     f"{style.heading(r['owner'])}  {r['harness']}  {style.state(r.get('state', '-'))}  "
-                    f"{style.muted(r['cwd'])}\n  → {style.command('agentctl watch ' + r['owner'])}  "
-                    f"or {style.command('agentctl attach ' + r['owner'])}  (detach: Ctrl-b d)"
+                    f"{style.muted(r['cwd'])}\n"
+                    + style.flow(
+                        f"  → {style.command('agentctl watch ' + r['owner'])}  "
+                        f"or {style.command('agentctl attach ' + r['owner'])}  (detach: Ctrl-b d)",
+                        style.columns(),
+                        separator="  ",
+                        indent="    ",
+                    )
                     for r in rows
                 ),
             )
         elif action in ("list", "ls"):
             rows = list(listing())
-            out.read(
-                rows,
-                table(
-                    (
-                        "owner",
-                        "CLI",
-                        "clients",
-                        "state",
-                        "last",
-                        "claims",
-                        "scope",
-                        "session",
-                        "checkout",
-                    ),
-                    [
-                        (
-                            r["owner"],
-                            r["harness"],
-                            str(r["attached"]),
-                            r["state"],
-                            age_text(r["activity_age_seconds"]),
-                            (", ".join(r["claims"]) or "-")
-                            if r["claims"] is not None
-                            else "?",
-                            r["scope"],
-                            r["session"] or "-",
-                            r["cwd"],
-                        )
-                        for r in rows
-                    ],
-                    {3: style.state, 7: style.muted, 8: style.muted},
-                )
-                + "\n"
-                + style.muted(NEXT_STEPS)
-                if rows
-                else "No live owners. Start one with "
-                + style.command("agentctl start PROJECT NAME --brief 'scope'")
-                + " (see agentctl agent -h).",
-            )
+            out.read(rows, render_listing(rows))
         elif action == "peek":
             content = screen(args.name)
             out.read({"owner": args.name, "screen": content}, content)

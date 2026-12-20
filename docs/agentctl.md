@@ -49,7 +49,10 @@ and permission prompts still require the operator.
 Nix installs Bash and Zsh completions. For an existing interactive shell,
 run `source <(agentctl completion zsh)` or `source <(agentctl completion bash)`.
 Tables highlight headings on terminals. Use `NO_COLOR=1` for plain output
-or `--json` for structured responses. `agentctl owners` reports ownership
+or `--json` for structured responses. Text fits the terminal width (or an
+explicit `COLUMNS`): prose wraps on aligned lines, and exact references such
+as sessions, checkouts and job directories move whole onto labelled lines
+under their row. Piped text keeps one row per line. `agentctl owners` reports ownership
 of disk space. Use `agentctl ls` for engineering terminals.
 
 ## Build receipts

@@ -20,7 +20,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from . import build_output, pueue
+from . import build_output, style, pueue
 from .config import Config
 from .environment import cargo_cache_root
 from .job_queries import job_id_of
@@ -323,7 +323,11 @@ def report(
     return {"sections": sections, "unowned": unowned}
 
 
-def render(listing: dict[str, Any]) -> str:
+def render(listing: dict[str, Any], width: int | None = None) -> str:
+    """One entry per line; past the terminal width the owner and state
+    continue indented under the whole path."""
+    if width is None:
+        width = style.columns()
     lines = []
     for section, rows in listing["sections"].items():
         lines.append(f"{section.replace('_', ' ')}:")
@@ -332,7 +336,15 @@ def render(listing: dict[str, Any]) -> str:
                 f" {build_output.size_text(row['bytes']):>9}" if "bytes" in row else ""
             )
             mark = "UNOWNED" if row["owner"] is None else row["owner"]
-            lines.append(f"  {row['path']}{size}  {mark}: {row['state']}")
+            line = f"  {row['path']}{size}  {mark}: {row['state']}"
+            if width is None or style.width(line) <= width:
+                lines.append(line)
+                continue
+            lines.append(f"  {row['path']}{size}")
+            lines.extend(
+                "      " + part
+                for part in style.wrap(f"{mark}: {row['state']}", max(width - 6, 20))
+            )
     lines.append(
         f"{listing['unowned']} unowned entr{'y' if listing['unowned'] == 1 else 'ies'}"
     )
