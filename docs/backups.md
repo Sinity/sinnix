@@ -806,8 +806,19 @@ the integrity record lists each repository's result and elapsed time, and
 any failure fails the run. Checks resume Borg's
 saved segment cursor and verify segment CRCs. They do not cryptographically
 verify archive contents. The checker sets no I/O priority,
-weight or device bandwidth cap. A full-pass horizon therefore
-needs measured throughput; 40 MB/s is not an enforced limit.
+weight or device bandwidth cap.
+
+Keep the weekly window. The 20 December 2026 scheduled run finished at
+16:31, ahead of the 18:00 snapshot. Between the saved Realm cursor and
+the new one, 2,676 of the 8,706 surviving segments fell in the checked
+range, or 1.37 of 4.07 TB. At that rate a pass takes about 3.25 weeks by
+segment count and three weeks by bytes. Allow four Sunday runs. Segment
+numbers have gaps and compaction changes the population, so this estimates
+coverage without promising a deadline for any particular segment.
+
+These CRC checks restore no files. The separate Realm coverage audit
+compares the full path and metadata inventory and samples file contents.
+Each snapshot still needs its own archive verification and receipt.
 
 Borg archive, maintenance and restore-check commands use a stable
 `BORG_HOST_ID` built from the hostname and machine ID. Borg recognizes and
