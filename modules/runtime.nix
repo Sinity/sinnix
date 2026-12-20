@@ -179,8 +179,8 @@ in
                 default = null;
                 description = ''
                   Seconds a socket proxy blocks its own start,
-                  waiting for the backend to accept a TCP connection, before
-                  giving up. Bounds the queueing window for a cold-start
+                  waiting for the backend to accept a connection, before
+                  giving up; it is the proxy unit's start timeout. Bounds the queueing window for a cold-start
                   request: without it, systemd-socket-proxyd starts
                   forwarding as soon as its unit starts, not once the
                   backend actually binds, so requests arriving mid-load get

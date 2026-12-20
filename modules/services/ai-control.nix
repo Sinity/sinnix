@@ -33,7 +33,8 @@ let
   # their listener only after loading weights (~2s to ~105s) and it does not
   # retry -- requires+after order unit starts, not binds. waitForBackend
   # gates ExecStart on a real accept, so a cold request is slow, not
-  # refused.
+  # refused. readinessTimeout is the proxy's start timeout: systemd alone
+  # bounds the wait, including a probe that blocks.
   mkProxy =
     name:
     let
@@ -61,12 +62,7 @@ let
         name = "${proxy}-wait-backend";
         runtimeInputs = [ pkgs.coreutils ];
         text = ''
-          deadline=$((SECONDS + ${toString readinessTimeout}))
           until ${listening}; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "${proxy}: timed out after ${toString readinessTimeout}s waiting for ${backendUnit} to listen on ${backendEndpoint}" >&2
-              exit 1
-            fi
             sleep 0.2
           done
         '';
@@ -132,6 +128,7 @@ let
           # manual starts, not only an earlier socket-triggered activation.
           Sockets = [ "${socketUnit}.socket" ];
           ExecStartPre = "${waitForBackend}/bin/${proxy}-wait-backend";
+          TimeoutStartSec = readinessTimeout;
           ExecStart = "${systemdSocketProxyd} --exit-idle-time=${idleTimeout} ${backendEndpoint}";
           Restart = "no";
           # Runs as root and only forwards bytes.

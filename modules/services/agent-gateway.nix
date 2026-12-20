@@ -125,15 +125,10 @@ let
     echo "Dolt did not accept connections on port $1 within 30 s" >&2
     exit 1
   '';
+  # The proxy's start timeout (beadsServeReady) bounds this wait.
   beadsServeWait = pkgs.writeShellScript "beads-serve-wait" ''
-    set -euo pipefail
-    deadline=$((SECONDS + ${toString beadsServeReady}))
     until ${pkgs.curl}/bin/curl --silent --fail --output /dev/null "http://$1/healthz"; do
-      if [ "$SECONDS" -ge "$deadline" ]; then
-        echo "bd serve did not answer on $1 within ${toString beadsServeReady}s" >&2
-        exit 1
-      fi
-      sleep 0.2
+      ${pkgs.coreutils}/bin/sleep 0.2
     done
   '';
 in
@@ -375,6 +370,7 @@ mkServiceModule {
               };
               Service = {
                 ExecStartPre = "${beadsServeWait} ${(beadsServeEndpoints project).backend}";
+                TimeoutStartSec = beadsServeReady;
                 ExecStart = "${pkgs.systemd}/lib/systemd/systemd-socket-proxyd --exit-idle-time=${beadsServeIdle} ${(beadsServeEndpoints project).backend}";
               };
             };

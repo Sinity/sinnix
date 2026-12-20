@@ -453,11 +453,14 @@ in
               assertion = builtins.all (
                 proxy:
                 proxy.activation.readinessTimeout == null
-                || lib.hasInfix "wait-backend" (
-                  config.systemd.services.${proxy.name}.serviceConfig.ExecStartPre or ""
+                || (
+                  lib.hasInfix "wait-backend" (config.systemd.services.${proxy.name}.serviceConfig.ExecStartPre or "")
+                  &&
+                    config.systemd.services.${proxy.name}.serviceConfig.TimeoutStartSec or null
+                    == proxy.activation.readinessTimeout
                 )
               ) proxies;
-              message = "A proxy advertising a readiness timeout must gate ExecStart on a real backend accept, or a cold request is refused instead of queued";
+              message = "A proxy advertising a readiness timeout must gate ExecStart on a real backend accept within exactly that start timeout, or a cold request is refused or cut short";
             }
             {
               # Full symmetry across the GPU-inference backends: every
