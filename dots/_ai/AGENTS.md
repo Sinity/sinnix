@@ -86,9 +86,16 @@ state in notes, wrappers or registries.
 - Optimize development feedback for expected value. Some missed failures
   are acceptable. Combine selections across workers on warm checkouts,
   reuse nearby passes as estimates, and skip redundant checks after minor
-  edits or rebases. State what actually ran. Preserve branch protection,
-  required checks and the outcome's real acceptance. Investigate concrete
+  edits or rebases. State what actually ran. Investigate concrete
   failures, considering risk, time, context and quota.
+- Passing every test is not a prerequisite for merging. Before merging,
+  run light checks proportional to the change; after a failure rerun only
+  what failed. Thorough suites run on master on a schedule, and their
+  failures are fixed forward. Do not add gates, required checks, soak or
+  hold periods, or multi-hour measurements on your own initiative; an
+  acceptance that needs more than tens of minutes of machine time is the
+  operator's decision. Measure performance on representative samples sized
+  to answer in minutes, not on full runs.
 - Before a disruptive restart or relocation, verify its prerequisites,
   recoverability, writer shutdown and continuation; make the interruption
   explicit. Afterwards check the intended live revision and actual behavior.
