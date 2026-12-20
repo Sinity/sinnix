@@ -991,6 +991,7 @@ def _admit(
             cancelled=cancelled,
             announce=announce,
             ready=readiness,
+            status=waiting.set,
             host=lambda: resources.host_state(
                 config.resource_policy,
                 resources.job_slices(config),
@@ -1401,6 +1402,7 @@ def _run(
                         if (
                             not bounds
                             or retry
+                            or bounds.retry_maximum <= bounds.maximum
                             or outcome != Outcome.OUT_OF_MEMORY
                             or not properties
                             or not resources.hit_bound(properties, bounds)
@@ -1409,7 +1411,7 @@ def _run(
                         retry = True
                         first_peak = int(properties["MemoryPeak"])
                         announce(
-                            f"memory bound {bounds.maximum} MiB reached, retrying once at {2 * bounds.maximum} MiB\n"
+                            f"memory bound {bounds.maximum} MiB reached, retrying once at {bounds.retry_maximum} MiB\n"
                         )
                         # ExecStopPost removes scratch on OOM. Recreate only our
                         # own directory and refresh its inode for crash recovery.
@@ -1498,7 +1500,7 @@ def _run(
         record["resources"] = {**vars(bounds), "retried": retry}
         if retry:
             record["resources"].update(
-                first_peak_bytes=first_peak, retry_maximum=2 * bounds.maximum
+                first_peak_bytes=first_peak, retry_maximum=bounds.retry_maximum
             )
     if outcome is Outcome.FAILED and properties and _stopped_from_outside(properties):
         record["reason"] = STOPPED_FROM_OUTSIDE

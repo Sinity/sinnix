@@ -67,7 +67,7 @@ def test_measured_history_and_projection(config, capsys, monkeypatch):
     assert "verdict timeout, first failure error: stopped, queue 4.0s" in lines[-1]
     assert "3.0× median 15s" in lines[-1]
     bounds = resources.derive(POLICY, report.history)
-    assert (bounds.maximum, bounds.expected, bounds.deadline) == (400, 180, 40)
+    assert (bounds.maximum, bounds.expected, bounds.deadline) == (400, 200, 40)
 
 
 def test_build_keeps_exact_reported_executable(tmp_path, monkeypatch):
@@ -383,3 +383,23 @@ def test_aged_waiter_is_backfilled_not_waited_behind(tmp_path, monkeypatch):
         waiter.join()
         release.set()
         holder.join()
+
+
+def test_wide_history_reserves_high_and_bounds_stay_in_ram_and_budget():
+    # Job 22756 (sinnix:check): median 2096 MiB but maximum 11071 MiB. It
+    # reserved 2096 MiB while its unit allowed 22142 MiB of RAM, above the
+    # 15983 MiB budget, plus 15.6 GiB of swap, and filled the host's swap.
+    policy = {**POLICY}
+    full = resources.budget(policy)
+    peaks = (2096,) * 6 + (11071,) * 2 + (2000, 2100)
+    bounds = resources.derive(policy, resources.History(peaks, (60,) * len(peaks)))
+    assert bounds.expected == 11071  # the 90th percentile, not the median
+    assert bounds.maximum == min(full, 22142) <= full
+    assert bounds.retry_maximum <= full
+    for retry in (False, True):
+        limits = dict(v.split("=") for v in bounds.properties(retry))
+        assert limits["MemorySwapMax"] == "0M"
+        assert int(limits["MemoryMax"][:-1]) <= full
+    small = resources.derive(policy, resources.History((400, 410, 420), (30,) * 3))
+    assert (small.expected, small.maximum, small.retry_maximum) == (420, 840, 1680)
+    assert dict(v.split("=") for v in small.properties())["MemorySwapMax"] == "0M"

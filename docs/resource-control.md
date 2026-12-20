@@ -208,8 +208,8 @@ reached 8 GiB and 4.4 GiB of swap in 2.5 minutes and drove the load to 195.
 The host renders the protected working sets and two factors from
 `flake/data/runtime-defaults.nix`. Reserve 5% of physical RAM and subtract
 the protected system and user working sets. Each top-level finite job
-reserves the median peak of its last 200 measured successes, up to the
-budget, re-read while it waits so an earlier job's first success counts.
+reserves the 90th percentile peak of its last 200 measured successes, up
+to the budget, so a few small runs cannot hide regular large ones, re-read while it waits so an earlier job's first success counts.
 A job without samples reserves what its caller declares (MemoryMax or
 MemoryHigh) or 2 GiB, not the budget. Admission compares the demand with
 the host itself: MemAvailable less the reserve must hold the demand plus
@@ -224,15 +224,17 @@ never delays the waiter and never stalls behind one that cannot fit yet. Nested 
 deadlock its child. Kernel locks release reservations and waiting tickets
 when a wrapper exits, including after a crash.
 
-The unit receives twice its largest measured peak as MemoryMax and
+The unit receives twice its largest measured peak, up to the budget, as
+MemoryMax and MemoryHigh, and
 twice the longest successful runtime as RuntimeMaxSec. A timeout since the
 most recent success also contributes its measured command duration to that
 maximum, without changing the typical runtime or reserved memory. A caller
-can always impose a shorter deadline. MemoryHigh is
-bounded by the host budget. Swap is limited to the difference between
-the maximum and expected use, up to the budget. The first run has the
-budget as its maximum, no swap and no deadline. Only an OOM at the unit bound
-retries once at twice the limit. Pressure cancellation does not retry.
+can always impose a shorter deadline. No job may swap
+(MemorySwapMax=0): on 2026-12-21 a check reserving 2 GiB with a 21.6 GiB
+bound and 15.6 GiB of swap filled the host's swap. The first run has the
+budget as its maximum and no deadline. Only an OOM at the unit bound
+retries, once, at twice the limit up to the budget, and not when the bound
+already is the budget. Pressure cancellation does not retry.
 Older observations use attempt start and receipt publication. New ones
 measure the command separately from admission and queueing.
 

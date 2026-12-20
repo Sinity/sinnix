@@ -168,17 +168,21 @@ class Bounds:
     samples: int = 0
     typical_seconds: float = 0  # median measured runtime, 0 when unmeasured
 
+    @property
+    def retry_maximum(self):
+        """The one OOM retry's bound: twice the first, never past the budget."""
+        return min(self.budget, 2 * self.maximum)
+
     def properties(self, retry=False, constraints=()):
-        maximum = self.maximum * (2 if retry else 1)
+        maximum = self.retry_maximum if retry else self.maximum
         from .launch_input import _memory_limit_bytes
 
         limits = {
-            "MemoryHigh": min(maximum, self.budget),
+            "MemoryHigh": maximum,
             "MemoryMax": maximum,
-            # An unmeasured command may use the budget in RAM, not in swap.
-            "MemorySwapMax": min(self.budget, max(0, maximum - self.expected))
-            if self.samples
-            else 0,
+            # Swap headroom lets one job push the whole host into swap
+            # (job 22756: 14.7 GiB); a job is bounded in RAM alone.
+            "MemorySwapMax": 0,
         }
         properties = {name: f"{amount}M" for name, amount in limits.items()}
         for setting in constraints:
@@ -208,6 +212,12 @@ def declared_mib(constraints):
     return max(1, math.ceil(min(sizes) / 2**20)) if sizes else 0
 
 
+def percentile(samples, fraction):
+    """Nearest-rank percentile."""
+    ordered = sorted(samples)
+    return ordered[max(0, math.ceil(fraction * len(ordered)) - 1)]
+
+
 def derive(policy, history, *, requested=0, declared=0):
     available = budget(policy)
     factor = policy["headroom"]
@@ -223,10 +233,12 @@ def derive(policy, history, *, requested=0, declared=0):
             + f", bound {available} MiB budget, "
             + (f"caller deadline {requested}s" if requested else "no deadline"),
         )
-    expected = min(available, math.ceil(statistics.median(history.peaks)))
+    # Reserve the 90th percentile, not the median: a few small runs must not
+    # hide an operation that regularly needs five times as much.
+    expected = min(available, math.ceil(percentile(history.peaks, 0.9)))
     largest = max(history.peaks)
     longest = max(history.durations)
-    maximum = math.ceil(largest * factor)
+    maximum = min(available, max(expected, math.ceil(largest * factor)))
     deadline = math.ceil(max(longest, history.timeout_seconds) * factor)
     if requested:
         deadline = min(deadline, requested)
@@ -235,7 +247,7 @@ def derive(policy, history, *, requested=0, declared=0):
         expected,
         maximum,
         deadline,
-        f"expects {expected} MiB of {available} MiB, bound {maximum} MiB, "
+        f"expects {expected} MiB (90th percentile) of {available} MiB, bound {maximum} MiB, "
         f"deadline {deadline}s ({factor}× maxima {largest} MiB, {longest:.2f}s "
         f"over {len(history.peaks)} successes)"
         + (
@@ -357,7 +369,15 @@ def fits(demand, reserved, bounds, host, *, held=0):
 
 
 @contextmanager
-def reserve(estimate, *, cancelled, announce, host=lambda: None, ready=lambda: True):
+def reserve(
+    estimate,
+    *,
+    cancelled,
+    announce,
+    host=lambda: None,
+    ready=lambda: True,
+    status=lambda text: None,
+):
     """Reserve memory for one command until the wrapper exits.
 
     Yields the bounds admitted with, True when nothing is reserved, or False
@@ -422,6 +442,8 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None, ready=lambda: T
             )
             if held:
                 reason += f", {held} MiB held for an older waiting job"
+            # The log records changes; ``status`` always has current figures.
+            status(f"waiting for {demand} MiB: {reason}")
             if announced != (demand, held, runnable):
                 announce(f"waiting for {demand} MiB: {reason}\n")
                 announced = (demand, held, runnable)
