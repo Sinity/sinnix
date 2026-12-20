@@ -550,7 +550,7 @@ def prompt(args, owner):
         f"You are independent engineering owner {owner}, actor owner-{owner}. "
         "Before claiming or editing, read AGENTS.md in this checkout and any applicable nested AGENTS.md. Run agentctl agent identify from your own shell and read the shared orchestrate and beads "
         "instructions. If the actor or owner differs, stop before claiming. Reconcile existing claims first. "
-        f"{scope} Own integration, verification, publication and disposition of the affected beads. "
+        f"{scope} Own integration, verification, publication and closure of the affected beads. "
         "Use agentctl project path ID analysis for retained findings, never guess paths from an old prompt. "
         "Coordinate directly with peers and honor repository delivery rules. "
         "No supervising agent will collect your result."
@@ -908,7 +908,7 @@ def register(verbs, output):
     ):
         scope.add_argument("--" + key, help=description)
     scope.add_argument(
-        "--resume", help="reopen a native codex:UUID or claude-code:UUID"
+        "--resume", help="reopen the session codex:UUID or claude-code:UUID"
     )
     scope.add_argument(
         "--interactive",
@@ -922,7 +922,7 @@ def register(verbs, output):
     output(actions.add_parser("identify", help="check in from this owner's shell"))
     output(
         actions.add_parser(
-            "list", aliases=["ls"], help="show live terminals and native sessions"
+            "list", aliases=["ls"], help="show live terminals and their sessions"
         )
     )
     for verb, description in [

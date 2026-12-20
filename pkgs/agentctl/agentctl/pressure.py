@@ -182,7 +182,7 @@ class WaitReport:
             else "unknown"
         )
         if "admission_seconds" in outcome:
-            queue += f", admission {outcome['admission_seconds']:.1f}s"
+            queue += f", waited {outcome['admission_seconds']:.1f}s"
         summary = self.baseline(job).comparison(seconds, outcome.get("memory_peak_mib"))
         state = (
             "wait timed out"

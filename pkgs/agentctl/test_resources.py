@@ -123,7 +123,7 @@ def test_wait_separates_admission_from_command(config, monkeypatch, capsys):
             "outcome": {"duration_seconds": 30, "admission_seconds": 270},
         }
     )
-    assert "admission 270.0s, runtime 30s (3.0× median" in capsys.readouterr().err
+    assert "waited 270.0s, runtime 30s (3.0× median" in capsys.readouterr().err
 
 
 def test_cancelled_admission_is_not_command_time(capsys):
@@ -136,7 +136,7 @@ def test_cancelled_admission_is_not_command_time(capsys):
             "outcome": {"admission_seconds": 600},
         }
     )
-    assert "admission 600.0s, runtime unknown" in capsys.readouterr().err
+    assert "waited 600.0s, runtime unknown" in capsys.readouterr().err
 
 
 def test_caller_ceiling_applies_to_first_and_measured_commands():
