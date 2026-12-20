@@ -228,8 +228,10 @@ retries once at twice the limit. Pressure cancellation does not retry.
 Older observations use attempt start and receipt publication. New ones
 measure the command separately from admission and queueing.
 
-Tool scopes use the rendered reserve as the swap ceiling. Applying the
-headroom factor once and twice gives MemoryHigh and MemoryMax respectively.
+Tool scopes get only MemoryMax (the rendered reserve times the headroom
+factor squared) and no swap, so a runaway command is killed in its own scope
+instead of being throttled into swap: on 2026-12-20 a shell glob over 250K
+entries sat 80 minutes at 86% memory stall under a MemoryHigh bound.
 Agent CLIs and service controllers remain independent of finite jobs.
 
 ## Automatic and manual recovery
