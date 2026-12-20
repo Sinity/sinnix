@@ -17,7 +17,8 @@ let
     rule:
     (lib.optionalAttrs (rule ? class) { class = rule.class; })
     // (lib.optionalAttrs (rule ? title) { title = rule.title; })
-    // (lib.optionalAttrs (rule ? floating) { float = rule.floating; });
+    // (lib.optionalAttrs (rule ? floating) { float = rule.floating; })
+    // (lib.optionalAttrs (rule ? onWorkspace) { workspace = rule.onWorkspace; });
   formatOpacity =
     opacity:
     if builtins.isAttrs opacity then
@@ -33,6 +34,7 @@ let
     // (lib.optionalAttrs (rule.fullscreen or false) { fullscreen = true; })
     // (lib.optionalAttrs (rule.immediate or false) { immediate = true; })
     // (lib.optionalAttrs (rule.noBlur or false) { no_blur = true; })
+    // (lib.optionalAttrs (rule.renderUnfocused or false) { render_unfocused = true; })
     // (lib.optionalAttrs (rule.noInitialFocus or false) { no_initial_focus = true; })
     // (lib.optionalAttrs (rule ? focusOnActivate) {
       focus_on_activate = rule.focusOnActivate;

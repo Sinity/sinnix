@@ -262,6 +262,9 @@ in
                   use_fp16 = false;
                   keep_unmodified_copy = 1;
                   use_shader_blur_blend = true;
+                  # Release the FIFO hold for render_unfocused windows (the
+                  # hidden agent browser) so their commits keep completing.
+                  not_shown_fifo_lock = "ignore_unfocused";
                 };
                 decoration = {
                   rounding = 10;

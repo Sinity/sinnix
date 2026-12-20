@@ -89,6 +89,17 @@ let
       focusOnActivate = false;
       suppressEvent = "activate activatefocus";
     })
+    # Agent browser windows are never shown, so Hyprland sends them no frame
+    # callbacks and Chrome stops producing frames: CDP clicks, key presses and
+    # screenshots then never complete. render_unfocused keeps them drawing at
+    # misc:render_unfocused_fps, and render:not_shown_fifo_lock exempts them
+    # from the FIFO hold on surfaces that are not shown. The rule is dynamic,
+    # so a window the operator moves off the agent workspace stops matching.
+    (mkRule "agent-browser-render" {
+      class = "^(google-chrome|google-chrome-unstable|chromium-browser|Chromium)$";
+      onWorkspace = "name:agentbrowser";
+      renderUnfocused = true;
+    })
     (mkRule "chrome-focus-opacity" {
       class = "^(google-chrome|google-chrome-unstable|chromium-browser|Chromium)$";
       opacity = {

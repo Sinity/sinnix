@@ -44,6 +44,20 @@ in
               message = "MPV must still inhibit idling when focused.";
             }
             {
+              assertion =
+                let
+                  rules = (settings.window_rule or [ ]) ++ (settings.config.window_rule or [ ]);
+                in
+                settings.config.render.not_shown_fifo_lock == "ignore_unfocused"
+                && lib.any (
+                  rule:
+                  (rule.name or "") == "agent-browser-render"
+                  && (rule.render_unfocused or false)
+                  && (rule.match.workspace or "") == "name:agentbrowser"
+                ) rules;
+              message = "Hidden agent browser windows must keep rendering so CDP input and screenshots complete.";
+            }
+            {
               assertion = !settings.config.decoration.blur.enabled;
               message = "Global Hyprland blur must remain disabled while Noctalia uses a full-height notification surface.";
             }
