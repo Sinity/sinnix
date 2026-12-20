@@ -253,22 +253,6 @@ def poll_guard(command, stripped, background, harness, **_):
     return None
 
 
-def store_glob_guard(stripped, **_):
-    """Shell glob expansion over /nix/store.
-
-    /nix/store holds ~219k top-level entries on this host. A pattern like
-    /nix/store/*/share/doc/pkg/*.html makes the shell readdir all of them and
-    opendir one subpath per entry, building the match list in RAM before the
-    command runs. Twice that has taken the machine down (8.3 GB RSS + 11.8 GB
-    swap in a zsh stuck in D state for 22 minutes). Only an unquoted glob in
-    the segment right after /nix/store/ matches, so concrete store paths and
-    quoted patterns handed to a lazy tool (find -name, rg --glob) stay allowed.
-    """
-    if any_line(r"""(^|[^'"])/nix/store/[^\s'"]*[*?]""", stripped):
-        return "Shell glob over /nix/store blocked: ~219k entries make the shell stat the whole store before your command runs (this has OOMed the host twice). Use 'find /nix/store -maxdepth 1 -name PATTERN' which streams, or resolve the one store path first (nix eval --raw, readlink, nix-locate) and search under that."
-    return None
-
-
 def bootloader_lock_guard(stripped, **_):
     """Bootloader re-lock on the Redmi Note 11 (spes/spesn).
 
@@ -314,7 +298,6 @@ GUARDS = (
     force_push_guard,
     git_guard,
     poll_guard,
-    store_glob_guard,
     bootloader_lock_guard,
     pool_control_guard,
 )

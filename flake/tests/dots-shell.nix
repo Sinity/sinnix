@@ -24,6 +24,27 @@
       pkgs = inputs.nixpkgs.legacyPackages.${system};
     in
     {
+      # A component before a slash is buffered even when almost none of
+      # the names ultimately match. Long names exercise a wide scan cheaply.
+      checks.zsh-glob = pkgs.runCommand "zsh-glob" { } ''
+        mkdir wide
+        cd wide
+        mkdir -p 'first match' second .hidden
+        touch 'first match/one' second/one .hidden/one
+        seq -f 'file-%0190.0f' 8192 | xargs touch
+        (
+          export LC_ALL=C
+          ulimit -v 65536
+          ${inputs.self.nixosConfigurations.sinnix-prime.pkgs.zsh}/bin/zsh -efc '
+            dirs=(*/)
+            files=(*/one)
+            [[ $#dirs == 2 && $dirs[1] == "first match/" && $dirs[2] == second/ ]]
+            [[ $#files == 2 && $files[1] == "first match/one" && $files[2] == second/one ]]
+          '
+        )
+        touch "$out"
+      '';
+
       checks.dots-shell =
         pkgs.runCommand "dots-shell-check"
           {

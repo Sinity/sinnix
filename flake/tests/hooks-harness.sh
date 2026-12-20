@@ -83,25 +83,6 @@ for allowed in 'git commit -mn' 'git commit -m -n' 'git merge -n topic' 'git sta
   test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$payload")"
 done
 
-# A shell glob over /nix/store makes the shell stat ~219k entries before the
-# command runs; it has exhausted host memory twice. Deny the unquoted glob,
-# keep concrete store paths and lazily-expanded quoted patterns working.
-store_glob_payload=$(jq -n --arg c 'rg -n pattern /nix/store/*/share/doc/home-manager/*.html' '{tool_input:{command:$c}}')
-store_glob_deny=$(run_hook "$hooks_dir/pretooluse-bash.py" "$store_glob_payload")
-printf '%s' "$store_glob_deny" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
-store_path_payload=$(jq -n --arg c 'cat /nix/store/abc123-foo/bin/x' '{tool_input:{command:$c}}')
-test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$store_path_payload")"
-store_find_payload=$(jq -n --arg c "find /nix/store -maxdepth 1 -name '*home-manager*'" '{tool_input:{command:$c}}')
-test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$store_find_payload")"
-# A commit message or doc describing the hazard must be able to quote the
-# pattern, so heredoc bodies are exempt -- but only until the heredoc closes.
-store_heredoc_body=$(printf 'git commit -F - <<%sEOF%s\nfix: a pattern like /nix/store/*/share/doc/pkg/*.html stats the whole store\nEOF\n' "'" "'")
-store_heredoc_payload=$(jq -n --arg c "$store_heredoc_body" '{tool_input:{command:$c}}')
-test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$store_heredoc_payload")"
-store_after_heredoc=$(printf 'cat <<%sEOF%s\ntext\nEOF\nls /nix/store/*\n' "'" "'")
-store_after_payload=$(jq -n --arg c "$store_after_heredoc" '{tool_input:{command:$c}}')
-store_after_deny=$(run_hook "$hooks_dir/pretooluse-bash.py" "$store_after_payload")
-printf '%s' "$store_after_deny" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
 for command in \
   'until agentctl job result 559 | grep -q done; do sleep 30; done' \
   "timeout 590 bash -c 'until [ \"\$(gh pr view 2900 --json state -q .state)\" != OPEN ]; do sleep 30; done'" \
@@ -129,11 +110,11 @@ codex_payload() {
     tool_name: "Bash", tool_input: {command: $command}
   }'
 }
-for denied in 'git stash' 'git push --force origin master' 'git commit --no-verify -m x' 'bd update x --notes replace' 'ls /nix/store/*' 'until test -s out; do sleep 30; done'; do
+for denied in 'git stash' 'git push --force origin master' 'git commit --no-verify -m x' 'bd update x --notes replace' 'until test -s out; do sleep 30; done'; do
   run_hook "$hooks_dir/pretooluse-bash.py codex" "$(codex_payload "$denied")" |
     jq -e '.hookSpecificOutput.hookEventName == "PreToolUse" and .hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | length > 0)' >/dev/null
 done
-for allowed in 'git status --short' 'git stash push -m wip -- a.txt' 'git push origin b' $'# poll-ok: socket appears within seconds\nuntil test -S sock; do sleep 1; done'; do
+for allowed in 'git status --short' "rg -F 'example /nix/store/*/bin' docs" 'git stash push -m wip -- a.txt' 'git push origin b' $'# poll-ok: socket appears within seconds\nuntil test -S sock; do sleep 1; done'; do
   test -z "$(run_hook "$hooks_dir/pretooluse-bash.py codex" "$(codex_payload "$allowed")")"
 done
 # Each harness is pointed at tools it has: only Claude Code can background a call.

@@ -75,6 +75,9 @@ state in notes, wrappers or registries.
   resource-shared. Discover syntax via help. Resolve uncertain
   actions before retrying. Use blocking waits, not polling loops; continue
   independent work while checks run.
+- Use `agentctl job list`, `get` and `logs` for job history. For large
+  directories, stream matches with `find` or `rg`. A shell expands a glob
+  in full before a downstream `head` or `timeout` can limit it.
 - Optimize development feedback for expected value. Some missed failures
   are acceptable. Combine selections across workers on warm checkouts,
   reuse nearby passes as estimates, and skip redundant checks after minor
