@@ -562,7 +562,7 @@ that uses CPU or the disk `yields`: once no measurement keeps it out, its wrappe
 already waiting jobs whose median runtime is under three minutes start, then
 drains them; longer and unmeasured jobs keep waiting behind it.
 They wait without blocking new work behind long or unbounded commands. A waiting
-job shows as running, holds its pool slot, logs that it is waiting, and its
+job shows as `waiting` with its reason, holds its pool slot, logs that it is waiting, and its
 timeout starts only with its command. Its cancellation takes effect while it
 waits. The `service` and `codex` pools are `independent`: a landing's checks and an
 agent run's builds run as jobs of yielding pools, and an agent CLI's own run
