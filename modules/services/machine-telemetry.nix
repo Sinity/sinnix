@@ -197,6 +197,7 @@ mkServiceModule {
                 pkgs.e2fsprogs
                 pkgs.systemd
                 pkgs.util-linux
+                scriptPkgs.sinnix-sqlite-backup
                 machineTelemetry
               ];
               text = ''

@@ -87,6 +87,14 @@ in
             ];
           }
           ''
+            # archive starts this helper by name. Check the actual unit PATH
+            # before the owner fixture replaces its commands with stubs.
+            grep '^export PATH=' ${toString evaluated.config.systemd.services.machine-telemetry-seal.serviceConfig.ExecStart} > seal-path
+            (
+              PATH=
+              source ./seal-path
+              sinnix-sqlite-backup --help >/dev/null
+            )
             # The units' packaged scripts, without the PATH they pin, so the
             # fixtures' stub commands take effect.
             grep -v '^export PATH=' ${toString evaluated.config.systemd.services.machine-telemetry-seal.serviceConfig.ExecStart} > seal-owner
