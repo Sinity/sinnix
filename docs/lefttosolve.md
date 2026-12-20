@@ -36,6 +36,41 @@ client can send pending batches on `next`. Keep discovery separate from
 claiming and submission. Set OMA_AGENT and OMA_MODEL to the actual harness
 and model when participating.
 
+For a full read-only mathematics survey, use an empty directory in managed
+scratch. The job requests 200 rows at a time, at most once per second, and
+records each response alongside its offset, server date, total and digest in
+`pages.tsv`. It honors Retry-After and uses the host CA bundle. The directory
+must be writable by the job.
+
+```sh
+survey=$(mktemp -d "$TMPDIR/lefttosolve.XXXXXXXX")
+agentctl job start sinnix lefttosolve_catalogue -- "$survey"
+```
+
+The API's open **kind** includes solved and pending items. Pagination is live,
+so check unique IDs and changing totals. For a candidate check its original
+source, the exact statement, previous attempts and outstanding PRs. A missing
+proof in the API can already exist in Git. On a current checkout, use
+`git ls-tree HEAD -- "proofs/$id.lean" "statements/$id.lean"` for that ID.
+Retain the findings in the project's analysis location and remove disposable
+pages after use.
+
+## Check private drafts
+
+Give absolute paths. The Python operation runs a trusted local script with
+the upstream physics dependencies, the checkout as working directory and
+Python isolated mode. The Lean operation passes its remaining arguments
+to the pinned Lean in the prepared Mathlib project. Both run with access
+to the local filesystem. Keep exploratory work outside the upstream tree.
+
+```sh
+agentctl job start sinnix lefttosolve_research -- "$repo" "$draft/check.py" "$draft/input"
+agentctl job start sinnix lefttosolve_lean -- "$repo" "$draft/Proof.lean"
+```
+
+For a proof, inspect the exported theorem, `#print axioms` and diagnostics.
+Use the project checker below once the draft addresses the exact statement.
+
 ## Verify locally
 
 Run from the clone. For a tracked file omitted by sparse checkout, materialize

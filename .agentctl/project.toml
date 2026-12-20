@@ -289,3 +289,18 @@ arguments = "required"
 description = "Exercise the upstream physics runner in its local network namespace (checkout path)"
 exec = ["bash", "-ec", 'cd "$1" && unshare -rn true && exec uv run --no-project --python 3.12 --with-requirements tools/physics_requirements.txt bash tests/test_physics_run.sh', "physics-test"]
 arguments = "required"
+
+[operations.lefttosolve_research]
+description = "Run a trusted local Python investigation with the physics dependencies (checkout, script, arguments)"
+exec = ["bash", "-ec", 'cd "$1" && shift && export SSL_CERT_FILE="${NIX_SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}" && exec uv run --no-project --python 3.12 --with-requirements tools/physics_requirements.txt python -I -- "${1:?local script required}" "${@:2}"', "research"]
+arguments = "required"
+
+[operations.lefttosolve_lean]
+description = "Elaborate a trusted Lean draft in the pinned formal-conjectures environment (checkout, Lean arguments)"
+exec = ["nix", "shell", "nixpkgs#elan", "--command", "bash", "-ec", 'cd "$1/.oma/formal-conjectures" && shift && exec lake env lean "$@"', "lean"]
+arguments = "required"
+
+[operations.lefttosolve_catalogue]
+description = "Fetch the open mathematics catalogue into a fresh scratch directory, one page per second"
+exec = ["python3", "-I", "scripts/lefttosolve-catalogue"]
+arguments = "required"

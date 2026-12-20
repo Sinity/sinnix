@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+# @sinnix-package: skip
+"""Page through the public catalogue without taking a lease or invoking the desk."""
+
+import argparse
+import email.utils
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import ssl
+import time
+
+
+def retry_delay(header):
+    if not header:
+        return 60
+    if header.isdigit():
+        return int(header)
+    return max(0, email.utils.parsedate_to_datetime(header).timestamp() - time.time())
+
+
+def fetch(out):
+    context = ssl.create_default_context(
+        cafile=os.environ.get("NIX_SSL_CERT_FILE") or "/etc/ssl/certs/ca-certificates.crt"
+    )
+    conn = http.client.HTTPSConnection("lefttosolve.com", timeout=30, context=context)
+    offset = 0
+    with (out / "pages.tsv").open("x") as manifest:
+        while True:
+            for attempt in range(6):
+                start = time.monotonic()
+                try:
+                    conn.request(
+                        "GET", f"/api/problems?kind=open&limit=200&offset={offset}",
+                        headers={"User-Agent": "LTS-read-only-math-survey/1"},
+                    )
+                    response = conn.getresponse()
+                    data = response.read()
+                    if response.status == 200:
+                        page = json.loads(data)
+                        break
+                    if response.status != 429 and response.status < 500:
+                        raise RuntimeError(f"HTTP {response.status} at offset {offset}")
+                    delay = retry_delay(response.getheader("Retry-After"))
+                except ssl.SSLCertVerificationError:
+                    raise
+                except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+                    print(f"Offset {offset} failed: {exc}", flush=True)
+                    conn.close()
+                    delay = 2**attempt
+                time.sleep(max(1.05, delay))
+            else:
+                raise RuntimeError(f"Failed to fetch offset {offset}")
+
+            count = len(page["items"])
+            total = page["total"]
+            if count != min(200, max(0, total - offset)):
+                raise ValueError(f"Inconsistent page at {offset}: {count} rows of {total}")
+            with (out / f"{offset:05}.json").open("xb") as target:
+                target.write(data)
+            print(offset, response.getheader("Date"), total, hashlib.sha256(data).hexdigest(),
+                  sep="\t", file=manifest, flush=True)
+            if offset % 4000 == 0 or offset + count >= total:
+                print(f"Read {offset + count} of {total} rows", flush=True)
+            offset += count
+            if offset >= total:
+                return
+            time.sleep(max(0, start + 1.05 - time.monotonic()))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    fetch(args.directory)
