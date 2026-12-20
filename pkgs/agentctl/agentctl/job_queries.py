@@ -810,6 +810,8 @@ def job_detail(
     )
     if record:
         view["outcome"] = record
+        # Receipts from wrappers that derived a deadline from history record
+        # the one their unit actually had.
         if (
             isinstance(record.get("resources"), dict)
             and "deadline" in record["resources"]

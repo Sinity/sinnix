@@ -62,7 +62,6 @@ def make_server(
     runtime = Runtime.create(config)
     fake = FakeJobs(
         config=Config(
-            resource_policy={"headroom": 2, "reserve": 0.05, "protected_mib": 0},
             project_roots=(),
             event_spool=tmp_path / "events.jsonl",
             state_dir=tmp_path / "agentctl",

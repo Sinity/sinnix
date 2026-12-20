@@ -17,7 +17,7 @@ from agentctl.projects import (
     ProjectEnvironmentError,
     load_project_adapter,
 )
-from conftest import TEST_POLICY, write_project
+from conftest import write_project
 
 
 @pytest.mark.parametrize(
@@ -28,6 +28,9 @@ from conftest import TEST_POLICY, write_project
         "IOReadBandwidthMax=relative 20M",
         "IOWriteBandwidthMax=/realm 0",
         "IOReadBandwidthMax=/realm 20M\nUser=root",
+        # Job units never swap; a declared allowance would be silently ignored.
+        "MemorySwapMax=0",
+        "MemorySwapMax=8G",
     ],
 )
 def test_operation_refuses_nonlimiting_or_malformed_unit_properties(
@@ -241,7 +244,7 @@ def test_config_reads_the_host_file_and_resolves_projects_by_id_or_path(
 ) -> None:
     location = tmp_path / "agentctl.json"
     location.write_text(
-        '{"resource_policy":{"headroom":2,"reserve":0.05,"protected_mib":0},"project_roots": ["%s"], "agent_runner": "/r/run.sh", "event_spool": "/e/events.jsonl", "state_dir": "/s", "agentctl": "/bin/agentctl"}'
+        '{"project_roots": ["%s"], "agent_runner": "/r/run.sh", "event_spool": "/e/events.jsonl", "state_dir": "/s", "agentctl": "/bin/agentctl"}'
         % project_root
     )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
@@ -266,7 +269,7 @@ def test_a_project_named_from_inside_its_worktree_is_that_worktree(
 ) -> None:
     location = tmp_path / "agentctl.json"
     location.write_text(
-        '{"resource_policy":{"headroom":2,"reserve":0.05,"protected_mib":0},"project_roots": ["%s"]}'
+        '{"project_roots": ["%s"]}'
         % project_root
     )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
@@ -296,10 +299,8 @@ def test_an_absent_config_file_is_refused(
     monkeypatch.setenv("AGENTCTL_CONFIG", str(tmp_path / "missing.json"))
     with pytest.raises(ConfigError, match="could not read"):
         load_config()
-    location = tmp_path / "missing.json"
-    location.write_text("{}")
-    with pytest.raises(ConfigError, match="resource_policy"):
-        load_config()
+    (tmp_path / "missing.json").write_text("{}")
+    assert load_config().config_path == tmp_path / "missing.json"
 
 
 def test_config_adds_agentctl_projects_from_private_runtime_catalog(
@@ -332,7 +333,6 @@ def test_config_adds_agentctl_projects_from_private_runtime_catalog(
     location.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "private_project_catalog": str(catalog),
             }
@@ -359,7 +359,6 @@ def test_config_rejects_duplicate_private_project_roots(
     location.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "private_project_catalog": str(catalog),
             }
@@ -437,7 +436,7 @@ def test_host_environment_rejects_malformed_values(
 
     location = tmp_path / "agentctl.json"
     location.write_text(
-        json.dumps({"resource_policy": TEST_POLICY, "inherited_environment": value})
+        json.dumps({"inherited_environment": value})
     )
     with pytest.raises(ConfigError, match="inherited_environment"):
         load_config(location)
@@ -452,7 +451,6 @@ def test_host_environment_is_loaded_without_requiring_a_caller_value(
     location.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "inherited_environment": {"FIXTURE_ROOT": "/current"},
             }
         )

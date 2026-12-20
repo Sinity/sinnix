@@ -23,8 +23,8 @@ taken exclusively by a waiting measure job and briefly shared by a starting
 build, so a steady stream of builds cannot starve a measurement: once a
 measure job holds the gate, new builds wait behind it. It takes the gate only
 when every running yielding job is due to end soon (`may_gate`, judged by
-the actual unit deadlines): behind a job that may run for hours (a Borg seed,
-a corpus rebuild, anything without a deadline) the measurement waits without
+the units' explicit deadlines): behind a job that may run for hours (a Borg
+seed, a corpus rebuild, anything without a deadline) the measurement waits without
 the gate, takes the host whenever it is clear, and the other pools keep
 admitting work. Otherwise one waiting measurement would hold every new build
 and test for as long as the longest running job.
@@ -189,12 +189,14 @@ def held(
     nested: bool = False,
     may_gate: Callable[[], bool] = lambda: True,
     recheck_seconds: float = GATE_RECHECK_SECONDS,
-    expected_seconds: float = 0,
+    expected_seconds: Callable[[], float] = lambda: 0,
 ) -> Iterator[bool]:
     """Hold the role's side of the measurement lock; yield False if cancelled first.
 
     A measurement takes the gate once `may_gate()` says the running work will
     drain soon; until then it takes the main lock only when nothing holds it.
+    A waiting job asks `expected_seconds()` (its median runtime, 0 when
+    unknown) once, for its ticket; a job admitted at once never does.
     """
     if role not in (EXCLUSIVE, YIELDS):
         yield True
@@ -257,7 +259,7 @@ def held(
                 fcntl.flock(gate, fcntl.LOCK_UN)
                 if mine is None and not nested:
                     mine = tickets.enter_context(
-                        ticket(root, "measure-wait-", f"{expected_seconds:g}")
+                        ticket(root, "measure-wait-", f"{expected_seconds():g}")
                     )
             if not waited:
                 waited = True

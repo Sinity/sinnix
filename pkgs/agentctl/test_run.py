@@ -32,7 +32,7 @@ from agentctl.run import (
     unit_description,
     unit_for,
 )
-from conftest import TEST_POLICY, FakePueue, child_environment
+from conftest import FakePueue, child_environment
 
 
 @pytest.fixture(autouse=True)
@@ -64,7 +64,6 @@ def declared_pools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     location.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "event_spool": str(tmp_path / "events.jsonl"),
                 "test_tmpfs": {"fixture": ["gate_check"], "test_project": ["focused"]},
                 "pools": {
@@ -670,6 +669,8 @@ def test_unit_properties_bound_the_task_unit_itself(
             "MemoryMax=10G",
             "CPUWeight=50",
             "IOReadBandwidthMax=/realm 20M",
+            # Stored before swap requests were refused; the job still gets none.
+            "MemorySwapMax=infinity",
         ],
     )
 
@@ -679,6 +680,8 @@ def test_unit_properties_bound_the_task_unit_itself(
     for setting in ("MemoryMax=10G", "CPUWeight=50", "IOReadBandwidthMax=/realm 20M"):
         assert argv[argv.index(setting) - 1] == "-p"
         assert argv.index(setting) < argv.index("--")
+    swap = [a for a in argv[: argv.index("--")] if a.startswith("MemorySwapMax=")]
+    assert swap == ["MemorySwapMax=0"]
 
 
 def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
@@ -694,7 +697,7 @@ def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
         descriptor.read_text().replace(
             'exec = ["true"]',
             'exec = ["printf", "%s"]\nunit_properties = '
-            '["MemoryMax=3G", "MemorySwapMax=infinity", "ReadOnlyPaths=/fixture"]',
+            '["MemoryMax=3G", "ReadOnlyPaths=/fixture"]',
         )
     )
     monkeypatch.setattr(cli, "load_config", lambda _: config)
@@ -704,7 +707,8 @@ def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
 
     assert cli.main(command + limits + child) == cli.EXIT_OK
     started = json.loads(capsys.readouterr().out)
-    equivalent = ["--unit-limit=MemorySwapMax=0", "--unit-limit=MemoryMax=2048M"]
+    # The zero swap every job gets need not be restated.
+    equivalent = ["--unit-limit=MemoryMax=2048M"]
     assert cli.main(command + equivalent + child) == cli.EXIT_OK
     replay = json.loads(capsys.readouterr().out)
     assert replay["reused"] and replay["job_id"] == started["job_id"]
@@ -2705,7 +2709,8 @@ def test_an_oom_is_final_and_units_never_swap(tmp_path, fake_systemd, fake_pueue
     assert main([str(launch)]) == OUT_OF_MEMORY_EXIT_CODE
     assert (tmp_path / "calls").read_text().splitlines() == ["started"]
     argv = fake_systemd.run_argv()
-    assert "RuntimeMaxSec=20" in argv and "MemorySwapMax=0" in argv
+    # A 10 s history does not shorten the caller's 30 s deadline.
+    assert "RuntimeMaxSec=30" in argv and "MemorySwapMax=0" in argv
     assert not any(a.startswith(("MemoryMax=", "MemoryHigh=")) for a in argv)
 
 

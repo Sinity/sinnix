@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 from agentctl import relief
 from agentctl.config import _pools
-from conftest import TEST_POLICY
 
 
 def test_rolling_and_current_stalls_must_coincide():
@@ -268,21 +267,6 @@ def test_a_large_nix_daemon_is_reported_but_never_attributed_to_a_client(
     assert "nix_daemon=8000MiB no eligible group of 512 MiB" in out
 
 
-def test_invalid_resource_policy_is_refused(tmp_path):
-    import json
-
-    from agentctl.config import load_config
-
-    path = tmp_path / "agentctl.json"
-    path.write_text(
-        json.dumps(
-            {"resource_policy": {"reserve": 1, "protected_mib": 0, "headroom": 2}}
-        )
-    )
-    with pytest.raises(ValueError, match="resource_policy"):
-        load_config(path)
-
-
 def test_unknown_pool_field_is_refused(tmp_path):
     import json
 
@@ -292,7 +276,6 @@ def test_unknown_pool_field_is_refused(tmp_path):
     path.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "pools": {"fixture": {"parallel": 2, "future_field": 1}},
             }
         )

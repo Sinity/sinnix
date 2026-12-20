@@ -26,12 +26,7 @@ command=["env"]
 inherit=["PATH"]
 """)
     (root / "config").write_text(
-        json.dumps(
-            {
-                "project_roots": [str(checkout)],
-                "resource_policy": {"headroom": 2, "reserve": 0.05, "protected_mib": 0},
-            }
-        )
+        json.dumps({"project_roots": [str(checkout)]})
     )
     env = dict(
         os.environ,

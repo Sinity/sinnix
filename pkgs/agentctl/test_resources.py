@@ -5,8 +5,6 @@ from pathlib import Path
 
 from agentctl import build_receipt, exclusion, pressure, resources
 
-POLICY = {"reserve": 0.05, "protected_mib": 0, "headroom": 2}
-
 
 def sample(config, job, seconds, peak, outcome="success"):
     path = config.jobs_dir / f"{job}.attempts/1/output.outcome"
@@ -66,8 +64,7 @@ def test_measured_history_and_projection(config, capsys, monkeypatch):
     assert len(lines) == 5 and "30s over median" in lines[0]
     assert "verdict timeout, first failure error: stopped, queue 4.0s" in lines[-1]
     assert "3.0× median 15s" in lines[-1]
-    bounds = resources.derive(POLICY, report.history)
-    assert (bounds.deadline, bounds.samples, bounds.typical_seconds) == (40, 3, 15)
+    assert report.history.median_seconds == 15 and len(report.history.durations) == 3
 
 
 def test_build_keeps_exact_reported_executable(tmp_path, monkeypatch):
@@ -139,29 +136,14 @@ def test_cancelled_admission_is_not_command_time(capsys):
     assert "waited 600.0s, runtime unknown" in capsys.readouterr().err
 
 
-def test_caller_ceiling_applies_to_first_and_measured_commands():
-    from agentctl.resources import History, derive
-    from conftest import TEST_POLICY
-
-    history = History((20,), (8,))
-    assert derive(TEST_POLICY, History(), requested=5).deadline == 5
-    assert derive(TEST_POLICY, history, requested=5).deadline == 5
-    assert derive(TEST_POLICY, history, requested=30).deadline == 16
-
-
-def test_only_timeouts_since_last_success_extend_next_deadline(config):
-    def history():
-        return resources.histories(config, "fixture", ["check"])["check"]
-
+def test_only_successes_are_measured(config):
     sample(config, "warm", 4, 100)
     sample(config, "cold", 9.1, 400, "timeout")
     sample(config, "cancelled", 200, 800, "cancelled")
-    measured = history()
+    measured = resources.histories(config, "fixture", ["check"])["check"]
     assert measured.durations == (4,) and measured.peaks == (100,)
-    assert resources.derive(POLICY, measured).deadline == 19
-    assert resources.derive(POLICY, measured, requested=7).deadline == 7
-    sample(config, "finished", 5, 110)
-    assert resources.derive(POLICY, history()).deadline == 10
+    assert measured.median_seconds == 4
+    assert resources.History().median_seconds == 0
 
 
 def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
@@ -177,7 +159,7 @@ def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
         @contextmanager
         def fake(launch, marker, waiting):
             order.append("admit")
-            yield run._Admission(0.0, exclusion.YIELDS, False, None, admitted)
+            yield run._Admission(0.0, exclusion.YIELDS, False, admitted)
 
         return fake
 

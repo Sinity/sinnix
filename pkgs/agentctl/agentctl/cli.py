@@ -400,12 +400,12 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         action="store_true",
         help="block until the job finishes; exit 4 if it fails",
     )
-    # How long --wait waits. The job's own runtime limit is its operation's
-    # declared timeout_seconds; a caller cannot change it.
+    # How long --wait waits. A declared operation's job has no runtime
+    # deadline; a caller cannot add one.
     start.add_argument(
         "--wait-seconds",
         type=int,
-        help="how long --wait waits (defaults to the operation's runtime budget)",
+        help="how long --wait waits (default: until the job ends)",
     )
     start.add_argument(
         "--idempotency-key",
@@ -416,9 +416,8 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         action="append",
         default=[],
         metavar="NAME=SIZE",
-        help="cap this job's MemoryMax or MemorySwapMax at a finite size, at most "
-        "the descriptor's bound (e.g. MemoryMax=2G or MemorySwapMax=0); "
-        "repeat once per property",
+        help="cap this job's MemoryMax at a finite size, at most the "
+        "descriptor's bound (e.g. MemoryMax=2G); jobs never swap",
     )
     start.add_argument(
         "--priority",
@@ -561,7 +560,7 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     wait.add_argument(
         "--timeout-seconds",
         type=int,
-        help="how long to wait (defaults to the operation's runtime budget)",
+        help="how long to wait (default: until the job ends)",
     )
     wait.add_argument(
         "--result",
@@ -1262,29 +1261,32 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         return EXIT_OK
     project = _select_project(config, arguments.project, arguments.selector)
     rows = []
+    # Measured successes are an estimate, not a limit: a declared operation
+    # runs without a deadline.
     histories = resources.histories(
         config, project.project_id, [op.name for op in project.operations]
     )
     for operation in project.operations:
-        pool = operation_pool(config, project.project_id, operation.name)
-        row = {**operation.catalog_row(), "pool": pool, "timeout_seconds": 0}
-        if config.pool_measurement.get(pool) != "independent":
-            bounds = resources.derive(config.resource_policy, histories[operation.name])
-            row.update(resources=vars(bounds), timeout_seconds=bounds.deadline)
-        rows.append(row)
+        history = histories[operation.name]
+        rows.append(
+            {
+                **operation.catalog_row(),
+                "pool": operation_pool(config, project.project_id, operation.name),
+                "median_seconds": history.median_seconds,
+                "samples": len(history.durations),
+            }
+        )
     if arguments.project_verb == "get":
         out.read({**project.catalog_row(), "operations": rows})
         return EXIT_OK
-    # The deadline derivation stays in `project get` and --json; the list
-    # keeps what an operation does and how long it may run.
     text = table(
-        ("operation", "pool", "result", "timeout", "description"),
+        ("operation", "pool", "result", "median", "description"),
         [
             (
                 row["name"],
                 row["pool"],
                 row["result"],
-                f"{row['timeout_seconds']}s" if row["timeout_seconds"] else "none",
+                f"{row['median_seconds']:.0f}s" if row["samples"] else "unmeasured",
                 row["description"],
             )
             for row in rows
@@ -1293,7 +1295,7 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     )
     if rows:
         text += "\n" + style.muted(
-            f"memory and deadline budgets: agentctl project get {project.project_id}"
+            f"commands and unit properties: agentctl project get {project.project_id}"
         )
     out.read(rows, text)
     return EXIT_OK

@@ -51,7 +51,10 @@ UNIT_PROPERTIES = frozenset(
     }
 )
 UNIT_PROPERTY_VALUE = re.compile(r"(?:infinity|([0-9]+)([KMGTPE]?))\Z")
-INVOCATION_LIMITS = frozenset({"MemoryMax", "MemorySwapMax"})
+# Job units never swap: the runner always sets MemorySwapMax=0. A stored
+# launch input may still name it, so it stays a valid unit property; new
+# requests may only restate that zero, which changes nothing.
+SWAP_PROPERTY = "MemorySwapMax"
 # Path settings: one absolute path per property, optionally `-`-prefixed so
 # a missing path is ignored. `ReadWritePaths` only re-opens what a
 # `ReadOnlyPaths` on a parent closed.
@@ -165,19 +168,31 @@ def _memory_limit_bytes(size: str) -> int:
 def invocation_unit_limits(
     declared: Sequence[str], requested: Sequence[str]
 ) -> dict[str, int]:
-    """Validate a caller's memory restrictions and normalize them to bytes."""
+    """Validate a caller's memory restrictions and normalize them to bytes.
+
+    A redundant MemorySwapMax=0 is dropped, so it cannot give an identical
+    job another cache identity.
+    """
     limits: dict[str, int] = {}
     for setting in requested:
         name, _, size = setting.partition("=")
-        if name not in INVOCATION_LIMITS:
-            raise QueueInputError("--unit-limit accepts MemoryMax and MemorySwapMax")
+        if name == SWAP_PROPERTY:
+            try:
+                swap = _memory_limit_bytes(size)
+            except QueueInputError as error:
+                raise QueueInputError(f"--unit-limit {name}: {error}") from error
+            if swap:
+                raise QueueInputError("job units never swap; MemorySwapMax is always 0")
+            continue
+        if name != "MemoryMax":
+            raise QueueInputError("--unit-limit accepts MemoryMax")
         if name in limits:
             raise QueueInputError(f"duplicate --unit-limit for {name}")
         try:
             amount = _memory_limit_bytes(size)
         except QueueInputError as error:
             raise QueueInputError(f"--unit-limit {name}: {error}") from error
-        if amount == 0 and name == "MemoryMax":
+        if amount == 0:
             raise QueueInputError("--unit-limit MemoryMax must be positive")
         limits[name] = amount
 

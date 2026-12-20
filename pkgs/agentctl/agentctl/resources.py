@@ -1,8 +1,12 @@
-"""Measured history: deadlines and progress use command time, never queue age.
+"""Measured history: estimates and progress use command time, never queue age.
 
-Memory is not budgeted or reserved. A job's peak is recorded as information;
-its unit gets no swap and only a memory limit its caller declares, and the
-kernel OOM killer and systemd-oomd remain the backstop.
+History informs; it never limits. A job's runtime deadline is only one its
+caller or operation states explicitly: one operation name covers commands
+whose runtimes differ by orders of magnitude (every gateway shell command,
+every package's tests), so no past run can bound the next one. Memory is not
+budgeted or reserved either. A job's peak is recorded as information; its
+unit gets no swap and only a memory limit its caller declares, and the kernel
+OOM killer and systemd-oomd remain the backstop.
 """
 
 from __future__ import annotations
@@ -23,7 +27,11 @@ from . import retention
 class History:
     peaks: tuple[int, ...] = ()
     durations: tuple[float, ...] = ()
-    timeout_seconds: float = 0
+
+    @property
+    def median_seconds(self) -> float:
+        """The usual command time, 0 when unmeasured."""
+        return statistics.median(self.durations) if self.durations else 0
 
     def comparison(self, seconds, peak):
         def compare(value, samples, unit):
@@ -41,9 +49,9 @@ class History:
 
 
 def histories(config, project, operations, *, exclude=None):
-    """Read the spool backwards once per selection, verifying immutable receipts."""
+    """Successes, newest first: one backward spool read per selection,
+    verifying immutable receipts."""
     samples = {name: ([], []) for name in operations}
-    timeouts = {}
     wanted = set(samples)
     archive = None
     needle = b'"project":' + json.dumps(project).encode()
@@ -69,7 +77,7 @@ def histories(config, project, operations, *, exclude=None):
                     if (
                         operation not in wanted
                         or event["project"] != project
-                        or event.get("outcome") not in {"success", "timeout"}
+                        or event.get("outcome") != "success"
                     ):
                         continue
                     job = event["job_id"]
@@ -97,22 +105,9 @@ def histories(config, project, operations, *, exclude=None):
                     if hashlib.sha256(data).hexdigest() != ref["sha256"]:
                         continue
                     record = json.loads(data)
-                    if record["outcome"] != event["outcome"]:
+                    if record["outcome"] != "success":
                         continue
                     seconds = record.get("duration_seconds")
-                    if record["outcome"] == "timeout":
-                        # Newest first. Only measured command time since the
-                        # last success can raise the next invocation's deadline.
-                        if (
-                            not samples[operation][0]
-                            and seconds
-                            and seconds > 0
-                            and math.isfinite(seconds)
-                        ):
-                            timeouts[operation] = max(
-                                timeouts.get(operation, 0), seconds
-                            )
-                        continue
                     if seconds is None and elapsed is not None:
                         seconds = elapsed
                     if seconds is None:
@@ -133,44 +128,4 @@ def histories(config, project, operations, *, exclude=None):
                         wanted.remove(operation)
                 except (OSError, ValueError, KeyError, TypeError, OverflowError):
                     continue
-    return {
-        key: History(tuple(p), tuple(d), timeouts.get(key, 0))
-        for key, (p, d) in samples.items()
-    }
-
-
-@dataclass(frozen=True)
-class Deadline:
-    deadline: int  # seconds, 0 for none
-    reason: str
-    samples: int = 0
-    typical_seconds: float = 0  # median measured runtime, 0 when unmeasured
-
-
-def derive(policy, history, *, requested=0):
-    """Twice the longest measured runtime (or timeout since the last success),
-    capped by a caller's deadline; with no history only the caller's applies."""
-    if not history.durations:
-        return Deadline(
-            requested,
-            "no measured runs, "
-            + (f"caller deadline {requested}s" if requested else "no deadline"),
-        )
-    factor = policy["headroom"]
-    longest = max(history.durations)
-    deadline = math.ceil(max(longest, history.timeout_seconds) * factor)
-    if requested:
-        deadline = min(deadline, requested)
-    return Deadline(
-        deadline,
-        f"deadline {deadline}s ({factor}× longest {longest:.2f}s over "
-        f"{len(history.durations)} successes)"
-        + (
-            f", timed out after {history.timeout_seconds:.2f}s since last success"
-            if history.timeout_seconds > longest
-            else ""
-        )
-        + (f", caller deadline {requested}s" if requested else ""),
-        len(history.durations),
-        statistics.median(history.durations),
-    )
+    return {key: History(tuple(p), tuple(d)) for key, (p, d) in samples.items()}

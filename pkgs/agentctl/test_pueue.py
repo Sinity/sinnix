@@ -23,7 +23,6 @@ from agentctl.config import Config
 from agentctl.job_queries import JobError
 from agentctl.projects import load_project_adapter
 from agentctl.run import unit_for
-from conftest import TEST_POLICY
 
 # Child runners need the shared library after replacing the parent PYTHONPATH.
 CHILD_PYTHONPATH = os.pathsep.join(
@@ -378,7 +377,7 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
     private_config = tmp_path / "agentctl.json"
     private_config.write_text(
         json.dumps(
-            {"resource_policy": TEST_POLICY, "pools": {"normal": {"parallel": 1}}}
+            {"pools": {"normal": {"parallel": 1}}}
         )
     )
     subprocess.run(["pueue", "group", "add", "normal"], check=True)
@@ -563,7 +562,6 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
         )
     )
     config = Config(
-        resource_policy=TEST_POLICY,
         project_roots=(),
         event_spool=tmp_path / "events.jsonl",
         state_dir=tmp_path / "state",

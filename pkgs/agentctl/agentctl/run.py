@@ -54,7 +54,12 @@ from sinnix_lib.secrets import mask_file, secret_values
 
 from . import artifacts, assignments, exclusion, pueue, resources, snapshots
 from .config import load_config
-from .launch_input import QueueInputError, read_input, secret_environment
+from .launch_input import (
+    SWAP_PROPERTY,
+    QueueInputError,
+    read_input,
+    secret_environment,
+)
 from .limits import SYSTEMCTL_TIMEOUT_SECONDS
 
 # Default transport bounds. Captured artifacts are retained in full.
@@ -703,11 +708,12 @@ def _service_command(
     log_path: Path,
 ) -> list[str]:
     # No job may swap: swap headroom is how one job fills the host's swap.
+    # New requests cannot ask for any; an input stored earlier still may.
     # A memory limit applies only when the caller declares one.
     unit_properties = tuple(
         v
         for v in launch.get("unit_properties") or ()
-        if v.partition("=")[0] != "MemorySwapMax"
+        if v.partition("=")[0] != SWAP_PROPERTY
     )
     properties = [
         f"RuntimeMaxSec={launch['timeout_seconds'] or 'infinity'}",
@@ -911,7 +917,6 @@ class _Admission:
     start: float  # monotonic, when the wrapper began
     role: str
     nested: bool
-    bounds: Any  # resources.Deadline or None
     admitted: bool
 
 
@@ -937,17 +942,13 @@ def _admit(
     )
     nested = bool(launch.get("inside_measure_share"))
 
-    def deadline():
-        if role == exclusion.INDEPENDENT:
-            return None
-        history = resources.histories(
+    def expected_seconds() -> float:
+        # Read only when the job has to wait: the short-job opportunity
+        # needs an estimate, admission itself does not.
+        return resources.histories(
             config, launch["project_id"], [launch["operation"]]
-        )[launch["operation"]]
-        return resources.derive(
-            config.resource_policy, history, requested=launch["timeout_seconds"]
-        )
+        )[launch["operation"]].median_seconds
 
-    before = deadline()
     log_path = Path(launch["log_path"])
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -963,10 +964,9 @@ def _admit(
         announce=announce,
         nested=nested,
         may_gate=lambda: _running_work_ends_soon(config),
-        expected_seconds=before.typical_seconds if before else 0,
+        expected_seconds=expected_seconds,
     ) as admitted:
-        # Read again once admitted: a success while it waited counts.
-        yield _Admission(start, role, nested, deadline(), bool(admitted))
+        yield _Admission(start, role, nested, bool(admitted))
 
 
 @contextmanager
@@ -1218,9 +1218,7 @@ def _run(
     stdout_path.touch()
 
     admission_start = admission.start
-    role, bounds = admission.role, admission.bounds
-    if bounds:
-        launch = {**launch, "timeout_seconds": bounds.deadline}
+    role = admission.role
     started = None
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
@@ -1385,8 +1383,6 @@ def _run(
     else:
         admission_seconds = time.monotonic() - admission_start
     record["admission_seconds"] = round(admission_seconds, 6)
-    if bounds:
-        record["resources"] = vars(bounds)
     if outcome is Outcome.FAILED and properties and _stopped_from_outside(properties):
         record["reason"] = STOPPED_FROM_OUTSIDE
     if reconciliation is not None:

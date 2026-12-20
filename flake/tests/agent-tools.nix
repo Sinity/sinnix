@@ -979,7 +979,7 @@ in
             pueue.task = lambda task_id: None
             with TemporaryDirectory() as state:
                 config = Config(
-                    resource_policy={"headroom":2,"reserve":0.05,"protected_mib":0},project_roots=(root,),
+                    project_roots=(root,),
                     event_spool=Path(state) / "events.jsonl",
                     state_dir=Path(state),
                     agentctl_executable="agentctl",
@@ -1009,7 +1009,7 @@ in
         home = root / "home"
         home.mkdir()
         config = root / "agentctl.json"
-        config.write_text(json.dumps({"resource_policy":{"headroom":2,"reserve":0.05,"protected_mib":0},"state_dir": str(root / "agentctl")}))
+        config.write_text(json.dumps({"state_dir": str(root / "agentctl")}))
         environment = {
             "HOME": str(home),
             "PATH": "",

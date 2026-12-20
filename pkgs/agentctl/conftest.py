@@ -28,7 +28,6 @@ from sinnix_lib.secrets import env_name_is_secret
 # What a test's child process may inherit: the variables a child needs to run
 # here and the fixtures' own settings. Anything else in the caller's
 # environment, notably credentials, never reaches a child or its failure output.
-TEST_POLICY = {"headroom": 2, "reserve": 0.05, "protected_mib": 0}
 CHILD_ENVIRONMENT = frozenset(
     {
         "PATH",
@@ -76,9 +75,7 @@ def _private_measurement_lock(
     from agentctl import exclusion
 
     directory = tmp_path_factory.mktemp("measurement-lock")
-    (directory / "fixture.json").write_text(
-        json.dumps({"resource_policy": TEST_POLICY})
-    )
+    (directory / "fixture.json").write_text("{}")
     monkeypatch.setenv("AGENTCTL_CONFIG", str(directory / "fixture.json"))
     monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(directory))
 
@@ -580,7 +577,6 @@ def project_root(tmp_path: Path) -> Path:
 @pytest.fixture
 def config(tmp_path: Path, project_root: Path) -> Config:
     return Config(
-        resource_policy=TEST_POLICY,
         project_roots=(project_root,),
         event_spool=tmp_path / "events.jsonl",
         state_dir=tmp_path / "state",

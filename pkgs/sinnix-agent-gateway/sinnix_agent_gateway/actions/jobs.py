@@ -935,7 +935,7 @@ class ShellRunInput(MutationControls):
         default=None,
         ge=1,
         le=MAX_AGENT_TIMEOUT_SECONDS,
-        description="Optional runtime ceiling. Disposable commands also observe the measured deadline.",
+        description="Optional runtime ceiling; omitted, only the week-long worker watchdog applies.",
     )
     wait: bool = False
     wait_timeout_seconds: int = Field(default=5, ge=1, le=30)
@@ -1241,7 +1241,7 @@ ACTIONS: tuple[Action, ...] = (
         Input=ShellRunInput,
         Output=ShellRunResult,
         handler=_run_shell,
-        documentation="cwd is confined to the checkout. pool=auto sends agent CLI launches (claude, codex, ...) to the long pool and everything else to the quick pool. Default execution is asynchronous. wait=true waits up to wait_timeout_seconds (default 5, maximum 30) and returns output; outcome running or queued is a continuation with queue occupancy, never a failure: pass continuation and output.next_offset to jobs.wait. timeout_seconds is an optional kill ceiling; omitted, the job runs until it finishes.",
+        documentation="cwd is confined to the checkout. pool=auto sends agent CLI launches (claude, codex, ...) to the long pool and everything else to the quick pool. Default execution is asynchronous. wait=true waits up to wait_timeout_seconds (default 5, maximum 30) and returns output; outcome running or queued is a continuation with queue occupancy, never a failure: pass continuation and output.next_offset to jobs.wait. timeout_seconds is an optional kill ceiling; omitted, the job runs until it finishes or the week-long worker watchdog ends it.",
         examples=(
             Example(
                 title="git status in sinnix",

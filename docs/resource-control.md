@@ -4,7 +4,7 @@ Ordinary builds can use idle CPU, memory and swap. The desktop gets
 priority during contention. Sustained stalls on the host and in applications
 trigger selective termination of disposable work. F9 stops that work on demand.
 An operation can also declare [unit properties](agentctl.md).
-`verify_job_limits` exercises derived memory limits and explicit I/O limits in a test job. The filesystem
+`verify_job_limits` exercises a job's zero swap and explicit I/O limits in a test job. The filesystem
 index sizes DuckDB from its operations' declared `MemoryMax`
 ([filesystem index](filesystem-index.md)).
 
@@ -120,9 +120,9 @@ budget.
 
 ## Build memory and parallelism
 
-The shared agent tree has no blanket memory or swap ceiling. Finite
-AgentCTL jobs get per-unit limits computed from available memory and
-successful attempts. Cargo selects its own worker count unless a caller
+The shared agent tree has no blanket memory or swap ceiling. AgentCTL jobs
+get no swap and a memory limit only when their caller declares one
+([job memory](#job-memory)). Cargo selects its own worker count unless a caller
 or project specifies one. Tighter invocation limits still apply. Direct agent shell
 commands use the same pressure policy as builds. Their scopes cover argument
 expansion before exec, so a runaway shell can be stopped independently
@@ -211,14 +211,14 @@ check with 15.6 GiB of swap allowance did, and the kernel reaped agent
 shells. A job gets a memory limit only when its caller declares one
 (`unit_properties` or `--unit-limit`). An OOM ends the job; it is not
 retried at a higher limit. Each outcome still records the measured peak
-and timings, as information and for deadlines.
+and timings as information and estimates, never as limits.
 
-The unit receives twice the longest successful runtime as RuntimeMaxSec. A
-timeout since the most recent success also contributes its measured command
-duration to that maximum. A caller can always impose a shorter deadline; with
-no measured run only the caller's deadline applies. Older observations use
-attempt start and receipt publication. New ones measure the command
-separately from admission and queueing.
+A unit's RuntimeMaxSec is only an explicit caller deadline; a declared
+operation runs without one. A deadline learned from past runs killed commands
+that shared an operation name with faster ones (December 2026 receipts: a
+two-second limit after 0.62 s runs, nine-second limits after 4.22 s). Older
+observations use attempt start and receipt publication. New ones measure the
+command separately from admission and queueing.
 
 Tool scopes get no memory limit and no swap: the kernel and systemd-oomd
 stop a command that exhausts memory, and without swap it cannot stall in it.

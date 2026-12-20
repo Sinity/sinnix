@@ -1,13 +1,12 @@
 """Where agentctl finds its projects and saved job output.
 
 The host renders `/etc/sinnix/agentctl.json`; `AGENTCTL_CONFIG` overrides the
-path for tests and checkouts under development. Every host supplies its policy.
+path for tests and checkouts under development.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -35,7 +34,6 @@ class Config:
     event_spool: Path
     state_dir: Path
     agentctl_executable: str
-    resource_policy: Mapping[str, float]
     private_project_catalog: Path | None = None
     test_tmpfs: frozenset[tuple[str, str]] = frozenset()
     pools: Mapping[str, int] = field(default_factory=dict)
@@ -71,9 +69,8 @@ def default_state_dir() -> Path:
     return base / "agentctl"
 
 
-def _default(policy, state_dir: Path | None = None) -> Config:
+def _default(state_dir: Path | None = None) -> Config:
     return Config(
-        resource_policy=policy,
         project_roots=(),
         event_spool=Path("/realm/state/agentctl/events.jsonl"),
         state_dir=state_dir or default_state_dir(),
@@ -179,24 +176,6 @@ def _test_tmpfs(value):
     return frozenset((project, op) for project, names in value.items() for op in names)
 
 
-def _policy(raw):
-    if (
-        not isinstance(raw, dict)
-        or set(raw) != {"headroom", "reserve", "protected_mib"}
-        or not all(
-            type(value) in (int, float) and math.isfinite(value)
-            for value in raw.values()
-        )
-        or not (
-            0 < raw["reserve"] < 1 and raw["headroom"] > 1 and raw["protected_mib"] >= 0
-        )
-    ):
-        raise ConfigError(
-            "resource_policy needs protected_mib >= 0, 0 < reserve < 1 and headroom > 1"
-        )
-    return raw
-
-
 def _path(value: Any, field: str, fallback: Path) -> Path:
     if value is None:
         return fallback
@@ -220,9 +199,7 @@ def load_config(path: Path | None = None) -> Config:
         not isinstance(state_dir, str) or not state_dir.startswith("/")
     ):
         raise ConfigError("state_dir must be an absolute path")
-    config = _default(
-        _policy(raw.get("resource_policy")), Path(state_dir) if state_dir else None
-    )
+    config = _default(Path(state_dir) if state_dir else None)
     private_catalog = raw.get("private_project_catalog")
     if private_catalog is not None and (
         not isinstance(private_catalog, str) or not private_catalog.startswith("/")

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from .environment import build_environment, managed_cargo_target, valid_unset_name
-from .launch_input import supported_unit_property
+from .launch_input import SWAP_PROPERTY, supported_unit_property
 from .limits import DECLARABLE_RESULT_KINDS
 
 
@@ -384,6 +384,11 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
     if not all(supported_unit_property(value) for value in properties):
         raise ProjectConfigError(
             f"operations.{name}.unit_properties must contain supported task resource or path limits"
+        )
+    if any(value.partition("=")[0] == SWAP_PROPERTY for value in properties):
+        raise ProjectConfigError(
+            f"operations.{name}.unit_properties: job units never swap; "
+            "MemorySwapMax is always 0"
         )
     fields["unit_properties"] = properties
     if "cache" in definition:

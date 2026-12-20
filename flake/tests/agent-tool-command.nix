@@ -98,9 +98,7 @@
               exec ${cgroupProbe}
             '')
           ];
-          environment.etc."sinnix/agentctl.json".text = builtins.toJSON {
-            resource_policy = (import ../data/runtime-defaults.nix { inherit (pkgs) lib; }).agentPolicy;
-          };
+          environment.etc."sinnix/agentctl.json".text = builtins.toJSON { };
           environment.etc."fixture/dots/claude/hooks/probe".source = cgroupProbe;
           environment.etc."fixture-zsh/.zshenv".text = ''
             source ${../../dots/zsh/agent-tool-scope.zsh}

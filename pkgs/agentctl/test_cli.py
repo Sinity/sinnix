@@ -15,7 +15,6 @@ import pytest
 from agentctl import artifacts, cli, job_queries, operator_view, pueue, run
 from agentctl.config import Config
 from conftest import (
-    TEST_POLICY,
     FakePueue,
     child_environment,
     read_launch,
@@ -31,7 +30,6 @@ def cli_config(
     location.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "project_roots": [str(root) for root in config.project_roots],
                 "event_spool": str(config.event_spool),
                 "state_dir": str(config.state_dir),
@@ -1197,7 +1195,10 @@ def test_operation_inspection_matches_host_pool_at_launch(
 ):
     assert cli.main(["project", "operations", "fixture", "--json"]) == 0
     row = next(r for r in json.loads(capsys.readouterr().out) if r["name"] == "check")
-    assert row["pool"] == "disposable" and row["resources"]["deadline"] == 0
+    assert row["pool"] == "disposable"
+    # Unmeasured: no estimate, and history never becomes a deadline.
+    assert (row["median_seconds"], row["samples"]) == (0, 0)
+    assert "timeout_seconds" not in row
     assert cli.main(["project", "get", "fixture", "--json"]) == 0
     project = json.loads(capsys.readouterr().out)
     assert (

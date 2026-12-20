@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from agentctl import cli, pools, pueue
 from agentctl.config import load_config
-from conftest import TEST_POLICY, FakePueue
+from conftest import FakePueue
 
 
 def _groups(home: str) -> dict[str, dict]:
@@ -144,7 +144,7 @@ def test_the_cli_applies_the_configured_pools(
     configuration = tmp_path / "agentctl.json"
     configuration.write_text(
         json.dumps(
-            {"resource_policy": TEST_POLICY, "pools": {"pytest": {"parallel": 1}}}
+            {"pools": {"pytest": {"parallel": 1}}}
         )
     )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(configuration))
@@ -161,7 +161,7 @@ def test_a_zero_width_is_applied_as_pueues_unlimited(
     configuration = tmp_path / "agentctl.json"
     configuration.write_text(
         json.dumps(
-            {"resource_policy": TEST_POLICY, "pools": {"pytest": {"parallel": 0}}}
+            {"pools": {"pytest": {"parallel": 0}}}
         )
     )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(configuration))
@@ -198,7 +198,7 @@ def test_an_invalid_declaration_is_refused(
 ) -> None:
     configuration = tmp_path / "agentctl.json"
     configuration.write_text(
-        json.dumps({"resource_policy": TEST_POLICY, "pools": declaration})
+        json.dumps({"pools": declaration})
     )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(configuration))
 
@@ -210,7 +210,6 @@ def test_project_landing_pool_with_underscore(live_pueue: str, tmp_path: Path) -
     configuration.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "pools": {"yt_polisher-land": {"parallel": 1}},
             }
         )

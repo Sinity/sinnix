@@ -18,8 +18,8 @@ actual checkout, not an assumed path. Retain task_id and job_id where needed
 to identify a job across retries.
 
 For a job that needs a smaller memory budget, add `--unit-limit MemoryMax=2G`
-and, if needed, `--unit-limit MemorySwapMax=0` before `--`. Each value must
-fit within the descriptor's ceiling. Launch the workload and children in
+before `--`. The value must fit within the descriptor's ceiling. Jobs never
+swap. Launch the workload and children in
 the job's service so its accounting covers them. Nested `systemd-run --scope`
 moves them out of the job service.
 

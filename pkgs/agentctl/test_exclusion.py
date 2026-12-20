@@ -29,6 +29,32 @@ def test_builds_share_and_unrelated_pools_pass(tmp_path: Path) -> None:
     assert messages == []
 
 
+def test_only_a_waiting_build_reads_its_runtime_estimate(tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def held(name: str):
+        return exclusion.held(
+            "yields",
+            cancelled=lambda: False,
+            announce=lambda text: None,
+            directory=tmp_path,
+            poll_seconds=0.01,
+            expected_seconds=lambda: asked.append(name) or 0,
+        )
+
+    with held("free") as admitted:
+        assert admitted
+    assert asked == []
+    measure, _ = hold("exclusive", tmp_path)
+    assert measure.__enter__()
+    release = threading.Timer(0.1, measure.__exit__, (None, None, None))
+    release.start()
+    with held("waiting") as admitted:
+        assert admitted
+    release.join()
+    assert asked == ["waiting"]
+
+
 def test_a_measurement_waits_for_running_builds_and_then_holds_them_off(
     tmp_path: Path,
 ) -> None:
@@ -201,7 +227,7 @@ def test_short_waiting_work_runs_between_back_to_back_measurements(
                 announce=lambda text: None,
                 directory=tmp_path,
                 poll_seconds=0.01,
-                expected_seconds=expected,
+                expected_seconds=lambda: expected,
             ) as admitted:
                 assert admitted
                 order.append(name + " started")

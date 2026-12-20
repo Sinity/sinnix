@@ -277,7 +277,8 @@ so resuming with `next_offset` also works when the log grows.
 `shell.run` uses the independent `codex` pool for recognized agent sessions
 (`claude`, `codex`, `pi`) unless explicitly sent to `quick`. Other commands
 run in `disposable`, including those declared `long`. A caller's
-`timeout_seconds` can shorten the measured deadline.
+`timeout_seconds` sets a kill ceiling; omitted, the command runs until it ends
+or the week-long worker watchdog stops it. Past runtimes never limit a command.
 
 With `wait=true`, `shell.run` waits up to `wait_timeout_seconds` (default 5,
 at most 30). It returns `outcome` (`terminal`, `running` or `queued`). The two

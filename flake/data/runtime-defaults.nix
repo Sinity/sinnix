@@ -97,11 +97,6 @@ rec {
   userTreeMemoryLowMiB = lib.foldl' (sum: mib: sum + mib) 0 (lib.attrValues userSliceMemoryLowMiB);
   # PostgreSQL (1 GiB of shared buffers) and the Sinex daemon, shared by use.
   systemSliceMemoryLowMiB = 2560;
-  agentPolicy = {
-    protected_mib = userTreeMemoryLowMiB + systemSliceMemoryLowMiB;
-    reserve = 0.05;
-    headroom = 2.0;
-  };
   # Who the kernel kills first when the whole machine runs out: agent jobs,
   # tool commands and units agents start, then agent CLIs, then everything
   # else (the user manager's default, 200). scripts/agent-tool-command,
@@ -197,7 +192,6 @@ rec {
           MemoryMax = "infinity";
           MemorySwapMax = "infinity";
           CPUWeight = 50;
-          IOWeight = 50;
         };
       };
   };

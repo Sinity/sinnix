@@ -181,7 +181,6 @@ mkServiceModule {
           pools = lib.mapAttrs (_: pool: {
             inherit (pool) parallel disposable measurement;
           }) cfg.pools;
-          resource_policy = helpers.data.runtimeDefaults.agentPolicy;
           # Only transient devkit test data uses the unit's private mount.
           test_tmpfs = {
             polylogue = [

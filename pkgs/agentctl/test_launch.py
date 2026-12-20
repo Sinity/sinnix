@@ -33,7 +33,7 @@ from agentctl.run import (
 from agentctl.run import (
     main as run_main,
 )
-from conftest import TEST_POLICY, FakePueue, read_launch
+from conftest import FakePueue, read_launch
 
 
 def test_declared_operation_limits_reach_its_queued_launch(
@@ -57,7 +57,8 @@ def test_declared_operation_limits_reach_its_queued_launch(
     "limits, error",
     [
         (("MemoryMax=1025M",), "exceeds descriptor MemoryMax=1G"),
-        (("MemorySwapMax=1",), "exceeds descriptor MemorySwapMax=0"),
+        (("MemorySwapMax=1",), "never swap"),
+        (("MemorySwapMax=infinity",), "finite byte count"),
         (("MemoryMax=",), "finite byte count"),
         (("MemoryMax=infinity",), "finite byte count"),
         (("MemoryMax=50%",), "finite byte count"),
@@ -66,8 +67,8 @@ def test_declared_operation_limits_reach_its_queued_launch(
         (("MemoryMax=18446744073709551615",), "finite byte count"),
         (("MemoryMax=1G\nSlice=app.slice",), "finite byte count"),
         (("MemoryMax=512M", "MemoryMax=1G"), "duplicate --unit-limit"),
-        (("ReadWritePaths=/fixture",), "accepts MemoryMax and MemorySwapMax"),
-        (("MemoryHigh=2G",), "accepts MemoryMax and MemorySwapMax"),
+        (("ReadWritePaths=/fixture",), "accepts MemoryMax"),
+        (("MemoryHigh=2G",), "accepts MemoryMax"),
     ],
 )
 def test_unit_limit_conflicts_are_refused_before_submission(
@@ -80,7 +81,7 @@ def test_unit_limit_conflicts_are_refused_before_submission(
     project = load_project_adapter(project_root)
     operation = replace(
         project.operation("verify"),
-        unit_properties=("MemoryMax=1G", "MemoryMax=2G", "MemorySwapMax=0"),
+        unit_properties=("MemoryMax=1G", "MemoryMax=2G"),
     )
 
     with pytest.raises(JobError, match=error):
@@ -230,7 +231,7 @@ def test_an_argument_requiring_operation_is_refused_without_supplied_argv(
     assert written["argv"] == ["env", "true", "--sel"]
 
 
-@pytest.mark.parametrize("unit_limits", [(), ("MemoryMax=1G", "MemorySwapMax=0")])
+@pytest.mark.parametrize("unit_limits", [(), ("MemoryMax=1G",)])
 def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
     fake_pueue: FakePueue,
     config: Config,
@@ -258,7 +259,10 @@ def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
 
     operation = project.operation("verify")
     first = launch.start_operation(config, project, operation, unit_limits=unit_limits)
-    second = launch.start_operation(config, project, operation, unit_limits=unit_limits)
+    # Restating the zero swap every job gets is the same job.
+    second = launch.start_operation(
+        config, project, operation, unit_limits=(*unit_limits, "MemorySwapMax=0")
+    )
     _write_execution_attempt(
         config, fake_pueue.task(first["task_id"]), "a" * 40, "b" * 40
     )
@@ -1239,7 +1243,6 @@ def test_cancelling_a_queued_task_drops_it_out_of_the_queue(
     restarted = job_queries.get_job(
         started["task_id"],
         Config(
-            resource_policy=TEST_POLICY,
             project_roots=config.project_roots,
             event_spool=config.event_spool,
             state_dir=config.state_dir,
@@ -1771,7 +1774,6 @@ def test_every_queued_task_carries_the_config_the_launch_was_started_with(
     location.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "state_dir": str(tmp_path / "state"),
                 "event_spool": str(tmp_path / "events.jsonl"),
@@ -1983,7 +1985,6 @@ def test_host_selects_pool_without_descriptor_scheduling(
     path.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "state_dir": str(config.state_dir),
                 "event_spool": str(config.event_spool),
@@ -2032,7 +2033,6 @@ def test_host_operation_settings_are_checked_when_read(
     path.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "pools": {"normal": {"parallel": 1}},
                 "operations": {"fixture": settings},
             }

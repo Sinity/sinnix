@@ -13,7 +13,7 @@ import pytest
 from agentctl import build_output, cli, job_queries, launch
 from agentctl.config import Config
 from agentctl.projects import ProjectConfigError, load_project_adapter
-from conftest import TEST_POLICY, FakePueue, read_launch
+from conftest import FakePueue, read_launch
 
 
 def announced(project_root: Path):
@@ -85,7 +85,6 @@ def test_second_caller_of_an_announced_operation_is_told_who_holds_it(
     location.write_text(
         json.dumps(
             {
-                "resource_policy": TEST_POLICY,
                 "project_roots": [str(project_root)],
                 "state_dir": str(config.state_dir),
                 "event_spool": str(config.event_spool),

@@ -393,21 +393,23 @@ dirty. `worktree clean` leaves verification checkouts in place because they
 are locked; `git worktree remove --force` twice retires one.
 
 Launch inputs may set `unit_properties`, limited to resource limits
-(`MemoryMax`, `MemoryHigh`, `MemorySwapMax`, `MemoryZSwapMax`, `TasksMax`,
-`CPUWeight`, `IOWeight`, `IOReadBandwidthMax`, `IOWriteBandwidthMax`) and path
-access (`ReadOnlyPaths`, `ReadWritePaths`, `InaccessiblePaths`).
+(`MemoryMax`, `MemoryHigh`, `MemoryZSwapMax`, `TasksMax`, `CPUWeight`,
+`IOWeight`, `IOReadBandwidthMax`, `IOWriteBandwidthMax`) and path access
+(`ReadOnlyPaths`, `ReadWritePaths`, `InaccessiblePaths`). Job units never
+swap: the runner always sets `MemorySwapMax=0`, and a descriptor that
+declares `MemorySwapMax` is refused.
 
-Use `job start --unit-limit` to add or tighten `MemoryMax` and `MemorySwapMax`
-for one invocation. Pass each property once, before `--`. Sizes are finite
-integer bytes with an optional binary suffix (`K`, `M`, `G`, `T`, `P`, `E`).
-`MemoryMax` must be positive. Job units never swap, whatever `MemorySwapMax`
-a caller declares.
+Use `job start --unit-limit` to add or tighten `MemoryMax` for one
+invocation. Pass it once, before `--`. Sizes are finite integer bytes with an
+optional binary suffix (`K`, `M`, `G`, `T`, `P`, `E`). `MemoryMax` must be
+positive. `--unit-limit MemorySwapMax=0` restates the invariant and is
+dropped; any other swap allowance is refused.
 AgentCTL rejects values above a descriptor ceiling. Put the workload and its
 children in the job's service by launching them normally from the declared
 command. A nested `systemd-run --scope` moves work out of that service.
 
 ```sh
-agentctl job start --project "$checkout" --unit-limit MemoryMax=2G --unit-limit MemorySwapMax=0 check
+agentctl job start --project "$checkout" --unit-limit MemoryMax=2G check
 ```
 
 The limits are saved in the launch input and apply on retry. Cache matches
@@ -539,14 +541,13 @@ declare runs in `agent-ctl-disposable.slice`. pueued and the wrappers are outsid
 Only `measurement` and `activation` serialize jobs. A width of zero in
 `disposable`, `codex` or `service` lets wrappers start immediately.
 AgentCTL does not budget or reserve memory ([job memory](resource-control.md)).
-`agentctl project operations PROJECT` shows the deadline, sample count and
-calculation. With no measured successes only an explicit caller deadline
-applies.
-A missing Nix environment cache does not erase past measurements. The
-recorded command time includes environment setup. If a run times out, the next
-invocation also uses the longest measured timeout since the last success as
-a lower bound on runtime. Explicit caller deadlines still cap the result.
-Progress
+A job's runtime deadline is only an explicit one: the `timeout_seconds` of
+a caller that sets one (a gateway `shell.run`, an agent run). A declared
+operation has none. Past runtimes never limit a job: one operation name
+covers commands whose runtimes differ by orders of magnitude (every package's
+`test_package`, every gateway shell command). `agentctl project operations
+PROJECT` shows each operation's median measured success as an estimate. The
+recorded command time includes environment setup. Progress
 uses the service start time. Until its command starts, a started job shows
 as `waiting` with what it waits for (a measurement or a verification
 checkout). The verdict separates queue and admission
@@ -555,7 +556,7 @@ time from command execution. The deadline starts with the command. An OOM ends t
 Each pool declares how it meets a measurement (`measurement`). Every pool
 that uses CPU or the disk `yields`: its wrapper takes a shared lock in
 `$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measurement`
-(`exclusive`) wrapper holds it exclusively. Measurements drain new work when the running units have near deadlines. A measurement that finds the host free first lets the
+(`exclusive`) wrapper holds it exclusively. Measurements drain new work only when every running unit has a near explicit deadline. A measurement that finds the host free first lets the
 already waiting jobs whose median runtime is under three minutes start, then
 drains them; longer and unmeasured jobs keep waiting behind it.
 They wait without blocking new work behind long or unbounded commands. A waiting
@@ -763,13 +764,13 @@ the operation runs on the project's main checkout.
 ## Limits
 
 Timeouts, size bounds and exit codes are owned by `limits.py`, `run.py` and
-`job_queries.py`. The host derives deadlines from measured command durations. Waiting observes the job until terminal state, and cancellation stops its named unit.
+`job_queries.py`. Measured command durations only inform estimates and progress. Waiting observes the job until terminal state, and cancellation stops its named unit.
 
 ## Host wiring
 
 `modules/services/agentctl.nix` renders `/etc/sinnix/agentctl.json`:
 the registered roots, event spool, pools, operation placement, private test
-mounts and required `resource_policy`. Only the host selects pools.
+mounts. Only the host selects pools.
 Ordinary work defaults to `disposable`. It installs `agentctl`, `wt`, `pueue` and
 `gh`, keeps job state (`~/.local/state/agentctl`, a link to
 `/realm/state/agentctl` beside the event spool) off the root disk, and
