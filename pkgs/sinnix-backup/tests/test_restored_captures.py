@@ -52,7 +52,16 @@ def receipts(directory, rows):
     }
 
 
-@pytest.mark.parametrize("state", ["verified", "empty", "missing", "broken"])
+@pytest.mark.parametrize(
+    "state",
+    [
+        # The verified case audits the archive against the snapshot's xattrs.
+        pytest.param("verified", marks=pytest.mark.filesystem_metadata),
+        "empty",
+        "missing",
+        "broken",
+    ],
+)
 def test_realm_drain_only_skips_literal_closed_matches(backup_root, monkeypatch, state):
     data = fixture_config_data(backup_root)
     directory = backup_root / "receipts"

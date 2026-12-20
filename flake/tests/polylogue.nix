@@ -47,7 +47,7 @@ in
                 sinnix.services.polylogue.dataHome = "${liveRoot}/data";
                 home-manager.users.${config.sinnix.user.name}.services.polylogue = {
                   autoStart = false;
-                  readSources = false;
+                  archives.live.readSources = false;
                 };
                 # Keep other public runtime contracts. The manual daemon must
                 # start with no readable Voyage file, before a login shell.
@@ -123,7 +123,8 @@ in
           assert liveService.Install.WantedBy == [ "default.target" ];
           assert liveService.Service.Type == "notify" && liveService.Service.NotifyAccess == "main";
           assert liveService.Service.WatchdogSec == 30;
-          assert liveService.Service.Restart == "always" && liveService.Service.RestartSec == "5s";
+          assert liveService.Service.Restart == "always" && liveService.Service.RestartSec == "1s";
+          assert liveService.Service.RestartSteps == 6 && liveService.Service.RestartMaxDelaySec == "2min";
           assert liveService.Service.RestartPreventExitStatus == "74 78";
           assert liveService.Service.TimeoutStopSec == "15min";
           assert liveService.Service.Environment == [ "POLYLOGUE_MCP_SOCKET=%t/polylogue-mcp.sock" ];

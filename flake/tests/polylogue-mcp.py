@@ -181,7 +181,10 @@ def main():
         with closing(http.client.HTTPConnection("127.0.0.1", 8765, timeout=10)) as web:
             web.request("GET", "/")
             reply = web.getresponse()
-            assert reply.status == 303 and reply.getheader("Location") == "/auth"
+            assert reply.status == 303 and reply.getheader("Location") == "/auth", (
+                reply.status,
+                reply.getheaders(),
+            )
 
         # Only the managed endpoint can answer from this caller's runtime directory.
         env = dict(os.environ, POLYLOGUE_MCP_SOCKET="/nonexistent/mcp.sock")
