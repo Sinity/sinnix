@@ -151,7 +151,7 @@ recovery points is a deliberate act: `restic forget <id>` followed by
 sudo systemctl start sinex-backup-init.service polylogue-restic-init.service
 agentctl job start sinnix backup_restic_sinex
 agentctl job start sinnix backup_restic_polylogue
-agentctl job start sinnix backup_restore_check_sinex
+agentctl job start sinnix backup_restore_database_check_sinex
 agentctl job start sinnix backup_restore_check_polylogue
 ```
 
@@ -163,12 +163,14 @@ fails the backup instead of starting an empty series elsewhere.
 queued with it (the backup's `restic check` takes the repository's exclusive
 lock), is one declared operation, and writes a receipt.
 
-- `backup_restore_check_sinex` (`sinex-backup-restore-check.service`)
+- `backup_restore_database_check_sinex` (`sinex-backup-restore-check.service`)
   restores the newest pair (the main snapshot of the newest hold that has
   exactly one keys snapshot) into
   `/var/lib/sinex-current/daemon/backup-restore-check/`, requires both
   manifests to be identical and name that hold, and checks every manifest
-  file by length and BLAKE3. Thursday 07:30. Receipt:
+  file by length and BLAKE3. It then restores the database in a private
+  PostgreSQL cluster and compares the restored commit position with the
+  manifest before publishing the receipt. Thursday 07:30. Receipt:
   `/var/lib/sinex-current/daemon/backups/latest-restore-check.json`.
 - `backup_restore_check_polylogue` (`polylogue-restic-restore-check.service`)
   restores the newest snapshot into `/realm/tmp/restic-restore-check/` and

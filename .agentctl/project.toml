@@ -230,8 +230,8 @@ exec = ["sudo", "-n", "systemctl", "start", "sinex-backup.service"]
 description = "Restore Polylogue's newest restic snapshot to scratch and compare it with its btrbk cut: bytes, archive identity, commit numbers, segment lengths, quick_check"
 exec = ["sudo", "-n", "systemctl", "start", "polylogue-restic-restore-check.service"]
 
-[operations.backup_restore_check_sinex]
-description = "Restore Sinex's newest restic snapshot pair to scratch and verify every file against the backup's manifest"
+[operations.backup_restore_database_check_sinex]
+description = "Verify the Sinex archive pair and restore its database in isolation to check the commit position"
 exec = ["sudo", "-n", "systemctl", "start", "sinex-backup-restore-check.service"]
 
 [operations.backup_maintenance]
