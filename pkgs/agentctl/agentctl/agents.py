@@ -6,12 +6,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 from .config import resolve_project
+from . import style
 from .operator_view import table
 
 
@@ -593,11 +595,37 @@ def screen(owner):
 SHORTCUTS = ("start", "ls", "peek", "attach", "watch")
 
 
+OWNER_GUIDE = """Lifecycle
+  agentctl start PROJECT NAME --brief 'outcome, limits, stop condition'
+  agentctl ls                 state of every owner (red: waiting at a prompt)
+  agentctl peek NAME          print its screen once
+  agentctl watch NAME         follow it read-only
+  agentctl attach NAME        type into it
+  Ctrl-b then d               leave watch or attach; the owner keeps running
+
+Prompts at a trust or permission question are the operator's to answer.
+End an owner by exiting its CLI from attach (/exit or Ctrl-d twice)."""
+
+NEXT_STEPS = "peek NAME · watch NAME (read-only) · attach NAME (steer) · detach with Ctrl-b d"
+
+
+def _detach_hint(name, read_only):
+    mode = "read-only" if read_only else "steering"
+    print(
+        f"{style.heading(name)} {style.muted(mode + ':')} "
+        f"{style.command('Ctrl-b', sys.stderr)} then {style.command('d', sys.stderr)} detaches; "
+        "the owner keeps running.",
+        file=sys.stderr,
+    )
+
+
 def register(verbs, output):
     agent = verbs.add_parser(
         "agent",
         help="start, inspect and steer independent engineering owners",
-        description="Each owner has an interactive terminal. From anywhere, use agentctl start PROJECT NAME --brief 'scope', then agentctl attach NAME. Detach with Ctrl-b d.",
+        description="Each owner is an interactive Claude Code or Codex CLI in its own tmux terminal.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=OWNER_GUIDE,
     )
     actions = agent.add_subparsers(dest="action", required=True)
     actions.add_parser(
@@ -606,6 +634,7 @@ def register(verbs, output):
     launch_parser = actions.add_parser(
         "start",
         help="open a scoped Claude or Codex terminal",
+        description="Open an owner terminal and submit its first turn. Returns once the session has begun on the brief, or fails naming the prompt it waits at.",
         epilog="Example: agentctl start polylogue archive query --label campaign --brief 'Unify read paths'. Multiple owners pull their own work from a shared label or parent.",
     )
     launch_parser.add_argument(
@@ -645,8 +674,8 @@ def register(verbs, output):
     )
     for verb, description in [
         ("peek", "print the current screen"),
-        ("watch", "attach read-only"),
-        ("attach", "steer directly, Ctrl-b d detaches"),
+        ("watch", "follow read-only; Ctrl-b then d detaches"),
+        ("attach", "type into it; Ctrl-b then d detaches"),
     ]:
         p = actions.add_parser(verb, help=description)
         p.add_argument("name", type=name)
@@ -669,7 +698,9 @@ def dispatch(args, config, out):
             out.read(
                 rows,
                 "\n".join(
-                    f"{r['owner']}  {r['harness']}  {r.get('state', '-')}  {r['cwd']}  → agentctl attach {r['owner']}"
+                    f"{style.heading(r['owner'])}  {r['harness']}  {style.state(r.get('state', '-'))}  "
+                    f"{style.muted(r['cwd'])}\n  → {style.command('agentctl watch ' + r['owner'])}  "
+                    f"or {style.command('agentctl attach ' + r['owner'])}  (detach: Ctrl-b d)"
                     for r in rows
                 ),
             )
@@ -705,9 +736,14 @@ def dispatch(args, config, out):
                         )
                         for r in rows
                     ],
+                    {3: style.state, 7: style.muted, 8: style.muted},
                 )
+                + "\n"
+                + style.muted(NEXT_STEPS)
                 if rows
-                else "No live owners. Use agentctl start PROJECT NAME --brief 'scope'.",
+                else "No live owners. Start one with "
+                + style.command("agentctl start PROJECT NAME --brief 'scope'")
+                + " (see agentctl agent -h).",
             )
         elif action == "peek":
             content = screen(args.name)
@@ -720,6 +756,15 @@ def dispatch(args, config, out):
             cmd = tmux(args.name) + ["attach-session", "-t", "=" + args.name]
             if action == "watch":
                 cmd += ["-r"]
+            _detach_hint(args.name, action == "watch")
+            # Shown on the client's message line once attached.
+            cmd += [
+                ";",
+                "display-message",
+                "-d",
+                "6000",
+                f"{args.name}: {'read-only, ' if action == 'watch' else ''}Ctrl-b then d detaches; the owner keeps running",
+            ]
             os.environ.pop("TMUX", None)
             os.execvp(cmd[0], cmd)
     except subprocess.CalledProcessError as exc:

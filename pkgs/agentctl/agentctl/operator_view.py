@@ -15,9 +15,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
-from . import job_queries, pueue
+from . import job_queries, pueue, style
 from .config import Config
 from .job_queries import job_view
 from .limits import CALL_TIMEOUT_SECONDS
@@ -213,27 +213,38 @@ def collect(
 
 
 def accent(value: str) -> str:
-    if (
-        sys.stdout.isatty()
-        and "NO_COLOR" not in os.environ
-        and os.environ.get("TERM") != "dumb"
-    ):
-        return f"\033[1;36m{value}\033[0m"
-    return value
+    return style.heading(value)
 
 
-def table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
-    """Aligned columns; the last column is never padded."""
-    cells = [[str(value) for value in row] for row in rows]
+def table(
+    headers: Sequence[str],
+    rows: Sequence[Sequence[Any]],
+    paint: Mapping[int, Callable[[str], str]] | None = None,
+) -> str:
+    """Aligned columns; the last column is never padded.
+
+    ``paint`` colours the cells of the given column indexes; widths count
+    only visible characters, so painted columns stay aligned.
+    """
+    paint = paint or {}
+    cells = [
+        [
+            paint[index](str(value)) if index in paint else str(value)
+            for index, value in enumerate(row)
+        ]
+        for row in rows
+    ]
     widths = [len(header) for header in headers]
     for row in cells:
         for index, value in enumerate(row):
-            widths[index] = max(widths[index], len(value))
+            widths[index] = max(widths[index], style.width(value))
     lines = []
     for row in [list(headers), *cells]:
         lines.append(
             "  ".join(
-                value if index == len(row) - 1 else value.ljust(widths[index])
+                value
+                if index == len(row) - 1
+                else value + " " * (widths[index] - style.width(value))
                 for index, value in enumerate(row)
             ).rstrip()
         )
@@ -244,9 +255,11 @@ def table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
 def render(snapshot: Snapshot) -> str:
     now = snapshot.now
     lines = [
-        f"== {snapshot.project_id} at {now.astimezone().strftime('%Y-%m-%d %H:%M')}"
+        style.heading(
+            f"== {snapshot.project_id} at {now.astimezone().strftime('%Y-%m-%d %H:%M')}"
+        )
     ]
-    lines.extend(f"  ! {error}" for error in snapshot.errors)
+    lines.extend(style.bad(f"  ! {error}") for error in snapshot.errors)
 
     group_text = []
     for group, status in sorted(snapshot.groups.items()):
@@ -274,7 +287,7 @@ def render(snapshot: Snapshot) -> str:
             f"{group} global {global_detail}; {snapshot.project_id} {detail or 'idle'}"
             f"{' PAUSED' if status == 'Paused' else ''}"
         )
-    lines.append("== queue: " + (" · ".join(group_text) or "pueue unavailable"))
+    lines.append(style.heading("== queue: ") + (" · ".join(group_text) or "pueue unavailable"))
 
     failed = [
         task
@@ -286,18 +299,18 @@ def render(snapshot: Snapshot) -> str:
     ]
     failed.sort(key=lambda task: task.ended_at or "", reverse=True)
     if failed:
-        lines.append("== needs attention")
+        lines.append(style.bad("== needs attention"))
         for task in failed[:MAX_FAILED_SHOWN]:
             exit_text = f" exit {task.exit_code}" if task.exit_code is not None else ""
             lines.append(
-                f"  ! job {task.task_id} {task.label} {job_queries.phase_of(task)}{exit_text}"
+                f"  {style.bad('!')} job {task.task_id} {task.label} {style.state(job_queries.phase_of(task))}{exit_text}"
                 f" at {local_clock(task.ended_at)} ({age(task.ended_at, now)} ago)"
             )
     else:
-        lines.append("== nothing needs attention")
+        lines.append(style.good("== nothing needs attention"))
 
     active = [task for task in snapshot.tasks if not task.terminal]
-    lines.append(f"== jobs: {len(active)} active")
+    lines.append(style.heading(f"== jobs: {len(active)} active"))
     if active:
         lines.append(
             table(
@@ -312,12 +325,13 @@ def render(snapshot: Snapshot) -> str:
                     )
                     for task in active
                 ],
+                {2: style.state},
             )
             .replace("\n", "\n  ")
             .join(("  ", ""))
         )
 
-    lines.append(f"== ready: {len(snapshot.ready)} beads")
+    lines.append(style.heading(f"== ready: {len(snapshot.ready)} beads"))
     for bead in snapshot.ready[:MAX_READY_SHOWN]:
         lines.append(
             f"  {str(bead.get('id') or ''):18} {str(bead.get('issue_type') or ''):8} "
@@ -457,4 +471,9 @@ class Output:
                 )
                 for row in rows
             ],
+            {
+                3: style.state,
+                6: lambda code: code if code in ("", "0") else style.bad(code),
+                7: style.muted,
+            },
         )

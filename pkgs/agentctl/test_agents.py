@@ -48,6 +48,11 @@ def test_complete(config, monkeypatch):
     assert "codex" in options("start", "fixture", "owner", "--harness")
     assert "check" in options("job", "start", "fixture")
     assert not options("job", "start", "fixture", "check", "--")
+    # Each candidate carries the description a shell shows beside it.
+    assert options()["job"] == "declared operations as pueue tasks"
+    assert options()["ls"].startswith("(agent ls)")
+    assert options("attach")["archive"]
+    assert completion.candidates(cli.parser(), ["job", "start", "--wa"])["--wait"]
 
 
 def test_colour(monkeypatch):

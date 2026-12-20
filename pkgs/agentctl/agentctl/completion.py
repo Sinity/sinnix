@@ -10,13 +10,26 @@ from .config import load_config, resolve_project
 
 
 def script(shell):
+    # __complete prints one candidate per line as VALUE<TAB>DESCRIPTION;
+    # zsh shows the description beside each value, bash keeps the value.
     if shell == "zsh":
         return """#compdef agentctl
 _agentctl() {
-    local -a suggestions
-    suggestions=("${(@f)$(command agentctl __complete "${words[@]:1:$((CURRENT-1))}" 2>/dev/null)}")
-    if [[ -n $suggestions[1] ]]; then
-        compadd -a suggestions
+    local -a described plain
+    local line value text
+    while IFS= read -r line; do
+        [[ -n $line ]] || continue
+        value=${line%%$'\\t'*}
+        if [[ $line == *$'\\t'* ]]; then
+            text=${line#*$'\\t'}
+            described+=("${value//:/\\\\:}:$text")
+        else
+            plain+=("$value")
+        fi
+    done < <(command agentctl __complete "${words[@]:1:$((CURRENT-1))}" 2>/dev/null)
+    if (( $#described + $#plain )); then
+        (( $#described )) && _describe -t agentctl agentctl described
+        (( $#plain )) && compadd -a plain
     else
         _files
     fi
@@ -31,11 +44,15 @@ fi
     local candidate
     COMPREPLY=()
     while IFS= read -r candidate; do
+        candidate=${candidate%%$'\\t'*}
         [[ $candidate == "${COMP_WORDS[COMP_CWORD]}"* ]] && COMPREPLY+=("$candidate")
     done < <(command agentctl __complete "${COMP_WORDS[@]:1:COMP_CWORD-1}" "${COMP_WORDS[COMP_CWORD]}" 2>/dev/null)
 }
 complete -o default -F _agentctl agentctl
 """
+
+
+MAX_DESCRIPTION = 90
 
 
 def expand(words):
@@ -60,7 +77,46 @@ def _choices(parser):
     )
 
 
+def _summaries(parser):
+    """Each subcommand with its one-line help."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            # An alias shares its parser with the named command and its help.
+            by_parser = {}
+            for choice in action._choices_actions:
+                name = choice.dest.split(" ", 1)[0]
+                by_parser[id(action.choices[name])] = choice.help or ""
+            return {
+                name: by_parser.get(id(child), "")
+                for name, child in action.choices.items()
+            }
+    return {}
+
+
+def _options(parser):
+    described = {}
+    for flag, action in parser._option_string_actions.items():
+        text = action.help if action.help is not argparse.SUPPRESS else ""
+        if action.metavar and action.nargs != 0:
+            text = f"{action.metavar}: {text}" if text else str(action.metavar)
+        described[flag] = text or ""
+    return described
+
+
+def _owners():
+    return {
+        row["owner"]: f"{row.get('state', '')} · {row.get('harness', '')} · {row.get('cwd', '')}"
+        for row in agents.inventory()
+    }
+
+
+def _projects(config):
+    return {row["id"]: row.get("root", "") for row in config.catalog().list()}
+
+
 def candidates(parser, words):
+    """Completions for the last word: each value with a short description."""
+    root = parser
     prefix = words[-1] if words else ""
     path = []
     positionals = []
@@ -71,7 +127,7 @@ def candidates(parser, words):
             opts[pending.dest] = word
             pending = None
         elif word == "--":
-            return []
+            return {}
         elif word.startswith("-"):
             flag, sep, value = word.partition("=")
             action = parser._option_string_actions.get(flag)
@@ -86,22 +142,28 @@ def candidates(parser, words):
         else:
             positionals.append(word)
     if pending and pending.dest != "project":
-        return pending.choices or []
+        return dict.fromkeys(pending.choices or [], "")
     if prefix.startswith("-"):
-        return parser._option_string_actions.keys()
+        return _options(parser)
     if not pending and _choices(parser):
-        return [*_choices(parser), *(agents.SHORTCUTS if not path else ())]
+        described = _summaries(parser)
+        if not path:
+            shortcuts = _summaries(_choices(root)["agent"])
+            described.update(
+                {name: f"(agent {name}) {shortcuts.get(name, '')}" for name in agents.SHORTCUTS}
+            )
+        return described
     if (
         path in (["agent", "peek"], ["agent", "watch"], ["agent", "attach"])
         and not positionals
     ):
-        return [row["owner"] for row in agents.inventory()]
+        return _owners()
     if path == ["project", "path"] and len(positionals) == 1 and not pending:
-        return agents.PATH_KINDS
+        return dict.fromkeys(agents.PATH_KINDS, "")
     config = load_config(Path(opts["config"]) if "config" in opts else None)
     if path == ["job", "start"] and not pending and ("project" in opts or positionals):
         project = resolve_project(config, opts.get("project") or positionals[0])
-        return [op.name for op in project.operations]
+        return {op.name: op.description for op in project.operations}
     if (
         pending
         or path == ["project", "instructions"]
@@ -118,14 +180,17 @@ def candidates(parser, words):
             )
         )
     ):
-        return [row["id"] for row in config.catalog().list()]
-    return []
+        return _projects(config)
+    return {}
 
 
 def complete(parser, words):
     try:
-        for choice in candidates(parser, words):
-            print(choice)
+        for value, text in candidates(parser, words).items():
+            text = " ".join(str(text or "").split())
+            if len(text) > MAX_DESCRIPTION:
+                text = text[: MAX_DESCRIPTION - 1].rstrip() + "…"
+            print(f"{value}\t{text}" if text else value)
     except (KeyError, ValueError, OSError):
         pass
     return 0

@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from . import style
 from . import (
     agents,
     assignments,
@@ -126,17 +127,24 @@ def parser() -> argparse.ArgumentParser:
         prog="agentctl",
         description="Run engineering owners and jobs by project name. Inspect their terminals, results and checkouts.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""Quick start
+        epilog="""Owners (shortcuts for agentctl agent VERB)
+  start PROJECT NAME --brief '...'   launch a Claude/Codex owner on a brief
+  ls                                 every owner and its state
+  peek NAME                          print its screen once
+  watch NAME                         follow read-only
+  attach NAME                        type into it
+                                     Ctrl-b then d leaves watch/attach
+
+Quick start
   agentctl project list
-  agentctl project path polylogue analysis
   agentctl project instructions polylogue
   agentctl start polylogue archive --brief 'Unify read paths and verify the result'
   agentctl ls
-  agentctl peek archive
-  agentctl watch archive     (read-only)
-  agentctl attach archive    (steer, Ctrl-b d detaches)
+  agentctl job start sinnix check_focused --wait
+  agentctl view sinnix
 
-These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for scope options.""",
+Every command explains itself: agentctl COMMAND -h. Colour follows the
+terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     )
     root.add_argument(
         "--config", type=Path, help="agentctl.json (default /etc/sinnix/agentctl.json)"
@@ -144,13 +152,15 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
     root.add_argument(
         "--json", action="store_true", help="print the document instead of a table"
     )
-    verbs = root.add_subparsers(dest="verb", required=True)
+    verbs = root.add_subparsers(dest="verb", required=True, title="commands")
 
     agents.register(verbs, _output_arguments)
     gate = verbs.add_parser(
         "gate", help="check a committed revision in a fresh pinned Nix checkout"
     )
-    check = gate.add_subparsers(dest="action", required=True).add_parser("check")
+    check = gate.add_subparsers(dest="action", required=True).add_parser(
+        "check", help="build and test one commit in a clean pinned checkout"
+    )
     check.add_argument("--project", required=True)
     check.add_argument("--commit", required=True)
     check.add_argument("--fresh", action="store_true")
@@ -174,8 +184,11 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
     )
     guide.add_argument("projects", metavar="PROJECT", nargs="+")
     _output_arguments(guide)
-    for name in ("get", "operations"):
-        one = project_verbs.add_parser(name)
+    for name, summary in (
+        ("get", "the project's descriptor and operations as JSON"),
+        ("operations", "the declared operations with pool, deadline and expected memory"),
+    ):
+        one = project_verbs.add_parser(name, help=summary)
         one.add_argument("selector", nargs="?", metavar="project", help=PROJECT_HELP)
         _project_option(one)
         _output_arguments(one)
@@ -287,7 +300,9 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
 
     job = verbs.add_parser("job", help="declared operations as pueue tasks")
     job_verbs = job.add_subparsers(dest="job_verb", required=True)
-    start = job_verbs.add_parser("start")
+    start = job_verbs.add_parser(
+        "start", help="queue a declared operation (optionally wait for it)"
+    )
     start.add_argument(
         "target",
         nargs="+",
@@ -301,7 +316,9 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
         type=Path,
         help="execution cwd only; use --project CHECKOUT to select its descriptor",
     )
-    start.add_argument("--wait", action="store_true")
+    start.add_argument(
+        "--wait", action="store_true", help="block until the job finishes; exit 4 if it fails"
+    )
     # How long --wait waits. The job's own runtime limit is its operation's
     # declared timeout_seconds; a caller cannot change it.
     start.add_argument(
@@ -370,8 +387,14 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
     )
     snapshot.add_argument("--limit", type=int, default=DEFAULT_JOB_ROWS)
     _output_arguments(snapshot)
-    for name in ("get", "logs", "result", "cancel", "retry"):
-        one = job_verbs.add_parser(name)
+    for name, summary in (
+        ("get", "one job's launch, attempts and outcome"),
+        ("logs", "a page of the job's output log"),
+        ("result", "a page of the job's result artifact"),
+        ("cancel", "stop a queued or running job"),
+        ("retry", "run a finished job's launch again"),
+    ):
+        one = job_verbs.add_parser(name, help=summary)
         one.add_argument("task_id", type=int)
         _job_id_option(one)
         if name == "retry":
@@ -423,7 +446,9 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
         help="remove tasks finished more than 24 hours ago",
     )
     _output_arguments(clean)
-    wait = job_verbs.add_parser("wait")
+    wait = job_verbs.add_parser(
+        "wait", help="block until a job finishes; exit 4 if it did not succeed"
+    )
     wait.add_argument("task_id", type=int)
     _job_id_option(wait)
     wait.add_argument(
@@ -487,7 +512,7 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
         "events", help="the event log: started and finished tasks"
     )
     events_verbs = events.add_subparsers(dest="events_verb", required=True)
-    tail = events_verbs.add_parser("tail")
+    tail = events_verbs.add_parser("tail", help="the newest events, optionally following")
     tail.add_argument("--lines", type=int, default=DEFAULT_EVENT_LINES)
     tail.add_argument("--follow", action="store_true")
     tail.add_argument("--project", help="filter by project id")
@@ -497,9 +522,57 @@ These shortcuts expand to agentctl agent <verb>. See agentctl agent start -h for
         "pools", help="the declared parallelism of every pueue group"
     )
     pool_verbs = pool_commands.add_subparsers(dest="pools_verb", required=True)
-    _output_arguments(pool_verbs.add_parser("apply"))
+    _output_arguments(
+        pool_verbs.add_parser(
+            "apply", help="write the declared pool widths into the running pueued"
+        )
+    )
 
+    _document(root)
     return root
+
+
+# Worked examples shown under each command group's help.
+EXAMPLES = {
+    "agentctl project": """Examples
+  agentctl project list
+  agentctl project operations sinnix
+  agentctl project path polylogue analysis
+  agentctl project instructions polylogue sinex""",
+    "agentctl job": """Examples
+  agentctl job start sinnix check_focused --wait
+  agentctl job start polylogue focused -- -p polylogue-store
+  agentctl job list --active
+  agentctl job logs 22382 --offset -4096
+  agentctl job wait 22382 --result""",
+    "agentctl worktree": """Examples
+  agentctl worktree clean polylogue --all          retire every merged checkout
+  agentctl worktree clean sinex --checkout-only --path DIR   keep the branch
+  agentctl worktree build-output --expire-idle-days 7        dry run; add --apply""",
+    "agentctl events": """Examples
+  agentctl events tail --follow --project sinex""",
+}
+
+
+def _document(parser: argparse.ArgumentParser) -> None:
+    """Make every level of the command tree explain itself.
+
+    A subcommand's one-line help becomes its description, groups carry
+    worked examples, and a mistyped command suggests the nearest one.
+    """
+    parser.suggest_on_error = True
+    for action in parser._actions:
+        if not isinstance(action, argparse._SubParsersAction):
+            continue
+        action.metavar = action.metavar or "COMMAND"
+        summaries = {choice.dest: choice.help for choice in action._choices_actions}
+        for name, child in action.choices.items():
+            if child.description is None and summaries.get(name):
+                child.description = summaries[name][0].upper() + summaries[name][1:] + "."
+            if child.prog in EXAMPLES and child.epilog is None:
+                child.formatter_class = argparse.RawDescriptionHelpFormatter
+                child.epilog = EXAMPLES[child.prog]
+            _document(child)
 
 
 def _is_project(config: Config, token: str) -> bool:
@@ -1245,6 +1318,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         cut = words.index("--")
         extra, words = words[cut + 1 :], words[:cut]
     command_parser = parser()
+    if not words:
+        command_parser.print_help()
+        return EXIT_OK
     arguments = command_parser.parse_args(words)
     if extra and not (arguments.verb == "job" and arguments.job_verb == "start"):
         command_parser.error("arguments after -- are only supported by job start")
@@ -1286,7 +1362,7 @@ def _report_error(error: Exception, out: Output) -> None:
     if out.as_json:
         print(json.dumps({"error": str(error)}, sort_keys=True))
         return
-    print(f"agentctl: {error}", file=sys.stderr)
+    print(f"{style.bad('agentctl:', sys.stderr)} {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":  # pragma: no cover - console entry point
