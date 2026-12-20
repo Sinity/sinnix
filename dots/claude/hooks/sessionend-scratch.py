@@ -11,11 +11,13 @@ waits on a large deletion.
 A session that never reaches SessionEnd (killed, crashed) remains resumable
 and keeps its scratch. Resuming it and ending it later removes the trees.
 
-The remover waits while any process still carries the session id or works
-inside its directories (a tool command finishing after the session), up to
-WAIT_SECONDS, and handles every session recorded as ended, so a tree kept by
-a straggler goes at the next session end. Removal renames each tree into
-``.released/`` first, so a half-deleted tree never sits at a session's path.
+The remover makes one pass over every session recorded as ended, the one
+just ended included, with one snapshot of the user's processes. A session is
+held while a process carries its id or works inside its directories (a tool
+command finishing after the session); a held session keeps its marker and
+gets its next attempt when another session ends. Removers run one at a time.
+Removal renames each tree into ``.released/`` first, so a half-deleted tree
+never sits at a session's path.
 
 Uncommitted changes or uncertain Git state keep the trees. When the common
 Git directory would also be removed, every ref must be covered by remote
@@ -27,18 +29,17 @@ Usage: sessionend-scratch.py            (the hook; the event on stdin)
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-WAIT_SECONDS = 600
-POLL_SECONDS = 5
+SESSION_VARIABLE = b"CLAUDE_CODE_SESSION_ID="
 
 
 def scratch_base() -> Path:
@@ -69,10 +70,9 @@ def session_trees(base: Path, session: str) -> list[Path]:
     return trees
 
 
-def holders(session: str, trees: list[Path]) -> list[int]:
-    """Processes, other than this one, that carry the session or work in it."""
+def processes() -> list[tuple[bytes | None, Path | None]]:
+    """One snapshot of the user's other processes: session id and cwd."""
     found = []
-    resolved = [tree.resolve() for tree in trees]
     for entry in Path("/proc").iterdir():
         if not entry.name.isdecimal() or int(entry.name) == os.getpid():
             continue
@@ -80,15 +80,25 @@ def holders(session: str, trees: list[Path]) -> list[int]:
             if entry.stat().st_uid != os.getuid():
                 continue
             environ = (entry / "environ").read_bytes().split(b"\0")
-            if f"CLAUDE_CODE_SESSION_ID={session}".encode() in environ:
-                found.append(int(entry.name))
-                continue
+            session = next(
+                (v[len(SESSION_VARIABLE):] for v in environ if v.startswith(SESSION_VARIABLE)),
+                None,
+            )
             cwd = Path(os.readlink(entry / "cwd"))
         except OSError:
             continue
-        if any(cwd == tree or tree in cwd.parents for tree in resolved):
-            found.append(int(entry.name))
+        found.append((session, cwd))
     return found
+
+
+def held(session: str, trees: list[Path], snapshot) -> bool:
+    """A process carries the session or works in one of its trees."""
+    resolved = [tree.resolve() for tree in trees]
+    return any(
+        carried == session.encode()
+        or any(cwd == tree or tree in cwd.parents for tree in resolved)
+        for carried, cwd in snapshot
+    )
 
 
 def unfinished_work(trees: list[Path]) -> str | None:
@@ -141,13 +151,12 @@ def unfinished_work(trees: list[Path]) -> str | None:
     return None
 
 
-def release(base: Path, session: str) -> bool:
-    """Remove one ended session's trees unless something still uses them."""
+def release(base: Path, session: str, snapshot) -> str | None:
+    """Remove one ended session's trees; otherwise say why they stay."""
     trees = session_trees(base, session)
     released = base / ".released"
-    paths = trees + list(released.glob(f"{session}.*"))
-    if paths and holders(session, paths):
-        return False
+    if held(session, trees + list(released.glob(f"{session}.*")), snapshot):
+        return "held"  # transient: the marker stays for the next pass
     reason = unfinished_work(trees)
     if reason:
         marker = base / ".ended" / session
@@ -157,42 +166,44 @@ def release(base: Path, session: str) -> bool:
             ) as stream:
                 stream.write(reason + "\n")
         except FileNotFoundError:
-            return False  # another remover already handled the marker
-        return False
+            pass
+        return reason
     released.mkdir(mode=0o700, exist_ok=True)
     for tree in trees:
         trash = released / f"{session}.{tree.parent.name}"
         # An interrupted earlier removal can have left the same name behind.
         shutil.rmtree(trash, ignore_errors=True)
         if os.path.lexists(trash):
-            return False
+            return f"cannot clear {trash}"
         try:
             tree.rename(trash)
         except FileNotFoundError:
-            continue  # another remover took it
+            continue
     for trash in released.glob(f"{session}.*"):
         shutil.rmtree(trash, ignore_errors=True)
     if any(released.glob(f"{session}.*")):
-        return False
+        return "removal incomplete"
     (base / ".ended" / session).unlink(missing_ok=True)
-    return True
+    return None
 
 
-def remove_ended(base: Path, *, wait: float = WAIT_SECONDS) -> None:
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            pending = [
-                p.name
-                for p in (base / ".ended").iterdir()
-                if SESSION_ID.fullmatch(p.name)
-            ]
-        except FileNotFoundError:
+def remove_ended(base: Path) -> None:
+    """One serialized pass over every ended session, each tried once."""
+    ended = base / ".ended"
+    try:
+        lock = os.open(ended, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pending = [p.name for p in ended.iterdir() if SESSION_ID.fullmatch(p.name)]
+        if not pending:
             return
-        pending = [session for session in pending if not release(base, session)]
-        if not pending or time.monotonic() >= deadline:
-            return
-        time.sleep(POLL_SECONDS)
+        snapshot = processes()
+        for session in pending:
+            release(base, session, snapshot)
+    finally:
+        os.close(lock)
 
 
 def on_session_end(payload: dict, base: Path) -> bool:
@@ -204,7 +215,8 @@ def on_session_end(payload: dict, base: Path) -> bool:
         return False
     ended = base / ".ended"
     ended.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (ended / session).touch()
+    # A fresh end replaces a retention reason recorded at an earlier end.
+    (ended / session).write_text("")
     return True
 
 

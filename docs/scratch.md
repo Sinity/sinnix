@@ -38,13 +38,15 @@ therefore land in a directory with a known owner instead of the shared root.
 
 Both go when the session ends. The `SessionEnd` hook
 (`dots/claude/hooks/sessionend-scratch.py`) records the end in
-`claude-<uid>/.ended/<session-id>` and starts a detached remover at idle I/O
-priority, so the session's exit never waits on a deletion. The remover waits
-up to ten minutes while a process still carries the session's
-`CLAUDE_CODE_SESSION_ID` or works inside its directories, then renames each
-tree into `claude-<uid>/.released/` and deletes it. A tree still held after
-that stays recorded as ended and goes at the next session's end. The end marker records the checkout and reason when Git cannot
-confirm that removal is safe. Uncommitted work keeps both trees. When the
+`claude-<uid>/.ended/<session-id>` and starts a detached remover, so the
+session's exit never waits on a deletion. Removers run one at a time; each
+makes one pass over every session recorded as ended, with one snapshot of
+the user's processes. A session whose `CLAUDE_CODE_SESSION_ID` a process
+still carries, or in whose directories a process still works, keeps its
+empty marker and is tried again when another session ends. Otherwise each
+tree is renamed into `claude-<uid>/.released/` and deleted. The end marker
+records the checkout and reason when Git cannot confirm that removal is safe;
+later passes check again, so publishing the work releases the session. Uncommitted work keeps both trees. When the
 common Git directory is inside either tree, a stash or any commit on HEAD
 or another ref unreachable from remote-tracking refs keeps the session.
 Remote-tracking refs describe the last observed remote state. The hook does

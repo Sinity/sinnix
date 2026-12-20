@@ -17,7 +17,7 @@ let
   # The managed TMPDIR has /tmp semantics: a temporary file belongs to the
   # process that made it, and a boot ends every process. Before any user
   # session starts, every top-level entry moves aside, except claude-<uid>,
-  # whose session trees sinnix-tmp-sweep retires by session (docs/scratch.md).
+  # whose session trees the Claude SessionEnd hook retires (docs/scratch.md).
   # Renaming within one filesystem is instant, so login does not wait for
   # deletion; the set-aside directory is deleted afterwards at idle I/O.
   userUid =

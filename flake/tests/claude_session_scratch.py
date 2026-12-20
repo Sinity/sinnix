@@ -40,7 +40,7 @@ class SessionScratch(unittest.TestCase):
 
     def test_an_ended_session_loses_its_trees_and_no_other(self):
         self.assertTrue(self.end())
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
         self.assertTrue(all(tree.exists() for tree in self.trees[OTHER]))
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
@@ -71,17 +71,17 @@ class SessionScratch(unittest.TestCase):
         self.git(checkout, "commit", "-qm", "one")
         (checkout / "file").write_text("uncommitted")
         self.assertTrue(self.end())
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertEqual((checkout / "file").read_text(), "uncommitted")
         self.assertTrue((self.base / ".ended" / ENDED).exists())
 
         self.git(checkout, "checkout", "-q", "--detach")
         self.git(checkout, "commit", "-qam", "detached")
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertTrue(checkout.exists())
 
         self.git(checkout, "branch", "kept-work")
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
         self.assertIn(
             "commits not on a remote", (self.base / ".ended" / ENDED).read_text()
@@ -105,13 +105,13 @@ class SessionScratch(unittest.TestCase):
         self.git(clone, "commit", "-qam", "local")
         self.git(clone, "switch", "master")
         self.end()
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
         self.assertIn(
             "commits not on a remote", (self.base / ".ended" / ENDED).read_text()
         )
         self.git(clone, "push", "origin", "topic")
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
 
     def test_stash_keeps_clean_clone(self):
@@ -120,7 +120,7 @@ class SessionScratch(unittest.TestCase):
         (clone / "file").write_text("unique")
         self.git(clone, "stash", "push")
         self.end()
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertIn("local stash", (self.base / ".ended" / ENDED).read_text())
         self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
 
@@ -130,21 +130,28 @@ class SessionScratch(unittest.TestCase):
         self.git(origin, "worktree", "add", "--detach", checkout)
         self.git(checkout, "commit", "--allow-empty", "-qm", "detached")
         self.end()
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertTrue(checkout.exists())
         self.git(checkout, "branch", "saved")
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.git(origin, "rev-parse", "--verify", "saved")
         self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
 
+    def test_a_new_end_reevaluates_recorded_retention(self):
+        marker = self.base / ".ended" / ENDED
+        self.end()
+        marker.write_text("checkout: uncommitted changes\n")
+        self.end()
+        self.assertEqual(marker.read_text(), "")
+
     def test_failed_removal_keeps_the_end_marker_for_retry(self):
         self.assertTrue(self.end())
         with patch.object(hook.shutil, "rmtree"):
-            hook.remove_ended(self.base, wait=0)
+            hook.remove_ended(self.base)
         self.assertTrue((self.base / ".ended" / ENDED).exists())
         self.assertEqual(len(list((self.base / ".released").iterdir())), 2)
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
         self.assertEqual(list((self.base / ".released").iterdir()), [])
 
@@ -157,14 +164,15 @@ class SessionScratch(unittest.TestCase):
                 process = subprocess.Popen(["sleep", "60"], **holder)
                 self.addCleanup(process.kill)
                 self.end()
-                hook.remove_ended(self.base, wait=0)
+                hook.remove_ended(self.base)
                 self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
-                self.assertTrue((self.base / ".ended" / ENDED).exists())
+                # A transient holder is not recorded as retained work.
+                self.assertEqual((self.base / ".ended" / ENDED).read_text(), "")
                 process.kill()
                 process.wait()
         # The next session's end takes the straggler's session along.
         self.end(OTHER)
-        hook.remove_ended(self.base, wait=0)
+        hook.remove_ended(self.base)
         for session in (ENDED, OTHER):
             self.assertFalse(any(tree.exists() for tree in self.trees[session]))
 
