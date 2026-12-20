@@ -29,7 +29,6 @@ wrapper stops and releases its unit.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import fcntl
 import hashlib
 import json
@@ -726,9 +725,14 @@ def _service_command(
     environment: Mapping[str, str],
     stdout: Path,
     log_path: Path,
-    memory_properties: Sequence[str] = (),
 ) -> list[str]:
-    unit_properties = tuple(launch.get("unit_properties") or ())
+    # No job may swap: swap headroom is how one job fills the host's swap.
+    # A memory limit applies only when the caller declares one.
+    unit_properties = tuple(
+        v
+        for v in launch.get("unit_properties") or ()
+        if v.partition("=")[0] != "MemorySwapMax"
+    )
     properties = [
         f"RuntimeMaxSec={launch['timeout_seconds'] or 'infinity'}",
         "Type=exec",
@@ -749,7 +753,7 @@ def _service_command(
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",
         f"StandardError=append:{log_path}",
-        *memory_properties,
+        "MemorySwapMax=0",
         *unit_properties,
     ]
     if environment.get("DEVKIT_SCRATCH") == "/dev/shm":
@@ -931,7 +935,7 @@ class _Admission:
     start: float  # monotonic, when the wrapper began
     role: str
     nested: bool
-    bounds: Any  # resources.Bounds or None
+    bounds: Any  # resources.Deadline or None
     admitted: bool
 
 
@@ -939,10 +943,11 @@ class _Admission:
 def _admit(
     launch: Mapping[str, Any], marker: Path, waiting: exclusion.WaitingState
 ) -> Iterator[_Admission]:
-    """Hold this job's memory reservation and measurement share.
+    """Hold this job's side of the measurement lock.
 
     Everything from the wrapper's start until the command starts counts as
-    admission, including the checkout taken afterwards.
+    admission, including the checkout taken afterwards. Memory is not
+    budgeted: the pool width bounds parallelism, the kernel the rest.
     """
     start = time.monotonic()
     config = load_config()
@@ -955,17 +960,18 @@ def _admit(
         else exclusion.INDEPENDENT
     )
     nested = bool(launch.get("inside_measure_share"))
-    bounds = estimate = None
-    if role != exclusion.INDEPENDENT:
-        # Read at admission, and again while waiting, never frozen at enqueue.
-        estimate = resources.estimator(
-            config,
-            launch["project_id"],
-            launch["operation"],
-            requested=launch["timeout_seconds"],
-            declared=resources.declared_mib(launch.get("unit_properties", ())),
+
+    def deadline():
+        if role == exclusion.INDEPENDENT:
+            return None
+        history = resources.histories(
+            config, launch["project_id"], [launch["operation"]]
+        )[launch["operation"]]
+        return resources.derive(
+            config.resource_policy, history, requested=launch["timeout_seconds"]
         )
-        bounds = estimate()
+
+    before = deadline()
     log_path = Path(launch["log_path"])
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -975,47 +981,16 @@ def _admit(
         # Job views show it as waiting, for this, until the command starts.
         waiting.set(text.removeprefix("agentctl: "))
 
-    def cancelled() -> bool:
-        return _marker_targets(marker, launch["attempt"])
-
-    reserving = role == exclusion.YIELDS and not nested
-    readiness = exclusion.Readiness(bounds.typical_seconds if bounds else 0)
-    with (
-        contextlib.closing(readiness),
-        # A waiting build must not hold a measurement share, nor a memory
-        # reservation while a measurement keeps it out: it reserves once it
-        # could run. Exclusive measurements already own the host, so never
-        # queue them behind reservations.
-        resources.reserve(
-            estimate if reserving else None,
-            cancelled=cancelled,
-            announce=announce,
-            ready=readiness,
-            status=waiting.set,
-            host=lambda: resources.host_state(
-                config.resource_policy,
-                resources.job_slices(config),
-                resources.job_slices(config, exclusion.EXCLUSIVE),
-            ),
-        ) as reserved,
-        exclusion.held(
-            role if reserved else exclusion.INDEPENDENT,
-            cancelled=cancelled,
-            announce=announce,
-            nested=nested,
-            may_gate=lambda: _running_work_ends_soon(config),
-            expected_seconds=(
-                reserved if isinstance(reserved, resources.Bounds) else bounds
-            ).typical_seconds
-            if bounds
-            else 0,
-            readiness=readiness if reserving else None,
-        ) as admitted,
-    ):
-        readiness.close()
-        if isinstance(reserved, resources.Bounds):
-            bounds = reserved
-        yield _Admission(start, role, nested, bounds, bool(admitted and reserved))
+    with exclusion.held(
+        role,
+        cancelled=lambda: _marker_targets(marker, launch["attempt"]),
+        announce=announce,
+        nested=nested,
+        may_gate=lambda: _running_work_ends_soon(config),
+        expected_seconds=before.typical_seconds if before else 0,
+    ) as admitted:
+        # Read again once admitted: a success while it waited counts.
+        yield _Admission(start, role, nested, deadline(), bool(admitted))
 
 
 @contextmanager
@@ -1274,20 +1249,8 @@ def _run(
 
     admission_start = admission.start
     role, bounds = admission.role, admission.bounds
-    constraints = launch.get("unit_properties", ())
-    if role != exclusion.INDEPENDENT:
-        launch = {
-            **launch,
-            "unit_properties": [
-                v
-                for v in launch.get("unit_properties", ())
-                if v.partition("=")[0]
-                not in {"MemoryHigh", "MemoryMax", "MemorySwapMax"}
-            ],
-        }
     if bounds:
         launch = {**launch, "timeout_seconds": bounds.deadline}
-    retry = False
     started = None
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
@@ -1324,115 +1287,77 @@ def _run(
                 if unit is None or pool is None:
                     outcome, status = _run_bare(argv, launch, environment, stdout, log)
                 else:
-                    while True:
-                        command = _service_command(
-                            launch,
-                            unit=unit,
-                            pool=pool,
-                            memory_properties=bounds.properties(retry, constraints)
-                            if bounds
-                            else (),
-                            description=unit_description(
-                                daemon,
-                                pool,
-                                str(event["task_id"])
-                                if event["task_id"] is not None
-                                else launch_input,
-                            ),
-                            argv=argv,
-                            environment=environment,
-                            stdout=stdout_path,
-                            log_path=log_path,
-                        )
-                        # Acceptance can precede a lost startup acknowledgement.
-                        scratch_owner.unit = unit
-                        client = _start_service(
-                            command,
-                            marker,
-                            launch["attempt"],
-                            log,
-                        )
-                        if client is None:
-                            outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
+                    command = _service_command(
+                        launch,
+                        unit=unit,
+                        pool=pool,
+                        description=unit_description(
+                            daemon,
+                            pool,
+                            str(event["task_id"])
+                            if event["task_id"] is not None
+                            else launch_input,
+                        ),
+                        argv=argv,
+                        environment=environment,
+                        stdout=stdout_path,
+                        log_path=log_path,
+                    )
+                    # Acceptance can precede a lost startup acknowledgement.
+                    scratch_owner.unit = unit
+                    client = _start_service(
+                        command,
+                        marker,
+                        launch["attempt"],
+                        log,
+                    )
+                    if client is None:
+                        outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
+                    else:
+                        return_code = client.returncode
+                        if return_code == 0:
+                            properties = _wait_for_unit(unit)
                         else:
-                            return_code = client.returncode
-                            if return_code == 0:
-                                properties = _wait_for_unit(unit)
-                            else:
-                                properties = _unit_snapshot(unit)
-                                if (
-                                    properties is None
-                                    or not properties.get("LoadState")
-                                    or (
-                                        properties.get("LoadState") == "loaded"
-                                        and not _unit_is_terminal(properties)
-                                    )
-                                ):
-                                    # An acknowledgement can be lost after acceptance.
-                                    # Observe that unit; never resubmit its payload.
-                                    properties = _wait_for_unit(unit)
-                            outcome, status = _classify(
-                                _marker_targets(marker, launch["attempt"]),
-                                properties,
-                            )
-                            # Capture terminal status before releasing this unit.
-                            # Stop also ends retained verifier descendants.
-                            release_error = scratch_owner.release_unit()
-                            if release_error is not None:
-                                log.write(
-                                    f"could not stop {unit}: {release_error}\n".encode()
+                            properties = _unit_snapshot(unit)
+                            if (
+                                properties is None
+                                or not properties.get("LoadState")
+                                or (
+                                    properties.get("LoadState") == "loaded"
+                                    and not _unit_is_terminal(properties)
                                 )
-                                outcome, status = (
-                                    Outcome.VANISHED,
-                                    VANISHED_EXIT_CODE,
-                                )
-                            elif outcome is Outcome.VANISHED:
-                                log.write(
-                                    f"unit {unit} vanished (rc {return_code}): systemd no "
-                                    "longer knows it, as after a stop from outside the job\n".encode()
-                                )
-                            elif (
-                                outcome is Outcome.FAILED
-                                and properties
-                                and _stopped_from_outside(properties)
                             ):
-                                log.write(
-                                    f"failed: unit {unit} was {STOPPED_FROM_OUTSIDE}\n".encode()
-                                )
-                        if (
-                            not bounds
-                            or retry
-                            or bounds.retry_maximum <= bounds.maximum
-                            or outcome != Outcome.OUT_OF_MEMORY
-                            or not properties
-                            or not resources.hit_bound(properties, bounds)
-                        ):
-                            break
-                        retry = True
-                        first_peak = int(properties["MemoryPeak"])
-                        announce(
-                            f"memory bound {bounds.maximum} MiB reached, retrying once at {bounds.retry_maximum} MiB\n"
+                                # An acknowledgement can be lost after acceptance.
+                                # Observe that unit; never resubmit its payload.
+                                properties = _wait_for_unit(unit)
+                        outcome, status = _classify(
+                            _marker_targets(marker, launch["attempt"]),
+                            properties,
                         )
-                        # ExecStopPost removes scratch on OOM. Recreate only our
-                        # own directory and refresh its inode for crash recovery.
-                        if not scratch_dir.exists():
-                            scratch_dir.mkdir(mode=0o700)
-                            created = scratch_dir.lstat()
-                            atomic_publish(
-                                created_record,
-                                json.dumps(
-                                    {
-                                        "path": str(scratch_dir),
-                                        "dev": created.st_dev,
-                                        "ino": created.st_ino,
-                                    }
-                                ).encode(),
-                                fsync=True,
-                                mode=0o600,
+                        # Capture terminal status before releasing this unit.
+                        # Stop also ends retained verifier descendants.
+                        release_error = scratch_owner.release_unit()
+                        if release_error is not None:
+                            log.write(
+                                f"could not stop {unit}: {release_error}\n".encode()
                             )
-                        if stdout_path != log_path:
-                            stdout_path.write_bytes(b"")
-                        started = time.monotonic()
+                            outcome, status = (
+                                Outcome.VANISHED,
+                                VANISHED_EXIT_CODE,
+                            )
+                        elif outcome is Outcome.VANISHED:
+                            log.write(
+                                f"unit {unit} vanished (rc {return_code}): systemd no "
+                                "longer knows it, as after a stop from outside the job\n".encode()
+                            )
+                        elif (
+                            outcome is Outcome.FAILED
+                            and properties
+                            and _stopped_from_outside(properties)
+                        ):
+                            log.write(
+                                f"failed: unit {unit} was {STOPPED_FROM_OUTSIDE}\n".encode()
+                            )
             except OSError as error:
                 action = "control" if scratch_owner.unit is not None else "start"
                 log.write(f"could not {action} the command: {error}\n".encode())
@@ -1497,11 +1422,7 @@ def _run(
         admission_seconds = time.monotonic() - admission_start
     record["admission_seconds"] = round(admission_seconds, 6)
     if bounds:
-        record["resources"] = {**vars(bounds), "retried": retry}
-        if retry:
-            record["resources"].update(
-                first_peak_bytes=first_peak, retry_maximum=bounds.retry_maximum
-            )
+        record["resources"] = vars(bounds)
     if outcome is Outcome.FAILED and properties and _stopped_from_outside(properties):
         record["reason"] = STOPPED_FROM_OUTSIDE
     if reconciliation is not None:

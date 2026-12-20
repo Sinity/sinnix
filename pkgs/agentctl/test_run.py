@@ -720,9 +720,9 @@ def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
         assert f"--slice={run_module.pool_slice('disposable')}" in argv
         boundary = argv.index("--")
         assert [value for value in argv[:boundary] if value.startswith("Memory")] == [
-            "MemoryHigh=2147483648",
-            "MemoryMax=2147483648",
+            # No swap on any job; only the caller's declared limit.
             "MemorySwapMax=0",
+            "MemoryMax=2147483648",
         ]
         for setting in (
             "MemoryMax=2147483648",
@@ -2476,9 +2476,9 @@ def test_only_declared_limits_and_cargo_parallelism(
 
     settings = [a for a in fake_systemd.run_argv() if a.startswith("--setenv=CARGO")]
     assert settings == expected
-    bounds = outcome_of(tmp_path)["resources"]
-    assert f"MemoryMax={bounds['maximum']}M" in fake_systemd.run_argv()
-    assert "MemorySwapMax=0M" in fake_systemd.run_argv()
+    argv = fake_systemd.run_argv()
+    assert "MemorySwapMax=0" in argv
+    assert not any(a.startswith("MemoryMax=") for a in argv)
 
 
 def test_a_yielding_job_hands_its_share_to_jobs_it_starts(
@@ -2682,18 +2682,13 @@ def test_snapshot_slots_are_held_exclusively(
             }
 
 
-@pytest.mark.parametrize("at_bound", [True, False])
-def test_only_a_bound_oom_retries_once(
-    tmp_path, fake_systemd, fake_pueue, monkeypatch, at_bound
-):
+def test_an_oom_is_final_and_units_never_swap(tmp_path, fake_systemd, fake_pueue, monkeypatch):
+    # No budget and no retry at a higher limit: the job ends at its OOM.
     from agentctl import resources
 
     location = Path(os.environ["AGENTCTL_CONFIG"])
     data = json.loads(location.read_text())
-    data.update(
-        resource_policy={"reserve": 0.05, "protected_mib": 0, "headroom": 2},
-        event_spool=str(tmp_path / "events.jsonl"),
-    )
+    data.update(event_spool=str(tmp_path / "events.jsonl"))
     location.write_text(json.dumps(data))
     monkeypatch.setattr(
         resources, "histories", lambda *args: {"check": resources.History((64,), (10,))}
@@ -2702,21 +2697,16 @@ def test_only_a_bound_oom_retries_once(
         Result="oom-kill",
         ExecMainCode="killed",
         ExecMainStatus="9",
-        MemoryPeak=str((128 if at_bound else 42) * 2**20),
+        MemoryPeak=str(128 * 2**20),
     )
     launch = write_launch(
         tmp_path, pool="normal", argv=["sh", "-c", f"echo started >> {tmp_path}/calls"]
     )
     assert main([str(launch)]) == OUT_OF_MEMORY_EXIT_CODE
-    assert (tmp_path / "calls").read_text().splitlines() == ["started"] * (
-        2 if at_bound else 1
-    )
-    record = outcome_of(tmp_path)
-    assert record["resources"]["retried"] is at_bound
-    assert "RuntimeMaxSec=20" in fake_systemd.run_argv()
-    assert (
-        "MemoryMax=256M" if at_bound else "MemoryMax=128M"
-    ) in fake_systemd.run_argv()
+    assert (tmp_path / "calls").read_text().splitlines() == ["started"]
+    argv = fake_systemd.run_argv()
+    assert "RuntimeMaxSec=20" in argv and "MemorySwapMax=0" in argv
+    assert not any(a.startswith(("MemoryMax=", "MemoryHigh=")) for a in argv)
 
 
 @pytest.mark.parametrize(
@@ -2773,22 +2763,3 @@ def test_measurement_only_considers_admitted_units(monkeypatch, config):
     assert not ends("49min 59s", "50min 1s")
     assert not ends("infinity")
 
-
-def test_waiting_for_memory_does_not_block_measurement(
-    tmp_path, fake_systemd, fake_pueue, monkeypatch
-):
-    from contextlib import contextmanager
-
-    from agentctl import exclusion, resources
-
-    @contextmanager
-    def reserve(bounds, **kwargs):
-        assert bounds is not None
-        with exclusion.held(
-            exclusion.EXCLUSIVE, cancelled=lambda: True, announce=print
-        ) as acquired:
-            assert acquired
-        yield True
-
-    monkeypatch.setattr(resources, "reserve", reserve)
-    assert main([str(write_launch(tmp_path, pool="normal"))]) == 0

@@ -4,7 +4,7 @@ A measurement is only valid on an otherwise quiet host, and pool widths alone
 do not give that: the measure pool runs one job at a time, but the pools
 beside it keep running. Each declared pool says how it meets a measurement
 (`measurement` in sinnix.services.agentctl.pools): the wrapper of a job in a
-pool that `yields` first reserves memory, then holds a shared lock for as long as its command runs, and
+pool that `yields` holds a shared lock for as long as its command runs, and
 the wrapper of a job in an `exclusive` pool holds it exclusively. A
 measurement therefore starts once running work has drained, and no such work
 starts while it runs. An `independent` pool (the landing queues, whose work
@@ -190,7 +190,6 @@ def held(
     may_gate: Callable[[], bool] = lambda: True,
     recheck_seconds: float = GATE_RECHECK_SECONDS,
     expected_seconds: float = 0,
-    readiness: "Readiness | None" = None,
 ) -> Iterator[bool]:
     """Hold the role's side of the measurement lock; yield False if cancelled first.
 
@@ -206,8 +205,7 @@ def held(
     gate = os.open(root / "measure-gate.lock", os.O_RDWR | os.O_CREAT, 0o600)
     main = os.open(root / "measure.lock", os.O_RDWR | os.O_CREAT, 0o600)
     defer_list = root / "measure-defer"
-    # A job let through while it waited for memory keeps that ticket.
-    mine: Path | None = readiness.mine if readiness else None
+    mine: Path | None = None
     tickets = contextlib.ExitStack()
     try:
         started = time.monotonic()
@@ -286,43 +284,6 @@ def held(
             defer_list.unlink(missing_ok=True)
         os.close(main)
         os.close(gate)
-
-
-class Readiness:
-    """Whether a yielding job could take its measurement share right now.
-
-    Memory admission asks this first, so a job never holds a reservation
-    while a measurement keeps it out. While it is kept out it holds the same
-    waiting ticket as `held`, so a measurement can let it through when short.
-    """
-
-    def __init__(self, expected_seconds: float = 0, directory: Path | None = None):
-        self.expected = expected_seconds
-        self.root = directory or lock_directory()
-        self.stack = contextlib.ExitStack()
-        self.mine: Path | None = None
-
-    def __call__(self) -> bool:
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        gate = os.open(self.root / "measure-gate.lock", os.O_RDWR | os.O_CREAT, 0o600)
-        main = os.open(self.root / "measure.lock", os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            passing = self.mine is not None and self.mine.name in _deferred(
-                self.root / "measure-defer"
-            )
-            ready = (passing or _try(gate, fcntl.LOCK_SH)) and _try(main, fcntl.LOCK_SH)
-        finally:
-            os.close(main)
-            os.close(gate)
-        if not ready and self.mine is None:
-            self.mine = self.stack.enter_context(
-                ticket(self.root, "measure-wait-", f"{self.expected:g}")
-            )
-        return ready
-
-    def close(self) -> None:
-        self.stack.close()
-        self.mine = None
 
 
 def _deferred(path: Path) -> set[str]:

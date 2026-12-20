@@ -1,8 +1,6 @@
 """Check the declared operation's kernel limits without generating pressure."""
 
 import json
-import os
-import sys
 from pathlib import Path
 
 
@@ -23,27 +21,10 @@ def main():
             "io.max",
         )
     }
-    # Read just this operation's samples. Walking every operation's retained
-    # outcomes inside the IO-throttled probe can consume its entire deadline.
-    sys.path[:0] = [
-        str(Path(__file__).resolve().parents[2] / "pkgs" / package)
-        for package in ("agentctl", "sinnix-lib")
-    ]
-    from agentctl import config, resources
-
-    host = config.load_config()
-    project = os.environ["AGENTCTL_PROJECT_ID"]
-    operation = os.environ["AGENTCTL_OPERATION"]
-    history = resources.histories(host, project, [operation])[operation]
-    bounds = resources.derive(host.resource_policy, history)
-    budget, maximum, expected = bounds.budget, bounds.maximum, bounds.expected
-    expected_values = {
-        "memory.high": min(budget, maximum),
-        "memory.max": maximum,
-        "memory.swap.max": min(budget, max(0, maximum - expected)),
-    }
-    for name, amount in expected_values.items():
-        assert int(limits[name]) == amount * 2**20, (name, amount, limits, bounds)
+    # No budget: a job unit never swaps and has no derived memory limit.
+    expected_values = {"memory.high": "max", "memory.max": "max", "memory.swap.max": "0"}
+    for name, value in expected_values.items():
+        assert limits[name] == value, (name, value, limits)
     devices = [
         dict(field.split("=", 1) for field in line.split()[1:])
         for line in limits["io.max"].splitlines()

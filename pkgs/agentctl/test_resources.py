@@ -67,7 +67,7 @@ def test_measured_history_and_projection(config, capsys, monkeypatch):
     assert "verdict timeout, first failure error: stopped, queue 4.0s" in lines[-1]
     assert "3.0× median 15s" in lines[-1]
     bounds = resources.derive(POLICY, report.history)
-    assert (bounds.maximum, bounds.expected, bounds.deadline) == (400, 200, 40)
+    assert (bounds.deadline, bounds.samples, bounds.typical_seconds) == (40, 3, 15)
 
 
 def test_build_keeps_exact_reported_executable(tmp_path, monkeypatch):
@@ -95,7 +95,7 @@ def test_build_keeps_exact_reported_executable(tmp_path, monkeypatch):
     assert "--release" in result["flags"]
 
 
-def test_wait_separates_memory_admission_from_command(config, monkeypatch, capsys):
+def test_wait_separates_admission_from_command(config, monkeypatch, capsys):
     sample(config, "usual", 10, 100)
     job = {
         "project": "fixture",
@@ -164,118 +164,6 @@ def test_only_timeouts_since_last_success_extend_next_deadline(config):
     assert resources.derive(POLICY, history()).deadline == 10
 
 
-def _reserve(bounds, cancelled=lambda: True, host=lambda: None):
-    return resources.reserve(
-        lambda: bounds, cancelled=cancelled, announce=lambda text: None, host=host
-    )
-
-
-def _hold(bounds, entered, release):
-    import threading
-
-    def run():
-        with _reserve(bounds, cancelled=lambda: False) as admitted:
-            assert admitted
-            entered.set()
-            release.wait()
-
-    thread = threading.Thread(target=run)
-    thread.start()
-    return thread
-
-
-def test_first_run_reserves_a_default_not_the_budget():
-    # Job 22456: a streaming downloader without history reserved the whole
-    # budget for a 133 MiB peak and kept every other job out for 38 minutes.
-    first = resources.derive(POLICY, resources.History())
-    assert first.expected == resources.FIRST_RUN_MIB < first.budget
-    assert first.maximum == first.budget and first.deadline == 0
-    assert "MemorySwapMax=0M" in first.properties()
-    declared = resources.declared_mib(["MemoryMax=512M", "CPUWeight=10"])
-    assert (
-        resources.derive(POLICY, resources.History(), declared=declared).expected == 512
-    )
-
-
-def test_estimate_follows_history_gained_while_waiting(config):
-    # Job 22449 queued before its operation's first success; admission now
-    # reads the measured 8071 MiB instead of a stale first-run guess.
-    estimate = resources.estimator(config, "fixture", "check")
-    assert estimate().samples == 0
-    sample(config, "earlier", 30, 8071)
-    assert (estimate().expected, estimate().samples) == (8071, 1)
-
-
-def test_waiting_heavy_job_does_not_block_lighter_work(tmp_path, monkeypatch):
-    # Jobs 22448 and the test_package runs queued behind a waiting heavy job.
-    import threading
-
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
-    full = resources.budget(POLICY)
-    running = resources.Bounds(full, full - 600, full, 0, "", 1)
-    heavy = resources.Bounds(full, 8071, full, 0, "", 1)
-    small = resources.Bounds(full, 413, 826, 54, "", 1)
-    entered, release, stop = threading.Event(), threading.Event(), threading.Event()
-    holder = _hold(running, entered, release)
-    entered.wait()
-    heavy_waiting = threading.Event()
-
-    def wait_heavy():
-        def cancelled():
-            heavy_waiting.set()
-            return stop.is_set()
-
-        with _reserve(heavy, cancelled=cancelled) as admitted:
-            assert not admitted
-
-    waiter = threading.Thread(target=wait_heavy)
-    waiter.start()
-    heavy_waiting.wait()
-    with _reserve(small) as admitted:
-        assert admitted == small
-    monkeypatch.setattr(resources, "AGING_SECONDS", 0)
-    with _reserve(small) as admitted:
-        assert not admitted  # an aged heavy job is drained for, not starved
-    stop.set()
-    waiter.join()
-    release.set()
-    holder.join()
-    assert not list(tmp_path.glob("reservation-*"))
-    assert not list(tmp_path.glob("waiting-*"))
-
-
-def test_host_capacity_admits_past_idle_reservations(tmp_path, monkeypatch):
-    import threading
-
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
-    full = resources.budget(POLICY)
-    hog = resources.Bounds(full, full, full, 0, "", 0)
-    small = resources.Bounds(full, 413, 826, 54, "", 1)
-    entered, release = threading.Event(), threading.Event()
-    holder = _hold(hog, entered, release)
-    entered.wait()
-    idle = resources.Host(
-        available_mib=full, stalled=0.5, jobs_mib=full - 300, margin_mib=800
-    )
-    try:
-        with _reserve(small, host=lambda: idle) as admitted:
-            assert admitted == small
-        # The reserved job may still grow into what it has not used.
-        growing = resources.Host(full, 0.5, 100, 800)
-        with _reserve(small, host=lambda: growing) as admitted:
-            assert not admitted
-        stalled = resources.Host(full * 4, 25.0, full, 800)
-        with _reserve(small, host=lambda: stalled) as admitted:
-            assert not admitted
-        with _reserve(small) as admitted:  # unreadable host: keep to the budget
-            assert not admitted
-    finally:
-        release.set()
-        holder.join()
-    with _reserve(hog) as admitted:  # alone is always admitted
-        assert admitted == hog
-
-
 def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
     # check_focused 22468 held a verification slot for 734 s of admission
     # while others queued 1271 s for that slot, unreported in its verdict.
@@ -338,68 +226,3 @@ def test_snapshot_slot_takes_whichever_frees_first(tmp_path, monkeypatch):
         handle.close()
 
 
-def test_aged_waiter_is_backfilled_not_waited_behind(tmp_path, monkeypatch):
-    # Delivered 4056c4bc2: a 412 MiB test_package waited 2,650 s behind an
-    # aged waiter that could not fit. Backfill whatever leaves its room.
-    import threading
-
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
-    monkeypatch.setattr(resources, "AGING_SECONDS", 0)
-    full = resources.budget(POLICY)
-    running = resources.Bounds(full, 1000, 2000, 0, "", 1)
-    heavy = resources.Bounds(full, 8071, full, 0, "", 1)
-    small = resources.Bounds(full, 412, 824, 54, "", 1)
-    entered, release, stop = threading.Event(), threading.Event(), threading.Event()
-    holder = _hold(running, entered, release)
-    entered.wait()
-    heavy_waiting = threading.Event()
-
-    def wait_heavy():
-        def cancelled():
-            heavy_waiting.set()
-            return stop.is_set()
-
-        # The aged waiter itself cannot fit: the host is stalled for it.
-        stalled = resources.Host(20000, 50.0, 1000, 800)
-        with _reserve(heavy, cancelled=cancelled, host=lambda: stalled) as admitted:
-            assert not admitted
-
-    waiter = threading.Thread(target=wait_heavy)
-    waiter.start()
-    heavy_waiting.wait()
-    try:
-        both = resources.Host(10000, 1.0, 1000, 800)  # 9200 MiB room
-        with _reserve(small, host=lambda: both) as admitted:
-            assert admitted == small
-        tight = resources.Host(8000, 1.0, 1000, 800)  # 7200: would eat its room
-        with _reserve(small, host=lambda: tight) as admitted:
-            assert not admitted
-        # The shortfall is a running measurement's memory, freed when it ends.
-        measured = resources.Host(8000, 1.0, 1000, 800, exclusive_mib=2000)
-        with _reserve(small, host=lambda: measured) as admitted:
-            assert admitted == small
-    finally:
-        stop.set()
-        waiter.join()
-        release.set()
-        holder.join()
-
-
-def test_wide_history_reserves_high_and_bounds_stay_in_ram_and_budget():
-    # Job 22756 (sinnix:check): median 2096 MiB but maximum 11071 MiB. It
-    # reserved 2096 MiB while its unit allowed 22142 MiB of RAM, above the
-    # 15983 MiB budget, plus 15.6 GiB of swap, and filled the host's swap.
-    policy = {**POLICY}
-    full = resources.budget(policy)
-    peaks = (2096,) * 6 + (11071,) * 2 + (2000, 2100)
-    bounds = resources.derive(policy, resources.History(peaks, (60,) * len(peaks)))
-    assert bounds.expected == 11071  # the 90th percentile, not the median
-    assert bounds.maximum == min(full, 22142) <= full
-    assert bounds.retry_maximum <= full
-    for retry in (False, True):
-        limits = dict(v.split("=") for v in bounds.properties(retry))
-        assert limits["MemorySwapMax"] == "0M"
-        assert int(limits["MemoryMax"][:-1]) <= full
-    small = resources.derive(policy, resources.History((400, 410, 420), (30,) * 3))
-    assert (small.expected, small.maximum, small.retry_maximum) == (420, 840, 1680)
-    assert dict(v.split("=") for v in small.properties())["MemorySwapMax"] == "0M"

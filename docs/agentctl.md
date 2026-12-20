@@ -381,7 +381,7 @@ caller's checkout, index and refs stay untouched. The runner checks that
 commit out in a locked, detached worktree `<worktree root>/<project>-verify-<slot>`
 (two slots per project, each held by one job from admission to its end) and
 runs the command in the same subdirectory there. A job takes a slot only after
-memory admission and any measurement wait, and that wait counts as admission
+any measurement wait, and that wait counts as admission
 in its verdict. Successive jobs from one checkout prefer the same slot and
 take whichever frees first if both are busy. Ignored files such as build output
 stay between jobs, so compiler caches keyed by the checkout path are reused.
@@ -400,7 +400,8 @@ access (`ReadOnlyPaths`, `ReadWritePaths`, `InaccessiblePaths`).
 Use `job start --unit-limit` to add or tighten `MemoryMax` and `MemorySwapMax`
 for one invocation. Pass each property once, before `--`. Sizes are finite
 integer bytes with an optional binary suffix (`K`, `M`, `G`, `T`, `P`, `E`).
-`MemoryMax` must be positive. Use `MemorySwapMax=0` to disable swap for the job.
+`MemoryMax` must be positive. Job units never swap, whatever `MemorySwapMax`
+a caller declares.
 AgentCTL rejects values above a descriptor ceiling. Put the workload and its
 children in the job's service by launching them normally from the declared
 command. A nested `systemd-run --scope` moves work out of that service.
@@ -538,25 +539,22 @@ declare runs in `agent-ctl-disposable.slice`. pueued and the wrappers are outsid
 
 Only `measurement` and `activation` serialize jobs. A width of zero in
 `disposable`, `codex` or `service` lets wrappers start immediately.
-AgentCTL admits finite work against the [host memory budget](resource-control.md).
-`agentctl project operations PROJECT` shows the expected peak, maximum,
-deadline, sample count and calculation. With no measured successes, a
-job reserves its declared memory or 2 GiB, bounded by the budget, and only an
-explicit caller deadline applies.
+AgentCTL does not budget or reserve memory ([job memory](resource-control.md)).
+`agentctl project operations PROJECT` shows the deadline, sample count and
+calculation. With no measured successes only an explicit caller deadline
+applies.
 A missing Nix environment cache does not erase past measurements. The
 recorded command time includes environment setup. If a run times out, the next
 invocation also uses the longest measured timeout since the last success as
 a lower bound on runtime. Explicit caller deadlines still cap the result.
-Lighter work passes a waiting reservation; after five minutes the waiter's
-demand is kept free and only arrivals that would take that room wait. Progress
+Progress
 uses the service start time. Until its command starts, a started job shows
-as `waiting` with what it waits for (memory, a measurement or a verification
+as `waiting` with what it waits for (a measurement or a verification
 checkout). The verdict separates queue and admission
-time from command execution. The deadline starts with the command. An OOM at the unit bound retries
-once at twice that bound. A caller's tighter limit still applies.
+time from command execution. The deadline starts with the command. An OOM ends the job without a retry.
 
 Each pool declares how it meets a measurement (`measurement`). Every pool
-that uses CPU or the disk `yields`: once no measurement keeps it out, its wrapper reserves memory (a job waiting for a measurement holds no reservation) and then takes a shared lock in
+that uses CPU or the disk `yields`: its wrapper takes a shared lock in
 `$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measurement`
 (`exclusive`) wrapper holds it exclusively. Measurements drain new work when the running units have near deadlines. A measurement that finds the host free first lets the
 already waiting jobs whose median runtime is under three minutes start, then

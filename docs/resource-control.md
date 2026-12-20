@@ -200,43 +200,24 @@ The scores influence kernel selection. A job carries `OOMPolicy=kill`
 so a kernel OOM kills the whole job. A user-requested or pressure-driven
 `cgroup.kill` is a signal termination, recorded separately from kernel OOM.
 
-## Per-unit memory bounds
+## Job memory
 
-One runaway command must be reclaimed and then killed inside its own cgroup
-before it can push the machine into swap. On 2026-12-16 a single tool command
-reached 8 GiB and 4.4 GiB of swap in 2.5 minutes and drove the load to 195.
-The host renders the protected working sets and two factors from
-`flake/data/runtime-defaults.nix`. Reserve 5% of physical RAM and subtract
-the protected system and user working sets. Each top-level finite job
-reserves the 90th percentile peak of its last 200 measured successes, up
-to the budget, so a few small runs cannot hide regular large ones, re-read while it waits so an earlier job's first success counts.
-A job without samples reserves what its caller declares (MemoryMax or
-MemoryHigh) or 2 GiB, not the budget. Admission compares the demand with
-the host itself: MemAvailable less the reserve must hold the demand plus
-what admitted jobs may still grow into (their reservations less the current
-memory of the reserving pool slices), and memory "some" stall must be under
-10%. A job alone is always admitted; if the host cannot be read, the sum of
-reservations stays within the budget. A light job passes a waiting heavier
-one. Once a waiter is five minutes old its demand is held as room (EASY
-backfilling): a later arrival is admitted only if the host could still hold
-the waiter beside it once running exclusive measurements end, so passing
-never delays the waiter and never stalls behind one that cannot fit yet. Nested jobs borrow the parent admission so a waiting parent cannot
-deadlock its child. Kernel locks release reservations and waiting tickets
-when a wrapper exits, including after a crash.
+AgentCTL keeps no memory budget and makes no memory admission decision.
+Declared pool widths bound how many jobs run at once; the kernel OOM killer
+and systemd-oomd (below) are the backstop. Every job unit gets
+`MemorySwapMax=0`, so one job cannot fill the host's swap: on 2026-12-21 a
+check with 15.6 GiB of swap allowance did, and the kernel reaped agent
+shells. A job gets a memory limit only when its caller declares one
+(`unit_properties` or `--unit-limit`). An OOM ends the job; it is not
+retried at a higher limit. Each outcome still records the measured peak
+and timings, as information and for deadlines.
 
-The unit receives twice its largest measured peak, up to the budget, as
-MemoryMax and MemoryHigh, and
-twice the longest successful runtime as RuntimeMaxSec. A timeout since the
-most recent success also contributes its measured command duration to that
-maximum, without changing the typical runtime or reserved memory. A caller
-can always impose a shorter deadline. No job may swap
-(MemorySwapMax=0): on 2026-12-21 a check reserving 2 GiB with a 21.6 GiB
-bound and 15.6 GiB of swap filled the host's swap. The first run has the
-budget as its maximum and no deadline. Only an OOM at the unit bound
-retries, once, at twice the limit up to the budget, and not when the bound
-already is the budget. Pressure cancellation does not retry.
-Older observations use attempt start and receipt publication. New ones
-measure the command separately from admission and queueing.
+The unit receives twice the longest successful runtime as RuntimeMaxSec. A
+timeout since the most recent success also contributes its measured command
+duration to that maximum. A caller can always impose a shorter deadline; with
+no measured run only the caller's deadline applies. Older observations use
+attempt start and receipt publication. New ones measure the command
+separately from admission and queueing.
 
 Tool scopes get only MemoryMax (the rendered reserve times the headroom
 factor squared) and no swap, so a runaway command is killed in its own scope

@@ -1208,7 +1208,7 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     if arguments.project_verb == "get":
         out.read({**project.catalog_row(), "operations": rows})
         return EXIT_OK
-    # The budget derivation stays in `project get` and --json; the list
+    # The deadline derivation stays in `project get` and --json; the list
     # keeps what an operation does and how long it may run.
     text = table(
         ("operation", "pool", "result", "timeout", "description"),
