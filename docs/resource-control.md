@@ -238,12 +238,11 @@ the change in cumulative stall time over the latest sampling interval.
 This catches rapid growth without waiting another ten seconds and prevents
 a stale average from stopping fresh work. Gaps over five seconds invalidate
 the interval. It stops the largest eligible group with
-at least 512 MiB of anonymous and shared memory, counting what it has in swap: a runaway already pushed into swap is still the cause of the stalls. If the Nix daemon has at least
-that much and exceeds the largest candidate, a disposable job running
-`nix build` goes first. The daemon accounts for all its builders together.
-Stopping a client withdraws its request and leaves the daemon, other
-clients and shared builds alone. The journal records the daemon total
-separately from the selected client. Automatic actions are at least
+at least 512 MiB of anonymous and shared memory, counting what it has in swap: a runaway already pushed into swap is still the cause of the stalls.
+The Nix daemon accounts for all its clients' builders together, so its
+total is recorded with each automatic decision but never attributed to a
+client; a decision with no eligible group is logged and stops nothing.
+Automatic actions are at least
 ten seconds apart and require fresh evidence of stalls. A group that was
 signalled but has not emptied (pages faulting back from swap, a process in D
 state) is reported as dying, not as a failure, and is not chosen again for two
@@ -265,11 +264,9 @@ waits up to two seconds for the group to empty. The notification says how
 many groups were stopped and whether a second press would stop more. The agent CLI, service, measurement and
 activation pools and backup units are outside the target set.
 
-Both paths hold new disposable AgentCTL commands at admission for 20 seconds.
-Shared queues keep their state. The kernel releases the admission lock if
-the handler dies. Already admitted work and agents launching new direct
-shell commands may still start. The published job definitions determine
-which pools are disposable. Test with `agentctl job start sinnix verify_pressure`
+Neither path holds back new work afterwards: another automatic action needs
+fresh stalls, and any group that grows again is a candidate again. The
+published job definitions determine which pools are disposable. Test with `agentctl job start sinnix verify_pressure`
 in a private delegated cgroup with synthetic pressure and real processes.
 
 ## Swap and kernel settings

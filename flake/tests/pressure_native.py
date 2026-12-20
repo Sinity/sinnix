@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "pkgs" / name) for name in ("agentctl", "sinnix-lib")]
 
-from agentctl import exclusion, relief  # noqa: E402
+from agentctl import relief  # noqa: E402
 
 
 def current():
@@ -57,7 +57,6 @@ def probe():
         return child
 
     with tempfile.TemporaryDirectory() as temp:
-        os.environ[exclusion.DIRECTORY_VARIABLE] = temp
         request = Path(temp) / "request"
         pools = frozenset({"normal", "shell-long"})
         try:
@@ -78,8 +77,8 @@ def probe():
             ]
 
             def watch():
-                # Inject the two PSI readings only. Run the real monitor,
-                # admission lock and kernel kills without exhausting the host.
+                # Inject the two PSI readings only. Run the real monitor
+                # and kernel kills without exhausting the host.
                 def sample(path):
                     pct = 14.0 if path.name == "memory" else 33.0
                     return pct, int(time.monotonic() * pct * 10000)
@@ -97,15 +96,12 @@ def probe():
                     flush=True,
                 )
                 assert all(p.poll() is None for p in work + protected)
-                assert not exclusion.wait_for_recovery(
-                    cancelled=lambda: True, announce=print
-                )
                 # A shell expanding arguments has the same protection and
                 # selection rules as the compiler, even before exec.
                 shell = spawn("agent-tool.slice/expansion.scope", 530)
                 assert shell.wait(timeout=16) == -signal.SIGKILL
                 assert all(p.poll() is None for p in work + protected)
-                # F9 during the cooldown must still reach new compiler workers.
+                # F9 must still reach compiler workers started since.
                 work.extend([spawn("sccache.service"), spawn("sccache.service")])
                 # A first press under continuing stalls stops the groups over
                 # 64 MiB, largest first, and spares agents' small commands.
@@ -130,7 +126,6 @@ def probe():
             finally:
                 handler.terminate()
                 handler.join()
-            assert exclusion.wait_for_recovery(cancelled=lambda: True, announce=print)
             # With no resident service the binding invokes this same fallback.
             fallback = spawn("agent-tool.slice/direct.scope")
             request.touch()

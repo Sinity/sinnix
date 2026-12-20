@@ -1,10 +1,9 @@
 """Regression coverage for pressure relief with synthetic unit names."""
 
-import fcntl
 from pathlib import Path
 
 import pytest
-from agentctl import exclusion, relief
+from agentctl import relief
 from agentctl.config import _pools
 from conftest import TEST_POLICY
 
@@ -207,7 +206,6 @@ def test_manual_first_press_leaves_small_tools_and_second_press_takes_all(
         for index in range(3)
     ]
     request = tmp_path / "sinnix-shed"
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path / "locks"))
     monkeypatch.setattr(relief, "SETTLE", 0)
     monkeypatch.setattr(relief.time, "sleep", lambda _s: None)
     killed = []
@@ -238,43 +236,36 @@ def test_manual_first_press_leaves_small_tools_and_second_press_takes_all(
     assert reports[1] == (4, True)
 
 
-def test_recovery_gate_is_cancellable_and_released_on_close(tmp_path, monkeypatch):
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
-    with exclusion.recovery_gate() as gate:
-        fcntl.flock(gate, fcntl.LOCK_EX)
-        assert not exclusion.wait_for_recovery(cancelled=lambda: True, announce=print)
-    assert exclusion.wait_for_recovery(cancelled=lambda: False, announce=print)
-
-
-def test_nix_builders_can_outweigh_their_client(tmp_path, monkeypatch):
-    agent = tmp_path / "agent.slice"
+def test_a_large_nix_daemon_is_reported_but_never_attributed_to_a_client(
+    tmp_path, monkeypatch, capsys
+):
+    user = tmp_path / "user"
+    agent = user / "agent.slice"
     daemon = group(tmp_path / "system.slice/nix-daemon.service", 8000)
-    client = group(agent / "agent-ctl.slice/agent-ctl-bulk.slice/check.service", 9)
-    other = group(agent / "agent-tool.slice/test.scope", 850, "222\n")
-    proc = tmp_path / "proc"
-    nix = proc / "123"
-    nix.mkdir(parents=True)
-    (nix / "comm").write_text("nix\n")
-    (nix / "cmdline").write_bytes(b"/bin/nix\0build\0--no-link\0")
-    detect = relief.nix_build
-    monkeypatch.setattr(relief, "nix_build", lambda path: detect(path, proc))
-    pools = frozenset({"bulk"})
-    assert relief.targets(agent, pools, False, daemon=daemon) == [
-        (9 * relief.MIB, client)
-    ]
-    assert {p for _, p in relief.targets(agent, pools, True, daemon=daemon)} == {
-        other,
-        client,
-    }
-    (nix / "cmdline").write_bytes(b"/bin/nix\0eval\0")
-    assert relief.targets(agent, pools, False, daemon=daemon) == [
-        (850 * relief.MIB, other)
-    ]
-    (nix / "cmdline").write_bytes(b"/bin/nix\0build\0")
-    (daemon / "memory.stat").write_text("anon 100\nshmem 0\n")
-    assert relief.targets(agent, pools, False, daemon=daemon) == [
-        (850 * relief.MIB, other)
-    ]
+    group(agent / "agent-ctl.slice/agent-ctl-bulk.slice/check.service", 9)
+    group(agent / "agent-tool.slice/test.scope", 300)
+    monkeypatch.setattr(relief, "full", lambda _path: (50.0, 0))
+    monkeypatch.setattr(relief.Pressure, "due", lambda *_args: True)
+    killed = []
+    monkeypatch.setattr(relief, "shed", lambda *args: killed.append(args) or True)
+
+    class Stop(Exception):
+        pass
+
+    ticks = iter(range(2))
+
+    def sleep(_seconds):
+        if next(ticks, None) is None:
+            raise Stop
+
+    monkeypatch.setattr(relief.time, "sleep", sleep)
+    with pytest.raises(Stop):
+        relief.run(
+            user, frozenset({"bulk"}), tmp_path / "request", "--watch", daemon=daemon
+        )
+    assert killed == []
+    out = capsys.readouterr().out
+    assert "nix_daemon=8000MiB no eligible group of 512 MiB" in out
 
 
 def test_invalid_resource_policy_is_refused(tmp_path):

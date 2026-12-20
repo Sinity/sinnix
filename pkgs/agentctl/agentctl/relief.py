@@ -1,6 +1,5 @@
 """Desktop pressure relief. The decision and the kill need no service IPC."""
 
-import fcntl
 import json
 import os
 import subprocess
@@ -10,12 +9,10 @@ from pathlib import Path
 
 from sinnix_lib.secrets import mask_secret_values, secret_values
 
-from . import exclusion
 from .config import DEFAULT_CONFIG_PATH, _pools
 
 MIB = 1 << 20
 REASSESS = 10
-COOLDOWN = 20
 # A first F9 never stops a group this small: an agent's shell command, an
 # idle tool. A second press within the window stops everything.
 SMALL = 64 * MIB
@@ -106,25 +103,6 @@ def footprint(path: Path) -> int:
     except (OSError, ValueError):
         swapped = 0
     return int(stats["anon"]) + int(stats["shmem"]) + swapped
-
-
-def nix_build(path: Path, proc: Path = Path("/proc")) -> bool:
-    # A small Nix client can be keeping many builders alive. Inspect only
-    # known disposable units, and never send signals to individual PIDs.
-    try:
-        pids = (path / "cgroup.procs").read_text().splitlines()
-    except FileNotFoundError:
-        return False
-    for pid in pids:
-        try:
-            if (proc / pid / "comm").read_text().strip() != "nix":
-                continue
-            with (proc / pid / "cmdline").open("rb") as cmd:
-                if cmd.read(512).split(b"\0", 2)[1:2] == [b"build"]:
-                    return True
-        except OSError:
-            continue
-    return False
 
 
 def subtree_pids(path: Path) -> list[str]:
@@ -218,7 +196,6 @@ def targets(
     pools: frozenset[str],
     manual: bool,
     *,
-    daemon: Path | None = None,
     dying: Dying | None = None,
 ):
     active = []
@@ -239,22 +216,6 @@ def targets(
     active.sort(reverse=True)
     if manual or not active:
         return active
-    # Nix charges its builders to the system daemon. Its total is a signal,
-    # not attributable to any one client. Withdraw one disposable request
-    # and reassess before doing anything else. Never target the daemon.
-    if daemon is not None:
-        try:
-            builders = footprint(daemon)
-        except OSError:
-            builders = 0
-        if builders >= 512 * MIB and builders > active[0][0]:
-            for size, path in active:
-                if path.name != "sccache.service" and nix_build(path):
-                    print(
-                        f"Nix daemon {builders // MIB} MiB, withdrawing {path.name}",
-                        flush=True,
-                    )
-                    return [(size, path)]
     # Do not pick off small tools for unrelated desktop pressure.
     return active[:1] if active[0][0] >= 512 * MIB else []
 
@@ -383,7 +344,7 @@ def notify(ok: bool, count: int, *, everything: bool = True):
     if not ok:
         message = "Some work could not be stopped. Check the sinnix-pressure journal."
     elif count and everything:
-        message = f"Stopped {count} work groups. New background jobs wait {COOLDOWN}s."
+        message = f"Stopped {count} work groups."
     elif count:
         message = (
             f"Stopped the {count} largest work group(s). "
@@ -423,62 +384,47 @@ def run(
     if mode == "--pending":
         # Give the resident handler the first chance to take the request.
         time.sleep(1.5)
-    release = 0
-    with exclusion.recovery_gate() as gate:
-        while True:
-            now = time.monotonic()
-            if release and now >= release:
-                fcntl.flock(gate, fcntl.LOCK_UN)
-                release = 0
-            manual = mode == "manual" or consume(request)
-            if manual:
-                reason = "manual"
-                pressure = Pressure()
-            elif not watch:
-                return 0
-            else:
-                time.sleep(1)
-                try:
-                    memory = full(Path("/proc/pressure/memory"))
-                    app_io = full(app / "io.pressure")
-                    app_memory = full(app / "memory.pressure")
-                except FileNotFoundError:
-                    pressure = Pressure()
-                    continue
-                if not pressure.due(time.monotonic(), memory, app_io, app_memory):
-                    continue
-                reason = f"pressure memory={memory[0]} app_io={app_io[0]} app_memory={app_memory[0]}"
-            everything = manual and press(marker, time.time())
-            if manual:
-                reason += " second press" if everything else " first press"
-            victims = targets(
-                agent,
-                pools,
-                manual,
-                daemon=daemon,
-                dying=None if everything else dying,
-            )
-            if not victims and not manual:
-                continue
-            # New disposable jobs wait at admission. The lock is released
-            # automatically on exit, including a failed or restarted handler.
+    while True:
+        manual = mode == "manual" or consume(request)
+        if manual:
+            reason = "manual"
+            pressure = Pressure()
+        elif not watch:
+            return 0
+        else:
+            time.sleep(1)
             try:
-                fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                release = time.monotonic() + COOLDOWN
-            except BlockingIOError:
-                # Another handler already holds the gate. F9 still works.
-                pass
-            if manual and not everything:
-                ok, count = escalate(victims, reason, dying, lambda: stall_sample(user))
-            else:
-                ok, count = shed(victims, reason, dying), len(victims)
-            if report and (manual or not ok):
-                report(ok, count, everything=everything or not manual)
-            if not watch:
-                if release:
-                    time.sleep(max(0, release - time.monotonic()))
-                return 0 if ok else 1
-
+                memory = full(Path("/proc/pressure/memory"))
+                app_io = full(app / "io.pressure")
+                app_memory = full(app / "memory.pressure")
+            except FileNotFoundError:
+                pressure = Pressure()
+                continue
+            if not pressure.due(time.monotonic(), memory, app_io, app_memory):
+                continue
+            reason = f"pressure memory={memory[0]} app_io={app_io[0]} app_memory={app_memory[0]}"
+            # Nix charges every client's builders to its daemon, so the
+            # total is recorded beside the decision but never attributed.
+            if daemon is not None:
+                try:
+                    reason += f" nix_daemon={footprint(daemon) // MIB}MiB"
+                except (OSError, KeyError, ValueError):
+                    pass
+        everything = manual and press(marker, time.time())
+        if manual:
+            reason += " second press" if everything else " first press"
+        victims = targets(agent, pools, manual, dying=None if everything else dying)
+        if not victims and not manual:
+            print(f"{reason} no eligible group of 512 MiB", flush=True)
+            continue
+        if manual and not everything:
+            ok, count = escalate(victims, reason, dying, lambda: stall_sample(user))
+        else:
+            ok, count = shed(victims, reason, dying), len(victims)
+        if report and (manual or not ok):
+            report(ok, count, everything=everything or not manual)
+        if not watch:
+            return 0 if ok else 1
 
 def main():
     if sys.argv[1:] not in ([], ["--watch"], ["--pending"]):

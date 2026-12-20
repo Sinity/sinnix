@@ -1217,10 +1217,6 @@ def _run(
     log_path.touch()
     stdout_path.touch()
 
-    def announce(text: str) -> None:
-        log.write(text.encode())
-        log.flush()
-
     admission_start = admission.start
     role, bounds = admission.role, admission.bounds
     if bounds:
@@ -1239,12 +1235,6 @@ def _run(
                 f"reset): {', '.join(lost_secrets)}\n".encode()
             )
             log.flush()
-        # A measurement and the pools that yield exclude each other (exclusion).
-        if admitted and pool in config.disposable_pools:
-            admitted = exclusion.wait_for_recovery(
-                cancelled=lambda: _marker_targets(marker, launch["attempt"]),
-                announce=announce,
-            )
         if not admitted or _marker_targets(marker, launch["attempt"]):
             outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
         else:

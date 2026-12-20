@@ -43,7 +43,6 @@ class Config:
     # declaration also decides which of those slices oomd watches.
     # How each declared pool meets a measurement (exclusion.py).
     pool_measurement: Mapping[str, str] = field(default_factory=dict)
-    disposable_pools: frozenset[str] = frozenset()
     # The file this configuration was read from. Every task agentctl queues
     # carries it as AGENTCTL_CONFIG, so the agentctl calls inside a task read
     # the same projects, state directory and event spool as the one that
@@ -276,7 +275,7 @@ def load_config(path: Path | None = None) -> Config:
         for name, value in inherited_environment.items()
     ):
         raise ConfigError("inherited_environment must map variable names to strings")
-    pools, pool_measurement, disposable_pools = _pools(raw.get("pools"))
+    pools, pool_measurement, _disposable = _pools(raw.get("pools"))
     return replace(
         config,
         config_path=location,
@@ -287,7 +286,6 @@ def load_config(path: Path | None = None) -> Config:
         test_tmpfs=_test_tmpfs(raw.get("test_tmpfs", {})),
         pools=pools,
         pool_measurement=pool_measurement,
-        disposable_pools=disposable_pools,
         inherited_environment=dict(inherited_environment),
         operations=_operation_settings(raw.get("operations"), pools),
     )

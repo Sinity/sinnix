@@ -292,24 +292,3 @@ def _deferred(path: Path) -> set[str]:
     except OSError:
         return set()
 
-
-def recovery_gate():
-    """Only the pressure handler holds this lock beyond admission."""
-    root = lock_directory()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return (root / "recovery.lock").open("a")
-
-
-def wait_for_recovery(
-    *, cancelled: Callable[[], bool], announce: Callable[[str], None]
-) -> bool:
-    with recovery_gate() as gate:
-        waiting = False
-        while not _try(gate.fileno(), fcntl.LOCK_SH):
-            if cancelled():
-                return False
-            if not waiting:
-                announce("agentctl: waiting for desktop pressure relief\n")
-                waiting = True
-            time.sleep(POLL_SECONDS)
-    return True
