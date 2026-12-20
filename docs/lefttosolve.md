@@ -48,12 +48,38 @@ agentctl job start sinnix lefttosolve_catalogue -- "$survey"
 ```
 
 The API's open **kind** includes solved and pending items. Pagination is live,
-so check unique IDs and changing totals. For a candidate check its original
-source, the exact statement, previous attempts and outstanding PRs. A missing
-proof in the API can already exist in Git. On a current checkout, use
-`git ls-tree HEAD -- "proofs/$id.lean" "statements/$id.lean"` for that ID.
-Retain the findings in the project's analysis location and remove disposable
-pages after use.
+so check unique IDs and changing totals. Retain the findings in the project's
+analysis location and remove disposable pages after use.
+
+## Check for existing solutions before spending solver time
+
+For each serious candidate, read the original question, updates, answers and
+references. Compare the quantifiers, definitions, indexing and edge cases with
+the exact Lean target or computation contract. Search the literature and other
+public work using the underlying mathematics, distinctive formulas or terms,
+and related names and IDs. Check the site's reviews, activity and prior
+attempts, including the parent problem and dependent steps.
+
+Check the current Git tree and search **both open and closed** issues and
+pull requests, including comments and batches. A solution can be linked only
+in a review thread while the site still says open.
+
+```sh
+upstream=lefttosolve2/open-math-agents
+id=oeis-a211008  # example with a corrected proof in an issue comment
+git ls-tree HEAD -- "proofs/$id.lean" "statements/$id.lean"
+gh search issues "\"$id\"" -R "$upstream" --include-prs --match title,body,comments -L 100
+gh issue view 164055 -R "$upstream" --comments
+```
+
+Repeat for aliases and companion problems. Split capped searches by date.
+Follow links to forks, branches, commits, attachments and checker receipts.
+Read the actual theorem and proof at a fixed revision. Distinguish a verified
+statement from a verified solution, and a full result from a special case or
+a refutation of a typo. Record the strongest prior result with its date and
+source, any inaccessible evidence and the specific remaining gap. Recheck
+before claiming or sharing work. If a solution already exists, credit its
+author and evaluate any distinct improvement on its own merits.
 
 ## Check private drafts
 
