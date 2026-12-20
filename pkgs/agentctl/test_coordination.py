@@ -348,20 +348,16 @@ def test_a_target_over_the_cap_goes_when_not_live_and_pressure_defers_removal(
     proceeds while the disk stays under I/O pressure."""
     monkeypatch.setattr(build_output, "worktree_roots", lambda _config: [worktrees])
     checkout, entry = outside_checkout(tmp_path, worktrees, 0)
-    deferred = build_output.expire(
-        config, max_target_bytes=1, apply=True, io_ready=lambda: False
-    )
+    # A busy disk defers at once to the next scheduled run; nothing waits.
+    monkeypatch.setattr(build_output, "io_pressure", lambda: 50.0)
+    deferred = build_output.expire(config, max_target_bytes=1, apply=True)
     assert entry.exists() and deferred["removed"] == []
     assert any("I/O pressure" in item["reason"] for item in deferred["kept"])
+    monkeypatch.setattr(build_output, "io_pressure", lambda: 2.0)
     applied = build_output.expire(config, max_target_bytes=1, apply=True)
     assert str(checkout) in {item["worktree"] for item in applied["removed"]}
     assert not entry.exists()
     assert (checkout / "source.txt").exists()
-    waits = iter([50.0, 50.0, 2.0])
-    assert build_output.wait_for_io(pressure=lambda: next(waits), sleep=lambda _s: None)
-    assert not build_output.wait_for_io(
-        pressure=lambda: 50.0, sleep=lambda _s: None, wait=30
-    )
 
 
 def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(

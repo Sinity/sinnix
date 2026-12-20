@@ -239,8 +239,9 @@ mkServiceModule {
       # A target over 40 GiB goes whenever nothing uses it: main checkouts,
       # where landing controllers sit for days without building, grew past
       # 60 GiB. Use of a main checkout's target is a held Cargo lock or a
-      # process with files open there, not a shell in the checkout. Each
-      # removal waits while I/O pressure is high.
+      # process with files open there, not a shell in the checkout. While
+      # host I/O pressure is high, removal stops and the rest waits for the
+      # next quarter-hourly run.
       # Sources, Git state and checkouts are never touched; the next build
       # reseeds dependencies from another target and sccache.
       (lib.sinnix.mkScheduledJob

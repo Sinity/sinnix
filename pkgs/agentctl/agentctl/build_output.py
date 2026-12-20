@@ -20,7 +20,6 @@ import hashlib
 import os
 import shutil
 import subprocess
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -417,8 +416,6 @@ def _identity(path: Path) -> list[int] | None:
 
 
 IO_PRESSURE_LIMIT = 10.0  # percent of time every task stalled on I/O (avg10)
-IO_WAIT_SECONDS = 600
-IO_POLL_SECONDS = 15
 
 
 def io_pressure() -> float | None:
@@ -432,28 +429,15 @@ def io_pressure() -> float | None:
     return None
 
 
-def wait_for_io(
-    *,
-    limit: float = IO_PRESSURE_LIMIT,
-    wait: float = IO_WAIT_SECONDS,
-    pressure: Callable[[], float | None] | None = None,
-    sleep: Callable[[float], None] = time.sleep,
-) -> bool:
-    """Wait until I/O pressure is under ``limit``; False if it stays high.
+def io_quiet(limit: float = IO_PRESSURE_LIMIT) -> bool:
+    """Whether the disk is quiet enough to add Btrfs transaction work now.
 
-    Deleting tens of gigabytes adds Btrfs transaction work exactly when the
-    disk is already the bottleneck; removal waits for a quieter moment and
-    otherwise leaves the work to a later run.
+    Deleting tens of gigabytes adds that work exactly when the disk may
+    already be the bottleneck. Nothing waits here: a busy disk leaves the
+    rest to the next scheduled run.
     """
-    waited = 0.0
-    while True:
-        current = (pressure or io_pressure)()
-        if current is None or current < limit:
-            return True
-        if waited >= wait:
-            return False
-        sleep(IO_POLL_SECONDS)
-        waited += IO_POLL_SECONDS
+    current = io_pressure()
+    return current is None or current < limit
 
 
 def expire(
@@ -474,8 +458,9 @@ def expire(
     used first: every one idle for at least ``idle_days`` or with a compiler
     target over ``max_target_bytes``, then more while the compiler cache's
     filesystem has under ``min_free_bytes`` free or the listed build output
-    totals over ``max_total_bytes``. Removals run one at a time, each after
-    ``io_ready`` reports the disk quiet enough.
+    totals over ``max_total_bytes``. Removals run one at a time, each only
+    while ``io_ready`` reports the disk quiet; once it does not, the rest is
+    deferred to a later run.
 
     Without ``apply`` nothing is removed and the result lists what would be;
     the dry run counts each removal as freeing its full `du` size, which
@@ -523,12 +508,12 @@ def expire(
             kept.append({"name": row["name"], "reason": reason})
             continue
         if apply:
-            quiet = quiet and (io_ready or wait_for_io)()
+            quiet = quiet and (io_ready or io_quiet)()
             if not quiet:
                 kept.append(
                     {
                         "name": row["name"],
-                        "reason": "I/O pressure stayed high; left for a later run",
+                        "reason": "I/O pressure high; deferred to a later run",
                     }
                 )
                 continue

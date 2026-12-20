@@ -17,12 +17,11 @@ from . import borg, coverage, create_record, markers, restored_captures, snapsho
 from .borg import BorgError, BorgLock
 from .config import BackupConfig, SnapshotSource
 
-# Deleting a snapshot starts Btrfs cleaner I/O; the next deletion waits for
-# full I/O pressure to fall below IO_SETTLED, checked IO_CHECKS times.
+# Deleting a snapshot starts Btrfs cleaner I/O. While full I/O pressure is
+# at least IO_BUSY percent after a deletion, the remaining verified cuts are
+# left for the next drain instead of adding more cleaner work.
 IO_PRESSURE = Path("/proc/pressure/io")
-IO_CHECKS = 60
-IO_CHECK_SECONDS = 5
-IO_SETTLED = 10
+IO_BUSY = 10
 
 # A check that raises one of these found that an archive, record or snapshot
 # does not match. Programming errors are not listed and fail the drain.
@@ -198,14 +197,22 @@ def retire_acknowledged_snapshots(
     lock.wait()
     prune_plan = snapshots.verified_prune_plan(*_queue_arguments(config, source))
     lock.release()
-    for row in prune_plan:
+    deleted = False
+    for index, row in enumerate(prune_plan):
+        if deleted and _io_busy():
+            print(
+                f"I/O pressure is high; {len(prune_plan) - index} verified "
+                "snapshot(s) wait for the next drain",
+                flush=True,
+            )
+            return
         lock.wait()
-        retired = retire_snapshot(config, source, row, lock)
+        deleted = retire_snapshot(config, source, row, lock)
         lock.release()
-        if not retired:
+        if not deleted:
             continue
-        # Cleaner completion and pressure settling do not use Borg,
-        # so they run without the lock before the next deletion.
+        # Cleaner completion does not use Borg, so it runs without the lock
+        # before the next deletion or the pressure check.
         subprocess.run(
             [
                 "btrfs",
@@ -216,7 +223,6 @@ def retire_acknowledged_snapshots(
             ],
             check=True,
         )
-        wait_for_io_settle()
 
 
 def plan(config: BackupConfig, label: str) -> dict[str, Any]:
@@ -716,8 +722,5 @@ def _full_io_pressure() -> int:
     return 0
 
 
-def wait_for_io_settle() -> None:
-    for _ in range(IO_CHECKS):
-        if _full_io_pressure() < IO_SETTLED:
-            return
-        time.sleep(IO_CHECK_SECONDS)
+def _io_busy() -> bool:
+    return _full_io_pressure() >= IO_BUSY

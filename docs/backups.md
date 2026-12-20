@@ -448,7 +448,8 @@ deadline. After verifying the newest queued cut, the drain can release older
 acknowledged cuts before archiving the rest of the backlog. The newest verified cut stays for
 the independent audit. Other Borg
 jobs waiting for the lock run between those steps, including while the drain
-waits for the Btrfs cleaner and for I/O pressure to settle after a deletion.
+waits for the Btrfs cleaner after a deletion. If host I/O pressure is then
+high, the drain leaves the remaining verified cuts for its next run.
 Markers are written to a temporary file, fsynced, renamed into place, and the
 parent directory is fsynced; nothing else on the filesystem is flushed.
 

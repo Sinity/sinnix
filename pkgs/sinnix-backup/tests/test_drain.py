@@ -173,38 +173,33 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
         config.source(label).snapshot_directory.mkdir(parents=True, exist_ok=True)
     Path(config.jobs["local_dumps_root"]).mkdir(parents=True, exist_ok=True)
 
-    # Btrfs is fake here, so its post-delete I/O pressure is too. It starts
-    # busy; one wait settles it.
+    # Btrfs is fake here, so its post-delete I/O pressure is too.
     pressure = root / "io-pressure"
-    pressure.write_text(BUSY)
+    pressure.write_text(SETTLED)
     monkeypatch.setattr(drain, "IO_PRESSURE", pressure)
-    removal = root / "remove-archive-during-settle.json"
-    sleeps: list[int] = []
+    removal = root / "remove-archive-during-check.json"
+    checks: list[bool] = []
+    io_busy = drain._io_busy
 
-    def settle(seconds):
-        assert seconds == 5, seconds
+    def check():
         # A separately opened descriptor models another Borg reader.
         with open(config.lock_path, "a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise AssertionError(
-                    "pressure wait ran inside the locked section"
+                    "pressure check ran inside the locked section"
                 ) from None
-        sleeps.append(seconds)
         if removal.exists():
             request = json.loads(removal.read_text())
             removal.unlink()
             with open(config.lock_path, "a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 host.borg("delete", request["repo"] + "::" + request["archive"])
-        pressure.write_text(SETTLED)
+        checks.append(io_busy())
+        return checks[-1]
 
-    monkeypatch.setattr(
-        drain,
-        "time",
-        SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=settle),
-    )
+    monkeypatch.setattr(drain, "_io_busy", check)
 
     for name in ("realm", "persist", "sinex-blobs", "polylogue-state"):
         path = config.repository(name).path
@@ -366,10 +361,11 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
         entry[-1] for entry in commands if entry[:3] == ["btrfs", "subvolume", "delete"]
     ]
     assert deleted == [str(old)]
-    assert len(sleeps) == 1
+    # The last deletion is not followed by any pressure check or wait.
+    assert checks == []
 
-    # A maintenance reader can change which archives exist during pressure
-    # settling. The next snapshot is checked again under the lock rather than
+    # A maintenance reader can change which archives exist between
+    # deletions. The next snapshot is checked again under the lock rather than
     # trusting the earlier prune plan.
     first = snapshot("realm.20260301T000000+0000", {"first": "retained"})
     second = snapshot("realm.20260302T000000+0000", {"second": "retained"})
@@ -384,7 +380,6 @@ def test_backlog_restart_collision_and_exclusions(backup_root, monkeypatch, capf
     finally:
         for descriptor in pins:
             os.close(descriptor)
-    pressure.write_text(BUSY)
     removal.write_text(json.dumps({"repo": repo, "archive": "realm-" + second.name}))
     run("drain", "realm", ok=False)
     assert not first.exists()
@@ -1140,3 +1135,35 @@ def test_a_drain_unmounts_its_bind_only_while_holding_the_lock(
     monkeypatch.setattr(drain, "_unmount", checked_unmount)
     assert cli.main(["drain", "realm", "--config", str(config_path)]) == 0
     assert unlocked == []
+
+
+def test_retirement_defers_the_rest_to_the_next_drain_while_io_is_busy(
+    tmp_path, monkeypatch, capsys
+):
+    latest = tmp_path / "latest"
+    latest.write_text("")
+    pressure = tmp_path / "io-pressure"
+    pressure.write_text(BUSY)
+    monkeypatch.setattr(drain, "IO_PRESSURE", pressure)
+    rows = [(name, "uuid", 1, index) for index, name in enumerate("abc")]
+    monkeypatch.setattr(drain, "_queue_arguments", lambda _config, _source: ())
+    monkeypatch.setattr(drain.snapshots, "verified_prune_plan", lambda: rows)
+    retired = []
+    monkeypatch.setattr(
+        drain,
+        "retire_snapshot",
+        lambda _config, _source, row, _lock: retired.append(row[0]) or True,
+    )
+    synced = []
+    monkeypatch.setattr(
+        drain.subprocess, "run", lambda argv, check: synced.append(argv[-1])
+    )
+    lock = SimpleNamespace(wait=lambda: None, release=lambda: None)
+    source = SimpleNamespace(snapshot_directory=tmp_path)
+    drain.retire_acknowledged_snapshots(None, source, latest, lock)
+    # The first deletion still waits for its own Btrfs cleaner.
+    assert retired == ["a"] and synced == ["0"]
+    assert "2 verified snapshot(s) wait for the next drain" in capsys.readouterr().out
+    pressure.write_text(SETTLED)
+    drain.retire_acknowledged_snapshots(None, source, latest, lock)
+    assert retired == ["a", "a", "b", "c"]
