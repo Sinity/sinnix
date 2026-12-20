@@ -27,9 +27,13 @@ def canonical(payload):
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
 
 
-def identity(config, selector, commit):
-    if not re.fullmatch("[a-f0-9]{40}", commit):
-        raise ValueError("gate requires a full lowercase commit SHA")
+def identity(config, selector, commit, base=None):
+    """The project and the fields a receipt must match. With a base the check
+    is the merge check against the merge base of the commit and that base."""
+    if not re.fullmatch("[a-f0-9]{40}", commit) or (
+        base is not None and not re.fullmatch("[a-f0-9]{40}", base)
+    ):
+        raise ValueError("gate requires full lowercase commit SHAs")
     catalog = config.catalog()
     if selector in PROJECTS:
         selected = catalog.get(selector)
@@ -55,6 +59,10 @@ def identity(config, selector, commit):
     if git(repo, "cat-file", "-t", commit) != "commit":
         raise ValueError("gate requires a commit object")
     tree = git(repo, "rev-parse", commit + "^{tree}")
+    if base is not None:
+        if git(repo, "cat-file", "-t", base) != "commit":
+            raise ValueError("gate requires a base commit object")
+        base = git(repo, "merge-base", commit, base)
     lock = subprocess.check_output(
         ["git", "--no-replace-objects", "-C", repo, "show", commit + ":flake.lock"]
     )
@@ -63,6 +71,7 @@ def identity(config, selector, commit):
         "commit": commit,
         "tree": tree,
         "lock_sha256": hashlib.sha256(lock).hexdigest(),
+        "base": base,
     }
 
 
@@ -169,13 +178,14 @@ def run(config, project, expected, directory):
             expected["commit"],
             expected["tree"],
             expected["lock_sha256"],
+            expected["base"] or "",
             str(directory),
         ],
         working_directory=project.root,
         timeout_seconds=0,
         result_kind="json",
         environment=env,
-        binding={"gate_commit": expected["commit"]},
+        binding={"gate_commit": expected["commit"], "gate_base": expected["base"]},
         unit_properties=[f"InaccessiblePaths={config.state_dir.resolve() / 'signing'}"],
     )
     task = started["task_id"]
@@ -186,9 +196,11 @@ def run(config, project, expected, directory):
     outcome = job.get("outcome") or {}
     state = "incomplete"
     reports = None
+    preexisting = []
     if isinstance(value, dict) and all(
-        value.get(k) == expected[k] for k in ("commit", "tree", "lock_sha256")
+        value.get(k) == expected[k] for k in ("commit", "tree", "lock_sha256", "base")
     ):
+        preexisting = value.get("preexisting") or []
         reports = value.get("junit_path")
         if (
             job["phase"] == "succeeded"
@@ -207,17 +219,20 @@ def run(config, project, expected, directory):
         "job_id": started["job_id"],
         "attempt": job.get("attempt"),
         "junit_path": reports,
+        "preexisting": preexisting,
         "outcome": state,
     }
 
 
 def check(config, args):
     try:
-        project, expected = identity(config, args.project, args.commit)
+        project, expected = identity(
+            config, args.project, args.commit, args.base
+        )
         directory = config.state_dir / "gates" / project.project_id / args.commit
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         key = signing_key(config.state_dir / "signing")
-        receipt = directory / "receipt-v2.json"
+        receipt = directory / f"receipt-v3-{expected['base'] or 'full'}.json"
         with (directory / "check.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if receipt.is_file() and not args.fresh:

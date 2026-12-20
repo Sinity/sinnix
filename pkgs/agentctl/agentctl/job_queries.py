@@ -785,6 +785,7 @@ def job_detail(
         view["binding"] = binding
         if isinstance(binding, dict) and "gate_commit" in binding:
             view["gate_commit"] = binding.get("gate_commit")
+            view["gate_base"] = binding.get("gate_base")
     allocation = _select_attempt(
         config, task, launch_input, attempt, previous_attempt=previous_attempt
     )

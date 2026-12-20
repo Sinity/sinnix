@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: Open, update or close a Beads issue for each failing default-branch workflow
+# runtimeInputs: gh git @beads
+"""Default-branch workflows of the configured repositories run their full
+suites on a schedule; failing ones are fixed forward. For each workflow, the
+latest completed scheduled or push run on the default branch decides:
+
+- failed: the workflow's open issue (external ref `ci:OWNER/REPO/FILE`) gets
+  a note naming the run, its failed jobs and failing tests, or one is
+  created;
+- passed: an open issue is closed naming the passing run.
+
+Each run is noted once. Workflows run on GitHub; this only reads them.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+ACTOR = "ci-failures"
+EVENTS = ("schedule", "push")
+TEST_LINE = re.compile(
+    r"^\s*(?:FAIL|TIMEOUT|SIGSEGV|SIGABRT|LEAK)\s+\[[^]]*\]\s+(?:\([^)]*\)\s+)?(\S+\s+\S+)"
+)
+# Some logs carry the escape character as the two characters `^[`.
+ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
+MAX_TESTS = 20
+
+
+def gh(*args):
+    return subprocess.run(
+        ["gh", *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def bd(store, *args):
+    return subprocess.run(
+        ["bd", "--actor", ACTOR, *args],
+        cwd=store,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def latest_runs(repo, branch):
+    """The newest completed default-branch run of each repository workflow."""
+    workflows = json.loads(gh("api", f"repos/{repo}/actions/workflows", "--paginate", "--jq", ".workflows"))
+    latest = {}
+    for workflow in workflows:
+        path = workflow["path"]
+        if workflow["state"] != "active" or not path.startswith(".github/workflows/"):
+            continue
+        runs = json.loads(
+            gh(
+                "run", "list", "-R", repo, "--workflow", path.rsplit("/", 1)[1],
+                "--branch", branch, "--status", "completed", "--limit", "20",
+                "--json", "databaseId,conclusion,event,url,headSha,createdAt,workflowName",
+            )
+        )
+        runs = [
+            r for r in runs
+            if r["event"] in EVENTS and r["conclusion"] in ("success", "failure", "timed_out")
+        ]
+        if runs:
+            latest[path.rsplit("/", 1)[1]] = runs[0]
+    return latest
+
+
+def failing_tests(repo, run_id):
+    """Up to MAX_TESTS nextest failures from the failed jobs' logs, read as a
+    stream; the log is never held whole."""
+    found = []
+    with subprocess.Popen(
+        ["gh", "run", "view", str(run_id), "-R", repo, "--log-failed"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        errors="replace",
+    ) as log:
+        for line in log.stdout:
+            text = ANSI.sub("", line.split("\t", 2)[-1]).split("Z ", 1)[-1]
+            match = TEST_LINE.match(text)
+            if match and match.group(1) not in found:
+                found.append(match.group(1))
+                if len(found) == MAX_TESTS:
+                    log.kill()
+                    break
+    return found
+
+
+def failed_jobs(repo, run_id):
+    jobs = json.loads(gh("run", "view", str(run_id), "-R", repo, "--json", "jobs"))["jobs"]
+    out = []
+    for job in jobs:
+        if job.get("conclusion") not in ("failure", "timed_out"):
+            continue
+        steps = [s["name"] for s in job.get("steps", []) if s.get("conclusion") == "failure"]
+        out.append(job["name"] + (f" (step: {', '.join(steps)})" if steps else ""))
+    return out
+
+
+def open_issue(store, ref):
+    issues = json.loads(
+        bd(store, "list", "--external-ref", ref, "--status", "open,in_progress,blocked", "--json")
+        or "[]"
+    )
+    return issues[0] if issues else None
+
+
+def describe(repo, run):
+    lines = [
+        f"{run['workflowName']} failed on {run['createdAt'][:16]}Z at {run['headSha'][:12]}: {run['url']}"
+    ]
+    jobs = failed_jobs(repo, run["databaseId"])
+    if jobs:
+        lines.append("Failed jobs: " + "; ".join(jobs))
+    tests = failing_tests(repo, run["databaseId"])
+    if tests:
+        lines.append("Failing tests: " + ", ".join(tests))
+    return "\n".join(lines)
+
+
+def reconcile(repo, store, parent, dry_run):
+    branch = json.loads(gh("api", f"repos/{repo}", "--jq", "{b: .default_branch}"))["b"]
+    for workflow, run in sorted(latest_runs(repo, branch).items()):
+        ref = f"ci:{repo}/{workflow}"
+        issue = open_issue(store, ref)
+        seen = issue and run["url"] in (issue.get("notes") or "") + (issue.get("description") or "")
+        if run["conclusion"] == "success":
+            if issue:
+                reason = f"{workflow} passes on {branch} again: {run['url']}"
+                print(f"close {issue['id']} {ref}")
+                if not dry_run:
+                    bd(store, "close", issue["id"], "--reason", reason)
+            continue
+        if seen:
+            continue
+        text = describe(repo, run)
+        if issue:
+            print(f"update {issue['id']} {ref}")
+            if not dry_run:
+                bd(store, "update", issue["id"], "--append-notes", text)
+        else:
+            print(f"create {ref}")
+            if not dry_run:
+                arguments = [
+                    "create", "--type", "bug", "--priority", "1",
+                    "--labels", "ci-master", "--external-ref", ref,
+                    "--title", f"{repo.split('/')[1]} {run['workflowName']} fails on {branch}",
+                    "--description",
+                    "A scheduled or push workflow on the default branch fails. Fix it "
+                    "forward; this issue closes when the workflow passes again.\n\n" + text,
+                ]
+                if parent:
+                    arguments += ["--parent", parent]
+                bd(store, *arguments)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "target",
+        nargs="+",
+        metavar="OWNER/REPO=STORE[:PARENT]",
+        help="repository, the checkout whose Beads store files its issues, and an optional parent issue",
+    )
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    failed = False
+    for target in args.target:
+        repo, _, rest = target.partition("=")
+        store, _, parent = rest.partition(":")
+        try:
+            reconcile(repo, store, parent or None, args.dry_run)
+        except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError) as error:
+            detail = getattr(error, "stderr", "") or ""
+            print(f"{repo}: {error} {detail.strip()}", file=sys.stderr)
+            failed = True
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

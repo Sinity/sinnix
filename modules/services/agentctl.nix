@@ -183,12 +183,20 @@ mkServiceModule {
           }) cfg.pools;
           # Only transient devkit test data uses the unit's private mount.
           test_tmpfs = {
+            # `check` reproduces `gate_check`, so it runs in the same environment.
             polylogue = [
               "gate_check"
+              "check"
               "focused"
             ];
-            sinex = [ "gate_check" ];
-            polylogue_sinex_common = [ "gate_check" ];
+            sinex = [
+              "gate_check"
+              "check"
+            ];
+            polylogue_sinex_common = [
+              "gate_check"
+              "check"
+            ];
           };
           operations = cfg.operations;
         }
@@ -205,6 +213,35 @@ mkServiceModule {
       );
     in
     lib.mkMerge [
+      # Products check light before merge and run full suites on their default
+      # branch on a schedule. A failing workflow there becomes a Beads issue
+      # in the product's store, updated by later failures and closed when the
+      # workflow passes again.
+      (lib.sinnix.mkScheduledJob
+        {
+          unitName = "ci-failures";
+          description = "File failing default-branch workflows as Beads issues";
+        }
+        {
+          manager = "user";
+          execStart =
+            let
+              store = name: dirOf config.sinnix.projects.entries.${name}.taskAuthority.workspace;
+            in
+            lib.concatStringsSep " " [
+              "${scriptPkgs.ci-failures}/bin/ci-failures"
+              "Sinity/polylogue=${store "polylogue"}"
+              "Sinity/polylogue-sinex-common=${store "polylogue"}"
+              "Sinity/sinex=${store "sinex"}"
+            ];
+          serviceConfig.TimeoutStartSec = "15min";
+          timer = {
+            onCalendar = "hourly";
+            persistent = true;
+            description = "Hourly filing of failing default-branch workflows";
+          };
+        }
+      )
       (lib.sinnix.mkScheduledJob
         {
           unitName = "agentctl-clean-queue";

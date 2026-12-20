@@ -71,12 +71,21 @@ snapshot-bound attempt and verify the digest before using the binary.
 ## Local merge checks
 
 For Polylogue, Sinex and their common repository, devkit-land calls
-`agentctl gate check --project CHECKOUT --commit FULL_SHA --json`.
+`agentctl gate check --project CHECKOUT --commit FULL_SHA --base TIP --json`.
 Use a registered project ID or a linked checkout. The proposal may be an
 unreferenced commit. A queued `gate_check` clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
 locked xtask check in `nix develop` with lock updates disabled and a fresh
-target directory. Products that run nested flake checks pin Nix in the shell.
+target directory.
+
+With `--base` this is the merge check: the base resolves to the merge base
+of the commit and the base, and the check runs with `DEVKIT_TEST_BASE` set
+to it, so each test step runs only the tests the change can affect, and
+with one nextest retry. When only tests failed, a second clone at the merge
+base runs `cargo xtask test` with `DEVKIT_TEST_RERUN` naming the first
+run's JUnit reports, so only those tests run. If every one of them also
+fails there, the check succeeds and the receipt lists them as
+`preexisting`. Without `--base` the check is the whole suite. Products that run nested flake checks pin Nix in the shell.
 The host PATH is excluded. The working copy contributes no changes. The driver
 rechecks the source after execution. This is for trusted local development
 repositories. A clean checkout does not sandbox arbitrary third-party code.
@@ -86,7 +95,8 @@ The host creates an Ed25519 key under its private AgentCTL state directory
 (`signing/`, hidden from the check unit). The SSH signature uses namespace
 `agentctl-committed-check-v2` over sorted compact JSON excluding `signature`,
 `digest` and `verified`. The digest is SHA-256 of those same bytes. Receipts
-and per-job JUnit directories live under `gates/PROJECT/COMMIT/` there.
+(one per merge base, or `full`) and per-job JUnit directories live under
+`gates/PROJECT/COMMIT/` there.
 Neither the key nor reports belong in a checkout or PR.
 
 Exit zero requires a verified signature for the exact project, commit, tree
@@ -96,7 +106,13 @@ returned for that commit until an explicit `--fresh` request. An incomplete
 attempt can run again. Exit 4 reports an unsigned failure or incomplete run.
 Use `job logs TASK_ID --job-id JOB_ID` and `junit_path`
 for attribution when available. `job get TASK --json` exposes `gate_commit`
-for reproduction even if the original checkout has moved.
+and `gate_base` for reproduction even if the original checkout has moved.
+
+The hourly `ci-failures` user timer reads the newest completed scheduled or
+push run of each default-branch workflow of these repositories. A failure
+opens a Beads issue in the product's store (external reference
+`ci:OWNER/REPO/FILE`, label `ci-master`) or notes the run on the open one;
+a later pass closes it.
 
 ## Finite jobs
 
@@ -504,8 +520,9 @@ caller set it. The unit enforces any applicable execution deadline.
 Every job gets one directory of its own, `/mnt/nvme-1tb/development/scratch/agentctl/<ref>`
 (mode 0700), exported as `AGENTCTL_SCRATCH`, `DEVKIT_SCRATCH` and `TMPDIR`.
 Build outputs and durable test data stay on disk. For committed merge
-checks and Polylogue focused tests, the service gives devkit a private
-tmpfs at `/dev/shm` via `DEVKIT_SCRATCH`. Transient test databases count against the unit memory
+checks, the `check` operations that reproduce them, and Polylogue focused
+tests, the service gives devkit a private tmpfs at `/dev/shm` via
+`DEVKIT_SCRATCH`. Transient test databases count against the unit memory
 limit and disappear with the mount namespace. Cargo targets, durable
 test directories and retained JUnit reports remain on disk.
 The unit removes it when it ends, however it ends: its `ExecStopPost` runs

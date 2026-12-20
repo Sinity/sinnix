@@ -41,7 +41,9 @@ def proposal(project_root):
     )
     (project_root / "marker").write_text("dirty")
     (project_root / "untracked").touch()
-    return SimpleNamespace(project=str(project_root), commit=commit, fresh=False)
+    return SimpleNamespace(
+        project=str(project_root), commit=commit, base=None, fresh=False
+    )
 
 
 def test_host_signature_and_reuse(config, proposal, monkeypatch):
@@ -60,7 +62,9 @@ def test_host_signature_and_reuse(config, proposal, monkeypatch):
     signed = gate.check(config, proposal)
     assert signed["verified"] and signed["commit"] == proposal.commit
     assert gate.check(config, proposal) == signed and len(calls) == 1
-    receipt = config.state_dir / "gates" / "sinex" / proposal.commit / "receipt-v2.json"
+    receipt = (
+        config.state_dir / "gates" / "sinex" / proposal.commit / "receipt-v3-full.json"
+    )
     receipt.write_text(json.dumps(dict(signed, signature="invalid")))
     with pytest.raises(gate.job_queries.JobError, match="verification"):
         gate.check(config, proposal)
@@ -103,6 +107,7 @@ exit {code}
             proposal.commit,
             expected["tree"],
             expected["lock_sha256"],
+            "",
             tmp_path / "reports",
         )
         == code
@@ -142,3 +147,63 @@ def test_verdict_requires_matching_unit_and_result(
     record = gate.run(config, project, identity, config.state_dir)
     assert record["outcome"] == expected
     assert (record["task_id"], record["job_id"]) == (1, "fixture")
+
+
+def test_merge_check_reruns_only_failed_tests_at_the_merge_base(
+    config, proposal, tmp_path, monkeypatch, capfd
+):
+    """A test that also fails at the merge base is not the change's failure;
+    one that passes there is. Only the failed tests run at the base."""
+    master = subprocess.check_output(
+        ["git", "-C", proposal.project, "rev-parse", "HEAD"], text=True
+    ).strip()
+    project, expected = gate.identity(
+        config, proposal.project, proposal.commit, master
+    )
+    assert expected["base"] == master
+    script = tmp_path / "nix"
+    script.write_text("""#!/bin/sh
+set -eu
+case "$*" in
+*"gate cargo run --locked --quiet -p xtask -- check")
+  test "$DEVKIT_TEST_BASE" = "$EXPECTED_BASE" && test "$NEXTEST_RETRIES" = 1 || exit 33
+  cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
+<testsuites><testsuite name="pkg"><testcase name="old"><failure/></testcase>
+<testcase name="$NEW"><failure/></testcase><testcase name="ok"/></testsuite></testsuites>
+XML
+  code=100 ;;
+*"gate cargo run --locked --quiet -p xtask -- test")
+  test -z "${DEVKIT_TEST_BASE:-}" && test -d "$DEVKIT_TEST_RERUN" || exit 34
+  test "$(git rev-parse HEAD)" = "$EXPECTED_BASE" || exit 35
+  cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
+<testsuites><testsuite name="pkg"><testcase name="old"><failure/></testcase>
+<testcase name="new"/></testsuite></testsuites>
+XML
+  code=100 ;;
+*) exit 32 ;;
+esac
+echo $code > "$GATE_STATUS"
+exit $code
+""")
+    script.chmod(0o755)
+    monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
+    monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
+    monkeypatch.setenv("EXPECTED_BASE", master)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
+    arguments = (
+        project.root,
+        proposal.commit,
+        expected["tree"],
+        expected["lock_sha256"],
+        master,
+        tmp_path / "reports",
+    )
+    monkeypatch.setenv("NEW", "old")
+    assert gate_check.check(*arguments) == 0
+    result = json.loads(capfd.readouterr().out)
+    assert result["exit_code"] == 0 and result["preexisting"] == ["pkg old"]
+    subprocess.run(["rm", "-rf", str(tmp_path / "source")], check=True)
+    monkeypatch.setenv("NEW", "new")
+    assert gate_check.check(*arguments) == 100
+    result = json.loads(capfd.readouterr().out)
+    assert result["exit_code"] == 100 and result["preexisting"] == []

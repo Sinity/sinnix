@@ -239,6 +239,10 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     )
     check.add_argument("--project", required=True)
     check.add_argument("--commit", required=True)
+    check.add_argument(
+        "--base",
+        help="merge check: lint, build and the tests affected since the merge base with this commit",
+    )
     check.add_argument("--fresh", action="store_true")
     _output_arguments(check)
     verbs.add_parser("completion", help="emit shell completion code").add_argument(
