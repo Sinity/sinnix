@@ -63,6 +63,7 @@ class DirectApiTest(unittest.TestCase):
         with (
             patch.dict(
                 self.main.__globals__,
+                ANTHROPIC_KEY_FILE=Path(self.temp.name) / "claude-key",
                 CAPTURE_DIR=Path(self.temp.name) / "direct-llm-api",
             ),
             patch.dict(
@@ -93,6 +94,25 @@ class DirectApiTest(unittest.TestCase):
             stdout.buffer.getvalue(),
             [json.loads(line)["payload"] for line in capture.splitlines()],
         )
+
+    def test_router_decisions(self):
+        body = b'{"answers":{"action":{"choice":"copy"}}}'
+        code, _, rows = self.call(
+            "router-decisions",
+            {"model": "fixture", "state": "copy"},
+            [(200, len(body), body)],
+            environment={"OPENROUTER_API_KEY": "router-secret"},
+        )
+        self.assertEqual(code, 0)
+        path, headers, _ = self.server.requests[0]
+        self.assertEqual(path, "/api/v1/decisions")
+        self.assertEqual(headers["Authorization"], "Bearer router-secret")
+        self.assertNotIn("router-secret", str(rows))
+
+    def test_rotation_reaches_existing_sessions(self):
+        (Path(self.temp.name) / "claude-key").write_text("fresh-fixture")
+        self.call("messages", {"model": "fixture"}, [(200, 2, b"{}")])
+        self.assertEqual(self.server.requests[0][1]["x-api-key"], "fresh-fixture")
 
     def test_responses_retry_and_capture(self):
         error = b'{"error":"busy"}'

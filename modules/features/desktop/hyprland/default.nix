@@ -334,6 +334,12 @@ in
 
           services.hyprpaper.enable = lib.mkForce false;
 
+          # Only public labels may leave the desktop during an explicit lookup.
+          # Never send commands, paths or dynamic bindings.
+          xdg.configFile."hypr/shortcut-labels.json".text = builtins.toJSON (
+            map (binding: (builtins.elemAt binding._args 2).description) currentBindings
+          );
+
           xdg.configFile."hypr/shaders" = {
             source = config.lib.file.mkOutOfStoreSymlink "${repoRoot}/dots/hypr/shaders";
             force = true;

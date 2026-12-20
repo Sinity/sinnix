@@ -179,6 +179,18 @@ class AllowanceTests(unittest.TestCase):
         self.assertEqual(meter("Claude", reading, self.now)["summary"], "7d 100%")
         self.assertTrue(meter("Claude", reading, self.now + 60)["stale"])
 
+    def test_visible_grants(self):
+        grant = self.module["grant"]
+        header = "Received\tState\tBalance\tExpires\n"
+        old = "Dec 1\tInactive\t$0.00 / $40.00\t-\n"
+        fresh = "Jan 1\tActive\t$11.00 / $20.00\tFeb 1\n"
+        self.assertEqual(grant("openai", header + old + fresh), "$11.00 active grants")
+        self.assertEqual(grant("openai", header), "Check billing page")
+        self.assertEqual(
+            grant("claude", "$8.50 promotional credit available"), "$8.50 promotional"
+        )
+        self.assertEqual(grant("claude", "Sign in"), "Check billing page")
+
     def test_api_partial_cost_and_unavailable(self):
         usage = self.module["api_usage"]
         row = {"provider": "openai", "calls": 3, "priced": 2, "cost": 1230000000}

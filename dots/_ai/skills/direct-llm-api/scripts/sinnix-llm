@@ -27,7 +27,9 @@ from sinnix_capture import CaptureWriter
 CAPTURE_DIR_VARIABLE = "SINNIX_LLM_CAPTURE_DIR"
 CAPTURE_DIR = Path("/realm/activity/shared/direct-llm-api")
 OPENAI_KEY_FILE = Path("/run/agenix/openai-api-key")
+ANTHROPIC_KEY_FILE = Path("/run/agenix/anthropic-api-key")
 ENDPOINTS = {
+    "router-decisions": ("openrouter.ai", "/api/v1/decisions"),
     "responses": ("api.openai.com", "/v1/responses"),
     "messages": ("api.anthropic.com", "/v1/messages"),
     "decisions": ("api.openai.com", "/v1/decisions"),
@@ -60,7 +62,12 @@ def caller_from_environment():
 
 
 def credential(endpoint):
+    if endpoint == "router-decisions":
+        return os.environ.get("OPENROUTER_API_KEY", "").strip()
     if endpoint == "messages":
+        # A long-lived agent's login environment can predate a key rotation.
+        if ANTHROPIC_KEY_FILE.is_file():
+            return ANTHROPIC_KEY_FILE.read_text().strip()
         return os.environ.get("ANTHROPIC_API_KEY_MANUAL", "").strip()
     # Local Hermes profiles put a loopback token in OPENAI_API_KEY.
     if os.environ.get("OPENAI_BASE_URL", "").rstrip("/") not in {
@@ -169,6 +176,7 @@ def send(args, body, key):
         secret.encode("utf-8")
         for secret in (
             key,
+            os.environ.get("OPENROUTER_API_KEY", "").strip(),
             os.environ.get("OPENAI_API_KEY", "").strip(),
             os.environ.get("ANTHROPIC_API_KEY_MANUAL", "").strip(),
         )
@@ -305,6 +313,8 @@ def main():
                 if args.endpoint == "messages"
                 else "OPENAI_API_KEY"
             )
+            if args.endpoint == "router-decisions":
+                name = "OPENROUTER_API_KEY"
             parser.error(f"{name} is unavailable for the direct provider endpoint")
         if not key.isascii() or any(ord(char) < 33 or ord(char) > 126 for char in key):
             parser.error("API credential is malformed")

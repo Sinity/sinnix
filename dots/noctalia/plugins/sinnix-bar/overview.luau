@@ -53,6 +53,20 @@ local function refreshClaude()
   if not noctalia.runAsync("sinnix-allowance --refresh", done, 8000) then done({exitCode = 1}) end
 end
 
+local grants = {}
+local checking = false
+local function readGrants()
+  if checking then return end
+  checking = true
+  render()
+  local function finish(result)
+    checking = false
+    grants = (result.exitCode == 0 and noctalia.json.decode(result.stdout)) or {}
+    if open then render() end
+  end
+  if not noctalia.runAsync("sinnix-allowance --billing", finish, 20000) then finish({exitCode = 1}) end
+end
+
 local function attempt(provider)
   local result = (api.attempts or {})[provider]
   if not result then return label("No recent result seen", "on_surface_variant", 12) end
@@ -87,6 +101,55 @@ local page = nil
 local function selectPage(name)
   page = name
   render()
+end
+
+local question = ""
+local answer = {}
+local request = nil
+local function ask()
+  if request or not question:match("%S") then return end
+  local mine = {}
+  request = mine
+  answer = {}
+  render()
+  local function finish(result)
+    if request ~= mine then return end
+    request = nil
+    answer = (result.exitCode == 0 and noctalia.json.decode(result.stdout)) or { message = "Lookup unavailable" }
+    if open then render() end
+  end
+  if not noctalia.runAsync({ "sinnix-overview", "ask", question }, finish, 12000) then finish({exitCode = 1}) end
+end
+
+local function finder()
+  local rows = {
+    line({
+      action("Back", "Return to overview", function() selectPage(nil) end),
+      label("Find a shortcut", "primary", 20),
+      launcher("Local   /k", "k", "Search offline"),
+    }),
+    label("Describe what you want to do", "on_surface", 16),
+    ui.input({
+      key = "goal", value = question, focus = true, placeholder = "Copy words from a picture",
+      onChange = function(value)
+        question = value
+        if request or answer.label or answer.message then request = nil answer = {} render() end
+      end,
+    }),
+    label("Only Ask sends your text and public shortcut labels.", "on_surface_variant", 13),
+    label("OpenRouter · Gemini Decision 2 · metered and logged locally", "on_surface_variant", 13),
+    action(request and "Looking up…" or "Ask OpenRouter", "Suggest a key without running it", ask, "primary"),
+  }
+  if answer.label then
+    table.insert(rows, card({
+      label("Suggested action", "primary", 15),
+      label(answer.label, "on_surface", 15),
+      action("Show shortcut", "Search active keys. Enter copies the chord.", {
+        "noctalia", "msg", "panel-open", "launcher", "/k " .. answer.label,
+      }),
+    }))
+  elseif answer.message then table.insert(rows, label(answer.message)) end
+  return ui.column({ gap = 15, padding = 22 }, rows)
 end
 
 local function details(name)
@@ -129,9 +192,10 @@ local function statusRow(name, item)
 end
 
 render = function()
+  if page == "Ask" then panel.render(finder()) return end
   if page then panel.render(details(page)) return end
   local usage, archive = data.usage or {}, data.archive or {}
-  panel.render(ui.column({ gap = 12, padding = 18 }, {
+  panel.render(ui.column({ gap = 9, padding = 16 }, {
     line({
       label("Sinnix", "primary", 23),
       label("Super + I    ·    " .. (data.time or "Reading…"), "on_surface_variant", 13),
@@ -145,17 +209,22 @@ render = function()
       line({ meter("Codex", usage.codex), meter("Claude", usage.claude) }),
     }),
     card({
-      label("Direct API   ·   " .. (api.period or "Reading local estimates…"), "on_surface_variant", 13),
+      line({
+        label("API   ·   " .. (api.period or "Reading local estimates…"), "on_surface_variant", 12),
+        action(checking and "Reading…" or "Read grants", "Read balances from open Chrome billing tabs", readGrants),
+      }),
       line({
         ui.column({ gap = 4 }, {
-          action("OpenAI credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.openai.com/settings/organization/billing/overview"),
+          action("OpenAI credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.openai.com/settings/organization/billing/credit-grants"),
           label(api.openai or "—", "on_surface", 13),
           attempt("openai"),
+          label(grants.openai or " ", "primary", 13),
         }),
         ui.column({ gap = 4 }, {
           action("Claude credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.claude.com/spending/billing"),
           label(api.claude or "—", "on_surface", 13),
           attempt("claude"),
+          label(grants.claude or " ", "primary", 13),
         }),
       }),
     }),
@@ -175,7 +244,10 @@ render = function()
       launcher("History   /b", "b", "Chrome history and bookmarks"),
       launcher("Actions   /s", "s", "Search desktop actions"),
     }),
-    label("Super + E   Files     ·     Super + Shift + /   All searches", "on_surface_variant", 13),
+    line({
+      label("Super + E   Files   ·   Super + Shift + /   Searches", "on_surface_variant", 12),
+      action("How do I…", "Optional online shortcut finder", function() selectPage("Ask") end),
+    }),
   }))
 end
 
@@ -193,7 +265,9 @@ readApi = function()
 end
 
 function onOpen(context)
-  page = if sources[context] then context else nil
+  page = if context == "Ask" or sources[context] then context else nil
+  question, answer, request = "", {}, nil
+  grants = {}
   open = true
   data = noctalia.state.get("sinnix-bar.overview") or {}
   render()
@@ -202,6 +276,7 @@ function onOpen(context)
 end
 
 function onClose()
+  question, answer, request = "", {}, nil
   open = false
 end
 

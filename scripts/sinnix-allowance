@@ -9,6 +9,8 @@ import datetime as dt
 import heapq
 import json
 import math
+import re
+from decimal import Decimal
 import os
 from pathlib import Path
 import subprocess
@@ -221,6 +223,66 @@ def api_usage(now):
         }
 
 
+BILLING = {
+    "openai": "https://platform.openai.com/settings/organization/billing/credit-grants",
+    "claude": "https://platform.claude.com/spending/billing",
+}
+
+
+def grant(provider, text):
+    # Only named fields in a visible ledger. Missing, changed or translated
+    # tables cannot be interpreted as an empty balance.
+    if provider == "claude":
+        match = re.search(r"\$([\d,.]+) promotional credit available", text)
+        if match:
+            return f"${match[1]} promotional"
+    elif "Received\tState\tBalance\tExpires" in text:
+        states = re.findall(r"^.+?\t(\w+)\t\$([\d,.]+) / \$[\d,.]+\t", text, re.M)
+        if states and all(state in {"Active", "Inactive"} for state, _ in states):
+            amount = sum(
+                Decimal(value.replace(",", ""))
+                for state, value in states
+                if state == "Active"
+            )
+            return f"${amount:,.2f} active grants"
+    return "Check billing page"
+
+
+def billing():
+    """Read already-open billing pages on request. No background login or polling."""
+    result = dict.fromkeys(BILLING, "Open billing first")
+    try:
+        rows = subprocess.check_output(
+            ["sinnix-chrome-control", "list-tabs"], text=True, timeout=4
+        )
+        for name, url in BILLING.items():
+            tabs = [
+                row.split("\t")[0]
+                for row in rows.splitlines()
+                if row.endswith("\t" + url + "\tpage")
+            ]
+            if len(tabs) > 1:
+                result[name] = "Multiple billing tabs"
+            elif tabs:
+                # Recheck the URL in the same UI read. Return no page text on navigation.
+                js = f"location.href === {json.dumps(url)} ? document.body.innerText : ''"
+                raw = subprocess.check_output(
+                    ["sinnix-chrome-control", "evaluate", tabs[0], "--js", js],
+                    text=True,
+                    timeout=6,
+                )
+                result[name] = grant(name, raw)
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        TypeError,
+        ArithmeticError,
+    ):
+        result = dict.fromkeys(BILLING, "Browser unavailable")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -234,7 +296,15 @@ def main():
         action="store_true",
         help="request a current reading from claude-quota",
     )
+    mode.add_argument(
+        "--billing",
+        action="store_true",
+        help="read visible grants from open billing tabs",
+    )
     args = parser.parse_args()
+    if args.billing:
+        print(json.dumps(billing()))
+        return
     if args.api:
         now = time.time()
         print(json.dumps(dict(api_usage(now), attempts=last_attempts(now))))

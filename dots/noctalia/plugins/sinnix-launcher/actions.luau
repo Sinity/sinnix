@@ -4,6 +4,13 @@
 
 ACTIONS = {
   {
+    id = "how",
+    title = "How do I… find a shortcut by describing a task",
+    subtitle = "Optional OpenRouter lookup   ·   /k for local search",
+    glyph = "keyboard",
+    command = "noctalia msg panel-open sinity/sinnix-bar:overview Ask",
+  },
+  {
     id = "overview",
     title = "System health, subscriptions and API credits",
     subtitle = "Super + I   ·   Codex, Claude, quotas, Sinex and Polylogue",

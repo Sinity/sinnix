@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import grp
 import pwd
+from pathlib import Path
 import json
 import os
 import subprocess
@@ -51,7 +52,7 @@ def host(data):
         else "Health unavailable"
     )
     return dict(
-        summary=f"{len(failed)} failed units",
+        summary=f"{len(failed)} failed unit" + ("" if len(failed) == 1 else "s"),
         lines=lines,
         detail=detail,
         alert=bool(failed or lanes or not health["available"]),
@@ -89,7 +90,7 @@ def archive(data):
         f"{store['messages']:,} messages · {store['search_pending']:,} awaiting search"
     )
     return dict(
-        summary=f"{state} · {problems} problems",
+        summary=f"{state} · {problems} problem" + ("" if problems == 1 else "s"),
         detail=detail,
         alert=bool(problems),
         lines=lines,
@@ -160,7 +161,69 @@ def read(spec):
     return dict(summary="Unavailable", detail="Open the client for details", alert=True)
 
 
+def suggest(goal):
+    """Return a declared label, never a dispatcher or a model-authored command."""
+    if not 1 <= len(goal.strip()) <= 240:
+        return {"message": "Use 1–240 characters."}
+    try:
+        config = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config"))
+        labels = json.loads((config / "hypr/shortcut-labels.json").read_text())
+        live = json.loads(
+            subprocess.check_output(["hyprctl", "binds", "-j"], timeout=2)
+        )
+        available = {row["description"] for row in live}
+        choices = {f"k{i}": text for i, text in enumerate(labels) if text in available}
+        if not choices:
+            return {"message": "No active shortcuts found. Try /k."}
+        payload = {
+            "model": "google/gemini-decision-2",
+            "state": "Find the shortcut for this desktop goal. Choose none if it is ambiguous or unsupported. Goal: "
+            + goal,
+            "questions": {
+                "key": {
+                    "type": "choice",
+                    "instructions": "Which one action directly accomplishes the goal?",
+                    "criteria": {
+                        **choices,
+                        "none": "No matching shortcut or unclear intent",
+                    },
+                }
+            },
+        }
+        command = [
+            str(Path.home() / ".local/bin/sinnix-llm"),
+            "router-decisions",
+            "--timeout",
+            "6",
+        ]
+        response = subprocess.run(
+            command,
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            timeout=9,
+            check=True,
+        )
+        answer = json.loads(response.stdout)["answers"]["key"]
+        key = answer["choice"]
+        if key not in choices or answer["probabilities"].get(key, 0) < 0.65:
+            return {"message": "No clear match. Try /k or rephrase."}
+        return {"label": choices[key]}
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        return {"message": "Lookup unavailable. Local search still works."}
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "ask":
+        print(json.dumps(suggest(sys.argv[2])))
+        sys.exit(0)
     if sys.argv[1:] == ["sinex"]:
         command = sinex_command()
         os.execvp(command[0], command)

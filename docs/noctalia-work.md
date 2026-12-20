@@ -48,3 +48,14 @@ recent consumption, which can change sharply during a large import.
 | Super + E | | Skwir. Add Shift for Downloads. |
 | Super + D | `/s` | Desktop actions, including direct searches for Sinex, Polylogue and system health |
 | Super + D | `/b` | Bookmarks and browser history |
+
+**Read grants** reads the visible billing tables in already-open Chrome
+tabs. Open the two credit links once, sign in if necessary, return to the
+overview and press Read grants. The numbers describe the organizations
+selected in those tabs. They clear on reopening the panel.
+
+**How do I…** offers a metered OpenRouter lookup. Only pressing **Ask
+OpenRouter** sends the text and matching public binding descriptions.
+The question and response are captured by the normal direct API client.
+The result can open local key search. It cannot execute the suggested
+action. Use **Super + /** for private, local search.
