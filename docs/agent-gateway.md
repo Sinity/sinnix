@@ -86,10 +86,14 @@ operator's full power: reads, writes and jobs, with no read-only mode or
 per-caller permissions. `actor` labels audit records; it does not select a
 role. The configured project scope narrows repository discovery and project
 actions, while host-file and shell tools retain their own action contracts.
-Remote shells and jobs run in the operator's environment, including API keys
-and tokens. Those values stay on the host: agentctl keeps them out of launch
-inputs and masks them in logs, the gateway redacts them from audit rows and call
-logs, job state is mode 0700, and launch inputs are excluded from backups.
+Remote shells and jobs run in the operator's environment. That environment
+holds no agenix secret: each tool receives its key at launch
+(`modules/lib/secret-wrapper.nix`; `with-secrets NAME -- COMMAND` for a
+command run by hand), and the operator-readable `/run/agenix` files stay within
+the gateway's full power. A key a command does hold stays on the host:
+agentctl keeps such values out of launch inputs and masks them in logs, the
+gateway redacts them from audit rows and call logs, job state is mode 0700, and
+launch inputs are excluded from backups.
 
 The tunnel request header supplies the `wfr_...` run label. Bead actors use
 `sinnix-gateway:operator:<run>`; declared and shell jobs retain `actor` and

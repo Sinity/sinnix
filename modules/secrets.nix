@@ -4,8 +4,15 @@
 # secret names to agenix ciphertext paths. This module never scans a private
 # directory, so pure public evaluations use an explicit empty fixture instead
 # of silently discovering no secrets.
+#
+# No secret is exported to login shells or the user manager: every value in
+# an environment is one a process, shell snapshot or transcript can copy. A
+# tool receives the secrets it uses at its own launch, through
+# modules/lib/secret-wrapper.nix, which reads `envNames` and `paths` below;
+# `with-secrets NAME... -- COMMAND` does the same for a command run by hand.
 {
   lib,
+  pkgs,
   config,
   secretDeclarations,
   ...
@@ -21,27 +28,43 @@ let
   # here only makes its conventional /run/agenix path available during pure
   # evaluation; it does not declare a secret or assert that ciphertext exists.
   runtimeSecretContracts = [
+    "airvpn-seed-key"
+    "airvpn-seed-psk"
     "assemblyai-api-key"
+    "borg-passphrase"
     "cohere-api-key"
+    "configstore-update-notifier"
+    "context7-api-key"
     "deepgram-api-key"
+    "factorio-token"
     "firecrawl-api-key"
+    "github-runner-polylogue-token"
+    "mail-app-password"
+    "open-webui-password"
     "openai-api-key"
     "openai-tunnel-id"
     "openai-tunnel-runtime-key"
-    "open-webui-password"
     "phone-authorized-key"
     "private-project-catalog"
+    "pypi-recovery-codes"
+    "router-authorized-key"
+    "router-sinnix-prime-mac"
+    "sinex-nats-polylogue"
+    "sinex-nats-session"
+    "sinex-nats-shell"
+    "tailscale-authkey"
     "voyage-api-key"
+    "wifi-psk"
   ];
 
   # Declarative per-secret overrides. Any secret NOT listed here falls back to
-  # the defaults below (owner = username, mode = "0400", exportEnv = true).
-  # Add a special-cased secret by adding one attrset entry -- no control flow.
+  # the defaults below (owner = username, mode = "0400", the variable name
+  # derived from the secret name). Add a special-cased secret by adding one
+  # attrset entry -- no control flow.
   secretMeta = {
     "proton-openai-wireguard" = {
       owner = "root";
       group = "root";
-      exportEnv = false;
     };
     "github-token" = {
       group = "nixbld";
@@ -53,61 +76,31 @@ let
     "sinex-nats-daemon" = {
       owner = "root";
       group = "root";
-      exportEnv = false;
     };
-    "sinex-nats-session".exportEnv = false;
-    "sinex-nats-polylogue".exportEnv = false;
-    "sinex-nats-shell".exportEnv = false;
     ${userPasswordSecret} = {
       owner = "root";
       group = "root";
-      exportEnv = false;
     };
     "root-password" = {
       owner = "root";
       group = "root";
-      exportEnv = false;
     };
-    "router-sinnix-prime-mac".exportEnv = false;
-    "router-authorized-key".exportEnv = false;
     "phone-authorized-key" = {
       path = "/run/sinnix/authorized_keys/${username}";
       owner = "root";
       group = "root";
       mode = "0444";
-      exportEnv = false;
     };
-    "private-project-catalog".exportEnv = false;
-    "borg-passphrase".exportEnv = false;
     # The restic repositories' password: systemd hands it to Polylogue's
     # backup units and Sinex's as a credential.
     "restic-password" = {
       owner = "root";
       group = "root";
-      exportEnv = false;
     };
-    "configstore-update-notifier".exportEnv = false;
-    "factorio-token".exportEnv = false;
-    "wifi-psk".exportEnv = false;
-    "pypi-recovery-codes".exportEnv = false;
-    # Exporting this to every shell silently overrides Claude Code's
-    # subscription auth for every `claude`/`claude -p` invocation on the host.
-    # API consumers can explicitly opt in using this alternate variable.
+    # ANTHROPIC_API_KEY would override Claude Code's subscription auth for any
+    # `claude` started beneath a tool given this key; API consumers use this
+    # alternate variable.
     "anthropic-api-key".envName = "ANTHROPIC_API_KEY_MANUAL";
-    # An account password with no consumer here; it stays out of login
-    # shells until the operator retires it.
-    "mail-app-password".exportEnv = false;
-    # Retained former runner registration material stays out of login shells.
-    "github-runner-polylogue-token".exportEnv = false;
-    # Read from their files by the services that use them; no interactive
-    # tool needs them in every shell and user service.
-    "tailscale-authkey".exportEnv = false;
-    "airvpn-seed-key".exportEnv = false;
-    "airvpn-seed-psk".exportEnv = false;
-    "openai-tunnel-runtime-key".exportEnv = false;
-    "openai-tunnel-id".exportEnv = false;
-    # The operator's Open WebUI login, kept where the operator can read it.
-    "open-webui-password".exportEnv = false;
   };
 
   secretSpecs = lib.mapAttrs (
@@ -134,35 +127,32 @@ let
     name: (secretMeta.${name} or { }).path or "/run/agenix/${name}"
   );
 
-  mkSecretExport =
-    secretName:
-    let
-      envName =
-        (secretMeta.${secretName} or { }).envName
-          or (lib.toUpper (lib.replaceStrings [ "-" "." ] [ "_" "_" ] secretName));
-      exportEnv = (secretMeta.${secretName} or { }).exportEnv or true;
-    in
-    lib.optionalString exportEnv ''
-      if [[ -r "${secretPaths.${secretName}}" ]]; then
-        export ${envName}="$(<${secretPaths.${secretName}})"
-      fi
-    '';
-
-  secretsExportScript = lib.concatStringsSep "\n" (
-    lib.filter (s: s != "") (map mkSecretExport secretNames)
+  # Every declared secret has the variable a tool conventionally reads.
+  envNames = lib.genAttrs declaredSecretNames (
+    name:
+    (secretMeta.${name} or { }).envName
+      or (lib.toUpper (lib.replaceStrings [ "-" "." ] [ "_" "_" ] name))
   );
+
+  secretWrapper = import ./lib/secret-wrapper.nix {
+    inherit lib pkgs;
+    secrets = {
+      paths = secretPaths;
+      inherit envNames;
+    };
+  };
 in
 {
   options.sinnix.secrets.enable =
-    lib.mkEnableOption "Include agenix-managed secrets and export helpers."
+    lib.mkEnableOption "Include agenix-managed secrets and their launch-time wrapper."
     // {
       default = true;
     };
 
-  options.sinnix.secrets.exportScript = lib.mkOption {
-    type = lib.types.str;
-    description = "Shell function snippet for exporting decrypted agenix secrets to the environment.";
-    default = "";
+  options.sinnix.secrets.envNames = lib.mkOption {
+    type = lib.types.attrsOf lib.types.str;
+    readOnly = true;
+    description = "The environment variable each secret is given as when a launcher passes it to its tool.";
   };
 
   options.sinnix.secrets.paths = lib.mkOption {
@@ -181,7 +171,7 @@ in
       }
     ];
     # mkForce: Ensure these options are authoritative regardless of module import order
-    sinnix.secrets.exportScript = lib.mkForce (if cfg.enable then secretsExportScript else "");
+    sinnix.secrets.envNames = envNames;
     sinnix.secrets.paths = lib.mkForce (if cfg.enable then secretPaths else { });
 
     age = {
@@ -199,19 +189,6 @@ in
       secrets = if cfg.enable then secretSpecs else { };
     };
 
-    environment.etc."profile.d/agenix-secrets.sh" = lib.mkIf (cfg.enable && secretNames != [ ]) {
-      mode = "0444";
-      text = ''
-        # shellcheck shell=bash
-        ${secretsExportScript}
-      '';
-    };
-
-    environment.shellInit = lib.mkIf cfg.enable ''
-      if [ -f /etc/profile.d/agenix-secrets.sh ]; then
-        # shellcheck disable=SC1091
-        . /etc/profile.d/agenix-secrets.sh
-      fi
-    '';
+    environment.systemPackages = lib.mkIf cfg.enable [ secretWrapper.withSecrets ];
   };
 }

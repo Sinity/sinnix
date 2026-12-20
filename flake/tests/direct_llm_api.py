@@ -64,6 +64,8 @@ class DirectApiTest(unittest.TestCase):
             patch.dict(
                 self.main.__globals__,
                 ANTHROPIC_KEY_FILE=Path(self.temp.name) / "claude-key",
+                OPENAI_KEY_FILE=Path(self.temp.name) / "openai-key",
+                OPENROUTER_KEY_FILE=Path(self.temp.name) / "router-key",
                 CAPTURE_DIR=Path(self.temp.name) / "direct-llm-api",
             ),
             patch.dict(

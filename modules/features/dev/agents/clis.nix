@@ -271,6 +271,10 @@ mkFeatureModule {
           };
         }
       ) claudeProfiles;
+      secretWrapper = import ../../../lib/secret-wrapper.nix {
+        inherit lib pkgs;
+        inherit (sinnixCfg) secrets;
+      };
       backends = import ./backends.nix {
         inherit
           lib
@@ -282,6 +286,7 @@ mkFeatureModule {
           sinnixCfg
           user
           ;
+        secretExports = secretWrapper.exports;
       };
       inherit (backends)
         mkClaudeCodeWrapper
@@ -303,11 +308,13 @@ mkFeatureModule {
         piPackage = inputs.pi.packages.${pkgs.stdenv.hostPlatform.system}.pi;
         piPackages = scriptPkgs.pi-packages;
         dotsRoot = sinnixCfg.paths.dotsRoot;
+        secretExports = secretWrapper.exports;
       };
     in
     lib.mkMerge [
       {
-        environment.etc."claude-code/managed-settings.json".source = "${claudeManagedSettings}/managed-settings.json";
+        environment.etc."claude-code/managed-settings.json".source =
+          "${claudeManagedSettings}/managed-settings.json";
         systemd.tmpfiles.rules = [
           "d ${codexStateRoot} 0700 ${user} users -"
           "d ${codexStateRoot}/logs 0700 ${user} users -"

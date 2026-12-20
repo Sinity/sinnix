@@ -12,19 +12,16 @@ if the command is outside your PATH. Pass `--model ID` to override the JSON
 model. Provider JSON goes to stdout, including HTTP error bodies. Capture
 location, call ID, HTTP status and retry notices go to stderr.
 
-Invoking the command opts into metered API use. OpenAI uses
-`OPENAI_API_KEY`. Claude reads the declared Agenix key on each invocation
-so a rotation reaches existing sessions, falling back to
-`ANTHROPIC_API_KEY_MANUAL` on machines without that file. OpenRouter uses
-`OPENROUTER_API_KEY` and a separate balance. Its `router-decisions` command
+Invoking the command opts into metered API use. Each call reads the
+declared Agenix key (`/run/agenix/openai-api-key`, `anthropic-api-key`,
+`openrouter-api-key`), so a rotation reaches existing sessions; shells hold
+no provider keys. On a machine without the file it falls back to
+`OPENAI_API_KEY`, `ANTHROPIC_API_KEY_MANUAL` or `OPENROUTER_API_KEY`.
+OpenRouter has a separate balance. Its `router-decisions` command
 expects `state` and a keyed `questions` object with `criteria` for choices.
 See [OpenRouter Decisions](https://openrouter.ai/docs/guides/features/decisions).
 Never silently reroute between providers.
-The OpenAI command reads the declared Agenix provider key if a local profile
-has replaced the OpenAI base URL. In a shell without the login variables,
-load the declared credential into the command environment only, for example
-`ANTHROPIC_API_KEY_MANUAL="$(cat /run/agenix/anthropic-api-key)" sinnix-llm messages request.json`.
-The OpenAI equivalent uses `OPENAI_API_KEY` and `/run/agenix/openai-api-key`.
+A local profile's loopback `OPENAI_API_KEY` is never sent to OpenAI.
 Keep auth out of payloads, arguments and logs. Send only input authorized
 for the provider and budget. Treat allowance and model access as account-specific.
 

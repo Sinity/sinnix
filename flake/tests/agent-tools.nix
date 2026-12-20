@@ -935,6 +935,7 @@ in
             hermesRuntimePath = "";
             sinnixCfg = { };
             user = "fixture";
+            secretExports = _: "";
           };
         in
         {

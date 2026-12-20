@@ -11,6 +11,18 @@ mkServiceModule {
     { config, ... }:
     let
       runtime = pkgs.callPackage ../../pkgs/sinnix-shell-ai/pkg.nix { };
+      # The assistant's own process gets the provider key at launch; the
+      # interactive shell that starts it does not hold it.
+      launcher =
+        (import ../lib/secret-wrapper.nix {
+          inherit lib pkgs;
+          inherit (config.sinnix) secrets;
+        }).mkSecretWrapper
+          "sinnix-shell-ai"
+          {
+            command = "${runtime}/bin/sinnix-shell-ai";
+            secretNames = [ "openai-api-key" ];
+          };
       polylogue = config.system.build.polylogueCli or null;
       sinex = config.services.sinex.package or null;
       nats = config.services.sinex.nats or { };
@@ -49,7 +61,7 @@ mkServiceModule {
           home.packages = [ runtime ];
           programs.zsh.initContent = lib.mkOrder 1600 ''
             if [[ -n ''${KITTY_WINDOW_ID:-} && ''${SINNIX_SHELL_AI_DISABLE:-0} != 1 ]]; then
-              SINNIX_SHELL_AI_RUNTIME=${runtime}/bin/sinnix-shell-ai
+              SINNIX_SHELL_AI_RUNTIME=${launcher}/bin/sinnix-shell-ai
               ${lib.optionalString (polylogue != null) ''
                 export SINNIX_SHELL_AI_POLYLOGUE=${polylogue}/bin/polylogue
               ''}

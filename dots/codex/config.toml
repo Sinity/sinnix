@@ -18,6 +18,9 @@ plan_mode_reasoning_effort = "high"
 [shell_environment_policy.filters]
 HTTP_PROXY = "exclude"
 HTTPS_PROXY = "exclude"
+# The launcher gives Codex the documentation server's key for its own MCP
+# connection; the commands Codex runs do not get it.
+CONTEXT7_API_KEY = "exclude"
 
 [projects."/home/sinity"]
 trust_level = "trusted"

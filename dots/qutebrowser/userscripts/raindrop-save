@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The token reaches this script at launch, not through the browser's
+# environment (modules/lib/secret-wrapper.nix).
+if [[ -z "${RAINDROP_TOKEN:-}" ]] && command -v with-secrets >/dev/null 2>&1; then
+  exec with-secrets raindrop-token -- "$0" "$@"
+fi
+
 token="${RAINDROP_TOKEN:-}"
 collection="${RAINDROP_COLLECTION:-0}"
 url="${QUTE_URL:-}"

@@ -27,6 +27,7 @@
   scratchTmpPrelude,
   agentRuntimePath,
   dotsRoot,
+  secretExports,
 }:
 let
   jsonFormat = pkgs.formats.json { };
@@ -112,6 +113,8 @@ let
       ${scratchTmpPrelude}
 
       source ${unsetProviderKeys}
+      # The rendered Context7 server header reads this variable.
+      ${secretExports [ "context7-api-key" ]}
 
       export PI_SKIP_VERSION_CHECK=1
       export PI_TELEMETRY=0

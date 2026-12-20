@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The optional token reaches this script at launch, not through the
+# browser's environment (modules/lib/secret-wrapper.nix).
+if [[ -z "${RAINDROP_TOKEN:-}${SINNIX_RAINDROP_LOOKED_UP:-}" ]] &&
+  command -v with-secrets >/dev/null 2>&1; then
+  export SINNIX_RAINDROP_LOOKED_UP=1
+  exec with-secrets 'raindrop-token?' -- "$0" "$@"
+fi
+
 require() {
   if ! command -v "$1" >/dev/null 2>&1; then
     notify-send "research-capture" "Missing dependency: $1"

@@ -1,5 +1,5 @@
-# Generic MCP server tool wrappers: the shared runtime-secret-export builder
-# and Firecrawl MCP wrapper. Plain helper (not a NixOS module), imported
+# Generic MCP server tool wrappers; secrets reach them through
+# modules/lib/secret-wrapper.nix. Plain helper (not a NixOS module), imported
 # directly by mcp.nix's configFn rather than picked up by auto-import.
 {
   lib,
@@ -9,39 +9,18 @@
   inputs,
 }:
 let
-  firecrawlSecretPath = lib.attrByPath [ "sinnix" "secrets" "paths" "firecrawl-api-key" ] null config;
-  mkRuntimeSecretExports =
-    secretEnv:
-    lib.concatStringsSep "\n" (
-      lib.mapAttrsToList (envName: secretPath: ''
-        if [ -z "''${${envName}:-}" ] && [ -r ${secretPath} ]; then
-          export ${envName}="$(<${secretPath})"
-        fi
-      '') secretEnv
-    );
-  mkMcpWrapper =
-    name:
-    {
-      command,
-      args ? [ ],
-      runtimeEnv ? { },
-      runtimeSecretEnv ? { },
-    }:
-    pkgs.writeShellScriptBin name ''
-      set -euo pipefail
-      ${lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (envName: value: "export ${envName}=${lib.escapeShellArg value}") runtimeEnv
-      )}
-      ${mkRuntimeSecretExports runtimeSecretEnv}
-      exec ${lib.escapeShellArgs ([ command ] ++ args)} "$@"
-    '';
-  mcpFirecrawlBin = mkMcpWrapper "mcp-firecrawl" {
+  inherit
+    (import ../../../lib/secret-wrapper.nix {
+      inherit lib pkgs;
+      inherit (config.sinnix) secrets;
+    })
+    mkSecretWrapper
+    ;
+  mcpFirecrawlBin = mkSecretWrapper "mcp-firecrawl" {
     command = "${scriptPkgs.mcp-firecrawl}/bin/mcp-firecrawl";
-    runtimeSecretEnv = lib.optionalAttrs (firecrawlSecretPath != null) {
-      FIRECRAWL_API_KEY = firecrawlSecretPath;
-    };
+    secretNames = [ "firecrawl-api-key" ];
   };
-  mcpLynchpinBin = mkMcpWrapper "mcp-lynchpin" {
+  mcpLynchpinBin = mkSecretWrapper "mcp-lynchpin" {
     command = "${scriptPkgs.lynchpin-python}/bin/lynchpin-python";
     args = [
       "-m"
@@ -49,7 +28,7 @@ let
     ];
     # A managed launcher must not inherit retired roots from an older session.
     # Foundation owns these paths; standalone source overrides stay separate.
-    runtimeEnv = {
+    env = {
       inherit (config.environment.variables)
         LYNCHPIN_REPO_ROOT
         SINEX_ROOT
@@ -98,8 +77,6 @@ let
 in
 {
   inherit
-    mkRuntimeSecretExports
-    mkMcpWrapper
     mcpFirecrawlBin
     mcpLynchpinBin
     mcpPolylogueBin

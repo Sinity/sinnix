@@ -73,8 +73,9 @@ in
               assertion =
                 config.age.secrets.github-token.group == "nixbld"
                 && config.age.secrets.github-token.mode == "0440"
-                && lib.hasInfix "GITHUB_TOKEN" config.sinnix.secrets.exportScript;
-              message = "an explicit declaration must preserve specialized permissions and exports";
+                && config.sinnix.secrets.envNames.github-token == "GITHUB_TOKEN"
+                && config.sinnix.secrets.envNames.anthropic-api-key == "ANTHROPIC_API_KEY_MANUAL";
+              message = "an explicit declaration must preserve specialized permissions and variable names";
             }
           ];
         })
@@ -82,8 +83,83 @@ in
           specialArgs.secretDeclarations = {
             fixture.file = syntheticCiphertext;
             github-token.file = syntheticCiphertext;
+            anthropic-api-key.file = syntheticCiphertext;
+            context7-api-key.file = syntheticCiphertext;
           };
         };
+      # Everything a login shell or the user manager starts from: no secret
+      # file may be read into it (modules/lib/secret-wrapper.nix is the route).
+      loginEnvironmentSources =
+        config:
+        let
+          etcText =
+            name: entry:
+            lib.optionalString (
+              lib.elem name [
+                "profile"
+                "bashrc"
+                "zshenv"
+                "zprofile"
+                "zshrc"
+                "set-environment"
+              ]
+              || lib.hasPrefix "profile.d/" name
+            ) (if entry.text or null == null then "" else entry.text);
+          home = config.home-manager.users.${config.sinnix.user.name};
+          homeText =
+            name: entry:
+            lib.optionalString (lib.elem name [
+              ".profile"
+              ".bashrc"
+              ".bash_profile"
+              ".zshenv"
+              ".zshrc"
+              ".zprofile"
+            ]) (if entry.text or null == null then "" else entry.text);
+          values = attrs: lib.concatStringsSep "\n" (map toString (lib.attrValues attrs));
+        in
+        lib.concatStringsSep "\n" (
+          lib.mapAttrsToList etcText config.environment.etc
+          ++ lib.mapAttrsToList homeText home.home.file
+          ++ [
+            config.environment.shellInit
+            config.environment.loginShellInit
+            config.environment.interactiveShellInit
+            (values config.environment.variables)
+            (values config.environment.sessionVariables)
+            (values config.systemd.globalEnvironment)
+            (values home.home.sessionVariables)
+            (values home.systemd.user.sessionVariables)
+          ]
+        );
+      shellEnvSpec = secretSpec // {
+        name = "agent-shell-env-has-no-secret-values";
+        assertions =
+          config:
+          let
+            sources = loginEnvironmentSources config;
+            secretPaths = lib.attrValues (
+              lib.filterAttrs (name: _: config.age.secrets ? ${name}) config.sinnix.secrets.paths
+            );
+          in
+          [
+            {
+              assertion =
+                !(lib.hasInfix "/run/agenix" sources) && !(lib.any (path: lib.hasInfix path sources) secretPaths);
+              message = "a login shell or the user manager reads an agenix secret into its environment";
+            }
+            {
+              assertion = !(config.environment.etc ? "profile.d/agenix-secrets.sh");
+              message = "the shell-wide secret export must stay retired";
+            }
+            {
+              assertion = lib.elem "with-secrets" (
+                map (package: package.pname or package.name or "") config.environment.systemPackages
+              );
+              message = "with-secrets must be installed for commands run by hand";
+            }
+          ];
+      };
       duplicateSpec = mkFeatureTest {
         name = "duplicate-dotfile-owner";
         feature = "sinnix.features.cli.polylogue.enable";
@@ -237,6 +313,7 @@ in
       };
       dotfiles = evalTestSpec system dotfileSpec;
       secrets = evalTestSpec system secretSpec;
+      shellEnv = evalTestSpec system shellEnvSpec;
       rejected =
         spec:
         !(builtins.tryEval (builtins.deepSeq (evalTestSpec system spec).config.assertions true)).success;
@@ -342,6 +419,55 @@ in
         test ${if loadedSecretDeclarations.fixture.file == syntheticCiphertext then "1" else "0"} = 1
         touch "$out"
       '';
+      checks.agent-shell-env-has-no-secret-values =
+        pkgs.runCommand "sinnix-agent-shell-env-has-no-secret-values" { }
+          ''
+            test ${if shellEnv.config ? age then "1" else "0"} = 1
+            touch "$out"
+          '';
+      # The launch-time route: a wrapper and `with-secrets` read the file into
+      # the tool's own variable, an explicit caller value wins, and an absent
+      # file is skipped only where the caller allows it.
+      checks.secret-wrapper-launch =
+        let
+          wrapper = import ../../modules/lib/secret-wrapper.nix {
+            inherit lib pkgs;
+            secrets = {
+              # Relative to the check's working directory.
+              paths = {
+                present = "present-secret";
+                absent = "absent-secret";
+              };
+              envNames = {
+                present = "PRESENT_KEY";
+                absent = "ABSENT_KEY";
+              };
+            };
+          };
+          probe = pkgs.writeShellScript "secret-probe" ''
+            printf '%s|%s|%s\n' "''${PRESENT_KEY-unset}" "''${ABSENT_KEY-unset}" "$*"
+          '';
+          launcher = wrapper.mkSecretWrapper "fixture-launcher" {
+            command = "${probe}";
+            args = [ "fixed" ];
+            secretNames = [
+              "present"
+              "absent"
+            ];
+          };
+        in
+        pkgs.runCommand "sinnix-secret-wrapper-launch" { } ''
+          printf 'fixture-value' > present-secret
+          test "$(${launcher}/bin/fixture-launcher extra)" = 'fixture-value|unset|fixed extra'
+          test "$(PRESENT_KEY=caller ${launcher}/bin/fixture-launcher)" = 'caller|unset|fixed'
+          with=${wrapper.withSecrets}/bin/with-secrets
+          test "$($with present -- ${probe} a)" = 'fixture-value|unset|a'
+          test "$($with present 'absent?' -- ${probe})" = 'fixture-value|unset|'
+          ! $with absent -- ${probe} 2>/dev/null
+          ! $with unknown -- ${probe} 2>/dev/null
+          ! $with present 2>/dev/null
+          touch "$out"
+        '';
       checks.config-boundaries-factory = pkgs.runCommand "sinnix-config-boundaries-factory" { } ''
         test ${if factory.config ? system then "1" else "0"} = 1
         test ${if factoryCollisionRejected then "1" else "0"} = 1

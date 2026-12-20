@@ -11,6 +11,9 @@
   hermesRuntimePath,
   sinnixCfg,
   user,
+  # modules/lib/secret-wrapper.nix `exports`: the launch-time secrets a
+  # backend's own tool servers need (the Context7 documentation server).
+  secretExports,
 }:
 let
   npmRecoverySources = import ../../../../flake/data/agent-cli-sources.nix { inherit pkgs; };
@@ -234,6 +237,10 @@ let
         export no_proxy="$NO_PROXY"
       fi
 
+      # The registry's Context7 entry names this variable for Codex's bearer
+      # token; dots/codex/config.toml keeps it out of Codex's shells.
+      ${secretExports [ "context7-api-key" ]}
+
       exec "''${writer[@]}" "$STATE/npm/bin/codex" "$@"
     '';
     executable = true;
@@ -292,6 +299,8 @@ let
 
         ${ensureHermes}
         ${extraPrelude}
+        # The rendered Context7 server header reads this variable.
+        ${secretExports [ "context7-api-key" ]}
 
         exec "''${writer[@]}" "$HERMES_INSTALL_DIR/venv/bin/${entrypoint}" "$@"
       '';

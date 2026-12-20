@@ -26,8 +26,12 @@ from sinnix_capture import CaptureWriter
 # Readers such as Polylogue find the capture through the same variable.
 CAPTURE_DIR_VARIABLE = "SINNIX_LLM_CAPTURE_DIR"
 CAPTURE_DIR = Path("/realm/activity/shared/direct-llm-api")
+# Login shells hold no provider keys: each call reads the declared Agenix
+# file, so a rotation also reaches long-lived sessions. The variable is the
+# fallback on machines without that file (or `with-secrets`).
 OPENAI_KEY_FILE = Path("/run/agenix/openai-api-key")
 ANTHROPIC_KEY_FILE = Path("/run/agenix/anthropic-api-key")
+OPENROUTER_KEY_FILE = Path("/run/agenix/openrouter-api-key")
 ENDPOINTS = {
     "router-decisions": ("openrouter.ai", "/api/v1/decisions"),
     "responses": ("api.openai.com", "/v1/responses"),
@@ -61,25 +65,26 @@ def caller_from_environment():
     return None
 
 
-def credential(endpoint):
+def credential_source(endpoint):
     if endpoint == "router-decisions":
-        return os.environ.get("OPENROUTER_API_KEY", "").strip()
+        return OPENROUTER_KEY_FILE, "OPENROUTER_API_KEY"
     if endpoint == "messages":
-        # A long-lived agent's login environment can predate a key rotation.
-        if ANTHROPIC_KEY_FILE.is_file():
-            return ANTHROPIC_KEY_FILE.read_text().strip()
-        return os.environ.get("ANTHROPIC_API_KEY_MANUAL", "").strip()
+        return ANTHROPIC_KEY_FILE, "ANTHROPIC_API_KEY_MANUAL"
+    return OPENAI_KEY_FILE, "OPENAI_API_KEY"
+
+
+def credential(endpoint):
+    path, variable = credential_source(endpoint)
+    try:
+        return path.read_text().strip()
+    except (FileNotFoundError, PermissionError):
+        pass
     # Local Hermes profiles put a loopback token in OPENAI_API_KEY.
-    if os.environ.get("OPENAI_BASE_URL", "").rstrip("/") not in {
-        "",
-        "https://api.openai.com/v1",
-        "https://api.openai.com",
-    }:
-        try:
-            return OPENAI_KEY_FILE.read_text().strip()
-        except FileNotFoundError:
-            return ""
-    return os.environ.get("OPENAI_API_KEY", "").strip()
+    if variable == "OPENAI_API_KEY" and os.environ.get("OPENAI_BASE_URL", "").rstrip(
+        "/"
+    ) not in {"", "https://api.openai.com/v1", "https://api.openai.com"}:
+        return ""
+    return os.environ.get(variable, "").strip()
 
 
 def encode_body(body):
@@ -308,14 +313,10 @@ def main():
     try:
         key = credential(args.endpoint)
         if not key:
-            name = (
-                "ANTHROPIC_API_KEY_MANUAL"
-                if args.endpoint == "messages"
-                else "OPENAI_API_KEY"
+            path, name = credential_source(args.endpoint)
+            parser.error(
+                f"neither {path} nor {name} is available for the direct provider endpoint"
             )
-            if args.endpoint == "router-decisions":
-                name = "OPENROUTER_API_KEY"
-            parser.error(f"{name} is unavailable for the direct provider endpoint")
         if not key.isascii() or any(ord(char) < 33 or ord(char) > 126 for char in key):
             parser.error("API credential is malformed")
         return send(args, body, key)
