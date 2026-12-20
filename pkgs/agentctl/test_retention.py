@@ -122,3 +122,14 @@ def test_unreadable_member_keeps_the_record(fake_pueue, config, project_root):
     report = retention.prune(config)
     assert (report["archived"], report["skipped"]) == (0, 1)
     assert fifo.exists() and entries(config, job_id)
+
+
+def test_clean_command_reports_the_archive(fake_pueue, config, project_root, monkeypatch, capsys):
+    from agentctl import cli
+
+    finished(fake_pueue, config, project_root, age_days=30)
+    monkeypatch.setattr(cli, "load_config", lambda *_: config)
+    assert cli.main(["job", "clean", "--all-terminal", "--archive-records", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["archive"]["archived"] == 1
+    assert "archived 1 of 1 job record(s)" in captured.err

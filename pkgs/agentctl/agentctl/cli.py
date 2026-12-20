@@ -869,7 +869,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                 {"cleaned": rows, "archive": report},
                 f"cleaned {len(rows)} terminal task(s); archived "
                 f"{report['archived']} of {report['records']} job record(s), "
-                f"{report['removed_bytes']} bytes",
+                f"{report['archived_bytes']} bytes",
             )
             return EXIT_OK
         if arguments.archive_records:
