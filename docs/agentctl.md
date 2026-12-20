@@ -544,8 +544,8 @@ A missing Nix environment cache does not erase past measurements. The
 recorded command time includes environment setup. If a run times out, the next
 invocation also uses the longest measured timeout since the last success as
 a lower bound on runtime. Explicit caller deadlines still cap the result.
-Lighter work passes a waiting reservation until that one has waited five
-minutes; then later arrivals wait for it. Progress
+Lighter work passes a waiting reservation; after five minutes the waiter's
+demand is kept free and only arrivals that would take that room wait. Progress
 uses the service start time. The verdict separates queue and admission
 time from command execution. The deadline starts with the command. An OOM at the unit bound retries
 once at twice that bound. A caller's tighter limit still applies.

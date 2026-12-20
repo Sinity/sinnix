@@ -975,7 +975,9 @@ def _admit(launch: Mapping[str, Any], marker: Path) -> Iterator[_Admission]:
             cancelled=cancelled,
             announce=announce,
             host=lambda: resources.host_state(
-                config.resource_policy, resources.job_slices(config)
+                config.resource_policy,
+                resources.job_slices(config),
+                resources.job_slices(config, exclusion.EXCLUSIVE),
             ),
         ) as reserved,
         exclusion.held(

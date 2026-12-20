@@ -332,3 +332,50 @@ def test_snapshot_slot_takes_whichever_frees_first(tmp_path, monkeypatch):
         assert slot == 1
     for handle in held:
         handle.close()
+
+
+def test_aged_waiter_is_backfilled_not_waited_behind(tmp_path, monkeypatch):
+    # Delivered 4056c4bc2: a 412 MiB test_package waited 2,650 s behind an
+    # aged waiter that could not fit. Backfill whatever leaves its room.
+    import threading
+
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    monkeypatch.setattr(resources, "AGING_SECONDS", 0)
+    full = resources.budget(POLICY)
+    running = resources.Bounds(full, 1000, 2000, 0, "", 1)
+    heavy = resources.Bounds(full, 8071, full, 0, "", 1)
+    small = resources.Bounds(full, 412, 824, 54, "", 1)
+    entered, release, stop = threading.Event(), threading.Event(), threading.Event()
+    holder = _hold(running, entered, release)
+    entered.wait()
+    heavy_waiting = threading.Event()
+
+    def wait_heavy():
+        def cancelled():
+            heavy_waiting.set()
+            return stop.is_set()
+
+        # The aged waiter itself cannot fit: the host is stalled for it.
+        stalled = resources.Host(20000, 50.0, 1000, 800)
+        with _reserve(heavy, cancelled=cancelled, host=lambda: stalled) as admitted:
+            assert not admitted
+
+    waiter = threading.Thread(target=wait_heavy)
+    waiter.start()
+    heavy_waiting.wait()
+    try:
+        both = resources.Host(10000, 1.0, 1000, 800)  # 9200 MiB room
+        with _reserve(small, host=lambda: both) as admitted:
+            assert admitted == small
+        tight = resources.Host(8000, 1.0, 1000, 800)  # 7200: would eat its room
+        with _reserve(small, host=lambda: tight) as admitted:
+            assert not admitted
+        # The shortfall is a running measurement's memory, freed when it ends.
+        measured = resources.Host(8000, 1.0, 1000, 800, exclusive_mib=2000)
+        with _reserve(small, host=lambda: measured) as admitted:
+            assert admitted == small
+    finally:
+        stop.set()
+        waiter.join()
+        release.set()
+        holder.join()

@@ -150,8 +150,9 @@ def budget(policy):
 # declares less. Its unit bound stays the whole budget, so the first run
 # records its real peak instead of being killed while finding it.
 FIRST_RUN_MIB = 2048
-# A waiting reservation this old stops later arrivals from overtaking it, so
-# light work flows past a heavy one without starving it.
+# A waiting reservation this old has its demand held as room: later arrivals
+# are admitted only where they cannot delay it (EASY backfilling), so light
+# work flows past a heavy one without starving it.
 AGING_SECONDS = 300
 # Memory "some" stall (avg10, percent) at which nothing new is admitted
 # beside already reserved work; pressure relief acts on harder stalls.
@@ -273,9 +274,20 @@ class Host:
     stalled: float  # memory "some" avg10, percent
     jobs_mib: int  # current memory of the reserving job slices
     margin_mib: int  # physical memory kept free
+    exclusive_mib: int = 0  # memory of running exclusive measurements
 
 
-def host_state(policy, slices=()):
+def _cgroup_mib(slices):
+    used = 0
+    for path in slices:
+        try:
+            used += int(Path(path, "memory.current").read_text()) // 2**20
+        except (OSError, ValueError):
+            continue
+    return used
+
+
+def host_state(policy, slices=(), exclusive=()):
     """Actual capacity, or None when the kernel's view cannot be read."""
     from .pressure import host_pressure
 
@@ -288,19 +300,21 @@ def host_state(policy, slices=()):
         )
     except (OSError, StopIteration, ValueError, IndexError):
         return None
-    used = 0
-    for path in slices:
-        try:
-            used += int(Path(path, "memory.current").read_text()) // 2**20
-        except (OSError, ValueError):
-            continue
+    used = _cgroup_mib(slices)
     physical = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2**20
     stalled = host_pressure().get("memory", {}).get("some", 0.0)
-    return Host(available, stalled, used, math.floor(physical * policy["reserve"]))
+    return Host(
+        available,
+        stalled,
+        used,
+        math.floor(physical * policy["reserve"]),
+        _cgroup_mib(exclusive),
+    )
 
 
-def job_slices(config):
-    """Cgroups of pools that reserve memory at admission."""
+def job_slices(config, role=exclusion.YIELDS):
+    """Cgroups of the pools that meet a measurement in ``role``: those that
+    reserve memory at admission, or the exclusive measurements."""
     uid = os.getuid()
     root = Path(
         f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"
@@ -309,22 +323,29 @@ def job_slices(config):
     return tuple(
         root / f"agent-ctl-{pool}.slice"
         for pool in config.pools
-        if config.pool_measurement.get(pool, exclusion.YIELDS) == exclusion.YIELDS
+        if config.pool_measurement.get(pool, exclusion.YIELDS) == role
     )
 
 
-def fits(demand, reserved, bounds, host):
+def fits(demand, reserved, bounds, host, *, held=0):
     """Admit while the host can hold this demand and every admitted job's
     remaining growth to its reservation; with no reading, keep to the budget.
-    A demand alone on the host is always admitted, so none starves."""
-    if not reserved:
+
+    ``held`` is an aged waiter's demand. Then the arrival is admitted only if
+    the waiter still fits beside it once running exclusive measurements end,
+    so backfilling never delays it. Without one, a demand alone on the host
+    is always admitted, so none starves.
+    """
+    if not reserved and not held:
         return True
     if host is None:
-        return reserved + demand <= bounds.budget
+        return reserved + demand + held <= bounds.budget
     growth = max(0, reserved - host.jobs_mib)
+    room = host.available_mib - host.margin_mib - growth
     return (
         host.stalled < STALL_PERCENT
-        and demand + growth <= host.available_mib - host.margin_mib
+        and demand <= room
+        and demand + held <= room + host.exclusive_mib
     )
 
 
@@ -378,42 +399,48 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None):
     announced = None
     with (
         (root / "admission.lock").open("a") as gate,
-        _ticket(root, "waiting-", f"{arrival}") as waiting,
+        _ticket(root, "waiting-", f"{arrival} 0") as waiting,
     ):
         while True:
             bounds = estimate()
             demand = bounds.expected
+            # Publish the current demand for later arrivals to leave room for.
+            waiting.write_text(f"{arrival} {demand}")
             # The gate covers only this decision, never a wait.
             fcntl.flock(gate, fcntl.LOCK_EX)
             reserved = sum(int(f[0]) for _, f in _live(root, "reservation-") if f)
             now = time.time()
-            older = [
-                float(f[0])
-                for path, f in _live(root, "waiting-")
-                if f and path != waiting and float(f[0]) < arrival
-            ]
-            aged = any(now - stamp >= AGING_SECONDS for stamp in older)
+            # The oldest waiter past the aging limit, if older than this one.
+            aged = min(
+                (
+                    (float(f[0]), int(f[1]))
+                    for path, f in _live(root, "waiting-")
+                    if len(f) == 2
+                    and path != waiting
+                    and float(f[0]) < arrival
+                    and now - float(f[0]) >= AGING_SECONDS
+                ),
+                default=None,
+            )
+            held = aged[1] if aged else 0
             state = host()
-            if not aged and fits(demand, reserved, bounds, state):
+            if fits(demand, reserved, bounds, state, held=held):
                 break
             fcntl.flock(gate, fcntl.LOCK_UN)
             if cancelled():
                 yield False
                 return
-            reason = (
-                "an older waiting job goes first"
-                if aged
-                else f"{reserved} MiB reserved"
-                + (
-                    f", {state.available_mib} MiB available, "
-                    f"memory stall {state.stalled:.1f}%"
-                    if state
-                    else f" of {bounds.budget} MiB"
-                )
+            reason = f"{reserved} MiB reserved" + (
+                f", {state.available_mib} MiB available, "
+                f"memory stall {state.stalled:.1f}%"
+                if state
+                else f" of {bounds.budget} MiB"
             )
-            if announced != (demand, aged):
+            if held:
+                reason += f", {held} MiB held for an older waiting job"
+            if announced != (demand, held):
                 announce(f"waiting for {demand} MiB: {reason}\n")
-                announced = (demand, aged)
+                announced = (demand, held)
             time.sleep(exclusion.POLL_SECONDS)
         with _ticket(root, "reservation-", str(demand)):
             fcntl.flock(gate, fcntl.LOCK_UN)

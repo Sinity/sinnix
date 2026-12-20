@@ -217,8 +217,10 @@ what admitted jobs may still grow into (their reservations less the current
 memory of the reserving pool slices), and memory "some" stall must be under
 10%. A job alone is always admitted; if the host cannot be read, the sum of
 reservations stays within the budget. A light job passes a waiting heavier
-one; once a waiter is five minutes old, later arrivals hold back until it is
-admitted. Nested jobs borrow the parent admission so a waiting parent cannot
+one. Once a waiter is five minutes old its demand is held as room (EASY
+backfilling): a later arrival is admitted only if the host could still hold
+the waiter beside it once running exclusive measurements end, so passing
+never delays the waiter and never stalls behind one that cannot fit yet. Nested jobs borrow the parent admission so a waiting parent cannot
 deadlock its child. Kernel locks release reservations and waiting tickets
 when a wrapper exits, including after a crash.
 
