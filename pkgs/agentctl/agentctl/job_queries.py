@@ -19,7 +19,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from sinnix_lib.secrets import mask_secret_values, masked_window, secret_values
 
-from . import artifacts, pueue, retention
+from . import artifacts, exclusion, pueue, retention
 from .config import Config
 from .launch_input import secret_environment
 from .limits import MAX_LAUNCH_INPUT_BYTES
@@ -240,6 +240,10 @@ def job_queue(
 
 def phase_of(task: Task) -> str:
     if not task.terminal:
+        # A started wrapper may still wait for admission, a measurement or a
+        # checkout; its command is not running yet.
+        if task.status == "Running" and waiting_for(task):
+            return "waiting"
         return task.status.lower()
     if task.result == "Success":
         return "succeeded"
@@ -262,6 +266,14 @@ _WRAPPER_PHASES = {
     OUT_OF_MEMORY_EXIT_CODE: Outcome.OUT_OF_MEMORY.value,
     INCOMPLETE_EXIT_CODE: Outcome.INCOMPLETE.value,
 }
+
+
+def waiting_for(task: Task) -> str | None:
+    """What a running task's wrapper waits for before its command starts."""
+    if task.status != "Running":
+        return None
+    path = launch_input_path(task)
+    return exclusion.waiting_for(path) if path is not None else None
 
 
 def launch_input_path(task: Task) -> Path | None:
@@ -359,6 +371,7 @@ def job_view(task: Task) -> dict[str, Any]:
         "dependencies": list(task.dependencies),
         "priority": task.priority if task.status != "Archived" else None,
         "phase": phase_of(task),
+        "waiting_for": waiting_for(task),
         "terminal": task.terminal,
         "result": task.result,
         "exit_code": task.exit_code,

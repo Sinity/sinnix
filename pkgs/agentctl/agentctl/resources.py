@@ -8,7 +8,6 @@ import json
 import math
 import os
 import statistics
-import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -167,6 +166,7 @@ class Bounds:
     deadline: int
     reason: str
     samples: int = 0
+    typical_seconds: float = 0  # median measured runtime, 0 when unmeasured
 
     def properties(self, retry=False, constraints=()):
         maximum = self.maximum * (2 if retry else 1)
@@ -245,6 +245,7 @@ def derive(policy, history, *, requested=0, declared=0):
         )
         + (f", caller deadline {requested}s" if requested else ""),
         len(history.peaks),
+        statistics.median(history.durations),
     )
 
 
@@ -349,46 +350,15 @@ def fits(demand, reserved, bounds, host, *, held=0):
     )
 
 
-def _live(root, prefix):
-    """Contents of live tickets; a ticket whose holder exited is removed."""
-    found = []
-    for path in root.glob(prefix + "*"):
-        try:
-            with path.open() as handle:
-                if exclusion._try(handle.fileno(), fcntl.LOCK_EX):
-                    path.unlink(missing_ok=True)
-                else:
-                    found.append((path, handle.read().split()))
-        except (FileNotFoundError, ValueError):
-            continue
-    return found
-
-
 @contextmanager
-def _ticket(root, prefix, text):
-    # Publish under the scanned prefix only once locked and written, so no
-    # scan can mistake a ticket being created for one whose holder exited.
-    with tempfile.NamedTemporaryFile(
-        dir=root, prefix=".new-", mode="w", delete=False
-    ) as slot:
-        fcntl.flock(slot, fcntl.LOCK_EX)
-        slot.write(text)
-        slot.flush()
-        path = root / (prefix + Path(slot.name).name.removeprefix(".new-"))
-        os.rename(slot.name, path)
-        try:
-            yield path
-        finally:
-            path.unlink(missing_ok=True)
-
-
-@contextmanager
-def reserve(estimate, *, cancelled, announce, host=lambda: None):
+def reserve(estimate, *, cancelled, announce, host=lambda: None, ready=lambda: True):
     """Reserve memory for one command until the wrapper exits.
 
     Yields the bounds admitted with, True when nothing is reserved, or False
     when cancelled. The estimate is re-read on every attempt, so history
     gained while waiting counts. Kernel locks release tickets on any exit.
+    ``ready`` says whether the job could start now apart from memory: a job
+    kept out by a measurement reserves nothing until it could run.
     """
     if estimate is None:
         yield True
@@ -399,7 +369,7 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None):
     announced = None
     with (
         (root / "admission.lock").open("a") as gate,
-        _ticket(root, "waiting-", f"{arrival} 0") as waiting,
+        exclusion.ticket(root, "waiting-", f"{arrival} 0") as waiting,
     ):
         while True:
             bounds = estimate()
@@ -408,13 +378,13 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None):
             waiting.write_text(f"{arrival} {demand}")
             # The gate covers only this decision, never a wait.
             fcntl.flock(gate, fcntl.LOCK_EX)
-            reserved = sum(int(f[0]) for _, f in _live(root, "reservation-") if f)
+            reserved = sum(int(f[0]) for _, f in exclusion.live(root, "reservation-") if f)
             now = time.time()
             # The oldest waiter past the aging limit, if older than this one.
             aged = min(
                 (
                     (float(f[0]), int(f[1]))
-                    for path, f in _live(root, "waiting-")
+                    for path, f in exclusion.live(root, "waiting-")
                     if len(f) == 2
                     and path != waiting
                     and float(f[0]) < arrival
@@ -424,13 +394,14 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None):
             )
             held = aged[1] if aged else 0
             state = host()
-            if fits(demand, reserved, bounds, state, held=held):
+            runnable = ready()
+            if runnable and fits(demand, reserved, bounds, state, held=held):
                 break
             fcntl.flock(gate, fcntl.LOCK_UN)
             if cancelled():
                 yield False
                 return
-            reason = f"{reserved} MiB reserved" + (
+            reason = "a measurement is running" if not runnable else f"{reserved} MiB reserved" + (
                 f", {state.available_mib} MiB available, "
                 f"memory stall {state.stalled:.1f}%"
                 if state
@@ -438,11 +409,11 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None):
             )
             if held:
                 reason += f", {held} MiB held for an older waiting job"
-            if announced != (demand, held):
+            if announced != (demand, held, runnable):
                 announce(f"waiting for {demand} MiB: {reason}\n")
-                announced = (demand, held)
+                announced = (demand, held, runnable)
             time.sleep(exclusion.POLL_SECONDS)
-        with _ticket(root, "reservation-", str(demand)):
+        with exclusion.ticket(root, "reservation-", str(demand)):
             fcntl.flock(gate, fcntl.LOCK_UN)
             waiting.unlink(missing_ok=True)
             yield bounds

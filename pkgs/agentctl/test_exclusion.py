@@ -183,3 +183,162 @@ def test_a_measurement_behind_a_long_job_leaves_other_builds_running(
         assert not measured.is_set()
     assert measured.wait(5)
     thread.join(5)
+
+
+def test_short_waiting_work_runs_between_back_to_back_measurements(
+    tmp_path: Path,
+) -> None:
+    # Jobs 22676 and 22678 (7-30 s of work) waited 200-340 s while one
+    # exclusive measurement followed another.
+    order: list[str] = []
+    first_done = threading.Event()
+
+    def job(name, role, expected=0.0, entered=None, release=None):
+        def run():
+            with exclusion.held(
+                role,
+                cancelled=lambda: False,
+                announce=lambda text: None,
+                directory=tmp_path,
+                poll_seconds=0.01,
+                expected_seconds=expected,
+            ) as admitted:
+                assert admitted
+                order.append(name + " started")
+                if entered:
+                    entered.set()
+                if release:
+                    release.wait(5)
+                else:
+                    time.sleep(0.2)
+                order.append(name + " finished")
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        return thread
+
+    measuring = threading.Event()
+    first = job("measure 1", "exclusive", entered=measuring, release=first_done)
+    assert measuring.wait(5)
+    second = job("measure 2", "exclusive")
+    time.sleep(0.1)
+    short = job("short", "yields", expected=30)
+    long = job("long", "yields", expected=3600)
+    unknown = job("unmeasured", "yields")
+    while len(list(tmp_path.glob("measure-wait-*"))) < 3:
+        time.sleep(0.01)
+    first_done.set()
+    for thread in (first, second, short, long, unknown):
+        thread.join(10)
+    assert order.index("short started") < order.index("measure 2 started")
+    assert order.index("short finished") < order.index("measure 2 started")
+    # Long and unmeasured work still yields to the waiting measurement.
+    assert order.index("measure 2 finished") < order.index("long started")
+    assert order.index("measure 2 finished") < order.index("unmeasured started")
+    assert not list(tmp_path.glob("measure-wait-*"))
+    assert not (tmp_path / "measure-defer").exists()
+
+
+def test_job_views_show_a_wrapper_waiting_before_its_command(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from agentctl import job_queries
+    from agentctl.pueue import Task
+
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    launch_input = tmp_path / "inputs" / "job.json"
+    task = Task(
+        task_id=1,
+        label="fixture:probe",
+        group="disposable",
+        status="Running",
+        result=None,
+        exit_code=None,
+        path=str(tmp_path),
+        dependencies=(),
+        command=f"agentctl-run {launch_input}",
+        priority=0,
+        enqueued_at="2026-12-20T00:00:00+00:00",
+        started_at="2026-12-20T00:00:01+00:00",
+    )
+    assert job_queries.phase_of(task) == "running"
+    with exclusion.waiting_state(launch_input) as waiting:
+        waiting.set("agentctl: waiting for a measurement to finish\n")
+        view = job_queries.job_view(task)
+        assert view["phase"] == "waiting"
+        assert view["waiting_for"] == "agentctl: waiting for a measurement to finish"
+        waiting.set(None)  # the command starts
+        assert job_queries.phase_of(task) == "running"
+        waiting.set("waiting for a verification checkout")
+    # A wrapper that exited no longer reads as waiting.
+    assert job_queries.phase_of(task) == "running"
+
+
+def test_a_job_kept_out_by_a_measurement_holds_no_reservation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Measurement 22681: three waiting jobs held all 7657 MiB reserved, so
+    # nine more jobs waited on memory. Reserve only once the job could run,
+    # and let a short one through between back-to-back measurements.
+    from agentctl import resources
+
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    full = resources.budget({"reserve": 0.05, "protected_mib": 0, "headroom": 2})
+    order: list[str] = []
+    measuring, first_done = threading.Event(), threading.Event()
+
+    def measure(name, entered=None, release=None):
+        with exclusion.held(
+            "exclusive",
+            cancelled=lambda: False,
+            announce=lambda text: None,
+            directory=tmp_path,
+            poll_seconds=0.01,
+        ):
+            order.append(name + " started")
+            if entered:
+                entered.set()
+            release.wait(5) if release else time.sleep(0.2)
+            order.append(name + " finished")
+
+    def short_job():
+        bounds = resources.Bounds(full, full - 1, full, 0, "", 1, 30.0)
+        readiness = exclusion.Readiness(30.0, tmp_path)
+        with resources.reserve(
+            lambda: bounds,
+            cancelled=lambda: False,
+            announce=lambda text: None,
+            ready=readiness,
+        ) as reserved, exclusion.held(
+            "yields",
+            cancelled=lambda: False,
+            announce=lambda text: None,
+            directory=tmp_path,
+            poll_seconds=0.01,
+            expected_seconds=30.0,
+            readiness=readiness,
+        ):
+            readiness.close()
+            assert reserved == bounds
+            order.append("short started")
+            time.sleep(0.1)
+            order.append("short finished")
+
+    first = threading.Thread(target=measure, args=("measure 1", measuring, first_done))
+    first.start()
+    assert measuring.wait(5)
+    second = threading.Thread(target=measure, args=("measure 2",))
+    second.start()
+    short = threading.Thread(target=short_job)
+    short.start()
+    while not list(tmp_path.glob("measure-wait-*")):
+        time.sleep(0.01)
+    time.sleep(0.2)
+    # Kept out by the measurement: waiting, but nothing reserved, so a job
+    # needing nearly the whole budget does not shut out other memory.
+    assert not list(tmp_path.glob("reservation-*"))
+    first_done.set()
+    for thread in (first, second, short):
+        thread.join(10)
+    assert order.index("short finished") < order.index("measure 2 started")
+    assert not list(tmp_path.glob("measure-wait-*"))

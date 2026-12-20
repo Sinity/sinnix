@@ -546,14 +546,18 @@ invocation also uses the longest measured timeout since the last success as
 a lower bound on runtime. Explicit caller deadlines still cap the result.
 Lighter work passes a waiting reservation; after five minutes the waiter's
 demand is kept free and only arrivals that would take that room wait. Progress
-uses the service start time. The verdict separates queue and admission
+uses the service start time. Until its command starts, a started job shows
+as `waiting` with what it waits for (memory, a measurement or a verification
+checkout). The verdict separates queue and admission
 time from command execution. The deadline starts with the command. An OOM at the unit bound retries
 once at twice that bound. A caller's tighter limit still applies.
 
 Each pool declares how it meets a measurement (`measurement`). Every pool
-that uses CPU or the disk `yields`: its wrapper reserves memory before taking a shared lock in
+that uses CPU or the disk `yields`: once no measurement keeps it out, its wrapper reserves memory (a job waiting for a measurement holds no reservation) and then takes a shared lock in
 `$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measurement`
-(`exclusive`) wrapper holds it exclusively. Measurements drain new work when the running units have near deadlines.
+(`exclusive`) wrapper holds it exclusively. Measurements drain new work when the running units have near deadlines. A measurement that finds the host free first lets the
+already waiting jobs whose median runtime is under three minutes start, then
+drains them; longer and unmeasured jobs keep waiting behind it.
 They wait without blocking new work behind long or unbounded commands. A waiting
 job shows as running, holds its pool slot, logs that it is waiting, and its
 timeout starts only with its command. Its cancellation takes effect while it

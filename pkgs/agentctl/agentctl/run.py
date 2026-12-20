@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import contextlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -899,16 +900,23 @@ def run(launch: Mapping[str, Any], *, launch_input: str) -> int:
         # memory or a measurement never holds one of the scarce slots.
         declared_log_path = Path(launch["log_path"])
         launch = artifacts.begin(launch, launch_input)
-        with _admit(launch, cancel_marker_for(declared_log_path)) as admission, _source(
-            launch if admission.admitted else {**launch, "source_snapshot": None}
-        ) as source:
-            return _run(
-                source,
-                launch_input=launch_input,
-                scratch_owner=scratch_owner,
-                admission=admission,
-                declared_log_path=declared_log_path,
-            )
+        with (
+            exclusion.waiting_state(launch_input) as waiting,
+            _admit(launch, cancel_marker_for(declared_log_path), waiting) as admission,
+        ):
+            checkout = admission.admitted and launch.get("source_snapshot")
+            waiting.set("waiting for a verification checkout" if checkout else None)
+            with _source(
+                launch if checkout else {**launch, "source_snapshot": None}
+            ) as source:
+                waiting.set(None)
+                return _run(
+                    source,
+                    launch_input=launch_input,
+                    scratch_owner=scratch_owner,
+                    admission=admission,
+                    declared_log_path=declared_log_path,
+                )
     finally:
         error = scratch_owner.cleanup()
         if error is not None:
@@ -928,7 +936,9 @@ class _Admission:
 
 
 @contextmanager
-def _admit(launch: Mapping[str, Any], marker: Path) -> Iterator[_Admission]:
+def _admit(
+    launch: Mapping[str, Any], marker: Path, waiting: exclusion.WaitingState
+) -> Iterator[_Admission]:
     """Hold this job's memory reservation and measurement share.
 
     Everything from the wrapper's start until the command starts counts as
@@ -962,18 +972,25 @@ def _admit(launch: Mapping[str, Any], marker: Path) -> Iterator[_Admission]:
     def announce(text: str) -> None:
         with log_path.open("a") as log:
             log.write(text)
+        # Job views show it as waiting, for this, until the command starts.
+        waiting.set(text.removeprefix("agentctl: "))
 
     def cancelled() -> bool:
         return _marker_targets(marker, launch["attempt"])
 
+    reserving = role == exclusion.YIELDS and not nested
+    readiness = exclusion.Readiness(bounds.typical_seconds if bounds else 0)
     with (
-        # A waiting build must not hold a measurement share. Exclusive
-        # measurements already own the host, so never queue them behind
-        # reservations from builds waiting for that measurement to finish.
+        contextlib.closing(readiness),
+        # A waiting build must not hold a measurement share, nor a memory
+        # reservation while a measurement keeps it out: it reserves once it
+        # could run. Exclusive measurements already own the host, so never
+        # queue them behind reservations.
         resources.reserve(
-            estimate if role == exclusion.YIELDS and not nested else None,
+            estimate if reserving else None,
             cancelled=cancelled,
             announce=announce,
+            ready=readiness,
             host=lambda: resources.host_state(
                 config.resource_policy,
                 resources.job_slices(config),
@@ -986,8 +1003,15 @@ def _admit(launch: Mapping[str, Any], marker: Path) -> Iterator[_Admission]:
             announce=announce,
             nested=nested,
             may_gate=lambda: _running_work_ends_soon(config),
+            expected_seconds=(
+                reserved if isinstance(reserved, resources.Bounds) else bounds
+            ).typical_seconds
+            if bounds
+            else 0,
+            readiness=readiness if reserving else None,
         ) as admitted,
     ):
+        readiness.close()
         if isinstance(reserved, resources.Bounds):
             bounds = reserved
         yield _Admission(start, role, nested, bounds, bool(admitted and reserved))

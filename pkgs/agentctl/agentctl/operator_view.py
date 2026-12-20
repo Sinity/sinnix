@@ -450,6 +450,8 @@ class Output:
                 queue_text += "; dependencies " + ", ".join(
                     map(str, queue["waiting_for"])
                 )
+        if job.get("waiting_for"):
+            queue_text += f"; {job['waiting_for']}"
         return (
             f"job {job['task_id']} {job['label']} {job['phase']}{exit_text} "
             f"{when}{scratch_text}{selection_text}{queue_text}"

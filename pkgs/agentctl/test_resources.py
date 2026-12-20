@@ -283,7 +283,7 @@ def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
 
     def admit(admitted):
         @contextmanager
-        def fake(launch, marker):
+        def fake(launch, marker, waiting):
             order.append("admit")
             yield run._Admission(0.0, exclusion.YIELDS, False, None, admitted)
 

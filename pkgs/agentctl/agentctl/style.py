@@ -81,6 +81,7 @@ _STATE_COLOURS = {
     "starting": (CYAN,),
     "interactive": (BLUE,),
     "queued": (DIM,),
+    "waiting": (YELLOW,),
     "stashed": (DIM,),
     "paused": (YELLOW,),
     "locked": (YELLOW,),
