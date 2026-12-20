@@ -274,3 +274,18 @@ arguments = "required"
 [operations.verify_labs]
 description = "Check offline writable product snapshots, cancellation cleanup and activation refusal"
 exec = ["python3", "flake/tests/verify_labs.py"]
+
+[operations.lefttosolve_setup]
+description = "Prepare pinned Lean and Mathlib for a Left to Solve checkout (path)"
+exec = ["nix", "shell", "nixpkgs#elan", "--command", "bash", "-ec", 'cd "$1" && exec bash tools/oma.sh setup', "setup"]
+arguments = "required"
+
+[operations.lefttosolve_check]
+description = "Verify a Left to Solve contribution (checkout path and problem ID)"
+exec = ["nix", "shell", "nixpkgs#elan", "--command", "bash", "-ec", 'cd "$1" && exec uv run --no-project --python 3.12 --with-requirements tools/physics_requirements.txt bash tools/oma.sh check "${2:?problem ID required}"', "check"]
+arguments = "required"
+
+[operations.lefttosolve_physics_test]
+description = "Exercise the upstream physics runner in its local network namespace (checkout path)"
+exec = ["bash", "-ec", 'cd "$1" && unshare -rn true && exec uv run --no-project --python 3.12 --with-requirements tools/physics_requirements.txt bash tests/test_physics_run.sh', "physics-test"]
+arguments = "required"
