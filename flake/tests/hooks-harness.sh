@@ -304,7 +304,8 @@ printf 'GLOBAL\n' >"$ctx/repo/sub/deep/AGENTS.md"
 printf 'gitdir: %s\n' "$ctx/repo/.git/worktrees/linked" >"$ctx/linked/.git"
 printf 'LINKED RULES\n' >"$ctx/linked/AGENTS.md"
 context_hook() {
-  printf '%s' "$2" | HOME="$ctx/home" XDG_RUNTIME_DIR="$ctx/run" "$hooks_dir/project-context.py" $1
+  printf '%s' "$2" | HOME="$ctx/home" XDG_RUNTIME_DIR="$ctx/run" CLAUDE_PROJECT_DIR="${PROJECT_DIR:-}" \
+    "$hooks_dir/project-context.py" $1
 }
 read_payload() { jq -cn --arg s "$1" --arg c "$2" --arg f "$3" '{session_id: $s, cwd: $c, tool_input: {file_path: $f}}'; }
 out=$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/sub/deep/x.txt")" | jq -r '.hookSpecificOutput.additionalContext')
@@ -332,11 +333,35 @@ jq -cn --arg cmd "cd $ctx/repo && make" '{session_id: "c1", cwd: "/", tool_input
   HOME="$ctx/home" XDG_RUNTIME_DIR="$ctx/run" "$hooks_dir/project-context.py" codex |
   jq -e '.hookSpecificOutput.additionalContext | contains("ROOT RULES")' >/dev/null
 test -z "$(context_hook codex 'not-json')"
+# Claude loads files below its start directory itself, but not a sibling's;
+# its start is CLAUDE_PROJECT_DIR even after the shell's cwd moved away.
+mkdir -p "$ctx/repo/other"
+printf 'SIBLING RULES\n' >"$ctx/repo/other/AGENTS.md"
+PROJECT_DIR="$ctx/repo/sub" context_hook claude-code "$(read_payload sib "$ctx/home" "$ctx/repo/other/f")" |
+  jq -e '.hookSpecificOutput.additionalContext |
+    contains("SIBLING RULES") and (contains("ROOT RULES") | not) and (contains("NESTED RULES") | not)' >/dev/null
+test -z "$(PROJECT_DIR="$ctx/repo" context_hook claude-code "$(read_payload drift "$ctx/home" "$ctx/repo/sub/f")")"
+# A worktree's identical copy of text already shown is not repeated.
+mkdir -p "$ctx/twin"
+printf 'gitdir: %s\n' "$ctx/repo/.git/worktrees/twin" >"$ctx/twin/.git"
+cp "$ctx/repo/AGENTS.md" "$ctx/twin/AGENTS.md"
+test -z "$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/twin/f")")"
+test -z "$(context_hook codex "$(read_payload twin-start "$ctx/repo" "$ctx/twin/f")")"
+# Compaction drops the conversation holding added text, so it comes back.
+test -z "$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/x")")"
+context_hook claude-code '{"session_id":"s1","hook_event_name":"SessionStart","source":"compact"}'
+context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/x")" |
+  jq -e '.hookSpecificOutput.additionalContext | contains("ROOT RULES v2")' >/dev/null
 for source in "$settings" "$codex_hooks"; do
   jq -e '[.hooks.PostToolUse[].hooks[]?.command] | any(contains("/project-context.py"))' "$source" >/dev/null || {
     echo "PostToolUse in $source does not run project-context.py" >&2
     exit 1
   }
 done
+jq -e '[.hooks.SessionStart[] | select(.matcher // "" | split("|") | index("compact")) |
+  .hooks[].command] | any(contains("/project-context.py"))' "$settings" >/dev/null || {
+  echo "Claude SessionStart compact does not run project-context.py" >&2
+  exit 1
+}
 
 echo 'hooks harness passed'

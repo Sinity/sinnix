@@ -378,8 +378,6 @@ def launch(args, owner, root):
         argv.insert(1, "--no-daemon")
     if args.model:
         argv += ["--model", args.model]
-    if harness == "claude" and (root / "AGENTS.md").is_file():
-        argv += ["--append-system-prompt", (root / "AGENTS.md").read_text()]
     if args.resume:
         message = prompt(args, owner) if args.brief else ""
     else:

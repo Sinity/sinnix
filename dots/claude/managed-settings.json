@@ -5,6 +5,13 @@
     "DISABLE_AUTOUPDATER": "1",
     "ENABLE_PROMPT_CACHING_1H": "1"
   },
+  "pluginConfigs": {
+    "cc-plugin-agents-md@builtin": {
+      "options": {
+        "instructionFiles": "claude-md-and-agents-md"
+      }
+    }
+  },
   "permissions": {
     "allow": [
       "Bash",
@@ -223,6 +230,16 @@
             "type": "command",
             "command": "@dotsRoot@/claude/hooks/sessionstart-context.sh claude-code",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "@dotsRoot@/claude/hooks/project-context.py claude-code",
+            "timeout": 3
           }
         ]
       }

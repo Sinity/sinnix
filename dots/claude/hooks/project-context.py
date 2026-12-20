@@ -13,9 +13,16 @@ headers), walks each up to its Git checkout (a `.git` directory or a linked
 worktree's `.git` file, so relocated and linked checkouts need no registry),
 and returns as additional context every instruction file from that checkout
 root down to the touched directory that this session has not yet been shown.
-Skip only the instruction chain already loaded at startup. Each file is shown once per session (and subagent); a
-changed file is shown again, and a file identical to the global
-instructions the harness already loaded is not shown.
+
+The instruction chain loaded at startup is skipped. Claude Code itself loads
+AGENTS.md and CLAUDE.md files below its start directory (managed settings set
+its agents-md plugin to load AGENTS.md beside CLAUDE.md), so for Claude only
+files outside that subtree are added. Claude's hook cwd follows the shell's
+`cd`; its start directory is CLAUDE_PROJECT_DIR. Each text is shown once per
+session (and subagent): a changed file is shown again, while a copy identical
+to text already loaded (the global instructions, the startup chain, the same
+file in another worktree) is not. Compaction replaces the conversation that
+held these texts, so a SessionStart `compact` or `clear` event forgets them.
 
 Usage: project-context.py [claude-code|codex]   (the event on stdin)
 Fails open: any error produces no output.
@@ -95,13 +102,16 @@ def instruction_files(root, directory):
     return found
 
 
-def global_digests():
-    """Digests of the global instruction files the harness already loaded."""
+def loaded_digests(startup):
+    """Digests of instruction text the harness loaded itself: the global
+    files and every instruction file on the startup chain."""
     home = Path.home()
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".config/claude")
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex")
     digests = set()
-    for file in (config / "CLAUDE.md", home / ".claude/CLAUDE.md", codex / "AGENTS.md"):
+    files = [config / "CLAUDE.md", home / ".claude/CLAUDE.md", codex / "AGENTS.md"]
+    files += [level / name for level in startup for name in INSTRUCTION_NAMES]
+    for file in files:
         try:
             digests.add(digest(file.read_text(errors="replace")))
         except OSError:
@@ -121,45 +131,55 @@ def state_file(session, agent):
 
 def main():
     payload = json.load(sys.stdin)
+    client = sys.argv[1] if len(sys.argv) > 1 else ""
     session = payload.get("session_id")
+    if not session:
+        return
+    state = state_file(session, payload.get("agent_id") or "")
+    if payload.get("hook_event_name") == "SessionStart":
+        if payload.get("source") in ("compact", "clear"):
+            state.unlink(missing_ok=True)
+        return
     cwd = payload.get("cwd") or os.getcwd()
     tool_input = payload.get("tool_input")
-    if not session or not isinstance(tool_input, dict):
+    if not isinstance(tool_input, dict):
         return
-    start_root, start = checkout_root(Path(cwd).resolve())
-    startup = set(instruction_files(start_root, start)) if start_root else set()
+    launch = os.environ.get("CLAUDE_PROJECT_DIR") if client == "claude-code" else None
+    start = Path(launch or cwd).resolve()
+    start_root, start_dir = checkout_root(start)
+    startup = instruction_files(start_root, start_dir) if start_root else []
+    # Claude loads instruction files below its start directory itself (not
+    # when started at /, where its walk finds nothing).
+    native = start if client == "claude-code" and start != start.parent else None
 
     candidates = {}
     for path in touched_paths(tool_input, cwd):
         root, directory = checkout_root(path)
         if root is None:
             continue
-        # Claude discovers subdirectory instructions inside its own checkout.
-        if root == start_root and sys.argv[1:2] == ["claude-code"]:
-            continue
         for file in instruction_files(root, directory):
-            if file not in startup:
-                candidates.setdefault(file, root)
+            if file in startup:
+                continue
+            if native is not None and file.parent.is_relative_to(native):
+                continue
+            candidates.setdefault(file, root)
     if not candidates:
         return
 
-    state = state_file(session, payload.get("agent_id") or "")
     try:
         seen = set(state.read_text().split("\n"))
     except OSError:
         seen = set()
-
-    loaded = global_digests()
+    seen |= loaded_digests([file.parent for file in startup] + [start_dir or start])
     fresh = []
     for file, root in candidates.items():
         try:
             text = file.read_text(errors="replace")
         except OSError:
             continue
-        if digest(text) in loaded:
-            continue
-        stamp = f"{file}\0{digest(text)}"
+        stamp = digest(text)
         if stamp not in seen:
+            seen.add(stamp)
             fresh.append((file, root, text, stamp))
     if not fresh:
         return
