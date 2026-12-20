@@ -83,18 +83,11 @@ case "$agent_unit" in
   *.scope | *.service) ;;
   *) printf 'Cannot find the agent unit in %s\n' "$own" >&2; exit 1 ;;
 esac
-# Tool scopes have no job history. Use the host reserve as their working
-# set and apply the same headroom as queued operations.
-read -r _ memory_kib _ </proc/meminfo
-read -r maximum < <(jq -r --argjson kib "$memory_kib" '
-  .resource_policy | ($kib / 1024 * .reserve | floor) as $base |
-  ($base * .headroom * .headroom | ceil)
-' /etc/sinnix/agentctl.json) || exit 1
-# No MemoryHigh and no swap: a command past its working set used to be
-# throttled into swap and stall for over an hour (a shell glob over 250K
-# entries held 3.3 GiB at 86% memory stall for 80 minutes on 2026-12-20).
-# At MemoryMax the kernel kills it in its own scope within seconds.
+# No memory limit and no swap. The kernel and systemd-oomd stop a command
+# that exhausts memory; without swap it cannot stall in it instead (a shell
+# glob over 250K entries sat 80 minutes at 86% memory stall under the old
+# MemoryHigh and swap allowance on 2026-12-20).
 exec systemd-run --user --scope --quiet --collect --expand-environment=no \
   --description="Agent tool command" --slice=agent-tool.slice \
-  -p "MemoryMax=${maximum}M" -p "MemorySwapMax=0" \
+  -p "MemorySwapMax=0" \
   -p "BindsTo=$agent_unit" -p "After=$agent_unit" -- "${cmd[@]}"

@@ -219,10 +219,8 @@ no measured run only the caller's deadline applies. Older observations use
 attempt start and receipt publication. New ones measure the command
 separately from admission and queueing.
 
-Tool scopes get only MemoryMax (the rendered reserve times the headroom
-factor squared) and no swap, so a runaway command is killed in its own scope
-instead of being throttled into swap: on 2026-12-20 a shell glob over 250K
-entries sat 80 minutes at 86% memory stall under a MemoryHigh bound.
+Tool scopes get no memory limit and no swap: the kernel and systemd-oomd
+stop a command that exhausts memory, and without swap it cannot stall in it.
 Agent CLIs and service controllers remain independent of finite jobs.
 
 ## Automatic and manual recovery
