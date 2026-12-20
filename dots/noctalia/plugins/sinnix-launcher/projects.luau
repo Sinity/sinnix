@@ -64,31 +64,39 @@ function launchCommand(id: string): string?
   return nil
 end
 
-local generation = 0
+-- One list read at a time: the host refuses a ninth concurrent command, and a
+-- refused read would leave the newest query without an answer. Every answer
+-- is rendered for the latest query.
+local latest = ""
+local reading = false
 
 function onQuery(query)
-  generation += 1
-  local mine = generation
+  latest = query
   if projects and os.time() - projectsReadAt < PROJECT_TTL then
     launcher.setResults(query, projectRows(query, projects))
     return
   end
-  noctalia.runAsync("agentctl project list --json", function(result)
-    if mine ~= generation then
-      return
-    end
+  if reading then
+    return
+  end
+  reading = true
+  local function finish(result)
+    reading = false
     local parsed = result.exitCode == 0 and noctalia.json.decode(result.stdout)
     if type(parsed) == "table" and type(parsed.projects) == "table" then
       projects, projectsReadAt = parsed.projects, os.time()
     end
     if projectsReadAt + PROJECT_TTL <= os.time() then
-      launcher.setResults(query, {
+      launcher.setResults(latest, {
         { id = "", title = "Projects unavailable", subtitle = result.stderr, glyph = "alert-triangle" },
       })
       return
     end
-    launcher.setResults(query, projectRows(query, projects))
-  end, 10000)
+    launcher.setResults(latest, projectRows(latest, projects))
+  end
+  if noctalia.runAsync("agentctl project list --json", finish, 10000) == false then
+    finish({ exitCode = 1, stderr = "Could not start agentctl" })
+  end
 end
 
 function onActivate(id)

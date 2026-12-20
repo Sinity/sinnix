@@ -525,8 +525,19 @@ def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
     browser = {"webSocketDebuggerUrl": "ws://localhost/devtools/browser/one"}
     page = {"id": "ABC", "url": "https://chatgpt.com/c/first", "title": "Example"}
     focused = []
+    window = {"class": "google-chrome", "title": "Example - Google Chrome", "address": "0xa1"}
+    clients = [window, {"class": "google-chrome", "title": "Other - Google Chrome", "address": "0xb2"}]
+    hyprland = []
+    monkeypatch.setattr(session.time, "sleep", lambda _: None)
 
     def chrome(tool, command, *args):
+        if tool == "hyprctl":
+            hyprland.append((command, *args))
+            if args == ("clients",):
+                return json.dumps(clients)
+            if args == ("activewindow",):
+                return json.dumps(window)
+            return "ok"
         assert tool == "sinnix-chrome-control"
         if command == "status":
             return json.dumps(browser)
@@ -539,6 +550,18 @@ def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
     (row,) = session.conversations()
     assert "unknown" in row["subtitle"]
     assert "first" not in row["id"]
+    # CDP activation alone leaves the compositor where it was; the Work row
+    # focuses the one Chrome client showing the activated page.
+    session.open_work(tmp_path, row["id"])
+    assert ("eval", 'hl.dispatch(hl.dsp.focus({ window = "address:0xa1" }))') in hyprland
+    # A second window showing the same title is ambiguous: nothing is focused.
+    clients.append(dict(window, address="0xc3"))
+    hyprland.clear()
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        session.open_work(tmp_path, row["id"])
+    assert not [call for call in hyprland if call[0] == "eval"]
+    clients.pop()
+    focused.clear()
     session.open_work(tmp_path, row["id"])
     for field, value in (("url", "https://chatgpt.com/c/other"), ("id", "DEF")):
         original = page[field]

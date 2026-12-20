@@ -112,39 +112,56 @@ function bookmarkRows(query: string)
   return rows
 end
 
-local generation = 0
+-- One History read at a time: the host refuses a ninth concurrent command,
+-- and a refused read would leave the newest query without history. A query
+-- typed during a read waits for it; only the newest waiting query is read.
+local waiting = nil
+local reading = false
+
+local function readHistory()
+  if reading or waiting == nil then
+    return
+  end
+  local query = waiting
+  waiting = nil
+  reading = true
+  local database = "file:" .. PROFILE .. "/History?immutable=1&mode=ro"
+  local function finish(result)
+    reading = false
+    -- A newer query owns the list; read its history instead.
+    if waiting == nil then
+      local visits = result.exitCode == 0 and not result.timedOut and noctalia.json.decode(result.stdout)
+      local merged = bookmarkRows(query)
+      if type(visits) == "table" then
+        for _, visit in visits do
+          table.insert(merged, {
+            id = "u:" .. visit.url,
+            title = if visit.title and visit.title ~= "" then visit.title else visit.url,
+            subtitle = visit.url,
+            badge = tostring(visit.visit_count or 0),
+            glyph = "history",
+            category = "History",
+          })
+        end
+      elseif result.stdout == "" and result.exitCode == 0 then
+        -- sqlite3 prints nothing for no rows.
+      else
+        table.insert(merged, { id = "", title = "History unavailable", subtitle = result.stderr, glyph = "alert-triangle" })
+      end
+      launcher.setResults(query, merged)
+    end
+    readHistory()
+  end
+  local command = "sqlite3 -json " .. quote(database) .. " " .. quote(historySql(query))
+  if noctalia.runAsync(command, finish, 3000) == false then
+    finish({ exitCode = 1, stdout = "", stderr = "Could not start sqlite3", timedOut = false })
+  end
+end
 
 function onQuery(query)
-  generation += 1
-  local mine = generation
-  local rows = bookmarkRows(query)
-  launcher.setResults(query, rows)
-  local database = "file:" .. PROFILE .. "/History?immutable=1&mode=ro"
-  noctalia.runAsync("sqlite3 -json " .. quote(database) .. " " .. quote(historySql(query)), function(result)
-    -- A later query owns the list; a slow answer must not replace it.
-    if mine ~= generation then
-      return
-    end
-    local visits = result.exitCode == 0 and not result.timedOut and noctalia.json.decode(result.stdout)
-    local merged = table.clone(rows)
-    if type(visits) == "table" then
-      for _, visit in visits do
-        table.insert(merged, {
-          id = "u:" .. visit.url,
-          title = if visit.title and visit.title ~= "" then visit.title else visit.url,
-          subtitle = visit.url,
-          badge = tostring(visit.visit_count or 0),
-          glyph = "history",
-          category = "History",
-        })
-      end
-    elseif result.stdout == "" and result.exitCode == 0 then
-      -- sqlite3 prints nothing for no rows.
-    else
-      table.insert(merged, { id = "", title = "History unavailable", subtitle = result.stderr, glyph = "alert-triangle" })
-    end
-    launcher.setResults(query, merged)
-  end, 3000)
+  waiting = query
+  launcher.setResults(query, bookmarkRows(query))
+  readHistory()
 end
 
 function onActivate(id)

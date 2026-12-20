@@ -7,6 +7,8 @@ noctalia = {
   expandPath = function(path) return (path:gsub("^~", "/home/fixture")) end,
   readFile = function(path) return FILES[path] end,
   runAsync = function(command, onResult)
+    -- The host refuses commands past its concurrency limit.
+    if REFUSE then return false end
     table.insert(COMMANDS, command)
     if onResult then table.insert(PENDING, onResult) end
     return true

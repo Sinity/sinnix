@@ -19,10 +19,23 @@ if provider == "browser" then
   check(first[1].title == "rust", "the exact bookmark title ranks first")
   -- A slower answer to an older query must not replace a newer list.
   onQuery("other")
+  check(#PENDING == 1, "one History read at a time")
   PENDING[1]({ exitCode = 0, stdout = "", stderr = "", timedOut = false })
   check(#RESULTS == 2, "stale history answer was dropped")
+  check(#PENDING == 2, "the newest waiting query is read next")
   PENDING[2]({ exitCode = 1, stdout = "", stderr = "locked", timedOut = false })
   check(RESULTS[3].rows[#RESULTS[3].rows].title == "History unavailable", "a failed read is visible")
+  -- Rapid typing: one read in flight, then only the newest query is read.
+  for _, typed in { "r", "ru", "rus", "rust" } do onQuery(typed) end
+  check(#PENDING == 3, "typing during a read starts no command")
+  PENDING[3]({ exitCode = 0, stdout = "", stderr = "", timedOut = false })
+  check(#PENDING == 4 and COMMANDS[#COMMANDS]:find("%rust%", 1, true), "the last typed query is read")
+  PENDING[4]({ exitCode = 0, stdout = "", stderr = "", timedOut = false })
+  check(RESULTS[#RESULTS].query == "rust" and #RESULTS[#RESULTS].rows == 2, "the last query is answered")
+  REFUSE = true
+  onQuery("rust")
+  REFUSE = false
+  check(RESULTS[#RESULTS].rows[#RESULTS[#RESULTS].rows].title == "History unavailable", "a refused read is visible")
   onActivate("u:https://a.test/?q='x'")
   check(COMMANDS[#COMMANDS] == "sinnix-chrome --app='https://a.test/?q='\\''x'\\'''", COMMANDS[#COMMANDS])
 elseif provider == "projects" then
@@ -38,6 +51,18 @@ elseif provider == "projects" then
   check(launchCommand(rows[4].id) == "skwir '/fixture/sin nix'", "files")
   check(#projectRows("skwir sin", listed) == 1, "filter by destination and project")
   check(launchCommand("x:/fixture") == nil, "unknown kind")
+  DECODE = function() return { projects = listed } end
+  REFUSE = true
+  onQuery("sin")
+  REFUSE = false
+  check(RESULTS[#RESULTS].rows[1].title == "Projects unavailable", "a refused read is visible")
+  -- Rapid typing: one list read, answered for the last typed query.
+  for _, typed in { "s", "si", "sin", "other" } do onQuery(typed) end
+  check(#PENDING == 1, "typing during a read starts no command")
+  PENDING[1]({ exitCode = 0, stdout = "fixture" })
+  check(RESULTS[#RESULTS].query == "other" and #RESULTS[#RESULTS].rows == 4, "the last query is answered")
+  onQuery("sinnix")
+  check(#PENDING == 1 and RESULTS[#RESULTS].query == "sinnix", "a fresh list answers without a command")
   print("projects ok")
 elseif provider == "keys" then
   DECODE = function()

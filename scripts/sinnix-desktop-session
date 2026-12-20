@@ -381,11 +381,60 @@ def terminal_address(pid, windows, window):
     return address
 
 
+CHROME_CLASS = re.compile(r"google-chrome|google-chrome-unstable|chromium-browser|Chromium")
+
+
+def page_address(page):
+    """The Hyprland client showing an activated Chrome page.
+
+    Chrome and Hyprland share no window identity, and Chrome's CDP activation
+    raises the tab inside Chrome without asking the compositor for focus. The
+    activated page's window shows the page's current title, so a title that
+    exactly one Chrome client shows names that window; anything else is
+    reported, never guessed.
+    """
+    for _ in range(20):
+        title = next(
+            (
+                tab.get("title")
+                for tab in json.loads(call("sinnix-chrome-control", "list-tabs", "--json"))
+                if tab.get("id") == page
+            ),
+            None,
+        )
+        if title is None:
+            raise RuntimeError("This conversation is stale. Select its current row in Work.")
+        clients = [
+            client
+            for client in json.loads(call("hyprctl", "-j", "clients"))
+            if CHROME_CLASS.fullmatch(client.get("class", ""))
+            and title
+            and client.get("title") in (title, f"{title} - Google Chrome")
+        ]
+        if len(clients) == 1 and re.fullmatch(r"0x[0-9a-fA-F]+", clients[0].get("address", "")):
+            return clients[0]["address"]
+        time.sleep(0.05)
+    raise RuntimeError(
+        "Chrome window missing or ambiguous. The conversation is its window's active tab."
+    )
+
+
+def focus_address(address, what):
+    expression = 'hl.dispatch(hl.dsp.focus({ window = "address:' + address + '" }))'
+    response = call("hyprctl", "eval", expression)
+    if response != "ok":
+        raise RuntimeError(f"Hyprland refused focus: {response}")
+    active = json.loads(call("hyprctl", "-j", "activewindow"))
+    if active.get("address") != address:
+        raise RuntimeError(f"Hyprland did not focus the selected {what}")
+
+
 def open_work(runtime, ref):
     if ref.startswith("page:"):
         for row in conversations():
             if row["id"] == ref:
                 call("sinnix-chrome-control", "activate", row["page"])
+                focus_address(page_address(row["page"]), "conversation")
                 return
         raise RuntimeError("This conversation is stale. Select its current row in Work.")
     job = re.fullmatch(r"job:(\d+):([a-zA-Z0-9_.-]+):(\d+)", ref)
@@ -425,15 +474,7 @@ def open_work(runtime, ref):
                             pid, windows, window
                         ):
                             raise RuntimeError("Terminal owner changed during focus")
-                        expression = (
-                            'hl.dispatch(hl.dsp.focus({ window = "address:' + address + '" }))'
-                        )
-                        response = call("hyprctl", "eval", expression)
-                        if response != "ok":
-                            raise RuntimeError(f"Hyprland refused focus: {response}")
-                        active = json.loads(call("hyprctl", "-j", "activewindow"))
-                        if active.get("address") != address:
-                            raise RuntimeError("Hyprland did not focus the selected terminal")
+                        focus_address(address, "terminal")
                         return
     raise RuntimeError("This terminal is stale. Select its current row in Work.")
 
