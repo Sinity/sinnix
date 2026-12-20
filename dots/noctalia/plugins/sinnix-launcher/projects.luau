@@ -3,7 +3,7 @@
 --
 -- Source: `agentctl project list --json`, re-read at most once per
 -- PROJECT_TTL seconds. Each matching project offers a terminal, an agent
--- (Claude Code) and an editor, all started in the project's checkout root.
+-- (Claude Code), an editor and Skwir, all started in the project's checkout root.
 
 local PROJECT_TTL = 60
 local projects = nil
@@ -27,14 +27,19 @@ local KINDS = {
   { key = "t", label = "Terminal", glyph = "terminal", program = "" },
   { key = "a", label = "Agent", glyph = "robot", program = " claude" },
   { key = "e", label = "Editor", glyph = "code", program = " nvim ." },
+  { key = "f", label = "Files", glyph = "folder" },
 }
 
 function projectRows(query: string, listed)
   local rows = {}
   for _, project in listed do
     local root = project.root
-    if type(root) == "string" and matches(query, (project.id or "") .. " " .. (project.display_name or "") .. " " .. root) then
+    if type(root) == "string" then
+      local name = (project.id or "") .. " " .. (project.display_name or "") .. " " .. root
       for _, kind in KINDS do
+        if not matches(query, name .. " " .. kind.label .. (kind.key == "f" and " skwir" or "")) then
+          continue
+        end
         table.insert(rows, {
           id = kind.key .. ":" .. root,
           title = (project.display_name or project.id) .. " - " .. kind.label,
@@ -52,6 +57,7 @@ function launchCommand(id: string): string?
   local key, root = id:match("^(%a):(.+)$")
   for _, kind in KINDS do
     if kind.key == key then
+      if key == "f" then return "skwir " .. quote(root) end
       return "kitty --directory " .. quote(root) .. kind.program
     end
   end

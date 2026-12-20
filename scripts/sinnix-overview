@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: Compact readings for the Noctalia overview from the installed product clients
+# runtimeInputs: @sinnix-allowance @sinnix-runtime
+"""Keep raw paths, session contents and error payloads out of shell state."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import grp
+import pwd
+import json
+import os
+import subprocess
+import sys
+
+
+def sinex_command(*options):
+    # A running graphical session may predate a change in login groups.
+    cmd = ["sinexctl", "status", "--deadline", "1800", *options]
+    try:
+        group = grp.getgrnam("sinex-agents")
+        if (
+            group.gr_gid not in os.getgroups()
+            and pwd.getpwuid(os.getuid()).pw_name in group.gr_mem
+        ):
+            return ["sg", group.gr_name, "-c", " ".join(cmd)]
+    except KeyError:
+        pass
+    return cmd
+
+
+def host(data):
+    failed = data["system"]["failed_units"]
+    health = data["capture_freshness"]
+    lanes = health["non_healthy"]
+    lines = [f"{row['manager']}   {row['unit']}" for row in failed]
+    counts = []
+    for state in ["failed", "stale", "warning", "unknown"]:
+        selected = [row["key"] for row in lanes if row["status"] == state]
+        lines.extend(
+            f"{state}   {key}"
+            for key in selected
+            if not key.startswith("service:") or state != "failed"
+        )
+        n = len(selected)
+        if n:
+            counts.append(f"{n} {state}")
+    detail = (
+        ("Checks   " + " · ".join(counts) if lanes else "Health checks clear")
+        if health["available"]
+        else "Health unavailable"
+    )
+    return dict(
+        summary=f"{len(failed)} failed units",
+        lines=lines,
+        detail=detail,
+        alert=bool(failed or lanes or not health["available"]),
+    )
+
+
+def archive(data):
+    value = data["value"]
+    running = value["running"]
+    problems = len(value["headline"]["problems"])
+    working = sum(row["state"] == "working" for row in running["sessions"])
+    waiting = running["waiting"]
+    store = value["store"]
+    state = "Caught up" if value["caught_up"] else "Catching up"
+    files = [
+        f"{row['origin']}   {row['count']:,} {row['state'].replace('_', ' ')}"
+        for row in value["files"]["counts"]
+        if row["state"] not in ("read", "side")
+    ]
+    lines = [
+        f"{store['sessions']:,} sessions in the archive",
+        f"{store['summaries_pending']:,} summaries pending",
+        f"{store['composition_pending']:,} compositions pending",
+        *files,
+    ]
+    if problems:
+        lines.append("Open full status for the source error messages.")
+    for session in running["sessions"]:
+        if session["state"] != "idle":
+            harness = session["session"].split(":")[0]
+            lines.append(
+                f"{harness}   {session['state']}   {session.get('open_tool', '')}"
+            )
+    detail = (
+        f"{store['messages']:,} messages · {store['search_pending']:,} awaiting search"
+    )
+    return dict(
+        summary=f"{state} · {problems} problems",
+        detail=detail,
+        alert=bool(problems),
+        lines=lines,
+        working=working,
+        waiting=waiting,
+    )
+
+
+def capture(data):
+    local = data["local_capture"]
+    spools = local["spools"]
+    active = sum(row["state"] == "capturing" for row in spools)
+    pending = sum(
+        row["unpublished"]["frames"] for row in spools if row.get("unpublished")
+    )
+    state = data.get("verdict", {}).get("state", "daemon unavailable")
+    summary = (
+        f"{state.capitalize()} · {active}/{len(spools)} capturing · {pending} pending"
+    )
+    detail = "Local session capture"
+    lines = []
+    for row in spools:
+        source = row["binding"].split(":")[0]
+        if "#primary@" in row["binding"]:
+            source += " (primary)"
+        count = (row.get("unpublished") or {}).get("frames", "?")
+        lines.append(f"{source}   {row['state']} · {count} unpublished")
+    for row in data.get("consumers", []):
+        if row["state"] not in ("current", "idle", "off"):
+            lines.append(f"{row['name']}   {row['state']}")
+    if data.get("reasons"):
+        lines.append(f"{len(data['reasons'])} reported issues · see full status")
+    disks = data.get("storage", {}).get("filesystems", [])
+    if disks:
+        disk = min(disks, key=lambda d: d["available_bytes"])
+        detail = f"{disk['available_bytes'] / 2**30:.0f} GiB free"
+        if disk.get("seconds_left") is not None:
+            detail += f" · ~{disk['seconds_left'] / 3600:.1f}h at recent rate"
+    return dict(
+        summary=summary,
+        detail=detail,
+        lines=lines,
+        alert=state != "healthy"
+        or active != len(spools)
+        or bool(local["unable_to_run"])
+        or any(d.get("warning") for d in disks),
+    )
+
+
+def read(spec):
+    cmd, project = spec
+    try:
+        result = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=3
+        )
+        # A degraded Polylogue status exits 5 with a usable status document.
+        if result.stdout:
+            return project(json.loads(result.stdout))
+    except (
+        OSError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+    ):
+        pass
+    return dict(summary="Unavailable", detail="Open the client for details", alert=True)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["sinex"]:
+        command = sinex_command()
+        os.execvp(command[0], command)
+    tasks = {
+        "host": (["sinnix-runtime-status", "--json"], host),
+        "archive": (["polylogue", "status", "--json", "--deadline", "1800"], archive),
+        "capture": (sinex_command("--json"), capture),
+        "usage": (["sinnix-allowance"], lambda data: data),
+    }
+    with ThreadPoolExecutor(len(tasks)) as pool:
+        snapshot = dict(zip(tasks, pool.map(read, tasks.values())))
+    snapshot["time"] = datetime.now().strftime("%H:%M:%S")
+    print(json.dumps(snapshot, ensure_ascii=False))

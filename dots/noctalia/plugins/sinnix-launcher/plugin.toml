@@ -4,10 +4,10 @@ version = "0.1.0"
 plugin_api = 9
 author = "Sinity"
 license = "MIT"
-dependencies = ["agentctl", "kitty", "sinnix-chrome", "sqlite3"]
+dependencies = ["agentctl", "kitty", "sinnix-chrome", "sqlite3", "hyprctl", "skwir"]
 tags = ["launcher", "browser", "projects"]
 icon = "search"
-description = "Keyboard routes to browser history and bookmarks, project checkouts and Sinnix actions."
+description = "Keyboard routes to browser history and bookmarks, project checkouts, live shortcuts and Sinnix actions."
 
 # Browser: Chrome's own History and Bookmarks in the shared profile, read
 # when queried (History through an immutable read-only snapshot). Results
@@ -27,7 +27,7 @@ include_in_global_search = false
   label = "Bookmarks"
   glyph = "bookmark"
 
-# Projects: AgentCTL's declared projects; a terminal, agent or editor opens
+# Projects: AgentCTL's declared projects; a terminal, agent, editor or file manager opens
 # in the project's checkout.
 [[launcher_provider]]
 id = "projects"
@@ -47,6 +47,18 @@ include_in_global_search = true
   [[launcher_provider.category]]
   label = "Editor"
   glyph = "code"
+
+  [[launcher_provider.category]]
+  label = "Files"
+  glyph = "folder"
+
+# Live descriptions only. Selecting a shortcut copies it, never dispatches it.
+[[launcher_provider]]
+id = "keys"
+entry = "keys.luau"
+prefix = "k"
+glyph = "keyboard"
+include_in_global_search = false
 
 # Sinnix actions: a declared, reversible list; nothing here reboots or stops
 # work.

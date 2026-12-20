@@ -79,7 +79,7 @@
               done
               # Run each launcher provider against host stubs; the browser
               # provider's SQL runs on a fixture History database.
-              for provider in browser projects actions work; do
+              for provider in browser projects actions work keys; do
                 { cat ${./noctalia-launcher-stubs.luau}
                   printf 'PROVIDER = "%s"\n' "$provider"
                   cat ${../../dots/noctalia/plugins/sinnix-launcher}/$provider.luau ${./noctalia-launcher-cases.luau}

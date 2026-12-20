@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+import datetime as dt
 import io
 import json
 import runpy
@@ -161,6 +162,62 @@ class QuotaTests(unittest.TestCase):
         code, output, _ = self.wait_fixture(failed, history)
         self.assertEqual(code, 0)
         self.assertNotIn("available again", output)
+
+
+class AllowanceTests(unittest.TestCase):
+    def setUp(self):
+        self.module = runpy.run_path("scripts/sinnix-allowance")
+        self.now = 1800000000
+
+    def test_weekly_only_and_unfinished_line(self):
+        row = {"ts": self.now, "seven_day": 0, "seven_day_resets_at": self.now + 60}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "samples.jsonl"
+            path.write_text(json.dumps(row) + "\n" + '{"ts":')
+            reading = self.module["claude"](path)
+        meter = self.module["meter"]
+        self.assertEqual(meter("Claude", reading, self.now)["summary"], "7d 100%")
+        self.assertTrue(meter("Claude", reading, self.now + 60)["stale"])
+
+    def test_api_partial_cost_and_unavailable(self):
+        usage = self.module["api_usage"]
+        row = {"provider": "openai", "calls": 3, "priced": 2, "cost": 1230000000}
+        reply = SimpleNamespace(stdout=json.dumps({"outcome": "ok", "value": [row]}))
+        with patch("subprocess.run", return_value=reply):
+            reading = usage(self.now)
+            self.assertEqual(reading["openai"], "$1.23 partial · 3 calls")
+            self.assertEqual(reading["claude"], "No indexed calls")
+        with patch("subprocess.run", side_effect=FileNotFoundError):
+            self.assertEqual(usage(self.now)["openai"], "Unavailable")
+
+    def test_codex_window_duration_and_freshness(self):
+        now = dt.datetime.fromtimestamp(self.now, dt.timezone.utc)
+        limits = {
+            "limit_id": "codex",
+            "primary": {
+                "window_minutes": 10080,
+                "used_percent": 9,
+                "resets_at": self.now + 86400,
+            },
+            "secondary": None,
+        }
+        event = {
+            "timestamp": now.isoformat(),
+            "type": "event_msg",
+            "payload": {"type": "token_count", "rate_limits": limits},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            day = Path(tmp) / now.strftime("%Y/%m/%d")
+            day.mkdir(parents=True)
+            good = json.dumps(event)
+            limits["limit_id"] = "other"
+            (day / "rollout-fixture.jsonl").write_text(
+                good + "\n" + json.dumps(event) + "\n"
+            )
+            reading = self.module["codex"](Path(tmp), self.now)
+        meter = self.module["meter"]
+        self.assertEqual(meter("Codex", reading, self.now)["summary"], "7d 91%")
+        self.assertTrue(meter("Codex", reading, self.now + 3601)["stale"])
 
 
 if __name__ == "__main__":

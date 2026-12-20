@@ -31,12 +31,36 @@ elseif provider == "projects" then
     { id = "other", display_name = "Other", root = "/fixture/other" },
   }
   local rows = projectRows("sin", listed)
-  check(#rows == 3, "terminal, agent and editor for one project")
+  check(#rows == 4, "terminal, agent, editor and files for one project")
   check(launchCommand(rows[1].id) == "kitty --directory '/fixture/sin nix'", launchCommand(rows[1].id))
   check(launchCommand(rows[2].id) == "kitty --directory '/fixture/sin nix' claude", "agent")
   check(launchCommand(rows[3].id) == "kitty --directory '/fixture/sin nix' nvim .", "editor")
+  check(launchCommand(rows[4].id) == "skwir '/fixture/sin nix'", "files")
+  check(#projectRows("skwir sin", listed) == 1, "filter by destination and project")
   check(launchCommand("x:/fixture") == nil, "unknown kind")
   print("projects ok")
+elseif provider == "keys" then
+  DECODE = function()
+    return {
+      {key = "slash", modmask = 64, description = "Search shortcuts"},
+      {key = "E", modmask = 65, description = "Browse Downloads in Skwir"},
+      {key = "F9", modmask = 0, description = "Stop jobs"},
+    }
+  end
+  onQuery("")
+  onQuery("shift skwir")
+  check(#PENDING == 1, "one live inventory")
+  PENDING[1]({exitCode = 0, stdout = "fixture"})
+  local rows = RESULTS[1].rows
+  check(#rows == 1 and rows[1].id == "Super + Shift + E", "filter across description and key")
+  onQuery("/")
+  PENDING[2]({exitCode = 0, stdout = "fixture"})
+  check(RESULTS[2].rows[1].id == "Super + /", "slash label")
+  onActivate("F9")
+  check(COMMANDS[3] == "noctalia msg clipboard-copy 'F9'", "copy without executing")
+  onQuery("")
+  PENDING[3]({exitCode = 1, stderr = "offline"})
+  check(RESULTS[3].rows[1].id == "", "failed read is visible")
 elseif provider == "work" then
   DECODE = function() return { { id = "job:7:fixture:2", title = "build" } } end
   onQuery("old")

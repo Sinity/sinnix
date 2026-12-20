@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: Read subscription windows or estimated direct API costs for the desktop
+# runtimeInputs: @claude-quota
+"""Show remaining subscription allowances, never API or purchased credit balances."""
+
+import argparse
+import datetime as dt
+import heapq
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import time
+
+
+def tail(path, marker):
+    """Limit both IO and JSON decoding while a harness may still be writing."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(0, os.fstat(handle.fileno()).st_size - 256 * 1024))
+            lines = handle.read().split(b"\n")[:-1]
+    except OSError:
+        return
+    for line in reversed(lines):
+        if marker in line:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                yield row
+
+
+def recent_files(root, now):
+    # Codex directories use the session start date. Cover a week of resumes
+    # without walking the entire archive on every bar refresh.
+    for days in range(8):
+        day = dt.date.fromtimestamp(now) - dt.timedelta(days=days)
+        for path in (root / day.strftime("%Y/%m/%d")).glob("rollout-*.jsonl"):
+            try:
+                yield path.stat().st_mtime, path
+            except OSError:
+                continue
+
+
+def codex(root, now):
+    best = 0, []
+    for modified, path in heapq.nlargest(8, recent_files(root, now)):
+        if modified < best[0]:
+            break
+        for row in tail(path, b'"token_count"'):
+            payload = row.get("payload")
+            if (
+                row.get("type") != "event_msg"
+                or not isinstance(payload, dict)
+                or payload.get("type") != "token_count"
+            ):
+                continue
+            limits = payload.get("rate_limits")
+            if not isinstance(limits, dict) or limits.get("limit_id") != "codex":
+                continue
+            try:
+                stamp = dt.datetime.fromisoformat(row.get("timestamp")).timestamp()
+            except (ValueError, TypeError, OverflowError):
+                continue
+            if best[0] < stamp <= now + 60:
+                windows = []
+                for key in ("primary", "secondary"):
+                    data = limits.get(key)
+                    if isinstance(data, dict):
+                        windows.append(
+                            (
+                                data.get("window_minutes"),
+                                data.get("used_percent"),
+                                data.get("resets_at"),
+                            )
+                        )
+                best = stamp, windows
+            break
+    return best
+
+
+def claude(path):
+    for row in tail(path, b'"ts"'):
+        if type(row.get("ts")) in (int, float):
+            return row["ts"], [
+                (minutes, row.get(key), row.get(key + "_resets_at"))
+                for minutes, key in ((300, "five_hour"), (10080, "seven_day"))
+            ]
+    return 0, []
+
+
+def meter(label, reading, now):
+    stamp, values = reading
+    windows = []
+    if now - 3600 <= stamp <= now + 60:
+        for minutes, used, reset in values:
+            if not all(type(v) in (int, float) for v in (minutes, used, reset)):
+                continue
+            if not (
+                0 < minutes <= 525600
+                and 0 <= used <= 100
+                and now < reset <= now + 366 * 86400
+            ):
+                continue
+            name = {300: "5h", 10080: "7d"}.get(minutes, f"{minutes:g}m")
+            windows.append(
+                {"name": name, "remaining": math.floor(100 - used), "reset": int(reset)}
+            )
+    summary = " · ".join(f"{w['name']} {w['remaining']}%" for w in windows)
+    lines = [
+        f"{w['name']} · {w['remaining']}% left · resets {dt.datetime.fromtimestamp(w['reset']):%a %H:%M}"
+        for w in windows
+    ]
+    if windows:
+        lines.append(f"Observed {dt.datetime.fromtimestamp(stamp):%H:%M}")
+    else:
+        lines.append(
+            "Refresh Claude usage"
+            if label == "Claude"
+            else "Awaiting a recent Codex turn"
+        )
+    return {
+        "label": label,
+        "summary": summary or "No recent data",
+        "detail": "\n".join(lines),
+        "windows": windows,
+        "stale": not windows,
+    }
+
+
+def api_usage(now):
+    # Start with the small set of direct API sessions, not the full message
+    # archive. Session IDs also cover multi-call runs with a parent harness.
+    end = int(now * 1000)
+    query = f"""
+        SELECT CASE WHEN m.model LIKE 'claude-%' THEN 'claude'
+                    WHEN m.model LIKE 'gpt-%' OR m.model GLOB 'o[0-9]*' THEN 'openai'
+                    ELSE 'other' END AS provider,
+               count(*) AS calls, count(m.cost_nusd) AS priced, sum(m.cost_nusd) AS cost
+        FROM v1_sessions s CROSS JOIN v1_messages m ON m.session = s.id
+        WHERE s.origin = 'direct-llm-api' AND m.role = 'assistant'
+          AND m.at BETWEEN {end - 30 * 86400000} AND {end}
+        GROUP BY provider
+    """
+    try:
+        result = subprocess.run(
+            ["polylogue", "dev", "sql", "--json", "--deadline", "3000", query],
+            capture_output=True,
+            timeout=4,
+            check=True,
+        )
+        reply = json.loads(result.stdout)
+        if reply.get("outcome") != "ok":
+            raise ValueError("incomplete query")
+        summary = dict.fromkeys(("openai", "claude"), "No indexed calls")
+        summary["period"] = "Rolling 30d · indexed estimates"
+        for row in reply["value"]:
+            provider = row["provider"]
+            if provider == "other":
+                summary["period"] += f" · {row['calls']} unclassified"
+                continue
+            cost = "Unpriced"
+            if row["priced"]:
+                cost = f"${row['cost']/1e9:,.2f}"
+                if row["priced"] != row["calls"]:
+                    cost += " partial"
+            count = row["calls"]
+            summary[provider] = (
+                f"{cost} · {count:,} {'call' if count == 1 else 'calls'}"
+            )
+        return summary
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return {
+            "openai": "Unavailable",
+            "claude": "Unavailable",
+            "period": "Polylogue unavailable",
+        }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--api",
+        action="store_true",
+        help="estimate direct API costs indexed by Polylogue over 30 days",
+    )
+    mode.add_argument(
+        "--refresh",
+        action="store_true",
+        help="request a current reading from claude-quota",
+    )
+    args = parser.parse_args()
+    if args.api:
+        print(json.dumps(api_usage(time.time())))
+        return
+    failed = False
+    if args.refresh:
+        try:
+            result = subprocess.run(
+                ["claude-quota", "status", "--json"], capture_output=True, timeout=5
+            )
+            # claude-quota may fall back to history and warn on stderr.
+            failed = result.returncode != 0 or bool(result.stderr)
+        except (OSError, subprocess.TimeoutExpired):
+            failed = True
+    now = time.time()
+    state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+    root = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
+    usage = meter("Claude", claude(state / "claude-quota/samples.jsonl"), now)
+    if failed:
+        usage["detail"] = "Refresh failed\n" + usage["detail"]
+    print(
+        json.dumps(
+            {
+                "codex": meter("Codex", codex(root / "sessions", now), now),
+                "claude": usage,
+            }
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

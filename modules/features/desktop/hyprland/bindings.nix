@@ -57,6 +57,21 @@ let
       call "window.fullscreen" ''{ mode = "fullscreen", action = "toggle" }''
     ))
     (run "SUPER + D" "Open the app launcher" "noctalia msg panel-toggle launcher")
+    # Keep the separating space so that typing "in" after /w cannot
+    # redirect a Work search to Noctalia's longer /win prefix.
+    (run "SUPER + SHIFT + slash" "Explore launcher search modes" "noctalia msg panel-open launcher /")
+    (run "SUPER + slash" "Search keyboard shortcuts" "noctalia msg panel-open launcher '/k '")
+    (run "SUPER + I" "Show system health and quotas"
+      "noctalia msg panel-toggle sinity/sinnix-bar:overview"
+    )
+    (run "SUPER + W" "Find work, terminals and jobs" "noctalia msg panel-open launcher '/w '")
+    (run "SUPER + P" "Open project files, terminal, agent or editor"
+      "noctalia msg panel-open launcher '/p '"
+    )
+    (run "SUPER + E" "Open Skwir file manager" "uwsm app -- skwir")
+    (run "SUPER + SHIFT + E" "Browse Downloads in Skwir"
+      ''uwsm app -- skwir "$(xdg-user-dir DOWNLOAD)"''
+    )
     (run "SUPER + SHIFT + D" "Open Freefall controls" "freefall-bar")
     (run "SUPER + Escape" "Lock the session" "noctalia msg session lock")
     (run "SUPER + H" "Focus the window to the left" "${script "kitty-hypr-nav"} focus left")

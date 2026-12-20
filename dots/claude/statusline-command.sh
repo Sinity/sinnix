@@ -14,14 +14,14 @@ remaining_pct=$(echo "$input" | jq -r '.context_window.remaining_percentage // e
 # when Claude Code has no reading.
 read -r q5 q5_reset q7 q7_reset < <(echo "$input" | jq -r '
   .rate_limits // empty
-  | select(.five_hour != null)
-  | "\(.five_hour.used_percentage) \(.five_hour.resets_at) \(.seven_day.used_percentage // "null") \(.seven_day.resets_at // "null")"')
+  | select(.five_hour.used_percentage != null or .seven_day.used_percentage != null)
+  | "\(.five_hour.used_percentage // "null") \(.five_hour.resets_at // "null") \(.seven_day.used_percentage // "null") \(.seven_day.resets_at // "null")"')
 
 # Append each changed reading to claude-quota's history, which computes the
 # burn rate from it.
 if [ -n "${q5:-}" ]; then
   quota_state="${XDG_STATE_HOME:-$HOME/.local/state}/claude-quota"
-  quota_key="$q5 $q5_reset $q7"
+  quota_key="$q5 $q5_reset $q7 $q7_reset"
   if [ "$(cat "$quota_state/last-statusline" 2>/dev/null)" != "$quota_key" ]; then
     mkdir -p "$quota_state"
     printf '%s' "$quota_key" >"$quota_state/last-statusline"
@@ -127,18 +127,24 @@ if [ -n "$used_pct" ] && [ -n "$remaining_pct" ]; then
   right="${right}$(printf "${color}ctx:%s%%${RESET}" "$pct_int")"
 fi
 
-# 5-hour subscription usage and its reset time
-if [ -n "${q5:-}" ]; then
-  q5_int=$(printf '%.0f' "$q5")
-  if [ "$q5_int" -ge 90 ]; then
+# Some plans provide only a weekly window.
+for window in 5h 7d; do
+  if [ "$window" = 5h ]; then
+    usage=$q5 reset=$q5_reset format=%H:%M
+  else
+    usage=$q7 reset=$q7_reset format='%a %H:%M'
+  fi
+  [[ -n "$usage" && "$usage" != null && -n "$reset" && "$reset" != null ]] || continue
+  used=$(printf '%.0f' "$usage")
+  if [ "$used" -ge 90 ]; then
     color="$RED"
-  elif [ "$q5_int" -ge 70 ]; then
+  elif [ "$used" -ge 70 ]; then
     color="$YELLOW"
   else
     color="$DIM"
   fi
-  right="${right} $(printf "${color}5h:%s%%→%s${RESET}" "$q5_int" "$(date -d "@${q5_reset%.*}" +%H:%M)")"
-fi
+  right="${right} $(printf "${color}%s:%s%%→%s${RESET}" "$window" "$used" "$(date -d "@${reset%.*}" "+$format")")"
+done
 
 # Time (dimmed, HH:MM)
 right="${right} $(printf "${DIM}%s${RESET}" "$(date +%H:%M)")"

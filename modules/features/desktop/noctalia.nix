@@ -35,10 +35,12 @@ mkFeatureModule {
       pkgs,
       inputs,
       user,
+      helpers,
       ...
     }:
     let
       nixosConfig = config;
+      scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
     in
     {
       sinnix.runtime.units.noctalia = {
@@ -97,6 +99,8 @@ mkFeatureModule {
             ../../../dots/noctalia/plugins/sinnix-launcher;
 
           home.packages = with pkgs; [
+            scriptPkgs.sinnix-overview
+            scriptPkgs.sinnix-allowance
             nvibrant # digital vibrance (nvibrant plugin)
             gpu-screen-recorder # screen-recorder plugin backend
             linux-wallpaperengine # animated wallpaper engine (controller plugin)

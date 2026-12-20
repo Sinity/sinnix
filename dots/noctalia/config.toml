@@ -20,7 +20,8 @@ clipboard_history_max_entries = 2000
 speed = 1.5
 
 [shell.panel]
-transparency_mode = "glass"
+# Hyprland blur is off. Keep text behind launcher results from bleeding through.
+transparency_mode = "solid"
 
 [shell.screenshot]
 save_to_file = true
@@ -97,6 +98,7 @@ start = ["session", "wallpaper", "control-center", "volume", "media", "launcher"
 center = ["tray", "notifications", "clock", "workspaces"]
 end = [
   "sinity/sinnix-bar:capture-strip",
+  "sinity/sinnix-bar:pulse",
   "sysmon",
 ]
 

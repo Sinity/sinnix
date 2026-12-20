@@ -42,6 +42,27 @@ end
 noctalia.setUpdateInterval(5000)
 pollScratchpads()
 
+local reading = false
+local ticks = 0
+local function refresh()
+  if reading then return end
+  reading = true
+  ticks = 0
+  local function finish(result)
+    reading = false
+    local value = result.exitCode == 0 and noctalia.json.decode(result.stdout)
+    noctalia.state.set("sinnix-bar.overview", if type(value) == "table" then value else {})
+  end
+  if not noctalia.runAsync("sinnix-overview", finish, 6000) then
+    finish({exitCode = 1})
+  end
+end
+
+noctalia.state.watch("sinnix-bar.refresh", refresh)
+refresh()
+
 function update()
   pollScratchpads()
+  ticks += 1
+  if ticks >= 12 then refresh() end
 end
