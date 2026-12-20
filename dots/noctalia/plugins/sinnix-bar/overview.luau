@@ -31,6 +31,7 @@ local function launcher(text, prefix, hint)
   return action(text, hint, "noctalia msg panel-open launcher '/" .. prefix .. " '")
 end
 
+local readApi
 local function refresh()
   noctalia.state.set("sinnix-bar.refresh", not noctalia.state.get("sinnix-bar.refresh"))
 end
@@ -50,6 +51,12 @@ local function refreshClaude()
     if open then render() end
   end
   if not noctalia.runAsync("sinnix-allowance --refresh", done, 8000) then done({exitCode = 1}) end
+end
+
+local function attempt(provider)
+  local result = (api.attempts or {})[provider]
+  if not result then return label("No recent result seen", "on_surface_variant", 12) end
+  return label(result.label, result.ok and "on_surface_variant" or "error", 12)
 end
 
 local function meter(name, item)
@@ -128,7 +135,7 @@ render = function()
     line({
       label("Sinnix", "primary", 23),
       label("Super + I    ·    " .. (data.time or "Reading…"), "on_surface_variant", 13),
-      action("Refresh", "Read the local clients again", refresh),
+      action("Refresh", "Read the local clients again", function() refresh() readApi() end),
     }),
     card({
       line({
@@ -143,10 +150,12 @@ render = function()
         ui.column({ gap = 4 }, {
           action("OpenAI credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.openai.com/settings/organization/billing/overview"),
           label(api.openai or "—", "on_surface", 13),
+          attempt("openai"),
         }),
         ui.column({ gap = 4 }, {
           action("Claude credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.claude.com/spending/billing"),
           label(api.claude or "—", "on_surface", 13),
+          attempt("claude"),
         }),
       }),
     }),
@@ -171,12 +180,7 @@ render = function()
 end
 
 local loading = false
-function onOpen(context)
-  page = if sources[context] then context else nil
-  open = true
-  data = noctalia.state.get("sinnix-bar.overview") or {}
-  render()
-  refresh()
+readApi = function()
   if loading then return end
   loading = true
   local function finish(result)
@@ -186,6 +190,15 @@ function onOpen(context)
     if open then render() end
   end
   if not noctalia.runAsync("sinnix-allowance --api", finish, 7000) then finish({exitCode = 1}) end
+end
+
+function onOpen(context)
+  page = if sources[context] then context else nil
+  open = true
+  data = noctalia.state.get("sinnix-bar.overview") or {}
+  render()
+  refresh()
+  readApi()
 end
 
 function onClose()

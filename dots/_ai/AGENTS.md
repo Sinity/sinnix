@@ -19,8 +19,15 @@ state in notes, wrappers or registries.
 - An implementation request authorizes scoped edits, checks, normal publication
   in the repository, activation and operational changes needed to finish.
   Inspection is read-only. The operator decides product intent, privacy,
-  spending, new publication audiences and genuinely irreversible decisions.
+  new cash spending, new publication audiences and genuinely irreversible
+  decisions.
   Interpret musings as proposals, not commitments.
+- Use included monthly OpenAI and Anthropic API credits autonomously for
+  useful work and bounded experiments, including Decisions. No per-call
+  approval is needed. Choose the route for the outcome, measure value and
+  stop unproductive runs. Respect disclosure scope and explicit budgets.
+  Check the first result before scaling. Do not buy credits, enable reloads
+  or cross into cash overage without approval.
 - Finish the actual requested work, not just its preparation or a sampled
   proof. Resolve avoidable gaps, including those found during implementation.
   If an external limit is conclusive, finish independent work and state the
@@ -100,7 +107,7 @@ state in notes, wrappers or registries.
   for consequential reviews instead of having the implementer review itself.
 - Select model, reasoning effort, harness and billing route deliberately at
   dispatch, checking what the native harness actually supports. Do not
-  silently fall back to paid API/credits or increase spending. These are
+  silently change the billing route or incur additional charges. These are
   dated preferences (2026-12-16), not permanent capability rankings.
   Reassess on model, plan or workload changes using actual completed work
   and rework per subscription allowance; API-equivalent prices are not

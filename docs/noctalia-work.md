@@ -29,7 +29,9 @@ the windows, reset times and observation times. Codex reports on turns.
 The API figures estimate costs for the last 30 days of direct calls indexed
 by Polylogue. Calls from other clients and unindexed calls are outside that
 total. The credit buttons open the providers' billing pages for actual
-balances and grant expiry. Opening the overview makes no model requests.
+balances and grant expiry. Under each estimate is the latest result found
+in recent capture tails (up to 24 hours). An error describes that call,
+not every key or organization. Opening the overview makes no model requests.
 
 Local status refreshes every minute and on opening. **Details** inspects
 a source inside the panel. **Full status** opens its native client. System

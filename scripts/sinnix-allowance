@@ -131,6 +131,47 @@ def meter(label, reading, now):
     }
 
 
+def last_attempts(now):
+    """Recent direct results only. Never expose a provider body or guess a balance."""
+    root = Path(
+        os.getenv("SINNIX_LLM_CAPTURE_DIR", "/realm/activity/shared/direct-llm-api")
+    )
+    today = dt.datetime.fromtimestamp(now, dt.timezone.utc).date()
+    attempts = {}
+    for date in (today, today - dt.timedelta(days=1)):
+        for row in tail(root / f"direct-llm-api-{date:%Y%m%d}.jsonl", b'"phase"'):
+            p = row.get("payload")
+            if not isinstance(p, dict) or p.get("phase") != "result":
+                continue
+            url = p.get("url", "")
+            if url.startswith("https://api.openai.com/"):
+                provider = "openai"
+            elif url.startswith("https://api.anthropic.com/"):
+                provider = "claude"
+            else:
+                continue
+            if provider in attempts:
+                continue
+            stamp = row.get("ts")
+            if not isinstance(stamp, (int, float)) or not 0 <= now - stamp <= 86400:
+                continue
+            status = p.get("http_status")
+            text = f"HTTP {status}" if isinstance(status, int) else "No response"
+            if status == 401:
+                text = "Key rejected"
+            elif status == 429:
+                body = p.get("body") or {}
+                if "credit_balance_exhausted" in str(body.get("data", "")):
+                    text = "Credits exhausted"
+            attempts[provider] = {
+                "label": f"{dt.datetime.fromtimestamp(stamp):%a %H:%M} · {text}",
+                "ok": isinstance(status, int) and 200 <= status < 300,
+            }
+            if len(attempts) == 2:
+                return attempts
+    return attempts
+
+
 def api_usage(now):
     # Start with the small set of direct API sessions, not the full message
     # archive. Session IDs also cover multi-call runs with a parent harness.
@@ -164,7 +205,7 @@ def api_usage(now):
                 continue
             cost = "Unpriced"
             if row["priced"]:
-                cost = f"${row['cost']/1e9:,.2f}"
+                cost = f"${row['cost'] / 1e9:,.2f}"
                 if row["priced"] != row["calls"]:
                     cost += " partial"
             count = row["calls"]
@@ -195,7 +236,8 @@ def main():
     )
     args = parser.parse_args()
     if args.api:
-        print(json.dumps(api_usage(time.time())))
+        now = time.time()
+        print(json.dumps(dict(api_usage(now), attempts=last_attempts(now))))
         return
     failed = False
     if args.refresh:

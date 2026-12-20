@@ -29,8 +29,9 @@ Check the provider's current subscribed model catalog and supported effort
 levels. Use the native harness's model identifier, not a guessed alias.
 Keep requested and observed model and effort distinct; if the preferred model
 is unavailable, select an eligible alternative within the operator's budget
-and report the substitution. Never silently shift from included usage to paid
-credits or API billing. A review assignment should be explicitly read-only.
+and report the substitution. Included monthly API credits are available
+for useful experiments under the operator instructions. Keep paid overage
+opt-in. A review assignment should be explicitly read-only.
 
 Revalidate any design or allocation judgment already recorded on the task
 against current code; note the evidence and open choices in a dated task note.
