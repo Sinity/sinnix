@@ -33,17 +33,22 @@ let
       exit 64
     fi
   '';
-  # Nix retains evaluated fixtures. Keep independent workers so the evaluator
-  # can recycle them between checks. Let nix-eval-jobs manage their memory:
-  # the former 1 GiB override made concurrent checks kill and retry each
-  # other even with ample free RAM. Avoid the shared SQLite evaluation cache.
-  checkEvalWorkers = 3;
+  # The evaluator never returns memory, and most checks evaluate their own
+  # NixOS fixture (175 checks: 0.3-1.4 GiB each, 65 GiB summed). A worker
+  # without a cap therefore grows to nix-eval-jobs' 4 GiB default, and three
+  # of them reached 9.6 GiB RAM plus swap. Two workers that are recycled above
+  # 2 GiB keep the tier within a 4 GiB budget (measured 4.0 GiB peak, no swap,
+  # 188 s); nix-eval-jobs retries a worker killed at the budget alone, which
+  # the largest checks (backup-borg-hook-runtime, cli-lynchpin-host-storage)
+  # occasionally need. Avoid the shared SQLite evaluation cache.
+  checkEvalWorkers = 2;
+  checkEvalWorkerMiB = 2048;
   loadCheckTargets = outputName: ''
     if ! _check_jobs=$(${pkgs.nix-eval-jobs}/bin/nix-eval-jobs \
         --flake "$_flake_dir#${outputName}.${system}" \
         --option accept-flake-config true \
         --option eval-cache false \
-        --workers ${toString checkEvalWorkers}); then
+        --workers ${toString checkEvalWorkers} --max-memory-size ${toString checkEvalWorkerMiB}); then
       echo "sinnix: failed to evaluate ${outputName}" >&2
       exit 1
     fi
