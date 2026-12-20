@@ -98,24 +98,212 @@ def metadata(owner):
     }
 
 
-def activity_age(item):
-    ref = item.get("session") or ""
+def codex_transcript(ref: str | None) -> Path | None:
+    """A Codex session's rollout, filed under the day it began. Its ID is a
+    UUIDv7, whose leading 48 bits are that moment in milliseconds."""
+    if not ref or not ref.startswith("codex:"):
+        return None
+    native = ref.removeprefix("codex:")
+    sessions = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
     try:
-        path = claude_transcript(ref)
-        if ref.startswith("codex:"):
-            suffix = "-" + ref.removeprefix("codex:") + ".jsonl"
-            for fd in Path(f"/proc/{item['pid']}/fd").iterdir():
-                try:
-                    if os.readlink(fd).endswith(suffix):
-                        path = fd
-                        break
-                except OSError:
-                    continue
+        began_at = int(native.replace("-", "")[:12], 16) / 1000
+    except ValueError:
+        return None
+    days = {
+        datetime.fromtimestamp(began_at + shift).strftime("%Y/%m/%d")
+        for shift in (-86400, 0, 86400)
+    }
+    for day in sorted(days):
+        if found := next(iter(sorted((sessions / day).glob(f"*-{native}.jsonl"))), None):
+            return found
+    return None
+
+
+def transcript(item) -> Path | None:
+    ref = item.get("session")
+    return codex_transcript(ref) or claude_transcript(ref)
+
+
+def activity_age(item):
+    try:
+        path = transcript(item)
         if path is not None:
             return max(0, int(time.time() - path.stat().st_mtime))
     except OSError:
         pass
     return None
+
+
+# How much of a transcript's end to read for its latest turn boundary. A turn
+# that has run longer than this without a boundary record is still running.
+TAIL_BYTES = 4 << 20
+
+
+def _tail_records(path: Path):
+    """The transcript's last records, newest first."""
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        size = handle.tell()
+        handle.seek(max(0, size - TAIL_BYTES))
+        lines = handle.read().splitlines()
+    if size > TAIL_BYTES:
+        lines = lines[1:]  # the first line is cut
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            yield record
+
+
+def _claude_turn(record) -> str | None:
+    """Whether a Claude Code record ends a turn ("idle"), belongs to one in
+    progress ("active"), or says neither (None)."""
+    kind = record.get("type")
+    if record.get("isSidechain") or record.get("isMeta"):
+        return None
+    if kind == "system":
+        # The CLI writes the turn's duration once the turn, hooks included,
+        # has ended.
+        return "idle" if record.get("subtype") == "turn_duration" else None
+    if kind == "assistant":
+        return "active"
+    if kind == "user":
+        content = (record.get("message") or {}).get("content")
+        if isinstance(content, list):
+            texts = [part.get("text", "") for part in content if isinstance(part, dict)]
+        else:
+            texts = [content if isinstance(content, str) else ""]
+        # An interrupted turn ends with this message and nothing after it.
+        if any(text.startswith("[Request interrupted by user") for text in texts):
+            return "idle"
+        return "active"
+    return None
+
+
+def _codex_turn(record) -> str | None:
+    if record.get("type") != "event_msg":
+        return None
+    kind = (record.get("payload") or {}).get("type")
+    if kind == "task_started":
+        return "active"
+    if kind in ("task_complete", "turn_aborted"):
+        return "idle"
+    return None
+
+
+def turn(item) -> str | None:
+    """"active" while the session's latest turn runs, "idle" once it has
+    ended, None when its transcript does not say."""
+    reader = (
+        _codex_turn
+        if (item.get("session") or "").startswith("codex:")
+        else _claude_turn
+    )
+    try:
+        path = transcript(item)
+        if path is None:
+            return None
+        for record in _tail_records(path):
+            if found := reader(record):
+                return found
+    except OSError:
+        pass
+    return None
+
+
+def _descendants(pid: int) -> list[tuple[int, int]]:
+    """Every process below `pid`, as (start time in clock ticks, pid)."""
+    children: dict[int, list[tuple[int, int]]] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text()
+        except OSError:
+            continue
+        # The command name in parentheses may itself contain spaces; the
+        # fields after it start at the state (field 3).
+        fields = stat.rpartition(")")[2].split()
+        children.setdefault(int(fields[1]), []).append((int(fields[19]), int(entry.name)))
+    found, pending = [], list(children.get(pid, []))
+    while pending:
+        child = pending.pop()
+        found.append(child)
+        pending.extend(children.get(child[1], []))
+    return found
+
+
+AGENTCTL_NAMES = ("agentctl", ".agentctl-wrapped")
+# job start options that take a value.
+_VALUED = {
+    "--project",
+    "--workspace",
+    "--wait-seconds",
+    "--idempotency-key",
+    "--unit-limit",
+    "--priority",
+    "--assignments",
+}
+
+
+def awaited_job(argv: list[str]) -> str | None:
+    """What an agentctl command line blocks on: a job wait or a start --wait."""
+    head = next(
+        (i for i, word in enumerate(argv[:2]) if Path(word).name in AGENTCTL_NAMES),
+        None,
+    )
+    if head is None or argv[head + 1 : head + 2] != ["job"]:
+        return None
+    verb, rest = argv[head + 2 : head + 3], argv[head + 3 :]
+    rest = rest[: rest.index("--")] if "--" in rest else rest
+    names = [
+        word
+        for i, word in enumerate(rest)
+        if not word.startswith("-") and (i == 0 or rest[i - 1] not in _VALUED)
+    ]
+    if verb == ["wait"] and names:
+        return "job " + names[0]
+    if verb == ["start"] and "--wait" in rest and names:
+        return " ".join(names[:2])
+    return None
+
+
+def blocked_on(item) -> str | None:
+    """The job the owner's latest agentctl wait blocks on, from its process
+    tree: the harness itself shows only a running tool."""
+    try:
+        processes = sorted(_descendants(item["pid"]), reverse=True)
+    except (KeyError, OSError, ValueError, IndexError):
+        return None
+    for _, pid in processes:
+        if found := awaited_job(_cmdline(pid)):
+            return found
+    return None
+
+
+def _cmdline(pid: int) -> list[str]:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return []
+    return [word.decode(errors="replace") for word in raw.split(b"\0") if word]
+
+
+def _job_phase(awaited: str) -> str:
+    """The awaited job's own phase, so a wait behind other work reads as such."""
+    number = awaited.removeprefix("job ")
+    if not number.isdigit():
+        return ""
+    from . import pueue
+    from .job_queries import phase_of
+
+    try:
+        task = pueue.task(int(number))
+    except (OSError, ValueError, pueue.PueueError):
+        return ""
+    return f" ({phase_of(task)})" if task is not None else ""
 
 
 def age_text(seconds):
@@ -318,6 +506,13 @@ def state(item, *, now: float | None = None, text: str | None = None) -> str:
     if kind := waiting_prompt(text):
         return f"waiting at {kind} prompt"
     if item["identified"]:
+        current = turn(item)
+        if current == "idle":
+            return "idle"
+        if current is None:
+            return "unknown"
+        if waited := blocked_on(item):
+            return f"waiting for {waited}{_job_phase(waited)}"
         return "working"
     if item["scope"] == "interactive":
         return "interactive"
@@ -601,7 +796,7 @@ SHORTCUTS = ("start", "ls", "peek", "attach", "watch")
 
 OWNER_GUIDE = """Lifecycle
   agentctl start PROJECT NAME --brief 'outcome, limits, stop condition'
-  agentctl ls                 state of every owner (red: waiting at a prompt)
+  agentctl ls                 each owner: working, idle, waiting for a job, at a prompt (red)
   agentctl peek NAME          print its screen once
   agentctl watch NAME         follow it read-only
   agentctl attach NAME        type into it

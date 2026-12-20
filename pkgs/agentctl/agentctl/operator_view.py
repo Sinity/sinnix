@@ -124,7 +124,11 @@ def age(stamp: str | None, now: datetime) -> str:
     moment = parse_stamp(stamp)
     if moment is None:
         return "?"
-    seconds = max(int((now - moment).total_seconds()), 0)
+    return span((now - moment).total_seconds())
+
+
+def span(value: float) -> str:
+    seconds = max(int(value), 0)
     if seconds < 90:
         return f"{seconds}s"
     if seconds < 5400:
@@ -132,6 +136,31 @@ def age(stamp: str | None, now: datetime) -> str:
     if seconds < 172800:
         return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}"
     return f"{seconds // 86400}d"
+
+
+# Phases whose output says what went wrong.
+FAILED_PHASES = frozenset(
+    {"failed", "timeout", "out-of-memory", "vanished", "refused", "launch-failed", "incomplete"}
+)
+
+
+def _time_split(job: Mapping[str, Any]) -> str:
+    """Where a finished job's time went: in the queue, waiting in its wrapper
+    for the host (a measurement, a recovery) and running its command. Empty
+    when it only ran."""
+    outcome = job.get("outcome")
+    if not isinstance(outcome, Mapping):
+        return ""
+    queued_at, started_at = parse_stamp(job.get("enqueued_at")), parse_stamp(job.get("started_at"))
+    queued = (started_at - queued_at).total_seconds() if queued_at and started_at else 0
+    waited = outcome.get("admission_seconds") or 0
+    ran = outcome.get("duration_seconds")
+    if ran is None or (queued < 1 and waited < 1):
+        return ""
+    parts = [f"queued {span(queued)}"] if queued >= 1 else []
+    if waited >= 1:
+        parts.append(f"waited {span(waited)}")
+    return ", ".join([*parts, f"ran {span(ran)}"])
 
 
 def local_clock(stamp: str | None, *, seconds: bool = False) -> str:
@@ -555,6 +584,8 @@ class Output:
             if ended
             else f"since {local_clock(started)} ({age(started, now)})"
         )
+        if ended and (split := _time_split(job)):
+            when += f" ({split})"
         exit_text = (
             f" exit {job['exit_code']}" if job.get("exit_code") not in (None, 0) else ""
         )
@@ -620,16 +651,21 @@ class Output:
                 )
         if job.get("waiting_for"):
             queue_text += f"; {job['waiting_for']}"
+        failure_text = (
+            f"; output: agentctl job logs {job['task_id']}"
+            if job.get("terminal") and job["phase"] in FAILED_PHASES
+            else ""
+        )
         return (
             f"job {job['task_id']} {job['label']} {job['phase']}{exit_text} "
-            f"{when}{scratch_text}{selection_text}{queue_text}"
+            f"{when}{failure_text}{scratch_text}{selection_text}{queue_text}"
         )
 
     def jobs_table(self, rows: Sequence[Mapping[str, Any]]) -> str:
         if not rows:
             return "(no jobs)"
         return table(
-            ("id", "label", "pool", "phase", "started", "age", "exit", "cwd"),
+            ("id", "label", "pool", "phase", "since", "age", "exit", "cwd"),
             [
                 (
                     row["task_id"],
@@ -651,5 +687,6 @@ class Output:
                 6: lambda code: code if code in ("", "0") else style.bad(code),
                 7: style.muted,
             },
-            fit={7: DETAIL},
+            # A start on another day carries its date and may wrap below its time.
+            fit={4: WRAP, 7: DETAIL},
         )

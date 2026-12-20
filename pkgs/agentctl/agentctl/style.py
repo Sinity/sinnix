@@ -165,6 +165,8 @@ def bad(text: str, stream: TextIO | None = None) -> str:
 # job_queries.phase_of; anything unlisted stays plain.
 _STATE_COLOURS = {
     "working": (GREEN,),
+    "idle": (DIM,),
+    "unknown": (DIM,),
     "running": (GREEN,),
     "succeeded": (GREEN,),
     "started": (CYAN,),
@@ -192,6 +194,8 @@ def state(text: str) -> str:
     """Colour a state or phase by what it asks of the reader."""
     if text.startswith("waiting at"):
         return paint(text, BOLD, RED)
-    if text.startswith("idle"):
+    if text.startswith("idle:"):
+        return paint(text, YELLOW)
+    if text.startswith("waiting for"):
         return paint(text, YELLOW)
     return paint(text, *_STATE_COLOURS.get(text, ()))

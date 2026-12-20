@@ -157,7 +157,132 @@ def test_ls_distinguishes_idle_owners_from_working_ones(tmp_path, monkeypatch):
         [{"type": "text", "text": "You are independent engineering owner fixture, x"}],
     )
     assert agents.state(row, now=9_999, text="> ") == "started"
+    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
     assert agents.state(_owner_row(identified=True), now=9_999, text="> ") == "working"
+
+
+def _append(path, *records):
+    import json
+
+    with path.open("a") as handle:
+        for record in records:
+            handle.write(json.dumps(record) + "\n")
+
+
+def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    owner = _owner_row(identified=True)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "none"))
+    # No transcript says nothing either way.
+    assert agents.state(owner, text="> ") == "unknown"
+    path = _transcript(tmp_path, monkeypatch, "Fix the listing.")
+    assert agents.state(owner, text="> ") == "working"
+    tool = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}
+    _append(
+        path,
+        {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [tool]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}},
+        {"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}},
+    )
+    # The answer is written; stop hooks may still continue the turn.
+    assert agents.state(owner, text="> ") == "working"
+    _append(
+        path,
+        {"type": "system", "subtype": "stop_hook_summary"},
+        {"type": "system", "subtype": "turn_duration", "durationMs": 5000},
+        # Bookkeeping after the turn changes nothing.
+        {"type": "system", "subtype": "away_summary"},
+        {"type": "attachment", "attachment": {"type": "output_style"}},
+        {"type": "user", "isMeta": True, "message": {"content": "<local-command-caveat>"}},
+        {"type": "assistant", "isSidechain": True, "message": {"content": []}},
+        {"type": "last-prompt"},
+    )
+    assert agents.state(owner, text="> ") == "idle"
+    # A new prompt starts a turn; interrupting it ends that turn.
+    _append(path, {"type": "user", "message": {"content": "Next one."}})
+    assert agents.state(owner, text="> ") == "working"
+    _append(
+        path,
+        {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}},
+    )
+    assert agents.state(owner, text="> ") == "idle"
+    # A prompt on screen outranks the transcript.
+    permission = "Bash command\n Do you want to proceed?\n ❯ 1. Yes"
+    assert agents.state(owner, text=permission) == "waiting at permission prompt"
+
+
+def test_an_identified_codex_owner_reads_its_rollout(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    # A UUIDv7 begins with its creation time: 0x01a293cbdd9f ms is
+    # 2026-12-20 14:12:21 UTC, so the rollout is filed under that day.
+    native = "01a293cb-dd9f-70c3-a8b8-4aa3dcb5e56b"
+    owner = _owner_row(identified=True, harness="codex", session="codex:" + native)
+    assert agents.state(owner, text="> ") == "unknown"
+    day = tmp_path / "codex/sessions/2026/12/20"
+    day.mkdir(parents=True)
+    path = day / f"rollout-2026-12-20T15-12-21-{native}.jsonl"
+    _append(path, {"type": "session_meta", "payload": {"id": native}})
+    assert agents.state(owner, text="> ") == "unknown"
+    _append(
+        path,
+        {"type": "event_msg", "payload": {"type": "task_started"}},
+        {"type": "event_msg", "payload": {"type": "token_count"}},
+        {"type": "response_item", "payload": {"type": "function_call"}},
+    )
+    assert agents.state(owner, text="> ") == "working"
+    _append(path, {"type": "event_msg", "payload": {"type": "task_complete"}})
+    assert agents.state(owner, text="> ") == "idle"
+    _append(
+        path,
+        {"type": "event_msg", "payload": {"type": "task_started"}},
+        {"type": "event_msg", "payload": {"type": "turn_aborted"}},
+    )
+    assert agents.state(owner, text="> ") == "idle"
+    assert agents.activity_age(owner) is not None
+
+
+@pytest.mark.parametrize(
+    "argv, awaited",
+    [
+        (["agentctl", "job", "wait", "22795"], "job 22795"),
+        (
+            ["/nix/store/x-python3/bin/python3.14", "/nix/store/y-agentctl/bin/.agentctl-wrapped", "job", "wait", "--json", "7"],
+            "job 7",
+        ),
+        (
+            ["agentctl", "job", "start", "--project", "/work/tree", "--wait", "sinnix", "test_package", "--", "agentctl", "-k", "x"],
+            "sinnix test_package",
+        ),
+        (["agentctl", "job", "start", "sinnix", "check"], None),
+        (["agentctl", "job", "get", "7"], None),
+        (["pueue", "wait", "--quiet", "7"], None),
+        (["bash", "-c", "agentctl job wait 7"], None),
+        ([], None),
+    ],
+)
+def test_the_wait_an_owner_blocks_on(argv, awaited):
+    assert agents.awaited_job(argv) == awaited
+
+
+def test_an_owner_waiting_for_a_job_names_it(tmp_path, monkeypatch):
+    _transcript(tmp_path, monkeypatch, "Run the suite.")
+    commands = {
+        10: ["agentctl", "job", "wait", "5"],
+        11: ["pueue", "wait", "--quiet", "5"],
+        12: ["agentctl", "job", "wait", "9"],
+        13: ["zsh", "-c", "agentctl job wait 9"],
+    }
+    # (start time, pid): the latest wait is the one the turn blocks on now.
+    monkeypatch.setattr(
+        agents, "_descendants", lambda pid: [(100, 10), (101, 11), (300, 12), (299, 13)]
+    )
+    monkeypatch.setattr(agents, "_cmdline", lambda pid: commands[pid])
+    monkeypatch.setattr(agents, "_job_phase", lambda awaited: " (queued)")
+    owner = _owner_row(identified=True)
+    assert agents.state(owner, text="> ") == "waiting for job 9 (queued)"
+    monkeypatch.setattr(agents, "_descendants", lambda pid: [(100, 11)])
+    assert agents.state(owner, text="> ") == "working"
 
 
 def test_owner_environment(monkeypatch):

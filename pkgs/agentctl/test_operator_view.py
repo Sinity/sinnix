@@ -49,6 +49,45 @@ def test_job_line_reports_cancelled_job_with_failed_scratch_cleanup() -> None:
     )
 
 
+def _finished(**overrides):
+    job = {
+        "task_id": 7,
+        "label": "fixture:check",
+        "phase": "succeeded",
+        "terminal": True,
+        "exit_code": 0,
+        "enqueued_at": "2026-09-03T08:00:00+00:00",
+        "started_at": "2026-09-03T08:00:00+00:00",
+        "ended_at": "2026-09-03T08:02:00+00:00",
+        "outcome": {"admission_seconds": 0.2, "duration_seconds": 119.5},
+    }
+    job.update(overrides)
+    return operator_view.Output(as_json=False).job_line(job)
+
+
+def test_job_line_separates_queue_wait_and_run_time() -> None:
+    # Started at once and ran: the total says it all.
+    assert _finished().endswith(" after 2m")
+    assert "(queued" not in _finished() and "waited" not in _finished()
+    # Held behind a measurement in its wrapper, then behind the pool.
+    text = _finished(
+        enqueued_at="2026-09-03T07:50:00+00:00",
+        outcome={"admission_seconds": 75.0, "duration_seconds": 45.0},
+    )
+    assert "after 2m (queued 10m, waited 75s, ran 45s)" in text
+    # A job without its wrapper's outcome shows only the total.
+    assert "(" not in _finished(outcome=None).partition("after")[2]
+
+
+def test_failed_job_line_names_where_its_output_is() -> None:
+    assert "output: agentctl job logs 7" in _finished(phase="failed", exit_code=1)
+    assert "output: agentctl job logs 7" in _finished(phase="timeout", exit_code=124)
+    assert "job logs" not in _finished()
+    assert "job logs" not in _finished(phase="cancelled", exit_code=130)
+    # A running job has no outcome to read yet.
+    assert "job logs" not in _finished(phase="failed", terminal=False)
+
+
 def task(
     task_id: int,
     label: str,

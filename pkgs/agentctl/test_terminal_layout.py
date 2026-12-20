@@ -212,7 +212,8 @@ def test_jobs_table_moves_cwd_under_the_row(width, monkeypatch):
             "label": "fixture:test_package",
             "group": "disposable",
             "phase": "dependency-failed" if n == 2 else "running",
-            "started_at": "2026-12-20T22:12:00+00:00",
+            # Another day's start carries its date: the widest stamp.
+            "started_at": "2026-09-03T22:12:00+00:00",
             "exit_code": None,
             "path": CHECKOUT + f"-{n}",
         }
