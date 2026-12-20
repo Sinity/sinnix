@@ -185,9 +185,7 @@ def main():
         return
 
     total = sum(len(text) for _, _, text, _ in fresh)
-    parts = [
-        "Additional instructions apply to paths touched by this tool call."
-    ]
+    parts = ["Additional instructions apply to paths touched by this tool call."]
     for file, root, text, _ in fresh:
         if total <= INLINE_LIMIT:
             parts.append(f"Contents of {file} (checkout {root}):\n\n{text.rstrip()}")

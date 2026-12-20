@@ -711,13 +711,22 @@ in
               inherit (config.sinnix) paths runtime;
               matches = path: lib.filter (mount: mount.path == path) runtime.inventory.mounts;
             in
-            lib.all (path: matches path == [
-              {
-                inherit path;
-                warnPct = 80;
-                failPct = 90;
-              }
-            ]) [ "/" paths.realmRoot paths.developmentVolume ];
+            lib.all
+              (
+                path:
+                matches path == [
+                  {
+                    inherit path;
+                    warnPct = 80;
+                    failPct = 90;
+                  }
+                ]
+              )
+              [
+                "/"
+                paths.realmRoot
+                paths.developmentVolume
+              ];
         in
         assert checkMounts evaluated.config;
         assert checkMounts separate.config;

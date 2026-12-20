@@ -39,15 +39,15 @@ units and health checks can describe the same failure. Sinex reports local
 capture separately from daemon health. Its storage forecast extrapolates
 recent consumption, which can change sharply during a large import.
 
-| Shortcut | Launcher | Destination |
-| --- | --- | --- |
-| Super + / or right-click the activity indicator | `/k` | Search live bindings by key or description. Enter copies the chord. |
-| Super + Shift + / | `/` | Browse search providers |
-| Super + W | `/w` | Work destinations |
-| Super + P | `/p` | Project terminal, agent, editor or Skwir. Try `/p skwir sinnix`. |
-| Super + E | | Skwir. Add Shift for Downloads. |
-| Super + D | `/s` | Desktop actions, including direct searches for Sinex, Polylogue and system health |
-| Super + D | `/b` | Bookmarks and browser history |
+| Shortcut                                        | Launcher | Destination                                                                       |
+| ----------------------------------------------- | -------- | --------------------------------------------------------------------------------- |
+| Super + / or right-click the activity indicator | `/k`     | Search live bindings by key or description. Enter copies the chord.               |
+| Super + Shift + /                               | `/`      | Browse search providers                                                           |
+| Super + W                                       | `/w`     | Work destinations                                                                 |
+| Super + P                                       | `/p`     | Project terminal, agent, editor or Skwir. Try `/p skwir sinnix`.                  |
+| Super + E                                       |          | Skwir. Add Shift for Downloads.                                                   |
+| Super + D                                       | `/s`     | Desktop actions, including direct searches for Sinex, Polylogue and system health |
+| Super + D                                       | `/b`     | Bookmarks and browser history                                                     |
 
 The bar reads grant balances every 15 minutes and on **Refresh**. It uses
 temporary background tabs in the shared Chrome profile and closes them after

@@ -20,7 +20,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from . import build_output, style, pueue
+from . import build_output, pueue, style
 from .config import Config
 from .environment import cargo_cache_root
 from .job_queries import job_id_of

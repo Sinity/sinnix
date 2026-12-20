@@ -304,19 +304,22 @@ def test_a_job_kept_out_by_a_measurement_holds_no_reservation(
     def short_job():
         bounds = resources.Bounds(full, full - 1, full, 0, "", 1, 30.0)
         readiness = exclusion.Readiness(30.0, tmp_path)
-        with resources.reserve(
-            lambda: bounds,
-            cancelled=lambda: False,
-            announce=lambda text: None,
-            ready=readiness,
-        ) as reserved, exclusion.held(
-            "yields",
-            cancelled=lambda: False,
-            announce=lambda text: None,
-            directory=tmp_path,
-            poll_seconds=0.01,
-            expected_seconds=30.0,
-            readiness=readiness,
+        with (
+            resources.reserve(
+                lambda: bounds,
+                cancelled=lambda: False,
+                announce=lambda text: None,
+                ready=readiness,
+            ) as reserved,
+            exclusion.held(
+                "yields",
+                cancelled=lambda: False,
+                announce=lambda text: None,
+                directory=tmp_path,
+                poll_seconds=0.01,
+                expected_seconds=30.0,
+                readiness=readiness,
+            ),
         ):
             readiness.close()
             assert reserved == bounds

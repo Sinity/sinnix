@@ -1,11 +1,11 @@
 """The manual schema step must keep the first cut across retries."""
 
 import json
-from pathlib import Path
 import pwd
 import runpy
 import sys
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 with tempfile.TemporaryDirectory() as directory:

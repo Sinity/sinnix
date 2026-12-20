@@ -237,7 +237,10 @@ def test_attention_block_lists_problems_and_is_empty_when_healthy() -> None:
     assert "desktop notices failing since t" in text
     assert "unit failed: sinnix-capture-kitty-scrollback.service" in text
     assert "health lane stale: capture:mpris (since 1970-01-02T00:00:00Z)" in text
-    assert "health lane failed: service:user:sinnix-capture-kitty-scrollback.service\n" in text
+    assert (
+        "health lane failed: service:user:sinnix-capture-kitty-scrollback.service\n"
+        in text
+    )
 
     healthy = {
         "system": {"status": "healthy"},

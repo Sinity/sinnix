@@ -32,7 +32,6 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from . import style
 from . import (
     agents,
     assignments,
@@ -48,6 +47,7 @@ from . import (
     resources,
     retention,
     run,
+    style,
     worktree_cleanup,
 )
 from .build_output import BuildOutputError
@@ -195,7 +195,10 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     _output_arguments(guide)
     for name, summary in (
         ("get", "the project's descriptor and operations as JSON"),
-        ("operations", "the declared operations with pool, deadline and expected memory"),
+        (
+            "operations",
+            "the declared operations with pool, deadline and expected memory",
+        ),
     ):
         one = project_verbs.add_parser(name, help=summary)
         one.add_argument("selector", nargs="?", metavar="project", help=PROJECT_HELP)
@@ -326,7 +329,9 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         help="execution cwd only; use --project CHECKOUT to select its descriptor",
     )
     start.add_argument(
-        "--wait", action="store_true", help="block until the job finishes; exit 4 if it fails"
+        "--wait",
+        action="store_true",
+        help="block until the job finishes; exit 4 if it fails",
     )
     # How long --wait waits. The job's own runtime limit is its operation's
     # declared timeout_seconds; a caller cannot change it.
@@ -542,7 +547,9 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         "events", help="the event log: started and finished tasks"
     )
     events_verbs = events.add_subparsers(dest="events_verb", required=True)
-    tail = events_verbs.add_parser("tail", help="the newest events, optionally following")
+    tail = events_verbs.add_parser(
+        "tail", help="the newest events, optionally following"
+    )
     tail.add_argument("--lines", type=int, default=DEFAULT_EVENT_LINES)
     tail.add_argument("--follow", action="store_true")
     tail.add_argument("--project", help="filter by project id")
@@ -601,7 +608,9 @@ def _document(parser: argparse.ArgumentParser) -> None:
         summaries = {choice.dest: choice.help for choice in action._choices_actions}
         for name, child in action.choices.items():
             if child.description is None and summaries.get(name):
-                child.description = summaries[name][0].upper() + summaries[name][1:] + "."
+                child.description = (
+                    summaries[name][0].upper() + summaries[name][1:] + "."
+                )
             if child.prog in EXAMPLES and child.epilog is None:
                 child.formatter_class = argparse.RawDescriptionHelpFormatter
                 child.epilog = EXAMPLES[child.prog]

@@ -104,7 +104,7 @@ def test_detail_lines_are_labelled_and_absent_values_are_skipped():
     assert f"session  {SESSION}" in text
     assert f"checkout {CHECKOUT}" in text
     scout = text.split("\n").index(
-        next(l for l in text.split("\n") if l.startswith("scout"))
+        next(line for line in text.split("\n") if line.startswith("scout"))
     )
     following = text.split("\n")[scout + 1]
     assert "session" not in following and "checkout" in following

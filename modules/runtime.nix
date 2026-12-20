@@ -267,11 +267,13 @@ in
   config = lib.mkMerge [
     {
       sinnix.runtime.monitoredMounts =
-        map (path: { inherit path; }) (lib.unique [
-          "/"
-          cfg.paths.realmRoot
-          cfg.paths.developmentVolume
-        ])
+        map (path: { inherit path; }) (
+          lib.unique [
+            "/"
+            cfg.paths.realmRoot
+            cfg.paths.developmentVolume
+          ]
+        )
         ++ [
           # Allow the bulk media volume to use most of its capacity. A percentage
           # point on this volume is about 130 GB.

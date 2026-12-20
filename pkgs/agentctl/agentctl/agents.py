@@ -12,8 +12,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from .config import resolve_project
 from . import style
+from .config import resolve_project
 from .operator_view import DETAIL, TERMINAL, WRAP, table
 
 
@@ -604,6 +604,7 @@ OWNER_GUIDE = """Lifecycle
 Prompts at a trust or permission question are the operator's to answer.
 End an owner by exiting its CLI from attach (/exit or Ctrl-d twice)."""
 
+
 def render_listing(rows, width=TERMINAL):
     """Owners first by identity and state; session and checkout stay whole,
     beside the row when the terminal is wide enough and under it otherwise."""
@@ -651,7 +652,9 @@ def render_listing(rows, width=TERMINAL):
     )
 
 
-NEXT_STEPS = "peek NAME · watch NAME (read-only) · attach NAME (steer) · detach with Ctrl-b d"
+NEXT_STEPS = (
+    "peek NAME · watch NAME (read-only) · attach NAME (steer) · detach with Ctrl-b d"
+)
 
 
 def _detach_hint(name, read_only):

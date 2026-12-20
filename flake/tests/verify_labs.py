@@ -1,10 +1,10 @@
 """Live, disposable lab probes. No product contents are printed."""
 
-from pathlib import Path
 import re
 import subprocess as sp
 import sys
 import time
+from pathlib import Path
 
 sp.run(
     ["nix", "build", "--no-link", ".#checks.x86_64-linux.check-discovery"], check=True

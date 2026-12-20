@@ -874,7 +874,9 @@ def test_hardware_manifest_publication_is_durable_and_readable(monkeypatch, tmp_
     }
 
 
-def test_progress_marker_follows_each_committed_sample(heartbeat, monkeypatch, tmp_path):
+def test_progress_marker_follows_each_committed_sample(
+    heartbeat, monkeypatch, tmp_path
+):
     """The health sweep trusts the marker as proof of committed output, so it
     is renewed only once the sample is readable from another connection."""
     collector, args, run = heartbeat

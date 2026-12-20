@@ -105,7 +105,9 @@ def _options(parser):
 
 def _owners():
     return {
-        row["owner"]: f"{row.get('state', '')} · {row.get('harness', '')} · {row.get('cwd', '')}"
+        row[
+            "owner"
+        ]: f"{row.get('state', '')} · {row.get('harness', '')} · {row.get('cwd', '')}"
         for row in agents.inventory()
     }
 
@@ -150,7 +152,10 @@ def candidates(parser, words):
         if not path:
             shortcuts = _summaries(_choices(root)["agent"])
             described.update(
-                {name: f"(agent {name}) {shortcuts.get(name, '')}" for name in agents.SHORTCUTS}
+                {
+                    name: f"(agent {name}) {shortcuts.get(name, '')}"
+                    for name in agents.SHORTCUTS
+                }
             )
         return described
     if (

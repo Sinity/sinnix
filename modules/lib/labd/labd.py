@@ -2,7 +2,6 @@
 
 import json
 import os
-from pathlib import Path
 import pwd
 import re
 import select
@@ -11,6 +10,7 @@ import sys
 import tempfile
 import time
 import uuid
+from pathlib import Path
 
 SW = Path("/run/current-system/sw")
 BIN = SW / "bin"
@@ -427,12 +427,12 @@ def rehearse(client_pid, product, package, xtask, *options):
     pending = receipts / uuid.uuid4().hex
     pending.write_text(
         json.dumps(
-            dict(
-                deployed=str(deployed.parent.parent),
-                rollback=str(rollback.parent.parent),
-                candidate=str(candidate.parent.parent),
-                completed=time.time(),
-            )
+            {
+                "deployed": str(deployed.parent.parent),
+                "rollback": str(rollback.parent.parent),
+                "candidate": str(candidate.parent.parent),
+                "completed": time.time(),
+            }
         )
     )
     pending.replace(receipts / f"{product}.json")

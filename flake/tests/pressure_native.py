@@ -110,7 +110,9 @@ def probe():
                 # A first press under continuing stalls stops the groups over
                 # 64 MiB, largest first, and spares agents' small commands.
                 big = spawn("agent-tool.slice/runaway.scope", 200)
-                medium = spawn("agent-ctl.slice/agent-ctl-normal.slice/test.service", 100)
+                medium = spawn(
+                    "agent-ctl.slice/agent-ctl-normal.slice/test.service", 100
+                )
                 start = time.monotonic()
                 request.touch()
                 assert big.wait(timeout=5) == -signal.SIGKILL

@@ -192,7 +192,9 @@ def test_first_run_reserves_a_default_not_the_budget():
     assert first.maximum == first.budget and first.deadline == 0
     assert "MemorySwapMax=0M" in first.properties()
     declared = resources.declared_mib(["MemoryMax=512M", "CPUWeight=10"])
-    assert resources.derive(POLICY, resources.History(), declared=declared).expected == 512
+    assert (
+        resources.derive(POLICY, resources.History(), declared=declared).expected == 512
+    )
 
 
 def test_estimate_follows_history_gained_while_waiting(config):
@@ -252,7 +254,9 @@ def test_host_capacity_admits_past_idle_reservations(tmp_path, monkeypatch):
     entered, release = threading.Event(), threading.Event()
     holder = _hold(hog, entered, release)
     entered.wait()
-    idle = resources.Host(available_mib=full, stalled=0.5, jobs_mib=full - 300, margin_mib=800)
+    idle = resources.Host(
+        available_mib=full, stalled=0.5, jobs_mib=full - 300, margin_mib=800
+    )
     try:
         with _reserve(small, host=lambda: idle) as admitted:
             assert admitted == small

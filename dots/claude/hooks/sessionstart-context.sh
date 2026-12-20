@@ -109,7 +109,7 @@ if [[ $root == /* && -r $root/.agentctl/project.toml ]]; then
       fi
       break
     fi
-  done < "$root/.agentctl/project.toml"
+  done <"$root/.agentctl/project.toml"
 fi
 for part in "$brief" "$outages" "$sinex"; do
   [ -n "$part" ] || continue

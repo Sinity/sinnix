@@ -184,7 +184,7 @@ above. Four things remove targets:
   (a bare `git worktree remove` or `rm -rf`).
 - The user timer `agentctl-build-output` runs every 15 minutes with
   `--expire-idle-days 1 --min-free-gib 200 --max-total-gib 500
-  --max-target-gib 40 --apply`, so
+--max-target-gib 40 --apply`, so
   build output of checkouts that are not live stays within one day of use
   and within the space bound, whatever number of worktrees exists and
   wherever their checkouts live.

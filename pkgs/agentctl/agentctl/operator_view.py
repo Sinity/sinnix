@@ -8,7 +8,6 @@ module dispatches.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from collections import Counter
@@ -331,9 +330,7 @@ def table(
 
     # One line of references per row only if every row's fits, so the
     # rows below read alike.
-    one_line = width is None or all(
-        style.width(joined(row)) <= width for row in cells
-    )
+    one_line = width is None or all(style.width(joined(row)) <= width for row in cells)
 
     def under(row: Sequence[str]) -> list[str]:
         out: list[str] = []
@@ -348,11 +345,7 @@ def table(
             out.extend(BELOW + labelled(i, label_width) for i in present(row))
         for index in below:
             if fit.get(index) == WRAP and row[index] not in ("", "-"):
-                label = (
-                    ""
-                    if index == len(headers) - 1
-                    else headers[index] + " "
-                )
+                label = "" if index == len(headers) - 1 else headers[index] + " "
                 limit = max((width or 0) - len(BELOW) - len(label), MIN_WRAP_WIDTH)
                 lines = piece(index, row[index], limit)
                 out.append(BELOW + style.muted(label) + lines[0])
@@ -502,9 +495,7 @@ def render(snapshot: Snapshot, width: int | None = TERMINAL) -> str:
         )
         if len(snapshot.ready) > MAX_READY_SHOWN:
             lines.append(
-                style.muted(
-                    f"  {len(snapshot.ready) - MAX_READY_SHOWN} more: bd ready"
-                )
+                style.muted(f"  {len(snapshot.ready) - MAX_READY_SHOWN} more: bd ready")
             )
     return "\n".join(lines)
 

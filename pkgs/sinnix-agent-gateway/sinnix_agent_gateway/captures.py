@@ -11,7 +11,6 @@ from sinnix_lib.layout import ACTIVITY_LANES, capture_lane_path
 from .config import GatewayConfig
 from .owner_execution import ExecutionProfile, OwnerExecution, OwnerRoute
 
-
 # Reading a lane validates the entire index, even when no rows match "since".
 CAPTURE_QUERY_TIMEOUT_SECONDS = 20
 

@@ -207,7 +207,10 @@ def test_idle_days_keeps_a_fresh_published_checkout_until_it_goes_unused(owned):
 
     old = time.time() - 5 * 86400
     git_dir = git(path, "rev-parse", "--path-format=absolute", "--git-dir")
-    for stamp in (path, *(f"{git_dir}/{name}" for name in ("HEAD", "index", "logs/HEAD"))):
+    for stamp in (
+        path,
+        *(f"{git_dir}/{name}" for name in ("HEAD", "index", "logs/HEAD")),
+    ):
         if os.path.exists(stamp):
             os.utime(stamp, (old, old))
     result = cleanup.clean(config, project, idle_days=2)

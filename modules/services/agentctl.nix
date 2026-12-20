@@ -184,7 +184,10 @@ mkServiceModule {
           resource_policy = helpers.data.runtimeDefaults.agentPolicy;
           # Only transient devkit test data uses the unit's private mount.
           test_tmpfs = {
-            polylogue = [ "gate_check" "focused" ];
+            polylogue = [
+              "gate_check"
+              "focused"
+            ];
             sinex = [ "gate_check" ];
             polylogue_sinex_common = [ "gate_check" ];
           };

@@ -261,9 +261,15 @@ def estimator(config, project, operation, *, requested=0, declared=0):
             key = None
         if seen[1] is None or key != seen[0]:
             history = histories(config, project, [operation])[operation]
-            seen[:] = [key, derive(
-                config.resource_policy, history, requested=requested, declared=declared
-            )]
+            seen[:] = [
+                key,
+                derive(
+                    config.resource_policy,
+                    history,
+                    requested=requested,
+                    declared=declared,
+                ),
+            ]
         return seen[1]
 
     return estimate
@@ -378,7 +384,9 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None, ready=lambda: T
             waiting.write_text(f"{arrival} {demand}")
             # The gate covers only this decision, never a wait.
             fcntl.flock(gate, fcntl.LOCK_EX)
-            reserved = sum(int(f[0]) for _, f in exclusion.live(root, "reservation-") if f)
+            reserved = sum(
+                int(f[0]) for _, f in exclusion.live(root, "reservation-") if f
+            )
             now = time.time()
             # The oldest waiter past the aging limit, if older than this one.
             aged = min(
@@ -401,11 +409,16 @@ def reserve(estimate, *, cancelled, announce, host=lambda: None, ready=lambda: T
             if cancelled():
                 yield False
                 return
-            reason = "a measurement is running" if not runnable else f"{reserved} MiB reserved" + (
-                f", {state.available_mib} MiB available, "
-                f"memory stall {state.stalled:.1f}%"
-                if state
-                else f" of {bounds.budget} MiB"
+            reason = (
+                "a measurement is running"
+                if not runnable
+                else f"{reserved} MiB reserved"
+                + (
+                    f", {state.available_mib} MiB available, "
+                    f"memory stall {state.stalled:.1f}%"
+                    if state
+                    else f" of {bounds.budget} MiB"
+                )
             )
             if held:
                 reason += f", {held} MiB held for an older waiting job"

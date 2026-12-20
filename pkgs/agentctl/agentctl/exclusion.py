@@ -44,12 +44,12 @@ waiting wrapper, which then reports a cancelled outcome.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import os
 import tempfile
 import time
-import contextlib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator

@@ -29,6 +29,7 @@ wrapper stops and releases its unit.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -42,7 +43,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import contextlib
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum

@@ -47,7 +47,7 @@ class Pressure:
         self.next_action = 0
 
     def due(self, now: float, memory, app_io, app_memory) -> bool:
-        averages, totals = zip(memory, app_io, app_memory)
+        averages, totals = zip(memory, app_io, app_memory, strict=False)
         previous = self.previous
         self.previous = now, totals
         if previous is None or now < self.next_action or not distressed(*averages):
@@ -58,7 +58,9 @@ class Pressure:
             return False
         # avg10 already smooths bursts. Require matching stalls in the
         # latest interval so a fading average cannot kill new work.
-        recent = [(a - b) / (elapsed * 10_000) for a, b in zip(totals, old)]
+        recent = [
+            (a - b) / (elapsed * 10_000) for a, b in zip(totals, old, strict=False)
+        ]
         if not distressed(*recent):
             return False
         self.next_action = now + REASSESS
@@ -340,7 +342,9 @@ def still_stalled(before, after) -> bool:
     elapsed = after[0] - before[0]
     if elapsed <= 0:
         return False
-    recent = [(b - a) / (elapsed * 10_000) for a, b in zip(before[1], after[1])]
+    recent = [
+        (b - a) / (elapsed * 10_000) for a, b in zip(before[1], after[1], strict=False)
+    ]
     return distressed(*recent)
 
 

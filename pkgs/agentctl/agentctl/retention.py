@@ -179,8 +179,8 @@ def _attempts(root: Path) -> list[dict[str, Any]]:
                 try:
                     # Older outcomes carry no duration; their write time ends it.
                     item["outcome_mtime"] = (
-                        Path(entry.path) / "output.outcome"
-                    ).stat().st_mtime
+                        (Path(entry.path) / "output.outcome").stat().st_mtime
+                    )
                 except OSError:
                     pass
                 item["outcome_sha256"] = hashlib.sha256(outcome).hexdigest()
@@ -190,7 +190,10 @@ def _attempts(root: Path) -> list[dict[str, Any]]:
                     item["outcome_raw"] = outcome.decode("utf-8", "replace")
                 elif isinstance(parsed, dict):
                     item["outcome"] = {k: _bounded(v) for k, v in parsed.items()}
-            for name, key in (("output.log", "log_bytes"), ("output.result", "result_bytes")):
+            for name, key in (
+                ("output.log", "log_bytes"),
+                ("output.result", "result_bytes"),
+            ):
                 try:
                     item[key] = (Path(entry.path) / name).lstat().st_size
                 except OSError:
@@ -199,7 +202,9 @@ def _attempts(root: Path) -> list[dict[str, Any]]:
             request = _json(_read_small(Path(entry.path)))
             if isinstance(request, dict):
                 number = int(match.group(1))
-                numbered.setdefault(number, {"attempt": number})["cancellation"] = request
+                numbered.setdefault(number, {"attempt": number})["cancellation"] = (
+                    request
+                )
     return [numbered[key] for key in sorted(numbered)]
 
 
@@ -345,8 +350,7 @@ def _store(path: Path, batch: list[tuple[str, list[_Member]]]) -> set[str]:
         for job_id, members in batch:
             expected = {m.path: m.sha256 for m in members}
             stored = {
-                row[0]: hashlib.sha256(zstd.decompress(row[1])).hexdigest()
-                == row[2]
+                row[0]: hashlib.sha256(zstd.decompress(row[1])).hexdigest() == row[2]
                 and row[2]
                 for row in connection.execute(
                     "SELECT path, data, sha256 FROM members WHERE job_id = ?",
@@ -374,7 +378,9 @@ def _unchanged(config: Config, members: list[_Member]) -> bool:
 
 
 def _project_of(config: Config, record: _Record) -> str:
-    document = _json(_read_small(config.inputs_dir / f"{record.job_id}.json", 4 * 2**20))
+    document = _json(
+        _read_small(config.inputs_dir / f"{record.job_id}.json", 4 * 2**20)
+    )
     project = document.get("project_id") if isinstance(document, dict) else None
     if isinstance(project, str) and JOB_ID.fullmatch(project):
         return project
@@ -428,7 +434,9 @@ def prune(
         with ExitStack() as locks:
             ready: list[_Record] = []
             for record in selected[start : start + BATCH]:
-                lock_path = config.jobs_dir / f"{record.job_id}.attempts" / ".allocation.lock"
+                lock_path = (
+                    config.jobs_dir / f"{record.job_id}.attempts" / ".allocation.lock"
+                )
                 if lock_path.exists():
                     handle = locks.enter_context(lock_path.open("a"))
                     try:
@@ -444,7 +452,9 @@ def prune(
             facts: dict[str, list[bytes]] = defaultdict(list)
             summaries = {}
             for record in ready:
-                members = _members(config, record) if record.job_id not in current else None
+                members = (
+                    _members(config, record) if record.job_id not in current else None
+                )
                 if members is None:
                     report["skipped"] += 1
                     continue
@@ -461,7 +471,9 @@ def prune(
                         report["skipped"] += 1
                         continue
                     facts[month].append(
-                        json.dumps(summary, separators=(",", ":"), sort_keys=True).encode()
+                        json.dumps(
+                            summary, separators=(",", ":"), sort_keys=True
+                        ).encode()
                         + b"\n"
                     )
                     archived.add(job_id)
@@ -504,7 +516,9 @@ def read_member(config: Config, entry: dict[str, Any], relative: str) -> bytes |
     return zstd.decompress(row[0]) if row else None
 
 
-def archived_log(config: Config, job_id: str, attempt: int | None = None) -> bytes | None:
+def archived_log(
+    config: Config, job_id: str, attempt: int | None = None
+) -> bytes | None:
     entry = archived(config, job_id)
     if entry is None:
         return None
@@ -589,9 +603,10 @@ def archived_outcomes(
             seconds = None
             try:
                 started = (attempt.get("started") or {}).get("started_at")
-                seconds = attempt["outcome_mtime"] - datetime.fromisoformat(
-                    started
-                ).timestamp()
+                seconds = (
+                    attempt["outcome_mtime"]
+                    - datetime.fromisoformat(started).timestamp()
+                )
             except (KeyError, TypeError, ValueError):
                 pass
             found[(entry["job_id"], attempt["attempt"])] = (raw.encode(), seconds)
@@ -611,7 +626,9 @@ def archived_view(entry: dict[str, Any]) -> dict[str, Any]:
     attempts = entry.get("attempts") or []
     last = attempts[-1] if attempts else {}
     outcome = last.get("outcome") or _json(
-        last["outcome_raw"].encode() if isinstance(last.get("outcome_raw"), str) else None
+        last["outcome_raw"].encode()
+        if isinstance(last.get("outcome_raw"), str)
+        else None
     )
     view: dict[str, Any] = {
         "task_id": launch.get("queue_task_id", -1),
@@ -634,12 +651,17 @@ def archived_view(entry: dict[str, Any]) -> dict[str, Any]:
         view["outcome"] = outcome
         view["exit_code"] = outcome.get("exit_code")
         view["phase"] = (
-            "succeeded" if outcome.get("outcome") == "success" else outcome.get("outcome")
+            "succeeded"
+            if outcome.get("outcome") == "success"
+            else outcome.get("outcome")
         )
     for key in ("terminal_without_attempt", "terminal_without_outcome"):
         if isinstance(launch.get(key), dict):
             observed = launch[key]
             view.update(
-                {k: observed.get(k) for k in ("phase", "exit_code", "started_at", "ended_at")}
+                {
+                    k: observed.get(k)
+                    for k in ("phase", "exit_code", "started_at", "ended_at")
+                }
             )
     return view

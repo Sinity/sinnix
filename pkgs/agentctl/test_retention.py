@@ -1,8 +1,8 @@
 """Old job records move into verified archives and stay readable."""
 
 import json
-import sqlite3
 import os
+import sqlite3
 import time
 from pathlib import Path
 
@@ -26,7 +26,9 @@ def finished(fake, config, root, *, age_days, outcome="success"):
     )
     (directory / "output.log").write_text("bulky output\n" * 100)
     (directory / "output.outcome").write_text(
-        json.dumps({"attempt": 1, "outcome": outcome, "exit_code": 0, "memory_peak_mib": 7})
+        json.dumps(
+            {"attempt": 1, "outcome": outcome, "exit_code": 0, "memory_peak_mib": 7}
+        )
     )
     job_id = job_queries.job_id_of(task)
     fake.succeed(task.task_id)
@@ -37,7 +39,10 @@ def finished(fake, config, root, *, age_days, outcome="success"):
 
 
 def age(config, job_id, stamp):
-    for top in [*config.jobs_dir.glob(f"{job_id}*"), *config.inputs_dir.glob(f"{job_id}*")]:
+    for top in [
+        *config.jobs_dir.glob(f"{job_id}*"),
+        *config.inputs_dir.glob(f"{job_id}*"),
+    ]:
         for path in [top, *top.rglob("*")]:
             os.utime(path, (stamp, stamp), follow_symlinks=False)
 
@@ -50,7 +55,9 @@ def entries(config, job_id):
     ]
 
 
-def test_old_records_move_to_history_and_stay_readable(fake_pueue, config, project_root):
+def test_old_records_move_to_history_and_stay_readable(
+    fake_pueue, config, project_root
+):
     old, old_task = finished(fake_pueue, config, project_root, age_days=20)
     recent, _ = finished(fake_pueue, config, project_root, age_days=2)
     report = retention.prune(config)
@@ -69,32 +76,54 @@ def test_old_records_move_to_history_and_stay_readable(fake_pueue, config, proje
     assert f"jobs/{old}.attempts/1/output.log" in paths
     assert job_queries.logs(config, old_task, old) == "bulky output\n" * 100
     view = job_queries.get_job(-1, config, old)
-    assert (view["archived"], view["phase"], view["task_id"]) == (True, "succeeded", old_task)
+    assert (view["archived"], view["phase"], view["task_id"]) == (
+        True,
+        "succeeded",
+        old_task,
+    )
     assert view["outcome"]["memory_peak_mib"] == 7
 
 
 def test_count_bound_keeps_newest_and_skips_queued(fake_pueue, config, project_root):
-    jobs = [finished(fake_pueue, config, project_root, age_days=2 + i)[0] for i in range(3)]
+    jobs = [
+        finished(fake_pueue, config, project_root, age_days=2 + i)[0] for i in range(3)
+    ]
     project = load_project_adapter(project_root)
     queued = launch.start_operation(config, project, project.operation("verify"))
     report = retention.prune(config, keep_per_operation=1)
     assert report["archived"] == 2
-    assert entries(config, jobs[0]) and not entries(config, jobs[1]) and not entries(config, jobs[2])
+    assert (
+        entries(config, jobs[0])
+        and not entries(config, jobs[1])
+        and not entries(config, jobs[2])
+    )
     assert entries(config, queued["job_id"])
 
 
 def test_fresh_records_are_never_selected(fake_pueue, config, project_root):
     job_id, _ = finished(fake_pueue, config, project_root, age_days=0)
-    assert retention.prune(config, max_age_days=0, keep_per_operation=0)["archived"] == 0
+    assert (
+        retention.prune(config, max_age_days=0, keep_per_operation=0)["archived"] == 0
+    )
     assert entries(config, job_id)
 
 
 def test_estimates_survive_archival(config, fake_pueue):
     path = sample(config, "fixture-check-aaaa", 30, 300)
-    (path.parent / "attempt.json").write_text(json.dumps({"attempt": 1, "started_at": "2026-09-01T00:00:00+00:00"}))
+    (path.parent / "attempt.json").write_text(
+        json.dumps({"attempt": 1, "started_at": "2026-09-01T00:00:00+00:00"})
+    )
     launch_input = config.inputs_dir / "fixture-check-aaaa.json"
     launch_input.parent.mkdir(parents=True, exist_ok=True)
-    launch_input.write_text(json.dumps({"job_id": "fixture-check-aaaa", "project_id": "fixture", "label": "fixture:check"}))
+    launch_input.write_text(
+        json.dumps(
+            {
+                "job_id": "fixture-check-aaaa",
+                "project_id": "fixture",
+                "label": "fixture:check",
+            }
+        )
+    )
     before = resources.histories(config, "fixture", ["check"])["check"]
     stamp = time.time() - 30 * DAY
     for item in (launch_input, path, path.parent, path.parent.parent):
@@ -124,12 +153,16 @@ def test_unreadable_member_keeps_the_record(fake_pueue, config, project_root):
     assert fifo.exists() and entries(config, job_id)
 
 
-def test_clean_command_reports_the_archive(fake_pueue, config, project_root, monkeypatch, capsys):
+def test_clean_command_reports_the_archive(
+    fake_pueue, config, project_root, monkeypatch, capsys
+):
     from agentctl import cli
 
     finished(fake_pueue, config, project_root, age_days=30)
     monkeypatch.setattr(cli, "load_config", lambda *_: config)
-    assert cli.main(["job", "clean", "--all-terminal", "--archive-records", "--json"]) == 0
+    assert (
+        cli.main(["job", "clean", "--all-terminal", "--archive-records", "--json"]) == 0
+    )
     captured = capsys.readouterr()
     assert json.loads(captured.out)["archive"]["archived"] == 1
     assert "archived 1 of 1 job record(s)" in captured.err
