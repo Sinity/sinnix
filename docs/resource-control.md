@@ -24,9 +24,15 @@ Each agent tool command or stdio MCP server started from an agent CLI runs in
 a transient scope under `agent-tool.slice` (`scripts/agent-tool-command`).
 Systemd stops the scope and all its processes when the agent's unit ends. The
 command keeps its environment, working directory, PID, signals, and terminal.
-Short hooks and the status line stay in the agent's unit; commands in queued
+Short hooks and the status line stay in the agent's unit. Commands in queued
 jobs stay in the job's unit. Agent CLI version and help queries and Codex's
 `app-server proxy` run in the caller's unit.
+
+Claude Code uses its shell prefix. For Codex, Zsh enters the scope at
+startup, before expanding any filenames. The tool call ID identifies plain
+`zsh -c` calls as well as login shells. To check a live agent, ask it to run
+`cat /proc/$$/cgroup` directly. Its tool shell should show a scope below
+`agent-tool.slice` while the supervising CLI stays in `agent-cli.slice`.
 
 A `systemd-run --user` issued from agent work lands in agent work too.
 `~/.local/bin/systemd-run` (`scripts/agent-systemd-run`) adds

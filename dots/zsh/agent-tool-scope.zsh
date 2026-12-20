@@ -2,17 +2,16 @@
 # own resource boundary. Interactive shells and queued jobs stay in their
 # existing units.
 #
-# Only tool commands move: Claude Code's Bash commands, which begin by sourcing
-# its shell snapshot, and Codex's, which run as login shells. Hooks and status
-# lines also arrive as `zsh -c` from the agent's unit, but they run on every
-# tool call and hold no meaningful memory; moving them would add a second
-# shell start to every call.
+# Codex can launch a plain zsh -c with a tool call ID, including when it
+# restores a shell snapshot. Keep the login and Claude snapshot entry points.
+# Other noninteractive calls (hooks and status lines) stay with the agent.
 #
 # agent-tool-command marks the shell's PID so the re-entered shell runs
 # the command. Sinnix installs it in the system profile.
 if [[ ! -o interactive && -r /proc/$$/cgroup &&
       ${AGENT_TOOL_COMMAND_PID:-} != $$ &&
-      ( -o login || $ZSH_EXECUTION_STRING == 'source '*/shell-snapshots/snapshot-* ) &&
+      ( -o login || -n ${CODEX_TOOL_CALL_ID:-} ||
+        $ZSH_EXECUTION_STRING == 'source '*/shell-snapshots/snapshot-* ) &&
       "$(</proc/$$/cgroup)" == */agent-cli.slice/* &&
       -x /run/current-system/sw/bin/agent-tool-command ]]; then
   () {

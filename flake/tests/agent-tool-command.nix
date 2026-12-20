@@ -32,6 +32,8 @@
         $run -- bash -c 'cat /proc/self/cgroup > argv'
         $run 'polylogue internal hook PreToolUse' > hook-command
         $run '/etc/fixture/dots/claude/hooks/probe' > hook-file
+        $run -- /etc/fixture/dots/claude/hooks/probe > argv-hook
+        $run '/etc/fixture/dots/claude/hooks/probe; true' > compound
         $run 'echo "$AGENT_TOOL_COMMAND_PID $$" > marker'
         export SCOPE_FIXTURE='literal $value'
         export CLAUDE_CODE_SESSION_ID=11111111-1111-4111-8111-111111111111
@@ -46,6 +48,17 @@
         $run -- setsid ${pkgs.bash}/bin/bash -c 'echo $$ > long.pid; exec sleep 600' &
         $run 'setsid sh -c "echo \$\$ > detached.pid; exec sleep 600" </dev/null >/dev/null 2>&1 &'
         ZDOTDIR=/etc/fixture-zsh ${pkgs.zsh}/bin/zsh -lc 'cat /proc/self/cgroup > zsh-login'
+        # This is the non-login shell used by the Codex app server. A
+        # reference to a hook in its input must not change placement.
+        ZDOTDIR=/etc/fixture-zsh CODEX_TOOL_CALL_ID=fixture ${pkgs.zsh}/bin/zsh -c '
+          : "/etc/fixture/dots/claude/hooks/probe"
+          cat /proc/self/cgroup > zsh-tool
+        '
+        # Exceed one command's limit inside the 1 GiB VM. The same agent
+        # must be able to launch the next command with its siblings intact.
+        $run -- dd if=/dev/zero of=/dev/null bs=384M count=1 status=none
+        echo $? > overrun-status
+        $run 'cat /proc/self/cgroup > recovered'
         touch ready
         exec sleep infinity
       '';
@@ -69,6 +82,9 @@
         nodes.machine = {
           virtualisation.memorySize = 1024;
           virtualisation.cores = 2;
+          # Keep a guest-wide OOM fatal, but let the kernel enforce
+          # the individual scope's limit. Test VMs normally panic on both.
+          boot.kernel.sysctl."vm.panic_on_oom" = 1;
           users.users.fixture = {
             isNormalUser = true;
             uid = 1000;
@@ -92,6 +108,7 @@
         };
         testScript = ''
           import re
+          from datetime import timedelta
 
           start_all()
           machine.wait_for_unit("multi-user.target")
@@ -122,17 +139,22 @@
 
           with subtest("each of an agent's commands has its own scope"):
               launch("fixture-agent", "${agent}")
-              machine.wait_until_succeeds(f"test -e {out}/ready", timeout=60)
-              names = ("race1", "race2", "seq1", "seq2", "seq3", "argv", "zsh-login")
+              machine.wait_until_succeeds(f"test -e {out}/ready", timeout=timedelta(seconds=60))
+              names = ("race1", "race2", "seq1", "seq2", "seq3", "argv",
+                       "argv-hook", "compound", "zsh-login", "zsh-tool", "recovered")
               scopes = {read(f"{out}/{name}") for name in names}
               assert len(scopes) == len(names), scopes
               for scope in scopes:
                   assert leaf.match(scope), scope
 
-          with subtest("each command is bounded in its own scope"):
-              high, maximum, swap = map(int, read(f"{out}/limits").splitlines())
+          with subtest("a runaway command hits its own limit without throttling or swapping"):
+              high, maximum, swap = read(f"{out}/limits").splitlines()
               physical = int(read("/proc/meminfo").split()[1]) * 1024
-              assert 0 < swap < high < maximum < physical
+              assert high == "max" and swap == "0", (high, maximum, swap)
+              assert 0 < int(maximum) < physical
+              assert read(f"{out}/overrun-status") == "137"
+              events = dict(line.split() for line in read(f"{tool_slice}/memory.events").splitlines())
+              assert int(events["oom_kill"]) == 1, events
 
           with subtest("a command keeps its PID, status, OOM rank and mark"):
               assert read(f"{out}/pid.outer") == read(f"{out}/pid.inner")
@@ -168,13 +190,13 @@
 
               machine.succeed(f"{user} kill --kill-whom=all fixture-agent.scope")
               for scope, pid in zip(live_scopes, live_pids):
-                  machine.wait_until_fails(f"test -e {tool_slice}/{scope}", timeout=30)
-                  machine.wait_until_fails(f"test -e /proc/{pid}/cgroup", timeout=30)
+                  machine.wait_until_fails(f"test -e {tool_slice}/{scope}", timeout=timedelta(seconds=30))
+                  machine.wait_until_fails(f"test -e /proc/{pid}/cgroup", timeout=timedelta(seconds=30))
 
           with subtest("a command under an agent fails if its scope cannot be created"):
               launch("fixture-agent-without-manager", "${agentWithoutManager}")
               lone = "/run/user/1000/atc-without-manager"
-              machine.wait_until_succeeds(f"test -e {lone}/ready", timeout=60)
+              machine.wait_until_succeeds(f"test -e {lone}/ready", timeout=timedelta(seconds=60))
               assert read(f"{lone}/status") != "0"
               machine.succeed(f"test ! -e {lone}/command && test -s {lone}/error")
         '';

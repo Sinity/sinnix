@@ -20,11 +20,13 @@
 # command in place, so the agent still sees its PID, stdio, and exit status.
 set -uo pipefail
 
+shell_command=
 if [ "${1:-}" = -- ]; then
   shift
   cmd=("$@")
 elif [ "$#" -eq 1 ]; then
-  cmd=("${SHELL:-/bin/sh}" -c "$1")
+  shell_command=$1
+  cmd=("${SHELL:-/bin/sh}" -c "$shell_command")
 else
   cmd=("$@")
 fi
@@ -42,13 +44,15 @@ esac
 # command, so an agent the command starts moves its own tools.
 export AGENT_TOOL_COMMAND_PID=$$
 
-# Hooks and the status line run on every tool call and hold no meaningful
-# memory; moving them would add a cgroup and a process start to each call.
-case "${cmd[-1]}" in
-  */dots/claude/hooks/* | */dots/claude/statusline-command.sh | polylogue\ internal\ hook\ *)
-    exec "${cmd[@]}"
-    ;;
-esac
+# Only Claude's single-string prefix receives the short hook and status
+# invocations. An argv, a compound command or a quoted hook path in a
+# script is still a tool command.
+if [[ $shell_command =~ ^[-[:alnum:]_./\ ]+$ &&
+  ( ${shell_command%% *} == /*/dots/claude/hooks/* ||
+    $shell_command == bash\ /*/dots/claude/statusline-command.sh ||
+    $shell_command == polylogue\ internal\ hook\ * ) ]]; then
+  exec "${cmd[@]}"
+fi
 
 # Temporary files belong to the session that made them. Each session's tool
 # commands and MCP servers get their own TMPDIR beside Claude Code's own
