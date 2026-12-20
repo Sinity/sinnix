@@ -49,10 +49,11 @@ recent consumption, which can change sharply during a large import.
 | Super + D | `/s` | Desktop actions, including direct searches for Sinex, Polylogue and system health |
 | Super + D | `/b` | Bookmarks and browser history |
 
-**Read grants** reads the visible billing tables in already-open Chrome
-tabs. Open the two credit links once, sign in if necessary, return to the
-overview and press Read grants. The numbers describe the organizations
-selected in those tabs. They clear on reopening the panel.
+The bar reads grant balances every 15 minutes and on **Refresh**. It uses
+temporary background tabs in the shared Chrome profile and closes them after
+reading the visible billing tables. The times beside balances show successful
+reads. A failed update marks the previous amount stale. Use the credit links
+to check the selected organization or sign in again.
 
 **How do I…** offers a metered OpenRouter lookup. Only pressing **Ask
 OpenRouter** sends the text and matching public binding descriptions.

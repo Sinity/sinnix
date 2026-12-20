@@ -5,6 +5,7 @@
 """Show remaining subscription allowances, never API or purchased credit balances."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import heapq
 import json
@@ -248,39 +249,41 @@ def grant(provider, text):
     return "Check billing page"
 
 
-def billing():
-    """Read already-open billing pages on request. No background login or polling."""
-    result = dict.fromkeys(BILLING, "Open billing first")
+def chrome(*args):
+    return subprocess.check_output(
+        ["sinnix-chrome-control", *args], text=True, timeout=7, stderr=subprocess.DEVNULL
+    )
+
+
+def read_grant(name):
+    """One private-to-this-read tab. Do not navigate or close any existing tab."""
+    url = BILLING[name]
     try:
-        rows = subprocess.check_output(
-            ["sinnix-chrome-control", "list-tabs"], text=True, timeout=4
-        )
-        for name, url in BILLING.items():
-            tabs = [
-                row.split("\t")[0]
-                for row in rows.splitlines()
-                if row.endswith("\t" + url + "\tpage")
-            ]
-            if len(tabs) > 1:
-                result[name] = "Multiple billing tabs"
-            elif tabs:
-                # Recheck the URL in the same UI read. Return no page text on navigation.
-                js = f"location.href === {json.dumps(url)} ? document.body.innerText : ''"
-                raw = subprocess.check_output(
-                    ["sinnix-chrome-control", "evaluate", tabs[0], "--js", js],
-                    text=True,
-                    timeout=6,
-                )
-                result[name] = grant(name, raw)
-    except (
-        OSError,
-        subprocess.SubprocessError,
-        ValueError,
-        TypeError,
-        ArithmeticError,
-    ):
-        result = dict.fromkeys(BILLING, "Browser unavailable")
-    return result
+        tab = json.loads(chrome("new-tab", "--background", "--url", url))["id"]
+        try:
+            # A hidden tab may defer animation frames indefinitely. Request
+            # a paint without focusing it or keeping an image. Only read
+            # the provider's visible UI at the exact intended URL.
+            js = f"location.href === {json.dumps(url)} ? document.body.innerText : ''"
+            for delay in (2, 2, 3, 4):
+                time.sleep(delay)
+                chrome("screenshot", tab, "--out", "/dev/null")
+                text = chrome("evaluate", tab, "--js", js)
+                value = grant(name, text)
+                if value.startswith("$"):
+                    return {"value": value, "time": dt.datetime.now().strftime("%H:%M")}
+                if "Continue with Google" in text:
+                    break
+        finally:
+            chrome("close", tab)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, ArithmeticError):
+        pass
+    return {}
+
+
+def billing():
+    with ThreadPoolExecutor(len(BILLING)) as pool:
+        return dict(zip(BILLING, pool.map(read_grant, BILLING)))
 
 
 def main():
@@ -299,7 +302,7 @@ def main():
     mode.add_argument(
         "--billing",
         action="store_true",
-        help="read visible grants from open billing tabs",
+        help="read provider billing pages in temporary background Chrome tabs",
     )
     args = parser.parse_args()
     if args.billing:

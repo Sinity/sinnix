@@ -61,7 +61,36 @@ end
 noctalia.state.watch("sinnix-bar.refresh", refresh)
 refresh()
 
+-- Separate from local status: opening the panel must not start a browser read.
+local checking = false
+local lastCheck = 0
+local function billing()
+  if checking then return end
+  checking = true
+  lastCheck = os.time()
+  noctalia.state.set("sinnix-bar.checking", true)
+  local function finish(result)
+    checking = false
+    local fresh = result.exitCode == 0 and noctalia.json.decode(result.stdout) or {}
+    local old = noctalia.state.get("sinnix-bar.grants") or {}
+    local grants = {}
+    for _, name in ipairs({ "openai", "claude" }) do
+      local reading = fresh[name]
+      if reading and reading.value then
+        grants[name] = reading
+      elseif old[name] and old[name].value then
+        grants[name] = { value = old[name].value, time = old[name].time, stale = true }
+      end
+    end
+    noctalia.state.set("sinnix-bar.grants", grants)
+    noctalia.state.set("sinnix-bar.checking", false)
+  end
+  if not noctalia.runAsync("sinnix-allowance --billing", finish, 90000) then finish({exitCode = 1}) end
+end
+noctalia.state.watch("sinnix-bar.check-grants", billing)
+
 function update()
+  if os.time() - lastCheck >= 900 then billing() end
   pollScratchpads()
   ticks += 1
   if ticks >= 12 then refresh() end

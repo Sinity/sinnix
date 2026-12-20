@@ -53,19 +53,20 @@ local function refreshClaude()
   if not noctalia.runAsync("sinnix-allowance --refresh", done, 8000) then done({exitCode = 1}) end
 end
 
-local grants = {}
-local checking = false
-local function readGrants()
-  if checking then return end
-  checking = true
-  render()
-  local function finish(result)
-    checking = false
-    grants = (result.exitCode == 0 and noctalia.json.decode(result.stdout)) or {}
-    if open then render() end
-  end
-  if not noctalia.runAsync("sinnix-allowance --billing", finish, 20000) then finish({exitCode = 1}) end
+local function grantLabel(provider)
+  local reading = (noctalia.state.get("sinnix-bar.grants") or {})[provider]
+  if not reading then return label("No grant reading", "on_surface_variant", 12) end
+  local suffix = if reading.stale then " · stale " else " · "
+  return label(reading.value .. suffix .. reading.time, reading.stale and "error" or "primary", 12)
 end
+
+local function readGrants()
+  noctalia.state.set("sinnix-bar.check-grants", not noctalia.state.get("sinnix-bar.check-grants"))
+end
+
+noctalia.state.watch("sinnix-bar.checking", function()
+  if open then render() end
+end)
 
 local function attempt(provider)
   local result = (api.attempts or {})[provider]
@@ -199,7 +200,11 @@ render = function()
     line({
       label("Sinnix", "primary", 23),
       label("Super + I    ·    " .. (data.time or "Reading…"), "on_surface_variant", 13),
-      action("Refresh", "Read the local clients again", function() refresh() readApi() end),
+      action("Refresh", "Update local readings and billing pages", function()
+        refresh()
+        readApi()
+        readGrants()
+      end),
     }),
     card({
       line({
@@ -211,20 +216,20 @@ render = function()
     card({
       line({
         label("API   ·   " .. (api.period or "Reading local estimates…"), "on_surface_variant", 12),
-        action(checking and "Reading…" or "Read grants", "Read balances from open Chrome billing tabs", readGrants),
+        label(noctalia.state.get("sinnix-bar.checking") and "Reading grants…" or "Grants · 15 min", "on_surface_variant", 12),
       }),
       line({
         ui.column({ gap = 4 }, {
           action("OpenAI credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.openai.com/settings/organization/billing/credit-grants"),
           label(api.openai or "—", "on_surface", 13),
           attempt("openai"),
-          label(grants.openai or " ", "primary", 13),
+          grantLabel("openai"),
         }),
         ui.column({ gap = 4 }, {
           action("Claude credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.claude.com/spending/billing"),
           label(api.claude or "—", "on_surface", 13),
           attempt("claude"),
-          label(grants.claude or " ", "primary", 13),
+          grantLabel("claude"),
         }),
       }),
     }),
@@ -267,7 +272,6 @@ end
 function onOpen(context)
   page = if context == "Ask" or sources[context] then context else nil
   question, answer, request = "", {}, nil
-  grants = {}
   open = true
   data = noctalia.state.get("sinnix-bar.overview") or {}
   render()
