@@ -511,10 +511,9 @@ after the unit's processes are gone, also after an out-of-memory kill or a
 timeout, and also when the wrapper (the pueue task) died with the unit. The
 wrapper removes it as well after observing the unit; if that deletion fails,
 the outcome records `scratch.cleanup_error` and the command's exit status is
-unchanged. Each queued job, before making its own directory, removes the
-scratch of jobs whose task has ended or is gone and that no process works in
-or names in `TMPDIR` or `AGENTCTL_SCRATCH` (`agentctl owners` lists the same
-entries); an unreadable queue removes nothing.
+unchanged. A directory left behind when neither ran stays in place and is
+listed without an owner by `agentctl owners`: an ended or missing queue row
+does not show who created it.
 An existing path is never reused or removed, except that a retry reclaims the directory an earlier attempt of the same job recorded creating (same device and inode) after stopping that attempt's unit. Cleanup also runs if result
 bookkeeping fails after the command ends. If a unit's observation fails,
 agentctl stops that unit before removing its scratch. When termination cannot

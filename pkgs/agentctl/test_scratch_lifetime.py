@@ -293,53 +293,32 @@ def _task(task_id: int, job_id: str, status: str) -> pueue.Task:
     )
 
 
-def test_a_job_start_sweeps_only_scratch_no_job_or_process_holds(
-    tmp_path, monkeypatch, scratch_roots
+def test_a_queued_start_leaves_other_jobs_leftovers_to_the_owner_report(
+    tmp_path, monkeypatch
 ):
-    root = scratch_roots["nvme"]
-    names = ("job-running", "job-held", "job-ended", "job-unknown")
-    for name in names:
-        (root / name / "deep").mkdir(parents=True)
-        (root / name / "deep" / "fixture").write_text("synthetic")
+    """An absent or ended queue row is no proof of who made a directory."""
+    _scratch, launch = scratch_launch(tmp_path, monkeypatch)
+    root = tmp_path / "scratch"
+    for name in ("job-ended", "job-unknown"):
+        (root / name).mkdir(parents=True)
+        (root / name / "fixture").write_text("synthetic")
     monkeypatch.setattr(
         owners.pueue,
         "tasks",
-        lambda: {
-            1: _task(1, "job-running", "Running"),
-            2: _task(2, "job-held", pueue.TERMINAL_STATUS),
-            3: _task(3, "job-ended", pueue.TERMINAL_STATUS),
-        },
+        lambda: {3: _task(3, "job-ended", pueue.TERMINAL_STATUS)},
     )
-    # A process left behind by an ended job still works in its scratch.
-    holder = subprocess.Popen(["sleep", "60"], cwd=root / "job-held" / "deep")
-    try:
-        run.sweep_ended_scratch()
-    finally:
-        holder.kill()
-        holder.wait()
-    assert sorted(path.name for path in root.iterdir()) == ["job-held", "job-running"]
-
-
-def test_an_unreadable_queue_sweeps_nothing(tmp_path, monkeypatch, scratch_roots):
-    (scratch_roots["nvme"] / "job-ended").mkdir(parents=True)
-
-    def unreadable():
-        raise pueue.PueueError("synthetic unreadable queue")
-
-    monkeypatch.setattr(owners.pueue, "tasks", unreadable)
-    run.sweep_ended_scratch()
-    assert (scratch_roots["nvme"] / "job-ended").is_dir()
-
-
-def test_only_a_queued_run_sweeps(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(run, "sweep_ended_scratch", lambda: calls.append(True))
-    _scratch, launch = scratch_launch(tmp_path, monkeypatch)
-    assert run.main([str(launch)]) == 0
-    assert calls == []
     monkeypatch.setenv("PUEUE_ID", "7")
     assert run.main([str(launch)]) == 0
-    assert calls == [True]
+    assert sorted(p.name for p in root.iterdir()) == ["job-ended", "job-unknown"]
+    unowned = {
+        Path(row["path"]).name: row["state"]
+        for row in owners._job_rows(root)
+        if row["owner"] is None
+    }
+    assert unowned == {
+        "job-ended": "job ended (Killed) but its scratch remains",
+        "job-unknown": "no queued job has this id",
+    }
 
 
 def test_a_retry_never_removes_scratch_the_first_attempt_refused_to_own(

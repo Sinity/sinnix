@@ -691,30 +691,6 @@ def _scratch_removal(path: Path) -> list[str]:
     return [f"ExecStopPost=-{remover} -rf --one-file-system -- {path}"]
 
 
-def sweep_ended_scratch() -> None:
-    """Remove the scratch of jobs that ended without their unit removing it.
-
-    Best effort at each queued job's start: an unreadable queue or a removal
-    error leaves the directory for the next start and for `agentctl owners`.
-    """
-    # Imported here: a run outside the queue never sweeps, and the
-    # supervisor's resident size stays small without the owners report.
-    from . import owners
-
-    try:
-        ended = owners.ended_job_scratch()
-    except (pueue.PueueError, OSError):
-        return
-    for path, inode in ended:
-        try:
-            # A retry of that job may have made a new directory there since.
-            if path.lstat().st_ino != inode:
-                continue
-        except OSError:
-            continue
-        remove_scratch(path)
-
-
 def _service_command(
     launch: Mapping[str, Any],
     *,
@@ -1144,8 +1120,6 @@ def _run(
                 f"could not remove the earlier attempt's scratch: {error}\n"
             )
             return refused()
-    if os.environ.get("PUEUE_ID"):
-        sweep_ended_scratch()
     try:
         scratch_dir.parent.mkdir(parents=True, exist_ok=True)
         # Existing material has not been created by this attempt. Never
