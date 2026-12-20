@@ -24,6 +24,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import os
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Mapping
@@ -32,6 +33,8 @@ from . import gitcmd, worktrees
 
 # Concurrent snapshot checks per project; a further job waits for a slot.
 SLOTS = 2
+# How often a job waiting for a verification checkout retries every slot.
+SLOT_POLL_SECONDS = 0.5
 # Checking out a large tree is far slower than an ordinary Git read.
 CHECKOUT_TIMEOUT_SECONDS = 900.0
 SNAPSHOT_MESSAGE = "agentctl source snapshot"
@@ -97,15 +100,16 @@ def _lock_path(project_id: str, slot: int) -> Path:
 
 @contextmanager
 def _slot(project_id: str, preferred: int) -> Iterator[int]:
-    """Hold one slot exclusively: a free one if any, else wait for ``preferred``."""
+    """Hold one slot exclusively: the preferred one if free, else whichever
+    frees first, never waiting on one while another is available."""
     order = [preferred % SLOTS] + [
         slot for slot in range(SLOTS) if slot != preferred % SLOTS
     ]
-    for blocking in (False, True):
-        for slot in order if not blocking else order[:1]:
+    while True:
+        for slot in order:
             handle = _lock_path(project_id, slot).open("a")
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 handle.close()
                 continue
@@ -115,6 +119,7 @@ def _slot(project_id: str, preferred: int) -> Iterator[int]:
                 fcntl.flock(handle, fcntl.LOCK_UN)
                 handle.close()
             return
+        time.sleep(SLOT_POLL_SECONDS)
 
 
 def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> None:

@@ -376,9 +376,11 @@ tree, or with uncommitted changes the tree of every tracked and untracked
 nonignored file) is recorded as a commit object parented on HEAD; the
 caller's checkout, index and refs stay untouched. The runner checks that
 commit out in a locked, detached worktree `<worktree root>/<project>-verify-<slot>`
-(two slots per project, each held by one job for its whole run) and runs the
-command in the same subdirectory there. Successive jobs from one checkout
-prefer the same slot and take the other if busy. Ignored files such as build output
+(two slots per project, each held by one job from admission to its end) and
+runs the command in the same subdirectory there. A job takes a slot only after
+memory admission and any measurement wait, and that wait counts as admission
+in its verdict. Successive jobs from one checkout prefer the same slot and
+take whichever frees first if both are busy. Ignored files such as build output
 stay between jobs, so compiler caches keyed by the checkout path are reused.
 The outcome (`success`, `failed`, `cancelled`) and the binding are separate:
 `execution_receipt.binding` is `snapshot` when both observations show the
@@ -535,13 +537,15 @@ Only `measurement` and `activation` serialize jobs. A width of zero in
 `disposable`, `codex` or `service` lets wrappers start immediately.
 AgentCTL admits finite work against the [host memory budget](resource-control.md).
 `agentctl project operations PROJECT` shows the expected peak, maximum,
-deadline, sample count and calculation. With no measured successes, the
-first job reserves the budget alone. Only an explicit caller deadline applies.
+deadline, sample count and calculation. With no measured successes, a
+job reserves its declared memory or 2 GiB, bounded by the budget, and only an
+explicit caller deadline applies.
 A missing Nix environment cache does not erase past measurements. The
 recorded command time includes environment setup. If a run times out, the next
 invocation also uses the longest measured timeout since the last success as
 a lower bound on runtime. Explicit caller deadlines still cap the result.
-A waiting reservation holds its place as earlier commands drain. Progress
+Lighter work passes a waiting reservation until that one has waited five
+minutes; then later arrivals wait for it. Progress
 uses the service start time. The verdict separates queue and admission
 time from command execution. The deadline starts with the command. An OOM at the unit bound retries
 once at twice that bound. A caller's tighter limit still applies.

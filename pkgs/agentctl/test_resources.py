@@ -70,27 +70,6 @@ def test_measured_history_and_projection(config, capsys, monkeypatch):
     assert (bounds.maximum, bounds.expected, bounds.deadline) == (400, 180, 40)
 
 
-def test_first_run_reserves_all_and_cancel_releases(tmp_path, monkeypatch):
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
-    first = resources.derive(POLICY, resources.History())
-    known = resources.derive(POLICY, resources.History((10,), (2,)))
-
-    def reserve(bounds):
-        return resources.reserve(
-            bounds, cancelled=lambda: True, announce=lambda text: None
-        )
-
-    with reserve(first) as admitted:
-        assert admitted
-        with reserve(known) as other:
-            assert not other
-    with reserve(known) as admitted, reserve(known) as second:
-        assert admitted and second
-        with reserve(first) as blocked:
-            assert not blocked
-    assert not list(tmp_path.glob("reservation-*"))
-
-
 def test_build_keeps_exact_reported_executable(tmp_path, monkeypatch):
     source = tmp_path / "program"
     source.write_bytes(b"built")
@@ -147,28 +126,6 @@ def test_wait_separates_memory_admission_from_command(config, monkeypatch, capsy
     assert "admission 270.0s, runtime 30s (3.0× median" in capsys.readouterr().err
 
 
-def test_waiting_first_job_drains_before_later_small_job(tmp_path, monkeypatch):
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
-    first = resources.derive(POLICY, resources.History())
-    small = resources.derive(POLICY, resources.History((10,), (2,)))
-
-    def cancel():
-        with resources.reserve(
-            small, cancelled=lambda: True, announce=lambda text: None
-        ) as other:
-            assert not other
-        return True
-
-    with resources.reserve(
-        small, cancelled=lambda: False, announce=lambda text: None
-    ) as running:
-        assert running
-        with resources.reserve(
-            first, cancelled=cancel, announce=lambda text: None
-        ) as admitted:
-            assert not admitted
-
-
 def test_cancelled_admission_is_not_command_time(capsys):
     report = pressure.WaitReport(None)
     report.finish(
@@ -192,27 +149,6 @@ def test_caller_ceiling_applies_to_first_and_measured_commands():
     assert derive(TEST_POLICY, history, requested=30).deadline == 16
 
 
-def test_contended_admission_waits_in_kernel_and_can_cancel(tmp_path, monkeypatch):
-    import fcntl
-
-    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
-    bounds = resources.derive(POLICY, resources.History())
-    with (tmp_path / "admission.lock").open("a") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        with resources.reserve(
-            bounds, cancelled=lambda: True, announce=print
-        ) as admitted:
-            assert not admitted
-
-        def release():
-            fcntl.flock(held, fcntl.LOCK_UN)
-            return False
-
-        with resources.reserve(bounds, cancelled=release, announce=print) as admitted:
-            assert admitted
-            assert len(list(tmp_path.glob("reservation-*"))) == 1
-
-
 def test_only_timeouts_since_last_success_extend_next_deadline(config):
     def history():
         return resources.histories(config, "fixture", ["check"])["check"]
@@ -226,3 +162,173 @@ def test_only_timeouts_since_last_success_extend_next_deadline(config):
     assert resources.derive(POLICY, measured, requested=7).deadline == 7
     sample(config, "finished", 5, 110)
     assert resources.derive(POLICY, history()).deadline == 10
+
+
+def _reserve(bounds, cancelled=lambda: True, host=lambda: None):
+    return resources.reserve(
+        lambda: bounds, cancelled=cancelled, announce=lambda text: None, host=host
+    )
+
+
+def _hold(bounds, entered, release):
+    import threading
+
+    def run():
+        with _reserve(bounds, cancelled=lambda: False) as admitted:
+            assert admitted
+            entered.set()
+            release.wait()
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread
+
+
+def test_first_run_reserves_a_default_not_the_budget():
+    # Job 22456: a streaming downloader without history reserved the whole
+    # budget for a 133 MiB peak and kept every other job out for 38 minutes.
+    first = resources.derive(POLICY, resources.History())
+    assert first.expected == resources.FIRST_RUN_MIB < first.budget
+    assert first.maximum == first.budget and first.deadline == 0
+    assert "MemorySwapMax=0M" in first.properties()
+    declared = resources.declared_mib(["MemoryMax=512M", "CPUWeight=10"])
+    assert resources.derive(POLICY, resources.History(), declared=declared).expected == 512
+
+
+def test_estimate_follows_history_gained_while_waiting(config):
+    # Job 22449 queued before its operation's first success; admission now
+    # reads the measured 8071 MiB instead of a stale first-run guess.
+    estimate = resources.estimator(config, "fixture", "check")
+    assert estimate().samples == 0
+    sample(config, "earlier", 30, 8071)
+    assert (estimate().expected, estimate().samples) == (8071, 1)
+
+
+def test_waiting_heavy_job_does_not_block_lighter_work(tmp_path, monkeypatch):
+    # Jobs 22448 and the test_package runs queued behind a waiting heavy job.
+    import threading
+
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    full = resources.budget(POLICY)
+    running = resources.Bounds(full, full - 600, full, 0, "", 1)
+    heavy = resources.Bounds(full, 8071, full, 0, "", 1)
+    small = resources.Bounds(full, 413, 826, 54, "", 1)
+    entered, release, stop = threading.Event(), threading.Event(), threading.Event()
+    holder = _hold(running, entered, release)
+    entered.wait()
+    heavy_waiting = threading.Event()
+
+    def wait_heavy():
+        def cancelled():
+            heavy_waiting.set()
+            return stop.is_set()
+
+        with _reserve(heavy, cancelled=cancelled) as admitted:
+            assert not admitted
+
+    waiter = threading.Thread(target=wait_heavy)
+    waiter.start()
+    heavy_waiting.wait()
+    with _reserve(small) as admitted:
+        assert admitted == small
+    monkeypatch.setattr(resources, "AGING_SECONDS", 0)
+    with _reserve(small) as admitted:
+        assert not admitted  # an aged heavy job is drained for, not starved
+    stop.set()
+    waiter.join()
+    release.set()
+    holder.join()
+    assert not list(tmp_path.glob("reservation-*"))
+    assert not list(tmp_path.glob("waiting-*"))
+
+
+def test_host_capacity_admits_past_idle_reservations(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    full = resources.budget(POLICY)
+    hog = resources.Bounds(full, full, full, 0, "", 0)
+    small = resources.Bounds(full, 413, 826, 54, "", 1)
+    entered, release = threading.Event(), threading.Event()
+    holder = _hold(hog, entered, release)
+    entered.wait()
+    idle = resources.Host(available_mib=full, stalled=0.5, jobs_mib=full - 300, margin_mib=800)
+    try:
+        with _reserve(small, host=lambda: idle) as admitted:
+            assert admitted == small
+        # The reserved job may still grow into what it has not used.
+        growing = resources.Host(full, 0.5, 100, 800)
+        with _reserve(small, host=lambda: growing) as admitted:
+            assert not admitted
+        stalled = resources.Host(full * 4, 25.0, full, 800)
+        with _reserve(small, host=lambda: stalled) as admitted:
+            assert not admitted
+        with _reserve(small) as admitted:  # unreadable host: keep to the budget
+            assert not admitted
+    finally:
+        release.set()
+        holder.join()
+    with _reserve(hog) as admitted:  # alone is always admitted
+        assert admitted == hog
+
+
+def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
+    # check_focused 22468 held a verification slot for 734 s of admission
+    # while others queued 1271 s for that slot, unreported in its verdict.
+    from contextlib import contextmanager
+
+    from agentctl import run, snapshots
+
+    order = []
+
+    def admit(admitted):
+        @contextmanager
+        def fake(launch, marker):
+            order.append("admit")
+            yield run._Admission(0.0, exclusion.YIELDS, False, None, admitted)
+
+        return fake
+
+    @contextmanager
+    def checkout(launch, root):
+        order.append("checkout")
+        yield root
+
+    def fake_run(source, **kwargs):
+        order.append("run")
+        return 0
+
+    monkeypatch.setattr(snapshots, "checked_out", checkout)
+    monkeypatch.setattr(run, "_run", fake_run)
+    monkeypatch.setattr(run.artifacts, "begin", lambda launch, _: launch)
+    launch = {
+        "source_snapshot": {"tree": "t"},
+        "working_directory": "/w",
+        "log_path": "/w/job.log",
+    }
+    monkeypatch.setattr(run, "_admit", admit(True))
+    run.run(launch, launch_input="input")
+    assert order == ["admit", "checkout", "run"]
+    order.clear()
+    monkeypatch.setattr(run, "_admit", admit(False))
+    run.run(launch, launch_input="input")
+    assert order == ["admit", "run"]  # a cancelled wait never takes a slot
+
+
+def test_snapshot_slot_takes_whichever_frees_first(tmp_path, monkeypatch):
+    import fcntl
+    import threading
+
+    from agentctl import snapshots, worktrees
+
+    monkeypatch.setattr(worktrees, "_lock_directory", lambda: tmp_path)
+    monkeypatch.setattr(snapshots, "SLOT_POLL_SECONDS", 0.01)
+    held = [snapshots._lock_path("p", slot).open("a") for slot in range(2)]
+    for handle in held:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    # Slot 0 is preferred but stays busy; slot 1 is released shortly.
+    threading.Timer(0.1, lambda: fcntl.flock(held[1], fcntl.LOCK_UN)).start()
+    with snapshots._slot("p", 0) as slot:
+        assert slot == 1
+    for handle in held:
+        handle.close()

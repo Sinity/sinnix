@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import sinnix_lib
-from agentctl import job_queries, launch, pueue
+from agentctl import exclusion, job_queries, launch, pueue
 from agentctl.config import Config
 from agentctl.job_queries import JobError
 from agentctl.projects import load_project_adapter
@@ -413,6 +413,7 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
             "env",
             f"PYTHONPATH={CHILD_PYTHONPATH}",
             f"AGENTCTL_CONFIG={private_config}",
+            f"{exclusion.DIRECTORY_VARIABLE}={os.environ[exclusion.DIRECTORY_VARIABLE]}",
             # A queued task gets only the allowlisted client environment.
             f"AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}",
             sys.executable,
@@ -527,6 +528,7 @@ def test_cancelling_a_task_reaps_every_descendant_it_started(
     wrapper = tmp_path / "agentctl-run"
     wrapper.write_text(
         f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={os.environ['AGENTCTL_CONFIG']}\n"
+        f"export {exclusion.DIRECTORY_VARIABLE}={os.environ[exclusion.DIRECTORY_VARIABLE]}\n"
         f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
         f'exec {sys.executable} -m agentctl.run "$@"\n'
     )
@@ -883,6 +885,7 @@ def test_clean_retains_an_unallocated_failure(
     if prior_success:
         wrapper.write_text(
             f"#!/bin/sh\nexport PYTHONPATH={CHILD_PYTHONPATH}\nexport AGENTCTL_CONFIG={os.environ['AGENTCTL_CONFIG']}\n"
+            f"export {exclusion.DIRECTORY_VARIABLE}={os.environ[exclusion.DIRECTORY_VARIABLE]}\n"
             f"export AGENTCTL_NVME_SCRATCH_ROOT={tmp_path / 'nvme'}\n"
             "unset PUEUE_GROUP\n"
             f'exec {sys.executable} -m agentctl.run "$@"\n'

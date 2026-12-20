@@ -43,6 +43,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, Mapping, Sequence
@@ -894,8 +895,20 @@ def run(launch: Mapping[str, Any], *, launch_input: str) -> int:
     """Run one queued command, retaining complete output for this invocation."""
     scratch_owner = _Scratch()
     try:
-        with _source(launch) as source:
-            return _run(source, launch_input=launch_input, scratch_owner=scratch_owner)
+        # Admit before taking a verification checkout, so a job waiting for
+        # memory or a measurement never holds one of the scarce slots.
+        declared_log_path = Path(launch["log_path"])
+        launch = artifacts.begin(launch, launch_input)
+        with _admit(launch, cancel_marker_for(declared_log_path)) as admission, _source(
+            launch if admission.admitted else {**launch, "source_snapshot": None}
+        ) as source:
+            return _run(
+                source,
+                launch_input=launch_input,
+                scratch_owner=scratch_owner,
+                admission=admission,
+                declared_log_path=declared_log_path,
+            )
     finally:
         error = scratch_owner.cleanup()
         if error is not None:
@@ -903,6 +916,79 @@ def run(launch: Mapping[str, Any], *, launch_input: str) -> int:
                 f"agentctl: {error}; unit={scratch_owner.unit} scratch={scratch_owner.path}",
                 file=sys.stderr,
             )
+
+
+@dataclass
+class _Admission:
+    start: float  # monotonic, when the wrapper began
+    role: str
+    nested: bool
+    bounds: Any  # resources.Bounds or None
+    admitted: bool
+
+
+@contextmanager
+def _admit(launch: Mapping[str, Any], marker: Path) -> Iterator[_Admission]:
+    """Hold this job's memory reservation and measurement share.
+
+    Everything from the wrapper's start until the command starts counts as
+    admission, including the checkout taken afterwards.
+    """
+    start = time.monotonic()
+    config = load_config()
+    pool = unit_pool(os.environ.get("PUEUE_GROUP")) or unit_pool(launch.get("pool"))
+    # How this pool meets a measurement; a job started inside one that holds
+    # the shared lock borrows that share while it is live (exclusion).
+    role = (
+        config.pool_measurement.get(pool, exclusion.YIELDS)
+        if pool
+        else exclusion.INDEPENDENT
+    )
+    nested = bool(launch.get("inside_measure_share"))
+    bounds = estimate = None
+    if role != exclusion.INDEPENDENT:
+        # Read at admission, and again while waiting, never frozen at enqueue.
+        estimate = resources.estimator(
+            config,
+            launch["project_id"],
+            launch["operation"],
+            requested=launch["timeout_seconds"],
+            declared=resources.declared_mib(launch.get("unit_properties", ())),
+        )
+        bounds = estimate()
+    log_path = Path(launch["log_path"])
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def announce(text: str) -> None:
+        with log_path.open("a") as log:
+            log.write(text)
+
+    def cancelled() -> bool:
+        return _marker_targets(marker, launch["attempt"])
+
+    with (
+        # A waiting build must not hold a measurement share. Exclusive
+        # measurements already own the host, so never queue them behind
+        # reservations from builds waiting for that measurement to finish.
+        resources.reserve(
+            estimate if role == exclusion.YIELDS and not nested else None,
+            cancelled=cancelled,
+            announce=announce,
+            host=lambda: resources.host_state(
+                config.resource_policy, resources.job_slices(config)
+            ),
+        ) as reserved,
+        exclusion.held(
+            role if reserved else exclusion.INDEPENDENT,
+            cancelled=cancelled,
+            announce=announce,
+            nested=nested,
+            may_gate=lambda: _running_work_ends_soon(config),
+        ) as admitted,
+    ):
+        if isinstance(reserved, resources.Bounds):
+            bounds = reserved
+        yield _Admission(start, role, nested, bounds, bool(admitted and reserved))
 
 
 @contextmanager
@@ -927,11 +1013,14 @@ def _source(launch: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
 
 
 def _run(
-    launch: Mapping[str, Any], *, launch_input: str, scratch_owner: _Scratch
+    launch: Mapping[str, Any],
+    *,
+    launch_input: str,
+    scratch_owner: _Scratch,
+    admission: _Admission,
+    declared_log_path: Path,
 ) -> int:
-    declared_log_path = Path(launch["log_path"])
     marker = cancel_marker_for(declared_log_path)
-    launch = artifacts.begin(launch, launch_input)
     log_path = Path(launch["log_path"])
     spool_path = (
         Path(launch["event_spool_path"]) if launch.get("event_spool_path") else None
@@ -1148,37 +1237,20 @@ def _run(
     # Both files are appended to, by this process and by systemd alike, so
     # neither writer overwrites what the other put there.
     stdout_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_bytes(b"")
-    stdout_path.write_bytes(b"")
+    # The attempt directory is new; admission may already have logged here.
+    log_path.touch()
+    stdout_path.touch()
 
     def announce(text: str) -> None:
         log.write(text.encode())
         log.flush()
 
-    # How this pool meets a measurement; a job started inside one that holds
-    # the shared lock borrows that share while it is live (exclusion).
-    admission_start = time.monotonic()
-    role = (
-        config.pool_measurement.get(pool, exclusion.YIELDS)
-        if pool
-        else exclusion.INDEPENDENT
-    )
-    bounds = None
-    nested = bool(launch.get("inside_measure_share"))
+    admission_start = admission.start
+    role, bounds = admission.role, admission.bounds
+    constraints = launch.get("unit_properties", ())
     if role != exclusion.INDEPENDENT:
-        operation = launch["operation"]
-        history = resources.histories(config, launch["project_id"], [operation])[
-            operation
-        ]
-        bounds = resources.derive(
-            config.resource_policy,
-            history,
-            requested=launch["timeout_seconds"],
-        )
-        constraints = launch.get("unit_properties", ())
         launch = {
             **launch,
-            "timeout_seconds": bounds.deadline,
             "unit_properties": [
                 v
                 for v in launch.get("unit_properties", ())
@@ -1186,6 +1258,8 @@ def _run(
                 not in {"MemoryHigh", "MemoryMax", "MemorySwapMax"}
             ],
         }
+    if bounds:
+        launch = {**launch, "timeout_seconds": bounds.deadline}
     retry = False
     started = None
     if role == exclusion.YIELDS:
@@ -1193,23 +1267,8 @@ def _run(
     with (
         open(log_path, "ab") as log,
         open(stdout_path, "ab") as stdout,
-        # A waiting build must not hold a measurement share. Exclusive
-        # measurements already own the host, so never queue them behind
-        # reservations from builds waiting for that measurement to finish.
-        resources.reserve(
-            bounds if role == exclusion.YIELDS and not nested else None,
-            cancelled=lambda: _marker_targets(marker, launch["attempt"]),
-            announce=announce,
-        ) as reserved,
-        exclusion.held(
-            role if reserved else exclusion.INDEPENDENT,
-            cancelled=lambda: _marker_targets(marker, launch["attempt"]),
-            announce=announce,
-            nested=nested,
-            may_gate=lambda: _running_work_ends_soon(config),
-        ) as admitted,
     ):
-        admitted = admitted and reserved
+        admitted = admission.admitted
         if lost_secrets:
             log.write(
                 "secret environment no longer held (runtime directory was "

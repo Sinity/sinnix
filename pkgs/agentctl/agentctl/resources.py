@@ -8,7 +8,6 @@ import json
 import math
 import os
 import statistics
-import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
@@ -137,6 +136,18 @@ def budget(policy):
     return available
 
 
+# What a command without a measured success reserves unless its caller
+# declares less. Its unit bound stays the whole budget, so the first run
+# records its real peak instead of being killed while finding it.
+FIRST_RUN_MIB = 2048
+# A waiting reservation this old stops later arrivals from overtaking it, so
+# light work flows past a heavy one without starving it.
+AGING_SECONDS = 300
+# Memory "some" stall (avg10, percent) at which nothing new is admitted
+# beside already reserved work; pressure relief acts on harder stalls.
+STALL_PERCENT = 10.0
+
+
 @dataclass(frozen=True)
 class Bounds:
     budget: int
@@ -144,6 +155,7 @@ class Bounds:
     maximum: int
     deadline: int
     reason: str
+    samples: int = 0
 
     def properties(self, retry=False, constraints=()):
         maximum = self.maximum * (2 if retry else 1)
@@ -152,7 +164,10 @@ class Bounds:
         limits = {
             "MemoryHigh": min(maximum, self.budget),
             "MemoryMax": maximum,
-            "MemorySwapMax": min(self.budget, max(0, maximum - self.expected)),
+            # An unmeasured command may use the budget in RAM, not in swap.
+            "MemorySwapMax": min(self.budget, max(0, maximum - self.expected))
+            if self.samples
+            else 0,
         }
         properties = {name: f"{amount}M" for name, amount in limits.items()}
         for setting in constraints:
@@ -170,16 +185,31 @@ class Bounds:
         return tuple(f"{name}={size}" for name, size in properties.items())
 
 
-def derive(policy, history, *, requested=0):
+def declared_mib(constraints):
+    """The smallest finite MemoryHigh/MemoryMax a caller declared, in MiB."""
+    from .launch_input import _memory_limit_bytes
+
+    sizes = [
+        _memory_limit_bytes(size)
+        for name, _, size in (c.partition("=") for c in constraints)
+        if name in {"MemoryHigh", "MemoryMax"} and size != "infinity"
+    ]
+    return max(1, math.ceil(min(sizes) / 2**20)) if sizes else 0
+
+
+def derive(policy, history, *, requested=0, declared=0):
     available = budget(policy)
     factor = policy["headroom"]
     if not history.peaks:
+        expected = min(available, declared or FIRST_RUN_MIB)
         return Bounds(
             available,
-            available,
+            expected,
             available,
             requested,
-            f"first run alone, budget {available} MiB, "
+            f"first run reserves {expected} MiB "
+            + ("as declared" if declared else "by default")
+            + f", bound {available} MiB budget, "
             + (f"caller deadline {requested}s" if requested else "no deadline"),
         )
     expected = min(available, math.ceil(statistics.median(history.peaks)))
@@ -203,80 +233,182 @@ def derive(policy, history, *, requested=0):
             else ""
         )
         + (f", caller deadline {requested}s" if requested else ""),
+        len(history.peaks),
     )
 
 
+def estimator(config, project, operation, *, requested=0, declared=0):
+    """Current bounds, re-read only when a new outcome reached the spool."""
+    seen = [None, None]
+
+    def estimate():
+        try:
+            stat = config.event_spool.stat()
+            key = (stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            key = None
+        if seen[1] is None or key != seen[0]:
+            history = histories(config, project, [operation])[operation]
+            seen[:] = [key, derive(
+                config.resource_policy, history, requested=requested, declared=declared
+            )]
+        return seen[1]
+
+    return estimate
+
+
+@dataclass(frozen=True)
+class Host:
+    available_mib: int  # MemAvailable
+    stalled: float  # memory "some" avg10, percent
+    jobs_mib: int  # current memory of the reserving job slices
+    margin_mib: int  # physical memory kept free
+
+
+def host_state(policy, slices=()):
+    """Actual capacity, or None when the kernel's view cannot be read."""
+    from .pressure import host_pressure
+
+    try:
+        meminfo = Path("/proc/meminfo").read_text()
+        available = next(
+            int(line.split()[1]) // 1024
+            for line in meminfo.splitlines()
+            if line.startswith("MemAvailable:")
+        )
+    except (OSError, StopIteration, ValueError, IndexError):
+        return None
+    used = 0
+    for path in slices:
+        try:
+            used += int(Path(path, "memory.current").read_text()) // 2**20
+        except (OSError, ValueError):
+            continue
+    physical = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 2**20
+    stalled = host_pressure().get("memory", {}).get("some", 0.0)
+    return Host(available, stalled, used, math.floor(physical * policy["reserve"]))
+
+
+def job_slices(config):
+    """Cgroups of pools that reserve memory at admission."""
+    uid = os.getuid()
+    root = Path(
+        f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"
+        "/agent.slice/agent-ctl.slice"
+    )
+    return tuple(
+        root / f"agent-ctl-{pool}.slice"
+        for pool in config.pools
+        if config.pool_measurement.get(pool, exclusion.YIELDS) == exclusion.YIELDS
+    )
+
+
+def fits(demand, reserved, bounds, host):
+    """Admit while the host can hold this demand and every admitted job's
+    remaining growth to its reservation; with no reading, keep to the budget.
+    A demand alone on the host is always admitted, so none starves."""
+    if not reserved:
+        return True
+    if host is None:
+        return reserved + demand <= bounds.budget
+    growth = max(0, reserved - host.jobs_mib)
+    return (
+        host.stalled < STALL_PERCENT
+        and demand + growth <= host.available_mib - host.margin_mib
+    )
+
+
+def _live(root, prefix):
+    """Contents of live tickets; a ticket whose holder exited is removed."""
+    found = []
+    for path in root.glob(prefix + "*"):
+        try:
+            with path.open() as handle:
+                if exclusion._try(handle.fileno(), fcntl.LOCK_EX):
+                    path.unlink(missing_ok=True)
+                else:
+                    found.append((path, handle.read().split()))
+        except (FileNotFoundError, ValueError):
+            continue
+    return found
+
+
 @contextmanager
-def reserve(bounds, *, cancelled, announce):
-    """Serialize admission only. Each wrapper holds a kernel lock until exit."""
-    if bounds is None:
+def _ticket(root, prefix, text):
+    # Publish under the scanned prefix only once locked and written, so no
+    # scan can mistake a ticket being created for one whose holder exited.
+    with tempfile.NamedTemporaryFile(
+        dir=root, prefix=".new-", mode="w", delete=False
+    ) as slot:
+        fcntl.flock(slot, fcntl.LOCK_EX)
+        slot.write(text)
+        slot.flush()
+        path = root / (prefix + Path(slot.name).name.removeprefix(".new-"))
+        os.rename(slot.name, path)
+        try:
+            yield path
+        finally:
+            path.unlink(missing_ok=True)
+
+
+@contextmanager
+def reserve(estimate, *, cancelled, announce, host=lambda: None):
+    """Reserve memory for one command until the wrapper exits.
+
+    Yields the bounds admitted with, True when nothing is reserved, or False
+    when cancelled. The estimate is re-read on every attempt, so history
+    gained while waiting counts. Kernel locks release tickets on any exit.
+    """
+    if estimate is None:
         yield True
         return
     root = exclusion.lock_directory()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    demand = bounds.expected
-    with (root / "admission.lock").open("a") as gate:
-        # Sleep in the kernel's lock queue instead of repeatedly racing newer
-        # arrivals. flock shares our open file description, so its exit leaves
-        # the lock with us and we can interrupt the wait on cancellation.
-        fd = gate.fileno()
-        if not exclusion._try(fd, fcntl.LOCK_EX):
-            announce("waiting for memory admission\n")
-            with subprocess.Popen(
-                ["flock", "--exclusive", str(fd)], pass_fds=(fd,)
-            ) as waiter:
-                try:
-                    while waiter.poll() is None:
-                        if cancelled():
-                            waiter.terminate()
-                            waiter.wait()
-                            yield False
-                            return
-                        try:
-                            waiter.wait(timeout=exclusion.POLL_SECONDS)
-                        except subprocess.TimeoutExpired:
-                            continue  # Check the cancellation marker while still queued.
-                    if waiter.returncode:
-                        raise subprocess.CalledProcessError(
-                            waiter.returncode, waiter.args
-                        )
-                finally:
-                    if waiter.poll() is None:
-                        waiter.kill()
-        waiting = False
+    arrival = time.time()
+    announced = None
+    with (
+        (root / "admission.lock").open("a") as gate,
+        _ticket(root, "waiting-", f"{arrival}") as waiting,
+    ):
         while True:
-            used = 0
-            for path in root.glob("reservation-*"):
-                try:
-                    with path.open() as handle:
-                        if exclusion._try(handle.fileno(), fcntl.LOCK_EX):
-                            path.unlink(missing_ok=True)
-                        else:
-                            used += int(handle.read())
-                except FileNotFoundError:
-                    continue
-            if used + demand <= bounds.budget:
+            bounds = estimate()
+            demand = bounds.expected
+            # The gate covers only this decision, never a wait.
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            reserved = sum(int(f[0]) for _, f in _live(root, "reservation-") if f)
+            now = time.time()
+            older = [
+                float(f[0])
+                for path, f in _live(root, "waiting-")
+                if f and path != waiting and float(f[0]) < arrival
+            ]
+            aged = any(now - stamp >= AGING_SECONDS for stamp in older)
+            state = host()
+            if not aged and fits(demand, reserved, bounds, state):
                 break
+            fcntl.flock(gate, fcntl.LOCK_UN)
             if cancelled():
                 yield False
                 return
-            if not waiting:
-                announce(
-                    f"waiting for {demand} MiB, {used} of {bounds.budget} MiB reserved\n"
+            reason = (
+                "an older waiting job goes first"
+                if aged
+                else f"{reserved} MiB reserved"
+                + (
+                    f", {state.available_mib} MiB available, "
+                    f"memory stall {state.stalled:.1f}%"
+                    if state
+                    else f" of {bounds.budget} MiB"
                 )
-                waiting = True
+            )
+            if announced != (demand, aged):
+                announce(f"waiting for {demand} MiB: {reason}\n")
+                announced = (demand, aged)
             time.sleep(exclusion.POLL_SECONDS)
-        with tempfile.NamedTemporaryFile(
-            dir=root, prefix="reservation-", mode="w", delete=False
-        ) as slot:
-            fcntl.flock(slot, fcntl.LOCK_EX)
-            slot.write(str(demand))
-            slot.flush()
+        with _ticket(root, "reservation-", str(demand)):
             fcntl.flock(gate, fcntl.LOCK_UN)
-            try:
-                yield True
-            finally:
-                Path(slot.name).unlink(missing_ok=True)
+            waiting.unlink(missing_ok=True)
+            yield bounds
 
 
 def hit_bound(properties, bounds):

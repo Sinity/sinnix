@@ -203,9 +203,18 @@ The host renders the protected working sets and two factors from
 `flake/data/runtime-defaults.nix`. Reserve 5% of physical RAM and subtract
 the protected system and user working sets. Each top-level finite job
 reserves the median peak of its last 200 measured successes, up to the
-budget. A job without samples reserves all of it. Nested jobs borrow the
-parent admission so a waiting parent cannot deadlock its child. Kernel
-locks release reservations when a wrapper exits, including after a crash.
+budget, re-read while it waits so an earlier job's first success counts.
+A job without samples reserves what its caller declares (MemoryMax or
+MemoryHigh) or 2 GiB, not the budget. Admission compares the demand with
+the host itself: MemAvailable less the reserve must hold the demand plus
+what admitted jobs may still grow into (their reservations less the current
+memory of the reserving pool slices), and memory "some" stall must be under
+10%. A job alone is always admitted; if the host cannot be read, the sum of
+reservations stays within the budget. A light job passes a waiting heavier
+one; once a waiter is five minutes old, later arrivals hold back until it is
+admitted. Nested jobs borrow the parent admission so a waiting parent cannot
+deadlock its child. Kernel locks release reservations and waiting tickets
+when a wrapper exits, including after a crash.
 
 The unit receives twice its largest measured peak as MemoryMax and
 twice the longest successful runtime as RuntimeMaxSec. A timeout since the
@@ -214,7 +223,7 @@ maximum, without changing the typical runtime or reserved memory. A caller
 can always impose a shorter deadline. MemoryHigh is
 bounded by the host budget. Swap is limited to the difference between
 the maximum and expected use, up to the budget. The first run has the
-budget as its maximum and no deadline. Only an OOM at the unit bound
+budget as its maximum, no swap and no deadline. Only an OOM at the unit bound
 retries once at twice the limit. Pressure cancellation does not retry.
 Older observations use attempt start and receipt publication. New ones
 measure the command separately from admission and queueing.
