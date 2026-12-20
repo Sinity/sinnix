@@ -27,10 +27,38 @@ let
     if uid != null then toString uid else "1000";
   inherit (paths) scratchRoot;
   previousBoot = "${scratchRoot}/.previous-boot";
+  checkPreviousBoot = ''
+    if [[ -L "$target" || ! -d "$target" || $(${pkgs.coreutils}/bin/stat -c %u:%a -- "$target") != 0:700 ]]; then
+      echo "Refusing unsafe scratch directory: $target" >&2
+      exit 1
+    fi
+    # The configured path has no mountinfo escapes. Same-device bind
+    # mounts would otherwise be invisible to --one-file-system.
+    while read -r _ _ _ _ mounted _; do
+      if [[ "$mounted" == "$target" || "$mounted" == "$target/"* ]]; then
+        echo "Refusing active mount under previous scratch: $mounted" >&2
+        exit 1
+      fi
+    done < /proc/self/mountinfo
+  '';
+  scratchPurge = pkgs.writeShellScript "sinnix-scratch-purge" ''
+    set -euo pipefail
+    target="$1/.previous-boot"
+    ${checkPreviousBoot}
+    if [[ $(${pkgs.coreutils}/bin/stat -f -c %T -- "$target") == btrfs ]]; then
+      # Subvolume roots have inode 256 and a separate st_dev. Let Btrfs
+      # remove each subtree, including nested read-only snapshots.
+      ${pkgs.findutils}/bin/find "$target" -xdev -mindepth 1 -type d -inum 256 -prune \
+        -exec ${pkgs.btrfs-progs}/bin/btrfs subvolume delete -R -- {} +
+    fi
+    ${pkgs.coreutils}/bin/rm -rf --one-file-system -- "$target"
+  '';
   scratchReset = pkgs.writeShellScript "sinnix-scratch-reset" ''
     set -euo pipefail
     shopt -s dotglob nullglob
     ${pkgs.coreutils}/bin/mkdir -p -m 0700 ${previousBoot}
+    target=${previousBoot}
+    ${checkPreviousBoot}
     for entry in ${scratchRoot}/*; do
       [ "$entry" = ${previousBoot} ] && continue
       name="''${entry##*/}"
@@ -128,7 +156,7 @@ in
         restartIfChanged = false;
         serviceConfig = {
           Type = "oneshot";
-          ExecStart = "${pkgs.coreutils}/bin/rm -rf --one-file-system -- ${previousBoot}";
+          ExecStart = "${scratchPurge} ${scratchRoot}";
           ProtectSystem = "strict";
           ReadWritePaths = [ scratchRoot ];
         };

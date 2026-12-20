@@ -7,6 +7,10 @@ belongs to the process that made it, and a boot ends every process. At boot,
 before the owner has any session, `sinnix-scratch-reset` renames every
 top-level entry except `claude-<uid>` into `/mnt/nvme-1tb/development/scratch/.previous-boot`, and
 `sinnix-scratch-purge` deletes that directory in the background at idle I/O.
+Both services require a private root-owned set-aside directory and refuse
+mounts in it, including bind mounts. Purge removes Btrfs subvolumes and their
+nested snapshots before deleting ordinary files without crossing filesystems.
+After resolving a mount conflict, retry only `sudo systemctl start sinnix-scratch-purge`.
 The reset's condition (no `/run/user/<uid>` yet) makes an activation on the
 running system skip it.
 Every AgentCTL job runs with a private TMPDIR that agentctl removes when the

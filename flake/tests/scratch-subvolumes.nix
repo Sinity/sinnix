@@ -8,6 +8,9 @@
       unit =
         pkgs.writeText "realm-scratch-subvolumes.service"
           host.systemd.units."realm-scratch-subvolumes.service".text;
+      purge = builtins.head (
+        lib.splitString " " host.systemd.services.sinnix-scratch-purge.serviceConfig.ExecStart
+      );
       vm = pkgs.vmTools.override {
         rootModules = [
           "virtio_pci"
@@ -75,6 +78,22 @@
             }
             ''
               python3 ${./scratch-subvolumes.py} ${../../modules/lib/storage/scratch-subvolumes.py}
+              old=/fixture/.previous-boot
+              mkdir -m 0700 "$old"
+              mkdir "$old/mounted" "$old/run"
+              ln -s /fixture/scratch "$old/link"
+              btrfs subvolume create "$old/run/cache"
+              btrfs subvolume snapshot -r /fixture/scratch "$old/run/cache/archive"
+              mount --bind /fixture/scratch "$old/mounted"
+              if ${purge} /fixture; then exit 1; fi
+              test -d "$old/run/cache/archive"
+              umount "$old/mounted"
+              ${purge} /fixture
+              test ! -e "$old"
+              test -f /fixture/scratch/.hidden
+              ln -s /fixture/scratch "$old"
+              if ${purge} /fixture; then exit 1; fi
+              test -L "$old"
               mkdir -p "$out"
               cp ${unit} "$out/realm-scratch-subvolumes.service"
             ''
