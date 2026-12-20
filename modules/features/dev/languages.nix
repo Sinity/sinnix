@@ -129,8 +129,9 @@ mkFeatureModule {
             # One full test build of Polylogue stores 269 MB of entries; at
             # 4G, with about ten live checkouts and several commits a day,
             # the cache sat at its limit and evicted what the next build
-            # needed. 16G holds about sixty such builds.
-            SCCACHE_CACHE_SIZE = "16G";
+            # needed. At 16G, with Sinex, Polylogue and common building in
+            # many worktrees, it sat full at a 71% hit rate (2026-12-20).
+            SCCACHE_CACHE_SIZE = "64G";
             # Temporary files beside the cache, on the same filesystem.
             TMPDIR = "${sccacheDir}-tmp";
             # glibc keeps a heap arena per busy thread and rarely returns

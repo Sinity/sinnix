@@ -174,7 +174,7 @@ retired by
 On sinnix-prime every checkout's Cargo target is
 `/mnt/nvme-1tb/development/cargo/<uid>/<hash>/target`, on the development drive
 beside the worktrees, with the shared sccache at
-`/mnt/nvme-1tb/development/cargo/<uid>/sccache` (16 GiB limit). A target is 5 to
+`/mnt/nvme-1tb/development/cargo/<uid>/sccache` (64 GiB limit). A target is 5 to
 60 GiB, most of it `incremental/`, which selection prunes as described
 above. Four things remove targets:
 
