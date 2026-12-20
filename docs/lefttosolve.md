@@ -112,3 +112,23 @@ For a new contribution use its ID instead. The client selects the checker.
 On hosts without Docker, the physics runner uses a network namespace with
 access to your files. Run only trusted code. A local pass establishes neither
 novelty nor acceptance by the site. These operations do not submit work.
+
+## Standalone formalizations
+
+For a trusted Lake project outside the catalogue, use its own `lean-toolchain`
+and committed manifest. Keep the catalogue pin unchanged.
+
+```sh
+agentctl job start sinnix lean_lake -- "$project" exe cache get Mathlib.Analysis.SpecialFunctions.Log.Base
+agentctl job start sinnix lean_lake -- "$project" build
+agentctl job start sinnix lean_lake -- "$project" comparator --config comparator.json
+```
+
+Pass an absolute project directory and wait for each prerequisite. Select
+the Mathlib modules the proof imports. The last command applies to projects
+with separate Challenge and Solution modules. In Comparator, list only
+definition holes in `definition_names`. Keep the mathematical definitions
+concrete in the Challenge so the checker can compare them. For Palomar's
+additional kernel checks, use the [template's current verification
+configuration](https://github.com/PalomarRegistry/PalomarTemplate/blob/main/scripts/verify-comparator.sh)
+locally and keep machine-specific paths out of the submitted configuration.

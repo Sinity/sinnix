@@ -304,3 +304,8 @@ arguments = "required"
 description = "Fetch the open mathematics catalogue into a fresh scratch directory, one page per second"
 exec = ["python3", "-I", "scripts/lefttosolve-catalogue"]
 arguments = "required"
+
+[operations.lean_lake]
+description = "Run Lake in a trusted standalone Lean project (directory, Lake arguments)"
+exec = ["nix", "shell", "nixpkgs#elan", "--command", "bash", "-ec", 'cd "${1:?project directory required}" && shift && exec lake "$@"', "lake"]
+arguments = "required"
