@@ -19,7 +19,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from sinnix_lib.secrets import mask_secret_values, masked_window, secret_values
 
-from . import artifacts, pueue
+from . import artifacts, pueue, retention
 from .config import Config
 from .launch_input import secret_environment
 from .limits import MAX_LAUNCH_INPUT_BYTES
@@ -716,7 +716,16 @@ def get_job(
     if config is None:
         _check_attempt_page(attempt_offset, attempt_limit)
         return job_view(task_by_id(task_id, job_id))
-    task = read_task(config, task_id, job_id)
+    try:
+        task = read_task(config, task_id, job_id)
+    except JobError:
+        # Retention keeps a removed job's launch and outcome facts.
+        entry = retention.archived(config, job_id) if job_id else None
+        if entry is None or (
+            task_id >= 0 and (entry.get("launch") or {}).get("queue_task_id") != task_id
+        ):
+            raise
+        return retention.archived_view(entry)
     return job_detail(config, task, attempt, attempt_offset, attempt_limit)
 
 
@@ -1144,7 +1153,17 @@ def logs(
     *,
     attempt: int | None = None,
 ) -> str:
-    return task_logs(config, read_task(config, task_id, job_id), attempt=attempt)
+    try:
+        task = read_task(config, task_id, job_id)
+    except JobError:
+        raw = retention.archived_log(config, job_id, attempt) if job_id else None
+        if raw is None:
+            raise
+        # Masked by the runner when written; mask the reader's secrets too.
+        return mask_secret_values(
+            raw[-MAX_LOG_BYTES:], secret_values(dict(os.environ))
+        ).decode("utf-8", "replace")
+    return task_logs(config, task, attempt=attempt)
 
 
 def unfinished_attempt(config: Config, task: Task) -> bool:

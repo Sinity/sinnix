@@ -46,6 +46,7 @@ from . import (
     pressure,
     pueue,
     resources,
+    retention,
     run,
     worktree_cleanup,
 )
@@ -445,6 +446,27 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         action="store_true",
         help="remove tasks finished more than 24 hours ago",
     )
+    clean.add_argument(
+        "--archive-records",
+        action="store_true",
+        help=(
+            "with --all-terminal: append the launch and outcome facts of job "
+            "records no longer queued to the state directory's history/, then "
+            "remove their inputs, logs and results past the bounds below"
+        ),
+    )
+    clean.add_argument(
+        "--max-age-days",
+        type=float,
+        default=14,
+        help="archive records untouched for longer (default 14)",
+    )
+    clean.add_argument(
+        "--keep-per-operation",
+        type=int,
+        default=200,
+        help="archive older records beyond this many per operation (default 200)",
+    )
     _output_arguments(clean)
     wait = job_verbs.add_parser(
         "wait", help="block until a job finishes; exit 4 if it did not succeed"
@@ -835,8 +857,23 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     if verb == "clean":
         if arguments.all_terminal:
             rows = launch.clean_terminal(config)
-            out.write(rows, f"cleaned {len(rows)} terminal task(s)")
+            if not arguments.archive_records:
+                out.write(rows, f"cleaned {len(rows)} terminal task(s)")
+                return EXIT_OK
+            report = retention.prune(
+                config,
+                max_age_days=arguments.max_age_days,
+                keep_per_operation=arguments.keep_per_operation,
+            )
+            out.write(
+                {"cleaned": rows, "archive": report},
+                f"cleaned {len(rows)} terminal task(s); archived "
+                f"{report['archived']} of {report['records']} job record(s), "
+                f"{report['removed_bytes']} bytes",
+            )
             return EXIT_OK
+        if arguments.archive_records:
+            raise JobError("--archive-records needs --all-terminal")
         if arguments.task_id is None:
             raise JobError("job clean needs a task id or --all-terminal")
         job = launch.clean(config, arguments.task_id, arguments.job_id)

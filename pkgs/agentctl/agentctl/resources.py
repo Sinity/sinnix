@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from . import exclusion
+from . import exclusion, retention
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,7 @@ def histories(config, project, operations, *, exclude=None):
     samples = {name: ([], []) for name in operations}
     timeouts = {}
     wanted = set(samples)
+    archive = None
     needle = b'"project":' + json.dumps(project).encode()
     try:
         stream = config.event_spool.open("rb")
@@ -84,7 +85,14 @@ def histories(config, project, operations, *, exclude=None):
                         / "output.outcome"
                     ):
                         continue
-                    data = path.read_bytes()
+                    elapsed = None
+                    try:
+                        data = path.read_bytes()
+                    except FileNotFoundError:
+                        # Retention moved the record into the compact history.
+                        if archive is None:
+                            archive = retention.archived_outcomes(config, project)
+                        data, elapsed = archive[(job, int(event["attempt"]))]
                     if hashlib.sha256(data).hexdigest() != ref["sha256"]:
                         continue
                     record = json.loads(data)
@@ -104,6 +112,8 @@ def histories(config, project, operations, *, exclude=None):
                                 timeouts.get(operation, 0), seconds
                             )
                         continue
+                    if seconds is None and elapsed is not None:
+                        seconds = elapsed
                     if seconds is None:
                         started = json.loads(
                             path.with_name("attempt.json").read_bytes()

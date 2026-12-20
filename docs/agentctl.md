@@ -128,7 +128,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `job list [--project p] [--active] [--all]`                                                                            | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
 | `job snapshot [--limit N]`                                                                                             | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                                            | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
-| `job clean <id> \| --all-terminal`                                                                                     | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; inputs and output stay                                                                                                                                                                                  |
+| `job clean <id> \| --all-terminal`                                                                                     | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; `--archive-records` then archives old records                                                                                                                                                                                |
 | `worktree clean [p] (--path P \| --all) [--checkout-only] [--idle-days N]`                                                           | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
 | `worktree build-output [--root D] [BOUNDS] [--apply]`                                                                  | what each checkout's build output occupies and when it was last used; BOUNDS (`--expire-idle-days N`, `--min-free-gib N`, `--max-total-gib N`) remove that output for checkouts that are not live, least recently used first (a dry run without `--apply`)                                           |
 | `view [p]`                                                                                                             | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
@@ -646,6 +646,23 @@ tasks. The allocation locks cover the evidence writes and removal so
 the task again just before removing it, then confirms which entries are gone.
 Direct Pueue edits and restarts bypass those locks, and Pueue removes by
 numeric ID without checking the job or attempt at removal time.
+
+`job clean --all-terminal --archive-records [--max-age-days 14]
+[--keep-per-operation 200]` then moves job records that are no longer queued,
+untouched for a day, and past the age or beyond the newest N of their
+operation, into `<state_dir>/archive/<project>/<YYYY-MM>.sqlite`. Each file,
+symlink and directory of the record (launch input with its environment,
+attempt records, outcomes, logs, results, cancellation records) is a row
+with its mode, mtime, size, SHA-256 and zstd-compressed content. The sources
+are removed only after every row reads back with the same digest and the
+sources are unchanged since reading; a record with an unreadable or
+oversized (over 1 GiB) file stays. The launch and outcome facts, without the
+environment, are appended to `<state_dir>/history/<YYYY-MM>.jsonl` with the
+archive path. `job get --job-id`, `job logs --job-id`, idempotent requests and
+resource estimates read archived jobs through that index; cached results of an
+archived job are no longer reused. Read any other member with
+`python3 -c 'import sqlite3,sys; from compression import zstd;
+sys.stdout.buffer.write(zstd.decompress(sqlite3.connect(sys.argv[1]).execute("SELECT data FROM members WHERE path=?", (sys.argv[2],)).fetchone()[0]))' ARCHIVE jobs/<job>.attempts/1/output.result`.
 
 Worktree retirement runs through `worktree clean`: on request, and daily for
 published worktrees unused for three days (`--idle-days 3`, the

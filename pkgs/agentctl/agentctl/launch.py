@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 
-from . import artifacts, exclusion, gitcmd, job_queries, pueue, snapshots
+from . import artifacts, exclusion, gitcmd, job_queries, pueue, retention, snapshots
 from .config import Config, operation_pool
 from .launch_input import (
     QueueInputError,
@@ -573,7 +573,19 @@ def lookup_operation_request(
     path = config.inputs_dir / f"{job_id}.json"
     document = _retained_launch(path)
     if document is None:
-        return None
+        # A request answered long ago stays answered after retention.
+        entry = retention.archived(config, job_id)
+        launch_facts = (entry or {}).get("launch") or {}
+        if launch_facts.get("idempotency_key") != idempotency_key:
+            return None
+        if (
+            request_digest is not None
+            and launch_facts.get("request_digest") != request_digest
+        ):
+            raise job_queries.JobError(
+                f"idempotent launch identity mismatch for {job_id}"
+            )
+        return {**retention.archived_view(entry), "reused": True}
     if document.get("idempotency_key") != idempotency_key or (
         request_digest is not None and document.get("request_digest") != request_digest
     ):
