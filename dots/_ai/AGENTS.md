@@ -78,6 +78,11 @@ state in notes, wrappers or registries.
 - Use `agentctl job list`, `get` and `logs` for job history. For large
   directories, stream matches with `find` or `rg`. A shell expands a glob
   in full before a downstream `head` or `timeout` can limit it.
+- Write tool commands in plain POSIX/bash syntax, even though the shell is
+  zsh: no zsh-only expansions such as `${(f)...}`, and no command output
+  fed directly into `rm`. Claude Code cannot analyse those and stops an
+  unattended session at an approval prompt. Put anything intricate in a
+  script file and run it.
 - Optimize development feedback for expected value. Some missed failures
   are acceptable. Combine selections across workers on warm checkouts,
   reuse nearby passes as estimates, and skip redundant checks after minor
