@@ -5,7 +5,8 @@ priority during contention. Sustained stalls on the host and in applications
 trigger selective termination of disposable work. F9 stops that work on demand.
 An operation can also declare [unit properties](agentctl.md).
 `verify_job_limits` exercises derived memory limits and explicit I/O limits in a test job. The filesystem
-index uses [DuckDB's own resource settings](filesystem-index.md).
+index sizes DuckDB from its operations' declared `MemoryMax`
+([filesystem index](filesystem-index.md)).
 
 ## Where things run
 

@@ -58,6 +58,11 @@ on a full scan remains the operational acceptance check (target <=1.5 times
 the resulting generation size).
 
 DuckDB chooses the buffer pool size and worker count for each session.
+It sizes the pool at about 80% of its cgroup's `memory.max`, or of physical
+RAM when the cgroup has no limit (24.9 GiB on this host). AgentCTL no longer
+bounds job memory, so `fs_index_scan` and `fs_index_restore` declare
+`MemoryMax=6G` in `.agentctl/project.toml`; DuckDB then takes about 4.7 GiB
+and spills larger joins to scratch.
 Prefix judgments use disjoint lexical intervals so the join can spill to
 scratch. Writers use a private spill directory and remove it when the
 statement ends. An engine error retains DuckDB's own diagnostic. For

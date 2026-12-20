@@ -171,10 +171,12 @@ exec = ["sinnix-fs", "links", "--manifest", "/realm/report/catalog/navigation-au
 description = "Restore a coherent filesystem-index generation from explicit dated scan artifacts"
 exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index", "--retained-inputs"]
 arguments = "required"
+unit_properties = ["MemoryMax=6G"]
 
 [operations.fs_index_scan]
 description = "Scan managed filesystems and publish one coherent index generation"
 exec = ["sinnix-fs", "scan", "--out-dir", "/realm/state/fs-index"]
+unit_properties = ["MemoryMax=6G"]
 
 [operations.verify_report_navigation]
 retry_after_reboot = true
