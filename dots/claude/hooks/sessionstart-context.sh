@@ -10,10 +10,10 @@
 #      notices, and the services that are down on purpose (so a fresh session
 #      does not report an intentional outage as a finding). Silent when the
 #      machine is healthy.
-#   3. Sinex: its search index when it is far behind, sources that recorded
-#      something in the last two hours, and sources that went quiet (events in
-#      the last 7 days but none in the last 24 hours). Names and times only,
-#      never captured content.
+#   3. Sinex: its own verdict and reasons when it is not healthy, the reason
+#      its status could not be read, and sources that recorded something in
+#      the last two hours. Names, states and times only, never captured
+#      content.
 #
 # Parts 2 and 3 describe the machine, so they come only on a new session
 # (`startup`, `clear`), not on `resume` or `compact`.
@@ -62,20 +62,17 @@ outages=$(cat "$work/outages" 2>/dev/null || true)
 sinex=$(jq -r --argjson hours "${SINEX_SESSIONSTART_RECALL_HOURS:-2}" --argjson limit "${SINEX_SESSIONSTART_RECALL_LIMIT:-8}" '
   def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
   (now - $hours * 3600) as $since
-  | (now - 86400) as $day | (now - 7 * 86400) as $week
   | ([.sources[]? | select(.last_event != null and (.last_event | epoch) >= $since)]
      | sort_by(.last_event) | reverse) as $fresh
-  | ([.sources[]? | select(.last_event != null)
-      | select((.last_event | epoch) < $day and (.last_event | epoch) >= $week)]
-     | sort_by(.last_event) | reverse) as $quiet
-  | (.search_index.behind // 0) as $behind
+  | .verdict.reason as $why
+  | ([.reasons[]? | strings] | if length > 0 then . else [$why | strings] end) as $reasons
   | [
-      (if $behind >= 1000 then
-         "Sinex search index is \($behind) commits behind; search and follow answers lag."
+      (if .daemon.unavailable then "Sinex status unavailable: \(.daemon.unavailable)"
+       elif .daemon.timed_out then "Sinex status timed out: \(.daemon.timed_out)"
        else empty end),
-      (if ($quiet | length) > 0 then
-         "Sinex sources gone quiet (events this week, none in 24h): "
-         + ([$quiet[0:$limit][] | "\(.binding) last \(.last_event[0:16])"] | join(", "))
+      (if (.verdict.state // "healthy") != "healthy" then
+         "Sinex is \(.verdict.state)"
+         + (if ($reasons | length) > 0 then ": " + ($reasons[0:$limit] | join("; ")) else "" end)
        else empty end),
       (if ($fresh | length) > 0 then
          "Sinex sources with events in the last \($hours)h, newest first (UTC): "

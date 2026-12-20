@@ -288,6 +288,25 @@ BRIEF$'\n\n'"Sinex sources"*fixture*) ;;
   exit 1
   ;;
 esac
+# Sinex's own verdict and reasons come through, and an unreadable status says
+# why instead of dropping the part.
+sinex_part() {
+  printf '#!%s\nprintf %%s %q\n' "$test_root/bin/bash" "$1" >"$test_root/bin/sinexctl"
+  PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}' |
+    jq -r '.hookSpecificOutput.additionalContext'
+}
+case $(sinex_part '{"verdict":{"state":"degraded","reason":"a"},"reasons":["a","b"]}') in
+*"Sinex is degraded: a; b"*) ;;
+*) echo 'session start lost the Sinex verdict' >&2; exit 1 ;;
+esac
+case $(sinex_part '{"daemon":{"unavailable":"token denied"}}') in
+*"Sinex status unavailable: token denied"*) ;;
+*) echo 'session start hid an unreadable Sinex status' >&2; exit 1 ;;
+esac
+case $(sinex_part '{"verdict":{"state":"healthy"},"reasons":[]}') in
+*Sinex*) echo 'session start reported a healthy Sinex' >&2; exit 1 ;;
+esac
+
 # After compaction only the brief comes back.
 test "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"compact"}' |
   jq -r '.hookSpecificOutput.additionalContext')" = BRIEF
