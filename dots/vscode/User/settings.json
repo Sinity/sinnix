@@ -676,5 +676,6 @@
   "vsicons.dontShowNewVersionMessage": true,
   "geminicodeassist.agentYoloMode": true,
   "geminicodeassist.inlineSuggestions.nextEditPredictions": true,
-  "geminicodeassist.inlineSuggestions.suggestionSpeed": "Fast"
+  "geminicodeassist.inlineSuggestions.suggestionSpeed": "Fast",
+  "claudeCode.newLook": true
 }
