@@ -101,17 +101,14 @@ The process holder scan also covers `AGENTCTL_SCRATCH`.
 
 Run `sudo sinnix-tmp-sweep --dry-run --owner "$USER"` to list recognized deletion candidates and general review proposals,
 logical bytes per tree, and a total reviewed count and decimal GB. Proposals
-are labelled as requiring owner classification. The report covers all
-candidates rather than only the next deletion budget; logical bytes are
+are labelled as requiring owner classification. Logical bytes are
 not a physical reclaim estimate on reflinked or compressed storage.
 The timer invokes real mode for the recognized devshell and PID-qualified
-producer contracts only. Removal runs with idle I/O priority, sleeps
-one millisecond between unlinks, and is bounded to 20,000 entries and 45
-seconds of deletion per run. The service allows up to 30 minutes for cold
-metadata and holder scans; this does not extend the deletion budget.
-Remaining data is reconsidered on later runs.
-Git trees exceeding the remaining budget are retained and logged for owner
-handling, to avoid partial tracked-file deletion appearing as new work.
+producer contracts only. Each verified tree is renamed to
+`.sinnix-tmp-sweep-removing.<name>` in the same directory and then deleted,
+so an interrupted deletion never leaves a partial checkout at its original
+path to be mistaken for new work. The next run finishes such a tree after
+the same holder, queue and mount checks, without consulting Git again.
 Fresh holders or writes can race any snapshot-based scan; active producers
 must keep scratch open or advertise it through their scratch environment.
 

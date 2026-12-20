@@ -25,6 +25,11 @@ a probe repeated per candidate rescans every process on the host and turns a
 few thousand directories into minutes of CPU. After, because a directory
 created later is then not a candidate at all, which is what keeps a devshell
 starting mid-sweep safe.
+
+A verified tree is first renamed to REMOVING + its name in the same directory,
+then deleted. An interrupted deletion therefore never leaves a partial
+checkout at the original path, where it would read as new work; the next run
+finishes the renamed tree after the same holder, queue and mount checks.
 """
 
 from __future__ import annotations
@@ -44,11 +49,10 @@ from sinnix_lib.procfs import held_paths
 
 HOLDER_VARS = (b"TMPDIR=", b"TMP=", b"TEMP=", b"NIX_BUILD_TOP=", b"AGENTCTL_SCRATCH=")
 PREFIXES = ("nix-shell.", "nix-develop-")
+REMOVING = ".sinnix-tmp-sweep-removing."
 DEVELOP_MIN_AGE_SECONDS = 10 * 60
 MANAGED_ROOT = os.environ.get("SINNIX_TEMPORARY_ROOT", "/mnt/nvme-1tb/development/scratch")
 STALE_SECONDS = 7 * 86400
-DELETE_LIMIT = 20000
-DELETE_SECONDS = 45
 
 OWNED_MIN_AGE_SECONDS = 24 * 60 * 60
 # These producers allocate a private directory with their actual shell PID.
@@ -71,8 +75,8 @@ children for owner classification: no file modified in seven days, no holders,
 no active queue lane, and no dirty or unpublished Git work. Real runs keep
 these unclassified entries. claude-* is retained; a Claude Code session's
 scratch is removed by its own SessionEnd hook.
-Dry-run reports candidates and logical bytes. Real runs use idle I/O
-and remove at most 20000 entries over 45 seconds, pacing each unlink.
+Dry-run reports candidates and logical bytes. Real runs rename each verified
+tree aside before deleting it.
 """
 
 
@@ -140,7 +144,7 @@ def collect_candidates(root: str, uid: int) -> tuple[dict[str, tuple[int, int, i
     now = time.time()
     for entry in entries:
         owned = OWNED_SCRATCH.fullmatch(entry.name)
-        if not entry.name.startswith(PREFIXES) and owned is None:
+        if not entry.name.startswith(PREFIXES + (REMOVING,)) and owned is None:
             continue
         try:
             if not entry.is_dir(follow_symlinks=False):
@@ -251,8 +255,12 @@ def mount_points() -> set[str]:
 
 
 def inspect_tree(path: str, uid: int, aged: bool,
-                 mounts: set[str] | None = None) -> tuple[int, int, bool]:
-    """No symlink following or cross-device traversal; any uncertainty retains."""
+                 mounts: set[str] | None = None, custody: bool = True) -> tuple[int, int, bool]:
+    """No symlink following or cross-device traversal; any uncertainty retains.
+
+    A tree already renamed for removal had its custody verified before the
+    rename; a partial deletion of it is expected, so Git is not consulted.
+    """
     mounts = mount_points() if mounts is None else mounts
     if any(
         m == path or m.startswith(path + "/")
@@ -277,14 +285,15 @@ def inspect_tree(path: str, uid: int, aged: bool,
             if not entries and aged and observed.st_mtime > cutoff:
                 raise VisibilityError("recent empty directory")
             names = {entry.name for entry in entries}
-            if (current == path or os.path.basename(current) != ".git") and {"HEAD", "objects", "refs"} <= names:
+            if custody and (current == path or os.path.basename(current) != ".git") and {"HEAD", "objects", "refs"} <= names:
                 raise VisibilityError("bare Git repository requires owner reconciliation")
             for entry in entries:
                 if entry.name.startswith("claude-"):
                     raise VisibilityError("contains protected claude-* tree")
                 if entry.name == ".git":
                     has_git = True
-                    git_custody(current)
+                    if custody:
+                        git_custody(current)
                 pending.append(entry.path)
         else:
             if aged and observed.st_mtime > cutoff:
@@ -345,36 +354,32 @@ def queue_holds(path: str, paths: list[str]) -> bool:
                for p in paths)
 
 
-def paced_remove(path: str, budget: list[int], deadline: float) -> bool:
-    """fd-relative traversal prevents following substituted directory symlinks."""
-    if not os.path.isdir(path):
-        if budget[0] <= 0 or time.monotonic() >= deadline:
-            return False
-        os.unlink(path)
-        budget[0] -= 1
-        time.sleep(0.001)
-        return True
-    for _, dirs, files, fd in os.fwalk(path, topdown=False, follow_symlinks=False):
+def remove_tree(path: str, identity: tuple[int, int, int]) -> None:
+    """Rename aside, confirm identity, then delete without following symlinks."""
+    head, name = os.path.split(path)
+    if name.startswith(REMOVING):
+        removing = path
+    else:
+        removing = os.path.join(head, REMOVING + name)
+        # A leftover of the same name is a candidate of its own; never merge.
+        if os.path.lexists(removing):
+            raise FileExistsError(errno.EEXIST, "removal name in use", removing)
+        os.rename(path, removing)
+    if directory_identity(os.lstat(removing)) != identity:
+        raise VisibilityError(f"{removing} changed identity during rename")
+    for _, dirs, files, fd in os.fwalk(removing, topdown=False, follow_symlinks=False):
         # Test fixtures often leave read-only directories. Every entry was
         # checked to belong to the owner, who may make it writable to empty it.
         mode = os.fstat(fd).st_mode
         if (files or dirs) and mode & 0o300 != 0o300:
             os.fchmod(fd, stat.S_IMODE(mode) | 0o300)
         for name in files + dirs:
-            if budget[0] <= 0 or time.monotonic() >= deadline:
-                return False
             observed = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if stat.S_ISDIR(observed.st_mode):
                 os.rmdir(name, dir_fd=fd)
             else:
                 os.unlink(name, dir_fd=fd)
-            budget[0] -= 1
-            time.sleep(0.001)
-    if budget[0] <= 0 or time.monotonic() >= deadline:
-        return False
-    os.rmdir(path)
-    budget[0] -= 1
-    return True
+    os.rmdir(removing)
 
 
 def held_directories(candidates: set[str], root_list: list[str]) -> set[str]:
@@ -492,15 +497,10 @@ def main(argv: list[str]) -> int:
 
     failed = False
     total_count = total_bytes = 0
-    budget = [DELETE_LIMIT]
-    deadline = None
     for root in root_list:
         removed = 0
         kept = 0
         for path in candidates[root]:
-            if not dry_run and (budget[0] <= 0 or deadline is not None and time.monotonic() >= deadline):
-                print("sinnix-tmp-sweep: deletion budget reached; remaining candidates deferred")
-                break
             if path in held or queue_unknown or queue_holds(path, queue_paths):
                 kept += 1
                 continue
@@ -526,7 +526,8 @@ def main(argv: list[str]) -> int:
                 failed = True
                 continue
             try:
-                size, entries, has_git = inspect_tree(path, uid, path in general, mounts)
+                renamed = os.path.basename(path).startswith(REMOVING)
+                size, _, _ = inspect_tree(path, uid, path in general, mounts, custody=not renamed)
                 if directory_identity(os.lstat(path)) != candidates[root][path]:
                     skipped[root] += 1
                     continue
@@ -540,17 +541,9 @@ def main(argv: list[str]) -> int:
                 action = "proposal requiring owner classification" if path in general else "would remove"
                 print(f"sinnix-tmp-sweep: {action} {path} bytes={size} GB={size / 1e9:.6f}")
             else:
-                if deadline is None:
-                    deadline = time.monotonic() + DELETE_SECONDS
-                # Do not leave a partly deleted checkout looking like new WIP.
-                if has_git and (entries > budget[0] or entries * 0.001 > deadline - time.monotonic()):
-                    print(f"sinnix-tmp-sweep: defer {path}: Git tree exceeds remaining deletion budget")
-                    continue
                 try:
-                    if not paced_remove(path, budget, deadline):
-                        print(f"sinnix-tmp-sweep: deferred remainder {path}: deletion budget")
-                        continue
-                except OSError as error:
+                    remove_tree(path, candidates[root][path])
+                except (OSError, VisibilityError) as error:
                     failed = True
                     print(f"sinnix-tmp-sweep: could not remove {path}: {error}", file=sys.stderr)
                     continue

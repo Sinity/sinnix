@@ -228,7 +228,7 @@ class SweepTest(unittest.TestCase):
                     "held_directories": scan,
                     "inspect_tree": lambda *_, **__: (7, 1, False),
                     "active_queue_paths": lambda: [],
-                    "paced_remove": remove,
+                    "remove_tree": remove,
                 },
             ),
             patch("os.getuid", side_effect=lambda: state["uid"]),
@@ -607,7 +607,7 @@ class ManagedSweepTest(unittest.TestCase):
                     "active_queue_paths": lambda: [
                         str(managed / "codex/active/prompt")
                     ],
-                    "paced_remove": lambda *_: self.fail("dry-run removed a tree"),
+                    "remove_tree": lambda *_: self.fail("dry-run removed a tree"),
                 },
             ),
             patch("os.getuid", return_value=self.uid or 1000),
@@ -641,7 +641,7 @@ class ManagedSweepTest(unittest.TestCase):
                     "roots": lambda: [str(self.root)],
                     "drop_privileges": lambda *_: None,
                     "active_queue_paths": lambda: [],
-                    "paced_remove": lambda *_: self.fail(
+                    "remove_tree": lambda *_: self.fail(
                         "removed unclassified evidence"
                     ),
                 },
@@ -672,7 +672,7 @@ class ManagedSweepTest(unittest.TestCase):
                     "held_directories": lambda *_: set(),
                     "drop_privileges": lambda *_: None,
                     "active_queue_paths": unavailable,
-                    "paced_remove": lambda *_: self.fail(
+                    "remove_tree": lambda *_: self.fail(
                         "unknown queue removed scratch"
                     ),
                 },
@@ -699,9 +699,8 @@ class ManagedSweepTest(unittest.TestCase):
         fn = MODULE["main"]
         removed = []
 
-        def remove(path, budget, deadline):
+        def remove(path, identity):
             removed.append(path)
-            return True
 
         with (
             patch.dict(
@@ -710,7 +709,7 @@ class ManagedSweepTest(unittest.TestCase):
                     "MANAGED_ROOT": str(self.root),
                     "roots": lambda: [str(self.root)],
                     "drop_privileges": lambda *_: None,
-                    "paced_remove": remove,
+                    "remove_tree": remove,
                 },
             ),
             patch("subprocess.run"),
@@ -722,26 +721,54 @@ class ManagedSweepTest(unittest.TestCase):
         self.assertEqual(removed, [])
         self.assertTrue(all(path.exists() for path in trees))
 
-    def test_paced_removal_obeys_entry_budget_and_preserves_symlink_target(self):
-        path = self.root / "lane"
+    def identity(self, path):
+        return MODULE["directory_identity"](os.lstat(path))
+
+    def test_removal_renames_aside_and_preserves_symlink_target(self):
+        path = self.root / "nix-shell.lane"
         path.mkdir()
         for n in range(4):
             (path / str(n)).touch()
         (path / "link").symlink_to(self.root / "keeper")
         (self.root / "keeper").write_text("keep")
-        self.assertFalse(MODULE["paced_remove"](str(path), [2], time.monotonic() + 10))
-        self.assertTrue(path.exists())
-        self.assertTrue(MODULE["paced_remove"](str(path), [20], time.monotonic() + 10))
+        MODULE["remove_tree"](str(path), self.identity(path))
+        self.assertFalse(path.exists())
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["keeper"])
         self.assertEqual((self.root / "keeper").read_text(), "keep")
 
-    def test_paced_removal_empties_an_owned_read_only_directory(self):
+    def test_interrupted_removal_leaves_no_partial_checkout_in_place(self):
+        path = self.root / "nix-shell.checkout"
+        (path / ".git").mkdir(parents=True)
+        (path / "tracked").write_text("published")
+        identity = self.identity(path)
+        with patch("os.fwalk", side_effect=OSError(errno.EIO, "interrupted")):
+            with self.assertRaises(OSError):
+                MODULE["remove_tree"](str(path), identity)
+        self.assertFalse(path.exists())
+        removing = self.root / (MODULE["REMOVING"] + path.name)
+        candidates, _ = MODULE["collect_candidates"](str(self.root), self.uid)
+        self.assertEqual(candidates, {str(removing): identity})
+        # Custody was verified before the rename; Git is not consulted again.
+        with patch.dict(
+            MODULE["inspect_tree"].__globals__,
+            {"git_custody": lambda *_: self.fail("rechecked a renamed tree")},
+        ):
+            MODULE["inspect_tree"](str(removing), self.uid, False, set(), custody=False)
+        MODULE["remove_tree"](str(removing), identity)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_removal_empties_an_owned_read_only_directory(self):
         path = self.root / "lane"
         (path / "fixture").mkdir(parents=True)
         (path / "fixture" / "seed.jsonl").write_text("synthetic")
         os.chmod(path / "fixture", 0o500)
-        self.addCleanup(lambda: path.exists() and os.chmod(path / "fixture", 0o700))
-        self.assertTrue(MODULE["paced_remove"](str(path), [20], time.monotonic() + 10))
+        removing = self.root / (MODULE["REMOVING"] + "lane")
+        self.addCleanup(
+            lambda: removing.exists() and os.chmod(removing / "fixture", 0o700)
+        )
+        MODULE["remove_tree"](str(path), self.identity(path))
         self.assertFalse(path.exists())
+        self.assertFalse(removing.exists())
 
 
 if __name__ == "__main__":

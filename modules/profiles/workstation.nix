@@ -82,7 +82,6 @@ in
           unit.unitConfig.RequiresMountsFor = [ userTmpRoot ];
           serviceConfig = {
             # Cold metadata scans can wait on the busy scratch filesystem.
-            # Deletion has its own short entry/time budget in the sweeper.
             TimeoutStartSec = "30min";
             NoNewPrivileges = true;
             CapabilityBoundingSet = [
