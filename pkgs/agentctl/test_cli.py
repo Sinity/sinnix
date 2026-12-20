@@ -1306,3 +1306,32 @@ def test_job_wait_reports_host_pressure_per_interval_and_the_job_peak(
     fake_pueue.succeed(task_id)
     assert cli.main(["job", "wait", str(task_id)]) == cli.EXIT_OK
     assert "peak 640 MiB" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "words, hint",
+    [
+        (["job", "submit", "fixture", "check"], "use agentctl job start"),
+        (["job", "run", "check"], "use agentctl job start"),
+        (["job", "log", "5"], "use agentctl job logs"),
+        (["job", "status", "5"], "use agentctl job get"),
+        (["job", "show", "5"], "use agentctl job get"),
+        (["job", "wiat", "5"], "use agentctl job wait"),
+        (["project", "show", "fixture"], "use agentctl project get"),
+        (["run", "fixture", "check"], "use agentctl job start"),
+        (["help"], "use agentctl -h"),
+        (["job", "logs", "5", "--tail", "20"], "--offset -4096"),
+        (["job", "get", "request-abc"], "goes in --job-id"),
+        (["pools"], "choose a command: apply"),
+        (["job"], "choose a command: start, list"),
+    ],
+)
+def test_an_argument_error_names_the_command_to_use(words, hint, capsys):
+    with pytest.raises(SystemExit) as raised:
+        cli.main(words)
+    assert raised.value.code == 2
+    error = capsys.readouterr().err
+    assert hint in error
+    # The guess is not accepted under another name, and Python's
+    # spelling-only guess ("status" -> "start") is not offered.
+    assert "maybe you meant" not in error

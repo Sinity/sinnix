@@ -707,7 +707,11 @@ def _select_attempt(
             (record for record in records if record["attempt"] == attempt), None
         )
         if selected is None and not (attempt == 0 and not records):
-            raise JobError(f"launch {job_id} has no attempt {attempt}")
+            known = ", ".join(str(record["attempt"]) for record in records) or "none yet"
+            raise JobError(
+                f"launch {job_id} has no attempt {attempt} (attempts: {known}); "
+                "omit --attempt for the latest"
+            )
     return _AttemptSelection(
         records,
         selected,

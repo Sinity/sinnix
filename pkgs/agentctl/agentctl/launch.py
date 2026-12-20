@@ -1000,7 +1000,8 @@ def cancel(
         current = number if task.started_at is not None else 0
         if expected_attempt is not None and current != expected_attempt:
             raise job_queries.JobError(
-                f"execution attempt changed: expected {expected_attempt}, found {current}"
+                f"execution attempt changed: expected {expected_attempt}, found {current}; "
+                f"agentctl job get {task_id} shows the current attempt"
             )
         if task.terminal:
             if unit is not None:

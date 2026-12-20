@@ -674,7 +674,11 @@ def identify():
             uuid.UUID(native)
         )
         if ref and selected != ref:
-            raise ValueError("the active session differs from the original owner")
+            raise ValueError(
+                f"this shell belongs to session {selected}, but owner {owner} runs "
+                f"session {ref}; run agentctl agent identify from that session's "
+                "own shell, not from a subagent or another session"
+            )
         ref = selected
         subprocess.run([*tmux(owner), "set-option", "@session_ref", ref], check=True)
     subprocess.run([*tmux(owner), "set-option", "@reported", "yes"], check=True)

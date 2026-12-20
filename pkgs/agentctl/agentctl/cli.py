@@ -22,10 +22,12 @@ Exit status, the one table for the package:
 from __future__ import annotations
 
 import argparse
+import difflib
 import fcntl
 import hashlib
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -131,8 +133,73 @@ def _job_id_option(target: argparse.ArgumentParser) -> None:
     )
 
 
+# Verbs agents reach for, by the command group they typed them in, and the
+# verb agentctl has for that. The guess stays an error; the message names
+# the command to run instead.
+OTHER_SPELLINGS = {
+    ("agentctl", "run"): "job start",
+    ("agentctl", "op"): "job start",
+    ("agentctl", "help"): "-h",
+    ("agentctl job", "submit"): "start",
+    ("agentctl job", "run"): "start",
+    ("agentctl job", "log"): "logs",
+    ("agentctl job", "status"): "get",
+    ("agentctl job", "show"): "get",
+    ("agentctl job", "cancel-all"): "cancel",
+    ("agentctl project", "show"): "get",
+    ("agentctl project", "ops"): "operations",
+}
+# Options other tools have, with what this command offers instead.
+OTHER_OPTIONS = {
+    "--tail": "page from the end with --offset (bytes), e.g. --offset -4096",
+    "--follow": "block until it ends with agentctl job wait TASK_ID",
+    "-f": "block until it ends with agentctl job wait TASK_ID",
+}
+
+
+class Parser(argparse.ArgumentParser):
+    """An argument error that names the command or option to use instead."""
+
+    def _verbs(self) -> list[str]:
+        return [
+            name
+            for action in self._actions
+            if isinstance(action, argparse._SubParsersAction)
+            for name in action.choices
+        ]
+
+    def error(self, message: str):
+        hint = ""
+        if found := re.search(r"invalid choice: '([^']*)'", message):
+            word = found.group(1)
+            if instead := OTHER_SPELLINGS.get((self.prog, word)):
+                hint = f"use {self.prog} {instead}"
+            elif close := difflib.get_close_matches(word, self._verbs(), n=1):
+                hint = f"use {self.prog} {close[0]}"
+        elif "the following arguments are required" in message and re.search(
+            r"required: (COMMAND|\w+_verb|verb|action)$", message
+        ):
+            # The required argument is the command itself; its internal name
+            # means nothing to the reader.
+            message = f"choose a command: {', '.join(self._verbs())}"
+            hint = f"see {self.prog} -h"
+        elif found := re.search(r"unrecognized arguments: (\S+)", message):
+            if instead := OTHER_OPTIONS.get(found.group(1)):
+                hint = instead
+            else:
+                hint = f"see {self.prog} -h"
+        elif re.search(r"argument task_id: invalid int value", message):
+            hint = (
+                "TASK_ID is the number agentctl job list shows; "
+                "an AgentCTL job ID goes in --job-id"
+            )
+        if hint:
+            message += f"\n  {hint}"
+        super().error(message)
+
+
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(
+    root = Parser(
         prog="agentctl",
         description="Run engineering owners and jobs by project name. Inspect their terminals, results and checkouts.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -598,9 +665,9 @@ def _document(parser: argparse.ArgumentParser) -> None:
     """Make every level of the command tree explain itself.
 
     A subcommand's one-line help becomes its description, groups carry
-    worked examples, and a mistyped command suggests the nearest one.
+    worked examples. A mistyped command is Parser.error's: Python's own
+    suggestion goes by spelling alone ("status" -> "start").
     """
-    parser.suggest_on_error = True
     for action in parser._actions:
         if not isinstance(action, argparse._SubParsersAction):
             continue
