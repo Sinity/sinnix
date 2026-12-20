@@ -94,10 +94,11 @@ UNIT_FIXTURES: dict[str, dict[str, str]] = {
 
 
 def without_reminder_clock(document: dict) -> dict:
-    """The state file minus `notified_at`, the daily-reminder clock."""
+    """The state file minus its wall clocks: `notified_at` (the daily
+    reminder) and `since` (when the confirmed status began)."""
     return {
         key: (
-            {k: v for k, v in value.items() if k != "notified_at"}
+            {k: v for k, v in value.items() if k not in ("notified_at", "since")}
             if isinstance(value, dict)
             else value
         )
@@ -1267,3 +1268,47 @@ def test_a_lane_with_a_declared_budget_is_not_stale_inside_it(tmp_path: Path) ->
         now=10_000,
     )
     assert emitter.events[0][1] == "healthy"
+
+
+def test_since_marks_the_first_sample_and_survives_restarts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`since` is when the confirmed status began: the first of the agreeing
+    samples, unchanged by reminders, a pending recovery, or a fresh process
+    reading the same durable file, as after a reboot."""
+    now = [1_000.0]
+    monkeypatch.setattr(health.time, "time", lambda: now[0])
+    state = tmp_path / "health-state.json"
+    ledger = tmp_path / "ledger.jsonl"
+    key, args = "service:system:x.service", ("service_failure", "x.service")
+
+    def emit(status: str) -> dict[str, Any]:
+        health.Emitter(state, ledger, lambda *_: None).emit(
+            key, *args, status, "result=exit"
+        )
+        return json.loads(state.read_text())[key]
+
+    emit("healthy")
+    now[0] = 2_000.0
+    first = emit("failed")
+    assert first["pending"] == "failed" and first["since"] == 1_000.0
+    now[0] = 2_060.0
+    assert emit("failed")["since"] == 2_000.0
+    now[0] = 2_000.0 + health.REMIND_AFTER_SECONDS + 1
+    assert emit("failed")["since"] == 2_000.0
+    now[0] += 60
+    pending = emit("healthy")
+    assert pending["status"] == "failed" and pending["since"] == 2_000.0
+    now[0] += health.RECOVERY_HOLD_SECONDS
+    recovered = emit("healthy")
+    assert recovered["status"] == "healthy"
+    assert recovered["since"] == now[0] - health.RECOVERY_HOLD_SECONDS
+
+
+def test_state_lives_in_the_persistent_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SINNIX_PERSISTENT_DIR", str(tmp_path / "durable"))
+    monkeypatch.setenv("SINNIX_RUNTIME_DIR", str(tmp_path / "run"))
+    assert health.state_path() == tmp_path / "durable" / "health-state.json"
+    assert health.ledger_path() == tmp_path / "run" / "health-transitions.jsonl"

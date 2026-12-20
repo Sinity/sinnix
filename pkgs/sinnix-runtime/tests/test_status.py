@@ -25,7 +25,7 @@ UNITS: list[dict[str, Any]] = [
 ]
 
 HEALTH_MIXED: dict[str, Any] = {
-    "capture:mpris": {"status": "stale"},
+    "capture:mpris": {"status": "stale", "since": 86_400.0},
     "capture:webhistory": {"status": "healthy"},
     "service:user:sinnix-capture-kitty-scrollback.service": {"status": "failed"},
 }
@@ -99,10 +99,11 @@ def test_capture_freshness_counts_and_lists_non_healthy() -> None:
     assert freshness["total"] == 3
     assert freshness["healthy"] == 1
     assert freshness["non_healthy"] == [
-        {"key": "capture:mpris", "status": "stale"},
+        {"key": "capture:mpris", "status": "stale", "since": "1970-01-02T00:00:00Z"},
         {
             "key": "service:user:sinnix-capture-kitty-scrollback.service",
             "status": "failed",
+            "since": None,
         },
     ]
 
@@ -235,7 +236,8 @@ def test_attention_block_lists_problems_and_is_empty_when_healthy() -> None:
     text = status.render_attention(data)
     assert "desktop notices failing since t" in text
     assert "unit failed: sinnix-capture-kitty-scrollback.service" in text
-    assert "health lane stale: capture:mpris" in text
+    assert "health lane stale: capture:mpris (since 1970-01-02T00:00:00Z)" in text
+    assert "health lane failed: service:user:sinnix-capture-kitty-scrollback.service\n" in text
 
     healthy = {
         "system": {"status": "healthy"},

@@ -22,6 +22,10 @@ let
   dataDir = dataRoot;
   dbRoot = "${realmRoot}/state/machine-telemetry";
   dbPath = "${dbRoot}/telemetry.sqlite";
+  # Renewed after each committed sample: the lane path is the whole machine
+  # home, which the sweep's bounded scan cannot finish, so this file is the
+  # lane's freshness witness.
+  progressPath = "${dbRoot}/sample-progress";
   # Lives on /realm, not /persist (worn MX500); still inside the /realm
   # btrbk→borg coverage.
   backupRoot = "/realm/state/db-dumps/machine-telemetry";
@@ -49,6 +53,7 @@ mkServiceModule {
         path = dataRoot;
         # The collector's sampling interval (SAMPLE_INTERVAL_SEC).
         cadenceSeconds = 10;
+        producerProgressPath = progressPath;
       }
     ];
   };
@@ -469,7 +474,7 @@ mkServiceModule {
             Environment = lib.optionals (config.sinnix.gpu.mode != "igpu") [
               "LD_LIBRARY_PATH=/run/opengl-driver/lib"
             ];
-            ExecStart = "${machineTelemetry}/bin/machine-telemetry --db ${dbPath} --manifest ${manifestPath} --host ${hostName} --cgroups ${cgroupArgs} --units ${unitArgs} --user-name ${username}";
+            ExecStart = "${machineTelemetry}/bin/machine-telemetry --db ${dbPath} --manifest ${manifestPath} --host ${hostName} --cgroups ${cgroupArgs} --units ${unitArgs} --user-name ${username} --progress-marker ${progressPath}";
             Restart = "on-failure";
             RestartSec = "5s";
           };

@@ -28,8 +28,9 @@ Preserved exactly, because they are contracts other things read:
     never produced, as opposed to having produced and stopped. That third
     state used to be reported as `stale`, which made a newly-declared lane and
     a dead one indistinguishable in both the ledger and the notification;
-  * the state file shape at /run/sinnix/health-state.json --
-    `{key: {status, pending?, streak?, notified_at?}}`, keyed `service:<manager>:<unit>`,
+  * the state file shape at /var/lib/sinnix/health-state.json --
+    `{key: {status, since?, pending?, streak?, pending_since?, notified_at?}}`,
+    keyed `service:<manager>:<unit>`,
     `socket:<manager>:<unit>`, `capture:<name>`, `payload:<name>`,
     `producer:<name>`, `publisher:<name>`, `mount:<path>`;
   * confirm-2 debounce, the prune that only the full sweep may run, and the
@@ -61,7 +62,7 @@ from sinnix_lib.atomic_json import modify_json, read_json
 from sinnix_lib.capture_checkpoint import committed_envelope_time
 from sinnix_lib.ledger import append_jsonl, utc_ts
 from sinnix_lib.notify import notify_desktop, notify_phone
-from sinnix_lib.paths import runtime_dir
+from sinnix_lib.paths import persistent_dir, runtime_dir
 from sinnix_lib.systemd import show_units
 
 from . import inventory as runtime_inventory
@@ -117,7 +118,9 @@ SWEEP_INTERVAL_SECONDS = 60.0
 
 
 def state_path() -> Path:
-    return runtime_dir() / "health-state.json"
+    """Durable, unlike the ledger: a reboot must not restart every outage's
+    `since` clock or forget which outages were announced."""
+    return persistent_dir() / "health-state.json"
 
 
 def ledger_path() -> Path:
@@ -446,12 +449,18 @@ class Emitter:
                 pending_since = None
 
             notified_at = entry.get("notified_at") if isinstance(entry, dict) else None
+            # When the confirmed status began: the first sample of the run of
+            # agreeing samples that confirmed it, so not the debounce's
+            # confirmation and not a daily reminder.
+            since = entry.get("since") if isinstance(entry, dict) else None
             if status == confirmed:
                 # Agrees with what we believe. Drop any half-accumulated
                 # candidate: a fault must be witnessed on CONSECUTIVE sweeps,
                 # not merely twice ever, or a lane that blips once an hour
                 # eventually pages anyway.
                 kept: dict[str, Any] = {"status": status}
+                if since is not None:
+                    kept["since"] = since
                 if notified_at is not None:
                     kept["notified_at"] = notified_at
                 elif not _is_quiet(status, type_):
@@ -490,6 +499,8 @@ class Emitter:
                         "streak": streak,
                         "pending_since": pending_since,
                     }
+                    if since is not None:
+                        kept_pending["since"] = since
                     if notified_at is not None:
                         kept_pending["notified_at"] = notified_at
                     document[key] = kept_pending
@@ -511,7 +522,7 @@ class Emitter:
                     },
                     mode=0o664,
                 )
-                document[key] = {"status": status}
+                document[key] = {"status": status, "since": pending_since}
                 if not _is_quiet(status, type_):
                     document[key]["notified_at"] = time.time()
                 transition = (confirmed, status)

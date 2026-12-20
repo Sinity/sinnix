@@ -358,15 +358,26 @@ in
       # the health sweep and user failure hooks (as the operator) and by the
       # root-run failure template. Group `users` inherited by both is what keeps
       # the second writer from locking the first out of its own state file.
+      # The ledger is per boot; the state, with each outage's `since` and
+      # announcement, is durable so a reboot neither resets nor re-announces it.
       systemd.tmpfiles.rules = [
         "d /run/sinnix 2775 root users -"
-        # The two shared files, made group-writable wherever they came from:
+        "d /var/lib/sinnix 2775 root users -"
+        # The shared files, made group-writable wherever they came from:
         # the root-run failure template can create them before the sweep ever
         # does, and a live switch inherits whatever the previous generation
         # left. `z` is a no-op when the path does not exist.
         "z /run/sinnix/health-transitions.jsonl 0664 root users -"
-        "z /run/sinnix/health-state.json 0664 root users -"
-        "z /run/sinnix/health-state.json.lock 0664 root users -"
+        "z /var/lib/sinnix/health-state.json 0664 root users -"
+        "z /var/lib/sinnix/health-state.json.lock 0664 root users -"
+      ];
+      sinnix.persistence.system.directories = [
+        {
+          directory = "/var/lib/sinnix";
+          user = "root";
+          group = "users";
+          mode = "2775";
+        }
       ];
       # Consumer entries from activation.consumers render as forced environment
       # overrides (proxy routing; see the consumers option comment),

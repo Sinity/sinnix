@@ -2,7 +2,7 @@
 
 Thin, read-only composition over sources that are already authoritative
 elsewhere: systemd's failed units in both managers, the health sweep's
-state in /run/sinnix/health-state.json, and this repo's Beads workspace, resolved
+state in /var/lib/sinnix/health-state.json, and this repo's Beads workspace, resolved
 from the caller's CWD. No new state -- a source that is unreachable renders as
 one "unavailable" line rather than a traceback.
 """
@@ -13,6 +13,7 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -111,6 +112,13 @@ def system_verdict(
     return "healthy", "The system is healthy."
 
 
+def _since(value: Any) -> str | None:
+    """The state's epoch `since`, in the ledger's UTC grammar."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(value))
+
+
 def capture_freshness(keys: dict[str, Any] | None) -> dict[str, Any]:
     """Counts plus the non-healthy list from the health sweep's state
     (capture/payload/publisher/service/socket/mount keys alike)."""
@@ -118,7 +126,11 @@ def capture_freshness(keys: dict[str, Any] | None) -> dict[str, Any]:
         return {"available": False}
     non_healthy = sorted(
         (
-            {"key": key, "status": value.get("status")}
+            {
+                "key": key,
+                "status": value.get("status"),
+                "since": _since(value.get("since")),
+            }
             for key, value in keys.items()
             if isinstance(value, dict) and value.get("status") not in (None, "healthy")
         ),
@@ -232,7 +244,8 @@ def render_human(data: dict[str, Any]) -> str:
             f"Capture/health lanes: {freshness['healthy']}/{freshness['total']} healthy"
         )
         for row in freshness.get("non_healthy", []):
-            lines.append(f"  - {row['key']} — {row['status']}")
+            since = f" since {row['since']}" if row.get("since") else ""
+            lines.append(f"  - {row['key']} — {row['status']}{since}")
     else:
         lines.append("")
         lines.append("Capture/health lanes: unavailable")
@@ -263,7 +276,8 @@ def render_attention(data: dict[str, Any]) -> str:
     for unit in system.get("failed_units") or []:
         lines.append(f"- unit failed: {unit.get('unit')} ({unit.get('manager')})")
     for row in failing_lanes(data.get("capture_freshness") or {}):
-        lines.append(f"- health lane {row['status']}: {row['key']}")
+        since = f" (since {row['since']})" if row.get("since") else ""
+        lines.append(f"- health lane {row['status']}: {row['key']}{since}")
     if not lines:
         return ""
     return (

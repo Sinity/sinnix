@@ -17,6 +17,12 @@ def runtime_dir() -> Path:
     return Path(os.environ.get("SINNIX_RUNTIME_DIR", "/run/sinnix"))
 
 
+def persistent_dir() -> Path:
+    """/var/lib/sinnix (system scope) -- state that must outlive a reboot,
+    shared by the operator's health sweep and root-run failure hooks."""
+    return Path(os.environ.get("SINNIX_PERSISTENT_DIR", "/var/lib/sinnix"))
+
+
 def user_runtime_dir() -> Path:
     xdg = os.environ.get("XDG_RUNTIME_DIR")
     return Path(xdg) if xdg else Path(f"/run/user/{os.getuid()}")

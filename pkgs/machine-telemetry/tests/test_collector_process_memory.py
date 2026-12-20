@@ -362,6 +362,7 @@ def heartbeat(tmp_path, monkeypatch):
         units="",
         cgroups="",
         network_probe_once=False,
+        progress_marker=None,
     )
     for name, replacement in {
         "find_hwmon": lambda *args: None,
@@ -871,3 +872,30 @@ def test_hardware_manifest_publication_is_durable_and_readable(monkeypatch, tmp_
         "fsync": True,
         "mode": 0o644,
     }
+
+
+def test_progress_marker_follows_each_committed_sample(heartbeat, monkeypatch, tmp_path):
+    """The health sweep trusts the marker as proof of committed output, so it
+    is renewed only once the sample is readable from another connection."""
+    collector, args, run = heartbeat
+    args.progress_marker = tmp_path / "sample-progress"
+    real_mark = collector.mark_progress
+    committed_at_mark = []
+
+    def mark(marker):
+        with sqlite3.connect(args.db) as reader:
+            committed_at_mark.append(
+                reader.execute("SELECT count(*) FROM metric_sample").fetchone()[0]
+            )
+        real_mark(marker)
+
+    monkeypatch.setattr(collector, "mark_progress", mark)
+    run(beats=2)
+    assert committed_at_mark == [1, 2]
+    assert args.progress_marker.is_file()
+
+
+def test_unwritable_progress_marker_does_not_stop_collection(tmp_path, capsys):
+    collector = _collector()
+    collector.mark_progress(tmp_path / "missing" / "sample-progress")
+    assert "progress marker" in capsys.readouterr().err

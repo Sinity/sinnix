@@ -2237,6 +2237,22 @@ def insert_kill_events(conn: sqlite3.Connection, rows: list[dict[str, object]]) 
     )
 
 
+def mark_progress(marker: Path | None) -> None:
+    """Renew the producer progress marker after a sample has committed.
+
+    The health sweep's bounded scan of the machine home cannot reliably find
+    this lane's newest file, so this one stat is its freshness witness. A
+    failure leaves the marker stale, which the sweep reports; it must not stop
+    the collection itself.
+    """
+    if marker is None:
+        return
+    try:
+        marker.touch(mode=0o644, exist_ok=True)
+    except OSError as error:
+        print(f"machine-telemetry: progress marker {marker}: {error}", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", required=True)
@@ -2246,6 +2262,11 @@ def main() -> int:
     parser.add_argument("--cgroups", default="")
     parser.add_argument("--units", default="")
     parser.add_argument("--user-name", required=True)
+    parser.add_argument(
+        "--progress-marker",
+        type=Path,
+        help="file whose mtime is renewed after each committed sample",
+    )
     args = parser.parse_args()
 
     with writer_guard(Path(args.db)):
@@ -2638,6 +2659,7 @@ def collect(args: argparse.Namespace) -> int:
             if new_kill_cursor and new_kill_cursor != kill_event_cursor:
                 save_kill_event_cursor(conn, new_kill_cursor)
             conn.commit()
+            mark_progress(args.progress_marker)
             if new_kill_cursor:
                 kill_event_cursor = new_kill_cursor
             # PASSIVE autocheckpoints drain the WAL but never shrink the
