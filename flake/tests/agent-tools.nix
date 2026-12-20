@@ -650,7 +650,7 @@ in
             ' ${etc."codex/hooks.json".source} >/dev/null
             ${claudeLaneWrapperChecks}
             grep -Fq 'claude_args+=(--add-dir=' "$HOME/.local/bin/claude"
-            grep -Fq 'exec "$STATE/npm/bin/codex" "$@"' "$HOME/.local/bin/codex"
+            grep -Fq '"$STATE/npm/bin/codex" "$@"' "$HOME/.local/bin/codex"
 
             # Every outer agent wrapper must enter agent-cli.slice before its
             # bootstrap runs. A missing scope launch leaves npm/bootstrap work
@@ -660,7 +660,7 @@ in
               "$HOME/.local/bin/claude" \
               "$HOME/.local/bin/codex"; do
               grep -Fq 'npm/bin/' "$wrapper"
-              grep -Fq 'exec "$STATE/npm/bin/' "$wrapper"
+              grep -Eq '^exec (.* )?"\$STATE/npm/bin/' "$wrapper"
             done
             for wrapper in \
               "$HOME/.local/bin/claude" \
