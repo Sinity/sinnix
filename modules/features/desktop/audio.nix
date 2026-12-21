@@ -22,6 +22,15 @@
 #      winning the default-source election and being opened by Chrome/Steam;
 #      the `13-fiio-no-capture` rule below disables that node. Moving the DAC
 #      to the bus-2 xHCI controller would raise the ceiling permanently.
+#   3. dmesg repeats `usb 1-11.2: reset full-speed USB device` every ~1.4 s
+#      and WirePlumber logs `poll fd error/hangup` with the same rhythm. The DAC
+#      also has a HID interface that reports consumer keys (volume, mute, track)
+#      it has no buttons for. The kernel's VT keyboard handler opens it at
+#      probe, so usbhid polls its interrupt endpoint from initrd onward. When
+#      that endpoint errors, usbhid retries for 1 s and then resets the whole
+#      device, which drops the audio interfaces too. The resets have begun at
+#      4.7 s, before snd-usb-audio loads. The `usbhid.quirks` IGNORE entry
+#      below keeps usbhid off the DAC.
 # The Ultima 40 is ALSO Bluetooth-pairable (7C:96:D2:C2:A3:E7). Connecting it
 # over BT while the aux path is live contends for the same speakers and can
 # trigger failure mode 2 -- prefer one path at a time.
@@ -120,6 +129,10 @@ mkFeatureModule {
           };
         };
       };
+
+      # Failure mode 3: HID_QUIRK_IGNORE (0x4) for the FiiO DigiHug/E10
+      # (1852:7022). On the kernel command line so it also applies in initrd.
+      boot.kernelParams = [ "usbhid.quirks=0x1852:0x7022:0x4" ];
 
       systemd.user.services.pipewire.serviceConfig = lib.mkMerge [
         {
