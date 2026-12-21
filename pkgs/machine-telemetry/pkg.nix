@@ -19,6 +19,7 @@ python3Packages.buildPythonPackage {
   build-system = [ python3Packages.setuptools ];
   dependencies = [
     python3Packages.nvidia-ml-py
+    python3Packages.systemd-python
     sinnix-lib
   ];
   pythonImportsCheck = [

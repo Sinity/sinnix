@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Iterator
 
 from sinnix_lib.atomic import atomic_publish
-from sinnix_lib.process import run, run_bounded
+from sinnix_lib.process import run
 from sinnix_lib.procfs import (
     parse_cgroup_v2,
     parse_colon_numeric,
@@ -2080,14 +2080,15 @@ def insert_service_states(
     insert_cgroup_memory_stats(conn, cgroup_memory_rows)
 
 
-# journalctl -g pre-filters at the journald layer so a cursor-less backfill
-# over weeks of history doesn't have to pipe every uninteresting line through
-# Python. The kernel-OOM patterns are best-effort from documented formats (raw_line is always kept, so an imperfect match loses
-# nothing).
-KILL_EVENT_GREP = (
-    r"^Killed process|"
-    r"oom-kill:constraint="
-)
+# Kernel OOM kills, read from one system-journal reader the collector holds
+# open. Spawning `journalctl` per scan reopened every system journal file
+# each time, and on a journal of several hundred files under memory pressure
+# that re-read 50-150 MB from disk every 30 s with nothing new to report
+# (2026-12-21: 16.7 GB in 85 minutes). An open reader positioned at its last
+# entry only reads entries appended since. It stays unmatched: a field match
+# consults every file's index on each poll, which cost as much as the spawn.
+# The kernel-OOM patterns are best-effort from documented formats (raw_line
+# is always kept, so an imperfect match loses nothing).
 KILL_EVENT_PATTERNS = (
     (
         "kernel-oom",
@@ -2106,10 +2107,8 @@ KILL_EVENT_PATTERNS = (
 )
 # First run (no stored cursor) backfills from here. Used once only: every
 # subsequent run resumes from the persisted cursor regardless of this constant.
-KILL_EVENT_BACKFILL_SINCE = "2026-06-17"
+KILL_EVENT_BACKFILL_SINCE = dt.datetime(2026, 6, 17, tzinfo=dt.timezone.utc)
 KILL_EVENT_SOURCE = "machine.kill_event"
-KILL_EVENT_STDOUT_LIMIT = 8 * 1024 * 1024
-KILL_EVENT_STDERR_LIMIT = 64 * 1024
 
 
 def classify_kill_line(message: str) -> tuple[str, dict[str, object]] | None:
@@ -2140,82 +2139,100 @@ def save_kill_event_cursor(conn: sqlite3.Connection, cursor: str) -> None:
     )
 
 
-def scan_kill_events(
-    host: str, boot_id: str | None, after_cursor: str | None
-) -> tuple[list[dict[str, object]], str | None]:
-    # --show-cursor reports where the scan stopped, matched or not. Resuming
-    # from the last MATCH instead re-read every entry since the last kill on
-    # each 30 s scan: 7.8 s of CPU and a re-read of the journal per scan on
-    # 2026-10-19, months after the last kill, growing every day.
-    cmd = [
-        "journalctl",
-        # Kernel OOM events live in system journals.
-        # Opening user archives adds a cold mmap working set to every scan.
-        "--system",
-        "-o",
-        "json",
-        "--no-pager",
-        "--show-cursor",
-        "-g",
-        KILL_EVENT_GREP,
-    ]
-    if after_cursor:
-        cmd += ["--after-cursor", after_cursor]
-    else:
-        cmd += ["--since", KILL_EVENT_BACKFILL_SINCE]
-    proc = run_bounded(
-        cmd,
-        timeout=120,
-        stdout_limit=KILL_EVENT_STDOUT_LIMIT,
-        stderr_limit=KILL_EVENT_STDERR_LIMIT,
-    )
-    # A limited or timed-out result may end in a partial JSON line. Keeping
-    # the old cursor makes the whole query safe to retry without losing the
-    # unseen tail or advancing beyond an incomplete record.
-    if proc.error is not None:
-        return [], None
-    rows: list[dict[str, object]] = []
-    new_cursor = after_cursor
-    for line in proc.stdout.decode("utf-8", "replace").splitlines():
-        if line.startswith("-- cursor: "):
-            new_cursor = line.removeprefix("-- cursor: ").strip()
-            continue
+def open_system_journal():
+    from systemd import journal
+
+    return journal.Reader(flags=journal.SYSTEM)
+
+
+def kill_event_row(
+    host: str, boot_id: str | None, entry: dict[str, object]
+) -> dict[str, object] | None:
+    message = entry.get("MESSAGE")
+    if entry.get("_TRANSPORT") != "kernel" or not isinstance(message, str):
+        return None
+    classified = classify_kill_line(message)
+    if classified is None:
+        return None
+    killer, fields = classified
+    return {
+        "observed_at": now_iso(),
+        "host": host,
+        "boot_id": boot_id,
+        "schema_version": SCHEMA_VERSION,
+        "killer": killer,
+        "victim_comm": fields.get("comm"),
+        "victim_pid": int_or_none(fields.get("pid")),
+        "victim_rss_mib": int_or_none(fields.get("rss_mib"))
+        or (
+            int(anon_rss_kb) // 1024
+            if (anon_rss_kb := fields.get("anon_rss_kb")) is not None
+            else None
+        ),
+        "cgroup_path": fields.get("memcg") or fields.get("cgroup"),
+        "oom_score": int_or_none(fields.get("oom_score")),
+        "raw_line": message,
+        "journal_cursor": entry.get("__CURSOR"),
+    }
+
+
+class KillEventScanner:
+    """Reads kill events from a system-journal reader kept open between scans.
+
+    `scan` returns the rows since *after_cursor* and the cursor of the last
+    entry read, matched or not. The caller persists that cursor together with
+    the rows; when it did not (a rolled-back sample), the next scan is handed
+    the older cursor and seeks back to it, so nothing is skipped.
+    """
+
+    def __init__(self, open_reader=None) -> None:
+        self._open_reader = open_reader
+        self._reader = None
+        self._position: str | None = None
+        self._backfilling = False
+
+    def scan(
+        self, host: str, boot_id: str | None, after_cursor: str | None
+    ) -> tuple[list[dict[str, object]], str | None]:
         try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        cursor = entry.get("__CURSOR")
-        if cursor:
-            new_cursor = cursor
-        message = entry.get("MESSAGE")
-        if not isinstance(message, str):
-            continue
-        classified = classify_kill_line(message)
-        if classified is None:
-            continue
-        killer, fields = classified
-        rows.append(
-            {
-                "observed_at": now_iso(),
-                "host": host,
-                "boot_id": boot_id,
-                "schema_version": SCHEMA_VERSION,
-                "killer": killer,
-                "victim_comm": fields.get("comm"),
-                "victim_pid": int_or_none(fields.get("pid")),
-                "victim_rss_mib": int_or_none(fields.get("rss_mib"))
-                or (
-                    int(anon_rss_kb) // 1024
-                    if (anon_rss_kb := fields.get("anon_rss_kb")) is not None
-                    else None
-                ),
-                "cgroup_path": fields.get("memcg") or fields.get("cgroup"),
-                "oom_score": int_or_none(fields.get("oom_score")),
-                "raw_line": message,
-                "journal_cursor": cursor,
-            }
-        )
-    return rows, new_cursor
+            if self._reader is None or after_cursor != self._position:
+                self._position_at(after_cursor)
+            rows: list[dict[str, object]] = []
+            position = after_cursor
+            self._reader.process()
+            for entry in self._reader:
+                cursor = entry.get("__CURSOR")
+                if cursor == after_cursor:
+                    continue
+                position = cursor or position
+                row = kill_event_row(host, boot_id, entry)
+                if row is not None:
+                    rows.append(row)
+            if self._backfilling:
+                # The kernel match only serves the one cursor-less backfill;
+                # left in place it would consult every file on each scan.
+                self._reader.flush_matches()
+                self._backfilling = False
+        except OSError as error:
+            print(f"machine-telemetry: kill-event journal: {error}", file=sys.stderr)
+            self._reader = None
+            return [], None
+        self._position = position
+        return rows, position
+
+    def _position_at(self, cursor: str | None) -> None:
+        if self._reader is None:
+            self._reader = (self._open_reader or open_system_journal)()
+            # Without its inotify descriptor the reader never notices a newly
+            # rotated journal file and silently stops at the old one.
+            self._reader.fileno()
+        self._backfilling = cursor is None
+        if cursor is None:
+            self._reader.add_match(_TRANSPORT="kernel")
+            self._reader.seek_realtime(KILL_EVENT_BACKFILL_SINCE)
+        else:
+            self._reader.seek_cursor(cursor)
+        self._position = cursor
 
 
 def insert_kill_events(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
@@ -2372,6 +2389,7 @@ def collect(args: argparse.Namespace) -> int:
         next_kill_event = 0.0
         next_wal_checkpoint = time.monotonic() + WAL_CHECKPOINT_INTERVAL_S
         kill_event_cursor = load_kill_event_cursor(conn)
+        kill_events = KillEventScanner()
         last_bloat = 0.0
 
         # Probe fan-tacho capability once at startup: missing fan*_input
@@ -2489,7 +2507,7 @@ def collect(args: argparse.Namespace) -> int:
             kill_rows = []
             new_kill_cursor = None
             if KILL_EVENT_INTERVAL_SEC > 0 and sample_start >= next_kill_event:
-                kill_rows, new_kill_cursor = scan_kill_events(
+                kill_rows, new_kill_cursor = kill_events.scan(
                     args.host, boot_id, kill_event_cursor
                 )
                 next_kill_event = sample_start + KILL_EVENT_INTERVAL_SEC

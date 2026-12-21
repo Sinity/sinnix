@@ -244,52 +244,63 @@ def test_dstate_probe_uses_shared_runner_error_contract(monkeypatch) -> None:
     assert collector.dstate_tasks() == (0, "ps_failed")
 
 
-def test_kill_event_scan_keeps_cursor_on_bounded_failure(monkeypatch) -> None:
-    collector = _collector()
-    calls = []
-    monkeypatch.setattr(
-        collector,
-        "run_bounded",
-        lambda argv, **kwargs: (
-            calls.append((argv, kwargs))
-            or SimpleNamespace(
-                error="stdout exceeded limit", stdout=b'{"__CURSOR":"partial"'
-            )
-        ),
-    )
+class FakeJournal:
+    """The slice of systemd.journal.Reader the scanner uses: entries in order,
+    a position, and the one kernel-transport match the backfill adds."""
 
-    assert collector.scan_kill_events("host", "boot", "old-cursor") == ([], None)
-    assert calls == [
-        (
-            [
-                "journalctl",
-                "--system",
-                "-o",
-                "json",
-                "--no-pager",
-                "--show-cursor",
-                "-g",
-                collector.KILL_EVENT_GREP,
-                "--after-cursor",
-                "old-cursor",
-            ],
-            {
-                "timeout": 120,
-                "stdout_limit": collector.KILL_EVENT_STDOUT_LIMIT,
-                "stderr_limit": collector.KILL_EVENT_STDERR_LIMIT,
-            },
+    def __init__(self, entries, fail=None):
+        self.entries = list(entries)
+        self.index = 0
+        self.match = None
+        self.calls = []
+        self.fail = fail
+
+    def fileno(self):
+        self.calls.append("fileno")
+        return 3
+
+    def process(self):
+        if self.fail:
+            raise OSError(self.fail)
+
+    def add_match(self, **match):
+        self.calls.append(("add_match", match))
+        self.match = match
+
+    def flush_matches(self):
+        self.calls.append("flush_matches")
+        self.match = None
+
+    def seek_realtime(self, when):
+        self.calls.append(("seek_realtime", when))
+        self.index = 0
+
+    def seek_cursor(self, cursor):
+        self.calls.append(("seek_cursor", cursor))
+        self.index = next(
+            (i for i, e in enumerate(self.entries) if e["__CURSOR"] == cursor), 0
         )
-    ]
+
+    def __iter__(self):
+        while self.index < len(self.entries):
+            entry = self.entries[self.index]
+            self.index += 1
+            if self.match and any(entry.get(k) != v for k, v in self.match.items()):
+                continue
+            yield entry
+
+
+def journal_entry(cursor, message="unrelated", transport="kernel"):
+    return {"__CURSOR": cursor, "MESSAGE": message, "_TRANSPORT": transport}
+
+
+KERNEL_OOM = "Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB"
 
 
 @pytest.mark.parametrize(
     ("message", "killer", "pid"),
     [
-        (
-            "Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB",
-            "kernel-oom",
-            42,
-        ),
+        (KERNEL_OOM, "kernel-oom", 42),
         (
             "oom-kill:constraint=CONSTRAINT_MEMCG,task_memcg=/agent.slice,task=worker,pid=42",
             "memcg-oom",
@@ -297,53 +308,82 @@ def test_kill_event_scan_keeps_cursor_on_bounded_failure(monkeypatch) -> None:
         ),
     ],
 )
-@pytest.mark.parametrize("after_cursor", [None, "legacy-user-cursor"])
-def test_kill_event_scan_parses_complete_bounded_output(
-    monkeypatch, message, killer, pid, after_cursor
+def test_kill_event_scan_reads_kernel_kills_after_the_cursor(
+    message, killer, pid
 ) -> None:
     collector = _collector()
-    entry = {
-        "__CURSOR": "next-cursor",
-        "MESSAGE": message,
-    }
-    calls = []
-    monkeypatch.setattr(
-        collector,
-        "run_bounded",
-        lambda argv, **_kwargs: (
-            calls.append(argv)
-            or SimpleNamespace(error=None, stdout=(json.dumps(entry) + "\n").encode())
-        ),
+    journal = FakeJournal(
+        [
+            journal_entry("c1", KERNEL_OOM),
+            journal_entry("c2", message),
+            journal_entry("c3", message, transport="stdout"),
+        ]
     )
-
-    rows, cursor = collector.scan_kill_events("host", "boot", after_cursor)
-    assert cursor == "next-cursor"
-    assert rows[0]["killer"] == killer
-    assert rows[0]["victim_pid"] == pid
-    assert "--system" in calls[0]
-    assert calls[0][-2:] == (
-        ["--after-cursor", after_cursor]
-        if after_cursor
-        else ["--since", collector.KILL_EVENT_BACKFILL_SINCE]
-    )
+    scanner = collector.KillEventScanner(lambda: journal)
+    rows, cursor = scanner.scan("host", "boot", "c1")
+    assert [(row["killer"], row["victim_pid"], row["journal_cursor"]) for row in rows] == [
+        (killer, pid, "c2")
+    ]
+    assert cursor == "c3"
+    assert journal.calls[:2] == ["fileno", ("seek_cursor", "c1")]
 
 
-def test_kill_event_scan_resumes_after_the_scanned_tail_without_matches(
-    monkeypatch,
-) -> None:
+def test_kill_event_scan_advances_past_unmatched_entries_without_reopening() -> None:
+    """The cursor moves with every entry read, so an idle scan never re-reads
+    history, and the open reader is reused rather than reopened."""
     collector = _collector()
-    monkeypatch.setattr(
-        collector,
-        "run_bounded",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            error=None, stdout=b"-- cursor: tail-cursor\n"
-        ),
-    )
+    journal = FakeJournal([journal_entry("c1"), journal_entry("c2")])
+    opened = []
+    scanner = collector.KillEventScanner(lambda: opened.append(1) or journal)
+    assert scanner.scan("host", "boot", "c1") == ([], "c2")
+    journal.entries.append(journal_entry("c3", KERNEL_OOM))
+    rows, cursor = scanner.scan("host", "boot", "c2")
+    assert cursor == "c3" and rows[0]["journal_cursor"] == "c3"
+    assert scanner.scan("host", "boot", "c3") == ([], "c3")
+    assert opened == [1]
+    assert [call for call in journal.calls if call != "fileno"] == [
+        ("seek_cursor", "c1")
+    ]
 
-    assert collector.scan_kill_events("host", "boot", "old-cursor") == (
-        [],
-        "tail-cursor",
+
+def test_kill_event_scan_seeks_back_when_its_cursor_was_not_kept() -> None:
+    """A rolled-back sample hands the scanner its older cursor again."""
+    collector = _collector()
+    journal = FakeJournal([journal_entry("c1"), journal_entry("c2", KERNEL_OOM)])
+    scanner = collector.KillEventScanner(lambda: journal)
+    assert scanner.scan("host", "boot", "c1")[1] == "c2"
+    rows, cursor = scanner.scan("host", "boot", "c1")
+    assert cursor == "c2" and len(rows) == 1
+
+
+def test_kill_event_backfill_matches_kernel_only_while_backfilling() -> None:
+    collector = _collector()
+    journal = FakeJournal(
+        [
+            journal_entry("c1", KERNEL_OOM),
+            journal_entry("c2", "noise", transport="syslog"),
+        ]
     )
+    scanner = collector.KillEventScanner(lambda: journal)
+    rows, cursor = scanner.scan("host", "boot", None)
+    assert cursor == "c1" and len(rows) == 1
+    assert journal.calls == [
+        "fileno",
+        ("add_match", {"_TRANSPORT": "kernel"}),
+        ("seek_realtime", collector.KILL_EVENT_BACKFILL_SINCE),
+        "flush_matches",
+    ]
+    journal.entries.append(journal_entry("c3", "noise", transport="syslog"))
+    assert scanner.scan("host", "boot", "c1") == ([], "c3")
+
+
+def test_kill_event_scan_failure_keeps_cursor_and_reopens() -> None:
+    collector = _collector()
+    journals = [FakeJournal([], fail="journal gone"), FakeJournal([journal_entry("c1")])]
+    scanner = collector.KillEventScanner(lambda: journals.pop(0))
+    assert scanner.scan("host", "boot", "c1") == ([], None)
+    assert scanner.scan("host", "boot", "c1") == ([], "c1")
+    assert journals == []
 
 
 class StopHeartbeat(Exception):
@@ -388,7 +428,9 @@ def heartbeat(tmp_path, monkeypatch):
         "insert_service_states": lambda *args: None,
         "cgroup_memory_samples": lambda *args: [],
         "network_probe": lambda *args, **kwargs: network_row,
-        "scan_kill_events": lambda *args: ([], None),
+        "open_system_journal": lambda: FakeJournal(
+            [journal_entry("legacy-user-cursor")]
+        ),
     }.items():
         monkeypatch.setattr(collector, name, replacement)
     monkeypatch.setattr(
@@ -460,10 +502,12 @@ def test_optional_probe_allows_independent_gpu_writer(heartbeat, monkeypatch, pr
             stop.set()
             worker.join(2)
             assert not worker.is_alive()
-        return ([], "scanned-system-tail") if probe == "journal" else network_row
+        return None if probe == "journal" else network_row
 
     if probe == "journal":
-        monkeypatch.setattr(collector, "scan_kill_events", slow_probe)
+        journal = FakeJournal([journal_entry("legacy-user-cursor")])
+        journal.process = slow_probe
+        monkeypatch.setattr(collector, "open_system_journal", lambda: journal)
     else:
         network_row = collector.network_probe()
         monkeypatch.setattr(collector, "network_probe", slow_probe)
@@ -472,36 +516,24 @@ def test_optional_probe_allows_independent_gpu_writer(heartbeat, monkeypatch, pr
         assert conn.execute("SELECT count(*) FROM metric_sample").fetchone() == (1,)
 
 
-@pytest.mark.parametrize("failure", ["timeout", "stdout exceeded limit"])
 def test_heartbeat_retries_failed_journal_scan_without_advancing_cursor(
-    heartbeat, monkeypatch, failure
+    heartbeat, monkeypatch
 ):
     collector, args, run = heartbeat
-    # The fixture stubs optional probes; exercise the actual bounded scanner.
-    real_scan = _collector().scan_kill_events
-    monkeypatch.setattr(collector, "scan_kill_events", real_scan)
-    # _collector loads standalone modules, so use the function's globals.
-    calls = []
-    entry = {
-        "__CURSOR": "system-kill-cursor",
-        "MESSAGE": "Killed process 42 (worker) total-vm:4096kB anon-rss:2048kB",
-    }
-
-    def bounded(argv, **kwargs):
-        calls.append(argv)
-        return SimpleNamespace(
-            error=failure if len(calls) == 1 else None,
-            stdout=b'{"__CURSOR":"partial"'
-            if len(calls) == 1
-            else (json.dumps(entry) + "\n-- cursor: system-tail\n").encode(),
-        )
-
-    monkeypatch.setitem(real_scan.__globals__, "run_bounded", bounded)
+    journals = [
+        FakeJournal([], fail="journal unreadable"),
+        FakeJournal(
+            [
+                journal_entry("legacy-user-cursor"),
+                journal_entry("system-kill-cursor", KERNEL_OOM),
+                journal_entry("system-tail"),
+            ]
+        ),
+    ]
+    monkeypatch.setattr(collector, "KILL_EVENT_INTERVAL_SEC", 1)
+    monkeypatch.setattr(collector, "open_system_journal", lambda: journals.pop(0))
     run(beats=2)
-    assert [argv[-2:] for argv in calls] == [
-        ["--after-cursor", "legacy-user-cursor"]
-    ] * 2
-    assert all("--system" in argv and "--since" not in argv for argv in calls)
+    assert journals == []
     with sqlite3.connect(args.db) as conn:
         assert collector.load_kill_event_cursor(conn) == "system-tail"
         assert conn.execute("SELECT journal_cursor FROM kill_event").fetchall() == [
@@ -531,11 +563,11 @@ def test_heartbeat_rolls_back_kill_rows_and_cursor_together(heartbeat, monkeypat
     )
     seen_cursors = []
 
-    def scan(_host, _boot, cursor):
+    def scan(_self, _host, _boot, cursor):
         seen_cursors.append(cursor)
         return [row], "system-tail"
 
-    monkeypatch.setattr(collector, "scan_kill_events", scan)
+    monkeypatch.setattr(collector.KillEventScanner, "scan", scan)
     save = collector.save_kill_event_cursor
 
     def fail_after_cursor_write(conn, cursor):
