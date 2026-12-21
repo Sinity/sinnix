@@ -44,17 +44,44 @@ def run_grim(
     else:
         cmd += ["-o", monitor, "-"]
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=True)
-    except subprocess.CalledProcessError as exc:
-        stderr = (exc.stderr or b"").decode("utf-8", "replace").strip()
-        return None, f"exit {exc.returncode}: {stderr or '(no stderr)'}"
-    except subprocess.TimeoutExpired:
-        return None, f"timed out after {timeout}s"
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"{type(exc).__name__}: {exc}"
-    if not proc.stdout:
+    try:
+        stdout, stderr_bytes = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # Read where grim is blocked before killing it: afterwards the
+        # evidence that separates a stalled compositor from a stalled
+        # client is gone.
+        waiting = process_wait(proc.pid)
+        proc.kill()
+        proc.communicate()
+        return None, f"{TIMEOUT_REASON} after {timeout}s (grim {waiting})"
+    if proc.returncode:
+        stderr = stderr_bytes.decode("utf-8", "replace").strip()
+        return None, f"exit {proc.returncode}: {stderr or '(no stderr)'}"
+    if not stdout:
         return None, "grim produced no output"
-    return proc.stdout, None
+    return stdout, None
+
+
+TIMEOUT_REASON = "timed out"
+
+
+def process_wait(pid: int, proc_root: Path = Path("/proc")) -> str:
+    """Scheduler state and kernel wait channel of `pid`, e.g. `state=S
+    wchan=do_epoll_wait`. Both are readable by the process owner, unlike
+    the kernel stack."""
+
+    def read(name: str) -> str | None:
+        try:
+            return (proc_root / str(pid) / name).read_text().strip()
+        except OSError:
+            return None
+
+    stat = read("stat")
+    state = stat.rpartition(")")[2].split()[0] if stat and ")" in stat else "?"
+    return f"state={state} wchan={read('wchan') or '?'}"
 
 
 def load_image(png_bytes: bytes) -> Image.Image:

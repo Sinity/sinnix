@@ -57,6 +57,27 @@ def _load_throttle_state(path: Path, clock) -> ThrottleState | None:
     )
 
 
+def _screencopy_stall_context(read_json, compositor: int | None) -> str:
+    """Compositor wait state and output power just after a screencopy timeout.
+
+    Host memory, swap and pressure are already recorded per second by Below;
+    these are the parts that cannot be reconstructed afterwards."""
+    compositor_wait = (
+        capture.process_wait(compositor) if compositor is not None else "absent"
+    )
+    started = time.monotonic()
+    monitors = hypr.get_monitors(read_json)
+    elapsed = time.monotonic() - started
+    if monitors is None:
+        outputs = f"query failed after {elapsed:.1f}s"
+    else:
+        outputs = " ".join(
+            f"{m.get('name')}:dpms={m.get('dpmsStatus')},disabled={m.get('disabled')}"
+            for m in monitors
+        ) or "none"
+    return f"compositor {compositor_wait}; outputs {outputs}"
+
+
 def _save_throttle_state(path: Path, state: ThrottleState) -> None:
     write_json_atomic(
         path,
@@ -198,6 +219,11 @@ def run(args: argparse.Namespace) -> int:
             args.grim_bin, monitor_name, grim_geometry
         )
         if png_bytes is None:
+            if grim_error and grim_error.startswith(capture.TIMEOUT_REASON):
+                grim_error += f"; {_screencopy_stall_context(
+                    read_json,
+                    hypr.compositor_pid(args.runtime_dir, args.instance_signature),
+                )}"
             print(
                 f"sinnix-capture-screen: grim capture failed (trigger={trigger} "
                 f"monitor={monitor_name} geometry={grim_geometry}): {grim_error}",

@@ -39,6 +39,16 @@ def is_trigger_event(line: str) -> bool:
     return line.startswith(TRIGGER_EVENT_PREFIXES)
 
 
+def compositor_pid(runtime_dir: str, instance_signature: str) -> int | None:
+    """Hyprland's PID, the first line of its instance lock file."""
+    lock = os.path.join(runtime_dir, "hypr", instance_signature, "hyprland.lock")
+    try:
+        with open(lock) as handle:
+            return int(handle.readline().strip())
+    except (OSError, ValueError):
+        return None
+
+
 def socket2_path(runtime_dir: str, instance_signature: str) -> str:
     return os.path.join(runtime_dir, "hypr", instance_signature, ".socket2.sock")
 

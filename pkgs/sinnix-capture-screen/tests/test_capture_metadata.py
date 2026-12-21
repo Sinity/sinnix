@@ -77,19 +77,28 @@ def test_image_to_phash_array_is_square_and_matches_requested_size() -> None:
     assert arr.shape == (32, 32)
 
 
+class _FakeGrim:
+    """Popen stand-in: no test may reach the live compositor's screencopy."""
+
+    def __init__(self, cmd, *, returncode=0, stdout=b"png", stderr=b""):
+        self.cmd = cmd
+        self.returncode = returncode
+        self._out = (stdout, stderr)
+
+    def communicate(self, timeout=None):
+        assert timeout == 5.0
+        return self._out
+
+
 def test_run_grim_never_combines_output_and_geometry(monkeypatch) -> None:
     """grim's output selector and global region crop are mutually exclusive."""
     seen: list[list[str]] = []
 
-    class _Proc:
-        stdout = b"png"
-
-    def fake_run(cmd, **_kwargs):
-        assert _kwargs["timeout"] == 5.0
+    def fake_popen(cmd, **_kwargs):
         seen.append(cmd)
-        return _Proc()
+        return _FakeGrim(cmd)
 
-    monkeypatch.setattr(capture_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(capture_module.subprocess, "Popen", fake_popen)
 
     png, err = capture_module.run_grim("grim", "DP-3", "23,23 800x600")
     assert (png, err) == (b"png", None)
@@ -101,15 +110,19 @@ def test_run_grim_never_combines_output_and_geometry(monkeypatch) -> None:
 
 
 def test_run_grim_returns_stderr_as_failure_reason(monkeypatch) -> None:
-    def fake_run(cmd, **_kwargs):
-        raise capture_module.subprocess.CalledProcessError(
-            1, cmd, output=b"", stderr=b"-o and -g are mutually exclusive\n"
-        )
-
-    monkeypatch.setattr(capture_module.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        capture_module.subprocess,
+        "Popen",
+        lambda cmd, **_kwargs: _FakeGrim(
+            cmd,
+            returncode=1,
+            stdout=b"",
+            stderr=b"-o and -g are mutually exclusive\n",
+        ),
+    )
     png, err = capture_module.run_grim("grim", "DP-3", None)
     assert png is None
-    assert "mutually exclusive" in err
+    assert err == "exit 1: -o and -g are mutually exclusive"
 
 
 def test_write_frame_publishes_a_complete_private_frame(
