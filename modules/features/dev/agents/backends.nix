@@ -127,6 +127,10 @@ let
     # updates past the pinned release: if a release stops reading it,
     # `agentctl ls` reports an owner waiting at the prompt as stalled.
     export CLAUDE_CODE_SANDBOXED=1
+    # Bypass mode still stops at "Dangerous rm operation" approvals; they
+    # have only ever been false positives here (operator decision,
+    # 2026-12-21), so let bypass mode skip them too.
+    export CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1
   '';
 
   # Claude Code's scratch location and selected profile.
