@@ -158,12 +158,22 @@ def _age_text(seconds: int | None) -> str:
     return f"{seconds // 86400} d ago"
 
 
+# The text report states what each verdict means; `--json` keeps the tokens.
+VERDICT_TEXT = {
+    "held": "copied and restore-checked",
+    "unchecked": "copied, no recent restore check",
+    "no-current-copy": "NO CURRENT COPY",
+}
+
+
 def print_report(states: list[dict[str, Any]], as_json: bool) -> int:
     if as_json:
         print(json.dumps(states, indent=2))
     else:
         for state in states:
-            print(f"{state['dataset']}: {state['verdict']}  ({state['root']})")
+            print(
+                f"{state['dataset']}: {VERDICT_TEXT[state['verdict']]}  ({state['root']})"
+            )
             for kind in ("copies", "restore_checks"):
                 for entry in state[kind]:
                     mark = "ok" if entry["current"] else "STALE"
@@ -171,6 +181,8 @@ def print_report(states: list[dict[str, Any]], as_json: bool) -> int:
                     print(
                         f"  {label} {entry['name']}: {_age_text(entry['age_seconds'])} [{mark}]"
                     )
+        held = sum(state["verdict"] == "held" for state in states)
+        print(f"{held} of {len(states)} datasets copied and restore-checked")
     return 0 if all(state["verdict"] == "held" for state in states) else 1
 
 

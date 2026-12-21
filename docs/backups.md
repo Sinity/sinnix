@@ -40,13 +40,13 @@ it still tries the remaining independent cuts and reports failure. When the
 weekly Beads drill and nightly coordinator start together after downtime,
 the drill waits for the coordinator to finish before looking for an archive.
 
-`sinnix-backup plan <label>` (including `realm`, `recovery` and `beads-state`) shows what the
+`sinnix backup plan <label>` (including `realm`, `recovery` and `beads-state`) shows what the
 drain would do, without taking the Borg lock or changing anything: the policy
 hash, each queued snapshot with the archive name and complete `borg create`
 arguments it would get, and the snapshots the drain would then delete. If a
 local snapshot cannot be verified for deletion, `prune_error` gives the
 reason and the archive queue is still shown.
-`sinnix-backup maintain --dry-run` previews retention. The health probes run
+`sinnix backup maintain --dry-run` previews retention. The health probes run
 `sinnix-backup freshness <label>`, `acquisition-freshness` and
 `audit-status`.
 
@@ -728,17 +728,20 @@ and an age budget; a copy counts while its receipt is younger than the budget.
 The snapshot sources' Borg exclusions are the datasets' `exclusions`, so what
 a dataset leaves out is declared beside what holds it.
 
-`sinnix-backup custody` (`--json` for the record) gives each dataset one verdict:
+`sinnix backup custody` gives each dataset one verdict, printed in words and
+kept as a token in `--json`:
 
-- `held`: a current copy and a current restore check;
-- `unchecked`: a current copy that nothing has restored from within budget;
-- `no-current-copy`: no copy within budget.
+- "copied and restore-checked" (`held`): a current copy and a current restore check;
+- "copied, no recent restore check" (`unchecked`): a current copy that nothing
+  has restored from within budget;
+- "NO CURRENT COPY" (`no-current-copy`): no copy within budget.
 
-It exits non-zero unless every dataset is held. It reads only receipt times and
+It ends with how many datasets are copied and restore-checked, and exits
+non-zero unless all are. It reads only receipt times and
 the sampled-restore records, so it runs unprivileged. The health sweep watches
 the same receipts, whether or not archives are scheduled.
 
-`sinnix-backup custody-sample [dataset ...]` (unit
+`sinnix backup custody-sample [dataset ...]` (unit
 `sinnix-backup-custody-sample`) restores one file from each dataset's newest
 Borg copy. It lists the first 4,096 members under the dataset's root, chooses a
 regular file of at most 64 MiB, and extracts it. The restored length must equal
@@ -867,7 +870,7 @@ stays in memory and shares the Borg lock. For a compressed telemetry dump, `agen
 ## Known gaps
 
 - **Resumed archives need verification.** Check current receipts with
-  `sinnix-backup custody`. A writable destination alone proves no coverage.
+  `sinnix backup custody`. A writable destination alone proves no coverage.
 - **No off-site copy.** A failed HDD loses every Borg backup. The restic
   repositories share the machine with the live stores, on another drive.
 - **Other files share the backup disk.** Its free space includes changes

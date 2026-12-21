@@ -110,7 +110,11 @@ def test_report_names_each_dataset_without_a_current_copy_or_check(realm, capfd)
     assert states["realm"]["verdict"] == "no-current-copy"
     capfd.readouterr()
     assert cli.main(["custody", "--config", str(config_path)]) == 1
-    assert "realm: no-current-copy" in capfd.readouterr().out
+    out = capfd.readouterr().out
+    assert "realm: NO CURRENT COPY" in out
+    assert out.splitlines()[-1] == (
+        f"0 of {len(states)} datasets copied and restore-checked"
+    )
 
 
 def test_only_a_matching_restore_record_counts_as_a_sample(realm):
