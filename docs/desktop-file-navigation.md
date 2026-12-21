@@ -28,6 +28,12 @@ changes the preview time. Ordinary video uses the existing thumbnailer.
 Yazi requests thumbnails for the selected video. To precompute thumbnails
 for a directory, run `media-preview-cache warm DIR`.
 
+Desktop launches of MPV accept a file drop into an empty window and exit
+after the last playlist item. Use `mpv --idle=yes` to keep the window open
+between playlists. MPV skips the global MangoHud overlay to avoid its Vulkan
+shutdown delay. Projection inspection runs alongside playback, so a newly
+opened spherical video can briefly show the original image before detection.
+
 Use `video-projection inspect FILE` to see how a local file was identified.
 Projection comes from a saved correction, then embedded metadata, then the
 filename. A video known to be VR whose projection is still open is assumed

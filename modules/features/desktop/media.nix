@@ -76,9 +76,18 @@ mkFeatureModule {
 
             programs.mpv = {
               enable = true;
+              # The global gaming overlay adds roughly half a second to
+              # Vulkan teardown even while hidden. Keep it out of MPV only.
+              extraMakeWrapperArgs = [
+                "--unset"
+                "MANGOHUD"
+              ];
               config = {
                 input-default-bindings = "no";
                 profile = "normal";
+                # mpv.desktop enables pseudo-gui, whose default is to stay
+                # open at EOF. Still allow an empty window for drag and drop.
+                idle = "once";
                 fs = true;
                 force-window = "yes";
                 # Local control follows the newest player; the runtime directory is private.

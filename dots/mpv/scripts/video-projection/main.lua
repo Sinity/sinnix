@@ -44,6 +44,10 @@ local function render()
     local format = current and current.format
     local enabled = view and not view.original and format
         and (format.projection == "equirect" or format.projection == "fisheye")
+    -- Leave flat playback alone, including its existing shader options.
+    if not enabled and not shader_index and not changed_aspect then
+        return
+    end
     if enabled then
         local settings = {
             projection = format.projection == "fisheye" and 2 or 1,
@@ -88,22 +92,19 @@ local function clear_file()
     end
 end
 
-local function command(args, callback)
+local function command(args, callback, playback_only)
     return mp.command_native_async({
-        name = "subprocess", args = args, playback_only = false,
+        name = "subprocess", args = args, playback_only = playback_only or false,
         capture_stdout = true, capture_stderr = true,
     }, callback)
 end
 
-local function inspect(file, done)
+local function inspect(file)
     if probe then
         mp.abort_async_command(probe)
     end
     probe = command({"video-projection", "inspect", file.path}, function(ok, result)
         if current ~= file then
-            if done then
-                done()
-            end
             return
         end
         probe = nil
@@ -119,14 +120,14 @@ local function inspect(file, done)
         else
             mp.msg.warn("Could not inspect the file's projection")
         end
-        if done then
-            done()
-        end
-    end)
+    end, true)
 end
 
 mp.register_event("start-file", clear_file)
-mp.add_hook("on_preloaded", 50, function(hook)
+mp.register_event("end-file", clear_file)
+-- Start inspection as soon as tracks are known. Never hold the first frame
+-- or player shutdown on a second demuxer opening the same file.
+mp.add_hook("on_preloaded", 50, function()
     local path = mp.get_property("path")
     if not path or path:match("^%a[%w+.-]*://") then
         return
@@ -151,8 +152,7 @@ mp.add_hook("on_preloaded", 50, function(hook)
     local view = views[path] or {yaw = 0, pitch = 0, fov = 90, original = false}
     views[path] = view
     current = {path = path, view = view}
-    hook:defer()
-    inspect(current, function() hook:cont() end)
+    inspect(current)
 end)
 
 local function adjust(yaw, pitch, fov)

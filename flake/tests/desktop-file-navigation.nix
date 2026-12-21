@@ -338,6 +338,34 @@ in
         '';
       };
 
+      # Desktop playback must finish a playlist even when inspection is slow.
+      checks.mpv-playback = mkHmRuntimeCheck system {
+        name = "mpv-playback";
+        inherit evaluated;
+        nativeBuildInputs = [ hm.programs.mpv.finalPackage ];
+        xdgConfigFiles = [
+          "mpv/mpv.conf"
+          "mpv/input.conf"
+        ];
+        script = ''
+          mkdir -p "$XDG_CONFIG_HOME/mpv/scripts" bin
+          ln -s ${../../dots/mpv/scripts/video-projection} "$XDG_CONFIG_HOME/mpv/scripts/video-projection"
+          cat > bin/video-projection <<'EOF'
+          #!${pkgs.runtimeShell}
+          touch "$TMPDIR/inspected"
+          exec sleep 60
+          EOF
+          chmod +x bin/video-projection
+          export PATH="$PWD/bin:$PATH"
+          timeout 10 mpv --player-operation-mode=pseudo-gui --terminal=yes \
+            --input-ipc-server= --vo=null --force-window=no --no-audio --hwdec=no \
+            --term-playing-msg=playing-fixture -- \
+            ${fixtures}/sample.mp4 ${fixtures}/sample.mp4 > playback.log
+          test -f "$TMPDIR/inspected"
+          test "$(grep -c playing-fixture playback.log)" -eq 2
+        '';
+      };
+
       # A clean profile: $HOME starts empty, the only bookmarks file is the
       # one Home Manager renders, and every entry resolves through GIO.
       checks.desktop-file-navigation-places = mkHmRuntimeCheck system {
