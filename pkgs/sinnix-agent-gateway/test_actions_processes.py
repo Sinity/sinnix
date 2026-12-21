@@ -107,6 +107,40 @@ def test_signal_and_wait(tmp_path: Path, child: subprocess.Popen) -> None:
     assert gone["error"]["code"] == "not_found" or gone["data"]["exited"] is True
 
 
+def test_wait_returns_at_exit_and_reports_unobservable_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red if an exit is only seen at the next poll, or a failed read counts as exit."""
+    rt = runtime(tmp_path)
+    brief = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.3)"])
+    try:
+        exited = call(
+            rt,
+            "processes.wait",
+            {"target": {"pid": brief.pid}, "timeout_seconds": 30},
+            BY_NAME,
+        )["data"]
+        assert exited["exited"] is True and exited["waited_seconds"] < 10
+    finally:
+        brief.wait()
+
+    real_pidfd_open = os.pidfd_open
+
+    def refused(pid: int, flags: int = 0) -> int:
+        if pid == os.getpid():
+            raise PermissionError(1, "Operation not permitted")
+        return real_pidfd_open(pid, flags)
+
+    monkeypatch.setattr(processes.os, "pidfd_open", refused)
+    unknown = call(
+        rt,
+        "processes.wait",
+        {"target": {"pid": os.getpid()}, "timeout_seconds": 1},
+        BY_NAME,
+    )
+    assert unknown["error"]["code"] == "unavailable", unknown
+
+
 def test_signal_is_operator_only_and_never_self(tmp_path: Path) -> None:
     denied = call(
         runtime(tmp_path),

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import os
+import select
 import signal as signal_module
 import time
 from datetime import datetime, timezone
@@ -503,7 +505,6 @@ def _signal(runtime: Runtime, inp: SignalInput) -> SignalResult:
 class WaitInput(RequestControls):
     target: ProcessLocator
     timeout_seconds: float = Field(default=30, ge=0, le=300)
-    poll_seconds: float = Field(default=0.2, ge=0.01, le=5)
 
 
 class WaitResult(GatewayModel):
@@ -518,38 +519,56 @@ class WaitResult(GatewayModel):
 
 
 def _wait(runtime: Runtime, inp: WaitInput) -> WaitResult:
+    """Block on the process's pidfd until it exits or the deadline passes."""
     raw, ref = inp.target.resolve()
+    pid = raw["pid"]
     started = time.monotonic()
     deadline = started + inp.timeout_seconds
     if inp.deadline_at is not None:
         deadline = min(deadline, started + max(0.0, inp.deadline_at - time.time()))
-    state: str | None = raw["state"]
-    while True:
-        current = proc_row(raw["pid"])
-        alive = (
-            current is not None
-            and current["start_ticks"] == raw["start_ticks"]
-            and current["state"] != "Z"
+
+    def answer(exited: bool, state: str | None = None) -> WaitResult:
+        return WaitResult(
+            ref=ref,
+            pid=pid,
+            exited=exited,
+            waited_seconds=round(time.monotonic() - started, 3),
+            state=state,
+            next_actions=["processes.list"]
+            if exited
+            else ["processes.get", "processes.signal"],
         )
-        if not alive:
-            return WaitResult(
-                ref=ref,
-                pid=raw["pid"],
-                exited=True,
-                waited_seconds=round(time.monotonic() - started, 3),
-                next_actions=["processes.list"],
-            )
-        state = current["state"] if current else state
-        if time.monotonic() >= deadline:
-            return WaitResult(
-                ref=ref,
-                pid=raw["pid"],
-                exited=False,
-                waited_seconds=round(time.monotonic() - started, 3),
-                state=state,
-                next_actions=["processes.get", "processes.signal"],
-            )
-        time.sleep(min(inp.poll_seconds, max(0.0, deadline - time.monotonic())))
+
+    try:
+        descriptor = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return answer(True)
+    except OSError as exc:
+        raise ProtocolError(
+            "unavailable", f"cannot open a pidfd for {pid}: {exc}"
+        ) from exc
+    try:
+        # The pidfd names whatever process holds the pid now; it is the
+        # resolved one only if the start ticks still match.
+        current = proc_row(pid)
+        if current is None or current["start_ticks"] != raw["start_ticks"]:
+            return answer(True)
+        waiter = select.poll()
+        waiter.register(descriptor, select.POLLIN)
+        remaining = max(0.0, deadline - time.monotonic())
+        if waiter.poll(math.ceil(remaining * 1000)):
+            return answer(True)
+    except OSError as exc:
+        raise ProtocolError(
+            "unavailable", f"cannot observe process {pid}: {exc}"
+        ) from exc
+    finally:
+        os.close(descriptor)
+    current = proc_row(pid)
+    if current is None or current["start_ticks"] != raw["start_ticks"]:
+        # It exited between the deadline and this read.
+        return answer(True)
+    return answer(False, current["state"])
 
 
 ACTIONS: tuple[Action, ...] = (
