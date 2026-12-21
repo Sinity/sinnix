@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Run read-only reboot and switch safety checks before changing generations
-# runtimeInputs: bash coreutils findutils gawk gnugrep jq pueue
+# runtimeInputs: bash coreutils findutils gawk gnugrep jq pueue util-linux
 set -euo pipefail
 
 mode="${1:-}"
@@ -123,8 +123,14 @@ check_snapshot() {
 }
 
 check_work() {
-  local status running
-  if ! status="$(pueue status --json 2>&1)"; then
+  local status running owner queue=(pueue status --json)
+  owner="$(id -un)"
+  # Under sudo the queue that matters is the invoking user's, not root's.
+  if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then
+    owner="$SUDO_USER"
+    queue=(runuser -u "$owner" -- env "XDG_RUNTIME_DIR=/run/user/$(id -u "$owner")" pueue status --json)
+  fi
+  if ! status="$("${queue[@]}" 2>&1)"; then
     report 1 live-work "queue unavailable: ${status//$'\n'/ }"
     return 0
   fi
@@ -133,9 +139,9 @@ check_work() {
     return 0
   fi
   if [ "${running%% *}" -gt 0 ]; then
-    report 1 live-work "running pueue tasks in $(id -un)'s queue: ${running#* }"
+    report 1 live-work "running pueue tasks in $owner's queue: ${running#* }"
   else
-    report 0 live-work "no running tasks in $(id -un)'s pueue queue"
+    report 0 live-work "no running tasks in $owner's pueue queue"
   fi
 }
 
