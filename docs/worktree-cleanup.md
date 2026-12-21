@@ -196,5 +196,6 @@ recovery ref keeps its HEAD. `--idle-days` uses the same signs of use as
 build-output expiry, which keeps a checkout just made from the default branch
 (published by definition) until its owner has left it.
 
-`sinnix-observe` prints the number of targets and their total size, and
-the sccache size, in its storage section.
+`sinnix-observe --format json --section compiler_cache` reports the number
+of targets and their total size, and the sccache size. That recursive walk
+is a separate request, not part of the storage section or overview.

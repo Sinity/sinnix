@@ -8,7 +8,7 @@ from typing import Any
 
 from sinnix_lib.process import run
 
-from ..util import float_or_zero
+from ..util import float_or_zero, probe_timeout
 
 
 def parse_below_tsv(text: str) -> list[list[str]]:
@@ -20,8 +20,30 @@ def parse_below_tsv(text: str) -> list[list[str]]:
     return rows
 
 
+def _dump(
+    kind: str, argv: list[str], deadline: float | None, result: dict[str, Any]
+) -> str:
+    timeout = probe_timeout(10, deadline)
+    if timeout is None:
+        # The caller's deadline left no time for this dump.
+        result.setdefault("omitted", []).append(kind)
+        return ""
+    dump = run(argv, timeout=timeout)
+    if not dump.ok:
+        result.setdefault("errors", {})[kind] = {
+            "returncode": dump.returncode,
+            "reason": (dump.error or dump.stderr.strip() or "below dump failed")[:1000],
+        }
+        return ""
+    return dump.stdout
+
+
 def collect_below(
-    begin: str, duration: str, limit: int, offline: bool
+    begin: str,
+    duration: str,
+    limit: int,
+    offline: bool,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     fixture_cgroup = os.environ.get("SINNIX_OBSERVE_BELOW_CGROUP_TSV")
     fixture_process = os.environ.get("SINNIX_OBSERVE_BELOW_PROCESS_TSV")
@@ -42,7 +64,8 @@ def collect_below(
         except OSError:
             cgroup_text = ""
     else:
-        dump = run(
+        cgroup_text = _dump(
+            "cgroup",
             [
                 "below",
                 "dump",
@@ -65,16 +88,9 @@ def collect_below(
                 "--raw",
                 "--disable-title",
             ],
-            timeout=10,
+            deadline,
+            result,
         )
-        cgroup_text = dump.stdout if dump.ok else ""
-        if not dump.ok:
-            result.setdefault("errors", {})["cgroup"] = {
-                "returncode": dump.returncode,
-                "reason": (dump.error or dump.stderr.strip() or "below dump failed")[
-                    :1000
-                ],
-            }
 
     cgroup_by_path: dict[str, dict[str, Any]] = {}
     for row in parse_below_tsv(cgroup_text):
@@ -110,7 +126,8 @@ def collect_below(
         except OSError:
             process_text = ""
     else:
-        dump = run(
+        process_text = _dump(
+            "process",
             [
                 "below",
                 "dump",
@@ -134,16 +151,9 @@ def collect_below(
                 "--raw",
                 "--disable-title",
             ],
-            timeout=10,
+            deadline,
+            result,
         )
-        process_text = dump.stdout if dump.ok else ""
-        if not dump.ok:
-            result.setdefault("errors", {})["process"] = {
-                "returncode": dump.returncode,
-                "reason": (dump.error or dump.stderr.strip() or "below dump failed")[
-                    :1000
-                ],
-            }
 
     process_by_pid: dict[str, dict[str, Any]] = {}
     for row in parse_below_tsv(process_text):
@@ -176,8 +186,10 @@ def collect_below(
         process_by_pid.values(), key=lambda item: item["max_rw_bps"], reverse=True
     )[:limit]
     result["available"] = bool(result["cgroup_peaks"] or result["process_peaks"])
-    if result.get("errors"):
-        result["gaps"] = [f"below.history.{kind}.failed" for kind in result["errors"]]
+    gaps = [f"below.history.{kind}.failed" for kind in result.get("errors", {})]
+    gaps += [f"below.history.{kind}.omitted" for kind in result.get("omitted", [])]
+    if gaps:
+        result["gaps"] = gaps
     elif not result["available"]:
         result["gaps"] = ["below.history.no_samples"]
     return result

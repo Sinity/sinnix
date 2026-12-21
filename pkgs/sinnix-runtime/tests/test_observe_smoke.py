@@ -558,7 +558,6 @@ def test_storage_includes_declared_mounts_without_duplicate_or_empty_paths(
     monkeypatch.setattr(storage, "polylogue_archive", lambda: {})
     monkeypatch.setattr(storage.glob, "glob", lambda pattern: [])
     monkeypatch.setattr(storage, "systemctl_show", lambda unit: {})
-    monkeypatch.setattr(storage, "compiler_cache", lambda: {"available": False})
     probed = []
 
     def findmnt(argv, **kwargs):
@@ -599,7 +598,6 @@ def test_storage_selects_visible_mount_above_automount(monkeypatch):
     monkeypatch.setattr(storage, "monitored_mount_paths", lambda: ["/fixture-disk"])
     monkeypatch.setattr(storage.glob, "glob", lambda pattern: [])
     monkeypatch.setattr(storage, "systemctl_show", lambda unit: {})
-    monkeypatch.setattr(storage, "compiler_cache", lambda: {"available": False})
 
     def findmnt(argv, **kwargs):
         path = argv[2]
@@ -653,7 +651,6 @@ def test_storage_mount_json_preserves_spaces_and_provider_failures(monkeypatch):
     )
     monkeypatch.setattr(storage.glob, "glob", lambda pattern: [])
     monkeypatch.setattr(storage, "systemctl_show", lambda unit: {})
-    monkeypatch.setattr(storage, "compiler_cache", lambda: {"available": False})
     expected = {
         "target": "/fixture with space",
         "source": "/dev/fixture[/source with space]",
@@ -890,15 +887,6 @@ def test_compiler_cache_counts_targets_and_sizes_them(tmp_path):
     out = storage.compiler_cache(tmp_path)
     assert out["available"] and out["targets"] == 1
     assert out["target_bytes"] >= 8192 and out["sccache_bytes"] is not None
-    rendered = render.render_human(
-        {
-            "generated_at": "2026-05-19T00:00:00+00:00",
-            "window": {"since": "10 min ago", "duration": "10 min"},
-            "live_pressure": {"cpu": {}, "memory": {}, "io": {}},
-            "storage": {"compiler_cache": out, "mounts": [], "discard_queues": []},
-        }
-    )
-    assert "cargo targets: 1 checkouts" in rendered
     assert storage.compiler_cache(tmp_path / "absent")["available"] is False
 
 
@@ -914,3 +902,116 @@ def test_agent_gateway_bounds_the_owner_response_while_reading(
     out = agent_gateway.collect_agent_gateway(limit=5)
     assert out["available"] is False
     assert "protocol bound" in out["error"]
+
+
+def test_overview_is_composed_of_its_sections_and_reports_late_probes(
+    monkeypatch,
+) -> None:
+    """Breaks if the overview runs unrelated collectors, waits on the compiler
+    cache walk, or hides a probe that the caller's deadline cut off."""
+    for name in (
+        "compiler_cache",
+        "collect_systemd_units",
+        "collect_resource_slices",
+        "collect_polylogue_status",
+        "collect_agent_gateway",
+        "collect_chrome_io",
+        "collect_blocked_tasks",
+    ):
+        monkeypatch.setattr(
+            cli, name, lambda *a, name=name, **k: pytest.fail(f"overview ran {name}")
+        )
+    deadlines = []
+    monkeypatch.setattr(cli, "collect_pressure", lambda _offline: {"memory": 1})
+    monkeypatch.setattr(cli, "collect_system_generation", lambda: {"status": "ok"})
+    monkeypatch.setattr(
+        cli,
+        "collect_storage",
+        lambda _offline, deadline: deadlines.append(deadline) or {"mounts": []},
+    )
+
+    monkeypatch.setattr(
+        cli, "collect_below", lambda *_a: {"available": True, "cgroup_peaks": []}
+    )
+    args = cli.parse_args(
+        ["--format", "json", "--section", "overview", "--deadline", "4102444800"]
+    )
+
+    report = cli.collect_report(args)
+
+    assert deadlines == [4102444800.0]
+    assert set(report) == {
+        "schema",
+        "generated_at",
+        "window",
+        "sections",
+        "live_pressure",
+        "system_generation",
+        "storage",
+        "below",
+    }
+    assert all(entry["available"] for entry in report["sections"].values())
+
+    late = cli.collect_report(
+        cli.parse_args(["--format", "json", "--section", "overview", "--deadline", "1"])
+    )
+    assert "live_pressure" not in late and "below" not in late
+    assert late["sections"]["below"] == {
+        "available": False,
+        "observed_at": None,
+        "degradation": "omitted: caller deadline reached",
+    }
+
+
+def test_optional_probes_get_only_the_remaining_time(monkeypatch) -> None:
+    monkeypatch.delenv("SINNIX_OBSERVE_BELOW_CGROUP_TSV", raising=False)
+    monkeypatch.delenv("SINNIX_OBSERVE_BELOW_PROCESS_TSV", raising=False)
+    timeouts = []
+
+    class Dump:
+        ok = True
+        stdout = ""
+
+    monkeypatch.setattr(
+        below, "run", lambda _argv, timeout: timeouts.append(timeout) or Dump()
+    )
+    soon = util.time.time() + 3
+    out = below.collect_below("10 min ago", "10 min", 5, False, soon)
+    assert len(timeouts) == 2 and all(0 < t < 3 for t in timeouts)
+    assert "omitted" not in out
+
+    timeouts.clear()
+    out = below.collect_below("10 min ago", "10 min", 5, False, 1.0)
+    assert timeouts == []
+    assert out["omitted"] == ["cgroup", "process"]
+    assert out["gaps"] == [
+        "below.history.cgroup.omitted",
+        "below.history.process.omitted",
+    ]
+    assert util.probe_timeout(4, None) == 4
+
+
+def test_gateway_section_reads_only_the_agentctl_snapshot(monkeypatch) -> None:
+    monkeypatch.setattr(
+        cli, "collect_below", lambda *a, **k: pytest.fail("below history read")
+    )
+    monkeypatch.setattr(
+        cli, "collect_agent_gateway", lambda limit: {"available": True, "limit": limit}
+    )
+    report = cli.collect_report(
+        cli.parse_args(["--format", "json", "--section", "gateway", "--limit", "3"])
+    )
+    assert report["agent_gateway"] == {"available": True, "limit": 3}
+
+
+def test_compiler_cache_is_its_own_section(monkeypatch) -> None:
+    monkeypatch.setattr(
+        cli, "compiler_cache", lambda: {"available": True, "targets": 2}
+    )
+    monkeypatch.setattr(
+        cli, "collect_storage", lambda *a, **k: pytest.fail("storage collected")
+    )
+    report = cli.collect_report(
+        cli.parse_args(["--format", "json", "--section", "compiler_cache"])
+    )
+    assert report["compiler_cache"] == {"available": True, "targets": 2}

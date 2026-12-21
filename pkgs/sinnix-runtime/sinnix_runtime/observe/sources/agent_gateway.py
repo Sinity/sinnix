@@ -20,11 +20,8 @@ def _snapshot(limit: int) -> dict[str, Any]:
     return AgentCtlClient(command).snapshot(limit)
 
 
-def collect_agent_gateway(
-    limit: int = 20, below: dict[str, Any] | None = None
-) -> dict[str, Any]:
-    """Read the owner projection. `below` remains caller-compatible input."""
-    _ = below
+def collect_agent_gateway(limit: int = 20) -> dict[str, Any]:
+    """Read the owner projection."""
     bounded_limit = max(1, min(limit, 100))
     try:
         snapshot = _snapshot(bounded_limit)

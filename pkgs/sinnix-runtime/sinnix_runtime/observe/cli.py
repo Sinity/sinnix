@@ -20,13 +20,14 @@ from .sources.chrome import collect_chrome_io
 from .sources.generation import collect_system_generation
 from .sources.polylogue import collect_polylogue_status
 from .sources.pressure import collect_blocked_tasks, collect_pressure
-from .sources.storage import collect_storage
+from .sources.storage import collect_storage, compiler_cache
 from .sources.systemd import (
     collect_current_units,
     collect_resource_slices,
     collect_runtime_inventory,
     collect_systemd_units,
 )
+from .util import probe_timeout
 
 DEFAULT_BEGIN = os.environ.get("SINNIX_OBSERVE_BEGIN", "10 min ago")
 DEFAULT_DURATION = os.environ.get("SINNIX_OBSERVE_DURATION", "10 min")
@@ -84,37 +85,83 @@ def _page(rows: list[dict[str, Any]], args: argparse.Namespace) -> dict[str, Any
     }
 
 
+def _collect_sections(
+    report: dict[str, Any],
+    collectors: list[tuple[str, Any]],
+    deadline: float | None,
+) -> None:
+    """Collect each section independently; one failing or late section
+    leaves the others and is reported in `sections`."""
+    report["sections"] = {}
+    for key, collector in collectors:
+        if probe_timeout(0, deadline) is None:
+            report["sections"][key] = {
+                "available": False,
+                "observed_at": None,
+                "degradation": "omitted: caller deadline reached",
+            }
+            continue
+        try:
+            report[key] = collector()
+            if isinstance(report[key], dict) and report[key].get("available") is False:
+                raise RuntimeError(
+                    report[key].get("reason")
+                    or ", ".join(report[key].get("gaps", []))
+                    or "collector unavailable"
+                )
+            report["sections"][key] = {
+                "available": True,
+                "observed_at": utc_ts(),
+                "degradation": None,
+            }
+        except Exception as error:
+            report["sections"][key] = {
+                "available": False,
+                "observed_at": None,
+                "degradation": str(error)[:240],
+            }
+
+
 def collect_report(args: argparse.Namespace) -> dict[str, Any]:
     section = getattr(args, "section", None)
-    if section is not None and section != "overview":
+    deadline = getattr(args, "deadline", None)
+    if section is not None:
         report = _report_header(args)
         if section == "current":
-            report["sections"] = {}
-            for key, collector in (
-                ("live_pressure", lambda: collect_pressure(args.offline)),
-                ("systemd_units", lambda: collect_current_units(args.offline)),
-                ("runtime_inventory", lambda: collect_runtime_inventory(args.offline)),
-            ):
-                try:
-                    report[key] = collector()
-                    if (
-                        isinstance(report[key], dict)
-                        and report[key].get("available") is False
-                    ):
-                        raise RuntimeError(
-                            report[key].get("reason") or "collector unavailable"
-                        )
-                    report["sections"][key] = {
-                        "available": True,
-                        "observed_at": utc_ts(),
-                        "degradation": None,
-                    }
-                except Exception as error:
-                    report["sections"][key] = {
-                        "available": False,
-                        "observed_at": None,
-                        "degradation": str(error)[:240],
-                    }
+            _collect_sections(
+                report,
+                [
+                    ("live_pressure", lambda: collect_pressure(args.offline)),
+                    ("systemd_units", lambda: collect_current_units(args.offline)),
+                    (
+                        "runtime_inventory",
+                        lambda: collect_runtime_inventory(args.offline),
+                    ),
+                ],
+                deadline,
+            )
+        elif section == "overview":
+            # Cheap current readings first; Below history is the optional
+            # probe and gets only the time left before the caller's deadline.
+            _collect_sections(
+                report,
+                [
+                    ("live_pressure", lambda: collect_pressure(args.offline)),
+                    ("system_generation", collect_system_generation),
+                    ("storage", lambda: collect_storage(args.offline, deadline)),
+                    (
+                        "below",
+                        lambda: collect_below(
+                            args.since,
+                            args.duration,
+                            args.limit,
+                            args.offline,
+                            deadline,
+                        ),
+                    ),
+                ],
+                deadline,
+            )
         elif section == "generation":
             report["system_generation"] = collect_system_generation()
         elif section == "pressure":
@@ -122,7 +169,11 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
         elif section == "blocked_tasks":
             report["blocked_tasks"] = _page(collect_blocked_tasks(args.offline), args)
         elif section == "storage":
-            report["storage"] = collect_storage(args.offline)
+            report["storage"] = collect_storage(args.offline, deadline)
+        elif section == "compiler_cache":
+            report["compiler_cache"] = (
+                {"offline": True} if args.offline else compiler_cache()
+            )
         elif section == "units":
             report["systemd_units"] = _page(collect_systemd_units(args.offline), args)
         elif section == "slices":
@@ -131,16 +182,18 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
             )
         elif section == "runtime_inventory":
             report["runtime_inventory"] = collect_runtime_inventory(args.offline)
-        elif section in {"gateway", "browser", "workloads"}:
-            below = collect_below(args.since, args.duration, args.limit, args.offline)
-            if section == "gateway":
-                report["agent_gateway"] = collect_agent_gateway(args.limit, below)
-            elif section == "browser":
+        elif section == "gateway":
+            report["agent_gateway"] = collect_agent_gateway(args.limit)
+        elif section in {"browser", "workloads"}:
+            below = collect_below(
+                args.since, args.duration, args.limit, args.offline, deadline
+            )
+            if section == "browser":
                 report["chrome_io"] = collect_chrome_io(args.offline, below, args.limit)
             else:
                 systemd_units = collect_systemd_units(args.offline)
                 polylogue = collect_polylogue_status()
-                gateway = collect_agent_gateway(args.limit, below)
+                gateway = collect_agent_gateway(args.limit)
                 workload_rows = build_workload_rows(
                     systemd_units, polylogue, below
                 ) + build_gateway_rows(gateway, below)
@@ -171,13 +224,13 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
 
     pressure = collect_pressure(args.offline)
     blocked = collect_blocked_tasks(args.offline)
-    storage = collect_storage(args.offline)
+    storage = collect_storage(args.offline, deadline)
     systemd_units = collect_systemd_units(args.offline)
     slices = collect_resource_slices(args.offline)
     polylogue = collect_polylogue_status()
-    below = collect_below(args.since, args.duration, args.limit, args.offline)
+    below = collect_below(args.since, args.duration, args.limit, args.offline, deadline)
     chrome_io = collect_chrome_io(args.offline, below, args.limit)
-    gateway = collect_agent_gateway(args.limit, below)
+    gateway = collect_agent_gateway(args.limit)
     system_generation = collect_system_generation()
     workload_rows = build_workload_rows(
         systemd_units, polylogue, below
@@ -222,6 +275,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             "pressure",
             "blocked_tasks",
             "storage",
+            "compiler_cache",
             "units",
             "slices",
             "runtime_inventory",
@@ -231,6 +285,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             "workloads",
         ],
         help="Collect one JSON report section without running unrelated collectors",
+    )
+    parser.add_argument(
+        "--deadline",
+        type=float,
+        help="Unix time by which the caller needs the report; optional probes "
+        "get only the time left and are reported as omitted when none is",
     )
     parser.add_argument(
         "--offline",

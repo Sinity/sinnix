@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from .artifacts import ArtifactService
@@ -22,14 +23,10 @@ class ObserveService:
     }
     _SECTION_OPERATIONS = {
         "overview": (
-            "schema",
-            "generated_at",
-            "window",
+            "sections",
             "live_pressure",
             "system_generation",
-            "gaps_summary",
             "storage",
-            "sources",
             "below",
         ),
         "pressure": ("live_pressure",),
@@ -55,9 +52,14 @@ class ObserveService:
     def _collect_report(
         self, operation: str, cursor: int = 0, page_limit: int = 100
     ) -> dict[str, Any]:
+        timeout_seconds = 20
         result = self.execution.run(
             [
                 self.config.observe_command,
+                # The collector gives optional probes only the time left
+                # before this call's timeout and reports what it omitted.
+                "--deadline",
+                str(time.time() + timeout_seconds),
                 "--format",
                 "json",
                 "--limit",
@@ -73,7 +75,7 @@ class ObserveService:
                 route=OwnerRoute(
                     "machine-observe", EnvironmentProfile.USER_BUS_OPTIONAL
                 ),
-                timeout_seconds=20,
+                timeout_seconds=timeout_seconds,
                 max_stdout_bytes=self._collector_bound(),
             ),
         )

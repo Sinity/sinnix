@@ -1,4 +1,5 @@
-"""Mount/discard/iostat collector."""
+"""Mount/discard/iostat collector, and the separately requested compiler
+cache sizes (a recursive walk, too slow for an overview)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from sinnix_lib.process import run
 from sinnix_lib.values import read_text
 
 from ..runtime_inventory import monitored_mount_paths, polylogue_archive
+from ..util import probe_timeout
 from .systemd import systemctl_show
 
 
@@ -53,7 +55,7 @@ def compiler_cache(root: Path | None = None) -> dict[str, Any]:
     }
 
 
-def collect_storage(offline: bool) -> dict[str, Any]:
+def collect_storage(offline: bool, deadline: float | None = None) -> dict[str, Any]:
     if offline:
         return {"offline": True, "mounts": [], "discard_queues": []}
     mounts = []
@@ -138,11 +140,16 @@ def collect_storage(offline: bool) -> dict[str, Any]:
             )
 
     iostat = ""
+    omitted = []
     if os.environ.get("SINNIX_OBSERVE_IOSTAT", "1") != "0":
-        iostat = run(["iostat", "-xz", "1", "2"], timeout=4).stdout
+        timeout = probe_timeout(4, deadline)
+        if timeout is None:
+            omitted.append("iostat_xz")
+        else:
+            iostat = run(["iostat", "-xz", "1", "2"], timeout=timeout).stdout
 
     return {
-        "compiler_cache": compiler_cache(),
+        "omitted": omitted,
         "fstrim_timer": systemctl_show("fstrim.timer"),
         "fstrim_service": systemctl_show("fstrim.service"),
         "mounts": mounts,

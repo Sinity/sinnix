@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import anyio
@@ -721,23 +722,27 @@ def test_machine_query_requests_owner_selected_section(
         ),
     )
 
+    before = time.time()
     result = runtime.observe.machine_query("units")
+    after = time.time()
 
     assert result["available"] is True
-    assert calls == [
-        [
-            runtime.config.observe_command,
-            "--format",
-            "json",
-            "--limit",
-            "20",
-            "--section",
-            "units",
-            "--cursor",
-            "0",
-            "--page-limit",
-            "100",
-        ]
+    # The collector learns the caller's own timeout as a wall-clock deadline.
+    [command] = calls
+    assert command[1] == "--deadline"
+    assert before + 20 <= float(command[2]) <= after + 20
+    assert [command[0], *command[3:]] == [
+        runtime.config.observe_command,
+        "--format",
+        "json",
+        "--limit",
+        "20",
+        "--section",
+        "units",
+        "--cursor",
+        "0",
+        "--page-limit",
+        "100",
     ]
 
 
