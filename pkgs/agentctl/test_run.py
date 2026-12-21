@@ -2761,10 +2761,11 @@ def test_measurement_only_considers_admitted_units(monkeypatch, config):
             )
 
         monkeypatch.setattr(run, "_systemctl", show)
-        return run._running_work_ends_soon(host)
+        return run._running_work_drains_in(host)
 
-    assert ends()
-    assert ends("49min 59s")
-    assert not ends("49min 59s", "50min 1s")
-    assert not ends("infinity")
+    # Units started at 100 s; now is 1300 s.
+    assert ends() == 0
+    assert ends("49min 59s") == 1799
+    assert ends("49min 59s", "50min 1s") is None
+    assert ends("infinity") is None
 

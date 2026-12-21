@@ -181,7 +181,7 @@ def test_a_measurement_behind_a_long_job_leaves_other_builds_running(
             announce=lambda _text: None,
             directory=tmp_path,
             poll_seconds=0.01,
-            may_gate=ends_soon.is_set,
+            drain_seconds=lambda: 0.0 if ends_soon.is_set() else None,
             recheck_seconds=0.02,
         ) as admitted:
             assert admitted
@@ -299,3 +299,65 @@ def test_job_views_show_a_wrapper_waiting_before_its_command(
     # A wrapper that exited no longer reads as waiting.
     assert job_queries.phase_of(task) == "running"
 
+
+
+def test_short_jobs_pass_a_measurement_still_waiting_for_the_drain(
+    tmp_path: Path,
+) -> None:
+    # Job 22899 (7 s) waited behind measurement 22778, which held the gate
+    # while it was itself still waiting for running work to drain.
+    order: list[str] = []
+    running = threading.Event()
+    release = threading.Event()
+
+    def held(role, expected=0.0, drain=lambda: 10.0):
+        return exclusion.held(
+            role,
+            cancelled=lambda: False,
+            announce=lambda _text: None,
+            directory=tmp_path,
+            poll_seconds=0.01,
+            drain_seconds=drain,
+            expected_seconds=lambda: expected,
+        )
+
+    def long_job():
+        with held("yields") as admitted:
+            assert admitted
+            running.set()
+            release.wait(5)
+            order.append("long finished")
+
+    def measure():
+        with held("exclusive") as admitted:
+            assert admitted
+            order.append("measure started")
+            time.sleep(0.1)
+            order.append("measure finished")
+
+    def job(name, expected):
+        with held("yields", expected) as admitted:
+            assert admitted
+            order.append(name + " started")
+
+    threads = [threading.Thread(target=long_job)]
+    threads[0].start()
+    assert running.wait(5)
+    threads.append(threading.Thread(target=measure))
+    threads[1].start()
+    while not (tmp_path / "measure-drain").exists():
+        time.sleep(0.01)
+    # Ends (at twice its median) before the 10 s drain: passes. Would end
+    # after it: waits for the drain, then the short-job gap lets it go first.
+    short = threading.Thread(target=job, args=("short", 2.0))
+    late = threading.Thread(target=job, args=("too long for the drain", 6.0))
+    short.start()
+    late.start()
+    short.join(5)
+    assert order == ["short started"]
+    release.set()
+    for thread in (*threads, late):
+        thread.join(10)
+    assert order.index("long finished") < order.index("too long for the drain started")
+    assert order.index("long finished") < order.index("measure started")
+    assert not (tmp_path / "measure-drain").exists()

@@ -22,12 +22,18 @@ Waiting prefers the measurement, within a bound. A second lock, the gate, is
 taken exclusively by a waiting measure job and briefly shared by a starting
 build, so a steady stream of builds cannot starve a measurement: once a
 measure job holds the gate, new builds wait behind it. It takes the gate only
-when every running yielding job is due to end soon (`may_gate`, judged by
-the units' explicit deadlines): behind a job that may run for hours (a Borg
+when every running yielding job is due to end soon (`drain_seconds`, judged
+by the units' explicit deadlines): behind a job that may run for hours (a Borg
 seed, a corpus rebuild, anything without a deadline) the measurement waits without
 the gate, takes the host whenever it is clear, and the other pools keep
 admitting work. Otherwise one waiting measurement would hold every new build
 and test for as long as the longest running job.
+
+While a gated measurement waits for that drain it has not started measuring,
+so it publishes when the drain ends (`measure-drain`): a waiting job whose
+median runtime is short passes the gate if twice that median ends before
+then. It cannot delay the measurement, which still waits for every share to
+end and then runs alone.
 
 A measurement that finds the host free first lets the yielding jobs already
 waiting for it, whose measured median runtime is short (`SHORT_SECONDS`),
@@ -187,14 +193,14 @@ def held(
     directory: Path | None = None,
     poll_seconds: float = POLL_SECONDS,
     nested: bool = False,
-    may_gate: Callable[[], bool] = lambda: True,
+    drain_seconds: Callable[[], float | None] = lambda: 0.0,
     recheck_seconds: float = GATE_RECHECK_SECONDS,
     expected_seconds: Callable[[], float] = lambda: 0,
 ) -> Iterator[bool]:
     """Hold the role's side of the measurement lock; yield False if cancelled first.
 
-    A measurement takes the gate once `may_gate()` says the running work will
-    drain soon; until then it takes the main lock only when nothing holds it.
+    A measurement takes the gate once `drain_seconds()` says when the running
+    work will drain (None: not within the horizon); until then it takes the main lock only when nothing holds it.
     A waiting job asks `expected_seconds()` (its median runtime, 0 when
     unknown) once, for its ticket; a job admitted at once never does.
     """
@@ -207,7 +213,9 @@ def held(
     gate = os.open(root / "measure-gate.lock", os.O_RDWR | os.O_CREAT, 0o600)
     main = os.open(root / "measure.lock", os.O_RDWR | os.O_CREAT, 0o600)
     defer_list = root / "measure-defer"
+    drain_file = root / "measure-drain"
     mine: Path | None = None
+    expected: float | None = None
     tickets = contextlib.ExitStack()
     try:
         started = time.monotonic()
@@ -233,9 +241,13 @@ def held(
                         asked is None or now - asked >= recheck_seconds
                     ):
                         asked = now
-                        draining = may_gate()
+                        drain = drain_seconds()
+                        draining = drain is not None
                     if draining and not gated:
                         gated = _try(gate, fcntl.LOCK_EX)
+                        if gated:
+                            # Short jobs ending before the drain may pass.
+                            drain_file.write_text(f"{time.time() + drain}")
                     acquired = _try(main, fcntl.LOCK_EX)
                     if acquired and deferred is None and short:
                         # The host is free: the short jobs already waiting go
@@ -248,7 +260,10 @@ def held(
             elif nested:
                 acquired = _try(main, fcntl.LOCK_SH)
             else:
-                passing = mine is not None and mine.name in _deferred(defer_list)
+                passing = mine is not None and (
+                    mine.name in _deferred(defer_list)
+                    or _ends_before_drain(drain_file, expected or 0)
+                )
                 acquired = (passing or _try(gate, fcntl.LOCK_SH)) and _try(
                     main, fcntl.LOCK_SH
                 )
@@ -258,8 +273,9 @@ def held(
             if not measuring:
                 fcntl.flock(gate, fcntl.LOCK_UN)
                 if mine is None and not nested:
+                    expected = expected_seconds()
                     mine = tickets.enter_context(
-                        ticket(root, "measure-wait-", f"{expected_seconds():g}")
+                        ticket(root, "measure-wait-", f"{expected:g}")
                     )
             if not waited:
                 waited = True
@@ -279,13 +295,29 @@ def held(
         tickets.close()
         if deferred is not None:
             defer_list.unlink(missing_ok=True)
+        if measuring:
+            drain_file.unlink(missing_ok=True)  # measuring now: nothing passes
         yield True
     finally:
         tickets.close()
         if measuring and deferred is not None:
             defer_list.unlink(missing_ok=True)
+        if measuring and gated:
+            drain_file.unlink(missing_ok=True)
         os.close(main)
         os.close(gate)
+
+
+def _ends_before_drain(path: Path, expected: float) -> bool:
+    """Whether a short job run now ends, at twice its median, before the drain
+    a waiting measurement published."""
+    if not 0 < expected <= SHORT_SECONDS:
+        return False
+    try:
+        until = float(path.read_text())
+    except (OSError, ValueError):
+        return False
+    return time.time() + 2 * expected <= until
 
 
 def _deferred(path: Path) -> set[str]:

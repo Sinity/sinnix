@@ -162,21 +162,24 @@ def cancel_marker_for(log_path: object) -> Path:
     return _sibling(log_path, ".cancel")
 
 
-def _running_work_ends_soon(config: Any) -> bool:
-    """Only launched services can delay a measurement, never queued wrappers."""
+def _running_work_drains_in(config: Any) -> float | None:
+    """Seconds until every launched yielding unit reaches its deadline, or
+    None when one may run past the gate horizon (no deadline, unreadable).
+    Only launched services can delay a measurement, never queued wrappers."""
     patterns = [
         f"{UNIT_PREFIX}-{unit_pool(pool)}-*.service"
         for pool, role in config.pool_measurement.items()
         if role == exclusion.YIELDS
     ]
     if not patterns:
-        return True
+        return 0.0
     raw = _systemctl(
         "show", "-p", "RuntimeMaxUSec,ExecMainStartTimestampMonotonic", *patterns
     )
     if raw is None:
-        return False
-    horizon = time.monotonic() + exclusion.GATE_HORIZON_SECONDS
+        return None
+    now = time.monotonic()
+    latest = now
     # RuntimeMaxSec is set in whole seconds. systemctl prints a compound span.
     factors = {"s": 1, "min": 60, "h": 3600, "d": 86400, "w": 604800}
     for unit in raw.strip().split("\n\n"):
@@ -186,16 +189,16 @@ def _running_work_ends_soon(config: Any) -> bool:
             continue
         span = fields.get("RuntimeMaxUSec", "")
         if not start.isdecimal() or not span:
-            return False
+            return None
         end = int(start) / 1_000_000
         for token in span.split():
             part = re.fullmatch(r"(\d+)(s|min|h|d|w)", token)
             if part is None:
-                return False
+                return None
             end += int(part[1]) * factors[part[2]]
-        if end > horizon:
-            return False
-    return True
+        latest = max(latest, end)
+    remaining = latest - now
+    return remaining if remaining <= exclusion.GATE_HORIZON_SECONDS else None
 
 
 def _marker_targets(marker: Path, attempt: int) -> bool:
@@ -963,7 +966,7 @@ def _admit(
         cancelled=lambda: _marker_targets(marker, launch["attempt"]),
         announce=announce,
         nested=nested,
-        may_gate=lambda: _running_work_ends_soon(config),
+        drain_seconds=lambda: _running_work_drains_in(config),
         expected_seconds=expected_seconds,
     ) as admitted:
         yield _Admission(start, role, nested, bool(admitted))
