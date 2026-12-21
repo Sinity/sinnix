@@ -1,4 +1,7 @@
-"""Readers of the owner-published agentctl job snapshot and lane views."""
+"""Bounded reader of the owner-published agentctl job snapshot.
+
+Job operations (list, get, cancel, retry) stay at AgentCTL itself.
+"""
 
 from __future__ import annotations
 
@@ -60,66 +63,8 @@ class AgentCtlClient:
             raise AgentCtlError("agentctl job snapshot has invalid job rows")
         return value
 
-    def list(self) -> list[dict[str, Any]]:
-        value = self._call((self.command, "--json", "job", "list"))
-        if not isinstance(value, list) or any(
-            not isinstance(job, dict) for job in value
-        ):
-            raise AgentCtlError("agentctl job list did not print a job array")
-        return value
-
-    def get(self, task_id: str | int, *, job_id: str | None = None) -> dict[str, Any]:
-        return self._job_response(
-            (
-                "job",
-                "get",
-                str(task_id),
-                *(("--job-id", job_id) if job_id else ()),
-            )
-        )
-
-    def cancel(
-        self,
-        task_id: str | int,
-        *,
-        job_id: str | None = None,
-        expected_attempt: int | None = None,
-    ) -> dict[str, Any]:
-        return self._job_response(
-            (
-                "job",
-                "cancel",
-                str(task_id),
-                *(("--job-id", job_id) if job_id else ()),
-                *(
-                    ("--expected-attempt", str(expected_attempt))
-                    if expected_attempt is not None
-                    else ()
-                ),
-            )
-        )
-
-    def retry(self, task_id: str | int, *, job_id: str | None = None) -> dict[str, Any]:
-        """Restart a job that ended without success, in place."""
-        return self._job_response(
-            (
-                "job",
-                "retry",
-                str(task_id),
-                *(("--job-id", job_id) if job_id else ()),
-            )
-        )
-
-    def _job_response(self, arguments: Sequence[str]) -> dict[str, Any]:
-        value = self._call((self.command, "--json", *arguments))
-        if not isinstance(value, dict) or not isinstance(
-            value.get("task_id"), (int, str)
-        ):
-            raise AgentCtlError("agentctl job response has no job ID")
-        return value
-
-    def _call(self, argv: Sequence[str], *, timeout: float | None = None) -> Any:
-        deadline = self.timeout_seconds if timeout is None else timeout
+    def _call(self, argv: Sequence[str]) -> Any:
+        deadline = self.timeout_seconds
         if self.runner is None:
             # agentctl starts native clients of its own. End the whole probe
             # before closing pipes, so cancellation cannot orphan those clients.

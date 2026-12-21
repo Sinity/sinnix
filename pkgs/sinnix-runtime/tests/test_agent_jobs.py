@@ -109,38 +109,10 @@ def test_snapshot_reads_one_bounded_owner_projection() -> None:
     assert snapshot["omitted"]["terminal"] == 100
 
 
-@pytest.mark.parametrize("value", [{"jobs": []}, ["not-a-job"], "x"])
-def test_list_rejects_anything_but_a_job_array(value: object) -> None:
-    client = AgentCtlClient(
-        "fixture-agentctl", runner=lambda *_args, **_kwargs: response(value)
-    )
-    with pytest.raises(AgentCtlError, match="job array"):
-        client.list()
-
-
 def test_snapshot_requires_owner_metadata_and_bounded_rows() -> None:
     client = AgentCtlClient(runner=lambda *_a, **_k: response({"jobs": []}))
     with pytest.raises(AgentCtlError, match="bounded job document"):
         client.snapshot()
-
-
-def test_get_and_cancel_require_a_job_object_with_an_id() -> None:
-    calls: list[list[str]] = []
-
-    def runner(command, **_kwargs):
-        calls.append(command)
-        return response({"task_id": int(command[-1]), "phase": "running"})
-
-    client = AgentCtlClient("fixture-agentctl", runner=runner)
-    assert client.get(3)["task_id"] == 3
-    assert client.cancel("3")["task_id"] == 3
-    assert calls == [
-        ["fixture-agentctl", "--json", "job", "get", "3"],
-        ["fixture-agentctl", "--json", "job", "cancel", "3"],
-    ]
-    bare = AgentCtlClient(runner=lambda *_a, **_k: response({"phase": "running"}))
-    with pytest.raises(AgentCtlError, match="no job ID"):
-        bare.get(3)
 
 
 def test_oversized_rejected_or_malformed_responses_are_typed_failures() -> None:
@@ -148,37 +120,16 @@ def test_oversized_rejected_or_malformed_responses_are_typed_failures() -> None:
         ["agentctl"], 0, stdout="x" * (MAX_RESPONSE_BYTES + 1)
     )
     with pytest.raises(AgentCtlError, match="protocol bound"):
-        AgentCtlClient(runner=lambda *_a, **_k: oversized).list()
+        AgentCtlClient(runner=lambda *_a, **_k: oversized).snapshot()
     rejected = subprocess.CompletedProcess(["agentctl"], 1, stdout="[]")
     with pytest.raises(AgentCtlError, match="rejected"):
-        AgentCtlClient(runner=lambda *_a, **_k: rejected).list()
+        AgentCtlClient(runner=lambda *_a, **_k: rejected).snapshot()
     malformed = subprocess.CompletedProcess(["agentctl"], 0, stdout="{")
     with pytest.raises(AgentCtlError, match="malformed"):
-        AgentCtlClient(runner=lambda *_a, **_k: malformed).list()
+        AgentCtlClient(runner=lambda *_a, **_k: malformed).snapshot()
 
     def missing(*_a, **_k):
         raise FileNotFoundError("agentctl")
 
     with pytest.raises(AgentCtlError, match="unavailable"):
-        AgentCtlClient(runner=missing).list()
-
-
-def test_cancel_pins_launch_and_attempt_at_the_owner():
-    calls = []
-    client = AgentCtlClient(
-        runner=lambda command, **_: calls.append(command) or response({"task_id": 7})
-    )
-    client.cancel(7, job_id="launch-fixture", expected_attempt=2)
-    assert calls == [
-        [
-            "agentctl",
-            "--json",
-            "job",
-            "cancel",
-            "7",
-            "--job-id",
-            "launch-fixture",
-            "--expected-attempt",
-            "2",
-        ]
-    ]
+        AgentCtlClient(runner=missing).snapshot()
