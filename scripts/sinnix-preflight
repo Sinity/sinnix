@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Run read-only reboot and switch safety checks before changing generations
-# runtimeInputs: bash coreutils findutils gawk jq pueue
+# runtimeInputs: bash coreutils findutils gawk gnugrep jq pueue
 set -euo pipefail
 
 mode="${1:-}"
@@ -10,9 +10,13 @@ case "$mode" in
   *) echo "Usage: sinnix-preflight reboot|switch" >&2; exit 2 ;;
 esac
 
+# Exit status: 75 when any check reports BLOCK (unless SINNIX_PREFLIGHT_FORCE=1),
+# otherwise 0. WARN lines, including checks that could not observe their
+# subject, are for the operator to read; they never change the status.
+
 home_root="${SINNIX_PREFLIGHT_HOME_ROOT:-/home/sinity}"
 var_root="${SINNIX_PREFLIGHT_VARLIB_ROOT:-/var/lib}"
-persist_prefixes="${SINNIX_PREFLIGHT_PERSISTED_PREFIXES:-/persist:/realm}"
+sys_root="${SINNIX_PREFLIGHT_SYS_ROOT:-/sys}"
 min_nix_kib="${SINNIX_PREFLIGHT_MIN_NIX_FREE_KB:-5242880}"
 force="${SINNIX_PREFLIGHT_FORCE:-${SINNIX_REBUILD_SKIP_PRESSURE_PREFLIGHT:-0}}"
 worst=0
@@ -33,32 +37,32 @@ report() {
   return 0
 }
 
-is_persisted() {
-  local path prefix
-  IFS=: read -ra prefixes <<<"$persist_prefixes"
-  for prefix in "${prefixes[@]}"; do
-    case "$1" in
-      "$prefix"|"$prefix"/*) return 0 ;;
-    esac
-  done
-  return 1
-}
-
+# Persisted state is bind-mounted from /persist (modules/persistence.nix), a
+# different filesystem, so `find -xdev` sees only what the root rollback at
+# the next boot discards. Size is only a review hint: a small file can be
+# the unique one and a large one a disposable cache.
 scan_unpersisted() {
-  local root path bytes newest=0 count=0
+  local root path bytes largest=0 count=0 errors failed=0
+  errors="$(mktemp)"
   for root in "$home_root" "$var_root"; do
     [ -d "$root" ] || continue
     while IFS= read -r -d '' path; do
-      is_persisted "$path" && continue
       bytes="$(stat -c '%s' "$path" 2>/dev/null || echo 0)"
       count=$((count + 1))
-      [ "$bytes" -gt "$newest" ] && newest="$bytes"
-    done < <(find "$root" -xdev -type f -size +100M -print0 2>/dev/null)
+      [ "$bytes" -gt "$largest" ] && largest="$bytes"
+    done < <(find "$root" -xdev -type f -size +100M -print0 2>>"$errors")
+    wait "$!" || true
   done
+  # find reports each unreadable directory on its own line.
+  failed="$(grep -c . "$errors" || true)"
+  rm -f "$errors"
   if [ "$count" -gt 0 ]; then
-    report 2 unpersisted-valuables "$count large unpersisted files; largest=$newest bytes" "move state under a declared persistence or realm bind before reboot"
+    report 1 unpersisted-files "$count files over 100 MiB outside persistence; largest=$largest bytes" "review them; persist anything the next boot must keep"
   else
-    report 0 unpersisted-valuables "no large unpersisted files found"
+    report 0 unpersisted-files "no files over 100 MiB outside persistence"
+  fi
+  if [ "$failed" -gt 0 ]; then
+    report 1 unpersisted-scan "incomplete: $failed paths unreadable as $(id -un)" "run as root for a complete scan"
   fi
 }
 
@@ -92,10 +96,9 @@ check_generation() {
 
 check_nvidia() {
   local loaded userspace
-  loaded="${SINNIX_PREFLIGHT_NVIDIA_MODULE_VERSION:-}"
-  [ -n "$loaded" ] || loaded="$(awk -F: '/Module version/ {gsub(/[[:space:]]/, "", $2); print $2}' /proc/driver/nvidia/version 2>/dev/null || true)"
-  userspace="${SINNIX_PREFLIGHT_NVIDIA_USERSPACE_VERSION:-}"
-  [ -n "$userspace" ] || userspace="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 || true)"
+  loaded=
+  read -r loaded <"$sys_root/module/nvidia/version" 2>/dev/null || true
+  userspace="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 || true)"
   if [ -z "$loaded" ] || [ -z "$userspace" ]; then
     report 1 nvidia-pairing "module=${loaded:-unavailable}, userspace=${userspace:-unavailable}"
   elif [ "$loaded" != "$userspace" ]; then
@@ -120,15 +123,21 @@ check_snapshot() {
 }
 
 check_work() {
-  local jobs
-  jobs="$(pueue status --json 2>/dev/null | jq '[.tasks[] | select(.status == "Running" or (.status | type == "object" and has("Running")))] | length' 2>/dev/null || echo 0)"
-  if [ "$jobs" -gt 0 ]; then
-    report 1 live-work "agentctl_jobs=${jobs}"
+  local status running
+  if ! status="$(pueue status --json 2>&1)"; then
+    report 1 live-work "queue unavailable: ${status//$'\n'/ }"
+    return 0
+  fi
+  if ! running="$(jq -r '[.tasks[] | select(.status == "Running" or (.status | type == "object" and has("Running"))) | .group] | "\(length) \(group_by(.) | map("\(.[0])=\(length)") | join(","))"' <<<"$status" 2>&1)"; then
+    report 1 live-work "queue state unreadable: ${running//$'\n'/ }"
+    return 0
+  fi
+  if [ "${running%% *}" -gt 0 ]; then
+    report 1 live-work "running pueue tasks in $(id -un)'s queue: ${running#* }"
   else
-    report 0 live-work "no running agentctl jobs"
+    report 0 live-work "no running tasks in $(id -un)'s pueue queue"
   fi
 }
-
 
 if [ "$mode" = reboot ]; then
   scan_unpersisted
@@ -158,7 +167,7 @@ else
   # generation, so neither could report anything that blocks.
 fi
 
-if [ "$mode" = switch ] && [ "$worst" -ge 2 ] && [ "$force" != 1 ]; then
+if [ "$worst" -ge 2 ] && [ "$force" != 1 ]; then
   exit 75
 fi
 exit 0
