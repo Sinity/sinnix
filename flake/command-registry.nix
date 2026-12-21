@@ -456,33 +456,26 @@ let
 
     ${pkgs.tmux}/bin/tmux new-session -d -s "$session" "env ZDOTDIR=\$HOME HOME=\$HOME ${pkgs.zsh}/bin/zsh -i"
 
-    wait_for() {
-      pattern="$1"
-      timeout_secs="$2"
-      start="$(${pkgs.coreutils}/bin/date +%s)"
-      while true; do
-        ${pkgs.tmux}/bin/tmux capture-pane -pt "$session" > "$transcript"
-        if ${pkgs.gnugrep}/bin/grep -qE "$pattern" "$transcript"; then
-          return 0
-        fi
-
-        now="$(${pkgs.coreutils}/bin/date +%s)"
-        if [ $((now - start)) -ge "$timeout_secs" ]; then
-          echo "Timed out waiting for pattern: $pattern" >&2
-          cat "$transcript" >&2
-          exit 1
-        fi
-
-        ${pkgs.coreutils}/bin/sleep 0.2
-      done
+    fail() {
+      echo "$1" >&2
+      ${pkgs.tmux}/bin/tmux capture-pane -pt "$session" > "$transcript" || true
+      cat "$transcript" >&2
+      exit 1
     }
 
-    ${pkgs.tmux}/bin/tmux send-keys -t "$session" 'print READY' Enter
-    wait_for 'READY' 10
-
-    ${pkgs.tmux}/bin/tmux send-keys -t "$session" ':env' Enter
-    wait_for 'TOOL CONFIGURATION' 10
-    wait_for 'debug requests' 10
+    # The interactive shell reports a property of its managed configuration,
+    # then signals a tmux channel; neither the report nor the signal appears
+    # in the typed input.
+    channel="$session-done"
+    ${pkgs.tmux}/bin/tmux send-keys -t "$session" \
+      "print -r -- \"managed-aliases=\''${+aliases[ll]}\"; ${pkgs.tmux}/bin/tmux wait-for -S $channel" Enter
+    if ! ${pkgs.coreutils}/bin/timeout 10 ${pkgs.tmux}/bin/tmux wait-for "$channel"; then
+      fail "Timed out waiting for the interactive shell"
+    fi
+    ${pkgs.tmux}/bin/tmux capture-pane -pt "$session" > "$transcript"
+    if ! ${pkgs.gnugrep}/bin/grep -qx 'managed-aliases=1' "$transcript"; then
+      fail "The interactive shell did not load its managed aliases"
+    fi
 
     printf 'terminal smoke ok\n' > "$artifact_dir/summary.txt"
     echo "Host terminal smoke passed."

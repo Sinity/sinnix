@@ -353,7 +353,7 @@ class RunInput(MutationControls):
     )
     wait: bool = Field(
         default=True,
-        description="Wait for the completion sentinel, or for at_prompt when kitty reports it.",
+        description="Wait for this command's completion sentinel.",
     )
     timeout_seconds: int = Field(default=60, ge=1, le=3_600)
     capture_exit_status: bool = Field(
@@ -367,7 +367,8 @@ class RunResult(GatewayModel):
     kitty_id: int
     command: str
     completed: bool = Field(
-        description="The completion sentinel appeared, or kitty reported at_prompt, within the timeout."
+        description="This command's completion sentinel appeared within the timeout. "
+        "false means unknown: still running, or its sentinel is not on screen."
     )
     exit_status: int | None = Field(
         default=None,
@@ -375,7 +376,7 @@ class RunResult(GatewayModel):
     )
     output: str | None = Field(
         default=None,
-        description="Last-command output when kitty reports it; otherwise screen text around the completion sentinel.",
+        description="Screen text, without the sentinel, when the command completed.",
     )
     cwd: str | None = None
     duration_seconds: float | None = None
@@ -402,14 +403,20 @@ def _run(runtime: Runtime, inp: RunInput) -> RunResult:
     command = inp.command if isinstance(inp.command, str) else shlex.join(inp.command)
     if not command.strip():
         raise ProtocolError("invalid_request", "command is empty")
-    # Captured kitty shells disable prompt marks, so at_prompt/last_cmd_output
-    # are not a reliable completion signal. A visible sentinel is.
+    # Captured kitty shells disable prompt marks, so at_prompt cannot tell
+    # whether this command finished; a prompt may predate it. Only a sentinel
+    # carrying this run's id and its exit status counts. The brace group keeps
+    # the command's own syntax (a trailing `;`, `&` or comment) intact; its
+    # echo shows `%s`, never digits, so the echo cannot match.
     inject_sentinel = inp.wait or inp.capture_exit_status
     marker_id = uuid.uuid4().hex[:12] if inject_sentinel else None
     line = command
     if marker_id is not None:
-        line = f"{command}; printf '\\n{_DONE_MARKER}{marker_id}:%s__\\n' \"$?\""
+        line = (
+            f"{{ {command}\n}}; printf '\\n{_DONE_MARKER}{marker_id}:%s__\\n' \"$?\""
+        )
     started = time.monotonic()
+    deadline = started + inp.timeout_seconds
     _owner_call(
         lambda: runtime.terminals.action(
             "run", {"match": f"id:{kitty_id}", "command": line}
@@ -418,41 +425,27 @@ def _run(runtime: Runtime, inp: RunInput) -> RunResult:
     completed = False
     output: str | None = None
     exit_status: int | None = None
-    terminal: Terminal | None = None
     if inp.wait:
-        time.sleep(0.2)
+        assert marker_id is not None
         while True:
-            terminal = _refresh(runtime, kitty_id)
-            if terminal is None:
-                raise ProtocolError(
-                    "not_found", "terminal disappeared while running the command"
-                )
             screen = _capture(runtime, kitty_id, "screen", False)
-            if marker_id is not None:
-                status = _marker_status(screen, marker_id)
-                if status is not None:
-                    completed = True
-                    exit_status = status
-                    output = _strip_marker(screen, marker_id)
-                    break
-            if terminal.at_prompt:
-                completed = True
+            status = _marker_status(screen, marker_id)
+            if time.monotonic() > deadline:
+                # Observed after the deadline: evidence, not completion.
                 break
-            if time.monotonic() - started >= inp.timeout_seconds:
+            if status is not None:
+                completed, exit_status = True, status
+                output = _strip_marker(screen, marker_id)
                 break
-            time.sleep(0.3)
-        if output is None:
-            last = _capture(runtime, kitty_id, "last_cmd_output", False)
-            if marker_id is not None:
-                status = _marker_status(last, marker_id)
-                if status is not None:
-                    exit_status = status
-                    completed = True
-                    output = _strip_marker(last, marker_id)
-            if output is None:
-                output = last if last.strip() else None
-    else:
-        terminal = _refresh(runtime, kitty_id)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.3, remaining))
+    terminal = _refresh(runtime, kitty_id)
+    if inp.wait and terminal is None:
+        raise ProtocolError(
+            "not_found", "terminal disappeared while running the command"
+        )
     return RunResult(
         ref=ref,
         kitty_id=kitty_id,

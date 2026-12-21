@@ -123,7 +123,7 @@ def fake_terminals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "    payload = json.loads(STATE.read_text()) if STATE.exists() else {}\n"
         "    found = re.search(r'__SINNIX_DONE:([0-9a-f]+):%s__', payload.get('command', ''))\n"
         "    marker = found.group(1) if found else None\n"
-        "    if extent == 'last_cmd_output' and match == 'id:7' and marker:\n"
+        "    if extent == 'screen' and match == 'id:7' and marker:\n"
         "        print(f'hello\\n__SINNIX_DONE:{marker}:3__')\n"
         "    elif extent == 'screen' and match == 'id:13' and marker:\n"
         "        print(f'prompt\\nhello\\n__SINNIX_DONE:{marker}:0__')\n"
@@ -264,7 +264,7 @@ def test_send_run_and_wait(tmp_path, monkeypatch) -> None:
     assert data["cwd"] == "/realm/project/sinnix" and data["duration_seconds"] >= 0
     run_vector = [c for c in commands(captured) if c[0] == "run"][0]
     assert run_vector[:3] == ["run", "--match", "id:7"] and run_vector[-1].startswith(
-        "git status --short; printf"
+        "{ git status --short\n}; printf"
     )
 
     busy = structured(
@@ -361,7 +361,56 @@ def test_run_completes_from_sentinel_when_not_at_prompt(tmp_path, monkeypatch) -
     assert "hello" in data["output"]
     assert "__SINNIX_DONE:" not in data["output"]
     run_vector = [c for c in commands(captured) if c[0] == "run"][0]
-    assert run_vector[-1].startswith("printf hello; printf")
+    assert run_vector[-1].startswith("{ printf hello\n}; printf")
+
+
+def test_run_at_a_prompt_without_its_sentinel_is_unknown(
+    tmp_path, monkeypatch
+) -> None:
+    """Red if a prompt that may predate the command counts as its completion."""
+    server, _ = fake_terminals(tmp_path, monkeypatch)
+    ran = structured(
+        call(
+            server,
+            "terminals.run",
+            {
+                "target": {"kitty_id": 11},
+                "command": "true",
+                "timeout_seconds": 1,
+                "idempotency_key": "r-prompt",
+            },
+        )
+    )["data"]
+    assert ran["terminal"]["at_prompt"] is True
+    assert ran["completed"] is False and ran["exit_status"] is None
+
+
+@pytest.mark.parametrize("command", ["true &", "true;", "true # note"])
+def test_run_keeps_the_command_syntax_before_its_sentinel(
+    tmp_path, monkeypatch, command: str
+) -> None:
+    """Red if the appended sentinel turns a valid command line into a syntax error."""
+    import re
+    import subprocess
+
+    server, captured = fake_terminals(tmp_path, monkeypatch)
+    structured(
+        call(
+            server,
+            "terminals.run",
+            {
+                "target": {"kitty_id": 13},
+                "command": command,
+                "wait": False,
+                "capture_exit_status": True,
+                "idempotency_key": "r-syntax",
+            },
+        )
+    )
+    line = [c for c in commands(captured) if c[0] == "run"][0][-1]
+    shown = subprocess.run(["sh", "-c", line], capture_output=True, text=True)
+    assert shown.returncode == 0, shown.stderr
+    assert re.fullmatch(r"\n__SINNIX_DONE:[0-9a-f]+:0__\n", shown.stdout)
 
 
 def test_focus_and_open(tmp_path, monkeypatch) -> None:
