@@ -1,5 +1,6 @@
 # Upstream Linux packages rely on an external updater. Nix supplies the runtime;
-# the launcher owns writable releases on /realm and checks at every launch.
+# the launcher owns writable releases on /realm, checks at every launch and
+# removes releases that are neither current nor running.
 {
   lib,
   pkgs,
@@ -127,6 +128,28 @@ let
       fi
       rm -rf -- "$stage"
       trap - EXIT
+      # Each update leaves a ~1.6 GB bundle behind. Keep the current release
+      # and any release a running process was started from; older bundles
+      # are the vendor's packages and can be downloaded again.
+      releases=$(realpath "$state/releases")
+      keep=" $(basename "$(readlink "$state/current")") "
+      for exe in /proc/[0-9]*/exe; do
+        target=$(readlink "$exe" 2>/dev/null) || continue
+        case "$target" in
+          "$releases"/*)
+            in_use=''${target#"$releases"/}
+            keep+="''${in_use%%/*} "
+            ;;
+        esac
+      done
+      for release_dir in "$releases"/*/; do
+        [ -d "$release_dir" ] || continue
+        release_name=$(basename "$release_dir")
+        if [[ "$keep" != *" $release_name "* ]]; then
+          rm -rf -- "${releases:?}/$release_name"
+          echo "ChatGPT removed superseded release $release_name" >&2
+        fi
+      done
       flock -u 9
       exec 9>&-
       if [ "''${1:-}" = --update-only ]; then

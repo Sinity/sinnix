@@ -253,6 +253,9 @@ mkFeatureModule {
               After = [ graphical ];
               PartOf = [ graphical ];
               Requisite = [ graphical ];
+              # A switch must not close the open app; a new launcher takes
+              # effect at its next start.
+              X-RestartIfChanged = false;
             };
             Service = {
               Type = "exec";
