@@ -295,6 +295,26 @@ def test_component_failures_are_carried_and_make_the_answer_degraded(
     assert "session_lineage" in (product.reason or "")
 
 
+def test_degraded_outcome_names_what_the_owner_says_is_missing(tmp_path, monkeypatch):
+    """Polylogue's status answer says `degraded` and lists its gaps in
+    `missing`. Without them the client sees a degraded part and no reason."""
+    _, runtime, _ = make_server(tmp_path, monkeypatch)
+    runtime.mcp_broker = Broker(
+        {
+            "outcome": "degraded",
+            "missing": ["1 file is stored but not parsed yet"],
+            "value": {"caught_up": False},
+        }
+    )
+    result = anyio.run(
+        owner_fixture,
+        runtime,
+        products.CampaignInput(project={"project": "fixture"}, roots=["fixture-1"]),
+    )
+    assert result.product.availability == "degraded"
+    assert result.product.reason == "1 file is stored but not parsed yet"
+
+
 def test_native_campaign_current_receipts_do_not_promote_acceptance(
     tmp_path, monkeypatch
 ):

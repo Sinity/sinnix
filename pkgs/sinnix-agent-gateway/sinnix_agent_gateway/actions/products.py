@@ -165,6 +165,10 @@ async def owner_product(
         reason = "; ".join(
             f"{name}: {detail}" for name, detail in sorted(failures.items())
         )
+    missing = data.get("missing")
+    if availability == "degraded" and not reason and isinstance(missing, list):
+        # Polylogue states what a degraded answer lacks in `missing`.
+        reason = "; ".join(str(item) for item in missing) or None
     return OwnerProduct(
         owner=owner,
         availability=availability,
