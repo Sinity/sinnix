@@ -947,3 +947,31 @@ def test_network_samples_can_be_found_by_interface_with_an_index(tmp_path) -> No
     assert any("USING COVERING INDEX network_sample_interface_observed_at" in row[-1]
                or "USING INDEX network_sample_interface_observed_at" in row[-1]
                for row in plan), plan
+
+
+def test_default_route_reads_the_interface_and_gateway(tmp_path) -> None:
+    collector = _collector()
+    table = tmp_path / "route"
+    table.write_text(
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+        "wg0\t0000A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n"
+        "enp6s0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n"
+    )
+    assert collector.default_route(table) == ("enp6s0", "192.168.1.1")
+    table.write_text("Iface\tDestination\tGateway \tFlags\n")
+    assert collector.default_route(table) is None
+    assert collector.default_route(tmp_path / "missing") is None
+
+
+def test_network_probe_without_default_route_records_the_gap(monkeypatch) -> None:
+    collector = _collector()
+    monkeypatch.setattr(collector, "default_route", lambda: None)
+    monkeypatch.setattr(collector, "parse_ping", lambda _ip: {"loss": 0})
+    monkeypatch.setattr(collector, "ethtool_value", lambda *_: pytest.fail("no interface to query"))
+    monkeypatch.setattr(
+        collector, "run", lambda *_a, **_k: SimpleNamespace(error="x", stdout="", returncode=1)
+    )
+    row = collector.network_probe("host", "boot", do_bloat=False)
+    assert row["interface"] == "" and row["gateway_ip"] == ""
+    assert json.loads(row["ping_json"])["gateway"] is None
+    assert "network.no_default_route" in json.loads(row["gap_codes_json"])

@@ -40,8 +40,6 @@ SAMPLE_INTERVAL_SEC = 10.0
 # below-comparable resolution.
 SERVICE_INTERVAL_SEC = 10.0
 NETWORK_INTERVAL_SEC = 300.0
-NETWORK_INTERFACE = "enp4s0"
-NETWORK_GATEWAY = "192.168.1.1"
 # Minimum seconds between the 10 MB bufferbloat download probes.
 BUFFERBLOAT_INTERVAL_SEC = 1800.0
 # The dedicated NVML sampler (power, temperature, utilisation, clocks).
@@ -1710,13 +1708,42 @@ def ethtool_value(dev: str, pattern: str) -> str | None:
     return match.group(1) if match else None
 
 
+def default_route(route_table: Path = Path("/proc/net/route")) -> tuple[str, str] | None:
+    """The interface and gateway of the IPv4 default route, read at probe time.
+
+    These were constants, and the NIC's predictable name follows its PCI
+    position: it changed from enp6s0 to enp4s0 and back, after which every
+    probe measured an interface that no longer existed.
+    """
+    try:
+        lines = route_table.read_text(encoding="utf-8").splitlines()[1:]
+    except OSError:
+        return None
+    for line in lines:
+        fields = line.split()
+        # Destination 0.0.0.0 with RTF_UP|RTF_GATEWAY; the gateway is a
+        # little-endian hex IPv4 address.
+        if len(fields) >= 4 and fields[1] == "00000000" and int(fields[3], 16) & 0x3 == 0x3:
+            gateway = ".".join(str(byte) for byte in bytes.fromhex(fields[2])[::-1])
+            return fields[0], gateway
+    return None
+
+
 def network_probe(
-    host: str, boot_id: str | None, interface: str, gateway: str, *, do_bloat: bool
+    host: str,
+    boot_id: str | None,
+    *,
+    do_bloat: bool,
+    route: tuple[str, str] | None = None,
 ) -> dict[str, object]:
     gaps: list[str] = []
     observed_at = now_iso()
+    route = route or default_route()
+    if route is None:
+        gaps.append("network.no_default_route")
+    interface, gateway = route or ("", "")
     ping = {
-        "gateway": parse_ping(gateway),
+        "gateway": parse_ping(gateway) if gateway else None,
         "cloudflare": parse_ping("1.1.1.1"),
         "google": parse_ping("8.8.8.8"),
         "cdn": parse_ping("104.16.0.1"),
@@ -1751,7 +1778,7 @@ def network_probe(
                 except subprocess.TimeoutExpired:
                     curl_proc.kill()
 
-    iface_root = Path("/sys/class/net") / interface / "statistics"
+    iface_root = Path("/sys/class/net") / (interface or "-") / "statistics"
     iface = {}
     for key in (
         "rx_bytes",
@@ -1767,10 +1794,11 @@ def network_probe(
     if not iface_root.exists():
         gaps.append("network.interface_missing")
 
-    speed = int_or_none(ethtool_value(interface, r"Speed:\s*([0-9]+)"))
-    duplex = ethtool_value(interface, r"Duplex:\s*(\w+)") or "unknown"
-    link = ethtool_value(interface, r"Link detected:\s*(\w+)") or "unknown"
-    nic = {"speed_mbps": speed or 0, "duplex": duplex, "link": link}
+    nic = {"speed_mbps": 0, "duplex": "unknown", "link": "unknown"}
+    if interface:
+        nic["speed_mbps"] = int_or_none(ethtool_value(interface, r"Speed:\s*([0-9]+)")) or 0
+        nic["duplex"] = ethtool_value(interface, r"Duplex:\s*(\w+)") or "unknown"
+        nic["link"] = ethtool_value(interface, r"Link detected:\s*(\w+)") or "unknown"
 
     tcp_line = ""
     try:
@@ -2343,8 +2371,6 @@ def collect(args: argparse.Namespace) -> int:
                 network_probe(
                     args.host,
                     read_text("/proc/sys/kernel/random/boot_id"),
-                    NETWORK_INTERFACE,
-                    NETWORK_GATEWAY,
                     do_bloat=True,
                 ),
             )
@@ -2496,13 +2522,7 @@ def collect(args: argparse.Namespace) -> int:
                     BUFFERBLOAT_INTERVAL_SEC > 0
                     and sample_start - last_bloat >= BUFFERBLOAT_INTERVAL_SEC
                 )
-                network_row = network_probe(
-                    args.host,
-                    boot_id,
-                    NETWORK_INTERFACE,
-                    NETWORK_GATEWAY,
-                    do_bloat=do_bloat,
-                )
+                network_row = network_probe(args.host, boot_id, do_bloat=do_bloat)
                 if do_bloat:
                     last_bloat = sample_start
                 next_network = sample_start + NETWORK_INTERVAL_SEC
