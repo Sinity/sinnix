@@ -198,6 +198,14 @@ def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeyp
         {"type": "last-prompt"},
     )
     assert agents.state(owner, text="> ") == "idle"
+    # Compacting an idle session leaves it idle.
+    _append(
+        path,
+        {"type": "system", "subtype": "compact_boundary"},
+        {"type": "user", "isCompactSummary": True, "message": {"content": "This session is being continued"}},
+        {"type": "system", "subtype": "informational"},
+    )
+    assert agents.state(owner, text="> ") == "idle"
     # A new prompt starts a turn; interrupting it ends that turn.
     _append(path, {"type": "user", "message": {"content": "Next one."}})
     assert agents.state(owner, text="> ") == "working"

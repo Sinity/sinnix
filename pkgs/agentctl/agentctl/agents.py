@@ -161,7 +161,9 @@ def _claude_turn(record) -> str | None:
     """Whether a Claude Code record ends a turn ("idle"), belongs to one in
     progress ("active"), or says neither (None)."""
     kind = record.get("type")
-    if record.get("isSidechain") or record.get("isMeta"):
+    # Compaction (also while idle) writes a boundary and a summary as a user
+    # message; neither starts or ends a turn, so the record before decides.
+    if record.get("isSidechain") or record.get("isMeta") or record.get("isCompactSummary"):
         return None
     if kind == "system":
         # The CLI writes the turn's duration once the turn, hooks included,
