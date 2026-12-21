@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 from typing import Any
 
 from sinnix_runtime import status
@@ -33,7 +34,7 @@ HEALTH_MIXED: dict[str, Any] = {
 
 def compose(**overrides: Any) -> dict[str, Any]:
     arguments: dict[str, Any] = {
-        "list_units": lambda: UNITS,
+        "list_units": lambda: {"missing": [], "units": UNITS},
         "read_health": lambda: HEALTH_MIXED,
         "bd_head": lambda: {"available": False},
         "read_delivery": lambda: {},
@@ -60,25 +61,50 @@ def failing_runner(*_args: Any, **_kwargs: Any):
 # --------------------------------------------------------------------------
 
 
-def test_list_failed_units_reads_both_managers() -> None:
+def test_list_failed_units_reads_both_managers_concurrently() -> None:
     calls = []
+    both_started = threading.Barrier(2, timeout=5)
 
     def runner(argv, **_kwargs):
         calls.append(argv)
+        # Neither manager waits for the other: each read only returns once
+        # both have started.
+        both_started.wait()
         rows = [
             {"unit": "a.service", "active": "failed", "sub": "failed"},
             {"unit": "b.service", "active": "activating", "sub": "start"},
         ]
         return subprocess.CompletedProcess(argv, 0, json.dumps(rows), "")
 
-    units = status.list_failed_units(runner)
-    assert [u["manager"] for u in units] == ["system", "user"]
-    assert {u["unit"] for u in units} == {"a.service"}
-    assert "--user" in calls[1] and "--user" not in calls[0]
+    read = status.list_failed_units(runner)
+    assert read["missing"] == []
+    assert [u["manager"] for u in read["units"]] == ["system", "user"]
+    assert {u["unit"] for u in read["units"]} == {"a.service"}
+    assert sum("--user" in argv for argv in calls) == 1
 
 
-def test_list_failed_units_unavailable_when_no_manager_answers() -> None:
-    assert status.list_failed_units(failing_runner) is None
+def test_list_failed_units_names_the_manager_that_did_not_answer() -> None:
+    def runner(argv, **_kwargs):
+        if "--user" in argv:
+            raise subprocess.TimeoutExpired(argv, status.SYSTEMCTL_TIMEOUT)
+        return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+    assert status.list_failed_units(runner) == {"missing": ["user"], "units": []}
+    assert status.list_failed_units(failing_runner)["missing"] == ["system", "user"]
+
+
+def test_one_silent_manager_is_partial_never_healthy() -> None:
+    data = compose(
+        list_units=lambda: {"missing": ["user"], "units": []},
+        read_health=lambda: {"capture:webhistory": {"status": "healthy"}},
+    )
+    assert data["system"]["status"] == "partial"
+    assert "user systemd manager did not answer" in data["system"]["summary"]
+    assert "healthy" not in data["system"]["summary"]
+    assert status.render_attention(data) == (
+        "Machine needs attention (`sinnix status` for detail):\n"
+        "- systemd user manager did not answer; its failed units are unknown\n"
+    )
 
 
 def test_system_verdict_reports_attention_for_bad_units() -> None:
@@ -164,9 +190,16 @@ def test_compose_with_units_health_and_beads() -> None:
 
 
 def test_compose_without_systemd_keeps_health() -> None:
-    data = compose(list_units=lambda: None)
+    data = compose(
+        list_units=lambda: {"missing": ["system", "user"], "units": []},
+        read_health=lambda: {"capture:webhistory": {"status": "healthy"}},
+    )
     assert data["system"]["status"] == "unavailable"
-    assert data["capture_freshness"]["total"] == 3
+    assert data["capture_freshness"]["total"] == 1
+    # Failing lanes still decide the verdict when systemd is silent.
+    data = compose(list_units=lambda: {"missing": ["system", "user"], "units": []})
+    assert data["system"]["status"] == "attention"
+    assert "2 health lanes failing" in data["system"]["summary"]
 
 
 def test_compose_no_beads_workspace() -> None:
@@ -248,3 +281,24 @@ def test_attention_block_lists_problems_and_is_empty_when_healthy() -> None:
         "desktop_delivery": {"status": "ok"},
     }
     assert status.render_attention(healthy) == ""
+
+
+def test_attention_writes_recorded_evidence_before_reading_systemd(
+    monkeypatch, capsys
+) -> None:
+    """A caller that stops waiting on a slow systemd keeps the stored
+    health evidence, because it was written first."""
+    monkeypatch.setattr(status, "current_state", lambda: HEALTH_MIXED)
+    monkeypatch.setattr(status, "desktop_delivery", lambda: {})
+
+    def slow_systemd():
+        assert "health lane stale: capture:mpris" in capsys.readouterr().out
+        return {"missing": ["system"], "units": []}
+
+    monkeypatch.setattr(status, "list_failed_units", slow_systemd)
+    assert status.main(["--attention"]) == 0
+    out = capsys.readouterr().out
+    assert "Machine needs attention" not in out
+    assert out == (
+        "- systemd system manager did not answer; its failed units are unknown\n"
+    )

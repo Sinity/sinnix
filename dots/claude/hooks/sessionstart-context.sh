@@ -9,7 +9,9 @@
 #      failed or stuck units, failing health lanes, undelivered desktop
 #      notices, and the services that are down on purpose (so a fresh session
 #      does not report an intentional outage as a finding). Silent when the
-#      machine is healthy.
+#      machine is healthy. It reads both systemd managers concurrently and
+#      writes recorded health evidence before them, so a cut-off read still
+#      shows that evidence and says live unit status is unknown.
 #   3. Sinex: its own verdict and reasons when it is not healthy, the reason
 #      its status could not be read, and sources that recorded something in
 #      the last two hours. Names, states and times only, never captured
@@ -48,7 +50,10 @@ fi
 
 if [ "$source" = startup ] || [ "$source" = clear ]; then
   if command -v sinnix >/dev/null 2>&1; then
-    timeout 4s sinnix status --attention >"$work/outages" 2>/dev/null &
+    {
+      timeout 4s sinnix status --attention >"$work/outages" 2>/dev/null
+      echo $? >"$work/outages.status"
+    } &
   fi
   if [ "${SINEX_SESSIONSTART_RECALL:-1}" != 0 ] && command -v sinexctl >/dev/null 2>&1; then
     timeout "${SINEX_SESSIONSTART_RECALL_TIMEOUT_SECS:-4}s" sinexctl --json status >"$work/sinex" 2>/dev/null &
@@ -59,6 +64,10 @@ wait
 
 brief=$(jq -r '.hookSpecificOutput.additionalContext // empty' "$work/brief" 2>/dev/null || true)
 outages=$(cat "$work/outages" 2>/dev/null || true)
+if [ "$(cat "$work/outages.status" 2>/dev/null)" = 124 ]; then
+  [ -n "$outages" ] || outages="Machine needs attention (\`sinnix status\` for detail):"
+  outages+=$'\n- systemd did not answer within 4s; failed units are unknown'
+fi
 sinex=$(jq -r --argjson hours "${SINEX_SESSIONSTART_RECALL_HOURS:-2}" --argjson limit "${SINEX_SESSIONSTART_RECALL_LIMIT:-8}" '
   def epoch: sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601;
   (now - $hours * 3600) as $since

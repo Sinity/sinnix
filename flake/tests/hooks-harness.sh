@@ -322,6 +322,26 @@ esac
 test "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"compact"}' |
   jq -r '.hookSpecificOutput.additionalContext')" = BRIEF
 
+# A systemd read cut off by the shared deadline keeps the recorded health
+# evidence already written and says the live unit status is unknown.
+cat >"$test_root/bin/sinnix" <<EOF
+#!$test_root/bin/bash
+printf '%s\n' '- health lane failed: fixture'
+exec sleep 10
+EOF
+chmod +x "$test_root/bin/sinnix"
+block=$(PATH="$test_root/bin" SINEX_SESSIONSTART_RECALL=0 \
+  run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}' |
+  jq -r '.hookSpecificOutput.additionalContext')
+case $block in
+*"health lane failed: fixture"$'\n'"- systemd did not answer within 4s"*) ;;
+*)
+  echo "session-start dropped recorded health on a slow systemd read: $block" >&2
+  exit 1
+  ;;
+esac
+rm "$test_root/bin/sinnix"
+
 # Work in another checkout brings that checkout's instructions once, from its
 # root down to the touched directory; the startup chain and a file identical
 # to the global instructions are not repeated. Both clients run the hook.

@@ -14,6 +14,7 @@ import json
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -28,48 +29,57 @@ SYSTEMCTL_TIMEOUT = 3.0
 BD_TIMEOUT = 8.0
 BD_HEAD_LIMIT = 5
 TITLE_MAX = 88
+MANAGERS = ("system", "user")
+
+
+def _failed_units_of(
+    manager: str, runner: Callable[..., subprocess.CompletedProcess]
+) -> list[dict[str, Any]] | None:
+    argv = ["systemctl", *(["--user"] if manager == "user" else [])]
+    argv += ["list-units", "--all", "--state=failed", "--output=json", "--no-pager"]
+    try:
+        result = runner(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=SYSTEMCTL_TIMEOUT,
+            check=False,
+        )
+        rows = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    return [
+        {
+            "unit": row.get("unit"),
+            "manager": manager,
+            "active_state": row.get("active"),
+            "sub_state": row.get("sub"),
+        }
+        for row in rows
+        if isinstance(row, dict) and row.get("active") == "failed"
+    ]
 
 
 def list_failed_units(
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> list[dict[str, Any]] | None:
-    """Failed units from both managers, or None if neither answered."""
-    units: list[dict[str, Any]] = []
-    answered = False
-    for manager in ("system", "user"):
-        argv = ["systemctl", *(["--user"] if manager == "user" else [])]
-        argv += [
-            "list-units",
-            "--all",
-            "--state=failed",
-            "--output=json",
-            "--no-pager",
-        ]
-        try:
-            result = runner(
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=SYSTEMCTL_TIMEOUT,
-                check=False,
+) -> dict[str, Any]:
+    """Failed units per manager. The two managers are independent, so they
+    are read concurrently and share one deadline; a manager that did not
+    answer is listed in `missing`, never read as having no failures."""
+    with ThreadPoolExecutor(max_workers=len(MANAGERS)) as pool:
+        answers = dict(
+            zip(
+                MANAGERS,
+                pool.map(lambda manager: _failed_units_of(manager, runner), MANAGERS),
+                strict=True,
             )
-            rows = json.loads(result.stdout) if result.returncode == 0 else None
-        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
-            rows = None
-        if not isinstance(rows, list):
-            continue
-        answered = True
-        units.extend(
-            {
-                "unit": row.get("unit"),
-                "manager": manager,
-                "active_state": row.get("active"),
-                "sub_state": row.get("sub"),
-            }
-            for row in rows
-            if isinstance(row, dict) and row.get("active") == "failed"
         )
-    return units if answered else None
+    return {
+        "missing": [manager for manager, rows in answers.items() if rows is None],
+        "units": [unit for rows in answers.values() for unit in rows or []],
+    }
 
 
 # Lane statuses that mean something is wrong now, as opposed to "unknown"
@@ -93,8 +103,10 @@ def desktop_delivery(path: Path | None = None) -> dict[str, Any]:
 def system_verdict(
     units: list[dict[str, Any]],
     lanes: list[dict[str, Any]] | None = None,
+    missing: list[str] | tuple[str, ...] = (),
 ) -> tuple[str, str]:
-    """(status, one-line summary) -- the three-second read."""
+    """(status, one-line summary) -- the three-second read. A manager that
+    did not answer makes the verdict partial, never healthy."""
     failed = [u for u in units if u.get("active_state") == "failed"]
     problems: list[str] = []
     if failed:
@@ -107,8 +119,18 @@ def system_verdict(
         problems.append(
             f"{len(lanes)} health lane{'s' if len(lanes) != 1 else ''} failing ({names})"
         )
+    unread = (
+        f"The {' and '.join(missing)} systemd manager"
+        f"{'s' if len(missing) != 1 else ''} did not answer; "
+        "failed units there are unknown."
+        if missing
+        else ""
+    )
     if problems:
-        return "attention", "Needs attention: " + "; ".join(problems) + "."
+        summary = "Needs attention: " + "; ".join(problems) + "."
+        return "attention", f"{summary} {unread}".strip()
+    if missing:
+        return ("unavailable" if len(missing) == len(MANAGERS) else "partial"), unread
     return "healthy", "The system is healthy."
 
 
@@ -121,7 +143,7 @@ def _since(value: Any) -> str | None:
 
 def capture_freshness(keys: dict[str, Any] | None) -> dict[str, Any]:
     """Counts plus the non-healthy list from the health sweep's state
-    (capture/payload/publisher/service/socket/mount keys alike)."""
+    (capture/payload/publisher/service/mount keys alike)."""
     if not isinstance(keys, dict) or not keys:
         return {"available": False}
     non_healthy = sorted(
@@ -188,33 +210,46 @@ def bd_ready_head(
     return {"available": True, "total": len(items), "ready": head}
 
 
+def stored_state(
+    read_health: Callable[[], dict[str, Any]] = current_state,
+    read_delivery: Callable[[], dict[str, Any]] = desktop_delivery,
+) -> dict[str, Any]:
+    """What the health sweep and the notifier already recorded."""
+    return {
+        "schema": SCHEMA,
+        "generated_at": utc_ts(),
+        "desktop_delivery": read_delivery(),
+        "capture_freshness": capture_freshness(read_health()),
+    }
+
+
+def add_systemd(
+    data: dict[str, Any],
+    list_units: Callable[[], dict[str, Any]] = list_failed_units,
+) -> dict[str, Any]:
+    read = list_units()
+    status, summary = system_verdict(
+        read["units"], failing_lanes(data["capture_freshness"]), read["missing"]
+    )
+    data["system"] = {
+        "status": status,
+        "summary": summary,
+        "missing_managers": read["missing"],
+        "failed_units": [u for u in read["units"] if u["active_state"] == "failed"],
+    }
+    return data
+
+
 def compose(
     *,
-    list_units: Callable[[], list[dict[str, Any]] | None] = list_failed_units,
+    list_units: Callable[[], dict[str, Any]] = list_failed_units,
     read_health: Callable[[], dict[str, Any]] = current_state,
     bd_head: Callable[[], dict[str, Any]] = bd_ready_head,
     read_delivery: Callable[[], dict[str, Any]] = desktop_delivery,
 ) -> dict[str, Any]:
-    units = list_units()
-
-    result: dict[str, Any] = {"schema": SCHEMA, "generated_at": utc_ts()}
-    freshness = capture_freshness(read_health())
-    result["desktop_delivery"] = read_delivery()
-    if units is None:
-        result["system"] = {
-            "status": "unavailable",
-            "summary": "systemd did not answer for either manager",
-        }
-    else:
-        status, summary = system_verdict(units, failing_lanes(freshness))
-        result["system"] = {
-            "status": status,
-            "summary": summary,
-            "failed_units": [u for u in units if u["active_state"] == "failed"],
-        }
-    result["capture_freshness"] = freshness
-    result["beads"] = bd_head()
-    return result
+    data = add_systemd(stored_state(read_health, read_delivery), list_units)
+    data["beads"] = bd_head()
+    return data
 
 
 def _truncate(text: Any, width: int = TITLE_MAX) -> str:
@@ -260,9 +295,10 @@ def render_human(data: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_attention(data: dict[str, Any]) -> str:
-    """The machine part of the session-start context: only what needs
-    attention, one line each; empty when the machine is healthy."""
+ATTENTION_HEADER = "Machine needs attention (`sinnix status` for detail):"
+
+
+def stored_attention_lines(data: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     delivery = data.get("desktop_delivery") or {}
     if delivery.get("status") == "failed":
@@ -270,20 +306,40 @@ def render_attention(data: dict[str, Any]) -> str:
             f"- desktop notices failing since {delivery.get('at', '?')} "
             "(alerts are not reaching the operator)"
         )
-    system = data.get("system") or {}
-    if system.get("status") == "unavailable":
-        lines.append(f"- {system.get('summary')}")
-    for unit in system.get("failed_units") or []:
-        lines.append(f"- unit failed: {unit.get('unit')} ({unit.get('manager')})")
     for row in failing_lanes(data.get("capture_freshness") or {}):
         since = f" (since {row['since']})" if row.get("since") else ""
         lines.append(f"- health lane {row['status']}: {row['key']}{since}")
-    if not lines:
-        return ""
-    return (
-        "\n".join(["Machine needs attention (`sinnix status` for detail):", *lines])
-        + "\n"
+    return lines
+
+
+def systemd_attention_lines(data: dict[str, Any]) -> list[str]:
+    system = data.get("system") or {}
+    lines = [
+        f"- unit failed: {unit.get('unit')} ({unit.get('manager')})"
+        for unit in system.get("failed_units") or []
+    ]
+    lines.extend(
+        f"- systemd {manager} manager did not answer; its failed units are unknown"
+        for manager in system.get("missing_managers") or []
     )
+    return lines
+
+
+def render_attention(data: dict[str, Any]) -> str:
+    """The machine part of the session-start context: only what needs
+    attention, one line each; empty when the machine is healthy."""
+    lines = stored_attention_lines(data) + systemd_attention_lines(data)
+    return "\n".join([ATTENTION_HEADER, *lines]) + "\n" if lines else ""
+
+
+def _write_attention(lines: list[str], header_written: bool) -> bool:
+    if not lines:
+        return header_written
+    if not header_written:
+        sys.stdout.write(ATTENTION_HEADER + "\n")
+    sys.stdout.write("\n".join(lines) + "\n")
+    sys.stdout.flush()
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -302,10 +358,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.attention:
-        data = compose(bd_head=lambda: {"available": False})
-        text = render_attention(data)
-        if text:
-            sys.stdout.write(text)
+        # Recorded evidence is written first, so a caller that stops waiting
+        # for systemd still has it.
+        data = stored_state(current_state, desktop_delivery)
+        written = _write_attention(stored_attention_lines(data), False)
+        add_systemd(data, list_failed_units)
+        _write_attention(systemd_attention_lines(data), written)
         return 0
 
     data = compose()

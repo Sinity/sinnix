@@ -43,7 +43,7 @@ def test_health_transition_carries_the_utc_grammar(tmp_path: Path) -> None:
 
 def test_status_stamps_the_same_grammar() -> None:
     generated = status.compose(
-        list_units=lambda: None,
+        list_units=lambda: {"missing": ["system", "user"], "units": []},
         read_health=lambda: {},
         bd_head=lambda: {"available": False},
     )["generated_at"]
