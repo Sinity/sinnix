@@ -1130,7 +1130,7 @@ def test_launch_and_get_expose_the_bound_descriptor_not_the_workspace_descriptor
         )
         assert "environment" not in started
         assert "synthetic-private-value" not in captured.out + captured.err
-        timeout_text = "computed at admission"
+        timeout_text = "no runtime deadline"
         assert "descriptor" not in captured.err
         # Each distinct path is named once; the workspace only when it differs.
         assert ("workspace " in captured.err) == (checkout != root)

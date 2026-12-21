@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from datetime import UTC, datetime
 
 import pytest
 from agentctl import agents, build_output, operator_view, owners, style
@@ -220,7 +221,10 @@ def test_jobs_table_moves_cwd_under_the_row(width, monkeypatch):
         for n in range(3)
     ]
     monkeypatch.setenv("COLUMNS", str(width))
-    text = operator_view.Output(as_json=False).jobs_table(rows)
+    output = operator_view.Output(as_json=False)
+    # Ages are relative to the clock: pin it so the age column stays fixed.
+    output.now = datetime(2026, 9, 5, 1, 0, tzinfo=UTC)
+    text = output.jobs_table(rows)
     assert widest(text) <= width
     for row in rows:
         assert any(row["path"] in line for line in text.split("\n"))
