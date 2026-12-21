@@ -311,8 +311,13 @@ returns only new log bytes.
 - **Sessions.** `mcp.tools` discovers Polylogue products; `mcp.call` invokes them.
 - **Current project context.** `context.compose` with `project.overview` or
   `project.triage`, and `projects.context`, read Git, the configured current
-  Beads authority and one bounded AgentCTL job page directly. Each component
-  records its coverage, revision, errors and immutable snapshot reference.
+  Beads authority, one bounded AgentCTL job page and the live engineering
+  owners whose terminals work in one of the project's Git checkouts. Owners
+  are interactive CLIs, not queued jobs: no active job does not mean nobody
+  is working. The job component is complete when every active job is
+  returned; finished history stays paged under `terminal_history`. Each
+  component records its coverage, revision, errors and immutable snapshot
+  reference.
   Optional `evidence` selects Sinex or Polylogue status; these global status
   observations do not imply project-specific coverage. A missing task owner
   leaves code and job evidence visible with degraded availability. Live

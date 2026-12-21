@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Mapping
 
@@ -108,8 +109,8 @@ _NEXT_ACTIONS: dict[str, list[str]] = {
     "campaign.progress": ["campaign.progress", "beads.get"],
     "verification.regression": ["campaign.progress", "jobs.get"],
     "project.trajectory": ["campaign.progress", "mcp.tools"],
-    "project.overview": ["operations.run", "jobs.list", "events.tail"],
-    "project.triage": ["operations.run", "jobs.list", "events.tail"],
+    "project.overview": ["agents.peek", "jobs.list", "operations.run"],
+    "project.triage": ["agents.peek", "jobs.list", "events.tail"],
     "job.review": ["jobs.logs", "jobs.retry", "jobs.cancel"],
     "incident": ["events.tail", "jobs.list", "wait.for"],
 }
@@ -286,13 +287,32 @@ async def _native_project_context(
         try:
             data = await anyio.to_thread.run_sync(fn)
             revision = data.get("revision")
+            coverage: dict[str, Any] = {
+                "complete": not bool(data.get("truncated")),
+                "scope": "current project",
+            }
             if name == "git":
                 revision = source_revision(data)
             elif name == "agentctl":
                 revision = (data.get("snapshot") or {}).get("source_revision")
+                # Current execution is the active jobs. Finished history is
+                # paged by design; a cursor over it is not missing coverage.
+                active = (data.get("coverage") or {}).get("active")
+                if active is not None:
+                    coverage = {
+                        "complete": active.get("returned") == active.get("total"),
+                        "scope": "active jobs of the current project",
+                        "terminal_history": (data.get("coverage") or {}).get(
+                            "terminal"
+                        ),
+                    }
+            elif name == "owners":
+                coverage["scope"] = (
+                    "live engineering owners working in this project's checkouts"
+                )
             components[name] = {
                 "name": name,
-                "status": "degraded" if data.get("truncated") else "available",
+                "status": "available" if coverage["complete"] else "degraded",
                 "data": data,
                 "observed_at": datetime.now(timezone.utc).isoformat(),
                 "source_ref": source_ref,
@@ -300,10 +320,7 @@ async def _native_project_context(
                 "revision_kind": (
                     "owner" if revision and name != "git" else "observation"
                 ),
-                "coverage": {
-                    "complete": not bool(data.get("truncated")),
-                    "scope": "current project",
-                },
+                "coverage": coverage,
             }
         except (BeadsError, ProjectError, ProtocolError, OSError) as exc:
             components[name] = {
@@ -328,6 +345,12 @@ async def _native_project_context(
             "agentctl",
             ref,
             lambda: runtime._job("job.list", {"project_id": project, "limit": 20}),
+        )
+        group.start_soon(
+            observe,
+            "owners",
+            "sinnix://agents",
+            lambda: _project_owners(runtime, project),
         )
     for name in ("sinex", "polylogue"):
         tool = f"{name}_read"
@@ -375,7 +398,8 @@ async def _native_project_context(
                 )
         components[name] = component
     ordered = [
-        components[name] for name in ("git", "beads", "agentctl", "sinex", "polylogue")
+        components[name]
+        for name in ("git", "beads", "agentctl", "owners", "sinex", "polylogue")
     ]
     if inp.intent in {"verification.regression", "project.trajectory"}:
         ordered.append(
@@ -423,6 +447,24 @@ async def _native_project_context(
         },
         availability,
     )
+
+
+def _project_owners(runtime: Runtime, project: str) -> dict[str, Any]:
+    """Live AgentCTL owners whose terminal works in one of the project's checkouts.
+
+    Interactive owners are not queued jobs, so an empty job list does not mean
+    nobody is working on the project.
+    """
+    from agentctl import agents
+
+    roots = [row["path"] for row in runtime.projects.checkout_candidates(project)]
+    try:
+        rows = list(agents.listing(within=roots))
+    except subprocess.SubprocessError as exc:
+        raise ProtocolError(
+            "owner_failed", f"Owner terminals unavailable ({type(exc).__name__})"
+        ) from exc
+    return {"owners": rows, "checkouts": roots}
 
 
 def _native_json(value: Any, active: set[int] | None = None) -> bool:

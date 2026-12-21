@@ -430,3 +430,77 @@ def test_optional_status_keeps_native_position_and_global_coverage(
             {"operation": "status", "format": "json", "arguments": {}},
         )
     ]
+
+
+def test_project_context_counts_active_jobs_and_live_owners_separately(
+    tmp_path, monkeypatch
+):
+    """Paged finished jobs are not missing coverage, and interactive owners
+    working in a project checkout are visible when no job is active."""
+    from agentctl import agents
+
+    server, runtime, jobs = make_server(tmp_path, monkeypatch, with_git=True)
+    monkeypatch.setattr(
+        runtime.beads, "task_authority_status", lambda project: {"revision": "tasks"}
+    )
+    jobs.responses["job.list"] = {
+        "jobs": [DONE],
+        "coverage": {
+            "active": {"returned": 0, "total": 0},
+            "terminal": {"returned": 1, "total": 243},
+        },
+        "next_cursor": "more",
+        "truncated": True,
+    }
+    inside = str((tmp_path / "project" / "pkgs").resolve())
+    owners = [
+        {"owner": "gateway", "cwd": inside, "session": "claude-code:x"},
+        {"owner": "elsewhere", "cwd": str(tmp_path / "other"), "session": None},
+    ]
+    probed = []
+    monkeypatch.setattr(agents, "inventory", lambda: iter([dict(o) for o in owners]))
+    monkeypatch.setattr(
+        agents,
+        "claims",
+        lambda cwd: probed.append(cwd) or {"owner-gateway": ["fixture-1"]},
+    )
+    monkeypatch.setattr(agents, "activity_age", lambda row: 5)
+
+    response = call(
+        server,
+        "context.compose",
+        {"intent": "project.overview", "project": {"project": "fixture"}},
+    )
+    value = response["data"]
+    assert value["availability"] == "available", response
+    parts = {part["name"]: part for part in value["components"]}
+    assert parts["agentctl"]["status"] == "available"
+    assert parts["agentctl"]["coverage"]["complete"] is True
+    assert parts["agentctl"]["coverage"]["terminal_history"]["total"] == 243
+    listed = parts["owners"]["data"]["owners"]
+    assert [row["owner"] for row in listed] == ["gateway"]
+    assert listed[0]["claims"] == ["fixture-1"]
+    assert probed == [inside]
+
+
+def test_project_context_degrades_when_active_jobs_are_cut_off(tmp_path, monkeypatch):
+    server, runtime, jobs = make_server(tmp_path, monkeypatch, with_git=True)
+    monkeypatch.setattr(
+        runtime.beads, "task_authority_status", lambda project: {"revision": "tasks"}
+    )
+    jobs.responses["job.list"] = {
+        "jobs": [],
+        "coverage": {
+            "active": {"returned": 20, "total": 25},
+            "terminal": {"returned": 0, "total": 0},
+        },
+        "truncated": True,
+    }
+    response = call(
+        server,
+        "context.compose",
+        {"intent": "project.triage", "project": {"project": "fixture"}},
+    )
+    parts = {part["name"]: part for part in response["data"]["components"]}
+    assert parts["agentctl"]["status"] == "degraded"
+    assert response["data"]["availability"] == "degraded"

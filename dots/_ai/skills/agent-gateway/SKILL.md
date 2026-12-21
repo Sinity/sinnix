@@ -21,7 +21,11 @@ Check nested results. An empty answer, missing coverage, a timeout and a permiss
 
 ## Interactive reads
 
-Resolve an unknown checkout with `projects.list`. For a missing job
+Resolve an unknown checkout with `projects.list`. `projects.context` lists
+live owners working in the project's checkouts separately from queued jobs;
+read one with `agents.peek`. If your tool list lacks `agents.*` although
+`projects.context` reports owners, the client cached an older manifest:
+refresh the connector rather than infer that no owner exists. For a missing job
 component use `jobs.list` scoped to the project, then inspect the relevant
 result. When a Beads list exceeds the response limit, try a narrower
 summary or `beads.get` with a project and unique `title_contains`. An

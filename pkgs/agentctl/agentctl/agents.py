@@ -169,10 +169,16 @@ def claims(cwd):
         return None
 
 
-def listing():
+def listing(within=None):
+    """Live owners, optionally only those working inside the given checkouts."""
+    roots = None if within is None else [Path(root) for root in within]
     projects = {}
     for row in inventory():
         cwd = row["cwd"]
+        if roots is not None and not any(
+            Path(cwd).is_relative_to(root) for root in roots
+        ):
+            continue
         if cwd not in projects:
             projects[cwd] = claims(cwd)
         people = projects[cwd]

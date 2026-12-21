@@ -1003,6 +1003,7 @@ def test_context_composes_orientation_and_triage(tmp_path: Path) -> None:
         "git",
         "beads",
         "agentctl",
+        "owners",
         "sinex",
         "polylogue",
     ]
@@ -1026,6 +1027,7 @@ def test_context_composes_orientation_and_triage(tmp_path: Path) -> None:
         "git",
         "beads",
         "agentctl",
+        "owners",
         "sinex",
         "polylogue",
     ]
