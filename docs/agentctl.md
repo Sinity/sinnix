@@ -91,7 +91,11 @@ snapshot-bound attempt and verify the digest before using the binary.
 For Polylogue, Sinex and their common repository, devkit-land calls
 `agentctl gate check --project CHECKOUT --commit FULL_SHA --base TIP --json`.
 Use a registered project ID or a linked checkout. The proposal may be an
-unreferenced commit. A queued `gate_check` clones into fresh job scratch,
+unreferenced commit. A queued `gate_check` runs in the `gate` pool, two at
+a time: a landing batch checks all its heads together, each check peaked at
+7.0 to 8.6 GiB, and three at once exhausted host memory. The pool is not
+disposable, so pressure relief and F9 never fail a queue by killing its check.
+The check clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
 locked xtask check in `nix develop` with lock updates disabled and a fresh
 target directory.

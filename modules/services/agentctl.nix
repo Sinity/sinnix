@@ -95,6 +95,15 @@ mkServiceModule {
         parallel = 0;
         disposable = true;
       };
+      # Merge checks of Polylogue, Sinex and their common repository. A
+      # landing batch checks every head at once and each check peaked at
+      # 7.0-8.6 GiB (December 2026); three together exhausted the 31 GiB
+      # host beside the operator's 14 GiB protected working set. A failed
+      # check fails the whole queue, so relief never takes one.
+      gate = {
+        parallel = 2;
+        disposable = false;
+      };
       measurement = {
         parallel = 1;
         disposable = false;

@@ -262,8 +262,8 @@ the next largest only while they go on. It never stops a group under 64 MiB,
 such as an agent's running shell command. A second press within 30 seconds
 stops every group. Each stop writes the kernel's `cgroup.kill` file and
 waits up to two seconds for the group to empty. The notification says how
-many groups were stopped and whether a second press would stop more. The agent CLI, service, measurement and
-activation pools and backup units are outside the target set.
+many groups were stopped and whether a second press would stop more. The agent CLI, service, merge check (`gate`),
+measurement and activation pools and backup units are outside the target set.
 
 Neither path holds back new work afterwards: another automatic action needs
 fresh stalls, and any group that grows again is a candidate again. The

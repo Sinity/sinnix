@@ -169,7 +169,7 @@ def run(config, project, expected, directory):
         project=project,
         operation="gate_check",
         label=launch.label_for(project.project_id, "gate_check"),
-        group="disposable",
+        group="gate",
         argv=[
             sys.executable,
             "-I",

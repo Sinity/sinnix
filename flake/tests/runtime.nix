@@ -635,9 +635,10 @@ in
         assert lib.assertMsg (lib.all (pool: !pools.${pool}.disposable) [
           "codex"
           "service"
+          "gate"
           "measurement"
           "activation"
-        ]) "Agent CLIs, services, measurements and system builds are never oomd's candidates";
+        ]) "Agent CLIs, services, merge checks, measurements and system builds are never oomd's candidates";
         assert lib.assertMsg (
           pools.disposable.disposable && pools.disposable.parallel == 0
         ) "Memory admission chooses disposable job concurrency";
