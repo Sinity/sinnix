@@ -558,25 +558,33 @@ class Runtime:
         }
 
     def _unit_view(self, values: Mapping[str, str]) -> dict[str, Any]:
-        page = self.observe.machine_query("units", limit=500)
-        rows = page.get("rows") if isinstance(page, Mapping) else None
-        if not isinstance(rows, list):
-            raise ProtocolError("unavailable", "machine unit owner is unavailable")
-        unit = next(
-            (
-                row
-                for row in rows
-                if isinstance(row, Mapping)
-                and row.get("unit") == values["unit"]
-                and row.get("manager", values["manager"]) == values["manager"]
-            ),
-            None,
+        """The named manager's own answer for one unit.
+
+        A failed read raises `unavailable`; a unit the manager does not know
+        is an observation (`load` `not-found`), not an error.
+        """
+        from .actions.machine import _unit_show
+
+        manager = values["manager"]
+        if manager not in {"user", "system"}:
+            raise ProtocolError("invalid_request", f"unknown unit manager {manager}")
+        shown = _unit_show(
+            self, values["unit"], manager, ("LoadState", "ActiveState", "SubState")
         )
-        if unit is None:
+        load = shown.get("LoadState")
+        active = shown.get("ActiveState")
+        if not load or not active:
             raise ProtocolError(
-                "not_found", "machine unit is not in the current bounded owner page"
+                "unavailable", "systemctl show returned no unit state"
             )
-        return dict(unit)
+        return {
+            "unit": values["unit"],
+            "manager": manager,
+            "load": load,
+            "present": load != "not-found",
+            "active_state": active,
+            "sub": shown.get("SubState"),
+        }
 
     async def wait_async(
         self,
@@ -703,6 +711,8 @@ class Runtime:
                 poll_seconds=poll_seconds,
             )
             return await self.waits.wait_async(request, cancelled=cancelled)
+        except ProtocolError:
+            raise
         except ValueError as exc:
             raise ProtocolError("invalid_request", str(exc)) from exc
 
@@ -737,11 +747,7 @@ class Runtime:
                     "unit waits require a canonical machine unit reference"
                 )
             current = self._unit_view(values)
-            state = (
-                current.get("active_state", current.get("state"))
-                if isinstance(current, Mapping)
-                else None
-            )
+            state = current["active_state"]
             wanted = expected.get("state", expected.get("active_state"))
             return WaitEvidence(
                 state == wanted,

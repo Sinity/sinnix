@@ -264,3 +264,47 @@ def test_missing_user_bus_is_reported_as_environment_unavailable(
     failure = call(runtime, "machine.units.list", {"scope": "user"})
     assert failure["error"]["code"] == "unavailable"
     assert "DBUS_SESSION_BUS_ADDRESS" in json.dumps(failure["error"])
+
+
+def test_unit_wait_asks_the_named_manager_and_keeps_absence_distinct(
+    tmp_path: Path,
+) -> None:
+    """A unit outside any inventory page is still found; a failed read is not absence."""
+    from sinnix_agent_gateway.actions import waits
+
+    runtime = make_runtime(tmp_path)
+    by_name = {action.name: action for action in waits.ACTIONS}
+
+    def wait(unit: str, state: str) -> dict:
+        return call(
+            runtime,
+            "wait.for",
+            {
+                "condition": {
+                    "kind": "unit_state",
+                    "unit": unit,
+                    "manager": "user",
+                    "state": state,
+                },
+                "timeout_seconds": 1,
+                "poll_seconds": 0.05,
+            },
+            by_name,
+        )
+
+    # pueued.service is not among the observer's units; systemctl knows it.
+    running = wait("pueued.service", "active")["data"]
+    assert running["outcome"] == "satisfied", running
+    assert running["evidence"]["unit"]["present"] is True
+
+    absent = wait("missing.service", "active")["data"]
+    assert absent["outcome"] == "timeout"
+    assert absent["evidence"]["unit"]["present"] is False
+    assert absent["evidence"]["unit"]["load"] == "not-found"
+
+    runtime.config = __import__("dataclasses").replace(
+        runtime.config,
+        systemctl_command=str(script(tmp_path / "broken-systemctl", "sys.exit(1)\n")),
+    )
+    failed = wait("pueued.service", "active")
+    assert failed["error"]["code"] == "unavailable", failed
