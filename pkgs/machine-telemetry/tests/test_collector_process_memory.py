@@ -933,3 +933,17 @@ def test_unwritable_progress_marker_does_not_stop_collection(tmp_path, capsys):
     collector = _collector()
     collector.mark_progress(tmp_path / "missing" / "sample-progress")
     assert "progress marker" in capsys.readouterr().err
+
+
+def test_network_samples_can_be_found_by_interface_with_an_index(tmp_path) -> None:
+    """Default-interface presence is one indexed seek, not a table scan."""
+    collector = _collector()
+    with sqlite3.connect(tmp_path / "telemetry.sqlite") as conn:
+        collector.init_db(conn)
+        plan = conn.execute(
+            "EXPLAIN QUERY PLAN SELECT 1 FROM network_sample WHERE interface = ? LIMIT 1",
+            ("fixture0",),
+        ).fetchall()
+    assert any("USING COVERING INDEX network_sample_interface_observed_at" in row[-1]
+               or "USING INDEX network_sample_interface_observed_at" in row[-1]
+               for row in plan), plan

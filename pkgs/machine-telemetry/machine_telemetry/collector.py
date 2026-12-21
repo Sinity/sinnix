@@ -1591,6 +1591,9 @@ def init_db(conn: sqlite3.Connection) -> None:
         );
         CREATE UNIQUE INDEX IF NOT EXISTS network_sample_host_observed_at ON network_sample(host, observed_at);
         CREATE INDEX IF NOT EXISTS network_sample_observed_at ON network_sample(observed_at);
+        -- Readers ask whether the default-route interface has any sample
+        -- with one LIMIT 1 seek; without this they must scan or decline.
+        CREATE INDEX IF NOT EXISTS network_sample_interface_observed_at ON network_sample(interface, observed_at);
         """
     )
     ensure_columns(
