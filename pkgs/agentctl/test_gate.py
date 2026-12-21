@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -46,6 +47,35 @@ def proposal(project_root):
     )
 
 
+def fake_shell(tmp_path, monkeypatch, cargo):
+    """`nix develop` that, like the real one, starts the command with only
+    the kept variables (and the fixture's TEST_ ones), and a `cargo` that
+    runs `cargo`, a shell script body."""
+    bin = tmp_path / "bin"
+    bin.mkdir()
+    (bin / "nix").write_text(f"""#!{sys.executable}
+import os, sys
+args = sys.argv[1:]
+prefix = ["develop", "--no-update-lock-file", "--no-write-lock-file", "--ignore-environment"]
+if args[:4] != prefix:
+    sys.exit(32)
+args = args[4:]
+kept = {{"PATH": os.environ["PATH"]}}
+kept.update((k, v) for k, v in os.environ.items() if k.startswith("TEST_"))
+while args[0] == "--keep":
+    if args[1] in os.environ:
+        kept[args[1]] = os.environ[args[1]]
+    args = args[2:]
+if args[:2] != [".", "--command"]:
+    sys.exit(32)
+os.execvpe(args[2], args[2:], kept)
+""")
+    (bin / "cargo").write_text("#!/bin/sh\nset -eu\n" + cargo)
+    for name in ("nix", "cargo"):
+        (bin / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin) + ":" + os.environ["PATH"])
+
+
 def test_host_signature_and_reuse(config, proposal, monkeypatch):
     calls = []
 
@@ -82,25 +112,20 @@ def test_host_signature_and_reuse(config, proposal, monkeypatch):
 @pytest.mark.parametrize("code", [0, 1])
 def test_committed_snapshot(config, proposal, tmp_path, monkeypatch, capfd, code):
     project, expected = gate.identity(config, proposal.project, proposal.commit)
-    script = tmp_path / "nix"
-    script.write_text(f"""#!/bin/sh
-set -eu
-test "$(cat marker)" = committed && test ! -e untracked || exit 31
-case "$*" in
-"develop --no-update-lock-file --no-write-lock-file --ignore-environment "*"--command bash -c "*"gate cargo run --locked --quiet -p xtask -- check") ;;
-*) exit 32 ;;
-esac
+    fake_shell(
+        tmp_path,
+        monkeypatch,
+        f"""test "$(cat marker)" = committed && test ! -e untracked || exit 31
+test "$*" = "run --locked --quiet -p xtask -- check" || exit 32
 test "$DEVKIT_SCRATCH" = "/dev/shm"
 test "$CARGO_TARGET_DIR" = "$AGENTCTL_SCRATCH/target"
 touch "$DEVKIT_JUNIT_DIR/results.xml"
-echo {code} > "$AGENTCTL_SCRATCH/check.status"
 exit {code}
-""")
-    script.chmod(0o755)
+""",
+    )
     monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
     monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
     monkeypatch.setenv("DEVKIT_SCRATCH", "/dev/shm")
-    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
     assert (
         gate_check.check(
             project.root,
@@ -161,35 +186,32 @@ def test_merge_check_reruns_only_failed_tests_at_the_merge_base(
         config, proposal.project, proposal.commit, master
     )
     assert expected["base"] == master
-    script = tmp_path / "nix"
-    script.write_text("""#!/bin/sh
-set -eu
-case "$*" in
-*"gate cargo run --locked --quiet -p xtask -- check")
-  test "$DEVKIT_TEST_BASE" = "$EXPECTED_BASE" && test "$NEXTEST_RETRIES" = 1 || exit 33
+    fake_shell(
+        tmp_path,
+        monkeypatch,
+        """case "$*" in
+"run --locked --quiet -p xtask -- check")
+  test "$DEVKIT_TEST_BASE" = "$TEST_BASE" && test "$NEXTEST_RETRIES" = 1 || exit 33
   cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
 <testsuites><testsuite name="pkg"><testcase name="old"><failure/></testcase>
-<testcase name="$NEW"><failure/></testcase><testcase name="ok"/></testsuite></testsuites>
+<testcase name="$TEST_NEW"><failure/></testcase><testcase name="ok"/></testsuite></testsuites>
 XML
-  code=100 ;;
-*"gate cargo run --locked --quiet -p xtask -- test")
+  exit 100 ;;
+"run --locked --quiet -p xtask -- test")
   test -z "${DEVKIT_TEST_BASE:-}" && test -d "$DEVKIT_TEST_RERUN" || exit 34
-  test "$(git rev-parse HEAD)" = "$EXPECTED_BASE" || exit 35
+  test "$(git rev-parse HEAD)" = "$TEST_BASE" || exit 35
   cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
 <testsuites><testsuite name="pkg"><testcase name="old"><failure/></testcase>
 <testcase name="new"/></testsuite></testsuites>
 XML
-  code=100 ;;
-*) exit 32 ;;
+  exit 100 ;;
 esac
-echo $code > "$GATE_STATUS"
-exit $code
-""")
-    script.chmod(0o755)
+exit 32
+""",
+    )
     monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
     monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
-    monkeypatch.setenv("EXPECTED_BASE", master)
-    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
+    monkeypatch.setenv("TEST_BASE", master)
     arguments = (
         project.root,
         proposal.commit,
@@ -198,12 +220,12 @@ exit $code
         master,
         tmp_path / "reports",
     )
-    monkeypatch.setenv("NEW", "old")
+    monkeypatch.setenv("TEST_NEW", "old")
     assert gate_check.check(*arguments) == 0
     result = json.loads(capfd.readouterr().out)
     assert result["exit_code"] == 0 and result["preexisting"] == ["pkg old"]
     subprocess.run(["rm", "-rf", str(tmp_path / "source")], check=True)
-    monkeypatch.setenv("NEW", "new")
+    monkeypatch.setenv("TEST_NEW", "new")
     assert gate_check.check(*arguments) == 100
     result = json.loads(capfd.readouterr().out)
     assert result["exit_code"] == 100 and result["preexisting"] == []

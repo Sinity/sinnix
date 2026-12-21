@@ -81,8 +81,11 @@ def xtask(root, environment, status, *command):
             "--command",
             "bash",
             "-c",
-            'status=0; "$@" || status=$?; echo "$status" > "$GATE_STATUS"; exit "$status"',
+            # The shell starts with an empty environment, so the status
+            # path is an argument.
+            'out=$1; shift; status=0; "$@" || status=$?; echo "$status" > "$out"; exit "$status"',
             "gate",
+            str(status),
             "cargo",
             "run",
             "--locked",
@@ -93,7 +96,7 @@ def xtask(root, environment, status, *command):
             *command,
         ],
         cwd=root,
-        env={**environment, "GATE_STATUS": str(status)},
+        env=environment,
         stdout=sys.stderr,
     )
     # A shell setup failure or early shellHook exit is not a check result.
