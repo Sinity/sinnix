@@ -146,7 +146,10 @@ let
         [ -d "$release_dir" ] || continue
         release_name=$(basename "$release_dir")
         if [[ "$keep" != *" $release_name "* ]]; then
-          rm -rf -- "${releases:?}/$release_name"
+          if ! rm -rf -- "''${releases:?}/$release_name"; then
+            echo "ChatGPT could not remove release $release_name" >&2
+            continue
+          fi
           echo "ChatGPT removed superseded release $release_name" >&2
         fi
       done
