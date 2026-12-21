@@ -4,7 +4,8 @@
 content fingerprints, and views of the authored file judgments. It does not own
 payload storage and never deletes or deduplicates indexed files. Nothing runs
 a scan on a schedule; `agentctl job start sinnix fs_index_scan` runs
-`sinnix fs scan --out-dir /realm/state/fs-index` on request.
+`sinnix fs scan --out-dir /realm/state/fs-index` on request, and
+`fs_index_refresh` rebuilds classifications from the current scan in minutes.
 
 ## Commands
 

@@ -173,6 +173,11 @@ exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index", "--retai
 arguments = "required"
 unit_properties = ["MemoryMax=6G"]
 
+[operations.fs_index_refresh]
+description = "Rebuild classifications from the current filesystem-index scan, publish one generation and prune the others"
+exec = ["sinnix-fs", "refresh", "--index-dir", "/realm/state/fs-index"]
+unit_properties = ["MemoryMax=6G"]
+
 [operations.fs_index_scan]
 description = "Scan managed filesystems and publish one coherent index generation"
 exec = ["sinnix-fs", "scan", "--out-dir", "/realm/state/fs-index"]
