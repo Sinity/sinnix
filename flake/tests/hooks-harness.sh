@@ -99,6 +99,17 @@ for payload in \
   test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$payload")"
 done
 
+# Guards read commands at command position, through wrappers, nested `sh -c`
+# scripts and after a heredoc; printed, quoted, commented and heredoc text is data.
+for denied in 'sudo -u x env A=1 timeout 5 git push -f' "bash -c 'git push --force origin b'" $'echo hi # note\npip install x' $'cat <<EOF\nbody\nEOF\ncargo install x' '( cd /tmp && git stash )' 'npm i -g x'; do
+  payload=$(jq -cn --arg command "$denied" '{tool_input: {command: $command}}')
+  run_hook "$hooks_dir/pretooluse-bash.py" "$payload" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null
+done
+for allowed in "printf '%s %s\\n' git push --force" $'cat > doc.md <<\'EOF\'\npip install x\nnix profile install y\nEOF' "echo 'while x; do sleep 1; done'" 'echo hi # git push -f' 'x=$(printf "pip install y"); echo "$x"' 'git log --format=%s 2>&1 | tail -3'; do
+  payload=$(jq -cn --arg command "$allowed" '{tool_input: {command: $command}}')
+  test -z "$(run_hook "$hooks_dir/pretooluse-bash.py" "$payload")"
+done
+
 # Codex sends the same payload shape for a shell command (`tool_name` Bash,
 # the script in `tool_input.command`, the session directory in `cwd`) and reads
 # the same deny answer. Its hook passes the harness name, which changes only

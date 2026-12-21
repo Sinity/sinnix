@@ -39,8 +39,9 @@ A `systemd-run --user` issued from agent work lands in agent work too.
 `~/.local/bin/systemd-run` (`scripts/agent-systemd-run`) adds
 `--slice-inherit` when the caller is under `agent.slice` and names no slice,
 so the unit runs in the caller's slice (`agent-tool.slice` for a tool command,
-the pool's slice for a job) with agent work's OOM score. A call that names a
-slice (`--slice`, `--slice-inherit`, `-p Slice=`) passes unchanged: a
+the pool's slice for a job) with agent work's OOM score. A call whose own
+options, before the command, name a slice (`--slice`, `--slice-inherit`,
+`-p Slice=`) passes unchanged: a
 deliberate exception, such as an approved offline index build in `app.slice`,
 is visible because it names its slice. Outside agent work the wrapper is the
 system's binary.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Provably fails when: the hook stops denying a wrong-checkout git commit or a
-# replace-write bd update from a worktree.
+# Provably fails when: the hook stops denying a replace-write bd update, or
+# denies a command for text it only quotes or prints.
 
 set -euo pipefail
 
@@ -57,25 +57,11 @@ assert_allowed 'printf -- "--notes"'
 assert_allowed 'bd show sinnix-test --notes'
 assert_allowed 'echo before; bd update sinnix-test --append-notes "new note"'
 
-assert_checkout_denied() {
-  local command="$1"
-  run_hook_at /mnt/nvme-1tb/development/worktree/example "$command" | jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("wrong-checkout guard"))' >/dev/null
-}
-
-assert_checkout_allowed() {
-  local command="$1"
+# The hook cannot know which checkout a command finally runs in, so a
+# worktree session directory changes nothing; quoted and printed text is data.
+for command in 'git commit -m "checkpoint"' 'bd export' "printf '%s %s\\n' git commit" 'echo "git commit and bd export"'; do
   test -z "$(run_hook_at /mnt/nvme-1tb/development/worktree/example "$command")"
-}
-
-assert_checkout_denied 'git commit -m "checkpoint"'
-assert_checkout_denied 'echo before; git commit -m "checkpoint"'
-assert_checkout_denied 'bd export'
-assert_checkout_denied 'bd export -o issues.jsonl'
-assert_checkout_allowed 'git -C /mnt/nvme-1tb/development/project/sinnix/repo commit -m "checkpoint"'
-assert_checkout_allowed 'bd -C /mnt/nvme-1tb/development/project/sinnix/repo export'
-assert_checkout_allowed 'bd export -o /realm/tmp/issues.jsonl'
-assert_checkout_allowed 'echo "git commit and bd export"'
-assert_checkout_allowed 'git status'
+done
 
 mutated="$test_root/mutated-hook"
 cp "$hook" "$mutated"
