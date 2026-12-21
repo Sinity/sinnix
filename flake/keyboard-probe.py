@@ -14,6 +14,7 @@ import fcntl
 import os
 import re
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -130,13 +131,27 @@ def main():
                 file=sys.stderr,
             )
             src.terminate()
+            src.wait()
             return 6
         source = new[0]
         before = devices()
         pipeline = " | ".join(stages).replace("$DEVNODE", str(source))
+        # Its own session, so stop_pipeline() reaches every pipeline stage, not only sh.
         job_process = subprocess.Popen(
-            ["sh", "-c", pipeline], stderr=subprocess.DEVNULL
+            ["sh", "-c", pipeline], stderr=subprocess.DEVNULL, start_new_session=True
         )
+
+        def stop_pipeline():
+            # Stages write into tmp (--data-dir/--log-dir) until they exit, so
+            # they must be gone before the directory is removed.
+            try:
+                os.killpg(job_process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            job_process.wait()
+            src.terminate()
+            src.wait()
+
         clones = []
         for _ in range(50):
             clones = [d for d in devices() - before if name_of(d) == tag]
@@ -145,8 +160,7 @@ def main():
             time.sleep(0.1)
         if not clones:
             print("keyboard probe: FAILED: the remapper made no clone", file=sys.stderr)
-            job_process.terminate()
-            src.terminate()
+            stop_pipeline()
             return 6
         reader = open(clones[0], "rb", buffering=0)
         fcntl.ioctl(reader, 0x40044590, 1)  # EVIOCGRAB: the compositor never sees these
@@ -177,8 +191,8 @@ def main():
         time.sleep(1.0)
         stop.set()
         thread.join()
-        job_process.terminate()
-        src.terminate()
+        reader.close()
+        stop_pipeline()
     missing = [
         n for c, n in KEY_NAMES.items() if (c, 1) not in got or (c, 0) not in got
     ]
