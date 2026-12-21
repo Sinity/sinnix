@@ -8,6 +8,9 @@ reads that file. The collector writes only the active file.
 * `verify` checks each sealed file's SQLite structure once. A sealed file
   cannot change, so its result stays valid.
 * `archive` compresses each sealed file once into the backup directory.
+* `prune-dumps` removes daily dumps of the active file once the file they
+  copied is sealed, archived and verified: each is an earlier state of that
+  sealed file, which only grew by appends until it was sealed.
 * `check` holds the collector's shared lock, proving no seal is in progress.
 
 Sealing stops at a visible error rather than guessing: while the manifest
@@ -21,6 +24,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import secrets
 import sqlite3
 import stat
@@ -372,9 +376,42 @@ def archive(
     return archived
 
 
+DAILY_DUMP = re.compile(r"telemetry-(\d{8}T\d{6}Z)\.sqlite\.zst")
+
+
+def prune_dumps(database: Path, output: Path, records: Path) -> list[str]:
+    """Remove daily dumps older than the newest seal; return the names removed.
+
+    A daily dump copies the active file at its stamp. Once a later seal has
+    turned that file into a sealed one whose compressed copy and structural
+    check are both recorded, the dump holds nothing the sealed copy lacks.
+    Nothing is removed while any sealed file lacks either record.
+    """
+    sealed = _sealed_entries(database)
+    stamps = []
+    for entry in sealed:
+        if not (
+            _done(_record_path(output, entry["file"], "archived"), entry)
+            and _done(_record_path(records, entry["file"], "verified"), entry)
+        ):
+            return []
+        if entry["id"].startswith("segment-"):
+            stamps.append(entry["id"].removeprefix("segment-"))
+    if not stamps:
+        return []
+    newest = max(stamps)
+    removed = []
+    for path in sorted(output.iterdir()):
+        match = DAILY_DUMP.fullmatch(path.name)
+        if match and match.group(1) < newest and path.is_file():
+            path.unlink()
+            removed.append(path.name)
+    return removed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("check", "seal", "verify", "archive"))
+    parser.add_argument("command", choices=("check", "seal", "verify", "archive", "prune-dumps"))
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument(
         "--records", type=Path, help="where verify keeps its per-file results"
@@ -394,6 +431,10 @@ def main() -> int:
         if args.records is None:
             parser.error("verify needs --records")
         print(json.dumps(verify(args.db.absolute(), args.records)))
+    elif args.command == "prune-dumps":
+        if args.output is None or args.records is None:
+            parser.error("prune-dumps needs --output and --records")
+        print(json.dumps(prune_dumps(args.db.absolute(), args.output, args.records)))
     else:
         if args.output is None:
             parser.error("archive needs --output")

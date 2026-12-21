@@ -228,6 +228,9 @@ mkServiceModule {
                 machine-telemetry-segments archive --db ${lib.escapeShellArg dbPath} --output ${lib.escapeShellArg backupRoot}
                 machine-telemetry-segments verify --db ${lib.escapeShellArg dbPath} --records ${lib.escapeShellArg "${backupRoot}/verified"}
                 chown -R ${lib.escapeShellArg username}:users ${lib.escapeShellArg "${backupRoot}/verified"}
+                # Daily dumps taken before this seal copy a file now sealed,
+                # archived and verified; they would otherwise accumulate.
+                machine-telemetry-segments prune-dumps --db ${lib.escapeShellArg dbPath} --output ${lib.escapeShellArg backupRoot} --records ${lib.escapeShellArg "${backupRoot}/verified"}
               '';
             }
           );

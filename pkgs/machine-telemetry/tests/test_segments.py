@@ -154,6 +154,31 @@ def test_verify_and_archive_run_once_per_sealed_file(
     assert len(calls) == 2
 
 
+def test_daily_dumps_go_once_their_file_is_sealed_archived_and_verified(
+    database: Path, tmp_path: Path
+) -> None:
+    def run(argv: list[str]) -> None:
+        if "--check-mode" in argv:
+            Path(argv[-1]).write_bytes(b"zstd")
+
+    records, output = tmp_path / "verified", tmp_path / "archives"
+    output.mkdir()
+    before = output / "telemetry-20261024T020500Z.sqlite.zst"
+    after = output / "telemetry-20261026T020500Z.sqlite.zst"
+    for dump in (before, after):
+        dump.write_bytes(b"dump")
+    seal(database, "20261025T000000Z")
+    # Sealed but not yet archived or verified: the dump is still the copy.
+    assert segments.prune_dumps(database, output, records) == []
+    segments.archive(database, output, run)
+    assert segments.prune_dumps(database, output, records) == []
+    segments.verify(database, records, run)
+    assert segments.prune_dumps(database, output, records) == [before.name]
+    assert not before.exists()
+    assert after.exists()
+    assert (output / "telemetry.20261025T000000Z.sqlite.zst").exists()
+
+
 def test_archive_adopts_the_first_cutovers_legacy_artifact(
     database: Path, tmp_path: Path
 ) -> None:
