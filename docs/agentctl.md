@@ -16,7 +16,25 @@ agentctl watch archive
 agentctl attach archive
 ```
 
-Detach with Ctrl-b then d. Exit the native CLI to end its terminal.
+Detach with Ctrl-b then d. The owner runs in its own user service, so
+the launching terminal can close immediately after startup. An interactive
+launch or a resume without a new brief stays open until you exit its CLI.
+
+For a brief or Beads selection, the owner reports its outcome and ends
+the final turn with a separate line `Finished NAME.` using its own name.
+The Stop hook checks the native transcript, the session and pane, attached
+clients, prompts, Beads claims, active jobs and background work before
+asking the CLI to exit. A pause, interruption or idle timeout cannot finish
+an assignment. A blocked owner records what remains in Beads and releases
+its claims before finishing. If a check keeps a session open, inspect it
+with `agentctl peek NAME` and attach to continue or exit it. Native history
+remains available for resume.
+
+`agentctl agent identify` reports the other live owners of the same project
+across checkouts, with claims and session references. Refresh `agentctl ls`
+before integration. Use `polylogue session:ORIGIN:UUID send 'message'`
+to agree on overlapping edits, handoffs or a combined switch. Check for a
+reply when the work depends on it.
 `agentctl agent start` and `agentctl agent list` are the long forms.
 Use `--bead ID` for one claim. With `--label LABEL` or `--parent ID`,
 multiple named owners can claim distinct ready work from the same selection.

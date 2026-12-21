@@ -359,11 +359,13 @@ def claims(cwd):
         return None
 
 
-def listing(within=None):
+def listing(within=None, *, rows=None):
     """Live owners, optionally only those working inside the given checkouts."""
     roots = None if within is None else [Path(root) for root in within]
     projects = {}
-    for row in inventory():
+    if rows is None:
+        rows = inventory()
+    for row in rows:
         cwd = row["cwd"]
         if roots is not None and not any(
             Path(cwd).is_relative_to(root) for root in roots
@@ -379,7 +381,109 @@ def listing(within=None):
         yield row
 
 
-def notify_idle(session):
+def completion(item) -> bool:
+    """Only the last completed, uninterrupted owner turn can release its terminal."""
+    path = transcript(item)
+    if not path:
+        return False
+    marker = f"Finished {item['owner']}."
+    ended = False
+    for record in _tail_records(path):
+        if item["harness"] == "codex":
+            if not _codex_turn(record):
+                continue
+            payload = record["payload"]
+            return payload["type"] == "task_complete" and (
+                payload.get("last_agent_message") or ""
+            ).rstrip().splitlines()[-1:] == [marker]
+        if not _claude_turn(record):
+            continue
+        if not ended:
+            if record.get("subtype") != "turn_duration":
+                return False
+            ended = True
+            continue
+        if record["type"] != "assistant":
+            return False
+        parts = record["message"]["content"]
+        return bool(parts) and parts[-1].get("text", "").rstrip().splitlines()[-1:] == [
+            marker
+        ]
+    return False
+
+
+def pending_jobs(config, item) -> bool:
+    from . import job_queries, pueue
+
+    session = item["session"].partition(":")[2]
+    for task in pueue.tasks().values():
+        if task.terminal:
+            continue
+        launch = job_queries.read_launch_input(config, task)
+        if launch is None or (launch.get("caller") or {}).get("session") == session:
+            return True
+    return False
+
+
+def can_retire(config, item) -> bool:
+    if (
+        not item["identified"]
+        or item["attached"]
+        or item["scope"] in ("interactive", "resume")
+    ):
+        return False
+    if not completion(item) or pending_jobs(config, item):
+        return False
+    people = claims(item["cwd"])
+    if people is None or people.get("owner-" + item["owner"]):
+        return False
+    current = metadata(item["owner"])
+    if (
+        not current
+        or current["attached"]
+        or any(current[key] != item[key] for key in ("session", "pid", "created"))
+    ):
+        return False
+    text = screen(item["owner"])
+    if waiting_prompt(text) or re.search(
+        r"\b[1-9]\d* (?:shells?|background tasks?|agents?) still running|esc to interrupt",
+        text,
+        re.I,
+    ):
+        return False
+    # A background shell can be waiting for a pipe with no AgentCTL job.
+    for _, pid in _descendants(item["pid"]):
+        argv = _cmdline(pid)
+        if argv and (
+            Path(argv[0]).name in {"sh", "bash", "zsh", "fish", "dash"}
+            or awaited_job(argv)
+        ):
+            return False
+    return completion(item)
+
+
+def retire(config, item):
+    # Stop hooks run before the harness writes its final turn boundary.
+    # Wait only for that write, never for work or a new assignment.
+    for _ in range(20):
+        if turn(item) == "idle":
+            break
+        time.sleep(0.25)
+    if can_retire(config, item):
+        # Ask the native CLI to exit. Recheck the pane and attachments inside
+        # tmux so an attach or a replacement owner cannot receive the keys.
+        guard = (
+            "#{&&:#{==:#{session_attached},0},#{==:#{pane_pid},"
+            + str(item["pid"])
+            + "}}"
+        )
+        subprocess.run(
+            [*tmux(item["owner"]), "if-shell", "-F", guard, "send-keys C-d C-d"],
+            check=True,
+        )
+
+
+def notify_idle(session, config=None):
     owner = os.environ.get("SINNIX_OWNER")
     if not owner or os.environ.get("BEADS_ACTOR") != "owner-" + owner:
         return
@@ -388,6 +492,8 @@ def notify_idle(session):
         return
     held = (claims(item["cwd"]) or {}).get("owner-" + owner)
     if not held:
+        if config is not None and os.environ.get("SINNIX_FINITE_OWNER") == "1":
+            retire(config, item)
         return
     message = f"{owner} finished a turn with open claims {', '.join(held)}. Inspect with agentctl peek {owner}."
     starter = os.environ.get("SINNIX_STARTER", "")
@@ -554,8 +660,13 @@ def prompt(args, owner):
         "instructions. If the actor or owner differs, stop before claiming. Reconcile existing claims first. "
         f"{scope} Own integration, verification, publication and closure of the affected beads. "
         "Use agentctl project path ID analysis for retained findings, never guess paths from an old prompt. "
-        "Coordinate directly with peers and honor repository delivery rules. "
-        "No supervising agent will collect your result."
+        "Check the peers shown by identify, and refresh agentctl ls before shared changes or delivery. "
+        "Coordinate overlaps, shared checks and activation directly via polylogue session:ORIGIN:ID send. "
+        "Verify any handoff. The launcher may be gone. Finish your helpers and jobs, clean scratch and "
+        "retire your own published temporary worktrees with agentctl worktree clean. Record blockers "
+        "on the owning beads and release claims you cannot advance. Report the outcome. "
+        "Only when your assignment is finished and safe to exit, end your final answer with a separate "
+        f"line exactly: Finished {owner}. Never use that line while waiting for follow-up or background work."
         + ("\n\nOperator brief\n" + args.brief if args.brief else "")
     )
 
@@ -595,7 +706,11 @@ def launch(args, owner, root):
             for key in ("bead", "parent", "label")
             if getattr(args, key)
         ),
-        "resume" if args.resume else "interactive" if args.interactive else "brief",
+        "resume"
+        if args.resume and not message
+        else "interactive"
+        if args.interactive
+        else "brief",
     )
     unit = PREFIX + owner
     cmd = [
@@ -634,6 +749,8 @@ def launch(args, owner, root):
         "-e",
         "SINNIX_OWNER=" + owner,
         *owner_environment(),
+        "-e",
+        "SINNIX_FINITE_OWNER=" + ("1" if message else "0"),
         *argv,
         ";",
         "set-option",
@@ -687,6 +804,21 @@ def identify():
     return dict(
         item, session=ref, identified=True, actor=os.environ.get("BEADS_ACTOR", "unset")
     )
+
+
+def peers(config, item):
+    """Use the project ID across checkouts, including concurrent launches."""
+    project = resolve_project(config, item["cwd"]).project_id
+    others = []
+    for row in inventory():
+        if row["owner"] == item["owner"]:
+            continue
+        try:
+            if resolve_project(config, row["cwd"]).project_id == project:
+                others.append(row)
+        except (OSError, ValueError):
+            continue
+    yield from listing(rows=others)
 
 
 def start(args, root):
@@ -809,7 +941,8 @@ OWNER_GUIDE = """Lifecycle
   Ctrl-b then d               leave watch or attach; the owner keeps running
 
 Prompts at a trust or permission question are the operator's to answer.
-End an owner by exiting its CLI from attach (/exit or Ctrl-d twice)."""
+Scoped owners exit after reporting completion with no clients, claims or jobs.
+For an interactive session exit the CLI from attach (/exit or Ctrl-d twice)."""
 
 
 def render_listing(rows, width=TERMINAL):
@@ -942,12 +1075,14 @@ def dispatch(args, config, out):
     action = args.action
     try:
         if action == "idle":
-            notify_idle(args.session)
+            notify_idle(args.session, config)
         elif action == "identify":
             row = identify()
-            out.read(
-                row, f"{row['owner']}  {row['session'] or '-'}  actor {row['actor']}"
-            )
+            row["peers"] = list(peers(config, row))
+            text = f"{row['owner']}  {row['session'] or '-'}  actor {row['actor']}"
+            if row["peers"]:
+                text += "\nProject peers\n" + render_listing(row["peers"])
+            out.read(row, text)
         elif action == "start":
             rows = start(args, project_root(config, args.project))
             out.read(

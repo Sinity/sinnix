@@ -52,11 +52,12 @@ trust or permission prompt it sits at; `agentctl ls` shows each owner's
 state, including one waiting at a prompt or idle without its brief. Prompts
 are the operator's decision: report them, never answer them. The operator
 can steer in the native prompt with `attach`. Press Ctrl-b then d to detach.
-Exit the CLI itself to end it. `watch` attaches read-only. Never type blindly
+Interactive launches and bare resumes stay open until you exit the CLI. `watch` attaches read-only. Never type blindly
 into a peer's terminal.
 
 Owners run `agentctl agent identify` in their own shell. The identified flag
-records that check-in only. Use the native reference in `agentctl ls`
+records that check-in only. The command lists project peers across worktrees.
+Refresh `agentctl ls` before shared edits, checks and delivery. Use the native reference in `agentctl ls`
 with `polylogue session:ORIGIN:ID send 'TEXT'` for peer messages. Check the
 conversation if delivery is uncertain. Queuing alone proves no action. Ask
 the delegating owner to reach its own native child helpers through the
@@ -94,6 +95,23 @@ checks unless the operator asks for ongoing monitoring.
    and needed decision at the owning bead. Finish independent work and
    report what remains. Avoid polling an empty queue. The next strategy
    review can use Beads, Git, AgentCTL and Polylogue directly.
+
+## Finish a scoped assignment
+
+The launching session may already be gone. Finish your helpers, wait for
+your jobs and confirm any handoff with the peer taking it. Remove your
+scratch and retire published temporary worktrees you created with
+`agentctl worktree clean PROJECT --path PATH`. Leave shared checkouts alone.
+Record unresolved dependencies on the original issues and release claims
+you can no longer advance. Keep the terminal open while waiting for work
+you still own, an answer or a peer.
+
+After reporting the result of a brief or Beads selection, end the final
+answer with a line containing only `Finished NAME.` (substitute the actual
+owner name from identify). This signals that it is safe for the Stop hook
+to exit the native CLI. Never use it for an intermediate turn. The hook
+keeps the session open if it detects claims, active jobs, a prompt or
+attached clients. An idle session alone does not establish completion.
 
 ## Recovery
 

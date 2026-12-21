@@ -344,3 +344,117 @@ def test_idle_notification_targets_only_the_starter(monkeypatch):
     agents.notify_idle(session)
     assert sent[0][:3] == ["polylogue", "session:codex:" + session, "send"]
     assert "test-1" in sent[0][-1]
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_only_completed_owner_turn_releases_terminal(tmp_path, monkeypatch, harness):
+    row = _owner_row(harness=harness, identified=True)
+    path = tmp_path / "session.jsonl"
+    monkeypatch.setattr(agents, "transcript", lambda item: path)
+
+    def record(**fields):
+        with path.open("a") as f:
+            print(json.dumps(fields), file=f)
+
+    def end(text):
+        if harness == "claude":
+            record(
+                type="assistant", message={"content": [{"type": "text", "text": text}]}
+            )
+            assert not agents.completion(row)
+            record(type="system", subtype="turn_duration")
+        else:
+            record(
+                type="event_msg",
+                payload={"type": "task_complete", "last_agent_message": text},
+            )
+
+    for text in ("waiting", "Finished other.", "Finished fixture.\nStill waiting."):
+        end(text)
+        assert not agents.completion(row)
+    end("Published.\nFinished fixture.\n")
+    assert agents.completion(row)
+    if harness == "claude":
+        record(type="user", message={"content": "continue"})
+    else:
+        record(type="event_msg", payload={"type": "task_started"})
+    assert not agents.completion(row)
+
+
+def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
+    item = _owner_row(identified=True)
+    current = dict(item)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(agents, "turn", lambda item: "idle")
+    monkeypatch.setattr(agents, "completion", lambda item: True)
+    monkeypatch.setattr(agents, "metadata", lambda owner: current)
+    monkeypatch.setattr(agents, "claims", lambda cwd: {})
+    monkeypatch.setattr(agents, "pending_jobs", lambda config, row: False)
+    monkeypatch.setattr(agents, "screen", lambda owner: "done")
+    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    sent = []
+    monkeypatch.setattr(agents.subprocess, "run", lambda cmd, **kw: sent.append(cmd))
+    for changes in (
+        {"attached": 1},
+        {"identified": False},
+        {"scope": "interactive"},
+        {"scope": "resume"},
+    ):
+        agents.retire(None, dict(item, **changes))
+    for changes in ({"pid": 99}, {"attached": 1}, {"session": "other"}):
+        current.update(changes)
+        agents.retire(None, item)
+        current.update(item)
+    for key, value in (
+        ("claims", lambda cwd: None),
+        ("claims", lambda cwd: {"owner-fixture": ["test-1"]}),
+        ("pending_jobs", lambda config, item: True),
+        ("screen", lambda owner: "1 shell still running"),
+        ("screen", lambda owner: "Do you want to proceed?"),
+        ("completion", lambda item: False),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setattr(agents, key, value)
+            agents.retire(None, item)
+    assert not sent
+    agents.retire(None, item)
+    assert len(sent) == 1
+    assert "session_attached" in sent[0][-2] and "pane_pid" in sent[0][-2]
+
+
+def test_identify_peers_follow_project_across_checkouts(monkeypatch):
+    from types import SimpleNamespace
+
+    row = _owner_row()
+    other = _owner_row(owner="peer", cwd="/another-checkout")
+    unrelated = _owner_row(owner="foreign", cwd="/unrelated")
+    monkeypatch.setattr(agents, "inventory", lambda: iter([row, other, unrelated]))
+    monkeypatch.setattr(
+        agents,
+        "resolve_project",
+        lambda cfg, cwd: SimpleNamespace(project_id=cwd != "/unrelated"),
+    )
+    monkeypatch.setattr(agents, "claims", lambda cwd: {"owner-peer": ["test-1"]})
+    monkeypatch.setattr(agents, "activity_age", lambda item: 2)
+    assert [(p["owner"], p["claims"]) for p in agents.peers(None, row)] == [
+        ("peer", ["test-1"])
+    ]
+
+
+def test_owner_jobs_checked_across_projects(monkeypatch):
+    from types import SimpleNamespace
+    from agentctl import job_queries, pueue
+
+    item = _owner_row()
+    session = item["session"].split(":")[1]
+    task = SimpleNamespace(terminal=False)
+    monkeypatch.setattr(pueue, "tasks", lambda: {1: task})
+    for launch, held in (
+        (None, True),
+        ({"caller": {"session": session}}, True),
+        ({"caller": {"session": "another"}}, False),
+    ):
+        monkeypatch.setattr(job_queries, "read_launch_input", lambda cfg, job: launch)
+        assert agents.pending_jobs(None, item) is held
+    task.terminal = True
+    assert not agents.pending_jobs(None, item)
