@@ -31,8 +31,11 @@ cache and are preserved.
 `refresh --retained-inputs PATH` rebuilds from a retained scan and records that
 the scan was not fresh.
 
-Scan rows stream over inherited pipes into one DuckDB transaction. That
-transaction checkpoints at commit (`wal_autocheckpoint=0B`) so the new tables
+The walkers write directory and content rows to zstd-compressed JSONL in
+job-owned scratch, and one DuckDB transaction reads them. A pipe would be
+smaller still, but DuckDB cannot spill `read_json`'s input buffers from a
+pipe; a seekable file lets it stream and spill. Compression keeps that copy
+to about a tenth of the plain JSON. The transaction checkpoints at commit (`wal_autocheckpoint=0B`) so the new tables
 are written directly instead of being journaled and then checkpointed again. `nodes` and `files` each have one
 stored representation. `inventory` and content comparison views query those
 tables; the derived `all_paths` table groups paths once for classification. JSONL and Parquet scan copies are no longer published.
@@ -51,11 +54,12 @@ Consumer census (2026-10-27): searches for `fs-index`, `files.jsonl`,
 - No gateway or Lynchpin fs-index table reader.
   `/realm/project/lynchpin/repo` is absent on this host.
 
-A synthetic test compares streamed tables with file-fed scans and sums Linux
-`/proc/self/io` `write_bytes` for the publisher and reaped DuckDB children.
-This is a local regression check; the scan operation's systemd accounting
-on a full scan remains the operational acceptance check (target <=1.5 times
-the resulting generation size).
+A synthetic test requires compressed scratch inputs, compares the scan's
+tables with a plain-file build and checks that the scratch is removed. A
+representative 35,000-directory scan (2026-12-21) wrote 1.22 times its
+19.7 MB generation, against 2.9 times with plain JSONL scratch. A full scan's
+systemd write accounting is not yet measured (target <=1.5 times the
+resulting generation size).
 
 DuckDB chooses the buffer pool size and worker count for each session.
 It sizes the pool at about 80% of its cgroup's `memory.max`, or of physical

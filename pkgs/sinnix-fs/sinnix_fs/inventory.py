@@ -28,8 +28,10 @@ import tempfile
 import time
 import uuid
 from collections import Counter, deque
+from compression import zstd
 from contextlib import nullcontext
 from pathlib import Path
+from typing import TextIO
 
 from sinnix_lib.atomic import atomic_text_writer
 from sinnix_lib.files import open_regular
@@ -281,7 +283,7 @@ def inspect_scan_root(root: str) -> tuple[str, os.stat_result]:
 
 
 def inventory_scan(
-    roots: list[str], max_depth: int, out_path: Path, progress_every: int
+    roots: list[str], max_depth: int, out_path: Path | TextIO, progress_every: int
 ) -> int:
     """Breadth-first walk, one JSONL record per directory.
 
@@ -484,7 +486,7 @@ def inventory_scan(
 
     print(
         f"sinnix-fs inventory: {written} directories in {time.monotonic() - started:.0f}s "
-        f"-> {out_path}"
+        f"-> {getattr(out_path, 'name', out_path)}"
     )
     return written
 
@@ -959,7 +961,9 @@ def content_fingerprint(
         return {**empty, "error": f"fingerprint failed: {exc.__class__.__name__}"}
 
 
-def content_walk(roots: list[str], out_path: Path, progress_every: int) -> int:
+def content_walk(
+    roots: list[str], out_path: Path | TextIO, progress_every: int
+) -> int:
     if isinstance(out_path, Path):
         out_path.parent.mkdir(parents=True, exist_ok=True)
     written = 0
@@ -1199,7 +1203,8 @@ def content_walk(roots: list[str], out_path: Path, progress_every: int) -> int:
     # intentionally-excluded one.
     print(
         f"sinnix-fs content: {written} observations ({skipped} boundaries/nonregular entries, "
-        f"{errored} unreadable) in {time.monotonic() - started:.0f}s -> {out_path}"
+        f"{errored} unreadable) in {time.monotonic() - started:.0f}s "
+        f"-> {getattr(out_path, 'name', out_path)}"
     )
     return written
 
@@ -1629,16 +1634,21 @@ def scan_generation(stage: Path, roots: list[str], judgments: Path) -> None:
     multi-GB content stream therefore exceeds the service memory boundary
     even when the buffer-manager limit is correct. Seekable scratch files
     allow the parser to stream and spill; they are not published artifacts.
+    Zstandard keeps them about a tenth of the plain JSON, so the scratch
+    copy no longer doubles the scan's writes; DuckDB detects `.zst` itself.
+    The files are discarded with the directory, so they are not fsynced.
     """
     database = stage / "inventory.duckdb"
     try:
         with tempfile.TemporaryDirectory(
             prefix="sinnix-fs-scan-", dir=scratch_root(stage)
         ) as directory:
-            nodes = Path(directory) / "nodes.jsonl"
-            files = Path(directory) / "files.jsonl"
-            inventory_scan(roots, -1, nodes, 2000)
-            content_walk(roots, files, 5000)
+            nodes = Path(directory) / "nodes.jsonl.zst"
+            files = Path(directory) / "files.jsonl.zst"
+            with zstd.open(nodes, "wt", encoding="utf-8") as out:
+                inventory_scan(roots, -1, out, 2000)
+            with zstd.open(files, "wt", encoding="utf-8") as out:
+                content_walk(roots, out, 5000)
             sql = "SET wal_autocheckpoint='0B'; BEGIN TRANSACTION;\n"
             sql += inventory_materialize(nodes, database, sql_only=True)
             sql += content_materialize(files, database, sql_only=True)

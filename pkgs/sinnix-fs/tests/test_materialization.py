@@ -781,9 +781,13 @@ def test_file_backed_scan_matches_tables_and_cleans_scratch(tmp_path, monkeypatc
     def inspect_inputs(db, sql, name, producer=None, pass_fds=()):
         if name == "scan":
             assert producer is None and not pass_fds
-            inputs = list(scratch.glob("sinnix-fs-scan-*/*.jsonl"))
-            assert {p.name for p in inputs} == {"nodes.jsonl", "files.jsonl"}
-            assert all(p.is_file() and p.stat().st_size > 0 for p in inputs)
+            inputs = list(scratch.glob("sinnix-fs-scan-*/*"))
+            assert {p.name for p in inputs} == {"nodes.jsonl.zst", "files.jsonl.zst"}
+            for path in inputs:
+                assert path.is_file() and path.read_bytes()[:4] == b"\x28\xb5\x2f\xfd"
+                # The scratch copy must stay far below the plain JSON it replaces.
+                plain = expected / path.name.removesuffix(".zst")
+                assert path.stat().st_size * 4 < plain.stat().st_size
             checked.extend(inputs)
         return execute(db, sql, name, producer, pass_fds)
 
