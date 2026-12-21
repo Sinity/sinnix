@@ -138,6 +138,31 @@ class SessionScratch(unittest.TestCase):
         self.assertFalse(any(tree.exists() for tree in self.trees[ENDED]))
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
 
+    def test_a_resumed_session_keeps_its_scratch(self):
+        """The resumed claude process is no holder; its SessionStart clears the end."""
+        self.end()
+        environment = {**os.environ, "CLAUDE_CODE_TMPDIR": str(self.root)}
+        environment.pop("CLAUDE_CODE_SESSION_ID", None)
+        subprocess.run(
+            [sys.executable, str(HOOK), "--started"],
+            input=json.dumps({"session_id": ENDED, "source": "resume"}),
+            text=True,
+            env=environment,
+            check=True,
+        )
+        self.assertFalse((self.base / ".ended" / ENDED).exists())
+        self.end(OTHER)
+        hook.remove_ended(self.base)
+        self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
+        self.assertFalse(any(tree.exists() for tree in self.trees[OTHER]))
+
+    def test_a_resume_during_a_pass_wins_over_removal(self):
+        self.end()
+        snapshot = hook.processes()
+        hook.on_session_start({"session_id": ENDED}, self.base)
+        self.assertEqual(hook.release(self.base, ENDED, snapshot), "resumed")
+        self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
+
     def test_a_new_end_reevaluates_recorded_retention(self):
         marker = self.base / ".ended" / ENDED
         self.end()

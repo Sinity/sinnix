@@ -10,6 +10,9 @@ waits on a large deletion.
 
 A session that never reaches SessionEnd (killed, crashed) remains resumable
 and keeps its scratch. Resuming it and ending it later removes the trees.
+Resuming an ended session clears its marker (``--started``, a SessionStart
+hook): the resumed claude process neither carries the session id nor works
+in its directories, so the holder check alone cannot see it.
 
 The remover makes one pass over every session recorded as ended, the one
 just ended included, with one snapshot of the user's processes. A session is
@@ -23,8 +26,9 @@ Uncommitted changes or uncertain Git state keep the trees. When the common
 Git directory would also be removed, every ref must be covered by remote
 refs and no stash may remain. The existing end marker explains retention.
 
-Usage: sessionend-scratch.py            (the hook; the event on stdin)
-       sessionend-scratch.py --remove   (the detached remover)
+Usage: sessionend-scratch.py             (the SessionEnd hook; event on stdin)
+       sessionend-scratch.py --started   (the SessionStart hook; event on stdin)
+       sessionend-scratch.py --remove    (the detached remover)
 """
 
 from __future__ import annotations
@@ -168,6 +172,8 @@ def release(base: Path, session: str, snapshot) -> str | None:
         except FileNotFoundError:
             pass
         return reason
+    if not (base / ".ended" / session).exists():
+        return "resumed"  # the session started again during this pass
     released.mkdir(mode=0o700, exist_ok=True)
     for tree in trees:
         trash = released / f"{session}.{tree.parent.name}"
@@ -220,6 +226,13 @@ def on_session_end(payload: dict, base: Path) -> bool:
     return True
 
 
+def on_session_start(payload: dict, base: Path) -> None:
+    """A resumed session is live again: its scratch is no longer ended."""
+    session = payload.get("session_id")
+    if isinstance(session, str) and SESSION_ID.fullmatch(session):
+        (base / ".ended" / session).unlink(missing_ok=True)
+
+
 def main(argv: list[str]) -> int:
     base = scratch_base()
     if argv[1:] == ["--remove"]:
@@ -229,7 +242,12 @@ def main(argv: list[str]) -> int:
         payload = json.load(sys.stdin)
     except (OSError, ValueError):
         return 0
-    if not isinstance(payload, dict) or not on_session_end(payload, base):
+    if not isinstance(payload, dict):
+        return 0
+    if argv[1:] == ["--started"]:
+        on_session_start(payload, base)
+        return 0
+    if not on_session_end(payload, base):
         return 0
     subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), "--remove"],

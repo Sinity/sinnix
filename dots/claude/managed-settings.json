@@ -242,6 +242,16 @@
             "timeout": 3
           }
         ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "@dotsRoot@/claude/hooks/sessionend-scratch.py --started",
+            "timeout": 3
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

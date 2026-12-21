@@ -56,6 +56,9 @@ refs in the surviving repository.
 
 A session that never reaches its end hook (killed, crashed) remains resumable
 and keeps its scratch. Once it resumes and ends, the hook removes the trees.
+Resuming an ended session clears its end marker through a `SessionStart`
+hook, since the resumed claude process neither carries the session id nor
+works inside its directories.
 Other names under `claude-<uid>/` and other top-level `claude-*` folders have
 no recorded owner; whoever names a folder removes it.
 
