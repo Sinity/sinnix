@@ -31,16 +31,13 @@ Preserved exactly, because they are contracts other things read:
   * the state file shape at /var/lib/sinnix/health-state.json --
     `{key: {status, since?, pending?, streak?, pending_since?, notified_at?}}`,
     keyed `service:<manager>:<unit>`,
-    `socket:<manager>:<unit>`, `capture:<name>`, `payload:<name>`,
+    `capture:<name>`, `payload:<name>`,
     `producer:<name>`, `publisher:<name>`, `mount:<path>`;
   * confirm-2 debounce, the prune that only the full sweep may run, and the
     notification rules (recovery only if the outage was
     announced, everything else critical, an unresolved failure repeated daily).
 
-The one capability that changes hands is socket recovery: `reset-failed` +
-`start` on a *system* socket used to run as root and now runs as the operator,
-so a polkit refusal surfaces as `recovery=failed` in the evidence rather than
-as a silent success.
+The sweep only observes; it restarts nothing.
 """
 
 from __future__ import annotations
@@ -209,34 +206,6 @@ def describe(
     if key == "service_failure:unknown":
         return (
             f"Cannot tell whether {unit} is healthy",
-            "The sweep could not read its state, so this is neither a pass nor "
-            "a failure.",
-        )
-    if key == "socket_failure:healthy":
-        if evidence_field(evidence, "recovered") == "reset-failed+start":
-            service = unit.removesuffix(".socket") + ".service"
-            return (
-                f"{unit} is listening again",
-                "It had latched into failed and refused every connection; it was "
-                "reset and restarted.\nIf this keeps happening, something behind "
-                f"it is failing to activate: journalctl -u {service} -e",
-            )
-        return f"{unit} is listening again", "Recovered on its own; nothing to do."
-    if key == "socket_failure:failed":
-        result = evidence_field(evidence, "result")
-        body = (
-            "It hit systemd's activation rate limit and latched into failed, so "
-            "its public port now refuses everything."
-            if result == "trigger-limit-hit"
-            else "The proxy socket is down, so nothing can reach the service behind it."
-        )
-        return (
-            f"{unit} is not accepting connections",
-            f"{body}\nLook: journalctl -u {unit} -e",
-        )
-    if key == "socket_failure:unknown":
-        return (
-            f"Cannot tell whether {unit} is listening",
             "The sweep could not read its state, so this is neither a pass nor "
             "a failure.",
         )
@@ -1231,70 +1200,6 @@ def sweep_services(
         emitter.emit(key, "service_failure", unit, status, evidence)
 
 
-def sweep_sockets(
-    sockets: Sequence[dict[str, Any]],
-    properties: dict[tuple[str, str], dict[str, str]],
-    emitter: Emitter,
-    recover: Callable[[str, str], bool] | None = None,
-) -> None:
-    """A socket's healthy resting state is "listening" -- it is the proxy,
-    and unlike the backends behind it there is no legitimate reason for it to be
-    down.
-
-    trigger-limit-hit is why this sweep exists: systemd latches the socket into
-    failed after too many activations in too short a window and never re-arms
-    it, so the public port refuses every connection forever while the backend
-    behind it looks perfectly healthy. Recovery is exactly `reset-failed` +
-    `start` with nothing at stake, so do it -- but say so, because a socket that
-    keeps needing this is reporting a real fault upstream.
-    """
-    heal = recover or reset_and_start
-    for entry in sockets:
-        unit = str(entry.get("unit") or "")
-        if not unit:
-            continue
-        manager = str(entry.get("manager") or "system")
-        info = properties.get((manager, unit), {})
-        active_state = info.get("ActiveState", "")
-        result = info.get("Result", "")
-        if not active_state:
-            status, evidence = "unknown", f"manager={manager};probe=unreachable"
-        elif active_state == "active":
-            status, evidence = (
-                "healthy",
-                f"manager={manager};active_state={active_state}",
-            )
-        else:
-            status = "failed"
-            evidence = f"manager={manager};active_state={active_state};result={result}"
-            if result == "trigger-limit-hit" and manager == "system":
-                if heal(manager, unit):
-                    status = "healthy"
-                    evidence = f"{evidence};recovered=reset-failed+start"
-                else:
-                    evidence = f"{evidence};recovery=failed"
-        emitter.emit(
-            f"socket:{manager}:{unit}", "socket_failure", unit, status, evidence
-        )
-
-
-def reset_and_start(manager: str, unit: str) -> bool:
-    scope = ["--user"] if manager == "user" else ["--system"]
-    for verb in ("reset-failed", "start"):
-        try:
-            result = subprocess.run(
-                ["systemctl", *scope, verb, unit],
-                check=False,
-                capture_output=True,
-                timeout=15,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        if result.returncode != 0:
-            return False
-    return True
-
-
 # --------------------------------------------------------------------------
 # the whole sweep, and the OnFailure fast path
 # --------------------------------------------------------------------------
@@ -1334,8 +1239,7 @@ def sweep(
         *observed(inventory, "service"),
         *reported_failures_outside(inventory, emitter.state),
     ]
-    sockets = observed(inventory, "socket")
-    properties = unit_properties([*services, *sockets], prober)
+    properties = unit_properties(services, prober)
     now = time.time() if now is None else now
     sweep_captures(captures, emitter, now)
     sweep_capture_attempts(captures, emitter, now)
@@ -1343,7 +1247,6 @@ def sweep(
     sweep_probes(captures, emitter)
     sweep_mounts(mounts_of(inventory), emitter)
     sweep_services(services, properties, emitter)
-    sweep_sockets(sockets, properties, emitter)
     emitter.prune(baseline)
     return emitter
 

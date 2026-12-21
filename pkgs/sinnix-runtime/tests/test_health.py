@@ -78,18 +78,6 @@ UNIT_FIXTURES: dict[str, dict[str, str]] = {
         "Result": "success",
         "WantedBy": "",
     },
-    "proxy-listening.socket": {
-        "ActiveState": "active",
-        "Type": "simple",
-        "Result": "success",
-        "WantedBy": "sockets.target",
-    },
-    "proxy-latched.socket": {
-        "ActiveState": "failed",
-        "Type": "simple",
-        "Result": "trigger-limit-hit",
-        "WantedBy": "sockets.target",
-    },
 }
 
 
@@ -189,7 +177,6 @@ def test_committed_capture_and_attempt_outcome_are_independent(tmp_path):
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(health, "mount_usage_percent", lambda path: 96)
-    monkeypatch.setattr(health, "reset_and_start", lambda manager, unit: True)
     recorder = Recorder()
 
     lanes = tmp_path / "lanes"
@@ -338,8 +325,6 @@ def world(tmp_path: Path, monkeypatch):
             },
             {"kind": "service", "manager": "system", "unit": "midflight.service"},
             {"kind": "service", "manager": "user", "unit": "usersurf.service"},
-            {"kind": "socket", "manager": "system", "unit": "proxy-listening.socket"},
-            {"kind": "socket", "manager": "system", "unit": "proxy-latched.socket"},
         ],
     }
     state = tmp_path / "state.json"
@@ -467,12 +452,6 @@ def test_every_lane_and_unit_shape_reaches_the_ledger(world) -> None:
     # Mid-transition is not a verdict: no event either way.
     assert find(events, "service_failure", "midflight.service") is None
 
-    assert find(events, "socket_failure", "proxy-listening.socket")["ok"] is True
-    latched = find(events, "socket_failure", "proxy-latched.socket")
-    assert latched["status"] == "healthy"
-    assert "result=trigger-limit-hit" in latched["evidence"]
-    assert "recovered=reset-failed+start" in latched["evidence"]
-
     degenerate = find(events, "capture_payload", "payload-dead")
     assert degenerate["status"] == "degenerate"
     # Names the specific dead fields rather than condemning the lane: `monitor`
@@ -555,7 +534,7 @@ def test_unknown_capture_freshness_never_pages_without_demoting_other_unknowns(
 ):
     """A freshness scan that could not finish says nothing about the lane, so
     it pages no one (operator, 2026-11-09: notices that something broke and
-    then works again every few minutes); an unknown socket still pages."""
+    then works again every few minutes); an unknown service still pages."""
     recorder = Recorder()
     emitter = health.Emitter(
         tmp_path / "state.json", tmp_path / "ledger.jsonl", recorder
@@ -569,9 +548,9 @@ def test_unknown_capture_freshness_never_pages_without_demoting_other_unknowns(
         force_confirm=True,
     )
     emitter.emit(
-        "socket:unknown",
-        "socket_failure",
-        "unknown.socket",
+        "service:system:unknown.service",
+        "service_failure",
+        "unknown.service",
         "unknown",
         "manager=system;active_state=unknown",
         force_confirm=True,
