@@ -757,10 +757,14 @@ class Runtime:
         if request.target is WaitTarget.FILE_HASH:
             if resource.kind != "host_file":
                 raise ValueError("file waits require a canonical host file reference")
-            current = self.files.stat(decode_file_ref(request.reference))
+            path = decode_file_ref(request.reference)
             wanted = expected.get("sha256") or expected.get("hash")
+            current = self.files.digest(path)
+            if current["sha256"] == wanted and not current["fresh"]:
+                # Success is verified against the content, not a cached digest.
+                current = self.files.digest(path, reread=True)
             return WaitEvidence(
-                current.get("sha256") == wanted, current, str(current.get("sha256"))
+                current["sha256"] == wanted, current, str(current["sha256"])
             )
         if request.target is WaitTarget.CAPTURE_FRESHNESS:
             if resource.kind != "capture_lane":

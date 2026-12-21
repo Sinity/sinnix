@@ -151,6 +151,48 @@ def test_wait_for_file_hash_and_receipt_use_the_runtime_resolver(
     assert receipt["outcome"] == "timeout" and receipt["evidence"]["available"] is False
 
 
+def test_file_hash_wait_rereads_a_file_only_after_it_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red if every poll rehashes an unchanged file, or a cached digest succeeds."""
+    import hashlib
+
+    from sinnix_agent_gateway import files
+
+    server, _, _ = make_server(tmp_path, monkeypatch)
+    target = tmp_path / "hashed.txt"
+    target.write_text("old\n")
+    reads: list[Path] = []
+    real = files._sha256
+    monkeypatch.setattr(files, "_sha256", lambda path: reads.append(path) or real(path))
+    wanted = hashlib.sha256(b"new\n").hexdigest()
+
+    def wait() -> dict:
+        return call(
+            server,
+            "wait.for",
+            {
+                "condition": {
+                    "kind": "file_hash",
+                    "target": {"path": str(target)},
+                    "sha256": wanted,
+                },
+                "timeout_seconds": 1,
+                "poll_seconds": 0.05,
+            },
+        )["data"]
+
+    unchanged = wait()
+    assert unchanged["outcome"] == "timeout" and unchanged["polls"] >= 5
+    assert len(reads) == 1
+
+    target.write_text("new\n")
+    changed = wait()
+    assert changed["outcome"] == "satisfied" and len(reads) == 2
+    # A later wait finding the cached matching digest verifies the content.
+    assert wait()["outcome"] == "satisfied" and len(reads) == 3
+
+
 def test_wait_condition_union_rejects_mixed_fields() -> None:
     with pytest.raises(ValueError):
         WaitInput.model_validate(

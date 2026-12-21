@@ -127,9 +127,24 @@ class PartialMoveError(FileError):
     """The destination is durable but the source could not be removed."""
 
 
+def _identity(details: os.stat_result) -> tuple[int, ...]:
+    # Linux gives ctime a fine-grained value once it has been observed, so any
+    # write after a stat() changes it, even within one timer tick.
+    return (
+        details.st_dev,
+        details.st_ino,
+        details.st_size,
+        details.st_mtime_ns,
+        details.st_ctime_ns,
+    )
+
+
 class HostFileService:
     def __init__(self, config: GatewayConfig):
         self.config = config
+        # Last stable digest per waited file, so a wait rereads a file only
+        # after it changes.
+        self._digests: dict[Path, tuple[tuple[int, ...], str]] = {}
 
     @contextmanager
     def mutation_lock(self, *paths: Path | str) -> Iterator[None]:
@@ -194,6 +209,36 @@ class HostFileService:
             "mode": oct(details.st_mode & 0o777),
             "mtime_ns": details.st_mtime_ns,
             "sha256": _sha256(target) if target.is_file() else None,
+        }
+
+    def digest(self, path: str, *, reread: bool = False) -> dict[str, Any]:
+        """A regular file's SHA-256, rehashed only when its identity changed.
+
+        `fresh` is true when the digest was read from the content now; a
+        cached digest describes the same inode, size and change times.
+        """
+        target = self._resolve(path, existing=True)
+        before = target.stat()
+        if not stat.S_ISREG(before.st_mode):
+            raise FileError("file hash waits need a regular file")
+        identity = _identity(before)
+        known = self._digests.get(target)
+        if not reread and known is not None and known[0] == identity:
+            digest, fresh = known[1], False
+        else:
+            digest, fresh = _sha256(target), True
+            if _identity(target.stat()) == identity:
+                self._digests[target] = (identity, digest)
+            else:
+                # Changed while being read: neither cache nor trust this read.
+                self._digests.pop(target, None)
+                digest = None
+        return {
+            "path": str(target),
+            "bytes": before.st_size,
+            "mtime_ns": before.st_mtime_ns,
+            "sha256": digest,
+            "fresh": fresh,
         }
 
     def write(
