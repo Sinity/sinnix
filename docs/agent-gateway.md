@@ -274,11 +274,14 @@ For the last 4 KiB, set `offset` to `-4096` in `jobs.get` or `jobs.logs`,
 or use `output_offset=-4096` in `jobs.wait`. Returned offsets are absolute,
 so resuming with `next_offset` also works when the log grows.
 
-`shell.run` uses the independent `codex` pool for recognized agent sessions
-(`claude`, `codex`, `pi`) unless explicitly sent to `quick`. Other commands
-run in `disposable`, including those declared `long`. A caller's
-`timeout_seconds` sets a kill ceiling; omitted, the command runs until it ends
-or the week-long worker watchdog stops it. Past runtimes never limit a command.
+`shell.run` queues a directly launched agent session (`argv[0]` is `claude`,
+`codex` or `pi`, other than the launcher's `--version`/`--help` helpers) in the
+independent `codex` pool, and every other command, including scripts and
+wrappers, in `disposable`, which pressure relief may kill. The response's
+`group` names the pool. Start an agent session from inside a script with
+`agents.start` or a declared operation. A caller's `timeout_seconds` sets a
+kill ceiling; omitted, the command runs until it ends or the week-long worker
+watchdog stops it. Past runtimes never limit a command.
 
 With `wait=true`, `shell.run` waits up to `wait_timeout_seconds` (default 5,
 at most 30). It returns `outcome` (`terminal`, `running` or `queued`). The two

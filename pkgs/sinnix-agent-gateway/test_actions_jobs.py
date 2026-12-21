@@ -772,7 +772,6 @@ def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
     )
     assert started["result"]["outcome"] == "ok", started
     assert started["data"]["group"] == "disposable"
-    assert started["data"]["pool"] == "quick"
     assert started["data"]["outcome"] == "terminal"
     submitted = fake.calls[-1].arguments
     assert len(submitted.pop("request_digest")) == 64
@@ -854,10 +853,10 @@ QUEUED_SHELL = {
 }
 
 
-def test_shell_run_starts_agent_clis_in_the_long_lane_and_reads_in_the_quick_one(
+def test_shell_run_starts_agent_sessions_independently_and_the_rest_disposable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Red if an agent launch lands in the pool quick reads use."""
+    """Red if a direct agent session lands where pressure relief may kill it."""
     server, _, fake = make_server(tmp_path, monkeypatch)
     fake.responses["job.shell.start"] = lambda arguments: {
         **DONE,
@@ -867,23 +866,17 @@ def test_shell_run_starts_agent_clis_in_the_long_lane_and_reads_in_the_quick_one
         "group": arguments["group"],
     }
     cases = (
-        (
-            ["bash", "-lc", "claude -p 'review' > out.log"],
-            "auto",
-            "codex",
-            "agent-cli:claude",
-        ),
-        (["rg", "claude", "."], "auto", "disposable", "default"),
-        (["make", "all"], "long", "disposable", "declared"),
+        (["claude", "-p", "review"], "codex"),
+        (["bash", "-lc", "claude -p 'review' > out.log"], "disposable"),
+        (["rg", "claude", "."], "disposable"),
     )
-    for index, (argv, pool, group, reason) in enumerate(cases):
+    for index, (argv, group) in enumerate(cases):
         started = call(
             server,
             "shell.run",
             {
                 "checkout": {"project": "fixture"},
                 "argv": argv,
-                "pool": pool,
                 "idempotency_key": f"pool-{index}",
             },
         )
@@ -891,7 +884,7 @@ def test_shell_run_starts_agent_clis_in_the_long_lane_and_reads_in_the_quick_one
         assert fake.calls[-1].arguments["group"] == group
         # No ceiling requested: none is sent, and the owner applies its watchdog.
         assert fake.calls[-1].arguments["timeout_seconds"] is None
-        assert started["data"]["pool_reason"] == reason
+        assert started["data"]["group"] == group
 
 
 def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(

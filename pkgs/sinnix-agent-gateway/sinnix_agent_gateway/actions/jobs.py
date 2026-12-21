@@ -925,12 +925,6 @@ class ShellRunInput(MutationControls):
         max_length=4_096,
         description="Relative to the checkout; may not leave it.",
     )
-    pool: Literal["auto", "quick", "long"] = Field(
-        default="auto",
-        description="quick for reads and short commands, long for agent CLIs "
-        "and anything that runs for minutes. auto sends agent CLI launches "
-        "(claude, codex, ...) to long and the rest to quick.",
-    )
     timeout_seconds: int | None = Field(
         default=None,
         ge=1,
@@ -947,10 +941,6 @@ class ShellRunResult(JobView):
         default="queued",
         description="terminal, or still running or queued; running and queued "
         "carry a continuation to pass to jobs.wait.",
-    )
-    pool: Literal["quick", "long"]
-    pool_reason: str = Field(
-        description="declared, default, or agent-cli:<name> for an automatic long pool."
     )
     queue: JobQueue | None = Field(
         default=None, description="Set while unfinished: the pool's occupancy."
@@ -970,9 +960,7 @@ def _shell_request_digest(inp: ShellRunInput) -> str:
     ).hexdigest()
 
 
-def _start_shell(
-    runtime: Runtime, inp: ShellRunInput, pool: shell_pools.Pool
-) -> dict[str, Any]:
+def _start_shell(runtime: Runtime, inp: ShellRunInput) -> dict[str, Any]:
     project_id, workspace, _ = _workspace(runtime, inp.checkout)
     if any(not argument for argument in inp.argv):
         raise ProtocolError("invalid_request", "argv entries must be non-empty")
@@ -983,7 +971,7 @@ def _start_shell(
         checkout_id=workspace or "default",
         argv=inp.argv,
         cwd=inp.cwd,
-        group=shell_pools.group(inp.argv, pool),
+        group=shell_pools.group(inp.argv),
         timeout_seconds=inp.timeout_seconds,
         idempotency_key=runtime.launch_idempotency_key(
             "shell.run", inp.idempotency_key
@@ -992,13 +980,11 @@ def _start_shell(
     )
 
 
-def _shell_result(result: Mapping[str, Any], pool: str, reason: str) -> ShellRunResult:
+def _shell_result(result: Mapping[str, Any]) -> ShellRunResult:
     view = _job_view(result)
     return ShellRunResult(
         **view.model_dump(),
         outcome=_progress(view),
-        pool=pool,
-        pool_reason=reason,
         queue=_job_queue(result),
         queue_unavailable=result.get("queue_unavailable"),
         continuation=None
@@ -1008,13 +994,12 @@ def _shell_result(result: Mapping[str, Any], pool: str, reason: str) -> ShellRun
 
 
 async def _run_shell(runtime: Runtime, inp: ShellRunInput) -> ShellRunResult:
-    pool, reason = shell_pools.choose(inp.argv, inp.pool)
     # Resolving the checkout and enqueueing the job run subprocesses; on the
     # event loop they would stall every other call the server is handling.
-    result = await anyio.to_thread.run_sync(_start_shell, runtime, inp, pool)
+    result = await anyio.to_thread.run_sync(_start_shell, runtime, inp)
     view = _job_view(result)
     if not inp.wait:
-        return _shell_result(result, pool, reason)
+        return _shell_result(result)
     target = JobLocator(task_id=view.task_id, job_id=view.job_id)
     waited = await _wait(
         runtime,
@@ -1029,8 +1014,6 @@ async def _run_shell(runtime: Runtime, inp: ShellRunInput) -> ShellRunResult:
     return ShellRunResult(
         **view.model_dump(),
         outcome=waited.outcome,
-        pool=pool,
-        pool_reason=reason,
         queue=waited.queue,
         queue_unavailable=waited.queue_unavailable,
         output=waited.output,
@@ -1241,7 +1224,7 @@ ACTIONS: tuple[Action, ...] = (
         Input=ShellRunInput,
         Output=ShellRunResult,
         handler=_run_shell,
-        documentation="cwd is confined to the checkout. pool=auto sends agent CLI launches (claude, codex, ...) to the long pool and everything else to the quick pool. Default execution is asynchronous. wait=true waits up to wait_timeout_seconds (default 5, maximum 30) and returns output; outcome running or queued is a continuation with queue occupancy, never a failure: pass continuation and output.next_offset to jobs.wait. timeout_seconds is an optional kill ceiling; omitted, the job runs until it finishes or the week-long worker watchdog ends it.",
+        documentation="cwd is confined to the checkout. A directly launched agent CLI session (argv[0] claude, codex or pi, not --version/--help) runs in the independent codex pool; everything else, including scripts, runs in the disposable pool, which pressure relief may kill. Start agent sessions inside scripts with agents.start or a declared operation. Default execution is asynchronous. wait=true waits up to wait_timeout_seconds (default 5, maximum 30) and returns output; outcome running or queued is a continuation with queue occupancy, never a failure: pass continuation and output.next_offset to jobs.wait. timeout_seconds is an optional kill ceiling; omitted, the job runs until it finishes or the week-long worker watchdog ends it.",
         examples=(
             Example(
                 title="git status in sinnix",
@@ -1257,7 +1240,6 @@ ACTIONS: tuple[Action, ...] = (
                 input={
                     "checkout": {"project": "sinnix"},
                     "argv": ["claude", "-p", "Summarize docs/agent-gateway.md"],
-                    "pool": "long",
                     "idempotency_key": "summary-1",
                 },
             ),

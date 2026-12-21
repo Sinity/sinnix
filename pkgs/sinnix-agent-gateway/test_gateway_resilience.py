@@ -296,7 +296,6 @@ def test_interrupted_shell_launch_recovers_exact_job_or_stays_indeterminate(
     request = {
         "checkout": {"project": "fixture"},
         "argv": ["git", "status"],
-        "pool": "long",
         "timeout_seconds": 60,
         "idempotency_key": "shell-key",
     }
@@ -359,7 +358,7 @@ def test_interrupted_shell_launch_recovers_exact_job_or_stays_indeterminate(
         {"argv": ["git", "log"]},
         {"checkout": {"project": "other"}},
         {"cwd": "sub"},
-        {"pool": "quick"},
+        {"wait": True},
         {"timeout_seconds": 30},
     ):
         conflict = anyio.run(invoke, {**request, **changed})

@@ -1165,7 +1165,6 @@ class Runtime:
                     response = self._complete_idempotency(action, context, response)
                     return response
             if action.name == "shell.run":
-                from . import shell_pools
                 from .actions.jobs import (
                     ShellRunInput,
                     _shell_request_digest,
@@ -1173,7 +1172,6 @@ class Runtime:
                 )
 
                 inp = ShellRunInput.model_validate(request)
-                pool, reason = shell_pools.choose(inp.argv, inp.pool)
                 try:
                     job = await anyio.to_thread.run_sync(
                         lambda: self.jobs.reconcile_shell_start(
@@ -1184,7 +1182,7 @@ class Runtime:
                         )
                     )
                     recovered = (
-                        _shell_result(job, pool, reason).model_dump(mode="json")
+                        _shell_result(job).model_dump(mode="json")
                         if job is not None
                         else None
                     )
