@@ -27,6 +27,8 @@ class WaitRequest:
     expected: Mapping[str, Any] = field(default_factory=dict)
     timeout_seconds: int = 30
     poll_seconds: float = 0.25
+    # Observations a resolver carries between polls of this one wait.
+    scratch: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.reference, str) or not self.reference:

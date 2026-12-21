@@ -127,6 +127,10 @@ class PartialMoveError(FileError):
     """The destination is durable but the source could not be removed."""
 
 
+# A file's identity (device, inode, size, mtime, ctime) and its SHA-256.
+FileObservation = tuple[tuple[int, ...], str]
+
+
 def _identity(details: os.stat_result) -> tuple[int, ...]:
     # Linux gives ctime a fine-grained value once it has been observed, so any
     # write after a stat() changes it, even within one timer tick.
@@ -142,9 +146,6 @@ def _identity(details: os.stat_result) -> tuple[int, ...]:
 class HostFileService:
     def __init__(self, config: GatewayConfig):
         self.config = config
-        # Last stable digest per waited file, so a wait rereads a file only
-        # after it changes.
-        self._digests: dict[Path, tuple[tuple[int, ...], str]] = {}
 
     @contextmanager
     def mutation_lock(self, *paths: Path | str) -> Iterator[None]:
@@ -211,35 +212,34 @@ class HostFileService:
             "sha256": _sha256(target) if target.is_file() else None,
         }
 
-    def digest(self, path: str, *, reread: bool = False) -> dict[str, Any]:
-        """A regular file's SHA-256, rehashed only when its identity changed.
+    def digest(
+        self, path: str, previous: FileObservation | None = None
+    ) -> tuple[dict[str, Any], FileObservation | None]:
+        """A regular file's SHA-256 and the observation to pass back next time.
 
-        `fresh` is true when the digest was read from the content now; a
-        cached digest describes the same inode, size and change times.
+        With the caller's previous observation of the same inode, size and
+        change times, the file is not reread. A read during which the identity
+        changed yields no digest and no observation.
         """
         target = self._resolve(path, existing=True)
         before = target.stat()
         if not stat.S_ISREG(before.st_mode):
             raise FileError("file hash waits need a regular file")
         identity = _identity(before)
-        known = self._digests.get(target)
-        if not reread and known is not None and known[0] == identity:
-            digest, fresh = known[1], False
+        observation: FileObservation | None
+        if previous is not None and previous[0] == identity:
+            observation = previous
         else:
-            digest, fresh = _sha256(target), True
-            if _identity(target.stat()) == identity:
-                self._digests[target] = (identity, digest)
-            else:
-                # Changed while being read: neither cache nor trust this read.
-                self._digests.pop(target, None)
-                digest = None
-        return {
+            digest = _sha256(target)
+            stable = _identity(target.stat()) == identity
+            observation = (identity, digest) if stable else None
+        evidence = {
             "path": str(target),
             "bytes": before.st_size,
             "mtime_ns": before.st_mtime_ns,
-            "sha256": digest,
-            "fresh": fresh,
+            "sha256": observation[1] if observation is not None else None,
         }
+        return evidence, observation
 
     def write(
         self,

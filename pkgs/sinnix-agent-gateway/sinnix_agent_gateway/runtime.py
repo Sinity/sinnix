@@ -759,10 +759,11 @@ class Runtime:
                 raise ValueError("file waits require a canonical host file reference")
             path = decode_file_ref(request.reference)
             wanted = expected.get("sha256") or expected.get("hash")
-            current = self.files.digest(path)
-            if current["sha256"] == wanted and not current["fresh"]:
-                # Success is verified against the content, not a cached digest.
-                current = self.files.digest(path, reread=True)
+            # Within one wait an unchanged file is not reread. A matching
+            # digest always comes from a read: the first match ends the wait.
+            current, request.scratch["file"] = self.files.digest(
+                path, request.scratch.get("file")
+            )
             return WaitEvidence(
                 current["sha256"] == wanted, current, str(current["sha256"])
             )

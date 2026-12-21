@@ -154,7 +154,7 @@ def test_wait_for_file_hash_and_receipt_use_the_runtime_resolver(
 def test_file_hash_wait_rereads_a_file_only_after_it_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Red if every poll rehashes an unchanged file, or a cached digest succeeds."""
+    """Red if every poll rehashes an unchanged file, or a digest outlives its wait."""
     import hashlib
 
     from sinnix_agent_gateway import files
@@ -189,7 +189,7 @@ def test_file_hash_wait_rereads_a_file_only_after_it_changes(
     target.write_text("new\n")
     changed = wait()
     assert changed["outcome"] == "satisfied" and len(reads) == 2
-    # A later wait finding the cached matching digest verifies the content.
+    # Nothing is kept between waits: a new wait reads the content again.
     assert wait()["outcome"] == "satisfied" and len(reads) == 3
 
 
