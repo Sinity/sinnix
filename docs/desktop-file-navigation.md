@@ -1,27 +1,24 @@
 # Desktop file navigation
 
-GUI file navigation is Nautilus, with `ffmpegthumbnailer` and `evince` as
-thumbnail helpers (video and PDF previews through XDG `.thumbnailer` entries),
-the sidebar from `~/.config/gtk-3.0/bookmarks`, and the GTK portal file chooser
-(`xdg-desktop-portal-gtk`), which reads the same bookmarks. Yazi is the
-terminal route. Text files open in `sinnix-text-preview`; archives browse in
-place through gvfs.
+Skwir opens folders and handles Show in Folder. Its file chooser is the
+preferred portal, with GTK as fallback. Yazi is the terminal route.
 
-Where it is declared:
+## Skwir video previews
 
-- `modules/features/desktop/common-apps.nix`: the manager, preview helpers and
-  sidebar places (`sinnix.features.desktop.common-apps.fileNavigation`).
-- `modules/features/desktop/ui.nix`: portal backends. FileChooser is named
-  explicitly for `gtk`; the Hyprland portal does not implement it. Do not set
-  `XDG_DESKTOP_PORTAL_DIR`: it makes the portal ignore its configuration.
-- `modules/features/desktop/mime.nix`: handlers. `inode/directory` names
-  Nautilus (undeclared, it resolved to kitty); `application/pdf` stays with
-  qutebrowser even though evince installs a competing entry.
+In Grid view, Skwir reads video thumbnails from the shared desktop cache.
+For a larger preview select a video, then press Space to peek or F11 for
+the preview panel. Playback starts paused by default.
 
-Nautilus was chosen over Thunar, Nemo and PCManFM-Qt after measuring previews,
-sidebar and closure size: all covered the same previews, Thunar adds a second
-thumbnail daemon, Nemo costs about ten times the closure, and PCManFM-Qt maps
-its window with an empty Wayland app-id that Hyprland rules cannot target.
+The desktop video thumbnailer asks FFmpeg for one frame a second into the
+first video stream, skipping embedded cover images. If the clip is shorter
+or seeking fails, it decodes the opening frame. Each attempt has four
+seconds within Skwir's ten-second deadline. When the thumbnailer changes,
+reopen Skwir to rediscover the providers and retry previously failed files.
+
+- `modules/features/desktop/common-apps.nix` declares Skwir, desktop
+  thumbnailers and sidebar places.
+- `modules/features/desktop/ui.nix` selects portal backends.
+- `modules/features/desktop/mime.nix` declares MIME handlers.
 
 ## Projected video previews
 
@@ -61,6 +58,6 @@ nix build .#checks.x86_64-linux.desktop-file-navigation-mime      # declared han
 ```
 
 On the live session after a switch: `xdg-mime query default inode/directory`
-answers `org.gnome.Nautilus.desktop`, and the portal journal
+answers `org.skwir.skwir.desktop`, and the portal journal
 (`journalctl --user -u xdg-desktop-portal`) shows no "last-resort fallback"
 for FileChooser.

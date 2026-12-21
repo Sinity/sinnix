@@ -313,12 +313,28 @@ in
         nativeBuildInputs = [
           pkgs.python3
           pkgs.file
+          pkgs.ffmpeg
         ];
         script = ''
           python3 ${./desktop-file-navigation-previews.py} \
             ${helperEnv}/share/thumbnailers \
             ${fixtures} \
             ${lib.escapeShellArg (builtins.toJSON previewCases)}
+
+          # A successful --probe doesn't imply a working GStreamer pipeline.
+          # Use Skwir's own synthetic movie and worker protocol, without audio.
+          python3 - <<'PY'
+          import runpy
+          from pathlib import Path
+
+          media = runpy.run_path("${inputs.skwir}/tools/media/check.py")
+          clip = media["generate"](Path("clips").resolve(), "480x270")
+          worker = media["Worker"]("${nav.manager}/libexec/skwir/skwir-media-worker", clip)
+          try:
+              worker.until(lambda: worker.frames and worker.state.get("duration"))
+          finally:
+              worker.close()
+          PY
         '';
       };
 

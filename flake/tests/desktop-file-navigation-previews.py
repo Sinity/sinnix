@@ -10,6 +10,7 @@ registered command produces a PNG for a real file, so both are checked here.
 import json
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,34 @@ for case in cases:
             failures.append(f"{mime}: {path.name} produced a non-PNG thumbnail")
         else:
             print(f"ok {mime} -> {path.name} ({output.stat().st_size} bytes)")
+
+# Exercise both video paths, including filenames with spaces, through the
+# same registered command that Skwir resolves, under its ten-second limit.
+for mime, name, duration in [
+    ("video/matroska", "short clip.mkv", "0.25"),
+    ("video/mp4", "ordinary clip.mp4", "2"),
+]:
+    with tempfile.TemporaryDirectory() as tmp:
+        source = pathlib.Path(tmp, name)
+        output = pathlib.Path(tmp, "thumbnail.png")
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                f"testsrc2=size=320x180:duration={duration}", "-c:v", "mpeg4", str(source),
+            ],
+            check=True,
+        )
+        entry = next(fields for _, fields in entries if mime in fields["MimeType"].split(";"))
+        argv = [
+            token.replace("%i", str(source)).replace("%o", str(output)).replace("%s", "256")
+            for token in entry["Exec"].split()
+        ]
+        subprocess.run(argv, check=True, timeout=10)
+        png = output.read_bytes()
+        if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (256, 144):
+            failures.append(f"{name}: expected a 256×144 PNG from {mime}")
+        else:
+            print(f"ok {name} -> 256×144 PNG")
 
 if failures:
     sys.exit("\n".join(failures))

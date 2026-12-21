@@ -148,9 +148,7 @@ mkFeatureModule {
             pkgs.xdg-desktop-portal-hyprland
             pkgs.xdg-desktop-portal-gtk
           ]
-          ++
-            lib.optional config.sinnix.features.desktop.common-apps.enable
-              inputs.skwir.packages.${pkgs.stdenv.hostPlatform.system}.full
+          ++ lib.optional config.sinnix.features.desktop.common-apps.enable config.sinnix.features.desktop.common-apps.fileNavigation.manager
         );
         # Rendered to /etc/xdg/xdg-desktop-portal/(hyprland-)portals.conf.
         # xdg-desktop-portal reads it only when XDG_DESKTOP_PORTAL_DIR is
