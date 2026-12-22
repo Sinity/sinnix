@@ -109,7 +109,7 @@ state in notes, wrappers or registries.
 ## Model selection for delegated work
 
 - On the existing subscriptions, start typical implementation, codebase
-  reasoning and owner work with Claude Opus 5.5 (the agentctl default
+  reasoning and owner work with Claude Opus 5.6 (the agentctl default
   harness). Use Fable 5.2 for hard design, architecture or reasoning where
   thoroughness matters more than speed. Codex GPT-6.3 Astra (Medium, High
   for a concrete hard judgment) is the alternative engineering choice and
@@ -123,7 +123,7 @@ state in notes, wrappers or registries.
 - Select model, reasoning effort, harness and billing route deliberately at
   dispatch, checking what the native harness actually supports. Do not
   silently change the billing route or incur additional charges. These are
-  dated preferences (2026-12-20), not permanent capability rankings.
+  dated preferences (2026-12-22), not permanent capability rankings.
   Reassess on model, plan or workload changes using actual completed work
   and rework per subscription allowance; API-equivalent prices are not
   included-usage costs. Update this section and affected native defaults
