@@ -54,10 +54,11 @@ let
 
       [ -n "$package" ] || exit 0
 
-      # Keep the desktop thermal envelope below the i7-13700K's package
-      # critical threshold during sustained compile and media workloads.
-      printf '%s\n' 95000000 >"$package/constraint_0_power_limit_uw"
-      printf '%s\n' 150000000 >"$package/constraint_1_power_limit_uw"
+      # Intel's maximum turbo power for the i7-13700K, also when sustained.
+      # The processor slows itself down at its critical temperature.
+      for constraint in 0 1; do
+        printf '%s\n' 253000000 >"$package/constraint_''${constraint}_power_limit_uw"
+      done
     '';
   };
 in
@@ -174,7 +175,7 @@ in
         };
 
         systemd.services.sinnix-cpu-power-limits = {
-          description = "Apply sane Intel CPU package power limits";
+          description = "Set the Intel CPU package power limits";
           wantedBy = [ "multi-user.target" ];
           after = [ "multi-user.target" ];
           serviceConfig = {
