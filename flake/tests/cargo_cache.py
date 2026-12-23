@@ -669,6 +669,15 @@ class CargoCache(unittest.TestCase):
         have = {p.name for p in (fallback / "debug" / ".fingerprint").iterdir()}
         self.assertEqual(have, {"dep-0000000000000004"})
 
+    def test_a_locked_checkout_starts_empty(self):
+        worktree, select_in = self.lanes()
+        self.build_unit(select_in(worktree("source")), "dep-0123456789abcdef")
+        slot = worktree("slot")
+        subprocess.run(["git", "-C", slot, "worktree", "lock", slot], check=True)
+        self.assertFalse((select_in(slot) / "debug" / ".fingerprint").exists())
+        unlocked = select_in(worktree("lane"))
+        self.assertTrue((unlocked / "debug" / ".fingerprint").exists())
+
     def test_busy_targets_do_not_hide_an_older_idle_source(self):
         worktree, select_in = self.lanes()
         older = select_in(worktree("idle"))
@@ -905,8 +914,10 @@ class CargoCache(unittest.TestCase):
         self.addCleanup(lock.close)
         fcntl.flock(lock, fcntl.LOCK_EX)
         self.release_orphans()
+        # Retired already, so an existing checkout does not keep it.
+        self.assertFalse(renamed[0].exists())
         self.assertFalse(renamed[2].exists())
-        for index in (0, 1, 3):
+        for index in (1, 3):
             self.assertTrue(renamed[index].exists())
 
     def test_an_idle_checkout_is_evicted_only_when_no_build_or_selection_holds_it(self):

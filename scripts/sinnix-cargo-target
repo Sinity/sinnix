@@ -155,9 +155,8 @@ evict() {
 }
 
 # Targets whose checkout was removed by something other than `wt remove` (a
-# bare `git worktree remove`, `rm -rf`): released whenever a new target is
-# made, so the cache never holds more than the live checkouts plus whatever a
-# running build still locks.
+# bare `git worktree remove`, `rm -rf`), and retired targets whose removal was
+# interrupted: released daily and whenever a new target is made.
 release_orphans() {
   local dir entry checkout
   dir="$cache_root/$(id -u)"
@@ -166,7 +165,7 @@ release_orphans() {
     [ -d "$entry" ] || continue
     entry="${entry%/}"
     checkout="$(entry_checkout "$entry")" || continue
-    checkout_gone "$checkout" || continue
+    [[ "${entry##*/}" = .evicting.* ]] || checkout_gone "$checkout" || continue
     release_entry "$entry" "$checkout" removed || true
   done
 }
@@ -387,7 +386,10 @@ seed_from_siblings() {
   done
 }
 
+# A locked checkout keeps its target until the dependencies change, so it
+# starts empty: a sibling's builds of earlier versions would never leave.
 if [ -f "$checkout/Cargo.lock" ] &&
+  [ ! -e "$(git rev-parse --absolute-git-dir)/locked" ] &&
   [ -z "$(find "$target" -type f ! -name .cargo-lock ! -name CACHEDIR.TAG \
     ! -name .sinnix-seed.lock -print -quit)" ]; then
   seed_from_siblings

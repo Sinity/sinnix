@@ -95,12 +95,12 @@ removes the target of a checkout path that is gone; worktrunk's user
 `post-remove` hook runs it for every `wt remove`, and `agentctl worktree clean`
 runs it for the checkout it retires. A checkout removed another
 way (a bare `git worktree remove`, `rm -rf`) leaves its target until the next
-new target is made: making one starts `sinnix-cargo-target --release-orphans`
-in the background at idle I/O priority, which releases every target whose
+new target is made or the daily expiry runs: both run
+`sinnix-cargo-target --release-orphans`, which releases every target whose
 marked checkout path is gone.
 
-An existing checkout keeps its target, regardless of idle age or filesystem
-use; a source directory without `.git` or a dangling symlink still counts as
+`--release` and `--release-orphans` keep the target of an existing checkout; a
+source directory without `.git` or a dangling symlink still counts as
 existing. Unknown or mismatched checkout markers are retained, and a held Cargo
 build lock keeps a target. The selector is the one implementation of target
 retirement (`--release`, `--release-orphans` and `--evict`). It takes the
@@ -108,7 +108,8 @@ entry's lock beside the entry exclusively, so a selection in progress keeps
 the target, then holds every Cargo build lock of the target (debug, release
 and cross-target profiles) through the rename, so a build that starts later
 selects a fresh target; any failed rename or removal exits nonzero. An
-interrupted removal leaves the `.evicting.` name, which meets the same checks.
+interrupted removal leaves the `.evicting.` name, which `--release-orphans` removes
+under the same locks, whether or not the checkout still exists.
 
 Interactive shells and direnv leave incrementality to Cargo's selected profile
 and explicit caller settings. Projects can set the mode for individual
@@ -152,22 +153,20 @@ working directory or an open file in the target. Shells, editors and landing
 controllers that sit in a main checkout for days do not keep an idle target.
 
 `--expire-idle-days N` selects the build output of checkouts that are not live
-and were last used at least N days ago. `--min-free-gib N` and
-`--max-total-gib N` bound space (and `--max-target-gib N` selects every
-checkout that is not live whose compiler target exceeds N GiB): while the compiler cache's filesystem has
-less than N GiB free, or the listed build output totals more than N GiB by
-`du`, the output of further checkouts that are not live is selected, least
-recently used first. Without `--apply` the selection is listed, with free
-space estimated from `du` sizes; `--apply` removes it and rereads free space
-after each checkout. Sources, Git state and the checkout itself are never
-touched, and the next build recreates what was removed. Immediately before
-removing a checkout's output, `--apply` observes it again and keeps it if it
-became live, the checkout path names another directory, or a directory is no
-longer ignored, untracked output. Each removal first waits, up to ten minutes, while the kernel's I/O pressure
-(`full avg10` in `/proc/pressure/io`) is at least 10%; if it stays high the
-remaining selections are kept for the next run. Compiler cache entries are
-retired by
+and were last used at least N days ago. Without `--apply` the selection is
+listed; `--apply` removes it. Sources, Git state and the checkout itself are
+never touched, and the next build recreates what was removed. Immediately
+before removing a checkout's output, `--apply` observes it again and keeps it
+if it became live, the checkout path names another directory, or a directory
+is no longer ignored, untracked output. Compiler cache entries are retired by
 `sinnix-cargo-target --evict CHECKOUT` with the checks above.
+
+A locked checkout (`git worktree lock`; the verification slots are) is in use
+between jobs, so its output does not expire by age. Cargo never removes the
+builds of earlier dependency versions, so its compiler target goes once
+`Cargo.lock`, `flake.lock` or the Rust toolchain file has changed on the
+default branch since the target was made. The next target starts empty rather
+than from a sibling's builds, and compiles dependencies through sccache.
 
 ## Where build output lives and what removes it
 
@@ -182,16 +181,15 @@ above. Four things remove targets:
 - `wt remove` runs `sinnix-cargo-target --release` for the removed path.
 - Making a new target releases every target whose checkout path is gone
   (a bare `git worktree remove` or `rm -rf`).
-- The user timer `agentctl-build-output` runs every 15 minutes with
-  `--expire-idle-days 1 --min-free-gib 200 --max-total-gib 500
---max-target-gib 40 --apply`, so
-  build output of checkouts that are not live stays within one day of use
-  and within the space bound, whatever number of worktrees exists and
-  wherever their checkouts live.
+- The daily user timer `agentctl-worktree-expiry`, below.
 
-The user timer `agentctl-worktree-expiry` runs daily `agentctl worktree clean
-PROJECT --all --idle-days 3` for every Git-backed project, so a published
-worktree unused for three days is retired with its target and branch; the
+`agentctl-worktree-expiry` runs `agentctl worktree clean PROJECT --all
+--idle-days 3` for every Git-backed project, so a published worktree unused
+for three days is retired with its target and branch. It then runs
+`agentctl worktree build-output --expire-idle-days 3 --apply`, which releases
+the output of any other checkout unused for as long, and
+`sinnix-cargo-target --release-orphans`, which releases targets whose checkout
+is gone and finishes interrupted removals. The
 recovery ref keeps its HEAD. `--idle-days` uses the same signs of use as
 build-output expiry, which keeps a checkout just made from the default branch
 (published by definition) until its owner has left it.

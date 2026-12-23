@@ -328,8 +328,7 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     output = worktree_verbs.add_parser(
         "build-output",
         help="what each checkout's build output occupies and when it was last "
-        "used; with --expire-idle-days or a space bound, remove it for "
-        "checkouts that are not live, least recently used first",
+        "used; with --expire-idle-days, remove it for idle checkouts",
     )
     output.add_argument(
         "--root",
@@ -351,28 +350,9 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         type=float,
         metavar="N",
         help="select the build output of checkouts unused for N days: never "
-        "sources, never the checkout, never one with a live job or process",
-    )
-    output.add_argument(
-        "--min-free-gib",
-        type=float,
-        metavar="N",
-        help="also select, least recently used first, until the compiler "
-        "cache's filesystem has N GiB free",
-    )
-    output.add_argument(
-        "--max-total-gib",
-        type=float,
-        metavar="N",
-        help="also select, least recently used first, until the listed build "
-        "output totals at most N GiB (du size, before compression)",
-    )
-    output.add_argument(
-        "--max-target-gib",
-        type=float,
-        metavar="N",
-        help="also select the build output of every checkout that is not live "
-        "and whose compiler target exceeds N GiB (du size)",
+        "sources, never the checkout, never one with a live job or process; "
+        "a locked checkout loses only a compiler target older than the default "
+        "branch's current dependencies",
     )
     output.add_argument(
         "--apply",
@@ -1382,33 +1362,18 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
             )
             return EXIT_OK
         if arguments.worktree_verb == "build-output":
-            bounds = (
-                arguments.expire_idle_days,
-                arguments.min_free_gib,
-                arguments.max_total_gib,
-                arguments.max_target_gib,
-            )
-            if all(bound is None for bound in bounds):
+            if arguments.expire_idle_days is None:
                 if arguments.apply:
-                    raise JobError(
-                        "--apply needs --expire-idle-days, --min-free-gib, "
-                        "--max-total-gib or --max-target-gib"
-                    )
+                    raise JobError("--apply needs --expire-idle-days")
                 listing = build_output.report(
                     config, roots=arguments.root, paths=arguments.path
                 )
                 out.read(listing, build_output.render_report(listing))
                 return EXIT_OK
 
-            def gib(value: float | None) -> int | None:
-                return None if value is None else int(value * 2**30)
-
             expired = build_output.expire(
                 config,
                 idle_days=arguments.expire_idle_days,
-                min_free_bytes=gib(arguments.min_free_gib),
-                max_total_bytes=gib(arguments.max_total_gib),
-                max_target_bytes=gib(arguments.max_target_gib),
                 apply=arguments.apply,
                 roots=arguments.root,
                 paths=arguments.path,

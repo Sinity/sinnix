@@ -275,68 +275,30 @@ mkServiceModule {
           };
         }
       )
-      # Every checkout's Cargo target takes 5 to 60 GiB and lives as long as
-      # the checkout, so many concurrent worktrees can fill the drive that
-      # also holds the live archives. Release the build output of checkouts
-      # that are not live, least recently used first: whatever has been idle
-      # a day, and more while the cache's filesystem is short of the floor
-      # or the output is over the ceiling (du size, before compression).
-      # A target over 40 GiB goes whenever nothing uses it: main checkouts,
-      # where landing controllers sit for days without building, grew past
-      # 60 GiB. Use of a main checkout's target is a held Cargo lock or a
-      # process with files open there, not a shell in the checkout. While
-      # host I/O pressure is high, removal stops and the rest waits for the
-      # next quarter-hourly run.
-      # Sources, Git state and checkouts are never touched; the next build
-      # reseeds dependencies from another target and sccache.
-      (lib.sinnix.mkScheduledJob
-        {
-          unitName = "agentctl-build-output";
-          description = "Release idle checkouts' build output within the space bound";
-        }
-        {
-          manager = "user";
-          environment.SINNIX_CARGO_CACHE_ROOT = cargoCacheRoot;
-          # Compiler targets are retired by their one owner, the selector.
-          path = [ scriptPkgs.sinnix-cargo-target ];
-          execStart = lib.concatStringsSep " " [
-            "${scriptPkgs.agentctl}/bin/agentctl worktree build-output"
-            "--expire-idle-days 1"
-            "--min-free-gib 200"
-            "--max-total-gib 500"
-            "--max-target-gib 40"
-            "--apply"
-          ];
-          serviceConfig = {
-            TimeoutStartSec = "30min";
-          };
-          timer = {
-            onCalendar = "*:0/15";
-            description = "Quarter-hourly release of idle build output";
-          };
-        }
-      )
       # A finished worktree otherwise stays until someone asks for its
       # removal, and dozens accumulate across campaigns. Daily, each project's
       # worktrees that are published (on the default branch, or the exact
       # head of a merged pull request), clean, not locked (verification
       # slots are), without a job or process and unused for three days go
       # through `worktree clean`, which saves HEAD in a recovery ref first.
-      # Anything it cannot prove finished stays.
+      # Anything it cannot prove finished stays, but any other checkout unused
+      # for as long gives up its build output, and so does a checkout removed
+      # behind Git's or worktrunk's back. Verification slots keep theirs until
+      # the default branch changes its dependencies.
       (lib.sinnix.mkScheduledJob
         {
           unitName = "agentctl-worktree-expiry";
-          description = "Retire published worktrees unused for three days";
+          description = "Retire published worktrees and build output unused for three days";
         }
         {
           manager = "user";
           environment.SINNIX_CARGO_CACHE_ROOT = cargoCacheRoot;
-          path = [ scriptPkgs.sinnix-cargo-target ];
           execStart = lib.getExe (
             pkgs.writeShellApplication {
               name = "agentctl-worktree-expiry";
               runtimeInputs = [
                 scriptPkgs.agentctl
+                scriptPkgs.sinnix-cargo-target
                 pkgs.git
                 pkgs.jq
               ];
@@ -348,6 +310,8 @@ mkServiceModule {
                   git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || continue
                   agentctl worktree clean "$project" --all --idle-days 3 || status=1
                 done < <(agentctl project list --json | jq -r '.projects[] | "\(.id)\t\(.root)"')
+                agentctl worktree build-output --expire-idle-days 3 --apply || status=1
+                sinnix-cargo-target --release-orphans || status=1
                 exit "$status"
               '';
             }
@@ -358,7 +322,7 @@ mkServiceModule {
           timer = {
             onCalendar = "daily";
             persistent = true;
-            description = "Daily retirement of finished worktrees";
+            description = "Daily retirement of finished worktrees and build output";
           };
         }
       )

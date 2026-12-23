@@ -157,12 +157,6 @@ def worktrees(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_pueue: FakeP
     return root
 
 
-@pytest.fixture(autouse=True)
-def quiet_disk(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Removal never waits on the test host's own I/O pressure."""
-    monkeypatch.setattr(build_output, "io_pressure", lambda: 0.0)
-
-
 def cache_entry(tmp_path: Path, checkout: Path, age_days: float) -> Path:
     import hashlib
 
@@ -251,14 +245,14 @@ def test_output_paths_limit_both_the_report_and_removal(
     assert (chosen / "source.txt").exists() and (sibling / "target").exists()
 
 
-def test_targets_of_checkouts_outside_the_roots_count_against_the_bound(
+def test_targets_of_checkouts_outside_the_roots_expire_too(
     config: Config,
     worktrees: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Breaks if a target whose checkout lives outside every worktree root (a
-    main checkout, a checkout in session scratch) escapes the bound, or if
+    main checkout, a checkout in session scratch) escapes expiry, or if
     such a checkout loses anything but its compiler cache entry."""
     monkeypatch.setattr(build_output, "worktree_roots", lambda _config: [worktrees])
     elsewhere = tmp_path / "scratch" / "session" / "checkout"
@@ -337,26 +331,54 @@ def test_a_main_checkout_is_judged_by_its_target_not_by_who_sits_in_it(
     assert str(checkout) in {item["worktree"] for item in applied["removed"]}
 
 
-def test_a_target_over_the_cap_goes_when_not_live_and_pressure_defers_removal(
-    config: Config,
-    worktrees: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_locked_checkout_keeps_its_target_until_dependencies_change(
+    config: Config, worktrees: Path, tmp_path: Path
 ) -> None:
-    """Breaks if a recently used target over the cap survives, or if removal
-    proceeds while the disk stays under I/O pressure."""
-    monkeypatch.setattr(build_output, "worktree_roots", lambda _config: [worktrees])
-    checkout, entry = outside_checkout(tmp_path, worktrees, 0)
-    # A busy disk defers at once to the next scheduled run; nothing waits.
-    monkeypatch.setattr(build_output, "io_pressure", lambda: 50.0)
-    deferred = build_output.expire(config, max_target_bytes=1, apply=True)
-    assert entry.exists() and deferred["removed"] == []
-    assert any("I/O pressure" in item["reason"] for item in deferred["kept"])
-    monkeypatch.setattr(build_output, "io_pressure", lambda: 2.0)
-    applied = build_output.expire(config, max_target_bytes=1, apply=True)
-    assert str(checkout) in {item["worktree"] for item in applied["removed"]}
+    """Breaks if a verification slot's output expires by age, if a target from
+    before the default branch's current dependencies survives, or if replacing
+    the target takes the slot's other output."""
+    repository = worktrees / "fresh"
+    slot = worktrees / "fixture-verify-0"
+    identity = ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test")
+
+    def land(name: str, days_ago: int) -> None:
+        stamp = f"{int(time.time()) - days_ago * 86400} +0000"
+        (repository / name).write_text(name)
+        git(repository, "add", name)
+        subprocess.run(
+            ["git", "-C", str(repository), *identity, "commit", "-qm", name],
+            env={**os.environ, "GIT_COMMITTER_DATE": stamp},
+            check=True,
+        )
+        git(repository, "update-ref", "refs/remotes/origin/master", "HEAD")
+
+    git(
+        repository,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/master",
+    )
+    land("Cargo.lock", 50)
+    land("unrelated.txt", 1)
+    git(repository, "worktree", "add", "-q", "--detach", "--lock", str(slot))
+    (slot / "target").mkdir()
+    (slot / "target" / "artifact").write_text("in-tree output")
+    entry = cache_entry(tmp_path, slot, 40)
+    tag = entry / "target" / "CACHEDIR.TAG"
+    tag.write_text("")
+    os.utime(tag, (time.time() - 40 * 86400,) * 2)
+
+    kept = build_output.expire(
+        config, idle_days=0, apply=True, roots=[worktrees], paths=[slot]
+    )
+    assert kept["removed"] == [] and entry.exists()
+
+    land("flake.lock", 2)
+    build_output.expire(
+        config, idle_days=30, apply=True, roots=[worktrees], paths=[slot]
+    )
     assert not entry.exists()
-    assert (checkout / "source.txt").exists()
+    assert (slot / "target" / "artifact").exists()
 
 
 def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(
@@ -381,70 +403,6 @@ def test_a_checkout_with_an_unfinished_job_or_a_process_keeps_its_output(
     assert applied["removed"] == []
     assert (worktrees / "old" / "target" / "artifact").exists()
     assert (worktrees / "other-old" / "target" / "artifact").exists()
-
-
-def test_space_bound_releases_least_recently_used_until_inside(
-    config: Config, worktrees: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Breaks if the bound releases a more recently used checkout first, keeps
-    releasing after the floor is met, or touches a live checkout."""
-    newer = time.time() - 2 * 86400
-    for path in [worktrees / "other-old", *(worktrees / "other-old").rglob("*")]:
-        os.utime(path, (newer, newer))
-    free = {"bytes": 0}
-
-    planned = build_output.expire(
-        config, min_free_bytes=1, roots=[worktrees], free_bytes=lambda: free["bytes"]
-    )
-    # A dry run adds each removal's du size: one release suffices.
-    assert [item["worktree"] for item in planned["removed"]] == ["old"]
-    assert planned["free_bytes_before"] == 0 and planned["free_bytes_after"] > 0
-    assert (worktrees / "old" / "target" / "artifact").exists()
-
-    real_rmtree = shutil.rmtree
-
-    def rmtree(path: Path) -> None:
-        real_rmtree(path)
-        free["bytes"] += 2**20
-
-    monkeypatch.setattr(build_output.shutil, "rmtree", rmtree)
-    sleeper = subprocess.Popen(["sleep", "30"], cwd=worktrees / "old")
-    try:
-        applied = build_output.expire(
-            config,
-            min_free_bytes=2**20,
-            apply=True,
-            roots=[worktrees],
-            free_bytes=lambda: free["bytes"],
-        )
-    finally:
-        sleeper.kill()
-        sleeper.wait()
-
-    assert [item["worktree"] for item in applied["removed"]] == ["other-old"]
-    assert (worktrees / "old" / "target" / "artifact").exists()
-    assert (worktrees / "fresh" / "target" / "artifact").exists()
-    reasons = {item["name"]: item["reason"] for item in applied["kept"]}
-    assert "process(es) work here" in reasons["old"]
-    assert "inside the space bound" in reasons["fresh"]
-
-
-def test_total_ceiling_and_idle_age_combine(
-    config: Config, worktrees: Path, tmp_path: Path
-) -> None:
-    """Breaks if an idle checkout survives a met bound or the ceiling is ignored."""
-    cache_entry(tmp_path, worktrees / "fresh", 0)
-    result = build_output.expire(
-        config, idle_days=30, max_total_bytes=10**12, roots=[worktrees]
-    )
-    assert {item["worktree"] for item in result["removed"]} == {"old", "other-old"}
-    result = build_output.expire(config, max_total_bytes=0, roots=[worktrees])
-    assert {item["worktree"] for item in result["removed"]} == {
-        "old",
-        "other-old",
-        "fresh",
-    }
-    assert result["total_bytes_after"] <= 0
 
 
 def test_a_marker_without_a_target_is_not_output(

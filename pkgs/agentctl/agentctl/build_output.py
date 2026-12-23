@@ -2,13 +2,13 @@
 
 A report of what each checkout's build output occupies and when the checkout
 was last used, and an explicit removal of that output for checkouts idle long
-enough. Only regenerable output is ever removed: named directories inside the
+enough. A locked checkout (a verification slot) stays in use between jobs, so
+its age does not count. Only regenerable output is ever removed: named directories inside the
 checkout that Git ignores and tracks nothing in, and the checkout's own Cargo
 target in the compiler cache. Sources, the Git state and the checkout itself
 stay.
 
-Every target in the compiler cache counts against the space bound, wherever
-its checkout lives: a project's main checkout, or a checkout an agent made in
+Every target in the compiler cache is examined, wherever its checkout lives: a project's main checkout, or a checkout an agent made in
 its session scratch. A checkout reached only through its cache marker offers
 just that cache entry; its in-tree directories are not judged.
 """
@@ -22,7 +22,7 @@ import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Sequence
 
 from . import gitcmd, pueue, worktrees
 from .config import Config
@@ -43,6 +43,8 @@ DEFAULT_ROOT = Path(
     os.environ.get("SINNIX_WORKTREE_ROOT", "/mnt/nvme-1tb/development/worktree")
 )
 DU_TIMEOUT_SECONDS = 600
+# Files that settle which dependency builds a checkout's compiler makes.
+DEPENDENCY_FILES = ("Cargo.lock", "flake.lock", "rust-toolchain.toml", "rust-toolchain")
 
 
 class BuildOutputError(RuntimeError):
@@ -194,6 +196,36 @@ def last_used(
         stamps += [_mtime(profile) for profile in (entry / "target").glob("*/")]
         stamps += [_mtime(deps) for deps in (entry / "target").glob("*/deps")]
     return max(stamps, default=0.0)
+
+
+def is_locked(path: Path) -> bool:
+    """Whether `git worktree lock` keeps this checkout."""
+    directories = gitcmd.git_directories(path)
+    return directories is not None and (directories.git_dir / "locked").exists()
+
+
+def target_is_superseded(path: Path, cache: Sequence[Path]) -> bool:
+    """Whether the default branch changed its dependencies or toolchain after
+    this checkout's compiler target was made.
+
+    Cargo never removes the builds of earlier dependency versions, so a target
+    kept indefinitely would collect them. The selector writes `CACHEDIR.TAG`
+    once, when it makes the target.
+    """
+    changed = gitcmd.git(
+        path,
+        "log",
+        "-1",
+        "--first-parent",
+        "--format=%ct",
+        "refs/remotes/origin/HEAD",
+        "--",
+        *DEPENDENCY_FILES,
+        error=BuildOutputError,
+    )
+    return bool(changed) and any(
+        _mtime(entry / "target" / "CACHEDIR.TAG") < int(changed) for entry in cache
+    )
 
 
 def _held_locks(entry: Path) -> list[Path]:
@@ -366,19 +398,6 @@ def _evict_cache(checkout: Path) -> None:
         raise BuildOutputError(detail[-1] if detail else "cache eviction failed")
 
 
-def cache_free_bytes() -> int:
-    """Free space on the compiler cache's filesystem, after a commit.
-
-    Btrfs counts freed extents only once the transaction that freed them
-    commits; `sync -f` commits this filesystem alone, so a removal shows in
-    the next reading instead of half a minute later.
-    """
-    root = cargo_cache_root()
-    subprocess.run(["sync", "-f", str(root)], check=False, timeout=120)
-    stat = os.statvfs(root)
-    return stat.f_bavail * stat.f_frsize
-
-
 def _remove_outputs(
     row: dict[str, Any], current: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -415,115 +434,60 @@ def _identity(path: Path) -> list[int] | None:
     return [observed.st_dev, observed.st_ino]
 
 
-IO_PRESSURE_LIMIT = 10.0  # percent of time every task stalled on I/O (avg10)
-
-
-def io_pressure() -> float | None:
-    """The kernel's ``full avg10`` I/O pressure, or None where unavailable."""
-    try:
-        for line in Path("/proc/pressure/io").read_text().splitlines():
-            if line.startswith("full "):
-                return float(line.split("avg10=", 1)[1].split()[0])
-    except (OSError, IndexError, ValueError):
-        return None
-    return None
-
-
-def io_quiet(limit: float = IO_PRESSURE_LIMIT) -> bool:
-    """Whether the disk is quiet enough to add Btrfs transaction work now.
-
-    Deleting tens of gigabytes adds that work exactly when the disk may
-    already be the bottleneck. Nothing waits here: a busy disk leaves the
-    rest to the next scheduled run.
-    """
-    current = io_pressure()
-    return current is None or current < limit
-
-
 def expire(
     config: Config,
     *,
-    idle_days: float | None = None,
-    min_free_bytes: int | None = None,
-    max_total_bytes: int | None = None,
-    max_target_bytes: int | None = None,
+    idle_days: float,
     apply: bool = False,
     roots: Sequence[Path] | None = None,
     paths: Sequence[Path] | None = None,
     now: datetime | None = None,
-    free_bytes: Callable[[], int] = cache_free_bytes,
-    io_ready: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """Remove the build output of checkouts that are not live, least recently
-    used first: every one idle for at least ``idle_days`` or with a compiler
-    target over ``max_target_bytes``, then more while the compiler cache's
-    filesystem has under ``min_free_bytes`` free or the listed build output
-    totals over ``max_total_bytes``. Removals run one at a time, each only
-    while ``io_ready`` reports the disk quiet; once it does not, the rest is
-    deferred to a later run.
+    """Remove the build output of checkouts that are not live and have been
+    idle for at least ``idle_days``. A locked checkout loses only a compiler
+    target that ``target_is_superseded``, whatever its age.
 
-    Without ``apply`` nothing is removed and the result lists what would be;
-    the dry run counts each removal as freeing its full `du` size, which
-    overstates what compressed or reflinked output returns.
+    Without ``apply`` nothing is removed and the result lists what would be.
     """
-    if all(
-        bound is None
-        for bound in (idle_days, min_free_bytes, max_total_bytes, max_target_bytes)
-    ):
-        raise BuildOutputError("give an idle age, a free-space floor or a ceiling")
-    if idle_days is not None and idle_days < 0:
+    if idle_days < 0:
         raise BuildOutputError("--expire-idle-days must not be negative")
     listing = report(config, roots=roots, paths=paths, now=now, measure=True)
-    rows = [row for row in listing["worktrees"] if row["outputs"]]
-    total = sum(row["bytes"] or 0 for row in rows)
-    free = free_bytes() if min_free_bytes is not None else None
-    free_before, total_before = free, total
     kept: list[dict[str, Any]] = []
     removed: list[dict[str, Any]] = []
-    freed = 0
-
-    def over_bound() -> bool:
-        return (min_free_bytes is not None and free < min_free_bytes) or (
-            max_total_bytes is not None and total > max_total_bytes
-        )
-
-    quiet = True
-    for row in sorted(rows, key=lambda row: row["last_used_at"]):
+    for row in listing["worktrees"]:
+        if not row["outputs"]:
+            continue
+        checkout = Path(row["path"])
         if row["live"]:
             kept.append({"name": row["name"], "reason": "; ".join(row["live"])})
             continue
-        idle = idle_days is not None and row["idle_days"] >= idle_days
-        oversized = max_target_bytes is not None and any(
-            item["kind"] == "cargo-cache" and (item["bytes"] or 0) > max_target_bytes
-            for item in row["outputs"]
-        )
-        if not idle and not oversized and not over_bound():
-            reason = f"used {row['idle_days']} day(s) ago"
-            if idle_days is not None:
-                reason += f", under the {idle_days:g}-day limit"
-            if min_free_bytes is not None or max_total_bytes is not None:
-                reason += ", inside the space bound"
-            if max_target_bytes is not None:
-                reason += ", target under the size cap"
+        if is_locked(checkout):
+            targets = [i for i in row["outputs"] if i["kind"] == "cargo-cache"]
+            try:
+                superseded = bool(targets) and target_is_superseded(
+                    checkout, cargo_cache_entries(checkout)
+                )
+            except BuildOutputError as error:
+                kept.append({"name": row["name"], "reason": str(error)})
+                continue
+            if not superseded:
+                kept.append({"name": row["name"], "reason": "checkout is locked"})
+                continue
+            row = {**row, "outputs": targets}
+        elif row["idle_days"] < idle_days:
+            reason = (
+                f"used {row['idle_days']} day(s) ago, under the {idle_days:g}-day limit"
+            )
             kept.append({"name": row["name"], "reason": reason})
             continue
         if apply:
-            quiet = quiet and (io_ready or io_quiet)()
-            if not quiet:
-                kept.append(
-                    {
-                        "name": row["name"],
-                        "reason": "I/O pressure high; deferred to a later run",
-                    }
-                )
-                continue
             # Revalidate at removal: activity, the checkout's identity, and
             # which directories are still ignored, untracked output.
             try:
                 current = report(
                     config,
                     roots=[Path(root) for root in listing["roots"]],
-                    paths=[Path(row["path"])],
+                    paths=[checkout],
                     now=now,
                     measure=False,
                     include_cache=listing["include_cache"],
@@ -540,23 +504,11 @@ def expire(
         else:
             gone = [{"worktree": row["name"], **item} for item in row["outputs"]]
         removed += gone
-        size = sum(item["bytes"] or 0 for item in gone)
-        freed += size
-        total -= size
-        if free is not None:
-            free = free_bytes() if apply and gone else free + size
     return {
         "applied": apply,
         "idle_days": idle_days,
-        "min_free_bytes": min_free_bytes,
-        "max_total_bytes": max_total_bytes,
-        "max_target_bytes": max_target_bytes,
-        "free_bytes_before": free_before,
-        "free_bytes_after": free,
-        "total_bytes_before": total_before,
-        "total_bytes_after": total,
         "removed": removed,
-        "bytes": freed,
+        "bytes": sum(item["bytes"] or 0 for item in removed),
         "kept": kept,
     }
 
@@ -603,15 +555,5 @@ def render_expiry(result: dict[str, Any]) -> str:
         f"{verb} {size_text(result['bytes'])} of build output in "
         f"{len({item['worktree'] for item in result['removed']})} worktree(s)"
         + ("" if result["applied"] else "; pass --apply to remove it")
-    )
-    if result.get("free_bytes_before") is not None:
-        lines.append(
-            f"cache filesystem free: {size_text(result['free_bytes_before'])} -> "
-            f"{size_text(result['free_bytes_after'])}"
-            + ("" if result["applied"] else " (estimated)")
-        )
-    lines.append(
-        f"listed build output: {size_text(result['total_bytes_before'])} -> "
-        f"{size_text(result['total_bytes_after'])}"
     )
     return "\n".join(lines)
