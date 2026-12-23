@@ -181,18 +181,9 @@ rec {
         }
       ) userSliceMemoryLowMiB
       // {
-        # Contended CPU yields to the desktop. Keep anonymous pages
-        # reclaimable even when the build is the largest user of swap.
-        agent = {
-          CPUWeight = 20;
-          MemoryMax = "infinity";
-          MemorySwapMax = "infinity";
-        };
-        agent-tool = agentOomKill // {
-          MemoryMax = "infinity";
-          MemorySwapMax = "infinity";
-          CPUWeight = 50;
-        };
+        # Contended CPU yields to the desktop.
+        agent.CPUWeight = 20;
+        agent-tool = agentOomKill;
       };
   };
 

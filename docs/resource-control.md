@@ -110,15 +110,6 @@ file and running `daemon-reload` in its manager, then compare `memory.low`
 in the cgroup files with the declared values. Never use `systemctl revert`:
 on NixOS it also deletes the generated drop-ins under `/etc/systemd`.
 
-The Polylogue daemon also carries `MemoryMax=20G`
-(`hosts/sinnix-prime/default.nix`). It is not a cap Sinnix wants: the daemon
-sizes its engine's memory budget from the limit it finds (three quarters,
-15 GiB, half of it the index writer's cache), so this is how it learns its
-allowance. A full reindex slows as its random-key indexes outgrow that
-cache, so the operator raised it from 12G (a 9 GiB budget). When Polylogue takes
-the allowance as a setting, `MemoryMax` goes and that setting carries the
-budget.
-
 ## Build memory and parallelism
 
 The shared agent tree has no blanket memory or swap ceiling. AgentCTL jobs

@@ -66,14 +66,6 @@
     kernel.sysctl = {
       "kernel.perf_event_paranoid" = 1;
       "kernel.kptr_restrict" = 0;
-
-      # Under heavy page-cache churn free memory fragments, and the
-      # compositor's 32 KiB kernel allocations (order 3) then invoke the OOM
-      # killer while gigabytes are still reclaimable: twice on 2026-12-22,
-      # each time killing a build. A larger reserve and earlier background
-      # reclaim keep contiguous blocks free, at a cost of a few hundred MiB.
-      "vm.min_free_kbytes" = 262144;
-      "vm.watermark_scale_factor" = 100;
     };
 
     initrd.availableKernelModules = [

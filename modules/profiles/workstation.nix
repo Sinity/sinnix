@@ -142,11 +142,7 @@ in
 
         boot.kernel.sysctl = {
           # Rebuild and Home Manager activation reload a large user unit/D-Bus
-          # surface in bursts. Keep inotify capacity high enough that the bus daemon
-          # and the user manager can attach their watches instead of timing out
-          # during switch activation.
-          "fs.inotify.max_user_watches" = 2097152;
-          "fs.inotify.max_user_instances" = 65536;
+          # surface in bursts; a longer queue keeps those events from being lost.
           "fs.inotify.max_queued_events" = 262144;
 
           "kernel.panic" = 60;

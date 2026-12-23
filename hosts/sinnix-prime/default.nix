@@ -159,16 +159,12 @@
     stt.enable = true; # speech-to-text :8090 — Parakeet TDT, CPU-only, on-demand
   };
 
-  # The Polylogue daemon sizes its engine's memory budget from the limit it
-  # finds: three quarters of MemoryMax, 15 GiB, half of it for the index writer's cache so a full reindex keeps its working set resident. MemoryMax is only that
-  # allowance; it goes once Polylogue takes its allowance as a setting. The
-  # protection keeps its working set (about 4 GiB of heap and 2 GiB of hot
-  # file cache) resident while agent work presses on memory; it is a claim
-  # on app.slice's protection (flake/data/runtime-defaults.nix). Keep-old
-  # means a switch installs this without a restart, and the reload applies
-  # it to the running daemon (docs/resource-control.md).
+  # The protection keeps the Polylogue daemon's working set (about 4 GiB of
+  # heap and 2 GiB of hot file cache) resident while agent work presses on
+  # memory; it is a claim on app.slice's protection
+  # (flake/data/runtime-defaults.nix). Keep-old means a switch installs this
+  # without a restart, and the reload applies it to the running daemon.
   home-manager.users.${config.sinnix.user.name}.systemd.user.services.polylogue-live.Service = {
-    MemoryMax = "20G";
     # A host saturated by builds can delay the daemon's heartbeat past 30 s;
     # a watchdog restart then forces a costly catch-up. Allow two minutes.
     WatchdogSec = lib.mkForce 120;
@@ -353,8 +349,6 @@
   # The local journal is a queryable window. Sinex captures syslog separately.
   services.journald.settings.Journal = {
     Storage = lib.mkForce "persistent";
-    RateLimitIntervalSec = lib.mkForce "30s";
-    RateLimitBurst = lib.mkForce 500;
     Compress = lib.mkForce true;
     SyncIntervalSec = lib.mkForce "2min";
     MaxRetentionSec = lib.mkForce 0;

@@ -59,11 +59,6 @@ in
         keep-going = false;
         warn-dirty = false;
 
-        http-connections = 16;
-        max-substitution-jobs = 8;
-        connect-timeout = 5;
-        download-attempts = 3;
-        narinfo-cache-positive-ttl = 86400;
         narinfo-cache-negative-ttl = 60;
 
         build-dir = "/var/cache/nix-build";

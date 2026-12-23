@@ -353,7 +353,6 @@ mkServiceModule {
             }
           );
           serviceConfig = {
-            IOSchedulingClass = "idle";
             TimeoutStartSec = "1h";
           };
           timer = {
