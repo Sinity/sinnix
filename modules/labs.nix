@@ -23,7 +23,7 @@ let
     }
   );
   labd = pkgs.writeShellScriptBin "labd" ''
-    exec ${pkgs.python3}/bin/python3 -I ${./lib/labd/labd.py} ${declaration} "$@"
+    exec ${pkgs.python3}/bin/python3 -I ${./lib/labd}/labd.py ${declaration} "$@"
   '';
 in
 {

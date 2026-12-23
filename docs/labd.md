@@ -23,16 +23,25 @@ two maps of component names to format versions, e.g.
 
 ## Release checks
 
-From the product checkout, run the prebuilt measurement driver on the
-candidate release. Use the exact Nix output fetched by update.
+Use the exact Nix output fetched by update.
 
     labd rehearse sinex PACKAGE /absolute/path/to/xtask
-    labd rehearse polylogue PACKAGE /absolute/path/to/xtask EXPECTED_MESSAGES
+    labd rehearse polylogue PACKAGE SECONDS
 
-The helper passes the candidate executable to the product's xtask.
-Polylogue must complete a profiled reindex of stored originals within an
-hour and verify the independently supplied message count. Sinex must report
-a successful upgrade check. Only a successful rehearsal qualifies a release.
+Sinex: run it from the product checkout. The helper passes the candidate
+executable to the product's xtask, which must report a successful upgrade
+check.
+
+Polylogue: the helper starts the candidate on the lab's copy of the live
+state, as an activation would. The candidate must convert the durable files
+and catch up, then start again as a service, answer searches and stop, all
+within SECONDS. It is refused if it cannot, or if a row of a durable file or
+a session of the index is gone. Rows are compared by their primary key, so a
+changed value is not noticed. How long a full rebuild takes is a separate
+measurement of the release and no condition here; a release that starts an
+empty index must still catch up within SECONDS.
+
+Only a successful rehearsal qualifies a release.
 The host trusts the operator's build of xtask. The result expires after 24
 hours and identifies the running package, system profile and candidate.
 After test-system activates the candidate, the original result still covers
@@ -53,6 +62,4 @@ See [restore a state cut](backups.md#restore-a-state-cut) before restoring.
 
 Run the Sinnix `verify_labs` operation to exercise startup under ordinary
 load, network isolation, forced cleanup, PostgreSQL recovery and format
-refusal. A complete Polylogue rebuild needs an independent message count
-for the same archive cut. It cannot be scheduled unattended without that
-check.
+refusal.

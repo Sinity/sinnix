@@ -1,0 +1,90 @@
+"""Which releases the Polylogue rehearsal refuses, with stand-in releases."""
+
+import os
+import shutil
+import sqlite3
+import subprocess as sp
+import sys
+import tempfile
+from pathlib import Path
+
+RELEASE = """#!{python}
+import json, signal, sqlite3, sys, time
+from pathlib import Path
+home = Path(sys.argv[2])
+starts, up = home / "starts", home / "up"
+if sys.argv[3] == "daemon":
+    n = int(starts.read_text()) + 1 if starts.exists() else 1
+    starts.write_text(str(n))
+    db = sqlite3.connect(home / "archive/authored.db")
+    index = sqlite3.connect(home / "index/index.db")
+    {fault}
+    db.commit(); index.commit()
+    signal.signal(signal.SIGTERM, lambda *_: (up.unlink(), sys.exit(0)))
+    if "--until-idle" in sys.argv:
+        print(json.dumps({{"times_idle": 1}}))
+        sys.exit(1)  # one stored file is unreadable
+    up.touch()
+    while True: time.sleep(0.05)
+elif not up.exists():
+    sys.exit(1)
+elif sys.argv[3] != "status" and (home / "index/broken").exists():
+    print(json.dumps({{"outcome": "error"}}))
+else:
+    print(json.dumps({{"outcome": "degraded", "value": {{}}}}))
+    sys.exit(1)
+"""
+CASES = {
+    "pass": None,
+    "db.execute('CREATE TABLE IF NOT EXISTS added(id)')": None,
+    "sys.exit('this build cannot read format 9')": "catching up: the daemon ended",
+    "db.execute('DELETE FROM note WHERE id=2')": "lost authored.db: 1 rows of note",
+    "db.execute('DROP TABLE note')": "lost authored.db: 4 rows of note",
+    "index.execute('DELETE FROM session WHERE id=1')": "lost index: 1 sessions",
+    "n == 1 and time.sleep(60)": "catching up: not caught up in time",
+    "n == 2 and (home / 'index/broken').touch()": "the search for 'error' fails",
+    "n == 2 and sys.exit(3)": "second start: the daemon ended with 3",
+    "n == 2 and db.execute('DELETE FROM note')": "second start: lost authored.db",
+}
+
+for fault, refusal in CASES.items():
+    with tempfile.TemporaryDirectory() as directory:
+        lab = Path(directory)
+        home = lab / "data/polylogue"
+        for name in ("archive", "index"):
+            (home / name).mkdir(parents=True)
+        for file, table in (("archive/authored.db", "note"), ("index/index.db", "session")):
+            with sqlite3.connect(home / file) as db:
+                db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, body)")
+                db.executemany(f"INSERT INTO {table} VALUES(?, 'x')", [(1,), (2,), (3,)])
+        # As in a cut from a running service, some rows are only in the log.
+        running = sqlite3.connect(home / "archive/authored.db", isolation_level=None)
+        running.execute("PRAGMA journal_mode=WAL")
+        running.execute("INSERT INTO note VALUES(4, 'x')")
+        assert (home / "archive/authored.db-wal").stat().st_size
+        release = lab / "polylogue"
+        release.write_text(RELEASE.format(python=sys.executable, fault=fault))
+        release.chmod(0o755)
+        # The build's filesystem need not share blocks as the lab's does.
+        (lab / "bin").mkdir()
+        copy = lab / "bin/cp"
+        copy.write_text(f'#!/bin/sh\nshift\nexec {shutil.which("cp")} "$@"\n')
+        copy.chmod(0o755)
+        result = sp.run(
+            [sys.executable, sys.argv[1], release, "4"],
+            env={
+                **os.environ,
+                "LAB_STATE": directory,
+                "PATH": f"{lab / 'bin'}:{os.environ['PATH']}",
+            },
+            capture_output=True,
+            text=True,
+        )
+        running.close()
+        last = (result.stdout + result.stderr).rstrip().split("\n")[-1]
+        if refusal is None:
+            assert result.returncode == 0, (fault, result)
+            assert last.startswith("VERDICT PASS rehearse-upgrade "), (fault, last)
+        else:
+            assert result.returncode != 0, (fault, result)
+            assert refusal in last, (fault, last)

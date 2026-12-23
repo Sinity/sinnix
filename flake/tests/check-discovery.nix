@@ -274,6 +274,7 @@
             ${pkgs.python3}/bin/python3 ${./activation_guard_test.py} ${../activation-guard.py}
             ${pkgs.python3}/bin/python3 ${./format_guard_test.py} ${../format-guard.py}
             ${pkgs.python3}/bin/python3 ${./lab_cut_test.py} ${../../modules/lib/labd/labd.py}
+            PATH=${pkgs.e2fsprogs}/bin:$PATH ${pkgs.python3}/bin/python3 ${./rehearse_polylogue_test.py} ${../../modules/lib/labd/rehearse_polylogue.py}
             export SUDO_HOME="$TMPDIR" ACTIVATION_LOG="$TMPDIR/activation"
             ${pkgs.git}/bin/git init -q --bare "$TMPDIR/remote.git"
             ${pkgs.git}/bin/git init -q -b master "$TMPDIR/source"

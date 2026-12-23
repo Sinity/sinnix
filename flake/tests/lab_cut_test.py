@@ -18,11 +18,9 @@ with tempfile.TemporaryDirectory() as directory:
         lab = runpy.run_path(script)
     rotate = lab["rotate"]
     completed = lab["completed"]
-    assert completed("polylogue", '{"outcome":"completed"}\n{"samples": 12}')
-    assert not completed("polylogue", '{"outcome":"window"}\n{"samples": 12}')
-    assert not completed("polylogue", '{"outcome":"completed"}\n{}')
-    assert not completed("sinex", "VERDICT PASS rehearse-upgrade 1s\ninterrupted")
-    assert completed("sinex", "VERDICT PASS rehearse-upgrade 1s\n")
+    assert not completed("VERDICT PASS rehearse-upgrade 1s\ninterrupted")
+    assert not completed("VERDICT FAIL rehearse-upgrade first start")
+    assert completed("VERDICT PASS rehearse-upgrade 1s\n")
 
     def cut(number, waiting=False):
         token = "cut-" + str(number) * 32

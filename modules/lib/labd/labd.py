@@ -279,6 +279,10 @@ def serve(dest, product, client_pid, cwd, *command):
         "--setenv",
         "LANG",
         "C.UTF-8",
+        # Polylogue refuses a day setting without the host's named zone.
+        "--setenv",
+        "TZ",
+        str(Path("/etc/localtime").readlink()).partition("zoneinfo/")[2],
         "--",
         BIN / "setpriv",
         "--no-new-privs",
@@ -358,24 +362,11 @@ def launch(client_pid, product, cwd, command):
     ]
 
 
-def completed(product, output):
-    if product == "sinex":
-        return (
-            output.rstrip().split("\n")[-1].startswith("VERDICT PASS rehearse-upgrade ")
-        )
-    # bench profile writes the benchmark report followed by the perf summary.
-    report, end = json.JSONDecoder().raw_decode(output.lstrip())
-    profile = json.loads(output.lstrip()[end:])
-    return (
-        isinstance(report, dict)
-        and report.get("outcome") == "completed"
-        and isinstance(profile, dict)
-        and type(profile.get("samples")) is int
-        and profile["samples"] > 0
-    )
+def completed(output):
+    return output.rstrip().split("\n")[-1].startswith("VERDICT PASS rehearse-upgrade ")
 
 
-def rehearse(client_pid, product, package, xtask, *options):
+def rehearse(client_pid, product, package, *options):
     binary = PRODUCTS[product]
     deployed = (BIN / binary).resolve(strict=True)
     rollback = (Path("/nix/var/nix/profiles/system/sw/bin") / binary).resolve(
@@ -385,43 +376,24 @@ def rehearse(client_pid, product, package, xtask, *options):
     require(
         candidate.parent.parent.parent == Path("/nix/store"), "expected a Nix package"
     )
-    require(Path(xtask).name == "xtask", "expected the product xtask")
     if product == "sinex":
-        require(not options, "unexpected rehearsal options")
-        command = [xtask, "rehearse-upgrade", "--candidate", str(candidate)]
+        require(
+            len(options) == 1 and Path(options[0]).name == "xtask",
+            "expected the product xtask",
+        )
+        command = [options[0], "rehearse-upgrade", "--candidate", str(candidate)]
     else:
         require(
-            len(options) == 1 and int(options[0]) > 0, "supply expected message count"
+            len(options) == 1 and int(options[0]) > 0, "supply a time limit in seconds"
         )
-        command = [
-            xtask,
-            "bench",
-            "profile",
-            "--tool",
-            "perf",
-            "reindex",
-            "--stored",
-            "--within-unit",
-            "--binary",
-            str(candidate),
-            "--sample",
-            "/lab/data/polylogue",
-            "--archive",
-            "/lab/data/polylogue",
-            "--writer-profile",
-            "--expected-messages",
-            options[0],
-            "--timeout-seconds",
-            "3600",
-            "--out",
-            "/tmp/results",
-        ]
+        script = Path(__file__).resolve().parent / "rehearse_polylogue.py"
+        command = [str(BIN / "python3"), str(script), str(candidate), options[0]]
     result = sp.run(
         launch(client_pid, product, os.getcwd(), command), stdout=sp.PIPE, text=True
     )
     print(result.stdout, end="", flush=True)
     result.check_returncode()
-    require(completed(product, result.stdout), "incomplete rehearsal")
+    require(completed(result.stdout), "incomplete rehearsal")
     receipts = ROOT / "receipts"
     receipts.mkdir(exist_ok=True)
     pending = receipts / uuid.uuid4().hex
