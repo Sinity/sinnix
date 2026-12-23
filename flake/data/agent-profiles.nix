@@ -57,7 +57,7 @@ in
     local = localHermes "local-chat";
 
     # Completion sampler, deliberately without web, file, or delegation tools.
-    sampler = localHermes "local-thinker" // {
+    sampler = localHermes "local-chat" // {
       voiceEnabled = false;
     };
   };

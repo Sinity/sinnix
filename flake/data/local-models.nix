@@ -18,15 +18,6 @@ let
       '';
     }
     {
-      ollamaTag = "gemma4:12b-it-qat";
-      litellmName = "local-vision";
-      role = "vision-multimodal";
-      expectedBytes = null;
-      notes = ''
-        Gemma 4 12B QAT: dense, VRAM-resident text, image, and audio input.
-      '';
-    }
-    {
       ollamaTag = "qwen3-embedding:0.6b";
       litellmName = null;
       role = "rag-embedding";
@@ -34,76 +25,6 @@ let
       notes = ''
         Open WebUI document embeddings. Changing the embedding model
         requires re-embedding existing collections.
-      '';
-    }
-    {
-      ollamaTag = "qwen2.5-coder:7b";
-      litellmName = "local-coder";
-      role = "coding-gpu-resident";
-      expectedBytes = null;
-      notes = ''
-        Dense 7B coding model at Q4, sized for the RTX 3080 with KV cache.
-      '';
-    }
-    {
-      ollamaTag = "qwen3-coder:30b";
-      litellmName = "local-coder-moe";
-      role = "coding-moe-stretch";
-      expectedBytes = null;
-      notes = ''
-        30B MoE coding model, about 3B active parameters and 19 GB at Q4.
-        Ollama splits weights across GPU and system RAM.
-      '';
-    }
-    {
-      ollamaTag = "gpt-oss:20b";
-      litellmName = "local-reasoner";
-      role = "general-reasoning-moe";
-      expectedBytes = null;
-      notes = ''
-        General reasoning MoE, about 3.6B active parameters and 14 GB in
-        MXFP4. Requires partial offload to system RAM.
-      '';
-    }
-    {
-      ollamaTag = "qwen3:30b";
-      litellmName = "local-thinker";
-      role = "general-reasoning-hybrid-thinking";
-      expectedBytes = null;
-      notes = ''
-        General reasoning MoE with hybrid thinking mode, about 3B active
-        parameters and 19 GB at Q4.
-      '';
-    }
-    {
-      ollamaTag = "gemma4:26b";
-      litellmName = "local-multimodal-moe";
-      role = "multimodal-moe-generalist";
-      expectedBytes = null;
-      notes = ''
-        Multimodal MoE, about 18 GB, served with partial RAM offload.
-      '';
-    }
-    {
-      ollamaTag = "hf.co/TrevorJS/gemma-4-26B-A4B-it-uncensored-GGUF:Q4_K_M";
-      litellmName = "local-gemma4-26b-abliterated";
-      role = "uncensored-multimodal-moe";
-      expectedBytes = null;
-      notes = ''
-        Abliterated Gemma 4 26B-A4B Q4_K_M GGUF (about 16.8 GB), the
-        refusal-removed counterpart to gemma4:26b. It is a MoE model with
-        about 4B active parameters per token and uses Ollama's HF GGUF
-        importer.
-      '';
-    }
-    {
-      ollamaTag = "huihui_ai/qwen3.8-abliterated:27b";
-      litellmName = "local-qwen38";
-      role = "uncensored-flagship-offload";
-      expectedBytes = null;
-      notes = ''
-        Dense Qwen3.8 27B abliterated, about 17 GB with partial RAM offload.
-        This community tag avoids the official tag's client-version gate.
       '';
     }
     {
@@ -121,15 +42,6 @@ let
       '';
     }
     {
-      ollamaTag = "huihui_ai/qwen3-vl-abliterated:4b-instruct";
-      litellmName = "local-qwen3-vl-abliterated-4b";
-      role = "uncensored-vlm-bulk";
-      expectedBytes = null;
-      notes = ''
-        Dense Qwen3-VL abliterated 4B, about 3.3 GB, for bulk captioning.
-      '';
-    }
-    {
       ollamaTag = "huihui_ai/qwen3-vl-abliterated:8b-instruct";
       litellmName = "local-qwen3-vl-abliterated-8b";
       role = "uncensored-vlm";
@@ -138,16 +50,6 @@ let
         Dense Qwen3-VL abliterated 8B instruct, about 6.1 GB and
         VRAM-resident, for vision through LiteLLM. Instruct avoids thinking
         variants spending the caption token budget before visible output.
-      '';
-    }
-    {
-      ollamaTag = "huihui_ai/qwen3-vl-abliterated:30b-a3b-instruct";
-      litellmName = "local-qwen3-vl-abliterated-30b";
-      role = "uncensored-vlm-moe";
-      expectedBytes = null;
-      notes = ''
-        Qwen3-VL abliterated 30B-A3B, about 20 GB with 3B active
-        parameters, for vision with partial RAM offload.
       '';
     }
     {
@@ -165,44 +67,6 @@ let
         local-glimmer through LiteLLM.
       '';
     }
-    # Experimental embeddings and the reader follow core pulls so an
-    # unsupported architecture cannot block them. Verify model load before use.
-    {
-      ollamaTag = "hf.co/jinaai/jina-embeddings-v5-text-small-retrieval-GGUF";
-      litellmName = null;
-      role = "experimental-embedding";
-      expectedBytes = null;
-      notes = ''
-        Jina v5 text-small retrieval embeddings, official GGUF.
-      '';
-    }
-    {
-      ollamaTag = "hf.co/SuperPauly/harrier-oss-v1-0.6b-gguf";
-      litellmName = null;
-      role = "experimental-embedding";
-      expectedBytes = null;
-      notes = ''
-        Microsoft Harrier-OSS v1 0.6B embeddings, community GGUF.
-      '';
-    }
-    {
-      ollamaTag = "hf.co/jsonMartin/voyage-4-nano-gguf";
-      litellmName = null;
-      role = "experimental-embedding";
-      expectedBytes = null;
-      notes = ''
-        Voyage 4 nano embeddings, community GGUF.
-      '';
-    }
-    {
-      ollamaTag = "hf.co/rbehzadan/ReaderLM-v2.gguf";
-      litellmName = "local-reader";
-      role = "html-to-markdown-reader";
-      expectedBytes = null;
-      notes = ''
-        ReaderLM-v2, Jina's 1.5B HTML to Markdown or JSON converter.
-      '';
-    }
   ];
 
   # LiteLLM exposes chat/coding/reasoning models in a different order from
@@ -210,20 +74,9 @@ let
   # they have no litellmName).
   litellmOrder = [
     "local-chat"
-    "local-vision"
-    "local-coder"
-    "local-coder-moe"
-    "local-reasoner"
-    "local-thinker"
-    "local-qwen38"
     "local-qwen38-vram"
     "local-glimmer"
-    "local-reader"
-    "local-multimodal-moe"
-    "local-gemma4-26b-abliterated"
-    "local-qwen3-vl-abliterated-4b"
     "local-qwen3-vl-abliterated-8b"
-    "local-qwen3-vl-abliterated-30b"
   ];
 
   byLitellmName = lib.listToAttrs (

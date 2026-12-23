@@ -6,7 +6,7 @@ Most local AI backends use on-demand socket activation. Caddy checks Host and br
 
 | Capability             | Proxy             | Main command or model                                                                                                                     | Lifecycle                        | Resource notes                                       |
 | ---------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
-| Ollama text and vision | `127.0.0.1:11434` | `local-chat`, `local-vision`, `local-coder`, `local-coder-moe`, `local-reasoner`, `local-thinker`, `local-multimodal-moe`, `local-reader` | on demand                        | CUDA, one GPU inference occupant                     |
+| Ollama text and vision | `127.0.0.1:11434` | `local-chat`, `local-qwen3-vl-abliterated-8b`                                                                                             | on demand                        | CUDA, one GPU inference occupant                     |
 | LiteLLM gateway        | `127.0.0.1:4000`  | OpenAI `/v1/chat/completions` and Anthropic `/v1/messages`                                                                                | on demand                        | translates agent clients to local backends           |
 | Muse Glimmer           | `127.0.0.1:8083`  | direct llama.cpp model `muse-glimmer` (abliterated Q4_K_M)                                                                                | on demand, 15 minute idle window | CUDA plus CPU/RAM hybrid, one GPU inference occupant |
 | Qwen VRAM profile      | `127.0.0.1:8085`  | direct llama.cpp fully resident Qwen profile                                                                                              | on demand, 15 minute idle window | CUDA, one GPU inference occupant                     |
@@ -131,9 +131,9 @@ above shows the running gateway's names; `ollama list` shows installed Ollama
 weights. These lists answer different questions: a gateway route does not prove
 that its weights are present or its backend is ready.
 
-Use `local-chat` for the wrappers' default chat route, `local-coder` for small
-GPU-resident coding work, and `local-glimmer` for the hybrid Glimmer service.
-Other reasoning and multimodal routes are defined in the roster. Change the
+Use `local-chat` for the wrappers' default chat route,
+`local-qwen3-vl-abliterated-8b` for vision, and `local-glimmer` for the hybrid
+Glimmer service. The roster declares only models that something uses. Change the
 roster rather than maintaining a second model list here.
 
 Use the Ollama API when you need Ollama-specific options or model management:
@@ -141,17 +141,17 @@ Use the Ollama API when you need Ollama-specific options or model management:
 ```bash
 set -o pipefail
 ollama list
-ollama pull qwen2.5-coder:7b
+ollama pull huihui_ai/gemma-4-abliterated:12b
 curl --fail --silent http://127.0.0.1:11434/api/chat \
   -H 'Content-Type: application/json' \
   -d '{
-    "model": "qwen2.5-coder:7b",
+    "model": "huihui_ai/gemma-4-abliterated:12b",
     "messages": [{"role": "user", "content": "Explain this function."}],
     "stream": false
   }' | jq .message
 ```
 
-Open WebUI uses the roster's RAG embedding model directly through Ollama; it is not a LiteLLM chat route. Experimental embedding and reader pulls follow the core models so one unsupported pull cannot prevent the core pulls from completing.
+Open WebUI uses the roster's RAG embedding model directly through Ollama; it is not a LiteLLM chat route.
 
 ## Driving local models from agents
 
@@ -164,10 +164,10 @@ hermes-local
 Select another advertised model with the client’s normal model option:
 
 ```bash
-hermes-local --model local-coder
+hermes-local --model local-glimmer
 ```
 
-Choose any advertised model with the client's model option. Glimmer suits bounded batch work, extraction, and judging; its hybrid load and decode cost make `local-coder` a better starting point for interactive coding.
+Choose any advertised model with the client's model option. Glimmer suits bounded batch work, extraction, and judging; its hybrid load and decode cost make `local-chat` a better starting point for interactive work.
 
 ## Open WebUI
 
