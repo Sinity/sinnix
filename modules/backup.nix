@@ -296,8 +296,6 @@ let
       "library/games/steam/steamapps"
       "library/models"
       "state/cache"
-      # Public genome reference downloads; raw reads stay covered.
-      "health/genome/cache"
       # Container image layers, fetched again on demand. Codex releases live
       # on the development volume; codex-state's coverage excludes them.
       "state/containers"
@@ -342,18 +340,22 @@ let
       "library/game/steam/steamrt64"
       "library/game/steam/package"
     ]
+    ++ map (path: "health/genome/${path}") genomeExclusionPaths
   );
 
-  # Public reference caches, downloaded tools and dependency environments.
-  genomeExclusions = allowMissing [
+  # Public reference data, downloaded tools and dependency environments. The
+  # rest of the genome's cache/ was computed from the own reads and is covered.
+  genomeExclusionPaths = [
     "cache/reference"
     "cache/pgs_catalog"
     "cache/tools"
     "cache/pylibs"
     "cache/snpeff"
     "cache/gwas_sumstats"
+    "polygenic_risk_scores/catalogs/pgs_catalog"
     ".direnv"
   ];
+  genomeExclusions = allowMissing genomeExclusionPaths;
 
   codexStateExclusions = allowMissing [
     "home/packages"
@@ -821,10 +823,18 @@ let
         # Active series keep recent, daily, weekly and monthly points; retired ones expire.
         repositories = [
           (keep "persist" "persist-* hourly-persist-*" "sinnix-prime-persist-*")
-          (keep "realm" (
-            "realm-* genome-genome.* polylogue-archive-*"
-            + lib.concatMapStrings (label: " ${label}-*") extraLabels
-          ) "sinnix-prime-realm-* machine-telemetry-dumps-*")
+          (keep "realm"
+            (
+              "realm-* polylogue-archive-*"
+              + lib.optionalString (backupCfg.genomeRoot != null) " genome-genome.*"
+              + lib.concatMapStrings (label: " ${label}-*") extraLabels
+            )
+            (
+              "sinnix-prime-realm-* machine-telemetry-dumps-*"
+              # Without a separate genome volume the Realm series holds the genome.
+              + lib.optionalString (backupCfg.genomeRoot == null) " genome-genome.*"
+            )
+          )
           (keep "sinex-blobs" "sinex-blobs-*" "")
           (keep "polylogue-state" "polylogue-state-*" "")
           (keep "live-small" (

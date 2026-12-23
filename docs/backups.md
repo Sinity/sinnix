@@ -369,7 +369,6 @@ paths. Neither measurement establishes that a directory is disposable.
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------- |
 | `/realm`                                      | btrbk read-only snapshot, archived by the Borg job                                                                                                                              | snapshots 00/06/12/18:00, drain nightly 03:05    | `borg-realm-v2`                                               |
 | `/persist`                                    | btrbk read-only snapshot, archived by the Borg job                                                                                                                              | same as `/realm`                                 | `borg-persist-v1`                                             |
-| HDD genome workspace                          | dedicated btrbk cut, archived independently of `/realm`                                                                                                                         | six-hour cuts only when changed, drained nightly | `borg-realm-v2`, `genome-*` series                            |
 | Running Sinex                                 | `sinex-backup`: a backup Sinex prepares at one held boundary (database, keys, segments, producer state), snapshotted into two restic repositories (see "restic" above)          | 04:30, 10:30, 16:30, 22:30                       | restic `sinex`, `sinex-keys` on `/realm`                      |
 | Running Sinex, local cuts                     | btrbk read-only snapshot of `/var/lib/sinex-current`, the newest eight kept (see "Local Sinex cuts")                                                                            | 00/06/12/18:00                                   | none, same drive                                              |
 | Polylogue archive, restic                     | every btrbk cut of `archive/`, snapshotted into restic (see "restic" above)                                                                                                     | 00:30, 06:30, 12:30, 18:30                       | restic `polylogue` on `/realm`                                |
@@ -527,10 +526,14 @@ Snapshot inputs are bind-mounted at stable paths under
 Btrfs snapshots preserve inode numbers. Hourly jobs use a separate cache
 directory and do not age the nightly Realm files cache.
 
-The genome workspace can live at `sinnix.backup.genomeRoot` on the HDD while a
-declared mount preserves `/realm/health/genome` for its callers. A Realm
-snapshot does not cross that mount. The genome subvolume therefore has its
-own immutable cuts, archive receipts and freshness check. Its `genome-*`
+On sinnix-prime the genome workspace is an ordinary directory,
+`/realm/health/genome`, and the Realm series archives it. The older
+`genome-genome.*` archives are a retired series and expire by age.
+
+A host can instead keep the workspace on the HDD: `sinnix.backup.genomeRoot`
+names a subvolume there and a declared mount preserves `/realm/health/genome`
+for its callers. A Realm snapshot does not cross that mount. The genome
+subvolume then has its own immutable cuts, archive receipts and freshness check. Its `genome-*`
 archives (`genome-genome.*`) share the Realm repository for deduplication and have independent
 retention, so a Realm recovery point cannot displace a genome recovery point
 from the same day. Genome uses Borg's `BORG_FILES_CACHE_SUFFIX=genome`
@@ -660,9 +663,10 @@ rather than the whole Steam tree.
   `embedding`); the model directory itself stays covered, so authored control
   vectors and new, unclassified children are archived. Steam's games,
   runtimes and client package, which the client downloads again; `userdata`
-  beside them (cloud saves and recordings) stays covered. The public genome
-  reference downloads in `health/genome/cache`; the raw reads in `genotype/`
-  cannot be regenerated and stay covered. Container image layers in
+  beside them (cloud saves and recordings) stays covered. The public reference
+  data, downloaded tools and Python libraries under `health/genome` (its
+  `cache/README.md` says how to fetch them); the raw reads in `genotype/` and
+  everything computed from them stay covered. Container image layers in
   `state/containers`, pulled again by the digests the modules pin; the
   containers keep their data on bind mounts under `library/` and `state/`,
   so a named volume created in `state/containers` would not be archived.

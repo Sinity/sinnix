@@ -165,7 +165,6 @@ in
     taskStateRoot = "${kingstonMount}/state/tasks";
   };
   sinnix.services.polylogue.dataHome = "${kingstonMount}/state/polylogue/data";
-  sinnix.backup.genomeRoot = "${neoOuterRealm}/content/genome";
   sinnix.backup.polylogueArchive = {
     volume = kingstonMount;
     subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
@@ -195,9 +194,8 @@ in
   sinnix.backup.restic.enable = true;
 
   services = {
-    # The 12 TB genome HDD is idle apart from snapshot cuts and the nightly
-    # drain; it parks after 10 idle minutes instead of spinning (and
-    # vibrating) all day. hdparm -S is a drive setting lost at power-off.
+    # The 14 TB archive HDD is mostly idle; it parks after 10 idle minutes
+    # instead of spinning (and vibrating) all day. hdparm -S is a drive setting lost at power-off.
     udev.extraRules = ''
       ACTION=="add", SUBSYSTEM=="block", KERNEL=="sd*", ENV{DEVTYPE}=="disk", ENV{ID_SERIAL}=="OOS14000G_00064481", RUN+="${pkgs.hdparm}/bin/hdparm -S 120 /dev/%k"
     '';
@@ -216,21 +214,6 @@ in
   };
 
   fileSystems = {
-    # Keep the workspace namespace stable while its large data tree lives on
-    # the HDD. The automount fails access when that disk is unavailable rather
-    # than letting callers populate the underlying NVMe mountpoint.
-    "${realmRoot}/health/genome" = {
-      device = "${neoOuterRealm}/content/genome";
-      fsType = "none";
-      depends = [ neoOuterRealm ];
-      options = [
-        "bind"
-        "nofail"
-        "x-systemd.automount"
-        "x-systemd.idle-timeout=10min"
-        "x-systemd.mount-timeout=60s"
-      ];
-    };
     "/" = {
       device = "/dev/disk/by-uuid/f4782d9f-aabe-408e-b18b-2f2baa9e9a02";
       fsType = "btrfs";
