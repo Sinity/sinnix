@@ -126,12 +126,6 @@ rec {
     pool: declaration:
     lib.nameValuePair "agent-ctl-${pool}" (lib.optionalAttrs declaration.disposable agentOomKill)
   );
-  # Applications fault code and data from all three local SSDs.
-  interactiveDrives = [
-    "/nix/store"
-    "/realm"
-    "/mnt/nvme-1tb"
-  ];
 
   # Removing an active slice stops everything inside it. The activation
   # guard refuses that switch. Retire active slices with boot and a reboot.
@@ -175,9 +169,6 @@ rec {
         }
         // lib.optionalAttrs (userSliceMemoryMinMiB ? ${name}) {
           MemoryMin = "${toString userSliceMemoryMinMiB.${name}}M";
-        }
-        // lib.optionalAttrs (name == "app" || name == "session") {
-          IODeviceLatencyTargetSec = map (drive: "${drive} 25ms") interactiveDrives;
         }
       ) userSliceMemoryLowMiB
       // {

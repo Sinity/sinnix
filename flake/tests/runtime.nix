@@ -619,8 +619,7 @@ in
           && cache.OOMScoreAdjust == 800
           && cache.OOMPolicy == "kill"
           && tools.ManagedOOMMemoryPressure == "kill"
-          && builtins.length host.systemd.user.slices.app.sliceConfig.IODeviceLatencyTargetSec == 3
-        ) "Protect recovery and desktop I/O and treat cache misses as compiler work";
+        ) "Protect recovery and treat cache misses as compiler work";
         assert lib.assertMsg (lib.all
           (
             pool:

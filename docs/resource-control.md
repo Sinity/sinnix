@@ -136,11 +136,11 @@ none of its own; its competition for CPU is agent work, a sibling subtree.
 CPU pressure was low when this was set (under 1% stalled for the daemon and
 the session), so the weight is insurance against build waves.
 
-The session and applications have a 25 ms `io.latency` target on the
-filesystems holding `/nix/store`, `/realm` and `/mnt/nvme-1tb`. This covers
-code and profile reads as well as development data. When the kernel detects
-a target miss it can delay less protected siblings on that device. These
-targets do not guarantee end-to-end application latency.
+No slice has an `io.latency` target. When a group misses its target the kernel
+throttles the group's siblings, whichever of its members caused the miss.
+`app.slice` holds Chrome and also bulk readers such as the Polylogue daemon, so
+a target there slows agents and the desktop shell (`desktop.slice`) for the
+daemon's own reads.
 
 No I/O weight is enforced. The NVMe drives run without an I/O scheduler and the
 SATA drives with `mq-deadline`; neither enforces `io.weight` unless the
