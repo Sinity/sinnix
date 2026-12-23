@@ -2,8 +2,10 @@
 
 With a base, the check is the merge check: lint, build and the tests the
 change can affect since its merge base with that base. A test that fails is
-retried once; tests that still fail are run again, alone, at the merge base,
-and a test that fails there too is not the change's failure.
+retried once. Tests that still fail run again, alone, in the same snapshot: a
+time limit missed while every test ran at once says nothing about the change.
+What fails there too runs at the merge base, and a test that also fails at the
+merge base is not the change's failure.
 """
 
 import hashlib
@@ -109,16 +111,49 @@ def xtask(root, environment, status, *command):
     return result.returncode
 
 
-def failed_tests(reports):
-    """(suite, test) of every test whose last attempt failed in the JUnit
-    reports under `reports`. A test that passed on retry is flaky, not failed."""
-    failed = set()
+def test_results(reports):
+    """The (suite, test) pairs that passed and those that failed in the JUnit
+    reports under `reports`, by their last attempt. A test that passed on
+    retry is flaky, not failed; a skipped test is in neither set."""
+    passed, failed = set(), set()
     for path in sorted(Path(reports).rglob("*.xml")):
         for suite in ElementTree.parse(path).getroot().iter("testsuite"):
             for case in suite.iter("testcase"):
+                test = (suite.get("name", ""), case.get("name", ""))
                 if case.find("failure") is not None or case.find("error") is not None:
-                    failed.add((suite.get("name", ""), case.get("name", "")))
-    return failed
+                    failed.add(test)
+                elif case.find("skipped") is None:
+                    passed.add(test)
+    return passed - failed, failed
+
+
+def run_failed(root, environment, reports, commit, name):
+    """Runs only the tests that failed in `reports`, in the snapshot at
+    `commit`; which passed and which failed. A run that did not complete, or
+    that left the snapshot changed, shows neither."""
+    results = reports.with_name(reports.name + "-" + name)
+    results.mkdir(parents=True, exist_ok=True, mode=0o700)
+    environment = dict(
+        environment,
+        DEVKIT_JUNIT_DIR=str(results),
+        DEVKIT_TEST_RERUN=str(reports),
+        AGENTCTL_CHECKOUT_HEAD=commit,
+    )
+    environment.pop("DEVKIT_TEST_BASE", None)
+    code = xtask(
+        root, environment, Path(environment["AGENTCTL_SCRATCH"]) / f"{name}.status", "test"
+    )
+    if (
+        code is None
+        or git(root, "rev-parse", "HEAD") != commit
+        or git(root, "status", "--porcelain=v1", "--untracked-files=all")
+    ):
+        return set(), set()
+    return test_results(results)
+
+
+def names(tests):
+    return sorted(f"{suite} {name}" for suite, name in tests)
 
 
 def check(repository, commit, tree, lock, base, junit):
@@ -146,33 +181,24 @@ def check(repository, commit, tree, lock, base, junit):
     identity(root, commit, tree, lock)
     if code is None:
         raise ValueError("locked check did not complete")
-    preexisting = []
-    failed = failed_tests(reports) if code and base else set()
+    passed_alone, preexisting = set(), set()
+    failed = test_results(reports)[1] if code and base else set()
     if failed:
         # Only the test step reports tests, and every product's check runs it
-        # last, so lint and the build passed. Run only the failed tests at the
-        # merge base. The same checkout and target directory keep the build
-        # incremental: only what differs from the commit is rebuilt.
-        git(root, "checkout", "--detach", "--quiet", base)
-        base_reports = Path(junit) / (job + "-base")
-        base_reports.mkdir(parents=True, exist_ok=True, mode=0o700)
-        environment = dict(
-            environment,
-            DEVKIT_JUNIT_DIR=str(base_reports),
-            DEVKIT_TEST_RERUN=str(reports),
-            AGENTCTL_CHECKOUT_HEAD=base,
-        )
-        del environment["DEVKIT_TEST_BASE"]
-        base_code = xtask(root, environment, scratch / "base.status", "test")
-        if (
-            base_code is not None
-            and git(root, "rev-parse", "HEAD") == base
-            and not git(root, "status", "--porcelain=v1", "--untracked-files=all")
-        ):
-            also = failed & failed_tests(base_reports)
-            if also == failed:
-                preexisting = sorted(f"{suite} {name}" for suite, name in also)
-                code = 0
+        # last, so lint and the build passed. The snapshot and its target
+        # directory are still here: the first run builds next to nothing, and
+        # at the merge base only what differs from the commit is rebuilt.
+        passed, _ = run_failed(root, environment, reports, commit, "alone")
+        passed_alone = failed & passed
+        remaining = failed - passed_alone
+        if remaining:
+            git(root, "checkout", "--detach", "--quiet", base)
+            _, also = run_failed(root, environment, reports, base, "base")
+            preexisting = remaining & also
+        if remaining == preexisting:
+            code = 0
+        else:
+            preexisting = set()
     print(
         json.dumps(
             {
@@ -182,7 +208,8 @@ def check(repository, commit, tree, lock, base, junit):
                 "base": base or None,
                 "junit_path": str(reports),
                 "exit_code": code,
-                "preexisting": preexisting,
+                "passed_alone": names(passed_alone),
+                "preexisting": names(preexisting),
             }
         )
     )

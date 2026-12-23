@@ -174,11 +174,31 @@ def test_verdict_requires_matching_unit_and_result(
     assert (record["task_id"], record["job_id"]) == (1, "fixture")
 
 
-def test_merge_check_reruns_only_failed_tests_at_the_merge_base(
-    config, proposal, tmp_path, monkeypatch, capfd
+@pytest.mark.parametrize(
+    "alone,at_base,code,passed_alone,preexisting",
+    [
+        # Out of time only under the load of the whole selection: the merge
+        # base is not needed.
+        ("pass", "unused", 0, ["pkg slow"], []),
+        ("fail", "fail", 0, [], ["pkg slow"]),
+        ("fail", "pass", 100, [], []),
+        # A rerun that dies clears nothing.
+        ("die", "pass", 100, [], []),
+        ("die", "die", 100, [], []),
+    ],
+)
+def test_merge_check_runs_failed_tests_alone_then_at_the_merge_base(
+    config,
+    proposal,
+    tmp_path,
+    monkeypatch,
+    capfd,
+    alone,
+    at_base,
+    code,
+    passed_alone,
+    preexisting,
 ):
-    """A test that also fails at the merge base is not the change's failure;
-    one that passes there is. Only the failed tests run at the base."""
     master = subprocess.check_output(
         ["git", "-C", proposal.project, "rev-parse", "HEAD"], text=True
     ).strip()
@@ -189,22 +209,29 @@ def test_merge_check_reruns_only_failed_tests_at_the_merge_base(
     fake_shell(
         tmp_path,
         monkeypatch,
-        """case "$*" in
+        """report() {
+  cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
+<testsuites><testsuite name="pkg"><testcase name="slow">$1</testcase>
+<testcase name="ok"/></testsuite></testsuites>
+XML
+}
+case "$*" in
 "run --locked --quiet -p xtask -- check")
   test "$DEVKIT_TEST_BASE" = "$TEST_BASE" && test "$NEXTEST_RETRIES" = 1 || exit 33
-  cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
-<testsuites><testsuite name="pkg"><testcase name="old"><failure/></testcase>
-<testcase name="$TEST_NEW"><failure/></testcase><testcase name="ok"/></testsuite></testsuites>
-XML
+  report "<failure/>"
   exit 100 ;;
 "run --locked --quiet -p xtask -- test")
-  test -z "${DEVKIT_TEST_BASE:-}" && test -d "$DEVKIT_TEST_RERUN" || exit 34
-  test "$(git rev-parse HEAD)" = "$TEST_BASE" || exit 35
-  cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
-<testsuites><testsuite name="pkg"><testcase name="old"><failure/></testcase>
-<testcase name="new"/></testsuite></testsuites>
-XML
-  exit 100 ;;
+  test -z "${DEVKIT_TEST_BASE:-}" || exit 34
+  grep -q "<failure/>" "$DEVKIT_TEST_RERUN/results.xml" || exit 34
+  head=$(git rev-parse HEAD)
+  test "$head" = "$AGENTCTL_CHECKOUT_HEAD" || exit 35
+  outcome=$TEST_ALONE
+  if test "$head" = "$TEST_BASE"; then outcome=$TEST_AT_BASE; fi
+  case "$outcome" in
+  pass) report ""; exit 0 ;;
+  fail) report "<failure/>"; exit 100 ;;
+  die) exit 1 ;;
+  esac ;;
 esac
 exit 32
 """,
@@ -212,20 +239,22 @@ exit 32
     monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
     monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
     monkeypatch.setenv("TEST_BASE", master)
-    arguments = (
-        project.root,
-        proposal.commit,
-        expected["tree"],
-        expected["lock_sha256"],
-        master,
-        tmp_path / "reports",
+    monkeypatch.setenv("TEST_ALONE", alone)
+    monkeypatch.setenv("TEST_AT_BASE", at_base)
+    assert (
+        gate_check.check(
+            project.root,
+            proposal.commit,
+            expected["tree"],
+            expected["lock_sha256"],
+            master,
+            tmp_path / "reports",
+        )
+        == code
     )
-    monkeypatch.setenv("TEST_NEW", "old")
-    assert gate_check.check(*arguments) == 0
     result = json.loads(capfd.readouterr().out)
-    assert result["exit_code"] == 0 and result["preexisting"] == ["pkg old"]
-    subprocess.run(["rm", "-rf", str(tmp_path / "source")], check=True)
-    monkeypatch.setenv("TEST_NEW", "new")
-    assert gate_check.check(*arguments) == 100
-    result = json.loads(capfd.readouterr().out)
-    assert result["exit_code"] == 100 and result["preexisting"] == []
+    assert result["exit_code"] == code
+    assert result["passed_alone"] == passed_alone
+    assert result["preexisting"] == preexisting
+    # The merge base runs only for what still fails.
+    assert (tmp_path / "reports/fixture-base").exists() == (alone != "pass")

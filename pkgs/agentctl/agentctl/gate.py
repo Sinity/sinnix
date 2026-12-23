@@ -196,10 +196,11 @@ def run(config, project, expected, directory):
     outcome = job.get("outcome") or {}
     state = "incomplete"
     reports = None
-    preexisting = []
+    passed_alone, preexisting = [], []
     if isinstance(value, dict) and all(
         value.get(k) == expected[k] for k in ("commit", "tree", "lock_sha256", "base")
     ):
+        passed_alone = value.get("passed_alone") or []
         preexisting = value.get("preexisting") or []
         reports = value.get("junit_path")
         if (
@@ -219,6 +220,7 @@ def run(config, project, expected, directory):
         "job_id": started["job_id"],
         "attempt": job.get("attempt"),
         "junit_path": reports,
+        "passed_alone": passed_alone,
         "preexisting": preexisting,
         "outcome": state,
     }

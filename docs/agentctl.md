@@ -103,11 +103,13 @@ target directory.
 With `--base` this is the merge check: the base resolves to the merge base
 of the commit and the base, and the check runs with `DEVKIT_TEST_BASE` set
 to it, so each test step runs only the tests the change can affect, and
-with one nextest retry. When only tests failed, a second clone at the merge
-base runs `cargo xtask test` with `DEVKIT_TEST_RERUN` naming the first
-run's JUnit reports, so only those tests run. If every one of them also
-fails there, the check succeeds and the receipt lists them as
-`preexisting`. Without `--base` the check is the whole suite. Products that run nested flake checks pin Nix in the shell.
+with one nextest retry. When only tests failed, `cargo xtask test` runs again
+in the same built snapshot with `DEVKIT_TEST_RERUN` naming the first run's
+JUnit reports, so only those tests run, without the load of the full
+selection. Tests that pass there are listed in the receipt as `passed_alone`.
+What still fails runs the same way at the merge base, and a test that fails
+there too is listed as `preexisting`. The check succeeds when no failed test
+is left. Without `--base` the check is the whole suite. Products that run nested flake checks pin Nix in the shell.
 The host PATH is excluded. The working copy contributes no changes. The driver
 rechecks the source after execution. This is for trusted local development
 repositories. A clean checkout does not sandbox arbitrary third-party code.
