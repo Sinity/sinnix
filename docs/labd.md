@@ -36,8 +36,11 @@ Polylogue: the helper starts the candidate on the lab's copy of the live
 state, as an activation would. The candidate must convert the durable files
 and catch up, then start again as a service, answer searches and stop, all
 within SECONDS. It is refused if it cannot, or if a row of a durable file or
-a session of the index is gone. Rows are compared by their primary key, so a
-changed value is not noticed. How long a full rebuild takes is a separate
+a session of the index is gone. Each value of a durable file must also stay
+the same in the row with the same key, and a column that is dropped must have
+held none. The few values that change in normal operation are named in the
+script with the reason; a release that converts others on purpose needs an
+entry there. How long a full rebuild takes is a separate
 measurement of the release and no condition here; a release that starts an
 empty index must still catch up within SECONDS.
 
@@ -55,7 +58,9 @@ export its formats. Switch, test-system and boot check these results before
 changing the profile. Boot checks and snapshots when staging the boot default.
 
 Run `labd root` to locate the read-only cuts. The rollback link points to
-the cut from before the last successful activation. When sinexd exits 78,
+the cut from before the last successful activation. Every switch replaces it
+and deletes the cut before it, also when no product changes; if someone still
+needs that cut, copy it first and announce the switch. When sinexd exits 78,
 pre-upgrade keeps the original cut through retries of the manual schema
 step. The next successful activation promotes that cut to rollback.
 See [restore a state cut](backups.md#restore-a-state-cut) before restoring.

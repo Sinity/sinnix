@@ -2,7 +2,8 @@
 
 Do what an activation does: open the state, convert its durable files, catch
 up, answer, stop and start again. The release fails if it cannot, or if a
-record that was in a durable file, or a session of the index, is gone.
+record that was in a durable file, or a session of the index, is gone, or if
+a record of a durable file has another content.
 """
 
 import json
@@ -16,6 +17,23 @@ import time
 from pathlib import Path
 
 WORDS = ("error", "the", "test")
+# Values that may change, by table: which columns, and when (o is the row before,
+# n the row after). A release that converts others on purpose needs an entry
+# here that says why.
+CHANGES = {
+    # Counters of the daemon's own commits. The archive's identity, in the same
+    # table, must stay.
+    "meta": ({"value"}, "o.key IN ('commit_number', 'capture_commit')"),
+    # How far notices were evaluated, rewritten at each evaluation.
+    "notice_state": ({"body", "commit_number"}, "true"),
+    # Counts the changes to the vectors of a key.
+    "key_revision": ({"revision"}, "n.revision > o.revision"),
+    # The file that stored bytes are appended to grows.
+    "segment_file": (
+        {"committed_length"},
+        "n.committed_length > o.committed_length",
+    ),
+}
 
 
 class Refused(Exception):
@@ -23,7 +41,7 @@ class Refused(Exception):
 
 
 def tables(db, schema):
-    """Each stored table with the columns that identify its rows."""
+    """Each stored table's columns, and those that identify its rows."""
     found = {}
     names = db.execute(
         f"SELECT name FROM {schema}.sqlite_master WHERE type='table' AND "
@@ -34,26 +52,55 @@ def tables(db, schema):
             f"SELECT name, pk FROM pragma_table_info(?, '{schema}')", (name,)
         ).fetchall()
         keys = [c for c, pk in sorted(columns, key=lambda c: c[1]) if pk]
-        found[name] = keys or [c for c, _ in columns]
+        every = [c for c, _ in columns]
+        found[name] = every, keys or every
     return found
 
 
-def lost_rows(before, after):
-    """What of the database `before` is not in `after`, by table."""
-    lost = []
+def losses(before, after):
+    """What of the database `before` is gone or changed in `after`."""
+    file = Path(before).name
+    found = []
     db = sqlite3.connect(f"file:{after}?mode=ro", uri=True)
     db.execute("ATTACH ? AS old", (f"file:{before}?mode=ro",))
     current = tables(db, "main")
-    for name, keys in tables(db, "old").items():
-        columns = ", ".join(f'"{key}"' for key in keys)
-        old = f'SELECT {columns} FROM old."{name}"'
-        if name in current and set(keys) <= set(current[name]):
-            old += f' EXCEPT SELECT {columns} FROM main."{name}"'
-        count = db.execute(f"SELECT count(*) FROM ({old})").fetchone()[0]
+    for name, (every, keys) in tables(db, "old").items():
+        count = db.execute(f'SELECT count(*) FROM old."{name}"').fetchone()[0]
+        kept = current[name][0] if name in current else []
+        others = [column for column in every if column not in keys]
+        values = []
+        if not set(keys) <= set(kept):
+            pass  # no row can be found again
+        elif not others:
+            columns = ", ".join(f'"{key}"' for key in keys)
+            count = db.execute(
+                f'SELECT count(*) FROM (SELECT {columns} FROM old."{name}"'
+                f' EXCEPT SELECT {columns} FROM main."{name}")'
+            ).fetchone()[0]
+        else:
+            may_change, when = CHANGES.get(name, ((), ""))
+            # A column that is gone counts wherever it held a value.
+            differs = ", ".join(
+                f'total(o."{c}" IS NOT {f'n."{c}"' if c in kept else "NULL"}'
+                f"{f' AND NOT ({when})' if c in may_change else ''})"
+                for c in others
+            )
+            on = " AND ".join(f'o."{key}" = n."{key}"' for key in keys)
+            # One pass over the old rows, each looked up by its key.
+            same, *values = db.execute(
+                f'SELECT count(*), {differs} FROM old."{name}" o'
+                f' CROSS JOIN main."{name}" n ON {on}'
+            ).fetchone()
+            count -= same
         if count:
-            lost.append(f"{Path(before).name}: {count} rows of {name}")
+            found.append(f"{file}: {count} rows of {name}")
+        found += [
+            f"{file}: {changed:.0f} changed values of {name}.{column}"
+            for column, changed in zip(others, values)
+            if changed
+        ]
     db.close()
-    return lost
+    return found
 
 
 def sessions(home):
@@ -184,7 +231,7 @@ def rehearse(binary, home, seconds):
             entry
             for file in sorted(before.glob("*.db"))
             for entry in (
-                lost_rows(file, home / "archive" / file.name)
+                losses(file, home / "archive" / file.name)
                 if (home / "archive" / file.name).is_file()
                 else [f"{file.name}: the file"]
             )
@@ -193,7 +240,7 @@ def rehearse(binary, home, seconds):
         if gone:
             lost.append(f"index: {gone} sessions")
         if lost:
-            raise Refused(f"{stage}: lost {'; '.join(lost)}")
+            raise Refused(f"{stage}: lost or changed {'; '.join(lost)}")
 
     release = Release(binary, home, work, time.monotonic() + seconds)
     try:

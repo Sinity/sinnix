@@ -38,13 +38,19 @@ CASES = {
     "pass": None,
     "db.execute('CREATE TABLE IF NOT EXISTS added(id)')": None,
     "sys.exit('this build cannot read format 9')": "catching up: the daemon ended",
-    "db.execute('DELETE FROM note WHERE id=2')": "lost authored.db: 1 rows of note",
-    "db.execute('DROP TABLE note')": "lost authored.db: 4 rows of note",
-    "index.execute('DELETE FROM session WHERE id=1')": "lost index: 1 sessions",
+    "db.execute('DELETE FROM note WHERE id=2')": "lost or changed authored.db: 1 rows of note",
+    "db.execute('DROP TABLE note')": "lost or changed authored.db: 4 rows of note",
+    "db.execute(\"UPDATE note SET body='y' WHERE id=3\")": "authored.db: 1 changed values of note.body",
+    "db.execute('UPDATE note SET body=NULL WHERE id=4')": "authored.db: 1 changed values of note.body",
+    "db.execute(\"UPDATE meta SET value='8' WHERE key='commit_number'\")": None,
+    "db.execute(\"UPDATE meta SET value='b' WHERE key='archive_id'\")": "authored.db: 1 changed values of meta.value",
+    "n == 1 and db.execute('ALTER TABLE note DROP COLUMN body')": "authored.db: 4 changed values of note.body",
+    "n == 1 and db.execute('ALTER TABLE note ADD COLUMN more')": None,
+    "index.execute('DELETE FROM session WHERE id=1')": "lost or changed index: 1 sessions",
     "n == 1 and time.sleep(60)": "catching up: not caught up in time",
     "n == 2 and (home / 'index/broken').touch()": "the search for 'error' fails",
     "n == 2 and sys.exit(3)": "second start: the daemon ended with 3",
-    "n == 2 and db.execute('DELETE FROM note')": "second start: lost authored.db",
+    "n == 2 and db.execute('DELETE FROM note')": "second start: lost or changed authored.db",
 }
 
 for fault, refusal in CASES.items():
@@ -57,6 +63,10 @@ for fault, refusal in CASES.items():
             with sqlite3.connect(home / file) as db:
                 db.execute(f"CREATE TABLE {table}(id INTEGER PRIMARY KEY, body)")
                 db.executemany(f"INSERT INTO {table} VALUES(?, 'x')", [(1,), (2,), (3,)])
+        with sqlite3.connect(home / "archive/authored.db") as db:
+            db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value)")
+            counters = [("archive_id", "a"), ("commit_number", "7")]
+            db.executemany("INSERT INTO meta VALUES(?, ?)", counters)
         # As in a cut from a running service, some rows are only in the log.
         running = sqlite3.connect(home / "archive/authored.db", isolation_level=None)
         running.execute("PRAGMA journal_mode=WAL")
