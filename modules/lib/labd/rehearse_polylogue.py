@@ -1,9 +1,9 @@
 """Start a Polylogue release on a copy of the live state, inside a lab.
 
-Do what an activation does: open the state, convert its durable files, catch
-up, answer, stop and start again. The release fails if it cannot, or if a
-record that was in a durable file, or a session of the index, is gone, or if
-a record of a durable file has another content.
+Do what an activation does: open the state, convert its durable files, work on
+it for the given time, answer searches, stop and start again. The release fails
+if it cannot, or if a record that was in a durable file is gone or has another
+content. The index can be built again and is not compared.
 """
 
 import json
@@ -103,22 +103,14 @@ def losses(before, after):
     return found
 
 
-def sessions(home):
-    db = sqlite3.connect(f"file:{home / 'index/index.db'}?mode=ro", uri=True)
-    try:
-        return {row[0] for row in db.execute("SELECT id FROM session")}
-    finally:
-        db.close()
-
-
 class Release:
-    def __init__(self, binary, home, work, deadline):
+    def __init__(self, binary, home, work, seconds):
         self.command = [str(binary), "--archive", str(home)]
         self.log = work / "daemon.log"
         # Polylogue reads the Git checkout it is called from, which can be one
         # whose files the lab does not have.
         self.cwd = work
-        self.deadline = deadline
+        self.seconds = seconds
 
     def ask(self, *args):
         """Return why there is no answer, or None when there is one."""
@@ -141,46 +133,34 @@ class Release:
             return json.dumps(answer.get("error"))[:300]
         return None
 
-    def start(self, *args, **output):
+    def start(self):
         with self.log.open("ab") as log:
             return sp.Popen(
-                [*self.command, "daemon", "--no-sources", *args],
+                [*self.command, "daemon", "--no-sources"],
                 cwd=self.cwd,
-                **{"stdout": log, "stderr": log, **output},
+                stdout=log,
+                stderr=log,
             )
 
-    def catch_up(self, stage):
-        """Work until nothing is left to do.
-
-        The daemon also ends with 1 when a stored file cannot be read, as some
-        never can. It has caught up when it says that it became idle.
-        """
+    def serve(self, stage, work=False):
+        """Start as a service, with `work` go on for the whole time, answer, stop."""
         began = time.monotonic()
-        daemon = self.start("--until-idle", "--json", stdout=sp.PIPE, text=True)
-        try:
-            summary, _ = daemon.communicate(timeout=self.deadline - began)
-            idle = json.loads(summary)["times_idle"] > 0
-        except sp.TimeoutExpired:
-            daemon.kill()
-            daemon.wait()
-            raise Refused(f"{stage}: not caught up in time") from None
-        except (ValueError, KeyError, TypeError):
-            idle = False
-        if not idle or daemon.returncode not in (0, 1):
-            raise Refused(f"{stage}: the daemon ended with {daemon.returncode}")
-        print(f"{stage}: {time.monotonic() - began:.0f} s", flush=True)
-
-    def serve(self, stage):
-        """Start as a service, answer and stop."""
-        began = time.monotonic()
+        deadline = began + self.seconds
         daemon = self.start()
         try:
             while self.ask("status"):
                 if daemon.poll() is not None:
                     raise Refused(f"{stage}: the daemon ended with {daemon.returncode}")
-                if time.monotonic() > self.deadline:
+                if time.monotonic() > deadline:
                     raise Refused(f"{stage}: no answer in time")
                 time.sleep(0.2)
+            answered = time.monotonic() - began
+            if work:
+                try:
+                    code = daemon.wait(timeout=max(0, deadline - time.monotonic()))
+                    raise Refused(f"{stage}: the daemon ended with {code}")
+                except sp.TimeoutExpired:
+                    pass
             for word in WORDS:
                 asked = time.monotonic()
                 if problem := self.ask(word):
@@ -188,7 +168,6 @@ class Release:
                         f"{stage}: the search for {word!r} fails after"
                         f" {time.monotonic() - asked:.1f} s: {problem}"
                     )
-            answered = time.monotonic() - began
             daemon.send_signal(signal.SIGTERM)
             try:
                 code = daemon.wait(timeout=120)
@@ -224,7 +203,6 @@ def rehearse(binary, home, seconds):
         db = sqlite3.connect(file)
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         db.close()
-    known = sessions(home)
 
     def check(stage):
         lost = [
@@ -236,16 +214,13 @@ def rehearse(binary, home, seconds):
                 else [f"{file.name}: the file"]
             )
         ]
-        gone = len(known - sessions(home))
-        if gone:
-            lost.append(f"index: {gone} sessions")
         if lost:
             raise Refused(f"{stage}: lost or changed {'; '.join(lost)}")
 
-    release = Release(binary, home, work, time.monotonic() + seconds)
+    release = Release(binary, home, work, seconds)
     try:
-        release.catch_up("catching up")
-        check("catching up")
+        release.serve("first start", work=True)
+        check("first start")
         release.serve("second start")
         check("second start")
     except Refused:

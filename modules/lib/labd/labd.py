@@ -383,9 +383,7 @@ def rehearse(client_pid, product, package, *options):
         )
         command = [options[0], "rehearse-upgrade", "--candidate", str(candidate)]
     else:
-        require(
-            len(options) == 1 and int(options[0]) > 0, "supply a time limit in seconds"
-        )
+        require(len(options) == 1 and int(options[0]) > 0, "supply the seconds to run")
         script = Path(__file__).resolve().parent / "rehearse_polylogue.py"
         command = [str(BIN / "python3"), str(script), str(candidate), options[0]]
     result = sp.run(

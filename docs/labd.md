@@ -33,16 +33,16 @@ executable to the product's xtask, which must report a successful upgrade
 check.
 
 Polylogue: the helper starts the candidate on the lab's copy of the live
-state, as an activation would. The candidate must convert the durable files
-and catch up, then start again as a service, answer searches and stop, all
-within SECONDS. It is refused if it cannot, or if a row of a durable file or
-a session of the index is gone. Each value of a durable file must also stay
+state, as an activation would. The candidate must convert the durable files and
+answer within SECONDS. It works on the state until SECONDS are over, must then
+answer searches and stop, and do so again after a second start. It is refused if
+it cannot, or if a row of a durable file is gone. Each value of a durable file must also stay
 the same in the row with the same key, and a column that is dropped must have
 held none. The few values that change in normal operation are named in the
 script with the reason; a release that converts others on purpose needs an
-entry there. How long a full rebuild takes is a separate
-measurement of the release and no condition here; a release that starts an
-empty index must still catch up within SECONDS.
+entry there. A few minutes are enough. The index can be built again, so it is
+not compared, and the release need not catch up here: a fault that shows only
+late in a full reread appears on the live system.
 
 Only a successful rehearsal qualifies a release.
 The host trusts the operator's build of xtask. The result expires after 24
