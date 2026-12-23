@@ -62,7 +62,12 @@ lib.mkMerge [
     };
 
     hardware.nvidia = {
-      package = config.boot.kernelPackages.nvidiaPackages.production;
+      # The driver takes a 32 KiB contiguous block for every display commit;
+      # on fragmented memory that ran the OOM killer.
+      # This patches the proprietary module; package.open has its own list.
+      package = config.boot.kernelPackages.nvidiaPackages.production.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./nvidia-drm-atomic-state-kvzalloc.patch ];
+      });
       modesetting.enable = true;
       open = nvidiaOpen;
     };

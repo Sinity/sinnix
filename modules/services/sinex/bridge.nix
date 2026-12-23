@@ -160,7 +160,6 @@ in
     # Settings Sinex's module has no option for. Logging large temp files
     # identifies queries that spill.
     services.postgresql.settings = {
-      huge_pages = "off";
       log_temp_files = "16MB";
       track_io_timing = true;
       # Release query work and its transaction when the owning client exits.

@@ -112,14 +112,12 @@ mkFeatureModule {
     {
       programs.chromium.enable = true;
 
-      # The shared cache exhausted its original 8192 inodes while it still
-      # had free bytes. Bound both resources and keep the cache out of swap.
+      # Keep the cache in RAM and out of swap.
       fileSystems.${chromeCacheDir} = {
         device = "tmpfs";
         fsType = "tmpfs";
         options = [
           "size=512M"
-          "nr_inodes=16384"
           "noswap"
           "mode=0700"
           "uid=${toString config.users.users.${user}.uid}"
@@ -129,13 +127,12 @@ mkFeatureModule {
       };
 
       # Chrome's temporary files use tmpfs to avoid btrfs space reservation and inode lock stalls.
-      # The wrapper overrides TMPDIR; the size and inode limits bound temporary allocations, not profile state or captures.
+      # The wrapper overrides TMPDIR; the size limit bounds temporary allocations, not profile state or captures.
       fileSystems.${chromeTmpDir} = {
         device = "tmpfs";
         fsType = "tmpfs";
         options = [
           "size=512M"
-          "nr_inodes=4096"
           "noswap"
           "mode=0700"
           "uid=${toString config.users.users.${user}.uid}"

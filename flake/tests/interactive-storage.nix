@@ -55,7 +55,6 @@ in
                 config.fileSystems."/run/sinnix-chrome-tmp".fsType == "tmpfs"
                 && lib.all (option: lib.elem option config.fileSystems."/run/sinnix-chrome-tmp".options) [
                   "size=512M"
-                  "nr_inodes=4096"
                   "noswap"
                   "mode=0700"
                   "uid=${toString config.users.users.${config.sinnix.user.name}.uid}"
@@ -69,12 +68,11 @@ in
             {
               assertion = lib.all (option: lib.elem option mount.options) [
                 "size=512M"
-                "nr_inodes=16384"
                 "noswap"
                 "mode=0700"
                 "uid=${toString config.users.users.${config.sinnix.user.name}.uid}"
               ];
-              message = "Chrome cache data, inodes and swap use must be bounded, with private user ownership.";
+              message = "Chrome cache data and swap use must be bounded, with private user ownership.";
             }
             {
               assertion = lib.hasInfix "/bin/sinnix-chrome %U" hm.xdg.desktopEntries.google-chrome.exec;
