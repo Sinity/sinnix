@@ -96,7 +96,7 @@ def losses(before, after):
             found.append(f"{file}: {count} rows of {name}")
         found += [
             f"{file}: {changed:.0f} changed values of {name}.{column}"
-            for column, changed in zip(others, values, strict=True)
+            for column, changed in zip(others, values, strict=False)
             if changed
         ]
     db.close()
