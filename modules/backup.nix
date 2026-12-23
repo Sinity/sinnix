@@ -73,6 +73,8 @@ let
     sinex-blobs = "borg-sinex-blobs-v1";
     polylogue-state = "borg-polylogue-state-v1";
     live-small = "borg-live-small-v1";
+    # A finished series: nothing writes or prunes it, only the weekly check reads it.
+    root-snapshots = "borg-root-snapshots-v1";
   };
   # Snapshot acquisition, one btrbk unit per backing filesystem, so an absent
   # or failing disk (the genome HDD is optional at boot) stops only its own
@@ -845,6 +847,7 @@ let
               # Small repositories: one bounded pass covers them.
               polylogue-state = 600;
               live-small = 600;
+              root-snapshots = 300;
             };
             first = [
               "persist"

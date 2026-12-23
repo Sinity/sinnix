@@ -330,17 +330,22 @@ selection and statistics. A deferred run does not mean pruning completed.
 
 `borgbackup-capacity` runs every six hours at :45, recording allocated repository
 sizes, filesystem free bytes and the time of the last compaction in
-`/persist/root/.cache/borg-drain/capacity.json`. Free space falls every night
-and the weekly compaction returns what pruning freed, so nightly figures say
-nothing about growth. The forecast compares free space measured right after
-each compaction, over at least six days. It applies that rate to current free
-space. A measurement gap longer than a weekly cycle requires new compaction
-observations before forecasting again. The cycle headroom check stays active
-through the gap. It alerts when that trend projects
-the destination full within 30 days, the time to buy and seed another disk, or
-when less space is free than one compaction cycle has consumed. A new
-destination starts a new history.
-`agentctl job start sinnix backup_capacity` measures immediately. A low-headroom
+`/persist/root/.cache/borg-drain/capacity.json`. Free space falls
+between the weekly compactions, which return what pruning freed, so it
+forecasts at two paces, each the median of the last five weeks:
+
+- What each compaction leaves, compared with the one before. The unit fails
+  when this projects the destination full within 30 days, the time to buy and
+  seed another disk. It needs compactions at least six days apart, and starts
+  again after a measurement gap longer than a week.
+- What a week uses before its compaction. The unit fails when the space left
+  would not last until the next compaction (counted as at least two days away).
+
+One large archive does not set either pace for good, so the alert clears once
+ordinary weeks follow or space is freed. The failure message names the three
+repositories that grew most over the last five weeks. A new destination starts
+a new history.
+`agentctl job start sinnix backup_capacity` measures immediately. A failing
 exit still records the measurement; the unit's failure notification carries it.
 
 For archive-level size diagnosis, `agentctl job start sinnix
@@ -378,6 +383,10 @@ paths. Neither measurement establishes that a directory is disposable.
 
 Each archive leaves out regenerable and re-acquirable paths; "Exclusions and
 why" below lists them with their reasons.
+
+`borg-root-snapshots-v1` holds a finished series: root filesystems from before
+each wipe, 31 May to 17 November 2026. Nothing writes, prunes or expires it;
+the weekly integrity check reads it.
 
 The coordinator runs nightly at 03:05 and once 45 minutes after boot. The
 persistent calendar catches a missed nightly window; the independent boot
@@ -702,6 +711,13 @@ the snapshot. The Chrome extension cache wildcards are excused only through
 `chrome_extension_caches`, which accepts a wildcard that is a Chrome
 extension ID (32 lowercase letters a to p) ending in one of the listed caches.
 
+`/persist/staging` is the place for large data that only passes through the
+SSD, such as files copied off a failing disk before they go to `/realm`. It is
+its own Btrfs subvolume, so the `/persist` snapshots and archives never hold
+it, and deleting from it frees the space at once. Nothing there has a backup
+and nothing removes it by age. Data put anywhere else on `/persist` for one
+snapshot stays in Borg for as long as retention keeps that archive.
+
 The genome source leaves out its public reference and catalogue caches,
 downloaded tools, Python libraries, snpEff data, GWAS summary statistics and
 `.direnv`; raw reads, alignments, vendor files, manifests, work in progress
@@ -714,8 +730,6 @@ beside them stay covered. The hourly live-small archive leaves out
 Dolt server logs under `state/tasks`.
 
 The initrd keeps three local pre-wipe root snapshots on the root filesystem.
-Historical archives in `/outer-realm/backup/borg-root-snapshots-v1` remain
-available through Borg for recovery.
 
 ## Custody
 
@@ -802,8 +816,8 @@ comparison.
 The weekly repository checker covers every declared repository, each with
 its own partial-check budget (`jobs.integrity.repositories` in
 `modules/backup.nix`; a repository without a budget fails evaluation): realm
-7,200 seconds, persist and Sinex blobs 1,800 each, and the small
-`polylogue-state` and `live-small` repositories 600 each, plus 1,800-second
+7,200 seconds, persist and Sinex blobs 1,800 each, `polylogue-state`
+and `live-small` 600 each and the finished `root-snapshots` 300, plus 1,800-second
 passes for persist and realm from the no-argument check script, all within
 the 4h30m service deadline. A failing repository does not stop the others;
 the integrity record lists each repository's result and elapsed time, and

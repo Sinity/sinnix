@@ -177,6 +177,9 @@ in
         # Scratch owners decide removal; age alone does not establish
         # disposability. A boot ends every owner (sinnix-scratch-reset above).
         "v /realm/tmp - ${username} - -"
+        # Large data on its way elsewhere. A subvolume of its own, so neither
+        # the /persist snapshots nor their Borg archives hold it.
+        "v /persist/staging 0700 ${username} users -"
         "d ${scratchRoot} 0700 ${username} users -"
         # Worktrunk can create checkouts before AgentCTL; enforce their shared
         # private path regardless of the first producer's umask.

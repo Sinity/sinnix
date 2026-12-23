@@ -4,9 +4,10 @@
 # runtimeInputs: coreutils util-linux
 """Record the destination's free space and forecast when it fills.
 
-Weekly compaction returns space freed by pruning. Estimate the growth rate
-from the first measurement after each compaction, then project it from the
-free bytes available now. The maintenance job publishes the compaction time.
+Weekly compaction returns space freed by pruning, so two paces matter: how
+fast free space falls between compactions, and how much less each compaction
+leaves than the one before. Both are medians over recent weeks, so one large
+archive does not set them for good.
 """
 
 import argparse
@@ -14,15 +15,23 @@ import datetime as dt
 import fcntl
 import json
 import os
+import statistics
 import subprocess
 from pathlib import Path
 
 
-WEEK = 7 * 86400
+DAY = 86400
+WEEK = 7 * DAY
+# Weeks whose median gives the pace.
+RECENT = 5
+# Long enough to buy and seed another disk.
+ALERT_DAYS = 30
+# Compaction can run late, so never count on it sooner than this.
+MIN_DAYS_TO_COMPACTION = 2
 
 
-def trend(history, current):
-    rows = sorted(
+def same_filesystem(history, current):
+    return sorted(
         (
             row
             for row in [*history, current]
@@ -30,59 +39,97 @@ def trend(history, current):
         ),
         key=lambda row: row["epoch"],
     )
+
+
+def trend(history, current):
+    rows = same_filesystem(history, current)
     points = []
-    cycle_drop = 0
+    drops = []
     cycle_start = rows[0]["available_bytes"]
+    drop = 0
     last_epoch = rows[0]["epoch"]
     last_compaction = None
     for row in rows:
         free = row["available_bytes"]
         epoch = row["epoch"]
         compacted = row.get("compacted_epoch")
-        # A whole unobserved maintenance cycle breaks the trend. Keep
-        # prior space requirements, but never re-count a stale marker.
+        # A whole unobserved maintenance cycle breaks the trend, and a stale
+        # marker must not anchor a new one.
         if epoch - last_epoch > WEEK:
             points.clear()
-            cycle_start = free
+            cycle_start, drop = free, 0
         if compacted is not None and compacted <= epoch and compacted != last_compaction:
+            if last_compaction is not None and drop > 0:
+                drops.append(drop)
             if epoch - compacted <= WEEK:
                 points.append(row)
-            cycle_start = free
+            cycle_start, drop = free, 0
             last_compaction = compacted
-        cycle_drop = max(cycle_drop, cycle_start - free)
+        drop = max(drop, cycle_start - free)
         last_epoch = epoch
-    record = {"compaction_points": len(points), "cycle_drop_bytes": cycle_drop}
-    if len(points) < 2 or points[-1]["epoch"] - points[0]["epoch"] < 6 * 86400:
+
+    # The unfinished week counts only while no finished one is known.
+    weekly_drop = statistics.median(drops[-RECENT:] or [drop])
+    next_compaction = (
+        (last_compaction + WEEK - current["epoch"]) / DAY if last_compaction else 0
+    )
+    record = {
+        "compaction_points": len(points),
+        "weekly_drop_bytes": weekly_drop,
+        "days_to_compaction": max(next_compaction, MIN_DAYS_TO_COMPACTION),
+        "days_at_weekly_drop": (
+            current["available_bytes"] * 7 / weekly_drop if weekly_drop > 0 else None
+        ),
+    }
+    if len(points) < 2 or points[-1]["epoch"] - points[0]["epoch"] < 6 * DAY:
         return record | {
             "status": "insufficient_history",
             "net_bytes_per_day": None,
             "days_remaining": None,
         }
-    first, last = points[0], points[-1]
-    rate = (
-        (first["available_bytes"] - last["available_bytes"])
-        * 86400
-        / (last["epoch"] - first["epoch"])
+    recent = points[-RECENT - 1 :]
+    rate = statistics.median(
+        (before["available_bytes"] - after["available_bytes"])
+        * DAY
+        / (after["epoch"] - before["epoch"])
+        for before, after in zip(recent, recent[1:])
     )
     return record | {
         "status": "observed",
-        "span_days": (last["epoch"] - first["epoch"]) / 86400,
         "net_bytes_per_day": rate,
         "days_remaining": current["available_bytes"] / rate if rate > 0 else None,
     }
 
 
-# Long enough to buy and seed another disk. Free bytes alone say nothing:
-# the same headroom is weeks at one growth rate and years at another.
-ALERT_DAYS = 30
+def growth(history, current):
+    """Allocated bytes each repository gained over the weeks the trend covers."""
+    since = current["epoch"] - RECENT * WEEK
+    first = next(
+        row for row in same_filesystem(history, current) if row["epoch"] >= since
+    )
+    before = first["repository_allocated_bytes"]
+    gained = {
+        name: size - before.get(name, 0)
+        for name, size in current["repository_allocated_bytes"].items()
+    }
+    return first["epoch"], sorted(
+        ((name, size) for name, size in gained.items() if size > 0),
+        key=lambda item: -item[1],
+    )
 
 
-def alert(trend_record, available_bytes):
-    days = trend_record["days_remaining"]
-    # The destination would fill inside one cycle, before compaction runs.
-    if available_bytes < trend_record["cycle_drop_bytes"]:
-        return True
-    return days is not None and days < ALERT_DAYS
+def alert(record):
+    """Why the destination needs attention, or None."""
+    days = record["days_at_weekly_drop"]
+    if days is not None and days < record["days_to_compaction"]:
+        return (
+            f"Backup destination full in {days:.1f} days at its usual pace,"
+            " before the next compaction"
+        )
+    days = record["days_remaining"]
+    if days is not None and days < ALERT_DAYS:
+        return f"Backup destination projected full in {days:.0f} days"
+    return None
 
 
 def main():
@@ -135,16 +182,18 @@ def main():
         ),
     }
     current["trend"] = trend(history, current)
-    current["alert"] = alert(current["trend"], current["available_bytes"])
+    reason = alert(current["trend"])
+    current["alert"] = reason is not None
     args.state.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.state.with_suffix(".tmp")
     temporary.write_text(json.dumps([*history, current], indent=2) + "\n")
     temporary.replace(args.state)
     print(json.dumps(current), flush=True)
-    if current["available_bytes"] < current["trend"]["cycle_drop_bytes"]:
-        raise SystemExit("Less free space than one observed compaction cycle consumed")
-    if current["alert"]:
-        raise SystemExit(f"Backup destination projected full within {ALERT_DAYS} days")
+    if reason:
+        since, gained = growth(history, current)
+        grew = ", ".join(f"{name} +{size / 1e9:.0f} GB" for name, size in gained[:3])
+        day = dt.datetime.fromtimestamp(since).date()
+        raise SystemExit(f"{reason}. Grew most since {day}: {grew or 'nothing'}")
 
 
 if __name__ == "__main__":
