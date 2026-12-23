@@ -249,19 +249,23 @@ def grant(provider, text):
     return "Check billing page"
 
 
-def chrome(*args):
+def chrome(*args, timeout=7):
     return subprocess.check_output(
-        ["sinnix-chrome-control", *args], text=True, timeout=7, stderr=subprocess.DEVNULL
+        ["sinnix-chrome-control", *args],
+        text=True,
+        timeout=timeout,
+        stderr=subprocess.DEVNULL,
     )
 
 
 def read_grant(name):
-    """One private-to-this-read tab. Do not navigate or close any existing tab."""
+    """Read in a hidden agent window, so no tab appears among the operator's."""
     url = BILLING[name]
     try:
-        tab = json.loads(chrome("new-tab", "--background", "--url", url))["id"]
+        # Agent windows open one at a time, so the second provider waits.
+        tab = json.loads(chrome("agent-window", "--url", url, timeout=20))["id"]
         try:
-            # A hidden tab may defer animation frames indefinitely. Request
+            # A hidden window may defer animation frames indefinitely. Request
             # a paint without focusing it or keeping an image. Only read
             # the provider's visible UI at the exact intended URL.
             js = f"location.href === {json.dumps(url)} ? document.body.innerText : ''"
@@ -302,7 +306,7 @@ def main():
     mode.add_argument(
         "--billing",
         action="store_true",
-        help="read provider billing pages in temporary background Chrome tabs",
+        help="read provider billing pages in temporary hidden Chrome windows",
     )
     args = parser.parse_args()
     if args.billing:
