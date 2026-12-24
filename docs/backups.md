@@ -253,10 +253,10 @@ btrbk also cuts Sinex's current state, the Kingston volume's `sinex`
 subvolume mounted at `/var/lib/sinex-current` (database cluster, daemon
 state, store and session state), into `/mnt/nvme-1tb/.btrfs/sinex/` (root
 only, 0700) with the other sources at 00, 06, 12 and 18. `take-snapshots`
-keeps the newest eight. No Borg series reads them; they are local,
+keeps the newest two. No Borg series reads them; they are local,
 crash-consistent recovery points on the same drive, and the restic pair is
 the backup. Each cut pins the database pages PostgreSQL rewrites until it is
-deleted, two days later.
+deleted, twelve hours later.
 
 ### Restore a state cut
 

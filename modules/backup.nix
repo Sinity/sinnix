@@ -671,8 +671,9 @@ let
         local_snapshots = localSnapshots;
       };
     }
-    # Local recovery points only: no Borg series reads them, and
-    # take-snapshots keeps the newest by count.
+    # Local recovery points only: no Borg series reads them. PostgreSQL
+    # rewrites many pages, so each cut pins gigabytes; the restic pair is the
+    # backup, and two cuts are enough to step back from a recent mistake.
     // lib.optionalAttrs (sinexState != null) {
       sinex = {
         repository = null;
@@ -684,7 +685,7 @@ let
         coverage = null;
         create_check = false;
         files_cache_suffix = null;
-        local_snapshots = localSnapshots;
+        local_snapshots = 2;
       };
     }
     // lib.mapAttrs (label: _path: {
