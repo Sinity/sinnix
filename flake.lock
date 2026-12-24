@@ -169,11 +169,11 @@
     "common_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1797950748,
-        "narHash": "sha256-3+UCbWRLiIe5Xh3aDspp2TyTFHy33f5pJM7zSUiT/Sk=",
+        "lastModified": 1798073328,
+        "narHash": "sha256-+TuLK889Nj9z51jiBtNfMHfgl+xYyQCgx3b4uTlZLEs=",
         "owner": "Sinity",
         "repo": "polylogue-sinex-common",
-        "rev": "7c4066942e32a391b3dc799f81fad42fa6f36213",
+        "rev": "1956d1c64f9ee11ed62da9a79fae4b818c1aac4d",
         "type": "github"
       },
       "original": {
@@ -1287,17 +1287,17 @@
         "rust-overlay": "rust-overlay_4"
       },
       "locked": {
-        "lastModified": 1798081113,
-        "narHash": "sha256-c5Yh+tsGcFFwbUWXWu7rbowU7WBfexm4fHXti9m8YGM=",
+        "lastModified": 1798090034,
+        "narHash": "sha256-MkzjVb8CtMHboqrzf4cTgwHzlnCVzhlfLu6cPMnAN6o=",
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "448c7fa8b156ea803641c16fbc677b9a7b590ea1",
+        "rev": "4be9823705ec5f9dbd55572b9ce441879efa1ae0",
         "type": "github"
       },
       "original": {
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "448c7fa8b156ea803641c16fbc677b9a7b590ea1",
+        "rev": "4be9823705ec5f9dbd55572b9ce441879efa1ae0",
         "type": "github"
       }
     },
@@ -1548,17 +1548,17 @@
       },
       "locked": {
         "exportIgnore": true,
-        "lastModified": 1798057227,
-        "narHash": "sha256-vHcWDGD02EFNB1vA4RwgfPNLntgtP6ISe9hujsafhAM=",
+        "lastModified": 1798085420,
+        "narHash": "sha256-jAppwygZjuwFtGTSip578LD3y6f2k5vMQ0H8nSCw3rc=",
         "ref": "refs/heads/master",
-        "rev": "cf14d3217e6fa48d2ad9f4c907d0e9a4c30ddf3d",
+        "rev": "c110a36b326cfe1118096cf208195c1c2157b103",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
       },
       "original": {
         "exportIgnore": true,
-        "rev": "cf14d3217e6fa48d2ad9f4c907d0e9a4c30ddf3d",
+        "rev": "c110a36b326cfe1118096cf208195c1c2157b103",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
