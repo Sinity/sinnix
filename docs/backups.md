@@ -166,7 +166,8 @@ lock), is one declared operation, and writes a receipt.
 - `backup_restore_database_check_sinex` (`sinex-backup-restore-check.service`)
   restores the newest pair (the main snapshot of the newest hold that has
   exactly one keys snapshot) into
-  `/var/lib/sinex-current/daemon/backup-restore-check/`, requires both
+  `/realm/tmp/sinex-restore-check/` (bound over the service's own scratch
+  directory, since the copy is larger than the live database), requires both
   manifests to be identical and name that hold, and checks every manifest
   file by length and BLAKE3. It then restores the database in a private
   PostgreSQL cluster and compares the restored commit position with the

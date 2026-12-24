@@ -49,6 +49,7 @@ let
   secrets = config.sinnix.secrets.paths;
   shellExecution = cfg.executionCapture && config.sinnix.services.shell-ai.enable;
   root = "/var/lib/sinex-current";
+  restoreScratch = "${config.sinnix.paths.realmRoot}/tmp/sinex-restore-check";
   restic = config.sinnix.backup.restic;
   # Sinex's module declares these only when a backup repository is set.
   backupUnits = lib.optionals restic.enable [
@@ -181,6 +182,7 @@ in
         [
           config.services.sinex.backup.repository
           config.services.sinex.backup.keysRepository
+          restoreScratch
         ]
     );
 
@@ -319,6 +321,13 @@ in
         after = [
           "restic-layout.service"
           "sinex-backup.service"
+        ];
+        # The check unpacks the snapshot and loads its database, together
+        # larger than the live one. On the state volume that took the space
+        # btrfs needs to give its metadata room, and every writer there
+        # waited for seconds.
+        serviceConfig.BindPaths = [
+          "${restoreScratch}:${config.services.sinex.stateDir}/backup-restore-check"
         ];
       }
     );
