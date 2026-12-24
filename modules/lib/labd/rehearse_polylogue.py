@@ -163,7 +163,9 @@ class Release:
                     pass
             for word in WORDS:
                 asked = time.monotonic()
-                if problem := self.ask(word):
+                # Nothing of the copy is in memory yet. Whether the release
+                # answers is asked here, not how fast it reads a cold disk.
+                if problem := self.ask(word, "--deadline", "50000"):
                     raise Refused(
                         f"{stage}: the search for {word!r} fails after"
                         f" {time.monotonic() - asked:.1f} s: {problem}"
@@ -182,23 +184,30 @@ class Release:
         print(f"{stage}: answered after {answered:.0f} s", flush=True)
 
 
+def share(source, target):
+    """Copy a file without writing its bytes again.
+
+    Btrfs shares blocks only between files that agree on No_COW, which can
+    differ within one archive. Without sharing, the copy would take the
+    archive's size, so refuse it.
+    """
+    target.touch()
+    flags = sp.run(["lsattr", source], capture_output=True, text=True).stdout
+    if "C" in flags.split(" ")[0]:
+        sp.run(["chattr", "+C", target], check=True)
+    sp.run(["cp", "--reflink=always", source, target], check=True)
+
+
 def rehearse(binary, home, seconds):
     work = Path(tempfile.mkdtemp(dir=home.parent))
     before = work / "before"
-    # The archive is closed here. Btrfs shares blocks only between files that
-    # agree on No_COW, which a new file takes from its directory. Without
-    # sharing, the copy would take the archive's size, so refuse it.
     before.mkdir()
-    flags = sp.run(
-        ["lsattr", "-d", home / "archive"], capture_output=True, text=True
-    ).stdout.split(" ")[0]
-    if "C" in flags:
-        sp.run(["chattr", "+C", before], check=True)
+    # The archive is closed here.
     # The cut was taken from a running service, so part of a database can still
     # be in its log.
     for file in (home / "archive").glob("*.db*"):
         if not file.name.endswith("-shm"):
-            sp.run(["cp", "--reflink=always", file, before / file.name], check=True)
+            share(file, before / file.name)
     for file in before.glob("*.db"):
         db = sqlite3.connect(file)
         db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
