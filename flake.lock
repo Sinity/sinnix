@@ -1288,16 +1288,16 @@
       },
       "locked": {
         "lastModified": 1798113981,
-        "narHash": "sha256-L43nXkyejor1uLKFleSzE83A7YbaeYyxlYErnkf4oow=",
+        "narHash": "sha256-ziB6c83kDlpevU1xeQmbiYmysmZFokbo65cHLsBWCxY=",
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "4c0444573284da7380e60578727c33bd282334fa",
+        "rev": "450fcabc41076346b04a45f1361291745f0f81c5",
         "type": "github"
       },
       "original": {
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "4c0444573284da7380e60578727c33bd282334fa",
+        "rev": "450fcabc41076346b04a45f1361291745f0f81c5",
         "type": "github"
       }
     },
