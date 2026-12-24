@@ -14,12 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repository")
     parser.add_argument(
-        "series",
-        choices=[
-            "sinnix-prime-realm-*",
-            "sinnix-prime-persist-*",
-            "machine-telemetry-dumps-*",
-        ],
+        "series", help="archive glob the backup policy declares as retired"
     )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()

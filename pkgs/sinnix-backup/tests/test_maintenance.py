@@ -163,3 +163,38 @@ def test_retention_preview_expiry_restore_cadence_and_contention(
         assert not marker.exists(), "contention falsely marked maintenance complete"
     maintain()
     assert marker.exists(), "maintenance did not retry after contention"
+
+
+def test_every_series_the_policy_retires_expires(
+    fixture_config, backup_root, monkeypatch
+):
+    """A host without a separate genome volume retires the genome series."""
+    config_path, config = fixture_config
+    document = json.loads(config_path.read_text())
+    entry = next(
+        entry
+        for entry in document["jobs"]["maintenance"]["repositories"]
+        if entry["repository"] == "realm"
+    )
+    entry["active"].remove("genome-genome.*")
+    entry["retired"].append("genome-genome.*")
+    config_path.write_text(json.dumps(document))
+    host = FakeHost(backup_root, config.lock_path)
+    host.apply(monkeypatch)
+    repo = config.repository("realm").path
+    repo.parent.mkdir(parents=True, exist_ok=True)
+    host.borg("init", "--encryption=none", str(repo))
+    (backup_root / "payload").write_text("synthetic recoverable payload\n")
+    for name, age in [("current", 0), ("old", 400)]:
+        moment = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=age)
+        host.borg(
+            "create",
+            "--timestamp",
+            moment.strftime("%Y-%m-%dT%H:%M:%S"),
+            f"{repo}::genome-genome.{name}",
+            "payload",
+            cwd=backup_root,
+        )
+    assert cli.main(["maintain", "--config", str(config_path)]) == 0
+    listing = json.loads(host.borg("list", "--json", str(repo)).stdout)
+    assert [a["name"] for a in listing["archives"]] == ["genome-genome.current"]

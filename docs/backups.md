@@ -301,7 +301,8 @@ hours is unhealthy.
 Active series retain every archive from the last 48 hours, then 14 daily,
 8 weekly and 12 monthly recovery points. These are counts of periods containing
 backups, not elapsed-age limits. Retired series (`sinnix-prime-realm-*`,
-`sinnix-prime-persist-*`, `machine-telemetry-dumps-*`) retain six monthly
+`sinnix-prime-persist-*`, `machine-telemetry-dumps-*`, and `genome-genome.*` on a
+host without a separate genome volume) retain six monthly
 milestones; archives older than 365 days expire even when the series has stopped.
 A version present only in a removed recovery point is no longer recoverable.
 
