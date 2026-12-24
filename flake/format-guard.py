@@ -11,6 +11,10 @@ BINARIES = {"polylogue": "polylogue", "sinex": "sinexd"}
 CURRENT = Path("/run/current-system/sw")
 ROLLBACK = Path("/nix/var/nix/profiles/system/sw")
 MAX_AGE = 24 * 60 * 60
+DATABASE = (
+    "postgresql:///sinex?host=/run/postgresql"
+    "&options=-c%20default_transaction_read_only%3Don"
+)
 
 
 def package(root, name):
@@ -77,6 +81,36 @@ def rehearsed(name, deployed, rollback, candidate):
     )
 
 
+def require_start(candidate):
+    """Ask the candidate itself whether it would start on the live database.
+
+    Its declarations can differ under one schema number, which the format
+    versions do not show. This is the check sinexd makes before it starts; the
+    connection can only read.
+    """
+    result = subprocess.run(
+        [
+            CURRENT / "bin/runuser",
+            "-u",
+            "sinex",
+            "--",
+            candidate / "bin/sinexd",
+            "admin",
+            "schema",
+            "--database",
+            DATABASE,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if result.returncode != 0:
+        raise ValueError(
+            f"sinex candidate would not start: {result.stderr.strip() or result.returncode}"
+        )
+    print(f"sinex start check: {result.stdout.strip()}", flush=True)
+
+
 def check(name, root, *, activate):
     candidate = package(root, name)
     deployed = package(CURRENT, name)
@@ -96,6 +130,15 @@ def check(name, root, *, activate):
         raise ValueError(
             f"{name} needs a successful lab rehearsal of this transition within 24h"
         )
+    # A new schema number needs its upgrade first, which the rehearsal ran.
+    # With the number unchanged, the candidate must accept the database as is.
+    if (
+        activate
+        and name == "sinex"
+        and candidate != deployed
+        and new["durable"] == (vector(deployed, name) or {}).get("durable")
+    ):
+        require_start(candidate)
 
 
 def main(args):

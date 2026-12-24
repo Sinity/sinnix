@@ -14,11 +14,11 @@ guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
 
-def fixture(root, version, index):
-    binary = root / "bin/polylogue"
+def fixture(root, version, index, name="polylogue"):
+    binary = root / "bin" / guard.BINARIES[name]
     binary.parent.mkdir(parents=True)
     binary.touch()
-    path = root / "share/polylogue/formats.json"
+    path = root / "share" / name / "formats.json"
     path.parent.mkdir(parents=True)
     path.write_text(
         json.dumps({"durable": {"inputs": version}, "rebuild": {"index": index}})
@@ -87,3 +87,42 @@ with tempfile.TemporaryDirectory() as directory:
     guard.CURRENT = guard.ROLLBACK = deployed
     (candidate / "share/polylogue/formats.json").unlink()
     expect_refusal(candidate, "lacks")
+
+# The numbers agree, so only the candidate's own check can tell that its
+# declarations differ from the installed ones.
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory).resolve()
+    deployed = fixture(base / "deployed", 84, 1, "sinex")
+    candidate = fixture(base / "candidate", 84, 1, "sinex")
+    upgrade = fixture(base / "upgrade", 85, 1, "sinex")
+    system = base / "system"
+    (system / "bin").mkdir(parents=True)
+    (system / "bin/sinexd").symlink_to(deployed / "bin/sinexd")
+    runuser = system / "bin/runuser"
+    guard.CURRENT, guard.ROLLBACK = system, deployed
+
+    def answers(status, text):
+        runuser.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            f"assert sys.argv[1:5] == ['-u', 'sinex', '--', {str(candidate / 'bin/sinexd')!r}]\n"
+            "assert 'default_transaction_read_only' in sys.argv[-1]\n"
+            f"print({text!r}, file=sys.stderr)\n"
+            f"sys.exit({status})\n"
+        )
+        runuser.chmod(0o755)
+
+    answers(0, "current")
+    guard.check("sinex", candidate, activate=True)
+    answers(3, "installed declaration identity differs")
+    guard.check("sinex", candidate, activate=False)
+    guard.check("sinex", deployed, activate=True)
+    try:
+        guard.check("sinex", candidate, activate=True)
+    except ValueError as error:
+        assert "installed declaration identity differs" in str(error), error
+    else:
+        raise AssertionError("a candidate that would not start was activated")
+    # A rehearsed schema upgrade is not asked to accept the older database.
+    with patch.object(guard, "rehearsed", lambda *_: True):
+        guard.check("sinex", upgrade, activate=True)

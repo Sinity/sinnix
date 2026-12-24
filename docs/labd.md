@@ -56,6 +56,10 @@ format is IRREVERSIBLE. A change confined to derived data is REBUILD.
 An unchanged package is SAFE even during bootstrap. A changed package must
 export its formats. Switch, test-system and boot check these results before
 changing the profile. Boot checks and snapshots when staging the boot default.
+A Sinex candidate with an unchanged schema number is also asked, before the
+switch and over a read-only connection to the live database, whether it would
+start on it (`sinexd admin schema`): its declarations can differ under the
+same number.
 
 Run `labd root` to locate the read-only cuts. The rollback link points to
 the cut from before the last successful activation. Every switch replaces it
