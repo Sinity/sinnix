@@ -50,12 +50,15 @@ state in notes, wrappers or registries.
   `agentctl project instructions ID [ID...]` on entry and when changing
   projects. In an explicit worktree use its instructions and read nested
   AGENTS.md before editing. Give project workers the actual checkout cwd.
-- For retained findings resolve `agentctl project path ID analysis` first.
-  Use the registered home even from a worktree. Never reconstruct a path
-  from an old prompt, a worktree parent or a guessed /realm/project slug.
-  Keep disposable inputs and logs in managed scratch. Keep the actionable
-  result with its issue or source. Reuse an existing collection when saving
-  original evidence. Skip empty directories and generic README templates.
+- Keep decisions and results with the issue or source. Link native jobs and
+  sessions instead of exporting logs. Build, unpack and stage under managed
+  scratch or in a worktree. Remove failed attempts and retire rollback copies
+  after verification, preserving unique originals and recovery evidence.
+- Only for evidence worth keeping, resolve `agentctl project path ID analysis`
+  even from a worktree. Never guess a project path from an old prompt. Reuse
+  the subject's collection. A single report is a named file (for example,
+  `storage.md`), not a dated directory containing `REPORT.md`. Keep companion
+  files together only when needed. Skip empty directories and README templates.
 - For a campaign, agree on the outcomes, limits and acceptance with the
   operator. For requested launches, inspect `agentctl ls`, then use
   `agentctl start PROJECT NAME --brief 'outcome and limits'` from anywhere

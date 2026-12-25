@@ -8,6 +8,20 @@ if [ -z "$NH_FLAKE" ]; then
   export NH_FLAKE="$(find-flake-root)"
 fi
 
+# Resolve on demand so checkout moves need no shell aliases or startup scan.
+project() {
+  if (( $# == 0 )); then
+    agentctl project list
+    return
+  fi
+  local destination
+  if (( $# == 1 )); then
+    set -- "$1" home
+  fi
+  destination=$(agentctl project path "$@") || return
+  builtin cd -- "$destination"
+}
+
 show_file_or_dir_preview='if [ -d {} ]; then eza --tree --color=always {} | head -200; else bat -n --color=always --line-range :500 {}; fi'
 
 _fzf_compgen_path() {

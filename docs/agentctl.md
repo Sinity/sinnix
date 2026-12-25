@@ -1,5 +1,13 @@
 # agentctl
 
+## Finding a project
+
+In an interactive Zsh shell, `project` lists the registered IDs. Use
+`project sinnix` to enter its home, `project sinnix repo` for source or
+`project sinnix analysis` for retained findings. The same commands work
+across disks. Missing directories are never created. Scripts should use
+`agentctl project path ID home` or select the specific directory directly.
+
 ## Independent engineering owners
 
 Use the registered project name in any directory. A specific checkout

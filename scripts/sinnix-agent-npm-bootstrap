@@ -76,15 +76,18 @@ preserve_existing() {
   echo "$binary_name: preserved replaced recovery target at $recovery_dir/$relative" >&2
 }
 
-recover_locked_package() {
-  local package_target package_parent staged relative_bin temporary_bin manifest_backup result
+recover_locked_package() (
+  local package_target package_parent staged relative_bin temporary_bin manifest_backup
   package_target="$STATE/npm/lib/node_modules/$npm_package"
   package_parent=$(dirname "$package_target")
   mkdir -p "$package_parent"
-  staged=$(mktemp -d "$package_parent/.${npm_package##*/}.recovery.XXXXXXXX")
-  # Failed installs are retained beside the destination; publication uses a
-  # same-filesystem rename. Neither failure nor recovery deletes an old package.
-  echo "$binary_name: staging locked recovery at $staged" >&2
+  # Only new, reproducible inputs live here. Keep old packages in npm-recovery.
+  # Stage beside the target so publication remains a same-filesystem rename.
+  attempt=$(mktemp -d "$package_parent/.${npm_package##*/}.recovery.XXXXXXXX")
+  trap 'rm -rf -- "$attempt"' EXIT
+  export npm_config_cache="$attempt/cache"
+  staged="$attempt/package"
+  mkdir "$staged"
   tar -xzf "$package_source" --strip-components=1 -C "$staged"
   relative_bin=$(node - "$staged" "$npm_package" "$binary_name" <<'JS'
 const fs = require('node:fs');
@@ -110,7 +113,7 @@ JS
   # ci handles optional install failures like a global package install, but
   # also runs project publishing hooks. Suppress only the root's non-install
   # hooks during acquisition, then restore its exact publisher manifest.
-  manifest_backup=$(mktemp "$package_parent/.${npm_package##*/}.manifest.XXXXXXXX")
+  manifest_backup="$attempt/package.json"
   cp -p -- "$staged/package.json" "$manifest_backup"
   node - "$staged/package.json" <<'JS'
 const fs = require('node:fs');
@@ -132,18 +135,12 @@ JS
     npm_config_nodedir=$(node -p 'require("node:path").dirname(require("node:path").dirname(process.execPath))')
     if [ ! -f "$npm_config_nodedir/include/node/node.h" ]; then
       echo "$binary_name: selected Node runtime does not provide its build headers" >&2
-      mv -- "$manifest_backup" "$staged/package.json"
       return 1
     fi
     export npm_config_nodedir
   fi
-  if npm ci --prefix "$staged" --global=false --omit=dev >&2; then
-    mv -- "$manifest_backup" "$staged/package.json"
-  else
-    result=$?
-    mv -- "$manifest_backup" "$staged/package.json"
-    return "$result"
-  fi
+  npm ci --prefix "$staged" --global=false --omit=dev >&2
+  mv -- "$manifest_backup" "$staged/package.json"
   node - "$staged" "$relative_bin" <<'JS'
 const fs = require('node:fs');
 const path = require('node:path');
@@ -157,11 +154,11 @@ fs.chmodSync(target, fs.statSync(target).mode | 0o111);
 JS
   preserve_existing "$package_target"
   mv -- "$staged" "$package_target"
-  temporary_bin=$(mktemp "$STATE/npm/bin/.${binary_name}.recovery.XXXXXXXX")
+  temporary_bin="$attempt/launcher"
   ln -sf -- "$package_target/$relative_bin" "$temporary_bin"
   preserve_existing "$STATE/npm/bin/$binary_name"
   mv -T -- "$temporary_bin" "$STATE/npm/bin/$binary_name"
-}
+)
 
 # A missing binary means an earlier install may have been interrupted after npm
 # retired the old package. Only recovery takes the lock: ordinary launches must

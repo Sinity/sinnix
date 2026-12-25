@@ -154,8 +154,6 @@ def npm_boundary():
         )
         if case == "good":
             if result.returncode != 0 or result.stdout.strip() != "GOOD":
-                for log in sorted((root / (case + "-cache") / "_logs").glob("*.log")):
-                    print(log.read_text()[-6000:])
                 print(
                     "Installed files:",
                     [str(path.relative_to(prefix)) for path in prefix.rglob("*")],
@@ -343,13 +341,10 @@ def alias_and_failure_boundary():
             )
             assert old.read_bytes() == b"prior package must survive"
             assert not (state / "npm/bin/fixture").exists()
-            attempts = list(target.parent.glob(".alias-root.recovery.*"))
-            assert (
-                len(attempts) == 1 and (attempts[0] / "npm-shrinkwrap.json").is_file()
-            )
-            assert (attempts[0] / "package.json").read_text() == json.dumps(package)
+        assert not list(target.parent.glob(".alias-root.recovery.*"))
+        assert not (root / (case + "-cache")).exists()
     print(
-        "Locked aliases and install hooks work; failed recovery preserves the old package and attempt; healthy launch bypasses recovery"
+        "Locked aliases and install hooks work; failed recovery keeps only the old package; healthy launch bypasses recovery"
     )
 
 
