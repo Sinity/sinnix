@@ -3,6 +3,27 @@
 Skwir opens folders and handles Show in Folder. Its file chooser is the
 preferred portal, with GTK as fallback. Yazi is the terminal route.
 
+## Reviewing files in Skwir
+
+Open **Saved** in the sidebar. A saved search reruns its expression, so a
+replacement under the same name can enter a review and a rename can take
+an item out. Removing the search leaves the files and their tags in place.
+
+- For a reading list, group by **Tags**. Narrow it with a subject tag or
+  search comments for a title or author, for example `comment:"Jane Doe"`.
+  Select a result and press Space to preview it.
+- For matching files, group by **Folder** to compare their locations.
+  Check the bytes again before removing a copy. Even identical files can
+  have different comments, tags and application references. Different
+  editions of the same work may have different content.
+- For a suspicious download, compare its size and preview with the other
+  versions. A numbered suffix can belong to the only successful download.
+
+On Linux, Skwir reads comma-separated tags from `user.xdg.tags` and text
+from `user.xdg.comment`. Other tools that preserve extended attributes can
+carry these annotations with a file. A plain upload may lose them or share
+them with the recipient. Keep private reasoning out of portable metadata.
+
 ## Skwir video previews
 
 In Grid view, Skwir reads video thumbnails from the shared desktop cache.

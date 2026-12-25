@@ -27,3 +27,20 @@ and rename_bulk.preview. Use the exposed schemas, not guessed arguments.
 - For noninteractive bulk metadata and filesystem inspection use fd, find,
   stat, rg, and the relevant Sinnix/Sinex tools. Never conflate mtime, btime,
   ctime and atime with acquisition or actual consumption history.
+
+## Preparing a review
+
+Use `query.list` before saving. Put an explicit `in:/absolute/root` in the
+expression for `query.save`. Verify it in a dedicated window with
+`query.search` and `as_is: true`, otherwise the previous pane filter can
+silently narrow the results. Check `entries` for completion and compare the
+actual paths, paging as needed. A headless `query.list` can confirm saved
+definitions but cannot establish what a window displays.
+
+A [catalog](../../../../docs/file-catalog.md) title can be a filename or
+a collection judgment. Check inspection scope and current content before
+copying a fact to a file. Keep uncertain groups virtual. For authorized
+bulk metadata work, check active consumers, seeding, existing attributes,
+backup and rollback first. Hardlinks share annotations. Adding or removing
+an xattr changes ctime even when mtime stays fixed. Check the result in
+Skwir with `tag:` and `comment:` queries.
