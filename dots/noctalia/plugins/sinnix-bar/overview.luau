@@ -192,10 +192,60 @@ local function statusRow(name, item)
   })
 end
 
+local function workPage()
+  local work = data.work or {}
+  local rows = {}
+  local function section(name)
+    table.insert(rows, label(name, "primary", 15))
+  end
+  local function entry(row, verb)
+    local content = { ui.column({ gap = 3 }, {
+      label(row.title, row.alert and "error" or "on_surface", 15),
+      ui.label({ text = #row.subtitle > 82 and row.subtitle:sub(1, 48) .. " … " .. row.subtitle:sub(-22) or row.subtitle,
+                 tooltip = row.subtitle, color = "on_surface_variant", fontSize = 13 }),
+    }) }
+    if row.id and row.id ~= "" then
+      table.insert(content, action(verb, verb == "Watch" and "Read only · Ctrl-b d to detach" or "Open this attempt", {
+        "sinnix-desktop-session", "work", row.id,
+      }))
+    end
+    table.insert(rows, line(content))
+  end
+  section(work.owners and ("Owners   ·   " .. #work.owners) or "Owners unavailable")
+  for _, row in ipairs(work.owners or {}) do entry(row, "Watch") end
+  section(work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable")
+  for _, row in ipairs(work.jobs or {}) do
+    if not row.terminal then entry(row, "Logs") end
+  end
+  if work.jobs then
+    section("Recent results   ·   " .. work.omitted .. " more jobs in AgentCTL")
+    for _, row in ipairs(work.jobs) do
+      if row.terminal then entry(row, "Logs") end
+    end
+  end
+  return ui.column({ gap = 12, padding = 18 }, {
+    line({
+      action("Back", "Return to overview", function() selectPage(nil) end),
+      label("Work   ·   " .. (data.time or "Unavailable"), "primary", 19),
+      launcher("Search  /w", "w", "Filter owners, jobs and terminals"),
+      action("Refresh", "Read local status", refresh),
+    }),
+    label(data.resources or "Pressure unavailable", "on_surface_variant", 13),
+    label("Owner times show the last model or tool event. Quiet after 5 min.", "on_surface_variant", 13),
+    ui.scroll({ key = "work", height = 600, gap = 13 }, rows),
+  })
+end
+
 render = function()
+  if page == "Work" then panel.render(workPage()) return end
   if page == "Ask" then panel.render(finder()) return end
   if page then panel.render(details(page)) return end
   local usage, archive = data.usage or {}, data.archive or {}
+  local work = data.work or {}
+  local headline = work.owners and (work.working .. "/" .. #work.owners .. " active") or "Owners unavailable"
+  if work.attention and work.attention > 0 then headline = work.owners[1].title .. "   ·   " .. work.attention .. " need attention" end
+  local jobs = work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable"
+  if (work.failures or 0) > 0 then jobs ..= "   ·   " .. work.failures .. " failed <15m" end
   panel.render(ui.column({ gap = 9, padding = 16 }, {
     line({
       label("Sinnix", "primary", 23),
@@ -205,6 +255,14 @@ render = function()
         readApi()
         readGrants()
       end),
+    }),
+    card({
+      line({
+        label(headline, (work.attention or 0) > 0 and "error" or "primary", 16),
+        label(jobs, "on_surface", 14),
+        action("Work", "Owners, claims and job logs", function() selectPage("Work") end, "primary"),
+      }),
+      label(data.resources or "Pressure unavailable", "on_surface_variant", 13),
     }),
     card({
       line({
@@ -239,11 +297,7 @@ render = function()
       statusRow("Sinex", data.capture),
     }),
     line({
-      label((archive.working or "—") .. " working   ·   " .. (archive.waiting or "—") .. " waiting", "primary", 16),
-      launcher("Work   /w", "w", "Return to a terminal or job   ·   Super + W"),
-      action("Jobs", "View active AgentCTL jobs", "kitty --hold agentctl job list --active"),
-    }),
-    line({
+      launcher("Work   /w", "w", "Find owners, terminals and jobs   ·   Super + W"),
       launcher("Keys   /k", "k", "Search live shortcuts   ·   Super + /"),
       launcher("Projects   /p", "p", "Browse in Skwir or open a terminal   ·   Super + P"),
       launcher("History   /b", "b", "Chrome history and bookmarks"),
@@ -270,7 +324,7 @@ readApi = function()
 end
 
 function onOpen(context)
-  page = if context == "Ask" or sources[context] then context else nil
+  page = if context == "Ask" or context == "Work" or sources[context] then context else nil
   question, answer, request = "", {}, nil
   open = true
   data = noctalia.state.get("sinnix-bar.overview") or {}

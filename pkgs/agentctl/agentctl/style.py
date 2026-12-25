@@ -192,7 +192,11 @@ _STATE_COLOURS = {
 
 def state(text: str) -> str:
     """Colour a state or phase by what it asks of the reader."""
-    if text.startswith("waiting at"):
+    if text.startswith("waiting at") or text in (
+        "weekly quota",
+        "rate limit",
+        "API error",
+    ):
         return paint(text, BOLD, RED)
     if text.startswith("idle:"):
         return paint(text, YELLOW)

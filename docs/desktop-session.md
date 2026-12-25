@@ -106,3 +106,21 @@ the user runtime directory. The migration takes the exclusive lock after
 stopping the selected agents and releases it before continuation. A competing
 session makes the migration refuse to start. A manual launch during the copy
 exits with status 75. Only the managed CLI holds the shared lock. Background children do not inherit it.
+
+## Following delegated work
+
+The Noctalia pulse shows recently active owners over all live owners.
+A prompt, quota refusal or launch problem takes priority. Super+I opens the
+overview. Choose **Work** to see owners, claims, running jobs and recent
+results. Super+W searches these alongside existing terminals and conversations.
+Watch opens a read-only terminal for the selected process. Detach with Ctrl-b d.
+Logs opens the selected job attempt.
+
+The overview samples once a minute and refreshes on open. Owner ages come from
+model and tool events. A quiet turn has gone five minutes without such evidence
+and might still be computing. A weekly refusal is the last observed outcome
+for that owner, even if a newer account reading shows capacity. A background
+task notification alone does not establish recovery. The job list shows up to
+40 attempts, active first. Failure counts cover the last 15 minutes in that
+selection. Pressure is Linux PSI, the percentage of the last ten seconds
+during which at least one task stalled on the indicated resource.

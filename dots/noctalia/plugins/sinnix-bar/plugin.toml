@@ -24,8 +24,8 @@ entry = "pulse.luau"
 [[panel]]
 id = "overview"
 entry = "overview.luau"
-width = 620
-height = 685
+width = 680
+height = 760
 placement = "attached"
 position = "auto"
 open_near_click = true

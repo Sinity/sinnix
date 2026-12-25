@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # @sinnix-package
 # description: Compact readings for the Noctalia overview from the installed product clients
-# runtimeInputs: @sinnix-allowance @sinnix-runtime
+# runtimeInputs: @sinnix-allowance @sinnix-runtime @sinnix-desktop-session
 """Keep raw paths, session contents and error payloads out of shell state."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -75,7 +75,6 @@ def archive(data):
     lines = [
         f"{store['sessions']:,} sessions in the archive",
         f"{store['summaries_pending']:,} summaries pending",
-        f"{store['composition_pending']:,} compositions pending",
         *files,
     ]
     if problems:
@@ -228,6 +227,7 @@ if __name__ == "__main__":
         command = sinex_command()
         os.execvp(command[0], command)
     tasks = {
+        "work": (["sinnix-desktop-session", "delegated"], lambda data: data),
         "host": (["sinnix-runtime-status", "--json"], host),
         "archive": (["polylogue", "status", "--json", "--deadline", "1800"], archive),
         "capture": (sinex_command("--json"), capture),
@@ -235,5 +235,15 @@ if __name__ == "__main__":
     }
     with ThreadPoolExecutor(len(tasks)) as pool:
         snapshot = dict(zip(tasks, pool.map(read, tasks.values())))
+    try:
+        memory = dict(line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())
+        available = int(memory["MemAvailable"].split()[0]) / 2**20
+        pressure = []
+        for name in ("cpu", "memory", "io"):
+            value = Path("/proc/pressure", name).read_text().split()[1].split("=")[1]
+            pressure.append(f"{name.upper()} {float(value):.0f}%")
+        snapshot["resources"] = f"{available:.1f} GiB available   ·   stalled (10s)   " + "   ".join(pressure)
+    except (OSError, IndexError, ValueError, KeyError):
+        snapshot["resources"] = "Pressure unavailable"
     snapshot["time"] = datetime.now().strftime("%H:%M:%S")
     print(json.dumps(snapshot, ensure_ascii=False))

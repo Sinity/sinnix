@@ -458,3 +458,27 @@ def test_owner_jobs_checked_across_projects(monkeypatch):
         assert agents.pending_jobs(None, item) is held
     task.terminal = True
     assert not agents.pending_jobs(None, item)
+
+
+def test_weekly_refusal_survives_duration_and_task_notifications(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    owner = _owner_row(identified=True)
+    path = _transcript(tmp_path, monkeypatch, "Begin")
+    _append(
+        path,
+        {
+            "type": "assistant",
+            "isApiErrorMessage": True,
+            "error": "rate_limit",
+            "message": {"content": [{"text": "You've hit your weekly limit"}]},
+        },
+    )
+    assert agents.state(owner, text="") == "weekly quota"
+    _append(
+        path,
+        {"type": "system", "subtype": "turn_duration"},
+        {"type": "user", "origin": {"kind": "task-notification"}},
+    )
+    assert agents.state(owner, text="") == "weekly quota"
+    _append(path, {"type": "assistant", "message": {"content": []}})
+    assert agents.state(owner, text="") == "working"

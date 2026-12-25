@@ -207,9 +207,59 @@ def turn(item) -> str | None:
         path = transcript(item)
         if path is None:
             return None
+        ended = False
+        item["last_event"] = None
         for record in _tail_records(path):
-            if found := reader(record):
-                return found
+            if item["last_event"] is None:
+                kind = record.get("type")
+                payload = record.get("payload") or {}
+                if reader is _codex_turn:
+                    kind = (
+                        payload.get("type")
+                        if kind in ("response_item", "event_msg")
+                        else None
+                    )
+                if kind in (
+                    "assistant",
+                    "function_call",
+                    "function_call_output",
+                    "custom_tool_call",
+                    "custom_tool_call_output",
+                    "agent_message",
+                    "task_started",
+                    "task_complete",
+                    "turn_aborted",
+                ):
+                    item["last_event"] = record.get("timestamp")
+                if (
+                    kind == "error"
+                    and payload.get("codex_error_info") == "usage_limit_exceeded"
+                ):
+                    return "rate limit"
+            found = reader(record)
+            if not found:
+                continue
+            if reader is _claude_turn:
+                # Background notifications and the duration written after a
+                # refusal do not mean the model resumed or finished its work.
+                if (record.get("origin") or {}).get("kind") == "task-notification":
+                    continue
+                if record.get("subtype") == "turn_duration":
+                    ended = True
+                    continue
+                if record.get("isApiErrorMessage"):
+                    if record.get("error") == "rate_limit":
+                        parts = (record.get("message") or {}).get("content", [])
+                        weekly = any(
+                            isinstance(part, dict)
+                            and "weekly limit" in part.get("text", "").lower()
+                            for part in parts
+                        )
+                        return "weekly quota" if weekly else "rate limit"
+                    return "API error"
+            return "idle" if ended else found
+        if ended:
+            return "idle"
     except OSError:
         pass
     return None
@@ -334,7 +384,7 @@ def owner_environment():
     return [arg for value in env for arg in ("-e", value)]
 
 
-def claims(cwd):
+def claims(cwd, timeout=5):
     try:
         result = subprocess.run(
             ["bd", "list", "--status", "in_progress", "--limit", "0", "--json"],
@@ -342,7 +392,7 @@ def claims(cwd):
             text=True,
             capture_output=True,
             check=True,
-            timeout=5,
+            timeout=timeout,
         )
         by_actor = {}
         for task in json.loads(result.stdout):
@@ -359,12 +409,13 @@ def claims(cwd):
         return None
 
 
-def listing(within=None, *, rows=None):
+def listing(within=None, *, rows=None, quick=False):
     """Live owners, optionally only those working inside the given checkouts."""
     roots = None if within is None else [Path(root) for root in within]
     projects = {}
     if rows is None:
-        rows = inventory()
+        rows = list(inventory())
+    deadline = time.monotonic() + 1
     for row in rows:
         cwd = row["cwd"]
         if roots is not None and not any(
@@ -372,11 +423,22 @@ def listing(within=None, *, rows=None):
         ):
             continue
         if cwd not in projects:
-            projects[cwd] = claims(cwd)
+            if quick:
+                remaining = deadline - time.monotonic()
+                projects[cwd] = claims(cwd, remaining) if remaining > 0 else None
+            else:
+                projects[cwd] = claims(cwd)
         people = projects[cwd]
         row["claims"] = (
             None if people is None else people.get("owner-" + row["owner"], [])
         )
+        stamp = row.pop("last_event", None)
+        try:
+            row["progress_age_seconds"] = max(
+                0, int(time.time() - datetime.fromisoformat(stamp).timestamp())
+            )
+        except (ValueError, TypeError, OverflowError, OSError):
+            row["progress_age_seconds"] = None
         row["activity_age_seconds"] = activity_age(row)
         yield row
 
@@ -615,8 +677,8 @@ def state(item, *, now: float | None = None, text: str | None = None) -> str:
         return f"waiting at {kind} prompt"
     if item["identified"]:
         current = turn(item)
-        if current == "idle":
-            return "idle"
+        if current in ("idle", "weekly quota", "rate limit", "API error"):
+            return current
         if current is None:
             return "unknown"
         if waited := blocked_on(item):
@@ -1055,11 +1117,11 @@ def register(verbs, output):
     )
     output(launch_parser)
     output(actions.add_parser("identify", help="check in from this owner's shell"))
-    output(
-        actions.add_parser(
-            "list", aliases=["ls"], help="show live terminals and their sessions"
-        )
+    listing_parser = actions.add_parser(
+        "list", aliases=["ls"], help="show live terminals and their sessions"
     )
+    listing_parser.add_argument("--quick", action="store_true", help="allow one second total for claims")
+    output(listing_parser)
     for verb, description in [
         ("peek", "print the current screen"),
         ("watch", "follow read-only; Ctrl-b then d detaches"),
@@ -1067,6 +1129,8 @@ def register(verbs, output):
     ]:
         p = actions.add_parser(verb, help=description)
         p.add_argument("name", type=name)
+        if verb == "watch":
+            p.add_argument("--pid", type=int, help="only watch this owner process")
         if verb == "peek":
             output(p)
 
@@ -1101,7 +1165,13 @@ def dispatch(args, config, out):
                 ),
             )
         elif action in ("list", "ls"):
-            rows = list(listing())
+            rows = list(listing(quick=args.quick))
+            if out.as_json:
+                for row in rows:
+                    try:
+                        row["project"] = resolve_project(config, row["cwd"]).project_id
+                    except (OSError, ValueError):
+                        row["project"] = None
             out.read(rows, render_listing(rows))
         elif action == "peek":
             content = screen(args.name)
@@ -1109,8 +1179,11 @@ def dispatch(args, config, out):
         else:
             if out.as_json:
                 raise AgentError("use peek --json for a screen snapshot")
-            if not metadata(args.name):
+            target = metadata(args.name)
+            if not target:
                 raise AgentError("no such terminal, see agentctl ls")
+            if action == "watch" and args.pid is not None and args.pid != target["pid"]:
+                raise AgentError("owner changed, refresh the listing")
             cmd = tmux(args.name) + ["attach-session", "-t", "=" + args.name]
             if action == "watch":
                 cmd += ["-r"]

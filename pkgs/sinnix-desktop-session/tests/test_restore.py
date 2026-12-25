@@ -487,7 +487,7 @@ def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
     assert row["title"] == "make"
     assert missing["title"] == "AgentCTL unavailable"
     session.open_work(tmp_path, row["id"])
-    assert calls[2] == (
+    assert calls[3] == (
         "kitten",
         "@",
         "--to",
@@ -573,3 +573,25 @@ def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="stale"):
         session.open_work(tmp_path, row["id"])
     assert focused == [("ABC",)]
+
+
+def test_delegated_is_private_and_pins_process(tmp_path, monkeypatch):
+    item = dict(owner="reader", pid=40, project="fixture", harness="claude",
+                claims=["demo-1"], state="weekly quota", cwd="/sensitive",
+                progress_age_seconds=61)
+    monkeypatch.setattr(session, "call", lambda *args: json.dumps([item]))
+    view = session.delegated()
+    assert view["attention"] == 1 and view["working"] == 0
+    assert "/sensitive" not in json.dumps(view)
+    assert view["jobs"] is None
+    ref = view["owners"][0]["id"]
+    item.update(pid=41, state="working", progress_age_seconds=305)
+    assert session.owner_row(item)["state"] == "quiet"
+    commands = []
+    def launch(*args):
+        commands.append(args)
+        raise SystemExit
+    monkeypatch.setattr(session.os, "execlp", launch)
+    with pytest.raises(SystemExit):
+        session.open_work(tmp_path, ref)
+    assert commands[0][-4:] == ("watch", "reader", "--pid", "40")

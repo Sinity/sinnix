@@ -6,6 +6,7 @@
 """Snapshot only the data needed to reopen windows, conversations and jobs."""
 
 import argparse
+from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -287,6 +288,84 @@ def conversations():
     return rows
 
 
+def age(seconds):
+    if seconds is None:
+        return "no progress time"
+    if seconds < 60:
+        return f"{seconds}s ago"
+    if seconds < 3600:
+        return f"{seconds // 60}m ago"
+    return f"{seconds // 3600}h ago"
+
+
+def owner_row(item):
+    state = item["state"]
+    seconds = item.get("progress_age_seconds")
+    if state == "working" and (seconds is None or seconds >= 300):
+        state = "unconfirmed" if seconds is None else "quiet"
+    alert = state.startswith("waiting at") or state in (
+        "weekly quota", "rate limit", "API error", "idle: brief not received", "not identified"
+    )
+    claims = item["claims"]
+    tasks = ", ".join(claims) or "no claim" if claims is not None else "claims unavailable"
+    return {
+        "id": f"owner:{item['owner']}:{item['pid']}",
+        "title": f"{item['owner']} · {state}",
+        "subtitle": f"{item.get('project') or '?'} · {item['harness']} · {tasks} · {age(seconds)}",
+        "alert": alert, "state": state,
+    }
+
+
+def delegated():
+    errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError)
+    result = {}
+    callers = {}
+    try:
+        inventory = json.loads(call("agentctl", "ls", "--quick", "--json"))
+        if not isinstance(inventory, list):
+            raise ValueError
+        callers = {i["session"].split(":")[-1]: i["owner"] for i in inventory if i.get("session")}
+        owners = sorted(map(owner_row, inventory), key=lambda r: not r["alert"])
+        result.update(owners=owners, attention=sum(r["alert"] for r in owners),
+                      working=sum(r["state"] == "working" for r in owners))
+    except errors:
+        result["owners"] = None
+    try:
+        snap = json.loads(call("agentctl", "job", "snapshot", "--limit", "40", "--json"))
+        jobs = []
+        failures = 0
+        for job in snap["jobs"]:
+            task, launch, attempt = job["task_id"], job.get("job_id"), job.get("attempt")
+            ref = f"job:{task}:{launch}:{attempt}" if launch and attempt else ""
+            phase = job["phase"]
+            stamp = job.get("ended_at") or job.get("started_at") or job.get("enqueued_at")
+            elapsed = max(0, int(time.time() - datetime.fromisoformat(stamp).timestamp())) if stamp else None
+            identity = f"attempt {attempt}" if ref else "no verified attempt"
+            caller = callers.get((job.get("caller") or {}).get("session"))
+            operation = job.get("operation") or "task"
+            project = job.get("project") or "external"
+            reason = (job.get("wait") or {}).get("reason")
+            if reason:
+                identity += " · " + reason
+            if caller:
+                identity = caller + " · " + identity
+            if phase == "failed" and elapsed is not None and elapsed < 900:
+                failures += 1
+            jobs.append({
+                "id": ref, "title": f"#{task} · {project}:{operation} · {phase}",
+                "subtitle": f"{job['group']} · {identity} · {age(elapsed)}",
+                "alert": phase in ("failed", "killed", "cancelled"),
+                "terminal": job["terminal"],
+            })
+        result.update(jobs=jobs, failures=failures, omitted=snap["omitted"]["total"],
+                      running=sum(j["phase"] == "running" for j in snap["jobs"]),
+                      queued=sum(j["phase"] in ("queued", "waiting") for j in snap["jobs"]),
+                      partial=snap["omitted"]["active"] > 0)
+    except errors:
+        result["jobs"] = None
+    return result
+
+
 def work_rows(runtime):
     rows = []
     errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError)
@@ -314,38 +393,13 @@ def work_rows(runtime):
                 "subtitle": single_line(str(error))[:200],
             }
         )
-    try:
-        snap = json.loads(
-            call("agentctl", "job", "snapshot", "--limit", "40", "--json")
-        )
-        for job in snap["jobs"]:
-            task, launch, attempt = (
-                job["task_id"],
-                job.get("job_id"),
-                job.get("attempt"),
-            )
-            ref = f"job:{task}:{launch}:{attempt}" if launch and attempt else ""
-            rows.append(
-                {
-                    "id": ref,
-                    "title": f"{job['phase']} · {job['label']}",
-                    "subtitle": f"#{task} · {launch} · attempt {attempt}"
-                    if ref
-                    else f"#{task} · no verified attempt",
-                }
-            )
-        if snap["truncated"]:
-            rows.append(
-                {"id": "", "title": f"{snap['omitted']['total']} more jobs in AgentCTL"}
-            )
-    except errors as error:
-        rows.append(
-            {
-                "id": "",
-                "title": "AgentCTL unavailable",
-                "subtitle": single_line(str(error))[:200],
-            }
-        )
+    current = delegated()
+    rows[:0] = current["owners"] or []
+    if current["owners"] is None or current["jobs"] is None:
+        rows.append({"id": "", "title": "AgentCTL unavailable"})
+    rows.extend(current["jobs"] or [])
+    if current.get("omitted"):
+        rows.append({"id": "", "title": f"{current['omitted']} more jobs in AgentCTL"})
     try:
         rows.extend(conversations())
     except errors as error:
@@ -430,6 +484,12 @@ def focus_address(address, what):
 
 
 def open_work(runtime, ref):
+    if ref.startswith("owner:"):
+        match = re.fullmatch(r"owner:([a-z][a-z0-9_-]{0,35}):([0-9]+)", ref)
+        if not match:
+            raise RuntimeError("Invalid owner reference")
+        name, pid = match.groups()
+        os.execlp("kitty", "kitty", "--hold", "agentctl", "watch", name, "--pid", pid)
     if ref.startswith("page:"):
         for row in conversations():
             if row["id"] == ref:
@@ -1279,6 +1339,7 @@ def main():
     parser = argparse.ArgumentParser()
     verbs = parser.add_subparsers(dest="verb", required=True)
     verbs.add_parser("snapshot")
+    verbs.add_parser("delegated")
     verbs.add_parser("work").add_argument("destination", nargs="?")
     restore_parser = verbs.add_parser("restore")
     restore_parser.add_argument("--executable", required=True)
@@ -1299,7 +1360,9 @@ def main():
     cutover_run = verbs.add_parser("cutover-run")
     cutover_run.add_argument("plan", type=Path)
     args = parser.parse_args()
-    if args.verb == "work":
+    if args.verb == "delegated":
+        print(json.dumps(delegated()))
+    elif args.verb == "work":
         if not args.destination:
             print(json.dumps(work_rows(runtime_dir())))
         else:

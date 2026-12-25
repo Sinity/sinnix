@@ -120,6 +120,7 @@ def meter(label, reading, now):
     if windows:
         lines.append(f"Observed {dt.datetime.fromtimestamp(stamp):%H:%M}")
     else:
+        lines.append("Stale or expired" if stamp else "No observation")
         lines.append(
             "Refresh Claude usage"
             if label == "Claude"
@@ -127,7 +128,7 @@ def meter(label, reading, now):
         )
     return {
         "label": label,
-        "summary": summary or "No recent data",
+        "summary": summary or ("Stale reading" if stamp else "No reading"),
         "detail": "\n".join(lines),
         "windows": windows,
         "stale": not windows,

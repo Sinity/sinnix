@@ -21,14 +21,19 @@ function update()
   local usage = snapshot.usage or {}
   local host, archive, capture = snapshot.host or {}, snapshot.archive or {}, snapshot.capture or {}
   local codex, claude = usage.codex or {}, usage.claude or {}
-  local waiting = archive.waiting or 0
-  local warning = host.alert or archive.alert or capture.alert
+  local work = snapshot.work or {}
+  local waiting = work.attention or 0
+  local warning = not work.owners or not work.jobs
   local tint = if waiting > 0 or warning then "error" else "primary"
   local tooltip = {
     "Sinnix   ·   Super + I",
-    (archive.working or "—") .. " working   ·   " .. waiting .. " waiting",
-    "Codex   " .. (codex.summary or "—") .. " left",
-    "Claude   " .. (claude.summary or "—") .. " left",
+    work.owners and (work.working .. "/" .. #work.owners .. " active   ·   " .. waiting .. " need attention") or "Owners unavailable",
+    waiting > 0 and work.owners[1].title or "Super + W   ·   Find work",
+    work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable",
+    snapshot.resources or "Pressure unavailable",
+    "Observed   " .. (snapshot.time or "—"),
+    "Codex   " .. (codex.summary or "—"),
+    "Claude   " .. (claude.summary or "—"),
     "Polylogue   " .. (archive.summary or "—"),
     "Sinex   " .. (capture.summary or "—"),
     "System   " .. (host.summary or "—"),
@@ -37,7 +42,7 @@ function update()
   barWidget.setTooltip(table.concat(tooltip, "\n"))
   barWidget.render(ui.row({ gap = 7, align = "center" }, {
     ui.glyph({ name = waiting > 0 and "bell" or "activity", color = tint }),
-    ui.label({ text = waiting > 0 and (waiting .. " waiting") or tostring(archive.working or "—"), color = tint, fontWeight = "bold" }),
+    ui.label({ text = waiting > 0 and (waiting .. " alert") or (work.owners and (work.working .. "/" .. #work.owners) or "—"), color = tint, fontWeight = "bold" }),
     ui.label({ text = "Codex " .. limit(codex), color = "on_surface" }),
     ui.label({ text = "Claude " .. limit(claude), color = "on_surface" }),
   }))
