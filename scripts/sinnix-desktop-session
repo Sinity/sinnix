@@ -308,10 +308,13 @@ def owner_row(item):
     )
     claims = item["claims"]
     tasks = ", ".join(claims) or "no claim" if claims is not None else "claims unavailable"
+    compact = f"{claims[0]} +{len(claims)-1}" if claims and len(claims) > 1 else tasks
+    prefix = f"{item.get('project') or '?'} · {item['harness']}"
     return {
         "id": f"owner:{item['owner']}:{item['pid']}",
         "title": f"{item['owner']} · {state}",
-        "subtitle": f"{item.get('project') or '?'} · {item['harness']} · {tasks} · {age(seconds)}",
+        "subtitle": f"{prefix} · {tasks} · {age(seconds)}",
+        "compact": f"{prefix} · {compact} · {age(seconds)}",
         "alert": alert, "state": state,
     }
 
