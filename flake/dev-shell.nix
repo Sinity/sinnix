@@ -254,6 +254,7 @@
       devShells.skwir-prep = pkgs.mkShellNoCC {
         packages = [
           (pkgs.python3.withPackages (ps: [ ps.pillow ]))
+          pkgs.duckdb
           pkgs.poppler-utils
           pkgs.tesseract
           pkgs.ffmpeg

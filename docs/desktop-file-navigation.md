@@ -201,6 +201,30 @@ before trying again. Publishers share the sibling `publish.lock`. Reload with F5
 and source files alone. Use `agentctl job start --wait sinnix skwir_prepare_test`
 for synthetic checks.
 
+### Review classification exceptions
+
+Use the same preparation command with a separate private JSON plan containing
+`generation` (absolute directory of one published fs generation, never a
+moving symlink), `catalog` (absolute catalog filename) and `inspections`
+(a list of existing inspection JSON files relative to the plan). It reads
+the existing proposals and index without walking collections. The preview
+is `context.json` beside the plan. With `--publish` it atomically replaces
+only that sidecar beside the feed. Reload to pick it up. Rebuild the context
+after changing sources, proposals or generations.
+
+Start with **Review reason** and **Exceptions**. Select **Hash matches**
+to compare paths across collections. Verify checks the selected pair.
+Accept rechecks all linked digest matches, including ones hidden by filters.
+A match in history can be evidence for keeping both copies. Former catalog
+paths are searchable history only. Context is attached by source, revision
+and digest and stays out of the decision database.
+
+**Topic** shows the inherited topic or a folder rule for unindexed paths.
+On mixed reading shelves a catalog tag can suggest a narrower group, marked
+**Catalog**. Check the original description before using it. Folder rules
+and text after an access marker establish neither subject nor completeness.
+No context group grants permission to move, tag or discard anything.
+
 ### Group offline reading archives
 
 For a directory of saved HTML fragments, set `"top_level_only": true` on

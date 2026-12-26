@@ -12,6 +12,57 @@ prep = runpy.run_path(str(Path(__file__).parents[1] / "skwir-prepare.py"))
 
 
 class Preparation(unittest.TestCase):
+    def test_marker_context(self):
+        marker = prep["marker_context"]
+        self.assertEqual(marker(b"<p>paywall</p>")[0], "Paywall mention")
+        self.assertEqual(marker(b"<script>paywall</script>")[0], "Active markup")
+        page = b'<div data-component-name="PaywallToDOM"></div>'
+        self.assertEqual(marker(page)[0], "Little after break")
+        self.assertEqual(
+            marker(page + b"<p>" + b"word " * 250 + b"</p>")[0], "Text after break"
+        )
+        self.assertEqual(marker(page + b"subscribe to read")[0], "Subscription wording")
+
+    def test_index_context(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "article"
+            src.write_bytes(b"abc")
+            copy = Path(tmp) / "old"
+            copy.write_bytes(b"abc")
+            name = str(src)
+            digest = prep["hashlib"].sha256(b"abc").hexdigest()
+            row = dict(
+                source=name,
+                revision="a",
+                sha256=digest,
+                exceptions="",
+                evidence="",
+                destination="",
+            )
+            cache = {
+                name: dict(signature=prep["signature"](src), facts=dict(sha256=digest))
+            }
+            paths = {
+                name: dict(
+                    indexed=False,
+                    sha256=None,
+                    topic=("news", tmp, "known"),
+                    preservation=("empty at survey time", tmp, "known"),
+                )
+            }
+            context = prep["context_rows"]
+            item = context([row], paths, cache, {})[name]
+            self.assertEqual(item["basis"], "Folder rules only")
+            self.assertIn("empty folder", item["reason"])
+            paths[str(copy)] = dict(
+                indexed=True, sha256=digest, topic=("history", tmp, "known")
+            )
+            item = context([row], paths, cache, {})[name]
+            self.assertEqual(item["reason"], "Different topics")
+            self.assertEqual(item["peers"], [str(copy)])
+            src.unlink()
+            self.assertEqual(context([row], paths, cache, {})[name]["reason"], "Recheck source")
+
     def test_article_defaults(self):
         parse = prep["article_facts"]
         page = b"<h1>One &amp; two</h1><p>" + b"word " * 250 + b"</p>"

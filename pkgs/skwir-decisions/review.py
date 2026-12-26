@@ -119,8 +119,10 @@ class Review(QWidget):
         bar.addWidget(self.search, 1)
         self.combine = QComboBox()
         self.combine.addItems(
-            ["Collection", "Same instruction", "Folder", "Across collections"]
+            ["Collection", "Review reason", "Topic", "Same instruction", "Folder", "Across collections"]
         )
+        if any(r.get("context") for r in q.rows):
+            self.combine.setCurrentText("Review reason")
         self.combine.currentIndexChanged.connect(self.populate)
         filters.addWidget(self.combine)
         self.scope = button(filters, "Clear selection filter", self.clear_scope)
@@ -168,7 +170,7 @@ class Review(QWidget):
         button(controls, "Edit path", self.edit, "F2")
         self.kind = QComboBox()
         self.kind.addItems(
-            ["All actions", "Moves", "Review only", "Keep defaults", "Catalog", "Comparisons"]
+            ["All actions", "Moves", "Review only", "Keep defaults", "Catalog", "Comparisons", "Exceptions", "Hash matches"]
         )
         self.kind.currentTextChanged.connect(self.populate)
         controls.addWidget(self.kind)
@@ -221,6 +223,13 @@ class Review(QWidget):
 
     def group_name(self, r):
         mode = self.combine.currentText()
+        if mode == "Topic":
+            return r.get("context", {}).get("shelf", "No snapshot")
+        if mode == "Review reason":
+            reason = r.get("context", {}).get("reason")
+            if reason and r["target"]:
+                return reason + " · " + r["collection"]
+            return reason or "Other · " + r["collection"]
         if mode == "Across collections":
             return "All matching files"
         if mode == "Folder":
@@ -241,6 +250,11 @@ class Review(QWidget):
         for r in self.q.rows:
             if not matches_scope(r, current(r), self.paths, self.folders):
                 continue
+            context = r.get("context", {})
+            if kind == "Exceptions" and not context.get("reason"):
+                continue
+            if kind == "Hash matches" and not context.get("peers"):
+                continue
             if kind == "Moves" and not r["target"]:
                 continue
             if kind == "Review only" and r["target"]:
@@ -258,7 +272,17 @@ class Review(QWidget):
         counts = Counter(self.group_name(r) for r in self.filtered)
         self.groups.headerItem().setText(0, self.combine.currentText())
         self.groups.clear()
-        for name, count in sorted(counts.items()):
+
+        def priority(pair):
+            name, count = pair
+            if self.combine.currentText() != "Review reason":
+                return name
+            urgent = name.startswith(
+                ("Recheck", "Former path", "Little after break", "Active markup")
+            )
+            return (name.startswith("Other · "), not urgent, -count, name)
+
+        for name, count in sorted(counts.items(), key=priority):
             it = QTreeWidgetItem(self.groups, [name, str(count)])
             it.setToolTip(0, name)
             if name == group:
@@ -324,7 +348,9 @@ class Review(QWidget):
             action.triggered.connect(
                 lambda checked=False, folder=folder: subprocess.Popen(["skwir", str(folder)])
             )
-        related = [self.q.locate(p)[0] for p in r.get("related", [])]
+        context = r.get("context", {})
+        comparisons = dict.fromkeys([*r.get("related", []), *context.get("peers", [])])
+        related = [self.q.locate(p)[0] for p in comparisons]
         for p in related:
             self.related.addItem(Path(p).name, p)
             self.related.setItemData(
@@ -337,6 +363,16 @@ class Review(QWidget):
             ("Original", r["source"]),
             ("Destination", r["target"] or "Review only — no file change"),
         ]
+        if context:
+            fields.insert(
+                0,
+                (
+                    "Index · " + context["basis"],
+                    context["detail"] + "\nSnapshot " + context["generation"],
+                ),
+            )
+            if context["reason"]:
+                fields.insert(0, ("Review", context["reason"]))
         if r["destination"] != r["target"]:
             fields.append(("Initially suggested", r["destination"] or "Review only"))
         if r["target"] and r["status"] != "Moved" and os.path.lexists(r["target"]):
@@ -359,7 +395,7 @@ class Review(QWidget):
             + escape(r["title"])
             + "</h3>"
             + "".join(
-                f'<p><b style="color:#83d8cb">{k}</b> &nbsp; '
+                f'<p><b style="color:#83d8cb">{escape(k)}</b> &nbsp; '
                 + escape(v).replace("\n", "<br>")
                 + "</p>"
                 for k, v in fields
@@ -466,6 +502,8 @@ class Review(QWidget):
                 + "\n    → "
                 + (dst or "Decision only")
                 + "\n    " + r["evidence"]
+                + ("\n    " + r["context"]["reason"] + " · " + r["context"]["detail"]
+                   if r.get("context", {}).get("reason") else "")
                 + ("\n    Check: " + r["exceptions"] if r["exceptions"] else "")
             )
         omitted = self.items.topLevelItemCount() - len(rows) - len(errors)

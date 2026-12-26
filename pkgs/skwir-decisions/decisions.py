@@ -60,6 +60,7 @@ def keep_default(r):
         and not r["target"]
         and not r.get("related")
         and not r["exceptions"]
+        and not r.get("context", {}).get("reason")
         and len(r["revision"]) == 64
         and r["evidence"].startswith("Keep local article in place · ")
     )
@@ -163,15 +164,19 @@ class Queue:
     def save(self, r, **changes):
         new = r | changes
         self.db.execute(
-            "INSERT OR REPLACE INTO decisions VALUES (?,?)", (key(r), json.dumps(new))
+            "INSERT OR REPLACE INTO decisions VALUES (?,?)",
+            (key(r), json.dumps({k: v for k, v in new.items() if k != "context"})),
         )
         r.update(changes)
 
     def generation(self):
-        try:
-            return identity(self.file.stat())
-        except FileNotFoundError:
-            return None
+        def stamp(file):
+            try:
+                return identity(file.stat())
+            except FileNotFoundError:
+                return None
+
+        return stamp(self.file), stamp(self.file.with_name("context.json"))
 
     def reload(self):
         generation = self.generation()
@@ -213,6 +218,25 @@ class Queue:
                         tuple(found), "Check paths"
                     ),
                 )
+        try:
+            report = json.loads(self.file.with_name("context.json").read_text())
+        except FileNotFoundError:
+            report = {"entries": {}}
+        for r in rows:
+            r.pop("context", None)
+            entry = report["entries"].get(r["source"])
+            if (
+                entry
+                and key(r) in active_keys
+                and r["status"] != "Moved"
+                and entry["revision"] == r["revision"]
+                and entry["sha256"] == r["sha256"]
+            ):
+                for peer in entry["peers"]:
+                    path(peer)
+                r["context"] = dict(entry, generation=report["generation"])
+        if generation != self.generation():
+            raise ValueError("Review context changed during reload. Reload again.")
         self.rows = rows
         self.active = active_keys
         self.loaded = generation
@@ -242,6 +266,15 @@ class Queue:
         stamp = verify(src, r["sha256"], r.get("stamp"))
         if not undo:
             check_comparisons(r, self.locate)
+            if (
+                r.get("context", {})
+                .get("reason", "")
+                .startswith(("Recheck", "Former path"))
+            ):
+                raise ValueError("Refresh conflicting evidence before accepting")
+            for peer in r.get("context", {}).get("peers", []):
+                location, previous = self.locate(peer)
+                verify(path(location), r["sha256"], previous)
         if r["target"]:
             dst = path(r["source"] if undo else r["target"])
             if src.lstat().st_nlink != 1:

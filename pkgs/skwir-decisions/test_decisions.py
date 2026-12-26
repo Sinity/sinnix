@@ -38,16 +38,68 @@ class ReviewTest(unittest.TestCase):
         self.addCleanup(self.q.lock.close)
 
     def test_keep_exceptions_and_companion_scope(self):
-        row = dict(self.r, revision="a" * 64, action="review", destination="",
-                   target="", evidence="Keep local article in place · HTML heading")
+        row = dict(
+            self.r,
+            revision="a" * 64,
+            action="review",
+            destination="",
+            target="",
+            evidence="Keep local article in place · HTML heading",
+        )
         self.assertTrue(keep_default(row))
-        for change in (dict(status="Excluded"), dict(status="Reviewed"),
-                       dict(target="/edited"), dict(action="move"), dict(exceptions="Check"),
-                       dict(related=["/comparison"]), dict(evidence="No recommendation")):
+        for change in (
+            dict(context={"reason": "History match"}),
+            dict(status="Excluded"),
+            dict(status="Reviewed"),
+            dict(target="/edited"),
+            dict(action="move"),
+            dict(exceptions="Check"),
+            dict(related=["/comparison"]),
+            dict(evidence="No recommendation"),
+        ):
             self.assertFalse(keep_default(row | change))
         row["related"] = ["/other/sub/reference"]
         for folder, expected in [("/other", True), ("/oth", False)]:
-            self.assertEqual(matches_scope(row, row["source"], {folder}, {Path(folder)}), expected)
+            self.assertEqual(
+                matches_scope(row, row["source"], {folder}, {Path(folder)}), expected
+            )
+
+    def test_context_is_transient_and_hash_matches_are_checked(self):
+        peer = self.root / "peer"
+        peer.write_bytes(self.src.read_bytes())
+        entry = dict(
+            revision="1",
+            sha256=self.row["sha256"],
+            peers=[str(peer)],
+            reason="Different topics",
+            basis="Full hash",
+            detail="History",
+        )
+        report = self.root / "context.json"
+        report.write_text(
+            json.dumps(dict(generation="test", entries={str(self.src): entry}))
+        )
+        self.q.reload()
+        (row,) = self.q.rows
+        self.assertEqual(row["context"]["reason"], "Different topics")
+        self.q.decide(row, "Deferred")
+        self.assertNotIn(
+            "context", self.q.db.execute("SELECT row FROM decisions").fetchone()[0]
+        )
+        self.q.reload()
+        (row,) = self.q.rows
+        stamp = self.q.preview(row, "Accept")
+        peer.write_bytes(b"edited")
+        with self.assertRaises(ValueError):
+            self.q.decide(row, "Accept", stamp)
+        self.assertTrue(self.src.exists())
+        entry["revision"] = "2"
+        report.write_text(json.dumps(dict(generation="test", entries={str(self.src): entry})))
+        with self.assertRaisesRegex(ValueError, "feed changed"):
+            self.q.preview(row, "Accept")
+        self.q.reload()
+        self.assertNotIn("context", self.q.rows[0])
+        self.assertEqual(self.q.rows[0]["status"], "Deferred")
 
     def test_resume(self):
         self.q.decide(self.r, "Deferred")

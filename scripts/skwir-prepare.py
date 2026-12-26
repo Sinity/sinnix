@@ -796,6 +796,252 @@ def proposals(files, coverage, sample=False):
     return sorted(rows, key=lambda row: (row["collection"], row["source"]))
 
 
+def marker_context(data):
+    page = data.decode("utf-8-sig")
+    if re.search(r"<script\b", page, re.I):
+        return "Active markup", "Script tag present. Inspect offline."
+    if re.search(r"subscribe to (?:read|continue)", page, re.I):
+        return "Subscription wording", "Check the ending for an access prompt."
+    marker = re.search(
+        r'<div\b[^>]*data-component-name=["\']PaywallToDOM["\'][^>]*>', page, re.I
+    )
+    if not marker:
+        return "Paywall mention", "Keyword only. No recognized article break."
+    paragraphs = re.findall(
+        r"<p(?:\s[^>]*)?>(.*?)</p>", page[marker.end() :], re.I | re.S
+    )
+    text = html.unescape(" ".join(re.sub("<[^>]*>", " ", p) for p in paragraphs))
+    words = len(re.findall(r"\b\w+\b", text))
+    return (
+        "Text after break" if words >= 250 else "Little after break",
+        f"{words} paragraph words after the access marker. Completeness unknown.",
+    )
+
+
+def index_rows(db, feed):
+    # Read only proposed paths and full digest matches. Never match samples.
+    literal = str(feed).replace("'", "''")
+    sql = f"""
+    SET threads=1;
+    SET memory_limit='900MB';
+    WITH proposals AS (
+      SELECT source, sha256 FROM read_json('{literal}', format='newline_delimited',
+        columns={{source:'VARCHAR', sha256:'VARCHAR'}})
+    ), wanted AS (
+      SELECT source AS path FROM proposals UNION
+      SELECT path FROM files SEMI JOIN proposals USING (sha256)
+    )
+    SELECT w.path, a.path IS NOT NULL AS indexed, a.sha256,
+           j.field, j.value, j.via_prefix, j.observation
+    FROM wanted w LEFT JOIN all_paths a USING(path)
+    LEFT JOIN inherited_judgments j ON j.path=w.path
+      AND j.field IN ('topic','subject','role','preservation')
+    UNION ALL
+    SELECT NULL, false, NULL, field, value, prefix, observation
+    FROM prefix_judgments WHERE field IN ('topic','role','preservation')
+    """
+    raw = subprocess.check_output(
+        ["duckdb", "-readonly", "-no-init", "-json", str(db), "-c", sql]
+    )
+    paths = {}
+    prefixes = {}
+    for item in json.loads(raw):
+        name = item["path"]
+        if name is None:
+            labels = prefixes.setdefault(item["via_prefix"], {})
+        else:
+            labels = paths.setdefault(
+                name, dict(indexed=item["indexed"], sha256=item["sha256"])
+            )
+        if item["field"]:
+            labels[item["field"]] = (
+                item["value"],
+                item["via_prefix"],
+                item["observation"],
+            )
+    for name, labels in paths.items():
+        if not labels["indexed"]:
+            for parent in Path(name).parents:
+                for field, value in prefixes.get(str(parent), {}).items():
+                    labels.setdefault(field, value)
+    return paths
+
+
+def context_rows(rows, paths, cache, catalog):
+    by_hash = collections.defaultdict(set)
+    for name, item in paths.items():
+        if item["sha256"]:
+            by_hash[item["sha256"]].add(name)
+    for row in rows:
+        by_hash[row["sha256"]].add(row["source"])
+    result = {}
+    for row in rows:
+        name, digest = row["source"], row["sha256"]
+        p = Path(name)
+        labels = paths[name]
+        indexed = labels["sha256"]
+        basis = (
+            "Full hash"
+            if indexed == digest
+            else "Different hash"
+            if indexed
+            else "Path only"
+            if labels["indexed"]
+            else "Folder rules only"
+        )
+        notes = []
+        topic = labels.get("topic", ("No topic", None, "unknown"))
+        shelf = topic[0] if topic[2] == "known" else "Unknown topic"
+        reason = ""
+        peers = []
+        for field in ("subject", "topic", "role", "preservation"):
+            if field in labels:
+                value, prefix, observation = labels[field]
+                notes.append(
+                    f"{field} ({observation}) · {value} ← {prefix or 'digest'}"
+                )
+        try:
+            stamp = signature(p)
+            if not stat.S_ISREG(p.lstat().st_mode) or p.resolve(strict=True) != p:
+                raise ValueError("Not a regular file")
+            saved = cache.get(name, {})
+            if saved.get("signature") == stamp and saved["facts"]["sha256"] == digest:
+                proof = "Inspection signature unchanged"
+            elif stamp[2] <= 320 * 2**20 and os.statvfs(p).f_flag & os.ST_NOATIME:
+                with p.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                        raise ValueError("Source digest changed")
+                proof = "Source hash rechecked"
+            else:
+                raise ValueError(
+                    "No matching inspection signature and outside bounded noatime read"
+                )
+            if indexed and indexed != digest:
+                raise ValueError("Index and proposal disagree")
+            if (
+                row["exceptions"].startswith("Access or script marker.")
+                and stamp[2] <= 2**20
+                and os.statvfs(p).f_flag & os.ST_NOATIME
+            ):
+                reason, detail = marker_context(p.read_bytes())
+                notes.insert(0, detail)
+            stale = labels.get("preservation", ("",))[0] == "empty at survey time"
+            if stale:
+                notes.insert(
+                    0,
+                    "Files now present. The old empty-folder observation cannot guide filing.",
+                )
+                reason = "Old empty folder · " + (
+                    "proposed moves"
+                    if row["destination"]
+                    else "export links"
+                    if "export hash agrees" in row["evidence"]
+                    else "compare"
+                    if row.get("related")
+                    else "loose files"
+                )
+            for other in sorted(by_hash[digest] - {name}):
+                target = Path(other)
+                try:
+                    other_stamp = signature(target)
+                    if (
+                        not stat.S_ISREG(target.lstat().st_mode)
+                        or other_stamp[2] != stamp[2]
+                    ):
+                        raise ValueError("Changed type or size")
+                except (OSError, ValueError):
+                    notes.append(f"Recheck missing or changed match · {other}")
+                    reason = "Recheck match"
+                    continue
+                peer_topic = paths[other].get("topic", ("unknown",))[0]
+                same = stamp[:2] == other_stamp[:2]
+                relation = "Same inode" if same else "Separate inode"
+                notes.append(f"{relation} · {peer_topic} · {other}")
+                peers.append(other)
+            if peers and reason != "Recheck match":
+                topics = {
+                    paths[n]["topic"][0] for n in [name, *peers] if "topic" in paths[n]
+                }
+                reason = (
+                    "History match"
+                    if all(n.startswith("/realm/archive/") for n in peers)
+                    else "Different topics"
+                    if len(topics) > 1
+                    else "Matching bytes"
+                )
+                notes.insert(
+                    0,
+                    "Digest matches at inspection. Preserve history and managed copies. Verify before relying on them.",
+                )
+            if asset := catalog.get(name):
+                state = catalog_state(asset, stamp, digest)
+                notes.append(state + " · " + ", ".join(asset["tags"]))
+                tags = [t for t in asset["tags"] if t != "reference-collection"]
+                if (
+                    shelf == "mixed-reading/reference"
+                    and tags
+                    and not state.endswith("differs")
+                ):
+                    shelf = "Catalog · " + tags[0]
+                    notes.insert(
+                        0,
+                        "Mixed shelf. Compare the first specific catalog tag with the title and edition.",
+                    )
+                    reason = reason or "Mixed shelf with tags"
+                if state.endswith("differs") or asset["location_status"] != "available":
+                    reason = "Recheck catalog"
+                for old in asset["previous_paths"]:
+                    notes.append("Former catalog path · " + old)
+                    if os.path.lexists(old):
+                        reason = "Former path occupied"
+            if signature(p) != stamp:
+                raise ValueError("Changed during comparison")
+            notes.insert(0, proof)
+        except (OSError, ValueError) as error:
+            reason = "Recheck source"
+            notes.insert(0, str(error))
+        result[name] = dict(
+            revision=row["revision"],
+            sha256=digest,
+            reason=reason,
+            basis=basis,
+            shelf=shelf,
+            detail="\n".join(notes),
+            peers=peers,
+        )
+    return result
+
+
+def build_context(config, folder, feed, publish_context):
+    generation = Path(config["generation"])
+    manifest = json.loads((generation / "manifest.json").read_text())
+    if manifest["generation"] != generation.name or generation.resolve() != generation:
+        raise ValueError("Use a pinned generation directory")
+    before = feed.read_bytes()
+    rows = [json.loads(line) for line in before.splitlines()]
+    cache = {}
+    for filename in config["inspections"]:
+        cache.update(json.loads((folder / filename).read_text())["files"])
+    paths = index_rows(generation / "inventory.duckdb", feed)
+    catalog = {
+        a["current_path"]: a
+        for a in json.loads(Path(config["catalog"]).read_text())["assets"]
+        if a.get("current_path") in paths
+    }
+    entries = context_rows(rows, paths, cache, catalog)
+    if len(entries) != len(rows):
+        raise ValueError("Duplicate proposal source")
+    data = json.dumps(dict(generation=generation.name, entries=entries))
+    out = (feed.parent if publish_context else folder) / "context.json"
+    with (feed.parent / "publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if feed.read_bytes() != before:
+            raise ValueError("Proposals changed during comparison")
+        save(out, data)
+    for field in ("basis", "reason"):
+        print(field, collections.Counter(item[field] for item in entries.values()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
@@ -808,6 +1054,10 @@ def main():
     before = feed.read_bytes() if args.publish and feed.exists() else b""
     folder = args.plan.parent
     config = json.loads(args.plan.read_text())
+    if "generation" in config:
+        if args.sample:
+            parser.error("Context needs the whole proposal feed")
+        return build_context(config, folder, feed, args.publish)
     cache = folder / "inspection.json"
     old = json.loads(cache.read_text()) if cache.exists() else {}
     version = fingerprint(inspect.getsource(inspect_file))
