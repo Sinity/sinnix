@@ -597,6 +597,18 @@ def test_delegated_is_private_and_pins_process(tmp_path, monkeypatch):
     assert commands[0][-4:] == ("watch", "reader", "--pid", "40")
 
 
+def test_network_wait_and_recovery(monkeypatch):
+    owner = dict(owner="reader", pid=40, harness="codex", claims=[],
+                 state="reconnecting", progress_age_seconds=1200)
+    monkeypatch.setattr(session, "call", lambda *args: json.dumps([owner]))
+    view = session.delegated()
+    assert view["attention"] == 1 and view["working"] == 0
+    assert view["owners"][0]["title"] == "reader · reconnecting"
+    owner.update(state="working", progress_age_seconds=2)
+    view = session.delegated()
+    assert view["attention"] == 0 and view["working"] == 1
+
+
 def test_owner_wait_and_attempt(monkeypatch, tmp_path):
     owner = dict(owner="reader", pid=40, project="fixture", harness="codex",
                  claims=["demo-1"], claim_titles=["Measure ingestion"],

@@ -304,6 +304,7 @@ def owner_row(item):
     if state == "working" and (seconds is None or seconds >= 300):
         state = "unconfirmed" if seconds is None else "quiet"
     alert = state.startswith("waiting at") or state in (
+        "reconnecting",
         "weekly quota", "rate limit", "API error", "idle: brief not received", "not identified"
     )
     claims = item["claims"]

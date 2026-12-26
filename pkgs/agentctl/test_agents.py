@@ -239,7 +239,25 @@ def test_an_identified_codex_owner_reads_its_rollout(tmp_path, monkeypatch):
         {"type": "response_item", "payload": {"type": "function_call"}},
     )
     assert agents.state(owner, text="> ") == "working"
+    _append(path, {
+        "timestamp": "2026-12-20T14:12:21Z",
+        "type": "response_item",
+        "payload": {"type": "function_call_output"},
+    })
+    now = 1797775941 + 300
+    wait = "• Reconnecting... waiting for network (20m 3s • esc to interrupt)"
+    assert agents.state(owner, now=now - 1, text=wait) == "working"
+    assert agents.state(owner, now=now, text=wait) == "reconnecting"
+    for screen in (
+        wait.replace("20m 3s", "4m 59s"),
+        "› " + wait,
+        wait + "\n• Working (21m 0s • esc to interrupt)",
+        "Reconnecting... waiting for network",
+        "› ",
+    ):
+        assert agents.state(owner, now=now, text=screen) == "working"
     _append(path, {"type": "event_msg", "payload": {"type": "task_complete"}})
+    assert agents.state(owner, now=now, text=wait) == "idle"
     assert agents.state(owner, text="> ") == "idle"
     _append(
         path,

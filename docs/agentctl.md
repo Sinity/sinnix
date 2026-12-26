@@ -64,6 +64,13 @@ release stopped reading it. `ls` shows each owner's state: `starting`,
 `waiting at permission prompt`, `idle: brief not received` (a Claude owner
 without its brief after two minutes), or `not identified`.
 
+For an active Codex owner, `reconnecting` means the pane shows the network
+wait indicator and both the turn timer and the gap since recorded progress
+are at least five minutes. This estimates a stall, not the exact duration
+of the outage. Noctalia flags the owner for attention. The next reading
+clears the alert when the indicator disappears or progress resumes.
+Neither tool interrupts the owner.
+
 The `last` column gives the age of the exact owner transcript. A dash means
 that no timestamp was available. The claims column reads in-progress work
 from Beads and displays `?` if that read fails. A Stop event for the owner

@@ -439,13 +439,7 @@ def listing(within=None, *, rows=None, quick=False):
         )
         if quick:
             row["claim_titles"] = [titles[cwd].get(key, "") for key in row["claims"] or []]
-        stamp = row.pop("last_event", None)
-        try:
-            row["progress_age_seconds"] = max(
-                0, int(time.time() - datetime.fromisoformat(stamp).timestamp())
-            )
-        except (ValueError, TypeError, OverflowError, OSError):
-            row["progress_age_seconds"] = None
+        row["progress_age_seconds"] = progress_age(row.pop("last_event", None), time.time())
         row["activity_age_seconds"] = activity_age(row)
         yield row
 
@@ -673,6 +667,35 @@ def began(ref: str | None, owner: str, since: int | None) -> bool:
     return False
 
 
+def progress_age(stamp, now):
+    try:
+        return max(0, int(now - datetime.fromisoformat(stamp).timestamp()))
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+# Codex displays elapsed turn time, which can include productive work.
+# Require a matching gap in transcript progress and the current status line.
+NETWORK_WAIT = re.compile(
+    r"[•◦] Reconnecting(?:\.\.\.|…) waiting for network "
+    r"\((?:(\d+)h )?(?:(\d+)m )?(\d+)s • esc to interrupt\)"
+)
+
+
+def reconnecting(text, stamp, now):
+    for line in reversed(text.splitlines()):
+        if "esc to interrupt" in line:
+            match = NETWORK_WAIT.fullmatch(line.strip())
+            if not match:
+                return False
+            hours, minutes, seconds = map(int, match.groups("0"))
+            return (
+                hours * 3600 + minutes * 60 + seconds >= 300
+                and (progress_age(stamp, now) or 0) >= 300
+            )
+    return False
+
+
 def state(item, *, now: float | None = None, text: str | None = None) -> str:
     """What the owner is doing, as far as its terminal and transcript show."""
     if text is None:
@@ -688,6 +711,12 @@ def state(item, *, now: float | None = None, text: str | None = None) -> str:
             return current
         if waited := blocked_on(item):
             return f"waiting for {waited}{_job_phase(waited)}"
+        if (
+            current == "active"
+            and item["harness"] == "codex"
+            and reconnecting(text, item.get("last_event"), now or time.time())
+        ):
+            return "reconnecting"
         return "unknown" if current is None else "working"
     if item["scope"] == "interactive":
         return "interactive"
