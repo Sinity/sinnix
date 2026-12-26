@@ -32,7 +32,11 @@ For a brief or Beads selection, the owner reports its outcome and ends
 the final turn with a separate line `Finished NAME.` using its own name.
 The Stop hook checks the native transcript, the session and pane, attached
 clients, prompts, Beads claims, active jobs and background work before
-asking the CLI to exit. A pause, interruption or idle timeout cannot finish
+asking the CLI to exit. A running `land_queue` in the service pool belongs
+to the project and keeps running independently. Queued or paused landings
+and finite service jobs still keep the owner open. Listings show `finished`
+when the scoped owner signed off, even if a guard keeps the pane open.
+Ordinary completed turns show `idle`. A pause, interruption or idle timeout cannot finish
 an assignment. A blocked owner records what remains in Beads and releases
 its claims before finishing. If a check keeps a session open, inspect it
 with `agentctl peek NAME` and attach to continue or exit it. Native history

@@ -204,19 +204,20 @@ def _codex_turn(record) -> str | None:
     return None
 
 
+def finite_scope(scope):
+    return scope == "brief" or scope.startswith(("bead=", "label=", "parent="))
+
+
 def turn(item) -> str | None:
-    """"active" while the session's latest turn runs, "idle" once it has
-    ended, None when its transcript does not say."""
-    reader = (
-        _codex_turn
-        if (item.get("session") or "").startswith("codex:")
-        else _claude_turn
-    )
+    """Observe the latest turn. Only an explicit final answer finishes a scope."""
+    reader = _codex_turn if item["harness"] == "codex" else _claude_turn
     try:
         path = transcript(item)
         if path is None:
             return None
         ended = False
+        marker = f"Finished {item['owner']}."
+        eligible = finite_scope(item["scope"])
         item["last_event"] = None
         for record in _tail_records(path):
             if item["last_event"] is None:
@@ -249,12 +250,16 @@ def turn(item) -> str | None:
             found = reader(record)
             if not found:
                 continue
+            answer = None
             if reader is _claude_turn:
                 # Background notifications and the duration written after a
                 # refusal do not mean the model resumed or finished its work.
                 if (record.get("origin") or {}).get("kind") == "task-notification":
+                    eligible = False
                     continue
                 if record.get("subtype") == "turn_duration":
+                    if ended:
+                        eligible = False
                     ended = True
                     continue
                 if record.get("isApiErrorMessage"):
@@ -267,6 +272,18 @@ def turn(item) -> str | None:
                         )
                         return "weekly quota" if weekly else "rate limit"
                     return "API error"
+                if ended and record["type"] == "assistant":
+                    parts = (record.get("message") or {}).get("content")
+                    if isinstance(parts, list) and parts and isinstance(parts[-1], dict):
+                        answer = parts[-1].get("text")
+            elif record["payload"]["type"] == "task_complete":
+                answer = record["payload"].get("last_agent_message")
+            if (
+                eligible
+                and isinstance(answer, str)
+                and answer.rstrip().splitlines()[-1:] == [marker]
+            ):
+                return "finished"
             return "idle" if ended else found
         if ended:
             return "idle"
@@ -459,37 +476,6 @@ def listing(within=None, *, rows=None, quick=False):
         yield row
 
 
-def completion(item) -> bool:
-    """Only the last completed, uninterrupted owner turn can release its terminal."""
-    path = transcript(item)
-    if not path:
-        return False
-    marker = f"Finished {item['owner']}."
-    ended = False
-    for record in _tail_records(path):
-        if item["harness"] == "codex":
-            if not _codex_turn(record):
-                continue
-            payload = record["payload"]
-            return payload["type"] == "task_complete" and (
-                payload.get("last_agent_message") or ""
-            ).rstrip().splitlines()[-1:] == [marker]
-        if not _claude_turn(record):
-            continue
-        if not ended:
-            if record.get("subtype") != "turn_duration":
-                return False
-            ended = True
-            continue
-        if record["type"] != "assistant":
-            return False
-        parts = record["message"]["content"]
-        return bool(parts) and parts[-1].get("text", "").rstrip().splitlines()[-1:] == [
-            marker
-        ]
-    return False
-
-
 def pending_jobs(config, item) -> bool:
     from . import job_queries, pueue
 
@@ -498,7 +484,18 @@ def pending_jobs(config, item) -> bool:
         if task.terminal:
             continue
         launch = job_queries.read_launch_input(config, task)
-        if launch is None or (launch.get("caller") or {}).get("session") == session:
+        if launch is None:
+            return True
+        if (launch.get("caller") or {}).get("session") != session:
+            continue
+        # The running landing queue serves the whole project. Its caller is
+        # provenance, not a waiter. Other service work (e.g. backups) is finite.
+        if not (
+            task.status == "Running"
+            and task.group == launch.get("pool") == "service"
+            and launch.get("kind") == "declared-operation"
+            and launch.get("operation") == "land_queue"
+        ):
             return True
     return False
 
@@ -507,10 +504,10 @@ def can_retire(config, item) -> bool:
     if (
         not item["identified"]
         or item["attached"]
-        or item["scope"] in ("interactive", "resume")
+        or not finite_scope(item["scope"])
     ):
         return False
-    if not completion(item) or pending_jobs(config, item):
+    if pending_jobs(config, item):
         return False
     people = claims(item["cwd"])
     if people is None or people.get("owner-" + item["owner"]):
@@ -537,16 +534,21 @@ def can_retire(config, item) -> bool:
             or awaited_job(argv)
         ):
             return False
-    return completion(item)
+    return turn(item) == "finished"
 
 
 def retire(config, item):
     # Stop hooks run before the harness writes its final turn boundary.
     # Wait only for that write, never for work or a new assignment.
     for _ in range(20):
-        if turn(item) == "idle":
+        current = turn(item)
+        if current == "finished":
             break
+        if current not in (None, "active"):
+            return
         time.sleep(0.25)
+    else:
+        return
     if can_retire(config, item):
         # Ask the native CLI to exit. Recheck the pane and attachments inside
         # tmux so an attach or a replacement owner cannot receive the keys.
@@ -570,7 +572,7 @@ def notify_idle(session, config=None):
         return
     held = (claims(item["cwd"]) or {}).get("owner-" + owner)
     if not held:
-        if config is not None and os.environ.get("SINNIX_FINITE_OWNER") == "1":
+        if config is not None and finite_scope(item["scope"]):
             retire(config, item)
         return
     message = f"{owner} finished a turn with open claims {', '.join(held)}. Inspect with agentctl peek {owner}."
@@ -708,7 +710,7 @@ def state(
         return f"waiting at {kind} prompt"
     if item["identified"]:
         current = turn(item)
-        if current in ("idle", "weekly quota", "rate limit", "API error"):
+        if current in ("idle", "finished", "weekly quota", "rate limit", "API error"):
             return current
         if waited := blocked_on(item, tree or _process_tree):
             if waiting is not None and (match := re.fullmatch(r"job ([0-9]+)", waited)):
@@ -721,7 +723,7 @@ def state(
         ):
             return "reconnecting"
         return "unknown" if current is None else "working"
-    if item["scope"] in ("interactive", "resume"):
+    if not finite_scope(item["scope"]):
         return "interactive"
     age = (now or time.time()) - (item.get("created") or 0)
     if item["harness"] == "claude" and began(
@@ -737,7 +739,7 @@ def state(
 
 def prompt(owner, selection, brief):
     kind, _, value = selection.partition("=")
-    if kind in ("interactive", "resume"):
+    if not finite_scope(selection):
         return ""
     if kind == "bead":
         scope = (
@@ -830,8 +832,6 @@ def launch(owner, root, *, selection, brief, harness, model, resume):
         "-e",
         "SINNIX_OWNER=" + owner,
         *owner_environment(),
-        "-e",
-        "SINNIX_FINITE_OWNER=" + ("1" if message else "0"),
         *argv,
         ";",
         "set-option",
@@ -1075,7 +1075,7 @@ OWNER_GUIDE = """Lifecycle
   Ctrl-b then d               leave watch or attach; the owner keeps running
 
 Prompts at a trust or permission question are the operator's to answer.
-Scoped owners exit after reporting completion with no clients, claims or jobs.
+Scoped owners exit after reporting completion with no clients, claims or finite jobs.
 For an interactive session exit the CLI from attach (/exit or Ctrl-d twice)."""
 
 

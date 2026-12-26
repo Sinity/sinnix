@@ -510,7 +510,7 @@ def test_only_completed_owner_turn_releases_terminal(tmp_path, monkeypatch, harn
             record(
                 type="assistant", message={"content": [{"type": "text", "text": text}]}
             )
-            assert not agents.completion(row)
+            assert agents.turn(row) != "finished"
             record(type="system", subtype="turn_duration")
         else:
             record(
@@ -520,22 +520,23 @@ def test_only_completed_owner_turn_releases_terminal(tmp_path, monkeypatch, harn
 
     for text in ("waiting", "Finished other.", "Finished fixture.\nStill waiting."):
         end(text)
-        assert not agents.completion(row)
+        assert agents.turn(row) != "finished"
     end("Published.\nFinished fixture.\n")
-    assert agents.completion(row)
+    assert agents.state(row, text="> ") == "finished"
+    for scope in ("interactive", "resume"):
+        assert agents.state(dict(row, scope=scope), text="> ") == "idle"
     if harness == "claude":
         record(type="user", message={"content": "continue"})
     else:
         record(type="event_msg", payload={"type": "task_started"})
-    assert not agents.completion(row)
+    assert agents.turn(row) != "finished"
 
 
 def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
     item = _owner_row(identified=True)
     current = dict(item)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    monkeypatch.setattr(agents, "turn", lambda item: "idle")
-    monkeypatch.setattr(agents, "completion", lambda item: True)
+    monkeypatch.setattr(agents, "turn", lambda item: "finished")
     monkeypatch.setattr(agents, "metadata", lambda owner: current)
     monkeypatch.setattr(agents, "claims", lambda cwd: {})
     monkeypatch.setattr(agents, "pending_jobs", lambda config, row: False)
@@ -560,7 +561,8 @@ def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
         ("pending_jobs", lambda config, item: True),
         ("screen", lambda owner: "1 shell still running"),
         ("screen", lambda owner: "Do you want to proceed?"),
-        ("completion", lambda item: False),
+        ("turn", lambda item: "idle"),
+        ("turn", lambda item, states=iter(["finished", "active"]): next(states)),
     ):
         with monkeypatch.context() as patch:
             patch.setattr(agents, key, value)
@@ -615,15 +617,26 @@ def test_owner_jobs_checked_across_projects(monkeypatch):
 
     item = _owner_row()
     session = item["session"].split(":")[1]
-    task = SimpleNamespace(terminal=False)
+    task = SimpleNamespace(terminal=False, group="service", status="Running")
+    queue = dict(
+        kind="declared-operation", operation="land_queue", pool="service",
+        caller={"session": session},
+    )
     monkeypatch.setattr(pueue, "tasks", lambda: {1: task})
     for launch, held in (
+        (queue, False),
+        (queue | {"operation": "backup_drain"}, True),
+        (queue | {"kind": "shell"}, True),
+        (queue | {"pool": "disposable"}, True),
         (None, True),
         ({"caller": {"session": session}}, True),
         ({"caller": {"session": "another"}}, False),
     ):
         monkeypatch.setattr(job_queries, "read_launch_input", lambda cfg, job: launch)
         assert agents.pending_jobs(None, item) is held
+    monkeypatch.setattr(job_queries, "read_launch_input", lambda *_: queue)
+    for task.status in ("Queued", "Paused", "Stashed"):
+        assert agents.pending_jobs(None, item)
     task.terminal = True
     assert not agents.pending_jobs(None, item)
 
