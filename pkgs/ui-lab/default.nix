@@ -18,6 +18,7 @@ let
     foot
     noctalia
     skwir
+    (import ../skwir-decisions { inherit pkgs; })
     python
     procps
   ];

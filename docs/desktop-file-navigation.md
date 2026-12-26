@@ -88,3 +88,38 @@ On the live session after a switch: `xdg-mime query default inode/directory`
 answers `org.skwir.skwir.desktop`, and the portal journal
 (`journalctl --user -u xdg-desktop-portal`) shows no "last-resort fallback"
 for FileChooser.
+
+## Prepared decisions
+
+Open **Skwir Decisions** with Super+Alt+E or `skwir-decisions`. In Skwir,
+use **Review decisions** on selected files to include matching proposals
+and their related files. Clear the selection filter to see the full queue.
+The native action belongs to Skwir's editable settings. To recreate it,
+add a file action for any count, running `skwir-decisions %F` in the
+background. No shell or agent approval is needed to browse.
+
+Choose a collection. Search narrows the group before **Select group**
+(Ctrl+Shift+A). Ctrl-click to exclude individual rows. Space or double-click
+previews the focused file. Compare opens two Skwir previews. Verify hashes
+the focused file and compares the chosen related file. Add to shelf uses the
+open Skwir window with agent control enabled. The shelf is independent of
+decisions and can contain old paths after a move.
+
+F2 edits the focused destination. Clear the path for review only. Accept
+shows the full move list before confirmation. A review without a destination
+just records Reviewed. Defer and Dismiss persist immediately. Select the
+corresponding state and Undo / reopen to bring a decision back. For Moved
+this previews the reverse move. Empty directories created along the way
+remain. Moves are individual, never overwrite and cannot cross filesystems.
+Changed content, links and collisions require inspection. An interrupted
+move is reconciled at startup or F5 by file identity and digest. If ambiguous,
+inspect both locations under Check paths before reloading.
+
+Publish a private UTF-8 JSON Lines batch by atomic replacement at
+`~/.local/share/skwir/decisions/proposals.jsonl`. Each source occurs once.
+Required strings are id, revision, collection, title, source, destination,
+action (move or review), sha256 (lowercase), evidence and exceptions.
+Use absolute file paths and an empty destination for review. Optional
+related is a list of absolute paths. Change revision when the recommendation
+changes. F5 reloads. The sibling review.sqlite stores operator decisions,
+including the original evidence required to undo a move after batch refresh.

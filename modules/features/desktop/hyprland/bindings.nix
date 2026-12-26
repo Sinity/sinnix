@@ -69,6 +69,7 @@ let
       "noctalia msg panel-open launcher '/p '"
     )
     (run "SUPER + E" "Open Skwir file manager" "uwsm app -- skwir")
+    (run "SUPER + ALT + E" "Review Skwir decisions" "uwsm app -- skwir-decisions")
     (run "SUPER + SHIFT + E" "Browse Downloads in Skwir"
       ''uwsm app -- skwir "$(xdg-user-dir DOWNLOAD)"''
     )

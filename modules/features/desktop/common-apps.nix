@@ -335,6 +335,7 @@ mkFeatureModule {
             nav.manager
             scriptPkgs.sinnix-ui-run
             skwirMcp
+            (import ../../../pkgs/skwir-decisions { inherit pkgs; })
           ]
           ++ nav.previewHelpers
           ++ (with pkgs; [
