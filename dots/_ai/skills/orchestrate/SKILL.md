@@ -47,10 +47,10 @@ agentctl watch query
 agentctl attach archive
 ```
 
-`start` waits until the session has begun on its brief and fails naming any
-trust or permission prompt it sits at; `agentctl ls` shows each owner's
-state, including one waiting at a prompt or idle without its brief. Prompts
-are the operator's decision: report them, never answer them. The operator
+`start` checks for a new Claude brief or a Codex check-in. Codex can
+return `starting` after ten seconds. Refresh `agentctl ls` to find its
+session before sending a message. If either CLI shows a trust or permission
+prompt, report it to the operator and never answer it. The operator
 can steer in the native prompt with `attach`. Press Ctrl-b then d to detach.
 Interactive launches and bare resumes stay open until you exit the CLI. `watch` attaches read-only. Never type blindly
 into a peer's terminal.

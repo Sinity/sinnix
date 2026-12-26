@@ -4,11 +4,15 @@ For a new engineering campaign, read each project's AGENTS.md with
 `projects.read_many`. Agree on scope, completion and boundaries with the
 operator. Check `agents.list`, then use `agents.start` once per independent
 owner with the project ID, name, brief and a distinct idempotency key.
-Optionally select one bead, label or parent. Use `agents.peek` to verify
+Optionally select one bead, label or parent. A Codex launch may return
+`starting` while it waits for identification. Refresh `agents.list` for its
+native session before sending a message. Use `agents.peek` to verify
 the first screen. Report `agentctl attach NAME` for steering or
 `agentctl watch NAME` for observation. A terminal can be waiting for
 input. Its existence alone establishes no progress. Do not launch a
-replacement on timeout or reboot. Inspect the receipt and live owners.
+replacement on timeout or reboot. If startup fails after submission,
+the gateway marks the outcome indeterminate and refuses to repeat the
+launch with that key. Inspect the receipt and live owners.
 For retained evidence use `agentctl project path PROJECT analysis`.
 If the client has cached an older manifest, use `shell.run` with the
 same AgentCTL arguments after checking the installed CLI version with

@@ -462,6 +462,8 @@ def _project_owners(runtime: Runtime, project: str) -> dict[str, Any]:
     roots = [row["path"] for row in runtime.projects.checkout_candidates(project)]
     try:
         rows = list(agents.listing(within=roots))
+    except agents.AgentError as exc:
+        raise ProtocolError("owner_failed", str(exc)) from exc
     except subprocess.SubprocessError as exc:
         raise ProtocolError(
             "owner_failed", f"Owner terminals unavailable ({type(exc).__name__})"

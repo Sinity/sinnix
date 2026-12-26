@@ -67,7 +67,8 @@ if "--session-id" in sys.argv:
     native = sys.argv[sys.argv.index("--session-id") + 1]
     projects = os.path.expanduser("~/.config/claude/projects/fixture")
     os.makedirs(projects, exist_ok=True)
-    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    from datetime import datetime, timezone
+    stamp = datetime.now(timezone.utc).isoformat()
     record = {"type": "user", "timestamp": stamp, "message": {"content": sys.argv[-1]}}
     with open(os.path.join(projects, native + ".jsonl"), "w") as out:
         out.write(json.dumps(record) + "\\n")
@@ -85,7 +86,6 @@ time.sleep(30)
             cwd=root,
             capture_output=True,
             text=True,
-            # A Codex start watches its screen for ten seconds before returning.
             timeout=30,
         )
         assert (result.returncode != 0) == fail, result
@@ -148,15 +148,31 @@ time.sleep(30)
         assert "two" in run("__complete", "attach", "")
         end("one")
         assert "running two" in run("peek", "two")
-        run("start", "fixture", "three", "--harness", "codex", "--parent", "example-2")
+        (started,) = json.loads(
+            run(
+                "start",
+                "fixture",
+                "three",
+                "--harness",
+                "codex",
+                "--parent",
+                "example-2",
+                "--json",
+            )
+        )
+        assert started["identified"] and started["state"] == "started", started
         wait_for(lambda: (checkout / "three").exists())
         third = next(
             r for r in json.loads(run("ls", "--json")) if r["owner"] == "three"
         )
         assert third["session"] == "codex:00000000-0000-4000-8000-000000000003"
+        assert started["session"] == third["session"] and started["pid"] == third["pid"]
         assert third["identified"] and third["scope"] == "parent=example-2"
         assert json.loads((checkout / "three").read_text())[1][0] == "--no-daemon"
-        run("start", "fixture", "four", "--resume", rows[0]["session"])
+        (resumed,) = json.loads(
+            run("start", "fixture", "four", "--resume", rows[0]["session"], "--json")
+        )
+        assert resumed["scope"] == "resume"
         wait_for(lambda: (checkout / "four").exists())
         assert json.loads((checkout / "four").read_text())[1][0] == "--resume"
         end("three")

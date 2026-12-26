@@ -8,6 +8,12 @@ from test_actions_jobs import DONE, call, make_server
 from test_actions_products import Broker
 
 
+@pytest.fixture(autouse=True)
+def isolated_owner_runtime(tmp_path, monkeypatch):
+    # Local runs must not enumerate the operator's terminal sockets.
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+
 def test_compose_input_binds_target_to_intent():
     with pytest.raises(ValueError, match="job.review takes job"):
         ComposeInput.model_validate(
@@ -356,6 +362,7 @@ def test_live_project_context_reads_native_owners_without_lynchpin(
     parts = {part["name"]: part for part in value["components"]}
     assert parts["beads"]["source_revision"] == "current-tasks"
     assert parts["agentctl"]["source_revision"] == "queue-position"
+    assert parts["owners"]["data"]["owners"] == []
     assert parts["git"]["data"]["latest_commit"]["id"]
     assert parts["polylogue"]["coverage"]["requested"] is False
     assert not runtime.mcp_broker.calls

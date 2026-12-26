@@ -51,15 +51,18 @@ reopen a closed session explicitly. There is no dispatcher or restart loop.
 Claude receives the project guide on startup. Codex loads it from its
 checkout. Check nested instructions before editing in either CLI.
 
-`start` returns once the session has begun on its brief: a Claude owner's
-own transcript must record the brief within 90 seconds. A Codex owner has
-no session ID until it identifies, so for it only the screen is checked.
+For a scoped launch, `start` checks the same terminal until it receives
+evidence of startup. Claude must record a dated owner brief after submission
+within 90 seconds. Codex reports its native session at `agent identify`.
+If that happens within ten seconds, `start` returns `started` with the session
+reference. Otherwise it returns `starting`. Check `agentctl ls` before acting.
+A bare resume is interactive. Add `--brief` to submit a new assignment.
 If the CLI is waiting at a trust or permission prompt instead, `start`
 fails and names the prompt. agentctl never answers one: attach to decide,
 then resume with `--brief`. Every directory is trusted for Claude
 (`CLAUDE_CODE_SANDBOXED` in the launcher), so a trust prompt means a
 release stopped reading it. `ls` shows each owner's state: `starting`,
-`started` (the brief is in its transcript), `working` (it ran
+`started` (Claude recorded the brief), `working` (it ran
 `agentctl agent identify`), `interactive`, `waiting at trust prompt` or
 `waiting at permission prompt`, `idle: brief not received` (a Claude owner
 without its brief after two minutes), or `not identified`.

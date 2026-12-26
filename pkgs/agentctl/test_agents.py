@@ -109,6 +109,7 @@ def test_an_owner_at_a_prompt_is_reported_never_answered(tmp_path, monkeypatch):
     assert agents.state(row, text=permission) == "waiting at permission prompt"
 
     sent = []
+    monkeypatch.setattr(agents, "metadata", lambda owner: _owner_row())
     monkeypatch.setattr(agents, "screen", lambda owner: trust)
     monkeypatch.setattr(
         agents.subprocess, "run", lambda *a, **k: sent.append(a) or None
@@ -120,6 +121,7 @@ def test_an_owner_at_a_prompt_is_reported_never_answered(tmp_path, monkeypatch):
 
 def test_start_is_acknowledged_by_the_brief_in_the_transcript(tmp_path, monkeypatch):
 
+    monkeypatch.setattr(agents, "metadata", lambda owner: _owner_row())
     monkeypatch.setattr(agents, "screen", lambda owner: "> ")
     monkeypatch.setattr(agents.time, "sleep", lambda _s: None)
     row = _owner_row()
@@ -136,6 +138,84 @@ def test_start_is_acknowledged_by_the_brief_in_the_transcript(tmp_path, monkeypa
     # A brief from before this terminal (an earlier run of the session) is
     # not this start's acknowledgement.
     assert not agents.began(row["session"], "fixture", 5_000)
+
+
+@pytest.mark.parametrize(
+    "stamp", [None, "bad", "1970-01-01T00:16:39Z", "1970-01-01T00:16:40.010Z"]
+)
+def test_resume_needs_a_new_dated_brief(tmp_path, monkeypatch, stamp):
+    row = _owner_row()
+    _transcript(
+        tmp_path,
+        monkeypatch,
+        "You are independent engineering owner fixture, actor owner-fixture.",
+        stamp,
+    )
+    monkeypatch.setattr(agents, "metadata", lambda owner: row)
+    monkeypatch.setattr(agents, "screen", lambda owner: "")
+    with pytest.raises(RuntimeError, match="has not started"):
+        agents.acknowledge(row, since=1000.02, deadline=0)
+    assert agents.state(dict(row, scope="resume"), text="", now=2000) == "interactive"
+
+
+def test_only_the_main_user_brief_acknowledges_start(tmp_path, monkeypatch):
+    row = _owner_row()
+    marker = "You are independent engineering owner fixture, actor owner-fixture."
+    path = _transcript(tmp_path, monkeypatch, marker)
+    record = json.loads(path.read_text())
+    for change in (
+        {"isSidechain": True},
+        {"isCompactSummary": True},
+        {"isMeta": True},
+        {"message": {"content": "quoted " + marker}},
+    ):
+        path.write_text(json.dumps({**record, **change}) + "\n")
+        assert not agents.began(row["session"], row["owner"], row["created"])
+
+
+def test_screen_reads_the_pane_once_and_checks_missing_terminals(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(agents, "tmux", lambda owner: ["tmux"])
+    result = subprocess.CompletedProcess(["tmux"], 0, stdout="working\n")
+    monkeypatch.setattr(agents.subprocess, "run", lambda *args, **kwargs: result)
+    probes = []
+    monkeypatch.setattr(agents, "metadata", lambda owner: probes.append(owner))
+    assert agents.screen("fixture") == "working"
+    assert not probes
+    result.returncode = 1
+    with pytest.raises(agents.AgentError, match="no such terminal"):
+        agents.screen("fixture")
+    assert probes == ["fixture"]
+
+
+def test_codex_start_follows_only_the_launched_pane(monkeypatch):
+    row = _owner_row(harness="codex", session=None)
+    current = row.copy()
+    monkeypatch.setattr(agents, "metadata", lambda owner: current)
+    monkeypatch.setattr(agents, "screen", lambda owner: "")
+    assert agents.acknowledge(row, deadline=0)["state"] == "starting"
+    current.update(session="codex:fixture", identified=True)
+    assert agents.acknowledge(row, deadline=0) == dict(current, state="started")
+    current["pid"] += 1
+    with pytest.raises(RuntimeError, match="replaced"):
+        agents.acknowledge(row, deadline=0)
+
+
+def test_validate_all_scope_options_before_launch(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        agents, "inventory", lambda: pytest.fail("unexpected inventory")
+    )
+    for options in (
+        dict(label="work", parent="other"),
+        dict(bead="bad name"),
+        dict(interactive=True, brief="task"),
+        dict(brief=" ", label="work"),
+        dict(resume="codex:invalid", harness="claude"),
+        dict(resume="codex:invalid"),
+    ):
+        with pytest.raises(ValueError):
+            agents.start(tmp_path, ["example"], **options)
 
 
 def test_ls_distinguishes_idle_owners_from_working_ones(tmp_path, monkeypatch):
@@ -504,17 +584,29 @@ def test_identify_peers_follow_project_across_checkouts(monkeypatch):
     row = _owner_row()
     other = _owner_row(owner="peer", cwd="/another-checkout")
     unrelated = _owner_row(owner="foreign", cwd="/unrelated")
-    monkeypatch.setattr(agents, "inventory", lambda: iter([row, other, unrelated]))
+    same = _owner_row(owner="same")
+    gone = _owner_row(owner="gone", cwd="/gone")
+    reads = []
+
+    def resolve(cfg, cwd):
+        reads.append(cwd)
+        if cwd == "/gone":
+            raise ValueError("unavailable")
+        return SimpleNamespace(project_id=cwd != "/unrelated")
+
     monkeypatch.setattr(
-        agents,
-        "resolve_project",
-        lambda cfg, cwd: SimpleNamespace(project_id=cwd != "/unrelated"),
+        agents, "inventory", lambda: iter([row, other, same, unrelated, gone])
     )
+    monkeypatch.setattr(agents, "resolve_project", resolve)
     monkeypatch.setattr(agents, "claims", lambda cwd: {"owner-peer": ["test-1"]})
     monkeypatch.setattr(agents, "activity_age", lambda item: 2)
     assert [(p["owner"], p["claims"]) for p in agents.peers(None, row)] == [
-        ("peer", ["test-1"])
+        ("peer", ["test-1"]),
+        ("same", []),
     ]
+    assert reads == ["/work", "/another-checkout", "/unrelated", "/gone"]
+    with pytest.raises(agents.AgentError, match="project"):
+        list(agents.peers(None, gone))
 
 
 def test_owner_jobs_checked_across_projects(monkeypatch):

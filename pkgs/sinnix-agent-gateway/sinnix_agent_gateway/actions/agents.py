@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from argparse import Namespace
+from functools import partial
 from typing import Literal
 
 import anyio
@@ -81,6 +81,9 @@ class StartInput(MutationControls):
 async def _call(fn, *args):
     try:
         return await anyio.to_thread.run_sync(fn, *args)
+    except agents.LaunchError as exc:
+        # The owner may be live. Preserve the gateway's uncertain-write receipt.
+        raise ProtocolError("owner_failed", str(exc)) from exc
     except (ValueError, KeyError) as exc:
         raise ProtocolError("invalid_request", str(exc)) from exc
     except (OSError, subprocess.CalledProcessError) as exc:
@@ -98,27 +101,20 @@ async def _peek(runtime, inp):
 
 
 async def _start(runtime, inp):
-    if (
-        not inp.brief.strip()
-        or sum(v is not None for v in (inp.bead, inp.label, inp.parent)) > 1
-    ):
-        raise ProtocolError(
-            "invalid_request",
-            "Supply a scope brief and at most one of bead, label or parent",
-        )
     root = await _call(lambda: runtime.jobs.config.catalog().get(inp.project).root)
-    args = Namespace(
-        names=[inp.name],
-        harness=inp.harness,
-        model=inp.model,
-        bead=inp.bead,
-        label=inp.label,
-        parent=inp.parent,
-        brief=inp.brief,
-        interactive=False,
-        resume=None,
+    rows = await _call(
+        partial(
+            agents.start,
+            root,
+            [inp.name],
+            harness=inp.harness,
+            model=inp.model,
+            bead=inp.bead,
+            label=inp.label,
+            parent=inp.parent,
+            brief=inp.brief,
+        )
     )
-    rows = await _call(agents.start, args, root)
     return Terminal.model_validate(rows[0])
 
 

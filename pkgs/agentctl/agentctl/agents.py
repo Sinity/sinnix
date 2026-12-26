@@ -23,6 +23,10 @@ class AgentError(ValueError):
     pass
 
 
+class LaunchError(RuntimeError):
+    """The terminal may already exist. Inspect it before retrying."""
+
+
 PATH_KINDS = ("repo", "home", "analysis", "note", "history", "instructions")
 
 
@@ -153,6 +157,17 @@ def _tail_records(path: Path):
                 yield record
 
 
+def _user_texts(record):
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        yield content
+    elif isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                yield part["text"]
+
+
 def _claude_turn(record) -> str | None:
     """Whether a Claude Code record ends a turn ("idle"), belongs to one in
     progress ("active"), or says neither (None)."""
@@ -168,13 +183,11 @@ def _claude_turn(record) -> str | None:
     if kind == "assistant":
         return "active"
     if kind == "user":
-        content = (record.get("message") or {}).get("content")
-        if isinstance(content, list):
-            texts = [part.get("text", "") for part in content if isinstance(part, dict)]
-        else:
-            texts = [content if isinstance(content, str) else ""]
         # An interrupted turn ends with this message and nothing after it.
-        if any(text.startswith("[Request interrupted by user") for text in texts):
+        if any(
+            text.startswith("[Request interrupted by user")
+            for text in _user_texts(record)
+        ):
             return "idle"
         return "active"
     return None
@@ -631,41 +644,25 @@ def claude_transcript(ref: str | None) -> Path | None:
     return next(iter(sorted((home / "projects").glob(f"*/{native}.jsonl"))), None)
 
 
-def began(ref: str | None, owner: str, since: int | None) -> bool:
-    """Whether the owner's own transcript holds its brief, given after `since`.
-
-    The CLI writes a user message when the session actually takes the
-    prompt; a terminal that is merely running proves nothing.
-    """
+def began(ref: str | None, owner: str, since: float | None) -> bool:
+    """Only a dated user brief from this launch acknowledges a Claude start."""
     path = claude_transcript(ref)
     if path is None:
         return False
-    marker = f"independent engineering owner {owner},"
+    marker = f"You are independent engineering owner {owner},"
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        for record in _tail_records(path):
+            if record.get("type") != "user" or not _claude_turn(record):
+                continue
+            if not next(_user_texts(record), "").startswith(marker):
+                continue
+            try:
+                moment = datetime.fromisoformat(record["timestamp"]).timestamp()
+            except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                continue
+            return since is None or moment >= since
     except OSError:
-        return False
-    for line in lines:
-        if '"type":"user"' not in line.replace(" ", ""):
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        content = (record.get("message") or {}).get("content")
-        if isinstance(content, list):
-            content = " ".join(
-                part.get("text", "") for part in content if isinstance(part, dict)
-            )
-        if not isinstance(content, str) or marker not in content:
-            continue
-        stamp = record.get("timestamp")
-        try:
-            moment = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
-        except (AttributeError, ValueError):
-            moment = None
-        if since is None or moment is None or moment >= since - 5:
-            return True
+        pass
     return False
 
 
@@ -724,7 +721,7 @@ def state(
         ):
             return "reconnecting"
         return "unknown" if current is None else "working"
-    if item["scope"] == "interactive":
+    if item["scope"] in ("interactive", "resume"):
         return "interactive"
     age = (now or time.time()) - (item.get("created") or 0)
     if item["harness"] == "claude" and began(
@@ -738,16 +735,17 @@ def state(
     return "not identified"
 
 
-def prompt(args, owner):
-    if args.interactive:
+def prompt(owner, selection, brief):
+    kind, _, value = selection.partition("=")
+    if kind in ("interactive", "resume"):
         return ""
-    if args.bead:
+    if kind == "bead":
         scope = (
-            f"Own {args.bead}. Check its current scope and prerequisites with bd show. "
-            f"Use bd update {args.bead} --claim before editing. Stop if another owner holds it."
+            f"Own {value}. Check its current scope and prerequisites with bd show. "
+            f"Use bd update {value} --claim before editing. Stop if another owner holds it."
         )
-    elif args.label or args.parent:
-        flag = "--label " + args.label if args.label else "--parent " + args.parent
+    elif kind in ("label", "parent"):
+        flag = f"--{kind} {value}"
         scope = (
             f"Work only in the Beads selection {flag}. For each new outcome run "
             f"bd ready {flag} --unassigned --claim --json. Inspect the returned issue. "
@@ -769,18 +767,14 @@ def prompt(args, owner):
         "on the owning beads and release claims you cannot advance. Report the outcome. "
         "Only when your assignment is finished and safe to exit, end your final answer with a separate "
         f"line exactly: Finished {owner}. Never use that line while waiting for follow-up or background work."
-        + ("\n\nOperator brief\n" + args.brief if args.brief else "")
+        + ("\n\nOperator brief\n" + brief if brief else "")
     )
 
 
-def launch(args, owner, root):
-    harness, ref = args.harness or "claude", ""
-    if args.resume:
-        origin, _, native = args.resume.partition(":")
-        harness = {"codex": "codex", "claude-code": "claude"}.get(origin)
-        if not harness or str(uuid.UUID(native)) != native:
-            raise ValueError("resume requires codex:UUID or claude-code:UUID")
-        ref = args.resume
+def launch(owner, root, *, selection, brief, harness, model, resume):
+    ref = resume or ""
+    if resume:
+        native = resume.partition(":")[2]
         argv = [harness, "--resume" if harness == "claude" else "resume", native]
     elif harness == "claude":
         native = str(uuid.uuid4())
@@ -792,28 +786,13 @@ def launch(args, owner, root):
         # A shared app-server can run this owner's commands with the actor
         # and terminal environment of whichever owner first started it.
         argv.insert(1, "--no-daemon")
-    if args.model:
-        argv += ["--model", args.model]
-    if args.resume:
-        message = prompt(args, owner) if args.brief else ""
-    else:
-        message = prompt(args, owner)
+    if model:
+        argv += ["--model", model]
+    message = prompt(owner, selection, brief)
     if message:
         argv += ["--", message + "\n"]
     # The user manager supplies the desktop environment. In particular, never
     # pass along a calling agent's identity, temp directory or job lifetime.
-    selection = next(
-        (
-            f"{key}={getattr(args, key)}"
-            for key in ("bead", "parent", "label")
-            if getattr(args, key)
-        ),
-        "resume"
-        if args.resume and not message
-        else "interactive"
-        if args.interactive
-        else "brief",
-    )
     unit = PREFIX + owner
     cmd = [
         "systemd-run",
@@ -867,10 +846,11 @@ def launch(args, owner, root):
         "@scope",
         selection,
     ]
+    submitted = time.time()
     subprocess.run(cmd, check=True)
     for _ in range(60):
         if socket(owner).is_socket() and (row := metadata(owner)) and row["scope"]:
-            return row
+            return acknowledge(row, since=submitted) if message else row
         time.sleep(0.05)
     raise RuntimeError(
         f"terminal unconfirmed, check systemctl --user status {unit} before retrying"
@@ -908,62 +888,112 @@ def identify():
     )
 
 
+def _project_ids(config):
+    """Resolve each checkout once per command, even if a peer has vanished."""
+
+    @cache
+    def lookup(cwd):
+        try:
+            return resolve_project(config, cwd).project_id
+        except (OSError, ValueError):
+            return None
+
+    return lookup
+
+
 def peers(config, item):
     """Use the project ID across checkouts, including concurrent launches."""
-    project = resolve_project(config, item["cwd"]).project_id
-    others = []
-    for row in inventory():
-        if row["owner"] == item["owner"]:
-            continue
-        try:
-            if resolve_project(config, row["cwd"]).project_id == project:
-                others.append(row)
-        except (OSError, ValueError):
-            continue
-    yield from listing(rows=others)
-
-
-def start(args, root):
-    if not any(
-        (
-            args.bead,
-            args.label,
-            args.parent,
-            (args.brief or "").strip(),
-            args.interactive,
-            args.resume,
+    lookup = _project_ids(config)
+    project = lookup(item["cwd"])
+    if project is None:
+        raise AgentError("cannot identify this terminal's project")
+    yield from listing(
+        rows=(
+            row
+            for row in inventory()
+            if row["owner"] != item["owner"] and lookup(row["cwd"]) == project
         )
-    ):
+    )
+
+
+def start(
+    root,
+    names,
+    *,
+    brief=None,
+    harness=None,
+    model=None,
+    bead=None,
+    label=None,
+    parent=None,
+    interactive=False,
+    resume=None,
+):
+    """Validate one launch for the CLI and gateway before starting any owner."""
+    choices = [
+        (key, value)
+        for key, value in (("bead", bead), ("label", label), ("parent", parent))
+        if value is not None
+    ]
+    if len(choices) + interactive + (resume is not None) > 1:
+        raise AgentError(
+            "choose only one of bead, label, parent, interactive or resume"
+        )
+    if brief is not None and not brief.strip():
+        raise AgentError("the brief cannot be blank")
+    if harness not in (None, "claude", "codex"):
+        raise AgentError("choose claude or codex")
+    if not names or len(set(names)) != len(names):
+        raise AgentError("use distinct owner names")
+    for owner in names:
+        name(owner)
+    if len(names) > 1 and not (label or parent):
+        raise AgentError("multiple owners require a shared --label or --parent")
+    if choices:
+        key, value = choices[0]
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]*", value):
+            raise AgentError("invalid Beads selection")
+        selection = f"{key}={value}"
+        subprocess.run(["bd", "where"], cwd=root, stdout=subprocess.DEVNULL, check=True)
+    elif interactive:
+        if brief:
+            raise AgentError("--interactive takes no brief")
+        selection = "interactive"
+    elif resume is not None:
+        if harness:
+            raise AgentError("--resume selects its harness")
+        origin, _, native = resume.partition(":")
+        harness = {"codex": "codex", "claude-code": "claude"}.get(origin)
+        try:
+            valid = harness and str(uuid.UUID(native)) == native
+        except ValueError:
+            valid = False
+        if not valid:
+            raise AgentError("resume requires codex:UUID or claude-code:UUID")
+        selection = "brief" if brief else "resume"
+    elif brief:
+        selection = "brief"
+    else:
         raise AgentError(
             "specify --brief, --bead, --label, --parent, --resume or --interactive"
         )
-    if len(args.names) > 1 and not (args.label or args.parent):
-        raise AgentError("multiple owners require a shared --label or --parent")
-    if not args.names or len(set(args.names)) != len(args.names):
-        raise AgentError("use distinct owner names")
-    for owner in args.names:
-        name(owner)
-    if (args.interactive and args.brief) or (args.resume and args.harness):
-        raise AgentError("--interactive takes no brief, --resume selects its harness")
-    selection = next(
-        (v for v in (args.label, args.bead, args.parent) if v is not None), None
-    )
-    if selection is not None:
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]*", selection):
-            raise AgentError("invalid Beads selection")
-        subprocess.run(["bd", "where"], cwd=root, stdout=subprocess.DEVNULL, check=True)
     for row in inventory():
-        if row["owner"] in args.names or (
-            args.resume and args.resume == row["session"]
-        ):
+        if row["owner"] in names or (resume and resume == row["session"]):
             raise AgentError("already running, use agentctl attach " + row["owner"])
     rows = []
-    for owner in args.names:
+    for owner in names:
         try:
-            row = launch(args, owner, root)
-            if not args.interactive and (args.brief or not args.resume):
-                acknowledge(row)
-            rows.append(row)
+            rows.append(
+                launch(
+                    owner,
+                    root,
+                    selection=selection,
+                    brief=brief,
+                    harness=harness or "claude",
+                    model=model,
+                    resume=resume,
+                )
+            )
         except (
             OSError,
             ValueError,
@@ -975,7 +1005,7 @@ def start(args, root):
                 if isinstance(error, subprocess.CalledProcessError)
                 else str(error)
             )
-            raise AgentError(
+            raise LaunchError(
                 f"{owner}: {reason}. Inspect agentctl ls before retrying"
             ) from error
     return rows
@@ -984,37 +1014,36 @@ def start(args, root):
 ACKNOWLEDGE_SECONDS = 90
 
 
-def acknowledge(row, *, deadline: float = ACKNOWLEDGE_SECONDS, poll: float = 1.0):
-    """Return once the owner's session has begun on its brief.
-
-    A Claude owner's transcript must record the brief. A Codex owner has no
-    session ID until it identifies, so only its screen is checked. A prompt
-    on screen is reported, never answered.
-    """
+def acknowledge(
+    row, *, since=None, deadline: float = ACKNOWLEDGE_SECONDS, poll: float = 1.0
+):
+    """Follow this pane only. Codex publishes its native ID at identify."""
     owner = row["owner"]
-    started = time.monotonic()
-    end = started + deadline
+    end = time.monotonic() + (
+        min(deadline, 10) if row["harness"] == "codex" else deadline
+    )
     while True:
-        try:
-            text = screen(owner)
-        except (AgentError, subprocess.CalledProcessError) as error:
-            raise RuntimeError(
-                f"the terminal ended before starting: {error}"
-            ) from error
+        current = metadata(owner)
+        if not current or any(
+            current[k] != row[k] for k in ("pid", "created", "harness")
+        ):
+            raise RuntimeError("the terminal ended or was replaced before starting")
+        text = screen(owner)
         if kind := waiting_prompt(text):
             raise RuntimeError(
-                f"the session is waiting at a {kind} prompt and has not received "
-                f"its brief; agentctl attach {owner} to decide, then resume it "
-                f"with --brief"
+                f"the session is waiting at a {kind} prompt. The operator can decide "
+                f"with agentctl attach {owner}"
             )
-        if row["harness"] == "claude":
-            if began(row["session"], owner, row.get("created")):
-                row["state"] = "started"
-                return row
-        elif time.monotonic() - started >= min(deadline, 10):
-            row["state"] = "starting"
-            return row
-        if time.monotonic() >= end:
+        if current["harness"] == "codex":
+            if current["identified"] and current["session"]:
+                return dict(current, state="started")
+            if time.monotonic() >= end:
+                return dict(current, state="starting")
+        elif began(
+            current["session"], owner, since if since is not None else row["created"]
+        ):
+            return dict(current, state="started")
+        elif time.monotonic() >= end:
             raise RuntimeError(
                 f"the session has not started on its brief after {deadline:.0f}s; "
                 f"agentctl peek {owner}"
@@ -1024,11 +1053,14 @@ def acknowledge(row, *, deadline: float = ACKNOWLEDGE_SECONDS, poll: float = 1.0
 
 def screen(owner):
     name(owner)
-    if not metadata(owner):
-        raise AgentError("no such terminal, see agentctl ls")
-    return subprocess.run(
-        [*tmux(owner), "capture-pane", "-p"], check=True, capture_output=True, text=True
-    ).stdout.rstrip()
+    result = subprocess.run(
+        [*tmux(owner), "capture-pane", "-p"], capture_output=True, text=True
+    )
+    if result.returncode:
+        if not metadata(owner):
+            raise AgentError("no such terminal, see agentctl ls")
+        result.check_returncode()
+    return result.stdout.rstrip()
 
 
 SHORTCUTS = ("start", "ls", "peek", "attach", "watch")
@@ -1188,7 +1220,18 @@ def dispatch(args, config, out):
                 text += "\nProject peers\n" + render_listing(row["peers"])
             out.read(row, text)
         elif action == "start":
-            rows = start(args, project_root(config, args.project))
+            rows = start(
+                project_root(config, args.project),
+                args.names,
+                brief=args.brief,
+                harness=args.harness,
+                model=args.model,
+                bead=args.bead,
+                label=args.label,
+                parent=args.parent,
+                interactive=args.interactive,
+                resume=args.resume,
+            )
             out.read(
                 rows,
                 "\n".join(
@@ -1207,11 +1250,9 @@ def dispatch(args, config, out):
         elif action in ("list", "ls"):
             rows = list(listing(quick=args.quick))
             if out.as_json:
+                lookup = _project_ids(config)
                 for row in rows:
-                    try:
-                        row["project"] = resolve_project(config, row["cwd"]).project_id
-                    except (OSError, ValueError):
-                        row["project"] = None
+                    row["project"] = lookup(row["cwd"])
             out.read(rows, render_listing(rows))
         elif action == "peek":
             content = screen(args.name)

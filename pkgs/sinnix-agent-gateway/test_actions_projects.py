@@ -988,7 +988,8 @@ def test_change_requires_matching_preconditions_and_echoes_new_state(
     assert unknown["error"]["code"] == "invalid_request"
 
 
-def test_context_composes_orientation_and_triage(tmp_path: Path) -> None:
+def test_context_composes_orientation_and_triage(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
     config, project, _ = fixture(tmp_path)
     server = create_server(config)
     (project / "README.md").write_text("dirty\n")
@@ -1016,6 +1017,10 @@ def test_context_composes_orientation_and_triage(tmp_path: Path) -> None:
         {"target": {"ref": "sinnix://projects/fixture"}, "intent": "project.triage"},
     )
     for context in (orientation, triage):
+        owners = next(row for row in context["components"] if row["name"] == "owners")
+        assert owners["status"] == "unavailable" and not owners["coverage"]["complete"]
+        assert "XDG_RUNTIME_DIR" in owners["reason"]
+        assert context["availability"] == "degraded"
         resource = anyio.run(server.read_resource, context["snapshot_ref"])
         stored = json.loads(list(resource)[0].content)["rows"][0]
         assert stored["intent"] == context["intent"]
