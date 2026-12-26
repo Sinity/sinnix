@@ -21,8 +21,18 @@ running. Work leaves existing keyboard shortcuts and personal capture alone.
 
 Click the activity indicator or press **Super + I** to open the overview.
 The fraction counts working owners out of all owners. The bell counts
-owners needing review plus failures in the last 15 minutes. Q counts queued
+owners needing review plus failures in the last 15 minutes. **wait** counts queued
 and waiting jobs. A plus marks an incomplete queue reading.
+
+Click **to review** for just the owners needing attention. **Show all**
+includes the rest. The overview's **Logs** beside a failure opens that
+attempt directly. The failure count opens recent results, failures first.
+
+In **Owners**, **Jobs** or **Recent results**, type to filter across all
+pages. Words can match in any order. When one verified row remains,
+press **Enter** to watch the owner or open the job logs. **Clear** resets
+both the search and the attention filter. **Previous** on the first page
+wraps to the last page.
 
 **Owners** shows assignments and recent events. **Watch** opens the selected
 process read-only. Where an explicit wait identifies one job, **Job logs**
@@ -38,7 +48,7 @@ by invocation so a later run under the same name cannot replace it.
 The overview shows available RAM and free space on the development NVMe
 and Realm. **Health** adds total RAM and free root space. Stall percentages
 are Linux PSI “some” averages over ten seconds. Memory stalls of 10% or more
-highlight the row. A failed overview refresh marks retained data stale and
+highlight the RAM percentage. A failed overview refresh marks retained data stale and
 disables Watch, Logs and Journal until readings recover.
 
 The two percentages show each provider's lowest recently observed remaining

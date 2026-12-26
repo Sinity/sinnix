@@ -32,7 +32,7 @@ function update()
     work.owners and (work.working .. "/" .. #work.owners .. " active   ·   " .. (work.attention or 0) .. " need attention") or "Owners unavailable",
     (work.attention or 0) > 0 and work.owners and work.owners[1].title or "Super + W   ·   Find work",
     work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable",
-    (work.failures or 0) .. " failed in 15m   ·   Q = queued or waiting",
+    (work.failures or 0) .. " failed in 15m   ·   Waiting includes queued jobs",
     snapshot.resources or "Pressure unavailable",
     "Free   ·   NVMe " .. (r.fast or "?") .. "   ·   Realm " .. (r.realm or "?"),
     "Observed   " .. (snapshot.time or "—"),
@@ -48,9 +48,11 @@ function update()
     ui.glyph({ name = waiting > 0 and "bell" or "activity", color = tint }),
     ui.label({ text = snapshot.stale and "Stale" or (work.owners and (work.working .. "/" .. #work.owners) or "?")
       .. (waiting > 0 and (" !" .. waiting) or "")
-      .. (work.jobs and (" Q" .. work.queued .. (work.partial and "+" or "")) or " Q?"), color = "on_surface", fontWeight = "bold" }),
-    ui.label({ text = "Codex " .. (snapshot.stale and "?" or limit(codex)), color = "on_surface" }),
-    ui.label({ text = "Claude " .. (snapshot.stale and "?" or limit(claude)), color = "on_surface" }),
+      .. (work.jobs and ("  " .. work.queued .. (work.partial and "+" or "") .. " wait") or " Jobs ?"), color = "on_surface", fontWeight = "bold" }),
+    ui.column({ gap = 0 }, {
+      ui.label({ text = "Codex  " .. (snapshot.stale and "?" or limit(codex)), color = "on_surface", fontSize = 12 }),
+      ui.label({ text = "Claude " .. (snapshot.stale and "?" or limit(claude)), color = "on_surface", fontSize = 12 }),
+    }),
   }))
 end
 

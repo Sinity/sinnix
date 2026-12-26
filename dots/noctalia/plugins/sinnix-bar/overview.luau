@@ -100,9 +100,11 @@ local sources = {
 }
 local page = nil
 local offset = 1
+local filter = ""
+local review = false
 local selected
-local function selectPage(name)
-  offset = 1
+local function selectPage(name, alertsOnly)
+  offset, filter, review = 1, "", alertsOnly == true
   page = name
   if name == "Quota" then readApi() end
   render()
@@ -221,18 +223,26 @@ local function frame(content)
   })
 end
 
+local function dispatch(row)
+  if data.stale or not row.id or row.id == "" then return end
+  panel.close()
+  if not noctalia.runAsync({"sinnix-desktop-session", "work", row.id}) then
+    noctalia.notifyError("Could not open work")
+  end
+end
+
 local function link(row, owner)
   if data.stale then return label("Stale", "error", 15) end
   if not row.id or row.id == "" then return label("Unverified", "on_surface_variant", 15) end
   return action(owner and "Watch" or "Logs",
     (owner and "Read only · Ctrl-b d to detach" or "Open this attempt") .. "\n" .. row.subtitle,
-    { "sinnix-desktop-session", "work", row.id })
+    function() dispatch(row) end)
 end
 
 local function entry(row, owner, compact)
   local limit = compact and 34 or 76
   local actions = {link(row, owner)}
-  if owner and row.job and row.job ~= "" and not data.stale and not compact then
+  if owner and row.job and row.job ~= "" and not data.stale then
     table.insert(actions, 1, action("Job logs", row.waiting, {"sinnix-desktop-session", "work", row.job}))
   end
   if owner and not compact and row.tasks and #row.tasks > 1 then
@@ -242,9 +252,12 @@ local function entry(row, owner, compact)
       render()
     end))
   end
-  local title = compact and row.operation or row.title
+  local title = short(row.title, compact and (row.job and 21 or 29) or (row.job and 47 or 58))
+  if not owner and row.operation and row.phase then
+    title = if compact then short(row.operation, 29) else short(row.operation, 46) .. " · " .. row.phase
+  end
   local rows = {
-    line({ label(short(title, compact and 29 or (row.job and 47 or 58)), row.alert and "error" or "primary", 17), ui.row({gap = 6}, actions) }),
+    line({label(title, row.alert and "error" or "primary", 17), ui.row({gap = 6}, actions)}),
   }
   if owner then
     table.insert(rows, label(short(row.assignment or row.subtitle, limit + 4), "on_surface", 16))
@@ -254,8 +267,11 @@ local function entry(row, owner, compact)
   if compact and not owner and row.phase ~= "running" then
     activity = row.phase == "waiting" and row.reason or ((row.phase or "?") .. " · " .. (row.reason or activity))
   end
+  if not compact and not owner and row.phase == "running" and row.progress and row.subtitle:sub(-#row.progress) == row.progress then
+    activity = row.progress .. "   ·   " .. row.subtitle:sub(1, -(#row.progress + 1)):gsub(" · $", "")
+  end
   if not compact and row.waiting then activity = row.waiting .. "   ·   " .. activity end
-  table.insert(rows, label(short(activity, limit + 6), "on_surface_variant", 15))
+  table.insert(rows, label(short(activity, compact and 38 or 80), "on_surface", 16))
   return ui.column({ gap = 3 }, rows)
 end
 
@@ -285,6 +301,19 @@ local function workPage(work)
     end
     items = ordered
   end
+  local total = #items
+  if filter ~= "" or review then
+    local matches = {}
+    for _, row in ipairs(items) do
+      local text = table.concat({row.title, row.subtitle or "", row.state or "", row.waiting or ""}, " "):lower()
+      local include = not review or row.alert
+      for word in filter:lower():gmatch("%S+") do
+        if not text:find(word, 1, true) then include = false break end
+      end
+      if include then table.insert(matches, row) end
+    end
+    items = matches
+  end
   local size = owners and 3 or 4
   local pages = math.max(1, math.ceil(#items / size))
   offset = math.clamp(offset, 1, pages)
@@ -292,9 +321,15 @@ local function workPage(work)
     offset = (offset - 1 + n) % pages + 1
     render()
   end
-  local title = owners and (work.owners and #items .. " owners   ·   Quiet after 5 min" or "Owners unavailable")
+  local title = owners and (work.owners and total .. " owners   ·   Quiet after 5 min" or "Owners unavailable")
     or (results and ("Recent results   ·   " .. (work.omitted or 0) .. " omitted") or jobsTitle(work))
   local controls = { label(title, "primary", 17) }
+  if owners and work.owners and (review or (work.attention or 0) > 0) then
+    table.insert(controls, action(review and "Show all" or (work.attention .. " to review"), "Toggle owners needing attention", function()
+      review, offset = not review, 1
+      render()
+    end, review and "primary" or "outline"))
+  end
   if not owners and work.jobs then
     table.insert(controls, results and tab("Jobs", "Active jobs") or tab("Results", "Recent results"))
   end
@@ -307,13 +342,34 @@ local function workPage(work)
   end
   local rows = {line(controls)}
   if #items == 0 then
-    table.insert(rows, label(owners and (work.owners and "No owners" or "Refresh to retry") or
-      (not work.jobs and "Jobs unavailable · Refresh to retry" or results and "No recent results" or "No active jobs")))
+    local empty = if owners then (work.owners and "No owners" or "Owners unavailable · Refresh to retry")
+      elseif not work.jobs then "Jobs unavailable · Refresh to retry"
+      elseif results then "No recent results" else "No active jobs"
+    table.insert(rows, label(total > 0 and "No matches" or empty))
   end
   for i = (offset - 1) * size + 1, math.min(offset * size, #items) do
     table.insert(rows, card({entry(items[i], owners)}))
   end
-  return ui.column({ gap = 10 }, rows)
+  if total > 0 or filter ~= "" or review then
+    local unique = #items == 1 and items[1]
+    local ready = unique and unique.id and unique.id ~= "" and not data.stale
+    table.insert(rows, line({
+      ui.input({
+        key = review and "find-review" or "find-" .. page, width = 560, focus = true, value = filter,
+        placeholder = owners and "Filter by owner, task or state" or "Filter by job, owner or phase",
+        onChange = function(value)
+          filter, offset = value, 1
+          render()
+        end,
+        onSubmit = function()
+          if ready then dispatch(unique) end
+        end,
+      }),
+      label(ready and (owners and "Enter to watch" or "Enter for logs") or (#items .. " of " .. total), "primary", 15),
+      action("Clear", "Reset filters", function() selectPage(page) end),
+    }))
+  end
+  return ui.column({ gap = 8 }, rows)
 end
 
 local function allowance(name, item)
@@ -325,7 +381,12 @@ local function allowance(name, item)
 end
 
 local function pressure(r)
-  return "10s stalls   CPU " .. (r.cpu or "?") .. "%   RAM " .. (r.memory or "?") .. "%   I/O " .. (r.io or "?") .. "%"
+  return ui.row({ gap = 18, align = "center" }, {
+    label("Stalls · 10s", "on_surface_variant", 15),
+    label("CPU " .. (r.cpu or "?") .. "%", "on_surface", 16),
+    label("RAM " .. (r.memory or "?") .. "%", (r.memory or 0) >= 10 and "error" or "on_surface", 16),
+    label("I/O " .. (r.io or "?") .. "%", "on_surface", 16),
+  })
 end
 
 local function resources()
@@ -335,17 +396,26 @@ local function resources()
     local item = data[sources[name].key]
     if not item or item.alert ~= false then table.insert(issues, name) end
   end
+  local health = label("Checks clear", "primary", 16)
+  if data.stale then
+    health = label("Last read " .. (data.time or "unknown"), "error", 16)
+  elseif #issues == 1 then
+    local name = issues[1]
+    local item = data[sources[name].key]
+    health = ui.row({ gap = 10, align = "center" }, {
+      label(short(item and item.summary or "Unavailable", 24), "error", 16),
+      tab(name, name),
+    })
+  elseif #issues > 1 then
+    health = label("Check " .. table.concat(issues, " / "), "error", 16)
+  end
   return card({
     line({
       label("RAM   " .. (r.MemAvailable or "?") .. " available", "on_surface", 17),
       label("Free   NVMe " .. (r.fast or "?") .. "   Realm " .. (r.realm or "?"), "on_surface", 16),
       page == "Health" and tab(nil, "Overview") or tab("Health", "Health"),
     }),
-    line({
-      label(pressure(r), (r.memory or 0) >= 10 and "error" or "on_surface_variant", 14),
-      label(data.stale and ("Last read " .. (data.time or "unknown")) or (#issues == 0 and "Checks clear" or "Review   " .. table.concat(issues, " / ")),
-        (data.stale or #issues > 0) and "error" or "primary", 15),
-    }),
+    line({pressure(r), health}),
   })
 end
 
@@ -369,9 +439,16 @@ end
 
 local function home(work, usage)
   local people = {}
-  for i, row in ipairs(work.owners or {}) do
-    if i > 2 then break end
-    table.insert(people, entry(row, true, true))
+  -- Keep one active assignment visible even when the queue starts with several alerts.
+  local owners = work.owners or {}
+  local second = owners[2]
+  local waiting
+  for i, row in ipairs(owners) do
+    if row.waiting and not waiting then waiting = row end
+    if i > 1 and row.state == "working" and second.state ~= "working" then second = row end
+  end
+  for _, row in ipairs({owners[1], second}) do
+    table.insert(people, card({entry(row, true, true)}))
   end
   if #people == 0 then table.insert(people, label(work.owners and "No current assignments" or "Refresh to retry owner lookup")) end
   local live, failed
@@ -385,16 +462,32 @@ local function home(work, usage)
   local jobs = {
     line({label(jobsTitle(work), "on_surface", 16), tab("Jobs", "Jobs")}),
     live and entry(live, false, true) or label(work.jobs and "No active jobs" or "Refresh to retry job lookup"),
-    line({label(failed and short(failed.operation or failed.title, 25) or "Recent results", failed and "error" or "on_surface_variant", 15),
-      tab("Results", failed and (work.failures .. " failed <15m") or "Results")}),
+    line({label("Recent results", "on_surface", 16),
+      tab("Results", failed and (work.failures .. " failed in 15m") or "Results")}),
     line({label("Systemd   " .. (runs.running or "?") .. " running", "on_surface", 16), tab("Runs", "Runs")}),
   }
+  if waiting and waiting ~= owners[1] and waiting ~= second then
+    local wait = {label(short(waiting.waiting, 27), "primary", 16)}
+    if waiting.job and waiting.job ~= "" and not data.stale then
+      local task = waiting.job:match("^job:(%d+):")
+      table.insert(wait, action(task and ("Logs #" .. task) or "Job logs", waiting.title, {"sinnix-desktop-session", "work", waiting.job}))
+    end
+    table.insert(jobs, 3, line(wait))
+  end
+  if failed then
+    table.insert(jobs, 2, line({
+      label("Failed  " .. short(failed.operation or failed.title, 22), "error", 17),
+      link(failed, false),
+    }))
+  end
   return ui.column({gap = 12}, {
     resources(),
     ui.row({gap = 16}, {
       ui.column({width = 430, gap = 10}, {
-        line({label(count, "on_surface", 19), tab("Work", alerts > 0 and (alerts .. " to review") or "Owners")}),
-        ui.scroll({key = "preview", height = 220, gap = 12}, people),
+        line({label(count, "on_surface", 19), alerts > 0 and action(alerts .. " to review", "Only owners needing attention", function()
+          selectPage("Work", true)
+        end, "primary") or tab("Work", "Owners")}),
+        ui.scroll({key = "preview", height = 252, gap = 10}, people),
       }),
       ui.column({width = 430, gap = 10}, {
         card(jobs),
@@ -498,7 +591,7 @@ readApi = function()
 end
 
 function onOpen(context)
-  offset = 1
+  offset, filter, review = 1, "", false
   page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Runs" or context == "Quota" or context == "Health" or sources[context] then context else nil
   question, answer, request = "", {}, nil
   open = true
