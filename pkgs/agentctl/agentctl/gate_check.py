@@ -12,9 +12,12 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
+import tomllib
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -41,7 +44,16 @@ def clone(repository, root, commit):
     # A private clone has neither a shared index nor ignored files from an
     # earlier run. Its whole lifetime is owned by the queue unit's scratch.
     subprocess.run(
-        ["git", "clone", "--shared", "--no-checkout", "--quiet", "--", repository, root],
+        [
+            "git",
+            "clone",
+            "--shared",
+            "--no-checkout",
+            "--quiet",
+            "--",
+            repository,
+            root,
+        ],
         check=True,
         stdout=sys.stderr,
     )
@@ -96,7 +108,6 @@ def xtask(root, environment, status, *command):
             "cargo",
             "run",
             "--locked",
-            "--quiet",
             "-p",
             "xtask",
             "--",
@@ -146,7 +157,10 @@ def run_failed(root, environment, reports, commit, name):
     )
     environment.pop("DEVKIT_TEST_BASE", None)
     code = xtask(
-        root, environment, Path(environment["AGENTCTL_SCRATCH"]) / f"{name}.status", "test"
+        root,
+        environment,
+        Path(environment["AGENTCTL_SCRATCH"]) / f"{name}.status",
+        "test",
     )
     if (
         code is None
@@ -159,6 +173,43 @@ def run_failed(root, environment, reports, commit, name):
 
 def names(tests):
     return sorted(f"{suite} {name}" for suite, name in tests)
+
+
+def registry_key(root, seeder, inputs):
+    """Allow only a coordinated revision bump of a non-flake Git source."""
+    try:
+        lock = json.loads((root / "flake.lock").read_bytes())
+        cargo = tomllib.loads((root / "Cargo.lock").read_text())
+        pins = {}
+        for node in lock["nodes"].values():
+            if node.get("flake") is False and node["locked"]["type"] == "github":
+                pin = node["locked"]
+                pins[f"git+https://github.com/{pin['owner']}/{pin['repo']}"] = pin
+        matched = set()
+        for package in cargo["package"]:
+            source, _, rev = package.get("source", "").rpartition("#")
+            url = source.partition("?")[0]
+            if (
+                url in pins
+                and rev == pins[url]["rev"]
+                and re.fullmatch("[0-9a-f]{40}", rev)
+            ):
+                package["source"] = source + "#<pin>"
+                matched.add(url)
+        if not matched:
+            return None
+        for url in matched:
+            for field in ("rev", "narHash", "lastModified"):
+                del pins[url][field]
+        other = [
+            line
+            for line in inputs.splitlines()
+            if line.split("\t")[-1] not in ("Cargo.lock", "flake.lock")
+        ]
+        material = json.dumps([seeder, other, lock, cargo], sort_keys=True)
+        return hashlib.sha256(material.encode()).hexdigest()
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def dependency_seed(root, target, *, publish=False):
@@ -189,7 +240,8 @@ def dependency_seed(root, target, *, publish=False):
             fcntl.flock(guard, fcntl.LOCK_EX if publish else fcntl.LOCK_SH)
             seed = cache / "target"
             ready = cache / "ready"
-            match = ready.is_file() and ready.read_text().strip() == key
+            keys = ready.read_text().splitlines() if ready.is_file() else []
+            match = keys[:1] == [key]
             if publish and not match:
                 # A killed publisher leaves an unusable seed, never a partial hit.
                 ready.unlink(missing_ok=True)
@@ -199,14 +251,25 @@ def dependency_seed(root, target, *, publish=False):
                 count = subprocess.check_output(
                     [seeder, "--seed-dependencies", target, seed], cwd=root, text=True
                 ).strip()
-                ready.write_text(key)
+                registry = registry_key(root, seeder, inputs)
+                ready.write_text(key + ("\n" + registry if registry else ""))
                 print(f"gate: saved {count} dependency units", file=sys.stderr)
-            elif match and not publish:
+            elif not publish and keys:
+                if not match and keys[1:] != [registry_key(root, seeder, inputs)]:
+                    return
                 # Only expose a completely copied target to Cargo.
                 staging = target.with_name("seed")
-                subprocess.run(
-                    ["cp", "-a", "--reflink=always", "--", seed, staging], check=True
-                )
+                if match:
+                    subprocess.run(
+                        ["cp", "-a", "--reflink=always", "--", seed, staging],
+                        check=True,
+                    )
+                else:
+                    staging.mkdir()
+                    count = subprocess.check_output(
+                        [seeder, "--seed-registry", seed, staging], cwd=root, text=True
+                    ).strip()
+                    print(f"gate: selected {count} registry units", file=sys.stderr)
                 staging.rename(target)
                 print("gate: restored dependency units", file=sys.stderr)
     except (OSError, subprocess.CalledProcessError) as error:
@@ -214,6 +277,7 @@ def dependency_seed(root, target, *, publish=False):
 
 
 def check(repository, commit, tree, lock, base, junit):
+    started = time.monotonic()
     scratch = Path(os.environ["AGENTCTL_SCRATCH"])
     root = scratch / "source"
     clone(repository, root, commit)
@@ -235,12 +299,20 @@ def check(repository, commit, tree, lock, base, junit):
     if base:
         environment["DEVKIT_TEST_BASE"] = base
         dependency_seed(root, scratch / "target")
+    prepared = time.monotonic()
     code = xtask(root, environment, scratch / "check.status", "check")
+    checked = time.monotonic()
     identity(root, commit, tree, lock)
     if code is None:
         raise ValueError("locked check did not complete")
     if base and code == 0:
         dependency_seed(root, scratch / "target", publish=True)
+    print(
+        f"gate: checkout and seed {prepared - started:.2f}s, "
+        f"locked shell and cargo run {checked - prepared:.2f}s, "
+        f"identity and seed publication {time.monotonic() - checked:.2f}s",
+        file=sys.stderr,
+    )
     passed_alone, preexisting = set(), set()
     failed = test_results(reports)[1] if code and base else set()
     if failed:

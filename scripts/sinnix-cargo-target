@@ -37,7 +37,7 @@ cargo_needs_target() {
 }
 
 usage() {
-  echo "usage: sinnix-cargo-target [--seed-dependencies SOURCE DEST | --select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune-incremental TARGET]" >&2
+  echo "usage: sinnix-cargo-target [--seed-dependencies SOURCE DEST | --seed-registry SOURCE DEST | --select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune-incremental TARGET]" >&2
   exit 2
 }
 
@@ -256,9 +256,14 @@ seed_target() {
 # A warm target can still contain workspace units removed on another branch.
 # Require a dependency name in both generated locks, with no local namesake.
 dependency_packages() {
-  awk '
+  awk -v registry_only="${3:-0}" '
     /^name = / { name = $3; gsub(/"/, "", name); total[name]++ }
-    /^source = "(registry|git)\+/ { external[name]++; seen[name, ARGIND] = 1 }
+    /^source = "(registry|git)\+/ {
+      if (!registry_only || /^source = "registry[+]/) {
+        external[name]++
+        seen[name, ARGIND] = 1
+      }
+    }
     END {
       for (name in external)
         if (external[name] == total[name] && seen[name, 1] && seen[name, 2]) print name
@@ -268,11 +273,14 @@ dependency_packages() {
 
 populate=1
 case "${1:-}" in
---seed-dependencies)
-  # The gate supplies a fresh, private target built from this exact lock.
+--seed-dependencies | --seed-registry)
+  # Across a Git pin change the gate has verified the registry graph.
+  # Exclude every Git name, including mixed registry/Git namesakes.
   [ "$#" -eq 3 ] || usage
   target="$3"
-  packages="$(dependency_packages Cargo.lock Cargo.lock)"
+  registry_only=0
+  if [ "$1" = --seed-registry ]; then registry_only=1; fi
+  packages="$(dependency_packages Cargo.lock Cargo.lock "$registry_only")"
   [ -n "$packages" ] || exit 1
   seed_target "$2" "$packages"
   # A build script may link outside its output tree. Such a seed would

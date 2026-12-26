@@ -143,9 +143,17 @@ from one successful first-pass merge check of the same project. The host
 selector exports only dependency units from the locked build. Workspace
 outputs, incremental state and test reports stay behind. The per-project
 seed under the user Cargo cache is replaced when the lock, root manifest,
-Cargo config, toolchain, Nix inputs or selector changes. Cargo still checks
-freshness. A failed copy starts cold. No check builds in the seed, and checks
-without a base always start with an empty target.
+Cargo config, toolchain, Nix inputs or selector changes. If only a GitHub
+source revision moves together in Cargo.lock and a non-flake flake.lock
+input, the selector can still copy registry units into the new target.
+It excludes every Git and local package name, including mixed sources.
+Cargo still checks freshness. A failed copy starts cold. No check builds
+in the seed, and checks without a base always start with an empty target.
+
+The job log reports checkout and restore, locked shell and Cargo execution,
+and final verification and publication separately. Cargo's first Finished
+line measures xtask bootstrap. A fresh Cargo unit needs no compiler request,
+so zero sccache hits alone says little about dependency reuse.
 
 The landing queue can span host switches. Its development shell leaves
 `agentctl` on the active system path when the package wrapper would otherwise

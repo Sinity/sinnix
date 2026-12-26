@@ -575,9 +575,23 @@ class CargoCache(unittest.TestCase):
         destination.mkdir()
         dep = self.build_unit(source, "dep-0123456789abcdef")
         member = self.build_unit(source, "member-3333333333333333")
+        with (self.checkout / "Cargo.lock").open("a") as lock:
+            for name in ("remote", "mixed"):
+                lock.write(f'[[package]]\nname = "{name}"\nsource = "git+https://example.org"\n')
+            lock.write('[[package]]\nname = "mixed"\nsource = "registry+example"\n')
+        remote = self.build_unit(source, "remote-4444444444444444")
+        mixed = self.build_unit(source, "mixed-5555555555555555")
         command = ["bash", SELECTOR, "--seed-dependencies", source, destination]
         subprocess.run(command, cwd=self.checkout, env=self.env, check=True)
+        registry = self.root / "registry"
+        registry.mkdir()
+        subprocess.run(["bash", SELECTOR, "--seed-registry", destination, registry],
+                       cwd=self.checkout, env=self.env, check=True)
+        for path in remote + mixed:
+            self.assertTrue((destination / path).exists())
+            self.assertFalse((registry / path).exists())
         for path in dep:
+            self.assertEqual((registry / path).read_bytes(), (source / path).read_bytes())
             self.assertEqual((destination / path).read_bytes(), (source / path).read_bytes())
         for path in member:
             self.assertFalse((destination / path).exists())

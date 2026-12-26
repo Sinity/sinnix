@@ -117,7 +117,7 @@ def test_committed_snapshot(config, proposal, tmp_path, monkeypatch, capfd, code
         tmp_path,
         monkeypatch,
         f"""test "$(cat marker)" = committed && test ! -e untracked || exit 31
-test "$*" = "run --locked --quiet -p xtask -- check" || exit 32
+test "$*" = "run --locked -p xtask -- check" || exit 32
 test "$DEVKIT_SCRATCH" = "/dev/shm"
 test "$CARGO_TARGET_DIR" = "$AGENTCTL_SCRATCH/target"
 test "$SCCACHE_CLIENT" = "/fixture/client"
@@ -240,9 +240,7 @@ def test_merge_check_runs_failed_tests_alone_then_at_the_merge_base(
     master = subprocess.check_output(
         ["git", "-C", proposal.project, "rev-parse", "HEAD"], text=True
     ).strip()
-    project, expected = gate.identity(
-        config, proposal.project, proposal.commit, master
-    )
+    project, expected = gate.identity(config, proposal.project, proposal.commit, master)
     assert expected["base"] == master
     fake_shell(
         tmp_path,
@@ -254,11 +252,11 @@ def test_merge_check_runs_failed_tests_alone_then_at_the_merge_base(
 XML
 }
 case "$*" in
-"run --locked --quiet -p xtask -- check")
+"run --locked -p xtask -- check")
   test "$DEVKIT_TEST_BASE" = "$TEST_BASE" && test "$NEXTEST_RETRIES" = 1 || exit 33
   report "<failure/>"
   exit 100 ;;
-"run --locked --quiet -p xtask -- test")
+"run --locked -p xtask -- test")
   test -z "${DEVKIT_TEST_BASE:-}" || exit 34
   grep -q "<failure/>" "$DEVKIT_TEST_RERUN/results.xml" || exit 34
   head=$(git rev-parse HEAD)
@@ -317,7 +315,7 @@ def test_private_dependency_seed(proposal, tmp_path, monkeypatch):
     # The test sandbox has no reflinks.
     copy = tmp_path / "cp"
     copy.write_text(
-        f"#!{sys.executable}\nimport shutil, sys\n" "shutil.copytree(*sys.argv[-2:])\n"
+        f"#!{sys.executable}\nimport shutil, sys\nshutil.copytree(*sys.argv[-2:])\n"
     )
     copy.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
@@ -338,3 +336,53 @@ def test_private_dependency_seed(proposal, tmp_path, monkeypatch):
     seeder.write_text(f"#!{sys.executable}\nraise SystemExit(1)\n")
     gate_check.dependency_seed(root, source, publish=True)
     assert not (cache / "ready").exists()
+
+
+def test_registry_seed_requires_coordinated_pin(proposal, tmp_path, monkeypatch):
+    root = Path(proposal.project)
+    git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=t@example.org"]
+
+    def commit(rev, cargo_rev, checksum="same", toolchain="stable"):
+        pin = dict(
+            type="github",
+            owner="example",
+            repo="dep",
+            rev=rev,
+            narHash=rev,
+            lastModified=1,
+        )
+        nodes = {"dep": {"flake": False, "locked": pin}, "rust": {"rev": toolchain}}
+        (root / "flake.lock").write_text(json.dumps({"nodes": nodes}))
+        (root / "Cargo.lock").write_text(
+            '[[package]]\nname = "dep"\n'
+            f'source = "git+https://github.com/example/dep?branch=main#{cargo_rev}"\n'
+            '[[package]]\nname = "other"\nsource = "registry+example"\n'
+            f'checksum = "{checksum}"\n'
+        )
+        subprocess.run([*git, "add", "Cargo.lock", "flake.lock"], check=True)
+        subprocess.run([*git, "commit", "-qm", "pin"], check=True)
+
+    seeder = tmp_path / "export"
+    seeder.write_text(
+        f"#!{sys.executable}\nimport sys, pathlib\n"
+        '(pathlib.Path(sys.argv[3]) / "mode").write_text(sys.argv[1])\nprint(1)\n'
+    )
+    seeder.chmod(0o700)
+    monkeypatch.setenv("AGENTCTL_GATE_SEEDER", str(seeder))
+    monkeypatch.setenv("AGENTCTL_GATE_CACHE", str(tmp_path / "cache"))
+    old, new = "a" * 40, "b" * 40
+    commit(old, old)
+    gate_check.dependency_seed(root, tmp_path / "build", publish=True)
+    target = tmp_path / "target"
+    for args in [
+        (new, old),
+        (old, new),
+        (new, new, "different"),
+        (new, new, "same", "nightly"),
+    ]:
+        commit(*args)
+        gate_check.dependency_seed(root, target)
+        assert not target.exists()
+    commit(new, new)
+    gate_check.dependency_seed(root, target)
+    assert (target / "mode").read_text() == "--seed-registry"
