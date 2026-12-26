@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QProgressDialog,
     QPushButton,
     QSplitter,
     QTextBrowser,
@@ -37,6 +38,15 @@ from PySide6.QtWidgets import (
 
 def current(r):
     return r["target"] if r["status"] == "Moved" else r["source"]
+
+
+def suggestion(r):
+    if not r["target"]:
+        return "Review only"
+    target = Path(r["target"])
+    if target.name == Path(r["source"]).name:
+        return "→ " + str(target.parent.name or "/") + "/"
+    return target.name
 
 
 def button(layout, label, fn, shortcut=None):
@@ -99,10 +109,12 @@ class Review(QWidget):
         body = QSplitter()
         layout.addWidget(body, 1)
         self.groups = tree(["Collection", "Files"])
+        self.groups.setWordWrap(True)
+        self.groups.setTextElideMode(Qt.TextElideMode.ElideNone)
         body.addWidget(self.groups)
         right = QSplitter(Qt.Orientation.Vertical)
         body.addWidget(right)
-        self.items = tree(["Original", "Suggested name", "State"])
+        self.items = tree(["Original", "Destination", "State"])
         self.items.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.items.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         right.addWidget(self.items)
@@ -203,7 +215,7 @@ class Review(QWidget):
                     self.items,
                     [
                         Path(r["source"]).name,
-                        Path(r["target"]).name or "Review only",
+                        suggestion(r),
                         r["status"],
                     ],
                 )
@@ -346,7 +358,7 @@ class Review(QWidget):
                         raise ValueError("Destination equals the original")
                 self.q.save(r, target=value)
                 item = next(it for it in self.items.selectedItems() if it.row is r)
-                item.setText(1, Path(value).name or "Review only")
+                item.setText(1, suggestion(r))
                 item.setToolTip(1, value)
                 self.details()
             except (ValueError, sqlite3.Error) as e:
@@ -395,14 +407,31 @@ class Review(QWidget):
         if op in ("Accept", "Reopen") and not self.confirm(rows, op):
             return
         errors = []
-        for r in rows:
+        progress = QProgressDialog(
+            "Processing selection", "Stop after this file", 0, len(rows), self
+        )
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(350)
+        for i, r in enumerate(rows):
+            progress.setLabelText(
+                f"{i + 1} of {len(rows)} · {Path(r['source']).name[:55]}"
+            )
+            progress.setValue(i)
+            if progress.wasCanceled():
+                break
             try:
                 self.q.decide(r, op)
             except (OSError, ValueError, sqlite3.Error) as e:
                 errors.append(f"{r['source']}: {e}")
+        progress.close()
         self.refresh()
         if errors:
-            QMessageBox.warning(self, "Skipped decisions", "\n".join(errors))
+            alert = QMessageBox(self)
+            alert.setWindowTitle("Skipped decisions")
+            alert.setTextFormat(Qt.TextFormat.PlainText)
+            alert.setText(f"{len(errors)} skipped. First error\n{errors[0]}")
+            alert.setDetailedText("\n".join(errors))
+            alert.exec()
 
 
 if __name__ == "__main__":
