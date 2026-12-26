@@ -1,4 +1,4 @@
-"""Where shell.run places a command: only direct agent sessions are independent."""
+"""Where shell.run places a command: direct sessions and host controls are independent."""
 
 import pytest
 
@@ -24,7 +24,7 @@ from sinnix_agent_gateway import shell_pools
     ],
 )
 def test_group_follows_the_launched_program(argv: list[str], expected: str) -> None:
-    assert shell_pools.group(argv) == expected
+    assert shell_pools.placement(argv) == (expected, None)
 
 
 @pytest.mark.parametrize(
@@ -39,7 +39,8 @@ def test_group_follows_the_launched_program(argv: list[str], expected: str) -> N
     ],
 )
 def test_owner_control_does_not_wait_for_a_measurement(argv: list[str]) -> None:
-    assert shell_pools.group(argv) == "codex"
+    group, host = shell_pools.placement(argv)
+    assert group == "codex" and host and host[0] == "agentctl"
 
 
 @pytest.mark.parametrize(
@@ -55,4 +56,4 @@ def test_owner_control_does_not_wait_for_a_measurement(argv: list[str]) -> None:
     ],
 )
 def test_scripts_and_builds_still_yield(argv: list[str]) -> None:
-    assert shell_pools.group(argv) == "disposable"
+    assert shell_pools.placement(argv) == ("disposable", None)

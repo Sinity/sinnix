@@ -295,6 +295,13 @@ non-terminal outcomes carry a continuation and a `queue` view: the pool width,
 running jobs with age, and this job's position. `jobs.wait` with `output_offset`
 returns only new log bytes.
 
+A wrapper waiting for admission has `state.phase=waiting` and a
+`state.waiting_for` explanation. Its continuation remains `queued`.
+The wrapper occupies a slot in `queue.running`, where `admission_wait`
+and `seconds` describe the delay. The separate `queue.waiting_for` list
+contains only dependency IDs. Check the owner inventory to confirm a
+requested owner actually started.
+
 ## Beads, sessions and evidence
 
 - **Beads** actions call each task store's stock HTTP API (`bd serve`), one

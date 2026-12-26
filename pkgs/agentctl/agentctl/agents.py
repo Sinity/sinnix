@@ -350,13 +350,16 @@ def _job_phase(awaited: str) -> str:
     if not number.isdigit():
         return ""
     from . import pueue
-    from .job_queries import phase_of
+    from .job_queries import job_view
 
     try:
         task = pueue.task(int(number))
     except (OSError, ValueError, pueue.PueueError):
         return ""
-    return f" ({phase_of(task)})" if task is not None else ""
+    if task is None:
+        return ""
+    view = job_view(task)
+    return f" ({view['waiting_for'] or view['phase']})"
 
 
 def age_text(seconds):

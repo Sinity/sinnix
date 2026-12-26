@@ -288,14 +288,16 @@ def conversations():
     return rows
 
 
-def age(seconds):
-    if seconds is None:
-        return "no progress time"
+def duration(seconds):
     if seconds < 60:
-        return f"{seconds}s ago"
+        return f"{seconds}s"
     if seconds < 3600:
-        return f"{seconds // 60}m ago"
-    return f"{seconds // 3600}h ago"
+        return f"{seconds // 60}m"
+    return f"{seconds // 3600}h"
+
+
+def age(seconds):
+    return "no progress time" if seconds is None else f"{duration(seconds)} ago"
 
 
 def owner_row(item):
@@ -370,6 +372,8 @@ def delegated():
             if reason == "pool-full":
                 holders = ", ".join(f"#{row['task_id']}" for row in job["wait"].get("occupied_by", []))
                 reason = "pool full" + (f" · {holders}" if holders else "")
+            if phase == "waiting" and reason and elapsed is not None:
+                reason = f"{reason.removeprefix('waiting for ')} · {duration(elapsed)} wait"
             if reason:
                 identity = reason + " · " + identity
             if caller:
@@ -393,7 +397,8 @@ def delegated():
             label = f"#{task} · {project}:{operation}"
             jobs.append({
                 "id": ref, "title": f"{label} · {phase}", "operation": label,
-                "subtitle": f"{job['group']} · {identity} · {progress}", "progress": progress,
+                "subtitle": f"{job['group']} · {identity}" + ("" if phase == "waiting" and reason else f" · {progress}"),
+                "progress": progress,
                 "alert": failed, "reason": reason,
                 "terminal": job["terminal"], "phase": phase, "recent_failure": recent_failure,
             })
@@ -410,6 +415,8 @@ def delegated():
             matches = waits.get((None, wait)) or waits.get((name, wait), [])
             if len(matches) == 1:
                 match = matches[0]
+                if match["phase"] == "waiting" and match["reason"]:
+                    owner["title"] = f"{name} · {match['operation']}"
                 owner["waiting"] = match["reason"] or match["title"]
                 owner["job"] = match["id"]
                 if not match["terminal"] and (match["reason"] or "").startswith(("dependencies", "group-paused")):

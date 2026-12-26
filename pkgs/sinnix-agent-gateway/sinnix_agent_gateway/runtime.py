@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 
 import anyio
-from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
 
 from .action import Action, ActionResult
 from .actions import BY_NAME as ACTIONS_BY_NAME
@@ -312,35 +311,6 @@ class Runtime:
             "task_authority": task_authority,
         }
 
-    def _job(
-        self,
-        operation: str,
-        arguments: Mapping[str, Any],
-    ) -> dict[str, Any]:
-        handlers = {
-            operation_name: getattr(self.jobs, method_name, None)
-            for operation_name, method_name in {
-                "job.start": "start",
-                "job.wait": "wait",
-                "job.result": "result",
-                "job.cancel": "cancel",
-                "job.list": "list",
-                "job.retry": "retry",
-                "job.clean": "clean",
-                "job.shell.start": "shell_start",
-                "job.queues": "queues",
-            }.items()
-        }
-        handler = handlers.get(operation)
-        if handler is None:
-            raise ProtocolError(
-                "invalid_request", f"unknown job operation: {operation}"
-            )
-        result = handler(**arguments)
-        if not isinstance(result, Mapping):
-            raise ProtocolError("owner_failed", "job owner response must be an object")
-        return dict(result)
-
     def persist_context(self, context: dict[str, Any]) -> dict[str, Any]:
         revision = source_revision(context)
         writer = self.results.start_snapshot(
@@ -433,109 +403,11 @@ class Runtime:
         result["events"] = rows
         return result
 
-    def run_shell(
-        self,
-        *,
-        project_id: str,
-        checkout_id: str,
-        argv: list[str],
-        cwd: str,
-        group: str,
-        timeout_seconds: int | None,
-        idempotency_key: str | None = None,
-        request_digest: str | None = None,
-    ) -> dict[str, Any]:
-        if not isinstance(project_id, str) or not 1 <= len(project_id) <= 128:
-            raise ProtocolError("invalid_request", "project_id is malformed")
-        if not isinstance(checkout_id, str) or not 1 <= len(checkout_id) <= 128:
-            raise ProtocolError("invalid_request", "checkout_id is malformed")
-        if (
-            not isinstance(argv, list)
-            or not 1 <= len(argv) <= 128
-            or any(
-                not isinstance(argument, str) or not 1 <= len(argument) <= 32_768
-                for argument in argv
-            )
-        ):
-            raise ProtocolError("invalid_request", "argv is malformed")
-        if not isinstance(cwd, str) or not 1 <= len(cwd) <= 4_096:
-            raise ProtocolError("invalid_request", "cwd is malformed")
-        if timeout_seconds is not None and (
-            not isinstance(timeout_seconds, int)
-            or isinstance(timeout_seconds, bool)
-            or not 1 <= timeout_seconds <= MAX_AGENT_TIMEOUT_SECONDS
-        ):
-            raise ProtocolError(
-                "invalid_request",
-                f"run timeout_seconds must be between 1 and {MAX_AGENT_TIMEOUT_SECONDS}",
-            )
-        arguments: dict[str, Any] = {
-            "project_id": project_id,
-            "checkout_id": checkout_id,
-            "argv": argv,
-            "cwd": cwd,
-            "group": group,
-            "timeout_seconds": timeout_seconds,
-            "result": "exit-status",
-        }
-        if idempotency_key is not None:
-            arguments["idempotency_key"] = idempotency_key
-            arguments["request_digest"] = request_digest
-        result = self._job("job.shell.start", arguments)
-        task_id = result.get("task_id")
-        if not isinstance(task_id, str) or not task_id:
-            raise ProtocolError(
-                "owner_failed", "job owner start response omitted the task ID"
-            )
-        return {
-            **result,
-            "ref": REGISTRY.reference("job", {"task_id": task_id}),
-        }
-
-    def run_declared_operation(
-        self,
-        *,
-        project_id: str | None,
-        operation: str | None,
-        workspace_id: str | None,
-        parameters: Mapping[str, Any] | None,
-        idempotency_key: str | None = None,
-    ) -> dict[str, Any]:
-        if not isinstance(project_id, str) or not 1 <= len(project_id) <= 128:
-            raise ProtocolError("invalid_request", "project_id is malformed")
-        if not isinstance(operation, str) or not 1 <= len(operation) <= 128:
-            raise ProtocolError("invalid_request", "operation is malformed")
-        # The resolved workspace is an absolute checkout path, not a short ID.
-        # Checkout resolution and the native operation policy remain authoritative.
-        if workspace_id is not None and (
-            not isinstance(workspace_id, str) or not workspace_id
-        ):
-            raise ProtocolError("invalid_request", "workspace_id is malformed")
-        if parameters is not None and not isinstance(parameters, Mapping):
-            raise ProtocolError("invalid_request", "parameters must be an object")
-        arguments: dict[str, Any] = {
-            "project_id": project_id,
-            "operation": operation,
-            "parameters": dict(parameters or {}),
-        }
-        if idempotency_key is not None:
-            arguments["idempotency_key"] = idempotency_key
-        if workspace_id is not None:
-            arguments["workspace_id"] = workspace_id
-        result = self._job("job.start", arguments)
-        task_id = result.get("task_id")
-        if not isinstance(task_id, str) or not task_id:
-            raise ProtocolError(
-                "owner_failed",
-                "job owner declared-operation start response omitted the task ID",
-            )
-        return {**result, "ref": REGISTRY.reference("job", {"task_id": task_id})}
-
     def _recent_jobs(self, limit: int, cursor: str | None = None) -> dict[str, Any]:
         arguments: dict[str, Any] = {"limit": limit}
         if cursor:
             arguments["cursor"] = cursor
-        response = self._job("job.list", arguments)
+        response = self.jobs.list(**arguments)
         jobs = response.get("jobs")
         if not isinstance(jobs, list):
             raise ProtocolError("owner_failed", "job owner list response is malformed")
@@ -611,7 +483,8 @@ class Runtime:
                 raise ProtocolError(
                     "invalid_request", "job_terminal requires a canonical job reference"
                 )
-            if cancelled is not None and cancelled():
+
+            def cancelled_wait() -> dict[str, Any]:
                 return {
                     "schema": "sinnix.gateway-wait.v1",
                     "outcome": "cancelled",
@@ -622,6 +495,9 @@ class Runtime:
                     "source_revision": "cancelled",
                     "continuation": source_revision({"ref": reference}),
                 }
+
+            if cancelled is not None and cancelled():
+                return cancelled_wait()
             wait_arguments: dict[str, Any] = {
                 "task_id": values["task_id"],
                 "timeout_seconds": timeout_seconds,
@@ -630,9 +506,7 @@ class Runtime:
                 wait_arguments["job_id"] = job_id
             if cancelled is None:
                 result = await anyio.to_thread.run_sync(
-                    self._job,
-                    "job.wait",
-                    wait_arguments,
+                    functools.partial(self.jobs.wait, **wait_arguments),
                     abandon_on_cancel=True,
                 )
             else:
@@ -641,9 +515,7 @@ class Runtime:
 
                 async def wait_for_owner() -> None:
                     result_box["result"] = await anyio.to_thread.run_sync(
-                        self._job,
-                        "job.wait",
-                        wait_arguments,
+                        functools.partial(self.jobs.wait, **wait_arguments),
                         abandon_on_cancel=True,
                     )
                     task_group.cancel_scope.cancel()
@@ -659,16 +531,7 @@ class Runtime:
                     task_group.start_soon(wait_for_owner)
                     task_group.start_soon(watch_request)
                 if request_cancelled:
-                    return {
-                        "schema": "sinnix.gateway-wait.v1",
-                        "outcome": "cancelled",
-                        "target": wait_target.value,
-                        "ref": reference,
-                        "polls": 0,
-                        "evidence": {},
-                        "source_revision": "cancelled",
-                        "continuation": source_revision({"ref": reference}),
-                    }
+                    return cancelled_wait()
                 result = result_box["result"]
             if cancelled is not None and cancelled():
                 evidence = result.get("state", result)

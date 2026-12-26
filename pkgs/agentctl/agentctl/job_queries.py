@@ -15,7 +15,7 @@ import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from sinnix_lib.secrets import mask_secret_values, masked_window, secret_values
 
@@ -128,6 +128,7 @@ def queue_state(
             age = _age_seconds(since, moment)
             document = read_launch_input(config, task) or {}
             argv = document.get("argv")
+            phase, reason = _phase(task)
             return {
                 "task_id": task.task_id,
                 "label": task.label,
@@ -136,7 +137,8 @@ def queue_state(
                 "project_root": document.get("project_root"),
                 "working_directory": document.get("working_directory") or task.path,
                 "priority": task.priority,
-                "phase": phase_of(task),
+                "phase": phase,
+                "admission_wait": reason,
                 # The command comes from this job's launch input.
                 "argv": [str(word) for word in argv]
                 if isinstance(argv, list)
@@ -148,16 +150,10 @@ def queue_state(
         running = [
             row(task, task.started_at) for task in members if task.status == "Running"
         ]
-        # Pueue orders by priority descending, then ID ascending.
-        queued = [
-            {
-                **row(task, task.enqueued_at),
-                "dependencies": list(task.dependencies),
-                "waiting_for": [dep for dep in task.dependencies if dep in live.tasks],
-            }
-            for task in sorted(members, key=lambda task: (-task.priority, task.task_id))
-            if task.status == "Queued"
-        ]
+        queued = []
+        for entry in _queued(members, set(live.tasks)):
+            task = live.tasks[entry["task_id"]]
+            queued.append({**row(task, task.enqueued_at), **entry})
         waits = [entry["seconds"] for entry in queued if entry["seconds"] is not None]
         states[name] = {
             "group": name,
@@ -208,43 +204,86 @@ def job_queue(
     if task is None:
         return {**result, "reason": "not-in-live-queue"}
     if task.status == "Running":
-        return {**result, "reason": "running"}
+        row = next(r for r in state["running"] if r["task_id"] == task.task_id)
+        return {**result, "reason": row["phase"]}
     if task.status == "Paused":
         return {**result, "reason": "task-paused"}
     if task.status == "Stashed":
         return {**result, "reason": "stashed"}
-    waiting = [dep for dep in task.dependencies if dep in live.tasks]
-    if state["status"] == "Paused":
-        return {**result, "reason": "group-paused", "waiting_for": waiting}
-    if waiting:
-        return {**result, "reason": "dependencies", "waiting_for": waiting}
-    eligible = [entry for entry in state["queued"] if not entry["waiting_for"]]
-    ids = [entry["task_id"] for entry in eligible]
-    if task.task_id not in ids:
-        return {**result, "reason": "not-queued"}
-    position = ids.index(task.task_id)
-    running_jobs = [*state["running"], *state["paused"]]
-    width = state["parallel"]
-    free = max(0, width - len(running_jobs)) if width else len(eligible)
-    reason = (
-        "ready" if position < free else "pool-full" if not free else "priority-order"
-    )
-    return {
-        **result,
-        "reason": reason,
-        "position": position + 1,
-        "ahead": ids[:position],
-        "occupied_by": running_jobs if reason != "ready" else [],
-    }
+    holders = [*state["running"], *state["paused"]]
+    for _, wait in _queue_waits(
+        state["queued"],
+        state["status"],
+        state["parallel"],
+        len(holders),
+        target=task.task_id,
+    ):
+        if wait["reason"] in {"pool-full", "priority-order"}:
+            wait["occupied_by"] = holders
+        return {**result, **wait}
+    return {**result, "reason": "not-queued"}
+
+
+def _queue_waits(
+    queued: Sequence[Mapping[str, Any]],
+    status: str | None,
+    width: int | None,
+    occupied: int,
+    *,
+    target: int | None = None,
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    """One pass over priority order. Only detail needs the full list ahead."""
+    free = max(0, width - occupied) if width else len(queued)
+    ahead: list[int] = []
+    for row in queued:
+        number = row["task_id"]
+        dependencies = row["waiting_for"]
+        if status == "Paused" or dependencies:
+            reason = "group-paused" if status == "Paused" else "dependencies"
+            if target is None or target == number:
+                yield number, {"reason": reason, "waiting_for": dependencies}
+            continue
+        position = len(ahead)
+        if target is None or target == number:
+            reason = (
+                "ready"
+                if position < free
+                else "pool-full" if not free else "priority-order"
+            )
+            yield number, {
+                "reason": reason,
+                "position": position + 1,
+                "ahead": ahead[:4] if target is None else ahead.copy(),
+            }
+        ahead.append(number)
+
+
+def _queued(members: Sequence[Task], live_ids: set[int]) -> Iterator[dict[str, Any]]:
+    """Pueue orders by priority descending, then ID ascending."""
+    for task in sorted(members, key=lambda task: (-task.priority, task.task_id)):
+        if task.status == "Queued":
+            yield {
+                "task_id": task.task_id,
+                "dependencies": list(task.dependencies),
+                "waiting_for": [dep for dep in task.dependencies if dep in live_ids],
+            }
 
 
 def phase_of(task: Task) -> str:
+    return _phase(task)[0]
+
+
+def _phase(task: Task) -> tuple[str, str | None]:
+    """Take one admission reading so phase and explanation always agree."""
     if not task.terminal:
         # A started wrapper may still wait for admission, a measurement or a
         # checkout; its command is not running yet.
-        if task.status == "Running" and waiting_for(task):
-            return "waiting"
-        return task.status.lower()
+        reason = waiting_for(task)
+        return ("waiting", reason) if reason else (task.status.lower(), None)
+    return _terminal_phase(task), None
+
+
+def _terminal_phase(task: Task) -> str:
     if task.result == "Success":
         return "succeeded"
     if task.result == "Killed":
@@ -360,6 +399,7 @@ def unit_of(task: Task) -> str | None:
 
 
 def job_view(task: Task) -> dict[str, Any]:
+    phase, reason = _phase(task)
     project, _, operation = task.label.partition(":")
     return {
         "task_id": task.task_id,
@@ -370,8 +410,8 @@ def job_view(task: Task) -> dict[str, Any]:
         "group": task.group,
         "dependencies": list(task.dependencies),
         "priority": task.priority if task.status != "Archived" else None,
-        "phase": phase_of(task),
-        "waiting_for": waiting_for(task),
+        "phase": phase,
+        "waiting_for": reason,
         "terminal": task.terminal,
         "result": task.result,
         "exit_code": task.exit_code,
@@ -488,7 +528,8 @@ def wait_reasons(
             "started_at": task.started_at,
         }
 
-    live_ids = {task.task_id for task in active}
+    by_id = {task.task_id: task for task in active}
+    live_ids = set(by_id)
     reasons: dict[int, dict[str, Any]] = {}
     by_group: dict[str, list[Task]] = {}
     for task in active:
@@ -496,39 +537,17 @@ def wait_reasons(
     for name, members in by_group.items():
         detail = groups.get(name) or {}
         holding = [task for task in members if task.status in {"Running", "Paused"}]
-        width = int(detail.get("parallel_tasks") or 0)
-        paused = str(detail.get("status") or "") == "Paused"
-        queued = sorted(
-            (task for task in members if task.status == "Queued"),
-            key=lambda task: (-task.priority, task.task_id),
-        )
-        eligible = [
-            task
-            for task in queued
-            if not any(dep in live_ids for dep in task.dependencies)
-        ]
-        free = max(0, width - len(holding)) if width else len(eligible)
-        for task in queued:
-            waiting_for = [dep for dep in task.dependencies if dep in live_ids]
-            if paused:
-                wait: dict[str, Any] = {"reason": "group-paused"}
-            elif waiting_for:
-                wait = {"reason": "dependencies", "waiting_for": waiting_for}
-            else:
-                position = eligible.index(task)
-                if position < free:
-                    wait = {"reason": "ready"}
-                elif not free:
-                    wait = {
-                        "reason": "pool-full",
-                        "occupied_by": [brief(item) for item in holding[:4]],
-                    }
-                else:
-                    wait = {"reason": "priority-order"}
-                wait["position"] = position + 1
-                if position:
-                    wait["ahead"] = [brief(item) for item in eligible[:position][:4]]
-            reasons[task.task_id] = {"wait": {**wait, "group": name}}
+        for number, wait in _queue_waits(
+            list(_queued(members, live_ids)),
+            detail.get("status"),
+            int(detail.get("parallel_tasks") or 0),
+            len(holding),
+        ):
+            if wait["reason"] == "pool-full":
+                wait["occupied_by"] = [brief(item) for item in holding[:4]]
+            if ahead := wait.pop("ahead", []):
+                wait["ahead"] = [brief(by_id[item]) for item in ahead]
+            reasons[number] = {"wait": {**wait, "group": name}}
     return reasons
 
 
@@ -843,7 +862,7 @@ def job_detail(
             phase=(
                 "succeeded"
                 if record.get("outcome") == Outcome.SUCCESS.value
-                else record.get("outcome") or (phase_of(task) if active else "unknown")
+                else record.get("outcome") or (view["phase"] if active else "unknown")
             ),
             terminal=bool(record.get("outcome")),
             exit_code=record.get("exit_code"),
@@ -914,6 +933,8 @@ def job_detail(
                     started=request.get("started", True),
                 )
                 view["exit_code"] = CANCELLED_EXIT_CODE
+    if view["phase"] != "waiting":
+        view["waiting_for"] = None
     return view
 
 

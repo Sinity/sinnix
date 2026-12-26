@@ -1335,7 +1335,7 @@ def test_patch_optional_verification_uses_declared_operation_and_retains_applied
             "artifacts": {"receipt": "fixture-receipt", "result": "fixture-result"},
         }
 
-    monkeypatch.setattr(runtime, "run_declared_operation", launch)
+    monkeypatch.setattr(runtime.jobs, "start", launch)
     checkout = runtime.projects.checkout("fixture", "default")["checkout"]
     patch = "--- a/README.md\n+++ b/README.md\n@@ -1,3 +1,3 @@\n-fixture\n+patched\n line two\n line three\n"
     inp = projects.ChangeInput(
@@ -1366,7 +1366,7 @@ def test_patch_optional_verification_uses_declared_operation_and_retains_applied
     def refuse(**_kwargs):
         raise ProtocolError("invalid_request", "unknown declared operation")
 
-    monkeypatch.setattr(runtime, "run_declared_operation", refuse)
+    monkeypatch.setattr(runtime.jobs, "start", refuse)
     after = result.checkout
     reverse = patch.replace("-fixture\n+patched", "-patched\n+fixture")
     failed_launch = projects._change(

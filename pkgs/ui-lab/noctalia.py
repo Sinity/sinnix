@@ -43,11 +43,11 @@ for i in range(24):
     task = ["Publish after verification", "Measure cold start", "Review results", "Check small displays"][i % 4]
     progress = f"Atlas · codex · tool result {i + 1}m ago" if i < 3 else "Atlas · last event unknown" if i == 3 else "Atlas · claude · message 8s ago"
     owners.append(dict(
-        id=f"owner:{name}:{40 + i}", title=f"{name} · {state}",
+        id=f"owner:{name}:{40 + i}", title="metrics · #42 · atlas:test" if i == 1 else f"{name} · {state}",
         assignment=f"atlas-{i}  {task}", progress=progress,
         subtitle=f"{progress} · {task}", alert=i == 0, state=state,
         job="job:42:atlas-42:1" if i == 1 else None,
-        waiting="Waiting for measurement" if i == 1 else None,
+        waiting="measurement #44 · 3m wait" if i == 1 else None,
     ))
 jobs = [
     dict(id=f"job:{i}:atlas-{i}:1", title=f"#{i} · atlas:{op} · {phase}",
@@ -55,8 +55,8 @@ jobs = [
          progress=detail, subtitle=f"attempt 1 · {detail}")
     for i, op, phase, detail in [
         (43, "publish", "queued", "waiting for capacity · 1m ago"),
-        (42, "measure", "waiting", "measurement · 3m ago"),
-        (44, "test", "running", "2m 03s elapsed · log updated 8s ago"),
+        (42, "test", "waiting", "measurement #44 · 3m wait"),
+        (44, "measure", "running", "4m 03s elapsed · log updated 8s ago"),
         (41, "verify", "failed", "exit 1 · 6m ago"),
         (40, "build", "succeeded", "12m ago"),
     ]

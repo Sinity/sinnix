@@ -18,14 +18,12 @@ from typing import Literal
 
 Group = Literal["disposable", "codex"]
 
-GROUPS: frozenset[str] = frozenset({"disposable", "codex"})
-
 AGENT_CLIS = frozenset({"claude", "codex", "pi"})
 _HELPER_FIRST = frozenset({"--version", "--help"})
 _HELPER_PREFIXES = {"codex": (("app-server", "proxy"),)}
 
 
-def control(argv: list[str]) -> list[str] | None:
+def _control(argv: list[str]) -> list[str] | None:
     """Recognize one host command, never a shell expression or a build."""
     if len(argv) == 3 and argv[:2] == ["bash", "-c"]:
         # Clients also send one quoted command. Only accept a lossless
@@ -50,16 +48,17 @@ def control(argv: list[str]) -> list[str] | None:
     return None
 
 
-def group(argv: list[str]) -> Group:
-    if control(argv):
-        return "codex"
+def placement(argv: list[str]) -> tuple[Group, list[str] | None]:
+    """Choose the pool and any direct host invocation together."""
+    if control := _control(argv):
+        return "codex", control
     program = PurePosixPath(argv[0]).name if argv else ""
     if program not in AGENT_CLIS:
-        return "disposable"
+        return "disposable", None
     rest = argv[1:]
     if rest[:1] and rest[0] in _HELPER_FIRST:
-        return "disposable"
+        return "disposable", None
     for prefix in _HELPER_PREFIXES.get(program, ()):
         if tuple(rest[: len(prefix)]) == prefix:
-            return "disposable"
-    return "codex"
+            return "disposable", None
+    return "codex", None

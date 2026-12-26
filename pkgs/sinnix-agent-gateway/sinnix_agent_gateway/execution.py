@@ -10,6 +10,7 @@ import base64
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -28,7 +29,6 @@ OWNER = "systemd-jobs"
 JOB_LIST_ORDERING = "created_at_desc_task_id_desc"
 DEFAULT_CHECKOUT = "default"
 SHELL_OPERATION = "shell"
-SHELL_GROUPS = shell_pools.GROUPS
 MAX_LOG_BYTES = 262_144
 
 
@@ -90,10 +90,12 @@ def _require_int(arguments: Mapping[str, Any], name: str) -> int:
     raise JobOwnerError("invalid_request", f"{name} must be an integer")
 
 
-def _require_str(arguments: Mapping[str, Any], name: str) -> str:
+def _require_str(arguments: Mapping[str, Any], name: str, limit: int | None = None) -> str:
     value = arguments.get(name)
     if not isinstance(value, str) or not value:
         raise JobOwnerError("invalid_request", f"{name} must be a non-empty string")
+    if limit is not None and len(value) > limit:
+        raise JobOwnerError("invalid_request", f"{name} is malformed")
     return value
 
 
@@ -101,9 +103,7 @@ def _optional_str(arguments: Mapping[str, Any], name: str) -> str | None:
     value = arguments.get(name)
     if value is None:
         return None
-    if not isinstance(value, str) or not value:
-        raise JobOwnerError("invalid_request", f"{name} must be a non-empty string")
-    return value
+    return _require_str(arguments, name)
 
 
 def _job_id_argument(arguments: Mapping[str, Any]) -> str | None:
@@ -168,6 +168,7 @@ def job_payload(job: Mapping[str, Any]) -> dict[str, Any]:
         "checkout": {"path": job.get("path")},
         "state": {
             "phase": job.get("phase"),
+            "waiting_for": job.get("waiting_for"),
             "terminal": job.get("terminal"),
             "exit_code": job.get("exit_code"),
             "dependencies": job.get("dependencies"),
@@ -195,6 +196,26 @@ def job_payload(job: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _operation(handler: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """Apply the owner error and response checks to each direct operation."""
+
+    @wraps(handler)
+    def checked(self: LocalJobs, **arguments: Any) -> dict[str, Any]:
+        with job_errors():
+            payload = handler(self, **arguments)
+        if not isinstance(payload, Mapping):
+            raise JobOwnerError("owner_failed", "job owner response must be an object")
+        try:
+            json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError) as error:
+            raise JobOwnerError(
+                "owner_failed", "job owner response is not JSON serializable"
+            ) from error
+        return payload
+
+    return checked
+
+
 class LocalJobs:
     """AgentCTL configuration and operations that use the nested job shape."""
 
@@ -206,26 +227,6 @@ class LocalJobs:
         if self._config is None:
             self._config = load_config()
         return self._config
-
-    def _call(
-        self,
-        handler: Callable[[Mapping[str, Any]], dict[str, Any]],
-        arguments: Mapping[str, Any],
-    ) -> dict[str, Any]:
-        with job_errors():
-            payload = handler(arguments)
-        try:
-            json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        except (TypeError, ValueError) as error:
-            raise JobOwnerError(
-                "owner_failed", "job owner response is not JSON serializable"
-            ) from error
-        return payload
-
-    # These methods deliberately accept keyword arguments so Runtime can pass
-    # a typed operation's fields without constructing an envelope.
-    def start(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._start, arguments)
 
     def reconcile_start(self, idempotency_key: str) -> dict[str, Any] | None:
         job = launch.lookup_operation_request(self.config, idempotency_key)
@@ -242,31 +243,6 @@ class LocalJobs:
             if job is not None
             else None
         )
-
-    def wait(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._wait, arguments)
-
-    def result(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._result, arguments)
-
-    def cancel(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._cancel, arguments)
-
-    def list(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._list, arguments)
-
-    def retry(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._retry, arguments)
-
-    def clean(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._clean, arguments)
-
-    def queues(self, **arguments: Any) -> dict[str, Any]:
-        return self._call(self._queues, arguments)
-
-    def shell_start(self, **arguments: Any) -> dict[str, Any]:
-        arguments.pop("result", None)
-        return self._call(self._shell_start, arguments)
 
     def _project(self, project_id: str) -> Any:
         try:
@@ -286,9 +262,10 @@ class LocalJobs:
             "checkout must be 'default' or an absolute worktree path",
         )
 
-    def _start(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        project = self._project(_require_str(arguments, "project_id"))
-        name = _require_str(arguments, "operation")
+    @_operation
+    def start(self, **arguments: Any) -> dict[str, Any]:
+        project = self._project(_require_str(arguments, "project_id", 128))
+        name = _require_str(arguments, "operation", 128)
         try:
             operation = project.operation(name)
         except KeyError as error:
@@ -297,7 +274,9 @@ class LocalJobs:
         workspace = (
             None if workspace_id is None else self._worktree(project, workspace_id)
         )
-        parameters = arguments.get("parameters") or {}
+        parameters = arguments.get("parameters", {})
+        if not isinstance(parameters, Mapping):
+            raise JobOwnerError("invalid_request", "parameters must be an object")
         if not isinstance(parameters, Mapping):
             raise JobOwnerError("invalid_request", "parameters must be an object")
         extra_argv = parameters.get("argv", [])
@@ -323,7 +302,8 @@ class LocalJobs:
         )
         return job_payload(job)
 
-    def _wait(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def wait(self, **arguments: Any) -> dict[str, Any]:
         task_id = _require_int(arguments, "task_id")
         timeout_seconds = _require_int(arguments, "timeout_seconds")
         job = job_queries.wait(
@@ -339,7 +319,8 @@ class LocalJobs:
             "timed_out": bool(job.get("wait_timed_out")),
         }
 
-    def _queues(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def queues(self, **arguments: Any) -> dict[str, Any]:
         groups = arguments.get("groups")
         if groups is not None and (
             not isinstance(groups, list)
@@ -351,7 +332,8 @@ class LocalJobs:
         states = job_queries.queue_state(self.config, groups)
         return {"queues": [states[name] for name in sorted(states)]}
 
-    def _result(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def result(self, **arguments: Any) -> dict[str, Any]:
         # job.review retains its existing flattened snapshot shape.
         job = job_queries.result(
             self.config,
@@ -365,7 +347,8 @@ class LocalJobs:
         )
         return {**job_payload(job), "value": job["value"], "page": job["page"]}
 
-    def _cancel(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def cancel(self, **arguments: Any) -> dict[str, Any]:
         task_id = _require_int(arguments, "task_id")
         job = launch.cancel(
             self.config,
@@ -382,7 +365,8 @@ class LocalJobs:
             "unit": job.get("unit"),
         }
 
-    def _list(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def list(self, **arguments: Any) -> dict[str, Any]:
         limit = int(arguments.get("limit") or 50)
         project_id = arguments.get("project_id")
         rows = sorted(
@@ -424,7 +408,8 @@ class LocalJobs:
             },
         }
 
-    def _retry(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def retry(self, **arguments: Any) -> dict[str, Any]:
         return job_payload(
             launch.retry(
                 self.config,
@@ -433,7 +418,8 @@ class LocalJobs:
             )
         )
 
-    def _clean(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def clean(self, **arguments: Any) -> dict[str, Any]:
         task_id = _require_int(arguments, "task_id")
         cleaned = launch.clean(self.config, task_id, _job_id_argument(arguments))
         return {
@@ -442,39 +428,44 @@ class LocalJobs:
             "removed": [str(path) for path in cleaned.get("removed") or []],
         }
 
-    def _shell_start(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    @_operation
+    def shell_start(self, **arguments: Any) -> dict[str, Any]:
         """One argv queued in a shell pool, inside the project's environment."""
-        project = self._project(_require_str(arguments, "project_id"))
-        worktree = self._worktree(project, arguments.get("checkout_id"))
+        project = self._project(_require_str(arguments, "project_id", 128))
+        checkout = (
+            _require_str(arguments, "checkout_id", 128)
+            if "checkout_id" in arguments else None
+        )
+        worktree = self._worktree(project, checkout)
         argv = arguments.get("argv")
         if (
             not isinstance(argv, list)
-            or not argv
-            or any(not isinstance(item, str) or not item for item in argv)
+            or not 1 <= len(argv) <= 128
+            or any(not isinstance(item, str) or not 1 <= len(item) <= 32_768 for item in argv)
         ):
-            raise JobOwnerError("invalid_request", "argv must be a non-empty list")
-        cwd = (worktree / str(arguments.get("cwd") or ".")).resolve()
+            raise JobOwnerError("invalid_request", "argv is malformed")
+        relative = _require_str(arguments, "cwd", 4096) if "cwd" in arguments else "."
+        cwd = (worktree / relative).resolve()
         if worktree.resolve() not in (cwd, *cwd.parents):
             raise JobOwnerError("policy_denied", "cwd must stay inside the checkout")
         if not cwd.is_dir():
             raise JobOwnerError("invalid_request", f"cwd does not exist: {cwd}")
-        group = _require_str(arguments, "group")
-        if group not in SHELL_GROUPS:
-            raise JobOwnerError(
-                "invalid_request",
-                f"group must be one of {sorted(SHELL_GROUPS)}",
-            )
+        if "group" in arguments:
+            raise JobOwnerError("invalid_request", "shell placement follows argv")
         # No ceiling requested: the job runs until it finishes, under the same
         # week-long watchdog an agent worker's unit gets.
-        timeout_seconds = (
-            MAX_AGENT_TIMEOUT_SECONDS
-            if arguments.get("timeout_seconds") is None
-            else _require_int(arguments, "timeout_seconds")
-        )
+        timeout_seconds = arguments.get("timeout_seconds")
+        if timeout_seconds is None:
+            timeout_seconds = MAX_AGENT_TIMEOUT_SECONDS
+        elif type(timeout_seconds) is not int or not 1 <= timeout_seconds <= MAX_AGENT_TIMEOUT_SECONDS:
+            raise JobOwnerError(
+                "invalid_request",
+                f"run timeout_seconds must be between 1 and {MAX_AGENT_TIMEOUT_SECONDS}",
+            )
         idempotency_key = arguments.get("idempotency_key")
         # Control commands belong to the host. Entering the project's
         # development shell could fetch or build during a measurement.
-        control = shell_pools.control(argv)
+        group, control = shell_pools.placement(argv)
         command = (
             (self.config.agentctl_executable, *control[1:])
             if control

@@ -252,7 +252,7 @@ local function entry(row, owner, compact)
   end
   local activity = (owner or (compact and row.phase == "running")) and row.progress or row.subtitle
   if compact and not owner and row.phase ~= "running" then
-    activity = (row.phase or "?") .. " · " .. (row.reason or activity)
+    activity = row.phase == "waiting" and row.reason or ((row.phase or "?") .. " · " .. (row.reason or activity))
   end
   if not compact and row.waiting then activity = row.waiting .. "   ·   " .. activity end
   table.insert(rows, label(short(activity, limit + 6), "on_surface_variant", 15))

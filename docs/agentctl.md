@@ -327,6 +327,15 @@ launching process can say, who started it: `caller.harness` and
 shows them on unfinished rows with the command and checkout, and gives each
 queued row a `wait` reason: `group-paused`, `dependencies`, `pool-full` (with
 the jobs holding the pool), `priority-order` or `ready`.
+
+A wrapper can occupy a running pool slot while its command is still
+`waiting`. Job views give the admission reason in `waiting_for`, with elapsed
+time measured from wrapper start. The corresponding queue entry carries
+`admission_wait` and `seconds`. Only a live exclusive lock holder identifies
+a measurement by task number. During a drain or with an older wrapper, the
+wait can be known without a holder number. A queued shell launch alone
+does not establish that an owner has started.
+
 `job start --idempotency-key` binds a caller's request to one launch:
 a replay reuses the accepted launch, and an unprovable submission raises
 instead of resubmitting.

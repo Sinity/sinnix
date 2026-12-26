@@ -44,23 +44,6 @@ JOB_ROW = {
 }
 
 
-def _call(
-    adapter: LocalJobs, operation: str, arguments: dict[str, Any]
-) -> dict[str, Any]:
-    methods = {
-        "job.start": adapter.start,
-        "job.wait": adapter.wait,
-        "job.result": adapter.result,
-        "job.cancel": adapter.cancel,
-        "job.list": adapter.list,
-        "job.retry": adapter.retry,
-        "job.clean": adapter.clean,
-        "job.shell.start": adapter.shell_start,
-        "job.queues": adapter.queues,
-    }
-    return methods[operation](**arguments)
-
-
 EMPTY_QUEUE = pueue.Status({}, {"normal": {"status": "Running", "parallel_tasks": 3}})
 
 
@@ -106,9 +89,7 @@ def test_job_start_launches_the_declared_operation(
         return {**JOB_ROW, "path": str(project.root)}
 
     monkeypatch.setattr(launch, "start_operation", fake_start)
-    payload = _call(
-        adapter, "job.start", {"project_id": "fixture", "operation": "verify"}
-    )
+    payload = adapter.start(project_id="fixture", operation="verify")
     assert seen == {
         "project_id": "fixture",
         "operation": "verify",
@@ -118,6 +99,7 @@ def test_job_start_launches_the_declared_operation(
     assert payload["task_id"] == "41"
     assert payload["kind"] == "declared-operation"
     assert payload["state"] == {
+        "waiting_for": None,
         "phase": "queued",
         "terminal": False,
         "exit_code": None,
@@ -138,22 +120,12 @@ def test_job_start_forwards_declared_operation_arguments(
         return JOB_ROW
 
     monkeypatch.setattr(launch, "start_operation", fake_start)
-    _call(
-        adapter,
-        "job.start",
-        {
-            "project_id": "fixture",
-            "operation": "verify",
-            "parameters": {"argv": ["--changed-only", "src/main.py"]},
-        },
+    adapter.start(
+        project_id="fixture",
+        operation="verify",
+        parameters={"argv": ["--changed-only", "src/main.py"]},
     )
     assert seen["extra_argv"] == ["--changed-only", "src/main.py"]
-
-
-def test_unknown_operation_is_an_error(adapter: LocalJobs) -> None:
-    """Red if an unrouted operation is silently accepted."""
-    with pytest.raises(KeyError):
-        _call(adapter, "job.teleport", {})
 
 
 def test_shell_start_queues_the_argv_inside_the_checkout(
@@ -168,17 +140,12 @@ def test_shell_start_queues_the_argv_inside_the_checkout(
         return {**JOB_ROW, "label": kwargs["label"], "group": kwargs["group"]}
 
     monkeypatch.setattr(launch, "enqueue", fake_enqueue)
-    payload = _call(
-        adapter,
-        "job.shell.start",
-        {
-            "project_id": "fixture",
-            "checkout_id": "default",
-            "argv": ["printf", "fixture"],
-            "cwd": "sub",
-            "group": "disposable",
-            "timeout_seconds": 60,
-        },
+    payload = adapter.shell_start(
+        project_id="fixture",
+        checkout_id="default",
+        argv=["printf", "fixture"],
+        cwd="sub",
+        timeout_seconds=60,
     )
     assert payload["group"] == "disposable"
     assert seen["label"] == "fixture:shell"
@@ -188,47 +155,46 @@ def test_shell_start_queues_the_argv_inside_the_checkout(
     assert seen["result_kind"] == "exit"
 
     with pytest.raises(JobOwnerError) as escaped:
-        _call(
-            adapter,
-            "job.shell.start",
-            {
-                "project_id": "fixture",
-                "checkout_id": "default",
-                "argv": ["true"],
-                "cwd": "../..",
-                "group": "disposable",
-                "timeout_seconds": 60,
-            },
+        adapter.shell_start(
+            project_id="fixture",
+            checkout_id="default",
+            argv=["true"],
+            cwd="../..",
+            timeout_seconds=60,
         )
     assert escaped.value.code == "policy_denied"
     assert len(seen) == 10
 
-    long = _call(
-        adapter,
-        "job.shell.start",
-        {
-            "project_id": "fixture",
-            "checkout_id": "default",
-            "argv": ["claude", "-p", "work"],
-            "group": "codex",
-        },
+    long = adapter.shell_start(
+        project_id="fixture", checkout_id="default", argv=["claude", "-p", "work"]
     )
     assert long["group"] == "codex"
     # No ceiling asked for: the unit gets the agent watchdog, not an hour.
     assert seen["timeout_seconds"] == MAX_AGENT_TIMEOUT_SECONDS
 
     with pytest.raises(JobOwnerError) as foreign:
-        _call(
-            adapter,
-            "job.shell.start",
-            {
-                "project_id": "fixture",
-                "checkout_id": "default",
-                "argv": ["true"],
-                "group": "bulk",
-            },
+        adapter.shell_start(
+            project_id="fixture", checkout_id="default", argv=["true"], group="codex"
         )
     assert foreign.value.code == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"timeout_seconds": True},
+        {"timeout_seconds": MAX_AGENT_TIMEOUT_SECONDS + 1},
+        {"argv": ["x" * 32769]},
+        {"argv": ["true"] * 129},
+        {"cwd": "x" * 4097},
+        {"checkout_id": "/" + "x" * 128},
+    ],
+)
+def test_shell_bounds_apply_before_submission(adapter, invalid, monkeypatch):
+    monkeypatch.setattr(launch, "enqueue", lambda *a, **kw: pytest.fail("submitted"))
+    with pytest.raises(JobOwnerError) as refused:
+        adapter.shell_start(**{"project_id": "fixture", "argv": ["true"], **invalid})
+    assert refused.value.code == "invalid_request"
 
 
 def test_job_list_cursor_is_bound_to_the_project_filter(
@@ -294,20 +260,16 @@ def test_job_operations_pass_the_job_id_through_to_agentctl(
     )
 
     for operation, arguments in (
-        ("job.wait", {"timeout_seconds": 5}),
-        ("job.cancel", {}),
-        ("job.retry", {}),
-        ("job.clean", {}),
-        ("job.result", {}),
+        (adapter.wait, {"timeout_seconds": 5}),
+        (adapter.cancel, {}),
+        (adapter.retry, {}),
+        (adapter.clean, {}),
+        (adapter.result, {}),
     ):
-        answer = _call(
-            adapter,
-            operation,
-            {"task_id": 41, "job_id": job_id, **arguments},
-        )
+        answer = operation(task_id=41, job_id=job_id, **arguments)
         assert answer["job_id"] == job_id
         assert answer["task_id"] == "41"
-        if operation == "job.result":
+        if operation == adapter.result:
             assert answer["kind"] == "exit" and answer["value"] is None
             assert answer["page"] == {"available": False}
             assert answer["state"]["phase"] == "queued"
@@ -355,11 +317,7 @@ def test_cancel_keeps_requester_and_does_not_infer_prior_terminal_state(
 def test_a_job_id_that_is_a_path_is_refused(adapter: LocalJobs) -> None:
     """It names one file under the state directory; a path would leave it."""
     with pytest.raises(JobOwnerError) as refused:
-        _call(
-            adapter,
-            "job.result",
-            {"task_id": 41, "job_id": "../../etc/passwd"},
-        )
+        adapter.result(task_id=41, job_id="../../etc/passwd")
     assert refused.value.code == "invalid_request"
 
 
@@ -530,7 +488,7 @@ def test_remote_run_binding_reaches_job_owner(adapter, monkeypatch, shell):
     token = RUN_ID.set("wfr_fixture")
     try:
         if shell:
-            adapter.shell_start(project_id="fixture", argv=["true"], group="disposable")
+            adapter.shell_start(project_id="fixture", argv=["true"])
         else:
             adapter.start(project_id="fixture", operation="verify")
     finally:
@@ -551,16 +509,12 @@ def test_owner_launch_skips_the_build_environment(
         return {**JOB_ROW, "label": kwargs["label"], "group": kwargs["group"]}
 
     monkeypatch.setattr(launch, "enqueue", enqueue)
-    _call(
-        adapter,
-        "job.shell.start",
-        {
-            "project_id": "fixture",
-            "checkout_id": "default",
-            "argv": ["bash", "-c", "agentctl start fixture worker --brief 'a | b'"],
-            "group": "codex",
-        },
+    adapter.shell_start(
+        project_id="fixture",
+        checkout_id="default",
+        argv=["bash", "-c", "agentctl start fixture worker --brief 'a | b'"],
     )
+    assert seen["group"] == "codex"
     assert seen["argv"] == (
         adapter.config.agentctl_executable,
         "start",

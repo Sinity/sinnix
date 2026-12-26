@@ -136,7 +136,9 @@ async def _compose(runtime: Runtime, inp: ComposeInput) -> ComposedContext:
         if job_id is not None:
             identity["job_id"] = job_id
         try:
-            value = await anyio.to_thread.run_sync(runtime._job, "job.result", identity)
+            value = await anyio.to_thread.run_sync(
+                lambda: runtime.jobs.result(**identity)
+            )
         except ProtocolError as exc:
             if exc.code not in {"owner_failed", "unavailable", "deadline"}:
                 raise
@@ -344,7 +346,7 @@ async def _native_project_context(
             observe,
             "agentctl",
             ref,
-            lambda: runtime._job("job.list", {"project_id": project, "limit": 20}),
+            lambda: runtime.jobs.list(project_id=project, limit=20),
         )
         group.start_soon(
             observe,

@@ -780,9 +780,7 @@ def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
         "checkout_id": "default",
         "argv": ["git", "status"],
         "cwd": "sub",
-        "group": "disposable",
         "timeout_seconds": 60,
-        "result": "exit-status",
         "idempotency_key": runtime.launch_idempotency_key("shell.run", "sh-1"),
     }
     fake.errors["job.shell.start"] = (
@@ -853,38 +851,36 @@ QUEUED_SHELL = {
 }
 
 
-def test_shell_run_starts_agent_sessions_independently_and_the_rest_disposable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Red if a direct agent session lands where pressure relief may kill it."""
-    server, _, fake = make_server(tmp_path, monkeypatch)
-    fake.responses["job.shell.start"] = lambda arguments: {
-        **DONE,
-        "task_id": "70",
-        "label": "fixture:shell",
-        "operation": "shell",
-        "group": arguments["group"],
-    }
-    cases = (
-        (["claude", "-p", "review"], "codex"),
-        (["bash", "-lc", "claude -p 'review' > out.log"], "disposable"),
-        (["rg", "claude", "."], "disposable"),
+def test_admission_wait_reaches_shell_and_queue_views(tmp_path, monkeypatch):
+    from agentctl import exclusion
+    from sinnix_agent_gateway.execution import job_payload, queue_fields
+
+    _, runtime, _ = make_server(tmp_path, monkeypatch)
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    monkeypatch.setenv("PUEUE_ID", "44")
+    path = runtime.jobs.config.inputs_dir / "fixture-shell-42.json"
+    task = pueue.Task(
+        task_id=42, label="fixture:shell", group="disposable", status="Running",
+        result=None, exit_code=None, path=str(tmp_path), dependencies=(),
+        command=f"agentctl-run {path}", started_at="2026-01-01T00:00:00+00:00",
     )
-    for index, (argv, group) in enumerate(cases):
-        started = call(
-            server,
-            "shell.run",
-            {
-                "checkout": {"project": "fixture"},
-                "argv": argv,
-                "idempotency_key": f"pool-{index}",
-            },
-        )
-        assert started["result"]["outcome"] == "ok", started
-        assert fake.calls[-1].arguments["group"] == group
-        # No ceiling requested: none is sent, and the owner applies its watchdog.
-        assert fake.calls[-1].arguments["timeout_seconds"] is None
-        assert started["data"]["group"] == group
+    monkeypatch.setattr(pueue, "task", lambda _: task)
+    monkeypatch.setattr(pueue, "live", lambda: pueue.Status({42: task}, {"disposable": {}}))
+    request = jobs.GetInput(target={"task_id": 42})
+    with exclusion.waiting_state(path) as waiting, exclusion.held(
+        "exclusive", cancelled=lambda: False, announce=lambda _: None
+    ):
+        waiting.set(exclusion.MEASUREMENT_WAIT)
+        row = job_queries.job_view(task)
+        result = jobs._shell_result({**job_payload(row), **queue_fields(runtime.jobs.config, row)})
+        assert result.outcome == "queued" and result.continuation.task_id == 42
+        assert result.state.waiting_for == "waiting for measurement #44"
+        assert result.queue.reason == "waiting"
+        assert result.queue.running[0].admission_wait == result.state.waiting_for
+        assert result.queue.running[0].seconds > 0
+        assert jobs._get(runtime, request).state == result.state
+    recovered = jobs._get(runtime, request)
+    assert recovered.state.phase == "running" and recovered.state.waiting_for is None
 
 
 def test_a_shell_still_queued_answers_with_its_place_and_what_holds_the_lane(

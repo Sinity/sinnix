@@ -443,7 +443,7 @@ def test_all_native_owners_unavailable_is_not_an_empty_campaign(tmp_path, monkey
         raise ProtocolError("unavailable", "retained jobs offline")
 
     monkeypatch.setattr(runtime.beads, "dependency_tree", tasks)
-    monkeypatch.setattr(runtime, "_job", jobs)
+    monkeypatch.setattr(runtime.jobs, "list", jobs)
     result = anyio.run(
         products._campaign,
         runtime,

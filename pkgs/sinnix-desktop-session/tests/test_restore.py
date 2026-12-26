@@ -626,9 +626,13 @@ def test_owner_wait_and_attempt(monkeypatch, tmp_path):
     assert row["waiting"] == "#7 · fixture:measure · running"
     assert row["progress"].endswith("tool result 5m ago")
     assert view["working"] == view["attention"] == 0
-    job.update(phase="waiting", waiting_for="measurement")
+    monkeypatch.setattr(session.time, "time", lambda: 180)
+    job.update(phase="waiting", waiting_for="waiting for measurement #44",
+               started_at="1970-01-01T00:00:00+00:00")
     waiting = session.delegated()
-    assert waiting["owners"][0]["waiting"] == "measurement"
+    assert waiting["owners"][0]["waiting"] == "measurement #44 · 3m wait"
+    assert waiting["owners"][0]["title"] == "reader · #7 · fixture:measure"
+    assert waiting["owners"][0]["job"] == "job:7:demo-a:2"
     assert "measurement" in waiting["jobs"][0]["subtitle"]
     assert waiting["queued"] == 1 and waiting["running"] == 0
     commands = []

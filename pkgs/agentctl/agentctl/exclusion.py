@@ -60,6 +60,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator
 
+MEASUREMENT_WAIT = "waiting for a measurement to finish"
 EXCLUSIVE = "exclusive"
 YIELDS = "yields"
 INDEPENDENT = "independent"
@@ -179,7 +180,16 @@ def waiting_for(launch_input: str | os.PathLike) -> str | None:
         with (lock_directory() / _waiting_name(launch_input)).open() as handle:
             if _try(handle.fileno(), fcntl.LOCK_SH):
                 return None  # its wrapper has exited
-            return handle.read().strip() or None
+            reason = handle.read().strip()
+            if reason == MEASUREMENT_WAIT:
+                # The gate can also be held during a drain, when no
+                # measurement owns the main lock. Never infer one from a pool.
+                holders = live(lock_directory(), "measuring-")
+                if len(holders) == 1:
+                    fields = holders[0][1]
+                    if len(fields) == 1 and fields[0].isdecimal():
+                        return f"waiting for measurement #{fields[0]}"
+            return reason or None
     except OSError:
         return None
 
@@ -282,7 +292,7 @@ def held(
                 announce(
                     "agentctl: waiting for running builds and tests to finish before measuring\n"
                     if measuring
-                    else "agentctl: waiting for a measurement to finish\n"
+                    else f"agentctl: {MEASUREMENT_WAIT}\n"
                 )
             if cancelled():
                 yield False
@@ -297,6 +307,11 @@ def held(
             defer_list.unlink(missing_ok=True)
         if measuring:
             drain_file.unlink(missing_ok=True)  # measuring now: nothing passes
+            # Publish only inside the exclusive section. A dead wrapper
+            # drops the ticket lock even if it cannot unlink the file.
+            task_id = os.environ.get("PUEUE_ID", "")
+            if task_id.isdecimal():
+                tickets.enter_context(ticket(root, "measuring-", task_id))
         yield True
     finally:
         tickets.close()

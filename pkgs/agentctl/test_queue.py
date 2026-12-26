@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from agentctl import artifacts, job_queries, pueue
+from agentctl import artifacts, exclusion, job_queries, pueue
 from agentctl.config import Config
 
 
@@ -117,6 +117,60 @@ def test_queue_reports_dependencies_pauses_and_available_slots(config, monkeypat
         job_queries.job_queue(config, job_queries.job_view(current.tasks[3]))["reason"]
         == "stashed"
     )
+
+
+def test_admission_reports_only_the_live_measurement(config, monkeypatch, tmp_path):
+    from agentctl.operator_view import Output
+
+    monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
+    monkeypatch.setenv("PUEUE_ID", "44")
+    wrapper = task(config, 42, status="Running")
+    queued = task(config, 43)
+    live = pueue.Status({42: wrapper, 43: queued}, {"normal": {"parallel_tasks": 1}})
+    monkeypatch.setattr(pueue, "live", lambda: live)
+    path = job_queries.launch_input_path(wrapper)
+    with exclusion.waiting_state(path) as waiting:
+        waiting.set(exclusion.MEASUREMENT_WAIT)
+        (tmp_path / "measuring-stale").write_text("12")
+        assert job_queries.waiting_for(wrapper) == exclusion.MEASUREMENT_WAIT
+        with exclusion.held(
+            "exclusive", cancelled=lambda: False, announce=lambda _: None
+        ):
+            view = job_queries.job_view(wrapper)
+            detail = job_queries.job_queue(config, view)
+            assert view["phase"] == detail["reason"] == "waiting"
+            assert view["waiting_for"] == "waiting for measurement #44"
+            output = Output(as_json=False)
+            assert view["waiting_for"] in output.job_line(view)
+            assert view["waiting_for"] in output.jobs_table([view])
+            assert detail["running"][0]["admission_wait"] == view["waiting_for"]
+            # The waiting wrapper still holds its own pool slot.
+            blocked = job_queries.job_queue(config, job_queries.job_view(queued))
+            assert blocked["reason"] == "pool-full"
+            assert blocked["occupied_by"][0]["phase"] == "waiting"
+        assert job_queries.waiting_for(wrapper) == exclusion.MEASUREMENT_WAIT
+        waiting.set("waiting for a verification checkout")
+        assert job_queries.waiting_for(wrapper) == "waiting for a verification checkout"
+    assert job_queries.phase_of(wrapper) == "running"
+
+
+def test_snapshot_and_detail_agree_on_priority_and_blockers(config, monkeypatch):
+    entries = [task(config, number) for number in range(1, 10)]
+    entries += [task(config, 10, priority=10), task(config, 11, dependencies=(10,))]
+    live = pueue.Status(
+        {entry.task_id: entry for entry in entries}, {"normal": {"parallel_tasks": 2}}
+    )
+    monkeypatch.setattr(pueue, "live", lambda: live)
+    waits = job_queries.wait_reasons(entries, live.groups)
+    for entry in entries:
+        wait = waits[entry.task_id]["wait"]
+        detail = job_queries.job_queue(config, job_queries.job_view(entry))
+        assert wait["reason"] == detail["reason"]
+        assert wait.get("position") == detail["position"]
+        assert [row["task_id"] for row in wait.get("ahead", [])] == detail["ahead"][:4]
+    assert waits[1]["wait"]["reason"] == "ready"
+    assert waits[2]["wait"]["reason"] == "priority-order"
+    assert waits[11]["wait"]["reason"] == "dependencies"
 
 
 def test_queue_job_id_is_a_filter_without_searching_other_tasks(config, monkeypatch):

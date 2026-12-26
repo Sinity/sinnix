@@ -284,7 +284,7 @@ async def _campaign(runtime: Runtime, inp: CampaignInput) -> CampaignResult:
     else:
         try:
             page = await anyio.to_thread.run_sync(
-                lambda: runtime._job("job.list", {"project_id": project, "limit": 20})
+                lambda: runtime.jobs.list(project_id=project, limit=20)
             )
             components["agentctl"] = {
                 "status": "degraded" if page.get("truncated") else "available",

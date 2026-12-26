@@ -187,11 +187,6 @@ def _group_counts(
     }
 
 
-def job_state(task: Task) -> str:
-    """Pueue's actual state, including normal dependencies and stashes."""
-    return task.status.lower()
-
-
 def collect(
     config: Config, project: ProjectAdapter, *, now: datetime | None = None
 ) -> Snapshot:
@@ -490,7 +485,7 @@ def render(snapshot: Snapshot, width: int | None = TERMINAL) -> str:
                     (
                         task.task_id,
                         task.label,
-                        job_state(task),
+                        job_queries.waiting_for(task) or task.status.lower(),
                         local_clock(task.started_at or task.enqueued_at),
                         age(task.started_at or task.enqueued_at, now),
                     )
@@ -667,7 +662,7 @@ class Output:
                     row["task_id"],
                     row["label"],
                     row.get("group", ""),
-                    row["phase"],
+                    row.get("waiting_for") or row["phase"],
                     self.clock(row.get("started_at") or row.get("enqueued_at")),
                     age(
                         row.get("started_at") or row.get("enqueued_at"),

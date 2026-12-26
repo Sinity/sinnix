@@ -18,7 +18,6 @@ from agentctl import job_queries
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
 from pydantic import Field
 
-from .. import shell_pools
 from ..action import (
     Action,
     Example,
@@ -47,6 +46,7 @@ if TYPE_CHECKING:
 
 
 class JobState(GatewayModel):
+    waiting_for: str | None = None
     phase: str | None = None
     terminal: bool | None = None
     exit_code: int | None = None
@@ -119,6 +119,7 @@ class QueueEntry(GatewayModel):
     working_directory: str | None = None
     priority: int = 0
     phase: str | None = None
+    admission_wait: str | None = None
     command: str | None = Field(
         default=None, description="The job's argv as one redacted line."
     )
@@ -185,6 +186,7 @@ def _entry(raw: Mapping[str, Any]) -> QueueEntry:
         working_directory=raw.get("working_directory"),
         priority=int(raw.get("priority") or 0),
         phase=raw.get("phase"),
+        admission_wait=raw.get("admission_wait"),
         command=_command(raw.get("argv")),
         since=raw.get("since"),
         seconds=raw.get("seconds"),
@@ -304,6 +306,7 @@ def _job_fields(
         checkout_ref=encode_file_ref(path) if path else None,
         state=JobState(
             phase=state.get("phase"),
+            waiting_for=state.get("waiting_for"),
             terminal=terminal,
             exit_code=state.get("exit_code"),
             dependencies=state.get("dependencies"),
@@ -331,19 +334,17 @@ def _job_fields(
 
 
 def _job(
-    runtime: Runtime,
-    operation: str,
+    operation: Callable[..., dict[str, Any]],
     task_id: int,
     job_id: str | None = None,
     **arguments: Any,
 ) -> dict[str, Any]:
     """Call one job operation and check both requested IDs."""
-    result = runtime._job(
-        operation,
-        {"task_id": task_id, **({"job_id": job_id} if job_id else {}), **arguments},
-    )
+    if job_id:
+        arguments["job_id"] = job_id
+    result = operation(task_id=task_id, **arguments)
     _check_identity(
-        result, task_id, job_id, arguments.get("attempt"), operation=operation
+        result, task_id, job_id, arguments.get("attempt"), operation=operation.__name__
     )
     return result
 
@@ -399,11 +400,14 @@ def _refusal(exc: ProtocolError, identities: Mapping[str, Any]) -> ProtocolError
     )
 
 
-def _owner_call(
+def _launch(
     fn: Callable[..., Any], identities: Mapping[str, Any], **kwargs: Any
 ) -> Any:
     try:
-        return fn(**kwargs)
+        result = fn(**kwargs)
+        if not isinstance(result.get("task_id"), str) or not result["task_id"]:
+            raise ProtocolError("owner_failed", "job owner start response omitted the task ID")
+        return result
     except ProtocolError as exc:
         raise _refusal(exc, identities) from exc
 
@@ -453,7 +457,7 @@ def _list(runtime: Runtime, inp: ListInput) -> JobPage:
         arguments["cursor"] = inp.cursor
     if inp.project is not None:
         arguments["project_id"] = inp.project.resolve(runtime)
-    page = runtime._job("job.list", arguments)
+    page = runtime.jobs.list(**arguments)
     rows = page.get("jobs")
     if not isinstance(rows, list) or len(rows) > inp.limit:
         raise ProtocolError("owner_failed", "job owner list response is malformed")
@@ -686,8 +690,7 @@ async def _wait(runtime: Runtime, inp: JobWaitInput) -> JobWait:
     task_id, _, job_id = inp.target.resolve()
     raw = await anyio.to_thread.run_sync(
         lambda: _job(
-            runtime,
-            "job.wait",
+            runtime.jobs.wait,
             task_id,
             job_id,
             timeout_seconds=inp.timeout_seconds,
@@ -755,7 +758,7 @@ def _queues(runtime: Runtime, inp: QueuesInput) -> QueuePage:
                 "invalid_request", "group names must be 1-128 characters"
             )
         arguments["groups"] = list(inp.groups)
-    page = runtime._job("job.queues", arguments)
+    page = runtime.jobs.queues(**arguments)
     rows = page.get("queues")
     if not isinstance(rows, list):
         raise ProtocolError("owner_failed", "job owner queue response is malformed")
@@ -819,8 +822,7 @@ def _cancel(runtime: Runtime, inp: CancelInput) -> CancelResult:
             },
         )
     raw = _job(
-        runtime,
-        "job.cancel",
+        runtime.jobs.cancel,
         task_id,
         job_id,
         actor=f"gateway:{PRINCIPAL}",
@@ -852,7 +854,7 @@ class RetryInput(MutationControls):
 
 def _retry(runtime: Runtime, inp: RetryInput) -> JobView:
     task_id, _, job_id = inp.target.resolve()
-    return _job_view(_job(runtime, "job.retry", task_id, job_id))
+    return _job_view(_job(runtime.jobs.retry, task_id, job_id))
 
 
 class CleanInput(MutationControls):
@@ -872,7 +874,7 @@ class CleanResult(GatewayModel):
 
 def _clean(runtime: Runtime, inp: CleanInput) -> CleanResult:
     task_id, _, job_id = inp.target.resolve()
-    raw = _job(runtime, "job.clean", task_id, job_id)
+    raw = _job(runtime.jobs.clean, task_id, job_id)
     cleaned_id = int(raw.get("task_id", task_id))
     return CleanResult(
         ref=job_ref(cleaned_id),
@@ -902,13 +904,13 @@ class OperationRunInput(MutationControls):
 
 def _run_operation(runtime: Runtime, inp: OperationRunInput) -> JobView:
     project_id, workspace, _ = _workspace(runtime, inp.checkout)
-    result = _owner_call(
-        runtime.run_declared_operation,
+    result = _launch(
+        runtime.jobs.start,
         {"project": project_id, "operation": inp.operation, "checkout": workspace},
         project_id=project_id,
         operation=inp.operation,
-        workspace_id=workspace,
-        parameters={"argv": inp.operation_args} if inp.operation_args else None,
+        **({"workspace_id": workspace} if workspace is not None else {}),
+        parameters={"argv": inp.operation_args} if inp.operation_args else {},
         idempotency_key=runtime.launch_idempotency_key(
             "operations.run", inp.idempotency_key
         ),
@@ -964,14 +966,13 @@ def _start_shell(runtime: Runtime, inp: ShellRunInput) -> dict[str, Any]:
     project_id, workspace, _ = _workspace(runtime, inp.checkout)
     if any(not argument for argument in inp.argv):
         raise ProtocolError("invalid_request", "argv entries must be non-empty")
-    return _owner_call(
-        runtime.run_shell,
+    return _launch(
+        runtime.jobs.shell_start,
         {"project": project_id, "checkout": workspace},
         project_id=project_id,
         checkout_id=workspace or "default",
         argv=inp.argv,
         cwd=inp.cwd,
-        group=shell_pools.group(inp.argv),
         timeout_seconds=inp.timeout_seconds,
         idempotency_key=runtime.launch_idempotency_key(
             "shell.run", inp.idempotency_key
