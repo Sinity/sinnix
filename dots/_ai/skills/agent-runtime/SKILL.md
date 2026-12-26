@@ -39,9 +39,15 @@ Submit ready PRs directly. Let the landing service and Pueue schedule checks.
 A transient failure belongs to the service's retry policy. Investigate a
 real check failure from the receipt instead of sleeping and resubmitting.
 
-For shared edits, group affected packages, targets and test filters into one
-useful check. Prefer a warm verification slot (`--snapshot` when needed) so
-editing can continue. A nearby pass can settle an ordinary feedback decision.
+Group affected packages, targets and test filters into one useful check.
+Polylogue, Sinex and common `focused` and `compile` operations already take
+a verification checkout. For custom compiler settings use, for example,
+`agentctl job start --project "$PWD" --snapshot exec -- CARGO_BUILD_JOBS=1 cargo xtask test -p PACKAGE --lib`.
+This shares the same two checkouts per project. A third check waits until
+one is free. Live `exec` bypasses those checkouts and can start a cold
+build. Reserve it for warm local iteration or ignored inputs a snapshot
+cannot include. Ordinary scripts need no compiler checkout.
+A nearby pass can settle an ordinary feedback decision.
 Report its real scope. Preserve the repository's required integration checks.
 
 Put worker worktrees under

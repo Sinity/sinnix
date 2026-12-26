@@ -95,6 +95,13 @@ state in notes, wrappers or registries.
   reuse nearby passes as estimates, and skip redundant checks after minor
   edits or rebases. State what actually ran. Investigate concrete
   failures, considering risk, time, context and quota.
+- For Polylogue, Sinex and their common Rust code, submit cold checks with
+  `focused` or `compile`. Use `--snapshot` for custom compiler invocations
+  through `exec`. These share two warm verification checkouts per project.
+  Let jobs wait there instead of starting another cold target. Use live
+  `exec` for an already warm local target or required ignored overrides.
+  Size any job memory ceiling from comparable peaks. One compiler process
+  can exceed several GiB even with a single build thread.
 - Passing every test is not a prerequisite for merging. Before merging,
   run light checks proportional to the change; after a failure rerun only
   what failed. Thorough suites run on master on a schedule, and their
