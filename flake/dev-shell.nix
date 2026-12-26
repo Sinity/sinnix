@@ -251,6 +251,15 @@
         '';
       };
 
+      devShells.skwir-prep = pkgs.mkShellNoCC {
+        packages = [
+          (pkgs.python3.withPackages (ps: [ ps.pillow ]))
+          pkgs.poppler-utils
+          pkgs.tesseract
+          pkgs.ffmpeg
+        ];
+      };
+
       devShells.reverse-engineering = pkgs.mkShell {
         name = "sinnix-reverse-engineering";
         packages = [

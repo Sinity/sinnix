@@ -124,3 +124,52 @@ Use absolute file paths and an empty destination for review. Optional
 related is a list of absolute paths. Change revision when the recommendation
 changes. F5 reloads. The sibling review.sqlite stores operator decisions,
 including the original evidence required to undo a move after batch refresh.
+
+### Prepare a local batch
+
+Keep the plan and results in a private directory outside the checkout. Use
+a dedicated plan directory per scan. The following example uses synthetic
+paths. Rules match the entire relative path, case-insensitively, first match
+wins. Keep active, sensitive, backed-up and application-managed trees outside
+the selected roots. Use real directories on noatime mounts.
+
+```json
+{
+  "catalog": "/data/catalog.json",
+  "exclude_dirs": ["partial", "managed"],
+  "roots": {
+    "/data/incoming": [
+      {"match": "draft/.*", "skip": true},
+      {"match": "prints/.*[.]png", "label": "File prints",
+       "destination": "/data/art", "caution": "Check attribution first."},
+      {"match": "manuals/.*[.]pdf", "label": "Compare manuals",
+       "compare_only": true}
+    ]
+  }
+}
+```
+
+Run `agentctl job start --wait sinnix skwir_prepare -- /private/plan.json`.
+Inspect the adjacent preview.jsonl and coverage.json. Add `--sample 10` for
+a limited preview per root. Add `--publish` to a full run to replace the
+entire local proposal feed. Reload with F5. The producer leaves decisions
+and source files alone. Use `agentctl job start --wait sinnix skwir_prepare_test`
+for synthetic checks.
+
+A rule without a destination produces review rows. Use `series` with the
+same string to connect a set, `text_compare` for PDF text comparisons,
+`clean_name` to suggest shorter acquisition names, or `compare_only` to
+surface just matches and anomalies. For still images, `ocr` splits filing groups by detected word count and
+holds possible private details for review. Only coarse results are saved.
+Local OCR can miss sensitive material. Files over 1 GiB need an explicit
+`max_bytes`. Recent files (mtime within a day), hardlinks and symlinks
+are skipped. An existing destination, catalog record, export record or
+competing version prevents a prefilled move. Only approve after checking
+external dependencies. A digest match says nothing about backup coverage.
+
+The private inspection.json cache reuses results by path, device, inode,
+size, mtime, ctime and link count. Remove it to reread all bytes. IDs use
+the source path. Revisions bind the recommendation and related content.
+A changed comparison can therefore reopen a decision. Coverage counts
+regular files after directory exclusions. Errors and format alerts need
+inspection even when the rest of the batch is usable.

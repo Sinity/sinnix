@@ -321,3 +321,11 @@ arguments = "required"
 description = "Exercise private Wayland sessions, real applications and isolation"
 exec = ["python3", "flake/tests/verify_ui.py"]
 arguments = "required"
+
+[operations.skwir_prepare]
+description = "Inspect local collections and prepare private Skwir decisions"
+exec = ["nix", "develop", ".#skwir-prep", "--command", "python3", "scripts/skwir-prepare.py"]
+
+[operations.skwir_prepare_test]
+description = "Exercise inspection, matching and proposal refresh on synthetic files"
+exec = ["nix", "develop", ".#skwir-prep", "--command", "python3", "scripts/tests/test_skwir_prepare.py"]

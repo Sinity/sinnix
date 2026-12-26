@@ -1,0 +1,592 @@
+# @sinnix-package: skip
+"""Build private, read-only Skwir review batches from explicit collection rules."""
+
+import argparse
+import collections
+import hashlib
+import inspect
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree
+
+from PIL import Image
+
+
+def probe(*args):
+    return subprocess.run(
+        args, capture_output=True, timeout=15, check=True
+    ).stdout.decode("utf8", "replace")
+
+
+def inspect_file(p):
+    with p.open("rb") as f:
+        head = f.read(512)
+        f.seek(0)
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    facts = {"sha256": digest}
+    suffix = p.suffix.lower()
+    if head.startswith((b"429:", b"403 ", b"404 ")):
+        facts.update(
+            problem="HTTP " + head[:3].decode() + " response instead of payload"
+        )
+    elif suffix == ".pdf":
+        if b"%PDF-" not in head:
+            facts.update(problem="Missing PDF signature")
+        else:
+            data = dict(
+                line.split(":", 1)
+                for line in probe("pdfinfo", p).splitlines()
+                if ":" in line
+            )
+            facts.update(
+                detail=data["Pages"].strip()
+                + (" page" if data["Pages"].strip() == "1" else " pages"),
+                name=data.get("Title", "").strip(),
+            )
+    elif suffix in (".zip", ".epub"):
+        with zipfile.ZipFile(p) as z:
+            facts.update(
+                detail=f"{len(z.filelist)} ZIP entries, {sum(i.file_size for i in z.filelist):,} unpacked bytes (directory only)"
+            )
+            if suffix == ".epub":
+                meta = next(
+                    i
+                    for i in z.filelist
+                    if i.filename.lower().endswith(".opf") and i.file_size < 2**20
+                )
+                doc = ElementTree.fromstring(z.read(meta))
+                facts.update(
+                    name=doc.findtext(".//{*}title") or "",
+                    author=doc.findtext(".//{*}creator") or "",
+                )
+            else:
+                facts["detail"] += ", " + ", ".join(
+                    sorted(
+                        {
+                            Path(i.filename).suffix.lower()
+                            for i in z.filelist
+                            if not i.is_dir()
+                        }
+                    )[:10]
+                )
+    elif (
+        suffix
+        in (
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".webp",
+            ".gif",
+            ".avif",
+        )
+        or head.startswith((b"\x89PNG", b"\xff\xd8"))
+        or head[8:12] == b"WEBP"
+    ):
+        with Image.open(p) as im:
+            if im.width * im.height > 50000000:
+                im.verify()
+                facts.update(
+                    detail=f"{im.format} {im.width}×{im.height}",
+                    problem="Large image. Structure checked without pixel comparison. Preview before filing.",
+                )
+                return facts
+            im.load()
+            facts.update(detail=f"{im.format} {im.width}×{im.height}", format=im.format)
+            if not getattr(im, "is_animated", False):
+                rgb = im.convert("RGBA")
+                facts["pixels"] = hashlib.sha256(
+                    str(rgb.size).encode() + rgb.tobytes()
+                ).hexdigest()
+                gray = list(rgb.convert("L").resize((9, 8)).get_flattened_data())
+                facts["gradient"] = sum(
+                    (a > b) << i
+                    for i, (a, b) in enumerate(zip(gray, gray[1:], strict=False))
+                    if i % 9 != 8
+                )
+                facts["aspect"] = round(im.width / im.height, 2)
+    elif suffix == ".srt":
+        facts.update(
+            detail="Subtitle sidecar"
+            if b"-->" in head
+            else "Unrecognized subtitle header"
+        )
+    else:
+        data = json.loads(
+            probe(
+                "ffprobe",
+                "-v",
+                "error",
+                "-protocol_whitelist",
+                "file",
+                "-show_entries",
+                "format=duration,format_name:format_tags=title,artist:stream=codec_name",
+                "-of",
+                "json",
+                p,
+            )
+        )
+        fmt = data["format"]
+        tags = {k.lower(): v for k, v in fmt.get("tags", {}).items()}
+        facts.update(
+            detail=fmt["format_name"]
+            + " "
+            + f"{float(fmt['duration']):.1f}s "
+            + ", ".join(s.get("codec_name", "attachment") for s in data["streams"]),
+            name=tags.get("title", ""),
+            author=tags.get("artist", ""),
+            format=fmt["format_name"],
+        )
+    return facts
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def save(path, content):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+        try:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def signature(p):
+    s = p.lstat()
+    return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_nlink]
+
+
+def catalog_state(asset, s, digest):
+    identity = (asset.get("current_location") or {}).get("identity") or asset[
+        "identity"
+    ]
+    if any(
+        identity.get(k) != v
+        for k, v in zip(("inode", "size", "mtime_ns"), s[1:4], strict=False)
+    ):
+        return "catalog metadata differs"
+    expected = identity.get("sha256") or asset["identity"].get("sha256")
+    if expected:
+        return (
+            "catalog hash agrees"
+            if expected.lower() == digest
+            else "catalog hash differs"
+        )
+    return "catalog inode, size and mtime agree only"
+
+
+def image_text(p):
+    """Keep coarse routing evidence only. OCR misses content and cannot certify privacy."""
+    try:
+        text = probe("tesseract", p, "stdout", "-l", "eng+pol")
+    except (OSError, subprocess.SubprocessError):
+        return "OCR unavailable"
+    if re.search(
+        r"(?i)@\w+\.|\d{9}|password|invoice|patient|account number|pesel|faktura|hasło|rachunek",
+        text,
+    ):
+        return "Possible personal details"
+    return (
+        "Text-heavy"
+        if len(re.findall(r"\w{3,}", text)) >= 20
+        else "Little detected text"
+    )
+
+
+def scan(config, cache, sample):
+    catalog = {
+        Path(a["current_path"]): a
+        for a in json.loads(Path(config["catalog"]).read_text())["assets"]
+    }
+    files = {}
+    coverage = {}
+    errors = {}
+    for root, rules in config["roots"].items():
+        base = Path(root)
+        if rules and not os.statvfs(base).f_flag & os.ST_NOATIME:
+            raise ValueError("Use a noatime source mount")
+        if not base.is_absolute() or base.resolve(strict=True) != base:
+            raise ValueError("unsafe root")
+        counts = coverage[root] = collections.Counter()
+        for d, dirs, names in os.walk(
+            base, onerror=lambda e: errors.update({e.filename: "walk"})
+        ):
+            dirs[:] = sorted(
+                x
+                for x in dirs
+                if not (Path(d) / x).is_symlink()
+                and x not in config["exclude_dirs"]
+                and not x.startswith(".")
+            )
+            manifest = Path(d) / "hydrus-manifest.json"
+            exports = {}
+            if rules and manifest.is_file() and not manifest.is_symlink():
+                exports = {
+                    i["file"]: i["sha256"] for i in json.loads(manifest.read_text())
+                }
+                counts["missing export names"] += len(exports.keys() - set(names))
+            for name in sorted(names):
+                p = Path(d) / name
+                s = signature(p)
+                if not stat.S_ISREG(p.lstat().st_mode):
+                    continue
+                counts["files"] += 1
+                counts["bytes"] += s[2]
+                rule = next(
+                    (
+                        r
+                        for r in rules
+                        if re.fullmatch(r["match"], str(p.relative_to(base)), re.I)
+                        and s[2] <= r.get("max_bytes", 2**30)
+                    ),
+                    None,
+                )
+                if not rule or rule.get("skip"):
+                    continue
+                if s[-1] != 1 or time.time_ns() - s[3] < 86400 * 10**9:
+                    counts["linked or recent"] += 1
+                    continue
+                counts["eligible"] += 1
+                if sample and counts["inspected"] >= sample:
+                    continue
+                saved = cache.get(str(p), {})
+                if saved.get("signature") == s:
+                    facts = saved["facts"]
+                    counts["reused"] += 1
+                else:
+                    try:
+                        facts = inspect_file(p)
+                    except (
+                        OSError,
+                        ValueError,
+                        KeyError,
+                        StopIteration,
+                        subprocess.SubprocessError,
+                        zipfile.BadZipFile,
+                        ElementTree.ParseError,
+                        Image.DecompressionBombError,
+                    ) as e:
+                        errors[str(p)] = type(e).__name__
+                        with p.open("rb") as f:
+                            facts = {
+                                "sha256": hashlib.file_digest(f, "sha256").hexdigest(),
+                                "problem": "Could not verify format ("
+                                + type(e).__name__
+                                + ")",
+                            }
+                    if s != signature(p):
+                        raise ValueError("changed during inspection")
+                if facts.get(
+                    "problem"
+                ) == "Missing PDF signature" and zipfile.is_zipfile(p):
+                    with zipfile.ZipFile(p) as z:
+                        if (
+                            "mimetype" in z.namelist()
+                            and z.getinfo("mimetype").file_size < 128
+                            and z.read("mimetype") == b"application/epub+zip"
+                        ):
+                            facts["problem"] = (
+                                "EPUB container with PDF extension. Verify reader compatibility and correct the extension."
+                            )
+                if (
+                    facts.get("problem")
+                    and p.suffix.lower() == ".epub"
+                    and not zipfile.is_zipfile(p)
+                ):
+                    facts["problem"] = (
+                        "Unreadable ZIP directory. Check for truncation and reacquire from the original source."
+                    )
+                if (
+                    rule.get("text_compare")
+                    and "problem" not in facts
+                    and "text" not in facts
+                ):
+                    # Compare extracted text without retaining personal excerpts.
+                    text = " ".join(probe("pdftotext", p, "-").split())
+                    if text:
+                        facts["text"] = fingerprint(text)
+                        facts["name"] = ""
+                if rule.get("ocr") and "pixels" in facts and "ocr" not in facts:
+                    facts["ocr"] = image_text(p)
+                counts["inspected"] += 1
+                counts["inspected bytes"] += s[2]
+                notes = []
+                if p in catalog:
+                    note = catalog_state(catalog[p], s, facts["sha256"])
+                    counts[note] += 1
+                    notes.append(note)
+                if name in exports:
+                    note = (
+                        "export hash agrees"
+                        if exports[name] == facts["sha256"]
+                        else "export hash differs"
+                    )
+                    counts[note] += 1
+                    notes.append(note)
+                if "problem" in facts:
+                    counts["format alerts"] += 1
+                files[p] = {
+                    "facts": facts,
+                    "signature": s,
+                    "notes": notes,
+                    "rule": rule,
+                    "root": root,
+                }
+    return files, coverage, errors
+
+
+def stem(p):
+    return re.sub(
+        r"\W+",
+        "",
+        re.split(
+            r"--annas|[-_]cdekey",
+            re.sub(r"(?: \(\d+\)|\.original|_\d)$", "", p.stem.lower()),
+        )[0],
+    )
+
+
+def groups(files):
+    index = collections.defaultdict(list)
+    for p, item in files.items():
+        f = item["facts"]
+        for key in ("sha256", "pixels", "text"):
+            if key in f:
+                index[key, f[key]].append(p)
+        if len(stem(p)) >= 6:
+            index["stem", stem(p)].append(p)
+        if item["rule"].get("series"):
+            index["series", item["rule"]["series"]].append(p)
+        title = re.sub(r"\W+", "", f.get("name", "").lower())
+        if len(title) >= 12:
+            index["title", title].append(p)
+    pairs = collections.defaultdict(dict)
+    for (kind, _), members in index.items():
+        for p in members:
+            for q in members:
+                if p != q:
+                    pairs[p].setdefault(q, kind)
+    images = [
+        (p, i["facts"])
+        for p, i in files.items()
+        if "gradient" in i["facts"] and i["facts"]["gradient"].bit_count() >= 10
+    ]
+    for n, (p, f) in enumerate(images):
+        for q, g in images[:n]:
+            if (
+                abs(f["aspect"] - g["aspect"]) <= 0.02
+                and (f["gradient"] ^ g["gradient"]).bit_count() <= 3
+            ):
+                pairs[p].setdefault(q, "similar")
+                pairs[q].setdefault(p, "similar")
+    return pairs
+
+
+def proposals(files, coverage):
+    pairs = groups(files)
+    rows = []
+    targets = collections.Counter()
+    for p, i in files.items():
+        rule = i["rule"]
+        if "destination" in rule:
+            targets[Path(rule["destination"]) / p.name] += 1
+    for p, i in files.items():
+        f = i["facts"]
+        r = i["rule"]
+        links = pairs[p]
+        detail = [
+            f.get("detail", ""),
+            f.get("author", ""),
+            f"{i['signature'][2]:,} bytes",
+            *i["notes"],
+        ]
+        title = " ".join(f.get("name", "").split())[:120] or p.name
+        label = r["label"]
+        caution = r.get("caution", "")
+        dest = ""
+        strong = {q: k for q, k in links.items() if k != "series"}
+        issue = re.search(r"_(\d{2,})$", p.stem)
+        embedded = re.search(r"\((\d+)\)$", title)
+        if issue and embedded and issue[1] != embedded[1]:
+            label = "Check issue number"
+            detail.append(
+                f"Filename issue {issue[1]}, embedded title issue {embedded[1]}"
+            )
+            caution = "Read the cover before using the embedded title or changing the filename."
+        elif f.get("problem") or any("differs" in note for note in i["notes"]):
+            label = "Check acquisition or provenance"
+            detail.append(f.get("problem", ""))
+            caution = "Preserve the source. Verify any replacement independently."
+            if f.get("problem", "").startswith("Large image"):
+                label = "Preview large images"
+        elif strong:
+            if any(".srt" in (q.suffix, p.suffix) for q in strong):
+                label = "Preserve subtitle pairing"
+                caution = "Keep the matching basename and directory for automatic subtitle discovery."
+            elif "sha256" in strong.values():
+                label = "Identical bytes · choose a reference copy"
+                caution = "Check metadata, backlinks and backup coverage before consolidating."
+            elif "text" in strong.values():
+                label = "Compare layouts with matching text"
+                caution = "Extracted words agree after whitespace normalization. Layout, graphics and metadata can differ."
+            elif "pixels" in strong.values():
+                label = "Matching pixels · compare encodings"
+                caution = "Metadata or encoding differs. Preserve both until compared."
+            elif "similar" in strong.values():
+                label = "Similar images · compare versions"
+                caution = "Similar luminance gradients and aspect ratio only. Check crop, detail and captions."
+            elif "pixels" in f:
+                label = "Check numbered image sets"
+                caution = "Related filenames, different bytes. Check sequence and preserve distinct frames."
+            else:
+                label = "Compare titles and editions"
+                caution = "Different bytes. Check edition, completeness and sidecars together."
+        elif r.get("ocr") and f.get("ocr") not in (
+            "Text-heavy",
+            "Little detected text",
+        ):
+            label = "Check privacy or unreadable images"
+            detail.append(f.get("ocr", "No OCR result"))
+            caution = "Review privately. No destination proposed."
+        elif "destination" in r:
+            target = Path(r["destination"]) / p.name
+            if (
+                not i["notes"]
+                and targets[target] == 1
+                and not os.path.lexists(target)
+                and target.parent.resolve(strict=True) == target.parent
+                and target.parent.stat().st_dev == i["signature"][0]
+            ):
+                dest = str(target)
+                if r.get("ocr"):
+                    label += " · " + f["ocr"]
+                    detail.append(
+                        "Local OCR found "
+                        + (
+                            "20 or more"
+                            if f["ocr"] == "Text-heavy"
+                            else "fewer than 20"
+                        )
+                        + " words of three or more characters"
+                    )
+            else:
+                if i["notes"]:
+                    label = "Keep export references intact"
+                    detail.append("Candidate collection: " + str(target.parent))
+                    caution = "Leave the exported files with their manifest unless all references are updated together."
+                else:
+                    caution += (
+                        " Destination conflict. Check the existing file before filing."
+                    )
+        elif r.get("compare_only"):
+            continue
+        elif r.get("clean_name"):
+            proposed = (
+                re.split(r"--annas|[-_]cdekey", p.stem, flags=re.I)[0].rstrip("- .")
+                + p.suffix
+            )
+            if proposed.lower().endswith(p.suffix.lower() * 2):
+                proposed = proposed[: -len(p.suffix)]
+            if proposed == p.name:
+                continue
+            detail.append("Suggested basename: " + proposed)
+        if f.get("text"):
+            detail.append("Normalized text group " + f["text"][:10])
+        if r.get("extension"):
+            detail.append(
+                "Check extension against detected format: " + f.get("format", "unknown")
+            )
+        if links:
+            detail.extend(
+                f"{kind}: {q.name} ({files[q]['facts'].get('detail', 'see related item').split(',')[0]})"
+                for q, kind in sorted(links.items())
+            )
+        row = {
+            "id": fingerprint(str(p)),
+            "source": str(p),
+            "collection": label,
+            "title": title,
+            "action": "move" if dest else "review",
+            "destination": dest,
+            "sha256": f["sha256"],
+            "evidence": " · ".join(x for x in detail if x),
+            "exceptions": caution,
+            "related": sorted(map(str, links)),
+        }
+        row["revision"] = fingerprint(
+            [row, [files[q]["facts"]["sha256"] for q in sorted(links)]]
+        )
+        rows.append(row)
+        coverage[i["root"]]["proposed"] += 1
+    return sorted(rows, key=lambda row: (row["collection"], row["source"]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("--sample", type=int)
+    parser.add_argument("--publish", action="store_true")
+    args = parser.parse_args()
+    if args.sample is not None and (args.sample < 1 or args.publish):
+        parser.error("Cannot publish samples")
+    folder = args.plan.parent
+    config = json.loads(args.plan.read_text())
+    cache = folder / "inspection.json"
+    old = json.loads(cache.read_text()) if cache.exists() else {}
+    version = fingerprint(inspect.getsource(inspect_file))
+    files, coverage, errors = scan(
+        config,
+        old.get("files", {}) if old.get("version") == version else {},
+        args.sample,
+    )
+    rows = proposals(files, coverage)
+    for p, i in files.items():
+        if signature(p) != i["signature"]:
+            raise ValueError("source changed")
+    if not args.sample:
+        save(
+            cache,
+            json.dumps(
+                {
+                    "version": version,
+                    "files": {
+                        str(p): {"signature": i["signature"], "facts": i["facts"]}
+                        for p, i in files.items()
+                        if str(p) not in errors
+                    },
+                }
+            ),
+        )
+    save(
+        folder / "coverage.json",
+        json.dumps({"coverage": coverage, "errors": errors}, indent=2),
+    )
+    out = folder / "preview.jsonl"
+    if args.publish:
+        if not rows or "walk" in errors.values():
+            raise ValueError("incomplete scan")
+        out = Path.home() / ".local/share/skwir/decisions/proposals.jsonl"
+        out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    save(out, "".join(json.dumps(row) + "\n" for row in rows))
+    print(
+        len(rows),
+        "proposals,",
+        len(files),
+        "inspected,",
+        len(errors),
+        "inspection errors",
+    )
+
+
+if __name__ == "__main__":
+    main()
