@@ -9,6 +9,7 @@ description = "Canonical host machine telemetry collector for Sinnix"
 requires-python = ">=3.12"
 
 [project.scripts]
+sinnix-resources = "machine_telemetry.resources:main"
 machine-telemetry = "machine_telemetry.collector:main"
 machine-telemetry-segments = "machine_telemetry.segments:main"
 

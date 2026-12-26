@@ -72,6 +72,12 @@ let
       runtimeInputs = [ ];
       owner = "pkgs/sinnix-backup";
     };
+    sinnix-resources = {
+      description = "Compare settled boot, recent and live memory, work, pressure and OOMs by cgroup";
+      package = externalPackages.machine-telemetry;
+      runtimeInputs = [ ];
+      owner = "pkgs/machine-telemetry";
+    };
     sinnix-fs = {
       description = "Inspect, classify, catalog and maintain the filesystem";
       package = externalPackages.sinnix-fs;

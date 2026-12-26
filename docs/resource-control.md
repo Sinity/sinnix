@@ -8,6 +8,39 @@ An operation can also declare [unit properties](agentctl.md).
 index sizes DuckDB from its operations' declared `MemoryMax`
 ([filesystem index](filesystem-index.md)).
 
+## Compare resource use since boot
+
+Run `sinnix resources` and then, for example, `sinnix resources --owner user.agent`
+to compare one owner's memory composition. From a checkout before activation use
+`PYTHONPATH=pkgs/machine-telemetry:pkgs/sinnix-lib python3 -B -m machine_telemetry.resources`.
+
+The report reads the collector's active and sealed files under its shared
+lock. It uses this boot's minutes 5–10 as a fixed post-startup reference
+and the last five minutes as the recent window. The reference appears only
+after minute ten. Windows can overlap early in a boot. Check sample counts,
+times, load, CPU package power and pressure before assuming similar work.
+A busy post-startup reference cannot establish idle growth. Gauges are
+medians over available samples. Rates use the first and last counters.
+A dash means missing evidence, including absent cgroups or a reset counter.
+
+- Compare available memory with anonymous memory and file cache. File
+  includes shared memory. Swap occupancy can persist when swap traffic is
+  quiet. Compare pages moved per second with direct reclaim, refaults and
+  memory stalls. The zram0 original size and its RAM cost overlap swap and
+  resident memory respectively.
+- Live cores measure CPU time consumed over about half a second. Host
+  iowait is idle CPU time with outstanding I/O. PSI percentages measure
+  stalls over a longer interval (avg10). High I/O pressure alongside low
+  core use suggests waiting. Load alone includes blocked tasks.
+- Owners are monitored slices and units observed in either window, matched
+  by scope, label and path. A path can outlive a service restart. Parents
+  include children. The local OOM column counts events at that boundary,
+  while kills include victims below it even under global pressure.
+- The kernel's boot kill counter covers all scopes. The separate journal
+  counts use explicit OOM constraint records observed by the collector
+  during this boot. Backfill, gaps and multiple victims per event prevent
+  a one-to-one match. A victim's cgroup alone cannot identify the cause.
+
 ## Where things run
 
 In the user manager, every kind of agent work runs below `agent.slice`:

@@ -2,12 +2,7 @@
 
 from __future__ import annotations
 
-import fcntl
-import json
-import os
 import sqlite3
-import stat
-from contextlib import closing
 from pathlib import Path
 
 from sinnix_lib.mounts import observe_capacity
@@ -66,97 +61,36 @@ def insert_samples(connection, observed_at, host, boot_id, *, volumes=VOLUMES):
 
 
 def read_history(database: Path, since: str) -> dict:
-    """Never initialize a file; refuse broken membership rather than partial history."""
-    database = database.absolute()
-    descriptor = os.open(segments.lock_path(database), os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise ValueError("telemetry segment lock is not a regular file")
-        fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        opened_lock = os.fstat(descriptor)
-        entrance_lock = segments.lock_path(database).lstat()
-        if (opened_lock.st_dev, opened_lock.st_ino) != (
-            entrance_lock.st_dev,
-            entrance_lock.st_ino,
-        ):
-            raise ValueError("telemetry segment lock changed while opening")
-        manifest = segments.read_manifest(database)
-        if manifest is None:
-            entries = [{"id": "unsegmented", "file": database.name}]
+    rows, absent = [], []
+
+    def collect(connection: sqlite3.Connection, segment_id: str, active: bool):
+        columns = [
+            row[1]
+            for row in connection.execute(
+                "PRAGMA table_info(filesystem_capacity_sample)"
+            )
+        ]
+        if not columns:
+            if active:
+                raise ValueError("active telemetry has no capacity schema")
+            absent.append(segment_id)
+        elif columns != ["id", *COLUMNS]:
+            raise ValueError(f"invalid capacity schema in {segment_id}")
         else:
-            if manifest.get("state") != "ready":
-                raise ValueError("telemetry segment cutover is incomplete")
-            entries = [*manifest["sealed"], manifest["current"]]
-            if manifest["current"]["file"] != database.name:
-                raise ValueError("telemetry current entrance changed")
-        rows, absent, names, ids = [], [], set(), set()
-        for entry in entries:
-            name, segment_id = entry["file"], entry["id"]
-            if not isinstance(name, str) or Path(name).name != name or name in names:
-                raise ValueError("invalid or duplicate telemetry member")
-            if (
-                name in {".", ".."}
-                or not isinstance(segment_id, str)
-                or segment_id in ids
-            ):
-                raise ValueError("invalid or duplicate telemetry segment identity")
-            names.add(name)
-            ids.add(segment_id)
-            source = database.parent / name
-            before = segments.identity(source)
-            expected = entry.get("identity")
-            if manifest is not None and not isinstance(expected, dict):
-                raise ValueError("telemetry member lacks its declared identity")
-            if expected is not None:
-                matches = (
-                    before == expected
-                    if name != database.name
-                    else (before["inode"] == expected["inode"])
-                )
-                if not matches:
-                    raise ValueError(f"telemetry segment identity changed: {name}")
-            with closing(
-                sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, timeout=5)
-            ) as connection:
-                connection.row_factory = sqlite3.Row
-                columns = [
-                    row[1]
-                    for row in connection.execute(
-                        "PRAGMA table_info(filesystem_capacity_sample)"
-                    )
-                ]
-                if not columns:
-                    if name == database.name:
-                        raise ValueError("active telemetry has no capacity schema")
-                    absent.append(segment_id)
-                elif columns != ["id", *COLUMNS]:
-                    raise ValueError(f"invalid capacity schema in {name}")
-                else:
-                    selected = connection.execute(
-                        "SELECT * FROM filesystem_capacity_sample WHERE observed_at >= ?"
-                        " ORDER BY observed_at, id LIMIT 100001",
-                        (since,),
-                    ).fetchall()
-                    if len(selected) > 100000:
-                        raise ValueError("capacity history exceeds the bounded reader")
-                    rows.extend(
-                        {**dict(row), "segment_id": segment_id} for row in selected
-                    )
-            after = segments.identity(source)
-            if after["inode"] != before["inode"] or (
-                name != database.name and before != after
-            ):
-                raise ValueError(f"telemetry member changed while reading: {name}")
-        if segments.read_manifest(database) != manifest:
-            raise ValueError("telemetry manifest changed while reading")
-        return {
-            "schema": "sinnix.capacity-history.v1",
-            "status": "observed",
-            "rows": sorted(rows, key=lambda row: (row["observed_at"], row["id"])),
-            "pre_feature_segments": absent,
-            "generation": manifest["generation"] if manifest else "unsegmented",
-        }
-    except (KeyError, TypeError, json.JSONDecodeError) as error:
-        raise ValueError("invalid telemetry segment manifest") from error
-    finally:
-        os.close(descriptor)
+            selected = connection.execute(
+                "SELECT * FROM filesystem_capacity_sample WHERE observed_at >= ?"
+                " ORDER BY observed_at, id LIMIT 100001",
+                (since,),
+            ).fetchall()
+            if len(selected) > 100000:
+                raise ValueError("capacity history exceeds the bounded reader")
+            rows.extend({**dict(row), "segment_id": segment_id} for row in selected)
+
+    generation = segments.visit_history(database, collect)
+    return {
+        "schema": "sinnix.capacity-history.v1",
+        "status": "observed",
+        "rows": sorted(rows, key=lambda row: (row["observed_at"], row["id"])),
+        "pre_feature_segments": absent,
+        "generation": generation,
+    }

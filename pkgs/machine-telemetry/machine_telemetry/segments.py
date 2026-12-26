@@ -129,6 +129,77 @@ def read_manifest(database: Path) -> dict | None:
     return payload
 
 
+def visit_history(
+    database: Path, visit: Callable[[sqlite3.Connection, str, bool], None]
+) -> str:
+    """Never initialize a file; refuse broken membership rather than partial history."""
+    database = database.absolute()
+    descriptor = os.open(lock_path(database), os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("telemetry segment lock is not a regular file")
+        fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        opened_lock = os.fstat(descriptor)
+        entrance_lock = lock_path(database).lstat()
+        if (opened_lock.st_dev, opened_lock.st_ino) != (
+            entrance_lock.st_dev,
+            entrance_lock.st_ino,
+        ):
+            raise ValueError("telemetry segment lock changed while opening")
+        manifest = read_manifest(database)
+        if manifest is None:
+            entries = [{"id": "unsegmented", "file": database.name}]
+        else:
+            if manifest.get("state") != "ready":
+                raise ValueError("telemetry segment cutover is incomplete")
+            entries = [*manifest["sealed"], manifest["current"]]
+            if manifest["current"]["file"] != database.name:
+                raise ValueError("telemetry current entrance changed")
+        names, ids = set(), set()
+        for entry in entries:
+            name, segment_id = entry["file"], entry["id"]
+            if not isinstance(name, str) or Path(name).name != name or name in names:
+                raise ValueError("invalid or duplicate telemetry member")
+            if (
+                name in {".", ".."}
+                or not isinstance(segment_id, str)
+                or segment_id in ids
+            ):
+                raise ValueError("invalid or duplicate telemetry segment identity")
+            names.add(name)
+            ids.add(segment_id)
+            source = database.parent / name
+            before = identity(source)
+            expected = entry.get("identity")
+            if manifest is not None and not isinstance(expected, dict):
+                raise ValueError("telemetry member lacks its declared identity")
+            if expected is not None:
+                matches = (
+                    before == expected
+                    if name != database.name
+                    else (before["inode"] == expected["inode"])
+                )
+                if not matches:
+                    raise ValueError(f"telemetry segment identity changed: {name}")
+            with closing(
+                sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True, timeout=5)
+            ) as connection:
+                connection.row_factory = sqlite3.Row
+                visit(connection, segment_id, name == database.name)
+            after = identity(source)
+            if after["inode"] != before["inode"] or (
+                name != database.name and before != after
+            ):
+                raise ValueError(f"telemetry member changed while reading: {name}")
+        if read_manifest(database) != manifest:
+            raise ValueError("telemetry manifest changed while reading")
+        return manifest["generation"] if manifest else "unsegmented"
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError("invalid telemetry segment manifest") from error
+    finally:
+        os.close(descriptor)
+
+
 def _exclusive(database: Path):
     descriptor = os.open(
         lock_path(database), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
