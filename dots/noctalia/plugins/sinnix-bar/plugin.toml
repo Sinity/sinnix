@@ -1,6 +1,6 @@
 id = "sinity/sinnix-bar"
 name = "Sinnix Bar"
-version = "0.2.0"
+version = "0.3.0"
 plugin_api = 9
 author = "Sinity"
 license = "MIT"
@@ -24,8 +24,8 @@ entry = "pulse.luau"
 [[panel]]
 id = "overview"
 entry = "overview.luau"
-width = 680
-height = 760
+width = 948
+height = 526
 placement = "attached"
 position = "auto"
 open_near_click = true

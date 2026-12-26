@@ -117,17 +117,20 @@ ui-noctalia >/tmp/app 2>&1 &
 until noctalia msg panel-open sinity/sinnix-bar:overview >/dev/null 2>&1; do kill -0 $! || { tail /tmp/app >&2; exit 1; }; sleep .1; done
 """,
             )
-            for page, words in [
-                ("overview", ["Blocked", "remaining", "Codex"]),
-                ("owners", ["Owners", "Blocked", "Watch"]),
+            for page, point, words in [
+                ("overview", None, ["Blocked", "measurement", "Watch"]),
+                ("owners", (1700, 1380), ["Quiet", "Blocked", "Watch"]),
+                ("last", (2330, 1451), ["worker-23", "Watch"]),
+                ("jobs", (1800, 1380), ["measurement", "capacity", "Logs"]),
+                ("results", (2490, 1450), ["failed", "succeeded", "Logs"]),
             ]:
-                if page == "owners":
+                if point:
                     exchange(
                         p,
-                        "swaymsg seat seat0 cursor set 2327 1110 >/dev/null; wlrctl pointer click left",
+                        f"swaymsg seat seat0 cursor set {point[0]} {point[1]} >/dev/null; wlrctl pointer click left",
                     )
                 for _ in range(6):
-                    exchange(p, "grim -g '1410,960 1020x1140' /out/panel.png")
+                    exchange(p, "grim -g '1209,1311 1422x789' /out/panel.png")
                     txt = sp.check_output(
                         ["tesseract", root / "shell/panel.png", "stdout", "--psm", "6"],
                         timeout=8,

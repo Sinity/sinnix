@@ -13,7 +13,7 @@ local function line(children)
 end
 
 local function card(children)
-  return ui.column({ gap = 7, padding = 12, radius = 14, fill = "surface_variant/0.36" }, children)
+  return ui.column({ gap = 7, padding = 12, radius = 14, fill = "surface_container" }, children)
 end
 
 local function action(text, tooltip, command, variant)
@@ -44,7 +44,7 @@ local function refreshClaude()
   local function done(result)
     refreshing = false
     local reading = result.exitCode == 0 and noctalia.json.decode(result.stdout)
-    if not reading or string.find(reading.claude.detail, "Refresh failed", 1, true) then
+    if not reading or not reading.claude or string.find(reading.claude.detail, "Refresh failed", 1, true) then
       noctalia.notifyError("Claude refresh failed. Showing local readings.")
     end
     refresh()
@@ -55,9 +55,9 @@ end
 
 local function grantLabel(provider)
   local reading = (noctalia.state.get("sinnix-bar.grants") or {})[provider]
-  if not reading then return label("No grant reading", "on_surface_variant", 12) end
+  if not reading then return label("No grant reading", "on_surface_variant", 14) end
   local suffix = if reading.stale then " · stale " else " · "
-  return label(reading.value .. suffix .. reading.time, reading.stale and "error" or "primary", 12)
+  return label(reading.value .. suffix .. reading.time, reading.stale and "error" or "primary", 14)
 end
 
 local function readGrants()
@@ -70,8 +70,8 @@ end)
 
 local function attempt(provider)
   local result = (api.attempts or {})[provider]
-  if not result then return label("No recent result seen", "on_surface_variant", 12) end
-  return label(result.label, result.ok and "on_surface_variant" or "error", 12)
+  if not result then return label("No recent result seen", "on_surface_variant", 14) end
+  return label(result.label, result.ok and "on_surface_variant" or "error", 14)
 end
 
 local function meter(name, item)
@@ -83,12 +83,12 @@ local function meter(name, item)
   end
   if least then
     table.insert(rows, ui.progress({
-      progress = least / 100, width = 236, height = 5, radius = 3,
+      progress = least / 100, width = 390, height = 5, radius = 3,
       fill = least <= 10 and "error" or "primary",
     }))
   end
   for text in (item.detail or "Waiting for data"):gmatch("[^\n]+") do
-    table.insert(rows, label(text, text:find("Observed") and "on_surface_variant" or "on_surface", 13))
+    table.insert(rows, label(text, text:find("Observed") and "on_surface_variant" or "on_surface", 15))
   end
   return ui.column({ gap = 3 }, rows)
 end
@@ -99,8 +99,12 @@ local sources = {
   Sinex = { key = "capture", cmd = "sinnix-overview sinex" },
 }
 local page = nil
+local offset = 1
+local selected
 local function selectPage(name)
+  offset = 1
   page = name
+  if name == "Quota" then readApi() end
   render()
 end
 
@@ -137,8 +141,8 @@ local function finder()
         if request or answer.label or answer.message then request = nil answer = {} render() end
       end,
     }),
-    label("Only Ask sends your text and public shortcut labels.", "on_surface_variant", 13),
-    label("OpenRouter · Gemini Decision 2 · metered and logged locally", "on_surface_variant", 13),
+    label("Only Ask sends your text and public shortcut labels.", "on_surface_variant", 15),
+    label("OpenRouter · Gemini Decision 2 · metered and logged locally", "on_surface_variant", 15),
     action(request and "Looking up…" or "Ask OpenRouter", "Suggest a key without running it", ask, "primary"),
   }
   if answer.label then
@@ -174,7 +178,7 @@ local function details(name)
       label(data.time or "Reading…", "on_surface_variant", 14),
       action("Full status", source.cmd, "kitty --hold " .. source.cmd, "primary"),
     }),
-    ui.scroll({ key = source.key, height = 430, gap = 9 }, rows),
+    ui.scroll({ key = source.key, height = 285, gap = 9 }, rows),
   })
 end
 
@@ -186,134 +190,241 @@ local function statusRow(name, item)
         ui.glyph({ name = item.alert == false and "circle-check" or "alert-circle", color = item.alert and "error" or "primary" }),
         label(name .. "   " .. (item.summary or "Unavailable"), "on_surface", 15),
       }),
-      label(item.detail or "No current reading", "on_surface_variant", 13),
+      label(item.detail or "No current reading", "on_surface_variant", 15),
     }),
     action("Details", "Inspect " .. name, function() selectPage(name) end),
   })
 end
 
-local function workPage()
-  local work = data.work or {}
-  local rows = {}
-  local function section(name)
-    table.insert(rows, label(name, "primary", 15))
-  end
-  local function entry(row, verb)
-    local hint = verb == "Watch" and "Read only · Ctrl-b d to detach" or "Open this attempt"
-    local content = { ui.column({ gap = 3 }, {
-      label(row.title, row.alert and "error" or "on_surface", 15),
-      label(row.compact or row.subtitle, "on_surface_variant", 13),
-    }) }
-    if row.id and row.id ~= "" then
-      table.insert(content, action(verb, hint .. "\n" .. row.subtitle, {
-        "sinnix-desktop-session", "work", row.id,
-      }))
-    end
-    table.insert(rows, line(content))
-  end
-  if page == "Work" then
-    section(work.owners and ("Owners   ·   " .. #work.owners) or "Owners unavailable")
-    for _, row in ipairs(work.owners or {}) do entry(row, "Watch") end
-  else
-    section(work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable")
-    for _, row in ipairs(work.jobs or {}) do
-      if not row.terminal then entry(row, "Logs") end
-    end
-    if work.jobs then
-      section("Recent results   ·   " .. work.omitted .. " more jobs in AgentCTL")
-      for _, row in ipairs(work.jobs) do
-        if row.terminal then entry(row, "Logs") end
-      end
-    end
-  end
-  return ui.column({ gap = 12, padding = 18 }, {
+local function short(text, n)
+  text = (text or "Unavailable"):gsub("%s+", " ")
+  local cut = utf8.offset(text, n + 1)
+  return cut and cut <= #text and (text:sub(1, cut - 1) .. "…") or text
+end
+
+local function tab(name, title)
+  return action(title, nil, function() selectPage(name) end, page == name and "primary" or "outline")
+end
+
+local function frame(content)
+  return ui.column({ gap = 14, padding = 18 }, {
     line({
-      action("Back", "Return to overview", function() selectPage(nil) end),
-      label(data.time or "Unavailable", "primary", 16),
-      action(page == "Work" and "Jobs" or "Owners", "Switch work view", function()
-        selectPage(page == "Work" and "Jobs" or "Work")
-      end),
-      launcher("Search  /w", "w", "Filter owners, jobs and terminals"),
-      action("Refresh", "Read local status", refresh),
+      launcher("Work  /w", "w", "Super + W   ·   Find work and terminals"),
+      ui.row({ gap = 6 }, {
+        tab(nil, "Overview"), tab("Work", "Owners"), tab("Jobs", "Jobs"),
+        tab("Quota", "Quota"), tab("Health", "Health"), tab("Links", "Links"),
+      }),
+      label(data.time or "No reading", "on_surface_variant", 15),
+      action("Refresh", "Update local readings", refresh),
     }),
-    label(data.resources or "Pressure unavailable", "on_surface_variant", 13),
-    label(page == "Jobs" and "Times show when jobs finished, started or entered the queue." or "Owner times show the last model or tool event. Quiet after 5 min.", "on_surface_variant", 13),
-    ui.scroll({ key = page, height = 600, gap = 13 }, rows),
+    content,
+  })
+end
+
+local function link(row, owner)
+  if not row.id or row.id == "" then return label("Unverified", "on_surface_variant", 15) end
+  return action(owner and "Watch" or "Logs",
+    (owner and "Read only · Ctrl-b d to detach" or "Open this attempt") .. "\n" .. row.subtitle,
+    { "sinnix-desktop-session", "work", row.id })
+end
+
+local function entry(row, owner, compact)
+  local limit = compact and 34 or 76
+  local actions = {link(row, owner)}
+  if owner and not compact and row.tasks and #row.tasks > 1 then
+    table.insert(actions, 1, action(#row.tasks .. " tasks", table.concat(row.tasks, "\n"), function()
+      page = "Tasks"
+      selected = row.id
+      render()
+    end))
+  end
+  local rows = {
+    line({ label(short(row.title, compact and 29 or 60), row.alert and "error" or "primary", 17), ui.row({gap = 6}, actions) }),
+  }
+  if owner then
+    table.insert(rows, label(short(row.assignment or row.subtitle, limit + 4), "on_surface", 16))
+    if compact and row.waiting then table.insert(rows, label(short(row.waiting, limit + 4), "primary", 15)) end
+  end
+  local activity = row.progress or row.subtitle
+  if not compact and row.waiting then activity ..= "   ·   " .. row.waiting end
+  table.insert(rows, label(short(activity, limit + 6), "on_surface_variant", 15))
+  return ui.column({ gap = 3 }, rows)
+end
+
+local function jobsTitle(work)
+  if not work.jobs then return "Jobs unavailable" end
+  if work.partial then return "Partial · " .. work.running .. " run / " .. work.queued .. " wait" end
+  return (work.running or 0) .. " running  ·  " .. (work.queued or 0) .. " waiting"
+end
+
+local function workPage(work)
+  local owners = page == "Work"
+  local results = page == "Results"
+  local items = {}
+  if owners then
+    items = work.owners or {}
+  else
+    for _, job in ipairs(work.jobs or {}) do
+      if job.terminal == results then table.insert(items, job) end
+    end
+  end
+  local size = owners and 3 or 4
+  local pages = math.max(1, math.ceil(#items / size))
+  offset = math.clamp(offset, 1, pages)
+  local function move(n)
+    offset = (offset - 1 + n) % pages + 1
+    render()
+  end
+  local title = owners and (work.owners and #items .. " owners   ·   Quiet after 5 min" or "Owners unavailable")
+    or (results and ("Recent results   ·   " .. (work.omitted or 0) .. " omitted") or jobsTitle(work))
+  local controls = { label(title, "primary", 17) }
+  if not owners and work.jobs then
+    table.insert(controls, results and tab("Jobs", "Active jobs") or tab("Results", "Recent results"))
+  end
+  if pages > 1 then
+    table.insert(controls, ui.row({ gap = 12, align = "center" }, {
+      action("Previous", "Wrap to the last page", function() move(-1) end),
+      label(offset .. " / " .. pages, "on_surface", 16),
+      action("Next", "Wrap to the first page", function() move(1) end),
+    }))
+  end
+  local rows = {line(controls)}
+  for i = (offset - 1) * size + 1, math.min(offset * size, #items) do
+    table.insert(rows, card({entry(items[i], owners)}))
+  end
+  return ui.column({ gap = 10 }, rows)
+end
+
+local function allowance(name, item)
+  item = item or {}
+  local least
+  for _, window in ipairs(item.windows or {}) do least = math.min(least or 100, window.remaining) end
+  local text = item.stale and (item.summary or "Stale") or least and (least .. "%") or (item.summary or "Unknown")
+  return label(name .. "  " .. text, (not least or item.stale or least <= 10) and "error" or "primary", 16)
+end
+
+local function home(work, usage)
+  local people, featured = {}, nil
+  for i, row in ipairs(work.owners or {}) do
+    if i > 3 then break end
+    table.insert(people, entry(row, true, true))
+  end
+  if #people == 0 then table.insert(people, label(work.owners and "No current assignments" or "Try Refresh or open Work to retry.")) end
+  for _, row in ipairs(work.jobs or {}) do
+    if row.recent_failure then featured = row break end
+    if not featured and not row.terminal then featured = row end
+  end
+  featured = featured or (work.jobs or {})[1]
+  local latest
+  for _, row in ipairs(work.jobs or {}) do
+    if row.terminal and row ~= featured then latest = row break end
+  end
+  local health = {}
+  for _, name in ipairs({"System", "Polylogue", "Sinex"}) do
+    local item = data[sources[name].key]
+    if not item or item.alert ~= false then table.insert(health, name) end
+  end
+  local count = work.owners and ((work.working or 0) .. " of " .. #work.owners .. " active") or "Owners unavailable"
+  local alerts = work.attention or 0
+  return ui.row({ gap = 16 }, {
+    ui.column({ width = 430, gap = 10 }, {
+      line({label(count, "on_surface", 20), tab("Work", alerts > 0 and (alerts .. (alerts == 1 and " needs attention" or " need attention")) or "All owners")}),
+      ui.scroll({key = "preview", height = 338, gap = 14}, people),
+    }),
+    ui.column({ width = 430, gap = 12 }, {
+      card({
+        line({label(jobsTitle(work), "on_surface", work.partial and 14 or 17), tab((work.failures or 0) > 0 and "Results" or "Jobs", (work.failures or 0) > 0 and (work.failures .. " failed <15m") or "All jobs")}),
+        featured and entry(featured, false, true) or label(work.jobs and "No jobs" or "No reading"),
+        latest and line({label(short(latest.title, 29), latest.alert and "error" or "primary", 15), tab("Results", "Recent")}) or tab("Results", "Recent results"),
+      }),
+      card({
+        line({label("Quota left", "on_surface", 18), tab("Quota", "Usage & credits")}),
+        line({allowance("Codex", usage.codex), allowance("Claude", usage.claude)}),
+      }),
+      card({
+        line({label(#health == 0 and "All clear" or (#health == 1 and health[1] .. " needs review" or table.concat(health, " · ")), #health == 0 and "primary" or "error", 16), tab("Health", "Health")}),
+        label((data.resources or "Pressure unavailable"):gsub("   ·   stalled %(10s%)   ", "  ·  stalls over 10s\n"), "on_surface", 15),
+      }),
+    }),
   })
 end
 
 render = function()
-  if page == "Work" or page == "Jobs" then panel.render(workPage()) return end
+  local work, usage = data.work or {}, data.usage or {}
+  if page == "Work" or page == "Jobs" or page == "Results" then panel.render(frame(workPage(work))) return end
+  if page == "Tasks" then
+    local rows = {action("Back to owners", nil, function() page = "Work" render() end)}
+    local found = false
+    for _, row in ipairs(work.owners or {}) do
+      if row.id == selected then
+        found = true
+        table.insert(rows, line({label(short(row.title, 68), "primary", 17), link(row, true)}))
+        for _, task in ipairs(row.tasks or {}) do
+          table.insert(rows, label(short(task, 84), "on_surface", 16))
+        end
+      end
+    end
+    if not found then table.insert(rows, label("Owner no longer listed")) end
+    panel.render(frame(ui.scroll({key = selected, height = 390, gap = 14}, rows)))
+    return
+  end
+  if page == "Links" then
+    panel.render(frame(ui.column({gap = 24}, {
+      label("Shortcuts", "primary", 20),
+      line({
+      launcher("Super + W   Find work", "w", "Filter owners, jobs and terminals"),
+      launcher("Keys   /k", "k", "Search live shortcuts"),
+      launcher("Projects   /p", "p", "Browse in Skwir or open a terminal"),
+      launcher("History   /b", "b", "Chrome history and bookmarks"),
+      launcher("Actions   /s", "s", "Search desktop actions"),
+      tab("Ask", "How do I…"),
+    }),
+      label("Super + I   Overview       Super + E   Files       Super + /   Keys       Super + Shift + /   Searches", "on_surface_variant", 14),
+    })))
+    return
+  end
   if page == "Ask" then panel.render(finder()) return end
-  if page then panel.render(details(page)) return end
-  local usage, archive = data.usage or {}, data.archive or {}
-  local work = data.work or {}
-  local headline = work.owners and (work.working .. "/" .. #work.owners .. " active") or "Owners unavailable"
-  if work.attention and work.attention > 0 then headline = work.attention .. (work.attention == 1 and " alert" or " alerts") end
-  local jobs = work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable"
-  if (work.failures or 0) > 0 then jobs ..= "   ·   " .. work.failures .. " failed <15m" end
-  panel.render(ui.column({ gap = 9, padding = 16 }, {
-    line({
-      label("Sinnix", "primary", 23),
-      label("Super + I    ·    " .. (data.time or "Reading…"), "on_surface_variant", 13),
-      action("Refresh", "Update local readings and billing pages", function()
-        refresh()
-        readApi()
-        readGrants()
-      end),
-    }),
+  if sources[page] then panel.render(details(page)) return end
+  if page == "Health" then
+    panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
+      label(data.resources or "Pressure unavailable", "primary", 17),
+      card({statusRow("System", data.host)}),
+      card({statusRow("Polylogue", data.archive)}),
+      card({statusRow("Sinex", data.capture)}),
+    })))
+    return
+  end
+  if page ~= "Quota" then panel.render(frame(home(work, usage))) return end
+  panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
     card({
       line({
-        label(headline, (work.attention or 0) > 0 and "error" or "primary", 16),
-        action(jobs, "Running, waiting and recent job logs", function() selectPage("Jobs") end),
-        action("Work", "Owners, claims and job logs", function() selectPage("Work") end, "primary"),
-      }),
-      label(data.resources or "Pressure unavailable", "on_surface_variant", 13),
-    }),
-    card({
-      line({
-        label("Subscription remaining", "on_surface", 16),
+        label("Subscription remaining", "on_surface", 18),
+        action("Refresh credits", "Read API totals and billing pages", function() readApi() readGrants() end),
         action(refreshing and "Reading…" or "Sync Claude", "Request current Claude usage. Codex updates on turns.", refreshClaude),
       }),
       line({ meter("Codex", usage.codex), meter("Claude", usage.claude) }),
     }),
     card({
       line({
-        label("API   ·   " .. (api.period or "Reading local estimates…"), "on_surface_variant", 12),
-        label(noctalia.state.get("sinnix-bar.checking") and "Reading grants…" or "Grants · 15 min", "on_surface_variant", 12),
+        label("API   ·   " .. (api.period or "Reading local estimates…"), "on_surface_variant", 14),
+        label(noctalia.state.get("sinnix-bar.checking") and "Reading grants…" or "Grants · 15 min", "on_surface_variant", 14),
       }),
       line({
         ui.column({ gap = 4 }, {
           action("OpenAI credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.openai.com/settings/organization/billing/credit-grants"),
-          label(api.openai or "—", "on_surface", 13),
+          label(api.openai or "—", "on_surface", 15),
           attempt("openai"),
           grantLabel("openai"),
         }),
         ui.column({ gap = 4 }, {
           action("Claude credits", "View grant balance and expiry in billing", "sinnix-chrome --app=https://platform.claude.com/spending/billing"),
-          label(api.claude or "—", "on_surface", 13),
+          label(api.claude or "—", "on_surface", 15),
           attempt("claude"),
           grantLabel("claude"),
         }),
       }),
     }),
-    card({
-      statusRow("System", data.host),
-      statusRow("Polylogue", archive),
-      statusRow("Sinex", data.capture),
-    }),
-    line({
-      launcher("Work   /w", "w", "Find owners, terminals and jobs   ·   Super + W"),
-      launcher("Keys   /k", "k", "Search live shortcuts   ·   Super + /"),
-      launcher("Projects   /p", "p", "Browse in Skwir or open a terminal   ·   Super + P"),
-      launcher("History   /b", "b", "Chrome history and bookmarks"),
-      launcher("Actions   /s", "s", "Search desktop actions"),
-    }),
-    line({
-      label("Super + E   Files   ·   Super + Shift + /   Searches", "on_surface_variant", 12),
-      action("How do I…", "Optional online shortcut finder", function() selectPage("Ask") end),
-    }),
-  }))
+  })))
 end
 
 local loading = false
@@ -330,13 +441,14 @@ readApi = function()
 end
 
 function onOpen(context)
-  page = if context == "Ask" or context == "Work" or context == "Jobs" or sources[context] then context else nil
+  offset = 1
+  page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Quota" or context == "Health" or sources[context] then context else nil
   question, answer, request = "", {}, nil
   open = true
   data = noctalia.state.get("sinnix-bar.overview") or {}
   render()
   refresh()
-  readApi()
+  if page == "Quota" then readApi() end
 end
 
 function onClose()

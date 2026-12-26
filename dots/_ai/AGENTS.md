@@ -150,6 +150,11 @@ state in notes, wrappers or registries.
   still-needed Lynchpin sources. Host observations live in native telemetry
   and `/realm/activity/`; the operator's raw log is
   `/realm/personal/journal/raw-log.md`.
+- For visual or interaction work, consult `desktop-control` and default to
+  `sinnix-ui-run` on a private desktop. Render the real UI with safe fixtures,
+  inspect screenshots yourself, exercise controls and iterate at target and
+  smaller sizes. Use the live desktop only for remaining integration checks,
+  preserving operator focus and input.
 - Use skills when their knowledge is needed, not as mandatory reading rituals.
   For Chrome, Kitty, Hyprland and screenshots, consult `desktop-control`;
   use the agent window/background tab unless the request concerns operator

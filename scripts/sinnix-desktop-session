@@ -308,13 +308,26 @@ def owner_row(item):
     )
     claims = item["claims"]
     tasks = ", ".join(claims) or "no claim" if claims is not None else "claims unavailable"
-    compact = f"{claims[0]} +{len(claims)-1}" if claims and len(claims) > 1 else tasks
+    titles = item.get("claim_titles") or []
+    assignments = [
+        f"{key}  {titles[i]}" if i < len(titles) and titles[i] else key
+        for i, key in enumerate(claims or [])
+    ]
+    activity = {
+        "function_call": "tool call", "custom_tool_call": "tool call",
+        "function_call_output": "tool result", "custom_tool_call_output": "tool result",
+        "task_complete": "turn finished", "turn_aborted": "interrupted",
+        "task_started": "turn started", "assistant": "model", "agent_message": "message",
+    }.get(item.get("progress_kind"), "event")
+    progress = f"{activity} {age(seconds)}" if seconds is not None else "last event unknown"
+    assignment = " · ".join(assignments) or tasks
     prefix = f"{item.get('project') or '?'} · {item['harness']}"
     return {
         "id": f"owner:{item['owner']}:{item['pid']}",
         "title": f"{item['owner']} · {state}",
-        "subtitle": f"{prefix} · {tasks} · {age(seconds)}",
-        "compact": f"{prefix} · {compact} · {age(seconds)}",
+        "subtitle": f"{prefix} · {progress} · {assignment}",
+        "assignment": assignment, "progress": f"{prefix} · {progress}",
+        "tasks": assignments,
         "alert": alert, "state": state,
     }
 
@@ -328,7 +341,9 @@ def delegated():
         if not isinstance(inventory, list):
             raise ValueError
         callers = {i["session"].split(":")[-1]: i["owner"] for i in inventory if i.get("session")}
-        owners = sorted(map(owner_row, inventory), key=lambda r: not r["alert"])
+        owners = sorted(map(owner_row, inventory), key=lambda r: (
+            not r["alert"], not r["state"].startswith("waiting for "), r["state"] != "working"
+        ))
         result.update(owners=owners, attention=sum(r["alert"] for r in owners),
                       working=sum(r["state"] == "working" for r in owners))
     except errors:
@@ -337,6 +352,7 @@ def delegated():
         snap = json.loads(call("agentctl", "job", "snapshot", "--limit", "40", "--json"))
         jobs = []
         failures = 0
+        waits = {}
         for job in snap["jobs"]:
             task, launch, attempt = job["task_id"], job.get("job_id"), job.get("attempt")
             ref = f"job:{task}:{launch}:{attempt}" if launch and attempt else ""
@@ -347,19 +363,40 @@ def delegated():
             caller = callers.get((job.get("caller") or {}).get("session"))
             operation = job.get("operation") or "task"
             project = job.get("project") or "external"
-            reason = (job.get("wait") or {}).get("reason")
+            reason = job.get("waiting_for") or (job.get("wait") or {}).get("reason")
+            if reason == "dependencies":
+                reason += " " + ", ".join(f"#{n}" for n in job["wait"].get("waiting_for", []))
             if reason:
-                identity += " · " + reason
+                identity = reason + " · " + identity
             if caller:
                 identity = caller + " · " + identity
-            if phase == "failed" and elapsed is not None and elapsed < 900:
+            if job.get("exit_code") and job["terminal"]:
+                identity += f" · exit {job['exit_code']}"
+            failed = job["terminal"] and phase not in ("succeeded", "cancelled")
+            recent_failure = failed and elapsed is not None and elapsed < 900
+            if recent_failure:
                 failures += 1
             jobs.append({
                 "id": ref, "title": f"#{task} · {project}:{operation} · {phase}",
                 "subtitle": f"{job['group']} · {identity} · {age(elapsed)}",
-                "alert": phase in ("failed", "killed", "cancelled"),
-                "terminal": job["terminal"],
+                "alert": failed, "reason": reason,
+                "terminal": job["terminal"], "phase": phase, "recent_failure": recent_failure,
             })
+            if caller and not job["terminal"]:
+                for key in (operation, f"{project} {operation}", f"{job.get('path')} {operation}"):
+                    waits.setdefault((caller, key), []).append(jobs[-1])
+            waits[None, f"job {task}"] = [jobs[-1]]
+        for owner in result.get("owners") or []:
+            # A caller alone does not mean the owner is waiting for this job.
+            if not owner["state"].startswith("waiting for "):
+                continue
+            wait = owner["state"].removeprefix("waiting for ").split(" (")[0]
+            name = owner["id"].split(":")[1]
+            matches = waits.get((None, wait)) or waits.get((name, wait), [])
+            if len(matches) == 1:
+                match = matches[0]
+                owner["waiting"] = match["reason"] or match["title"]
+                owner["subtitle"] += " · " + match["title"] + " · " + match["subtitle"]
         result.update(jobs=jobs, failures=failures, omitted=snap["omitted"]["total"],
                       running=sum(j["phase"] == "running" for j in snap["jobs"]),
                       queued=sum(j["phase"] in ("queued", "waiting") for j in snap["jobs"]),

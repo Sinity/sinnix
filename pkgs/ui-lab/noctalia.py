@@ -35,14 +35,30 @@ source = next(s for s in plugins["source"] if s["name"] == "sinity")
 plugin = Path(source["location"]).expanduser() / "sinnix-bar"
 if not plugin.exists():
     shutil.copytree(c["bar"], plugin)
-owners = [
-    dict(
-        id=f"example-{i}",
-        title=f"Owner {i}   ·   " + ("Blocked" if not i else "Working"),
-        subtitle="Synthetic project",
-        alert=not i,
-    )
-    for i in range(24)
+owners = []
+states = ["Blocked · quota", "waiting for job 42", "idle", "unknown"]
+for i in range(24):
+    state = states[i] if i < len(states) else "working"
+    name = ["index", "metrics", "review", "design"][i] if i < 4 else f"worker-{i}"
+    task = ["Rebuild search index", "Measure cold start", "Review results", "Check small displays"][i % 4]
+    progress = f"Atlas · codex · tool result {i + 1}m ago" if i < 3 else "Atlas · last event unknown" if i == 3 else "Atlas · claude · message 8s ago"
+    owners.append(dict(
+        id=f"owner:{name}:{40 + i}", title=f"{name} · {state}",
+        assignment=f"atlas-{i}  {task}", progress=progress,
+        subtitle=f"{progress} · {task}", alert=i == 0, state=state,
+        waiting="Waiting for measurement" if i == 1 else None,
+    ))
+jobs = [
+    dict(id=f"job:{i}:atlas-{i}:1", title=f"#{i} · atlas:{op} · {phase}",
+         phase=phase, terminal=i < 42, alert=i == 41, recent_failure=i == 41,
+         subtitle=f"attempt 1 · {detail}")
+    for i, op, phase, detail in [
+        (43, "publish", "queued", "waiting for capacity · 1m ago"),
+        (42, "measure", "waiting", "measurement · 3m ago"),
+        (44, "test", "running", "metrics · 2m ago"),
+        (41, "verify", "failed", "exit 1 · 6m ago"),
+        (40, "build", "succeeded", "12m ago"),
+    ]
 ]
 fixture = Path("/work/overview.json")
 if not fixture.exists():
@@ -50,15 +66,17 @@ if not fixture.exists():
         json.dumps(
             dict(
                 time="12:34",
-                resources="CPU 12%   ·   RAM 8 GiB",
+                resources="8 GiB available   ·   stalled (10s)   CPU 12%   MEMORY 2%   IO 6%",
                 work=dict(
-                    owners=owners, working=23, attention=1, jobs=[], running=0, queued=0
+                    owners=owners, working=20, attention=1, jobs=jobs, running=1, queued=2, failures=1, omitted=0
                 ),
                 usage={
-                    k: dict(windows=[dict(remaining=n)], detail=f"{n}% remaining")
+                    k: dict(windows=[dict(remaining=n)], detail=f"7d · {n}% remaining\nObserved 12:30")
                     for k, n in [("codex", 4), ("claude", 83)]
                 },
-                host=dict(summary="Blocked", detail="Synthetic dependency", alert=True),
+                host=dict(summary="1 failed unit", detail="Synthetic dependency", alert=True, lines=["user   example.service"]),
+                archive=dict(summary="Caught up", detail="0 awaiting search", alert=False),
+                capture=dict(summary="Capturing", detail="0 pending", alert=False),
             )
         )
     )
@@ -69,7 +87,7 @@ for name, body in {
     "uwsm": "exit 1",
     "sinnix-chrome-control": "exit 1",
     "sinnix-chrome": "exit 1",
-    "sinnix-desktop-session": "exit 1",
+    "sinnix-desktop-session": 'echo "$@" > /work/selected',
 }.items():
     path = Path("/bin") / name
     path.write_text("#!/bin/bash\n" + body + "\n")

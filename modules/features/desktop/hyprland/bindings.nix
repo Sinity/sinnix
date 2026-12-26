@@ -61,7 +61,7 @@ let
     # redirect a Work search to Noctalia's longer /win prefix.
     (run "SUPER + SHIFT + slash" "Explore launcher search modes" "noctalia msg panel-open launcher /")
     (run "SUPER + slash" "Search keyboard shortcuts" "noctalia msg panel-open launcher '/k '")
-    (run "SUPER + I" "Show system health and quotas"
+    (run "SUPER + I" "Show assignments, jobs, quotas and system health"
       "noctalia msg panel-toggle sinity/sinnix-bar:overview"
     )
     (run "SUPER + W" "Find work, terminals and jobs" "noctalia msg panel-open launcher '/w '")

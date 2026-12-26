@@ -231,6 +231,7 @@ def turn(item) -> str | None:
                     "turn_aborted",
                 ):
                     item["last_event"] = record.get("timestamp")
+                    item["progress_kind"] = kind
                 if (
                     kind == "error"
                     and payload.get("codex_error_info") == "usage_limit_exceeded"
@@ -384,7 +385,7 @@ def owner_environment():
     return [arg for value in env for arg in ("-e", value)]
 
 
-def claims(cwd, timeout=5):
+def claims(cwd, timeout=5, *, titles=None):
     try:
         result = subprocess.run(
             ["bd", "list", "--status", "in_progress", "--limit", "0", "--json"],
@@ -396,6 +397,8 @@ def claims(cwd, timeout=5):
         )
         by_actor = {}
         for task in json.loads(result.stdout):
+            if titles is not None:
+                titles[task["id"]] = task.get("title", "")
             by_actor.setdefault(task.get("assignee"), []).append(task["id"])
         return by_actor
     except (
@@ -415,6 +418,7 @@ def listing(within=None, *, rows=None, quick=False):
     projects = {}
     if rows is None:
         rows = list(inventory())
+    titles = {}
     deadline = time.monotonic() + 1
     for row in rows:
         cwd = row["cwd"]
@@ -425,13 +429,16 @@ def listing(within=None, *, rows=None, quick=False):
         if cwd not in projects:
             if quick:
                 remaining = deadline - time.monotonic()
-                projects[cwd] = claims(cwd, remaining) if remaining > 0 else None
+                titles[cwd] = {}
+                projects[cwd] = claims(cwd, remaining, titles=titles[cwd]) if remaining > 0 else None
             else:
                 projects[cwd] = claims(cwd)
         people = projects[cwd]
         row["claims"] = (
             None if people is None else people.get("owner-" + row["owner"], [])
         )
+        if quick:
+            row["claim_titles"] = [titles[cwd].get(key, "") for key in row["claims"] or []]
         stamp = row.pop("last_event", None)
         try:
             row["progress_age_seconds"] = max(
@@ -679,11 +686,9 @@ def state(item, *, now: float | None = None, text: str | None = None) -> str:
         current = turn(item)
         if current in ("idle", "weekly quota", "rate limit", "API error"):
             return current
-        if current is None:
-            return "unknown"
         if waited := blocked_on(item):
             return f"waiting for {waited}{_job_phase(waited)}"
-        return "working"
+        return "unknown" if current is None else "working"
     if item["scope"] == "interactive":
         return "interactive"
     age = (now or time.time()) - (item.get("created") or 0)

@@ -482,3 +482,15 @@ def test_weekly_refusal_survives_duration_and_task_notifications(tmp_path, monke
     assert agents.state(owner, text="") == "weekly quota"
     _append(path, {"type": "assistant", "message": {"content": []}})
     assert agents.state(owner, text="") == "working"
+
+
+def test_quick_listing_pairs_titles_without_another_read(monkeypatch):
+    calls = []
+    def read(*args, **kwargs):
+        calls.append(args)
+        return type("Result", (), {"stdout": '[{"assignee":"owner-fixture","id":"test-1","title":"Measure"}]'})
+    monkeypatch.setattr(agents.subprocess, "run", read)
+    rows = list(agents.listing(rows=[_owner_row(session=None), _owner_row(session=None, owner="other")], quick=True))
+    assert rows[0]["claim_titles"] == ["Measure"]
+    assert rows[1]["claim_titles"] == []
+    assert len(calls) == 1

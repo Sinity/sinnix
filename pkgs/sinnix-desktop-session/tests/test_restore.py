@@ -595,3 +595,37 @@ def test_delegated_is_private_and_pins_process(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         session.open_work(tmp_path, ref)
     assert commands[0][-4:] == ("watch", "reader", "--pid", "40")
+
+
+def test_owner_wait_and_attempt(monkeypatch, tmp_path):
+    owner = dict(owner="reader", pid=40, project="fixture", harness="codex",
+                 claims=["demo-1"], claim_titles=["Measure ingestion"],
+                 state="waiting for job 7 (running)", progress_age_seconds=302,
+                 progress_kind="function_call_output")
+    job = dict(task_id=7, job_id="demo-a", attempt=2, group="desktop",
+               phase="running", project="fixture", operation="measure", terminal=False)
+    def read(*args):
+        return json.dumps([owner] if args[1] == "ls" else
+                          dict(jobs=[job], omitted=dict(total=0, active=0)))
+    monkeypatch.setattr(session, "call", read)
+    view = session.delegated()
+    row = view["owners"][0]
+    assert row["assignment"] == "demo-1  Measure ingestion"
+    assert row["waiting"] == "#7 · fixture:measure · running"
+    assert row["progress"].endswith("tool result 5m ago")
+    assert view["working"] == view["attention"] == 0
+    job.update(phase="waiting", waiting_for="measurement")
+    waiting = session.delegated()
+    assert waiting["owners"][0]["waiting"] == "measurement"
+    assert "measurement" in waiting["jobs"][0]["subtitle"]
+    assert waiting["queued"] == 1 and waiting["running"] == 0
+    commands = []
+
+    def launch(*args):
+        commands.append(args)
+        raise SystemExit
+
+    monkeypatch.setattr(session.os, "execlp", launch)
+    with pytest.raises(SystemExit):
+        session.open_work(tmp_path, view["jobs"][0]["id"])
+    assert commands[0][-6:] == ("logs", "7", "--job-id", "demo-a", "--attempt", "2")
