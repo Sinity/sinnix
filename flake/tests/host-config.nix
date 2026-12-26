@@ -348,6 +348,7 @@
         assert eth.connection.interface-name == "enp6s0";
         assert eth.connection.autoconnect == true;
         assert eth.connection.autoconnect-priority == 100;
+        assert eth.connection.dns-over-tls == 0;
         assert eth.ipv4.dns == "192.168.1.1;1.1.1.1;9.9.9.9;";
         assert eth.ipv4.route-metric == 100;
         assert eth.ipv6.ignore-auto-dns == true;

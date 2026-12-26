@@ -42,6 +42,10 @@
       interface-name = "enp6s0";
       autoconnect = true;
       autoconnect-priority = 100;
+      # Keep LAN DNS on plain UDP so systemd-resolved stays on 192.168.1.1
+      # (which already forwards upstream over DoH and serves .lan) instead of
+      # jumping to 1.1.1.1:853 when opportunistic DoT probes 192.168.1.1:853.
+      dns-over-tls = 0;
     };
     ipv4 = {
       method = "auto";
