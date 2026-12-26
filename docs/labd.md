@@ -40,7 +40,10 @@ it cannot, or if a row of a durable file is gone. Each value of a durable file m
 the same in the row with the same key, and a column that is dropped must have
 held none. The few values that change in normal operation are named in the
 script with the reason; a release that converts others on purpose needs an
-entry there. A few minutes are enough. The index can be built again, so it is
+entry there. When a saved query, run or request first changes to query text,
+the rehearsal checks the original bytes under the same key in the new
+`*_before_text` table. Later releases must preserve both representations.
+A few minutes are enough. The index can be built again, so it is
 not compared, and the release need not catch up here: a fault that shows only
 late in a full reread appears on the live system.
 

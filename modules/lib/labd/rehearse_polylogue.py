@@ -36,6 +36,15 @@ CHANGES = {
 }
 
 
+# Queries format 2 and authored format 11 keep the exact input of a
+# conversion under the same key. Only the transition may use this evidence.
+ORIGINALS = {
+    ("queries.db", "query"): ("hash", "definition"),
+    ("queries.db", "query_run"): ("id", "begin_record"),
+    ("authored.db", "request"): ("id", "request"),
+}
+
+
 class Refused(Exception):
     pass
 
@@ -64,7 +73,8 @@ def losses(before, after):
     db = sqlite3.connect(f"file:{after}?mode=ro", uri=True)
     db.execute("ATTACH ? AS old", (f"file:{before}?mode=ro",))
     current = tables(db, "main")
-    for name, (every, keys) in tables(db, "old").items():
+    old = tables(db, "old")
+    for name, (every, keys) in old.items():
         count = db.execute(f'SELECT count(*) FROM old."{name}"').fetchone()[0]
         kept = current[name][0] if name in current else []
         others = [column for column in every if column not in keys]
@@ -79,6 +89,19 @@ def losses(before, after):
             ).fetchone()[0]
         else:
             may_change, when = CHANGES.get(name, ((), ""))
+            original = ORIGINALS.get((file, name))
+            saved = f"{name}_before_text"
+            if original and saved not in old and saved in current:
+                key, column = original
+                if key in keys and {key, column} <= set(current[saved][0]):
+                    may_change = {column}
+                    when = (
+                        f'o."{column}" IS NOT NULL AND EXISTS ('
+                        f'SELECT 1 FROM main."{saved}" b WHERE b."{key}" = o."{key}" '
+                        f'AND b."{column}" IS o."{column}")'
+                    )
+                    if column in kept:
+                        when += f' AND n."{column}" IS NOT NULL'
             # A column that is gone counts wherever it held a value.
             differs = ", ".join(
                 f'total(o."{c}" IS NOT {f'n."{c}"' if c in kept else "NULL"}'
