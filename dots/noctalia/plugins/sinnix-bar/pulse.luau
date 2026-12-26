@@ -24,7 +24,7 @@ function update()
   local codex, claude = usage.codex or {}, usage.claude or {}
   local work = snapshot.work or {}
   local waiting = (work.attention or 0) + (work.failures or 0)
-  local r = type(snapshot.resources) == "table" and snapshot.resources or {}
+  local r = snapshot.metrics or {}
   local warning = snapshot.stale or not work.owners or not work.jobs or work.partial
   local tint = if waiting > 0 or warning then "error" else "primary"
   local tooltip = {
@@ -33,7 +33,7 @@ function update()
     (work.attention or 0) > 0 and work.owners and work.owners[1].title or "Super + W   ·   Find work",
     work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable",
     (work.failures or 0) .. " failed in 15m   ·   Q = queued or waiting",
-    "RAM available   " .. (r.MemAvailable or "?") .. "   ·   memory stalls 10s   " .. (r.memory or "?") .. "%",
+    snapshot.resources or "Pressure unavailable",
     "Free   ·   NVMe " .. (r.fast or "?") .. "   ·   Realm " .. (r.realm or "?"),
     "Observed   " .. (snapshot.time or "—"),
     "Codex   " .. (codex.summary or "—"),

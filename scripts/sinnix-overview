@@ -301,6 +301,9 @@ if __name__ == "__main__":
     }
     with ThreadPoolExecutor(len(tasks)) as pool:
         snapshot = dict(zip(tasks, pool.map(read, tasks.values())))
-    snapshot["resources"] = resources()
+    # The shell can survive activation. Its tooltip summary stays plain text.
+    metrics = snapshot["metrics"] = resources()
+    stalls = "   ".join(f"{key.upper()} {metrics.get(key, '?')}%" for key in ("cpu", "memory", "io"))
+    snapshot["resources"] = f"{metrics.get('MemAvailable', '?')} available   ·   stalled (10s)   {stalls}"
     snapshot["time"] = datetime.now().strftime("%H:%M:%S")
     print(json.dumps(snapshot, ensure_ascii=False))

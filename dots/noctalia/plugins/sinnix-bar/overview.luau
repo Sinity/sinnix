@@ -329,7 +329,7 @@ local function pressure(r)
 end
 
 local function resources()
-  local r = type(data.resources) == "table" and data.resources or {}
+  local r = data.metrics or {}
   local issues = {}
   for _, name in ipairs({"System", "Polylogue", "Sinex"}) do
     local item = data[sources[name].key]
@@ -444,7 +444,7 @@ render = function()
   if page == "Health" then
     panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
       resources(),
-      label("Total RAM   " .. ((data.resources or {}).MemTotal or "?") .. "     Root free   " .. ((data.resources or {}).root or "?"), "on_surface", 16),
+      label("Total RAM   " .. ((data.metrics or {}).MemTotal or "?") .. "     Root free   " .. ((data.metrics or {}).root or "?"), "on_surface", 16),
       card({statusRow("System", data.host)}),
       card({statusRow("Polylogue", data.archive)}),
       card({statusRow("Sinex", data.capture)}),

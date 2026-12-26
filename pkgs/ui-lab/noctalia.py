@@ -67,7 +67,8 @@ if not fixture.exists():
         json.dumps(
             dict(
                 time="12:34",
-                resources=dict(MemAvailable="1.8 GiB", MemTotal="64 GiB", fast="9.5 GiB",
+                resources="1.8 GiB available   ·   stalled (10s)   CPU 12%   MEMORY 18.4%   IO 6%",
+                metrics=dict(MemAvailable="1.8 GiB", MemTotal="64 GiB", fast="9.5 GiB",
                                realm="436 GiB", root="85 GiB", cpu=12, memory=18.4, io=6),
                 runs=dict(running=1, rows=[
                     dict(title="sample-build", subtitle="active/running · 52s elapsed · 830 MiB",
