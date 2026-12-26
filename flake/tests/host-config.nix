@@ -329,5 +329,39 @@
           throw "sinnix-prime fails ${toString (builtins.length failures)} assertion(s):\n${
             inputs.nixpkgs.lib.concatMapStringsSep "\n" (entry: "  - ${entry.message}") failures
           }";
+
+      # Workstation networking resilience and hardening: direct OpenAI egress
+      # (no loopback proxy tunnel), router-primary DNS with DoT-capable public
+      # failover, stale cache retention, declarative wired priority, and host
+      # network stack hardening sysctls.
+      checks.networking-hardening =
+        let
+          resolve = host.services.resolved.settings.Resolve;
+          eth = host.networking.networkmanager.ensureProfiles.profiles.ethernet-lan;
+          sysctl = host.boot.kernel.sysctl;
+          codexWrapper = host.home-manager.users.${host.sinnix.user.name}.home.file.".local/bin/codex".text;
+        in
+        assert resolve.DNSOverTLS == "opportunistic";
+        assert resolve.StaleRetentionSec == "1h";
+        assert resolve.FallbackDNS != "";
+        assert resolve.LLMNR == false && resolve.MulticastDNS == false;
+        assert eth.connection.interface-name == "enp6s0";
+        assert eth.connection.autoconnect == true;
+        assert eth.connection.autoconnect-priority == 100;
+        assert eth.ipv4.dns == "192.168.1.1;1.1.1.1;9.9.9.9;";
+        assert eth.ipv4.route-metric == 100;
+        assert eth.ipv6.ignore-auto-dns == true;
+        assert sysctl."net.ipv4.conf.all.rp_filter" == 2;
+        assert sysctl."net.ipv4.conf.all.accept_redirects" == 0;
+        assert sysctl."net.ipv6.conf.all.accept_redirects" == 0;
+        assert sysctl."net.ipv4.tcp_syncookies" == 1;
+        assert !(host.systemd.services ? proton-openai-wg);
+        assert !(host.systemd.services ? proton-openai-proxy);
+        assert !(host.environment.etc ? "sinnix/openai-proxy-url");
+        assert !(host.environment.etc ? "sinnix/openai-proxy.pac");
+        assert !(inputs.nixpkgs.lib.hasInfix "openai-proxy-url" codexWrapper);
+        pkgs.runCommand "networking-hardening-check" { } ''
+          touch "$out"
+        '';
     };
 }

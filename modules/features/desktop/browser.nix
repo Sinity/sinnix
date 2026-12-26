@@ -203,28 +203,20 @@ mkFeatureModule {
           # The loopback debug port is limited to the operator's own processes
           # by sinnix.networking.operatorOnlyLocalPorts (set above).
           chromeUserDataDir = "${config.home.homeDirectory}/${nixosConfig.sinnix.features.desktop.browser.chromeUserDataDir}";
-          chromeArgs = lib.concatStringsSep " " (
-            [
-              "--disable-features=WaylandWpColorManagerV1,PersistentHistograms"
-              "--remote-debugging-port=9222"
-              "--remote-debugging-address=127.0.0.1"
-              "--user-data-dir=${chromeUserDataDir}"
-              "--disk-cache-dir=${chromeCacheDir}"
-              "--disk-cache-size=${toString chromeCacheBytes}"
-              # Chrome-family apps register with AT-SPI but expose an empty tree
-              # unless renderer accessibility is forced on. Without it the
-              # capture-a11y lane sees focus events from Chrome windows with no
-              # readable content -- and Chrome is where most of the readable
-              # content on this desktop lives. See modules/services/capture-a11y.nix.
-              "--force-renderer-accessibility"
-            ]
-            ++ lib.optionals nixosConfig.sinnix.services.proton-openai.enable [
-              (lib.escapeShellArg (
-                "--proxy-pac-url=data:application/x-ns-proxy-autoconfig,"
-                + lib.escapeURL nixosConfig.sinnix.services.proton-openai.pacScript
-              ))
-            ]
-          );
+          chromeArgs = lib.concatStringsSep " " ([
+            "--disable-features=WaylandWpColorManagerV1,PersistentHistograms"
+            "--remote-debugging-port=9222"
+            "--remote-debugging-address=127.0.0.1"
+            "--user-data-dir=${chromeUserDataDir}"
+            "--disk-cache-dir=${chromeCacheDir}"
+            "--disk-cache-size=${toString chromeCacheBytes}"
+            # Chrome-family apps register with AT-SPI but expose an empty tree
+            # unless renderer accessibility is forced on. Without it the
+            # capture-a11y lane sees focus events from Chrome windows with no
+            # readable content -- and Chrome is where most of the readable
+            # content on this desktop lives. See modules/services/capture-a11y.nix.
+            "--force-renderer-accessibility"
+          ]);
           chromePkg = (pkgs.google-chrome.override { commandLineArgs = chromeArgs; }).overrideAttrs (old: {
             nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.makeWrapper ];
             postFixup = (old.postFixup or "") + ''

@@ -218,8 +218,8 @@ let
       executable = true;
       force = true;
     };
-  # The default Codex command reads the generated system config and reaches
-  # OpenAI through the host's egress proxy when one is declared.
+  # The default Codex command reads the generated system config and uses
+  # ordinary direct egress.
   codexWrapper = {
     text = ''
       #!/usr/bin/env bash
@@ -232,14 +232,6 @@ let
         npmPackage = "@openai/codex";
         binaryName = "codex";
       }}
-
-      if [ -r /etc/sinnix/openai-proxy-url ]; then
-        read -r proxy_url </etc/sinnix/openai-proxy-url
-        export HTTP_PROXY="$proxy_url" HTTPS_PROXY="$proxy_url"
-        export http_proxy="$proxy_url" https_proxy="$proxy_url"
-        export NO_PROXY="127.0.0.1,localhost,::1"
-        export no_proxy="$NO_PROXY"
-      fi
 
       # The registry's Context7 entry names this variable for Codex's bearer
       # token; dots/codex/config.toml keeps it out of Codex's shells.

@@ -346,11 +346,13 @@ in
         readethers = true;
         leasefile = "/tmp/dhcp.leases";
         # Let https-dns-proxy handle upstream; dnsmasq queries both DoH proxies
+        # concurrently so a single proxy crash or stall never drops DNS.
         resolvfile = "";
         noresolv = true;
+        allservers = true;
         server = [
           "127.0.0.1#5053" # Cloudflare DoH (primary)
-          "127.0.0.1#5054" # Quad9 DoH (fallback)
+          "127.0.0.1#5054" # Quad9 DoH (secondary)
         ];
         # Block DNS rebind attacks and private IP leakage
         stop_dns_rebind = true;
@@ -634,32 +636,52 @@ in
         /etc/init.d/dropbear restart 2>/dev/null || true
         echo "✓ Dropbear hardened: key-only auth, LAN-only."
 
-        # Configure https-dns-proxy: primary (Cloudflare) + fallback (Quad9)
-        # dnsmasq queries both via server list; first responder wins
+        # Clear any legacy https-dns-proxy mutations to dhcp.dnsmasq so the
+        # declarative server list stays authoritative.
+        uci -q delete dhcp.dnsmasq.doh_backup_noresolv 2>/dev/null || true
+        uci -q delete dhcp.dnsmasq.doh_backup_server 2>/dev/null || true
+        uci -q delete dhcp.dnsmasq.doh_server 2>/dev/null || true
+        uci commit dhcp
+
+        # Configure https-dns-proxy: Cloudflare (5053) + Quad9 (5054).
+        # - force_dns=0: DHCP option 6 already points LAN clients at 192.168.1.1;
+        #   never hijack port 53 or reject DoT 853, so workstations can fail over
+        #   to encrypted public resolvers if the router proxy ever dies.
+        # - force_ip_family=ipv4 + 6 bootstrap IPs: avoids c-ares/libcares 1.34
+        #   exhausting IO event handler slots (`dns_poller.c:39`) on IPv4-only WAN.
+        # - dnsmasq_config_update='-': keep /etc/config/dhcp declarative.
         if [ -f /etc/config/https-dns-proxy ]; then
-          # Remove any anonymous defaults
           while uci -q get https-dns-proxy.@https-dns-proxy[-1] >/dev/null 2>&1; do
             uci -q delete https-dns-proxy.@https-dns-proxy[-1]
           done
 
+          uci set https-dns-proxy.config=main
+          uci set https-dns-proxy.config.force_dns='0'
+          uci set https-dns-proxy.config.force_ip_family='ipv4'
+          uci set https-dns-proxy.config.dnsmasq_config_update='-'
+          uci set https-dns-proxy.config.canary_domains_icloud='0'
+          uci set https-dns-proxy.config.canary_domains_mozilla='0'
+
           # Primary: Cloudflare DoH on port 5053
           uci set https-dns-proxy.cloudflare=https-dns-proxy
-          uci set https-dns-proxy.cloudflare.bootstrap_dns='1.1.1.1,1.0.0.1'
+          uci set https-dns-proxy.cloudflare.bootstrap_dns='1.1.1.1,1.0.0.1,9.9.9.9,149.112.112.112,8.8.8.8,8.8.4.4'
           uci set https-dns-proxy.cloudflare.resolver_url='https://cloudflare-dns.com/dns-query'
           uci set https-dns-proxy.cloudflare.listen_addr='127.0.0.1'
           uci set https-dns-proxy.cloudflare.listen_port='5053'
+          uci set https-dns-proxy.cloudflare.force_ip_family='ipv4'
 
-          # Fallback: Quad9 DoH on port 5054
+          # Secondary: Quad9 DoH on port 5054
           uci set https-dns-proxy.quad9=https-dns-proxy
-          uci set https-dns-proxy.quad9.bootstrap_dns='9.9.9.9,149.112.112.112'
+          uci set https-dns-proxy.quad9.bootstrap_dns='9.9.9.9,149.112.112.112,1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4'
           uci set https-dns-proxy.quad9.resolver_url='https://dns.quad9.net/dns-query'
           uci set https-dns-proxy.quad9.listen_addr='127.0.0.1'
           uci set https-dns-proxy.quad9.listen_port='5054'
+          uci set https-dns-proxy.quad9.force_ip_family='ipv4'
 
           uci commit https-dns-proxy
           /etc/init.d/https-dns-proxy enable 2>/dev/null || true
           /etc/init.d/https-dns-proxy restart 2>/dev/null || /etc/init.d/https-dns-proxy start 2>/dev/null || true
-          echo "✓ DoH configured: Cloudflare (5053) + Quad9 fallback (5054)."
+          echo "✓ DoH configured: Cloudflare (5053) + Quad9 (5054), IPv4, non-hijacking."
         fi
 
         # Kernel tuning: increase conntrack table (default 15360 is too low for UPnP/P2P)
@@ -679,29 +701,32 @@ in
     SYSCTL_EOF
         sysctl -p /etc/sysctl.d/99-sinnix.conf 2>/dev/null || true
 
-        # Setup adblock-fast with blocklists
-        if [ -x /etc/init.d/adblock-fast ]; then
-          uci set adblock-fast.config=adblock-fast
-          uci set adblock-fast.config.enabled='1'
-          uci set adblock-fast.config.dns='dnsmasq.servers'
-          # Clear existing sources and add curated blocklists
-          uci -q delete adblock-fast.config.allowed_domain 2>/dev/null || true
-          uci -q delete adblock-fast.config.blocked_domain 2>/dev/null || true
-          # Hagezi Pro: comprehensive ad/tracker/malware blocklist
-          uci add_list adblock-fast.config.blocked_domain='https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/dnsmasq/pro.txt'
-          # AdGuard DNS filter: mainstream ad blocking
-          uci add_list adblock-fast.config.blocked_domain='https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt'
-          uci commit adblock-fast
-          /etc/init.d/adblock-fast enable 2>/dev/null || true
-          /etc/init.d/adblock-fast restart 2>/dev/null || true
-          echo "✓ adblock-fast configured with Hagezi Pro + AdGuard blocklists."
-        fi
-
-        # Restart services to apply new config
+        # Restart core networking, DNS, and firewall before adblock-fast downloads lists
         /etc/init.d/system reload
         /etc/init.d/network reload
         /etc/init.d/dnsmasq restart
         /etc/init.d/firewall reload
+
+        # Setup adblock-fast without port 53/853 firewall blocking (force_dns=0).
+        # Blocklist URLs belong in file_url sections, not blocked_domain.
+        if [ -x /etc/init.d/adblock-fast ]; then
+          uci set adblock-fast.config=adblock-fast
+          uci set adblock-fast.config.enabled='1'
+          uci set adblock-fast.config.force_dns='0'
+          uci set adblock-fast.config.dns='dnsmasq.servers'
+          uci -q delete adblock-fast.config.allowed_domain 2>/dev/null || true
+          uci -q delete adblock-fast.config.blocked_domain 2>/dev/null || true
+          uci -q delete adblock-fast.sinnix_hagezi_light 2>/dev/null || true
+          uci set adblock-fast.sinnix_stevenblack=file_url
+          uci set adblock-fast.sinnix_stevenblack.name='StevenBlack - Unified hosts (sinnix)'
+          uci set adblock-fast.sinnix_stevenblack.url='https://cdn.jsdelivr.net/gh/StevenBlack/hosts/hosts'
+          uci set adblock-fast.sinnix_stevenblack.action='block'
+          uci set adblock-fast.sinnix_stevenblack.enabled='1'
+          uci commit adblock-fast
+          /etc/init.d/adblock-fast enable 2>/dev/null || true
+          /etc/init.d/adblock-fast restart 2>/dev/null || true
+          echo "✓ adblock-fast configured with StevenBlack Unified hosts (force_dns=0)."
+        fi
         # irqbalance: enable in UCI config + start daemon
         uci -q set irqbalance.irqbalance.enabled=1
         uci commit irqbalance

@@ -28,10 +28,36 @@
   # These services still wait for the network. Start them from the background
   # target so network readiness does not hold back graphical.target.
   systemd.services.caddy.wantedBy = lib.mkForce [ "sinnix-background.target" ];
-  systemd.services.proton-openai-proxy.wantedBy = lib.mkForce [ "sinnix-background.target" ];
-  systemd.services.proton-openai-wg.wantedBy = lib.mkForce [ "sinnix-background.target" ];
   systemd.services.tailscaled.wantedBy = lib.mkForce [ "sinnix-background.target" ];
   systemd.services.tailscaled-autoconnect.wantedBy = lib.mkForce [ "sinnix-background.target" ];
+
+  # Declarative wired Ethernet profile for enp6s0: highest autoconnect priority
+  # over Wi-Fi, router DNS first for .lan/cache/DoH, and public resolvers in the
+  # link list so systemd-resolved fails over automatically (via opportunistic
+  # DoT) if 192.168.1.1 stops answering.
+  networking.networkmanager.ensureProfiles.profiles.ethernet-lan = {
+    connection = {
+      id = "Wired LAN (enp6s0)";
+      type = "ethernet";
+      interface-name = "enp6s0";
+      autoconnect = true;
+      autoconnect-priority = 100;
+    };
+    ipv4 = {
+      method = "auto";
+      route-metric = 100;
+      dns = "192.168.1.1;1.1.1.1;9.9.9.9;";
+      dns-search = "lan;";
+      dns-priority = 50;
+      ignore-auto-dns = false;
+    };
+    ipv6 = {
+      method = "auto";
+      # Avoid duplicating the router's single dnsmasq on ULA IPv6 alongside
+      # 192.168.1.1, which doubles failover timeouts when the router stalls.
+      ignore-auto-dns = true;
+    };
+  };
 
   # SSH and Mosh retain their emergency access grant without publishing the
   # authorized client identity in the system configuration.
@@ -50,9 +76,6 @@
       enable = true;
       claude.enable = true;
     };
-    # US-only OpenAI egress lane: ChatGPT desktop, default Codex and
-    # OpenAI/ChatGPT browser origins only. Other traffic remains direct.
-    proton-openai.enable = true;
     # Band data from Xiaomi's cloud, beside the phone's Health Connect lane.
     # A capture lane, so it is on and stays on (the login token lives in
     # /realm/state/xiaomi-witness; re-login is agent-drivable through the

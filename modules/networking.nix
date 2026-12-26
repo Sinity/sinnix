@@ -86,24 +86,30 @@ in
     ];
 
     services = {
-      # Local stub resolver and .lan handling only; the router stays the DNS
-      # authority and forwards upstream via DoH.
+      # Local stub resolver. Primary DNS comes from the active link (sinnix-gw
+      # on Ethernet); encrypted public resolvers provide failover if the router
+      # DNS daemon stops answering, and stale cache keeps lookups alive across
+      # brief upstream blips.
       resolved = {
         enable = true;
         settings = {
           Resolve = {
             # Avoid duplicate validation on the workstation.
             DNSSEC = false;
-            # Emit an explicit blank fallback list so compiled-in public resolvers stay disabled.
-            FallbackDNS = "";
+            # Use DoT (port 853) when talking to supporting public failover
+            # servers while keeping plain UDP working to LAN router DNS.
+            DNSOverTLS = "opportunistic";
+            # Used when no link-scoped DNS servers are present.
+            FallbackDNS = "1.1.1.1#cloudflare-dns.com 9.9.9.9#dns.quad9.net 1.0.0.1#cloudflare-dns.com 149.112.112.112#dns.quad9.net";
+            # Serve cached entries during brief upstream outages instead of
+            # immediately failing active agents and background queues.
+            StaleRetentionSec = "1h";
             # Avahi owns local mDNS service discovery on this host.
             MulticastDNS = false;
             # LAN name-spoofing surface (listens on 0.0.0.0:5355) with no
             # legitimate use here: DNS is router-authoritative and .lan is
             # served by dnsmasq.
             LLMNR = false;
-            # Resolve .lan names via the router's dnsmasq.
-            Domains = [ "~lan" ];
           };
         };
       };
@@ -130,6 +136,30 @@ in
     };
 
     programs.mosh.enable = true;
+
+    # Host-level network stack hardening. Loose reverse-path filtering (2, not
+    # strict 1) preserves Tailscale asymmetric policy routing while dropping
+    # unroutable spoofs.
+    boot.kernel.sysctl = {
+      "net.ipv4.conf.all.rp_filter" = lib.mkDefault 2;
+      "net.ipv4.conf.default.rp_filter" = lib.mkDefault 2;
+      "net.ipv4.conf.all.accept_redirects" = lib.mkDefault 0;
+      "net.ipv4.conf.default.accept_redirects" = lib.mkDefault 0;
+      "net.ipv4.conf.all.secure_redirects" = lib.mkDefault 0;
+      "net.ipv4.conf.default.secure_redirects" = lib.mkDefault 0;
+      "net.ipv4.conf.all.send_redirects" = lib.mkDefault 0;
+      "net.ipv4.conf.default.send_redirects" = lib.mkDefault 0;
+      "net.ipv4.conf.all.accept_source_route" = lib.mkDefault 0;
+      "net.ipv4.conf.default.accept_source_route" = lib.mkDefault 0;
+      "net.ipv6.conf.all.accept_redirects" = lib.mkDefault 0;
+      "net.ipv6.conf.default.accept_redirects" = lib.mkDefault 0;
+      "net.ipv6.conf.all.accept_source_route" = lib.mkDefault 0;
+      "net.ipv6.conf.default.accept_source_route" = lib.mkDefault 0;
+      "net.ipv4.icmp_ignore_bogus_error_responses" = lib.mkDefault 1;
+      "net.ipv4.icmp_echo_ignore_broadcasts" = lib.mkDefault 1;
+      "net.ipv4.tcp_syncookies" = lib.mkDefault 1;
+      "net.ipv4.tcp_rfc1337" = lib.mkDefault 1;
+    };
 
     # sshd hardening handled by nixpkgs - custom seccomp filters break it.
     # Bluetooth hardening handled by nixpkgs - it needs kernel module/tunable access

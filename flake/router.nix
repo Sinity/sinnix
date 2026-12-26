@@ -152,11 +152,27 @@ _: {
           check_fail "DNS resolution via dnsmasq"
         fi
 
+        if nslookup sinnix-prime.lan 127.0.0.1 2>/dev/null | grep -q '192\.168\.1\.10'; then
+          check_pass "Local .lan resolution (sinnix-prime.lan)"
+        else
+          check_fail "Local .lan resolution (sinnix-prime.lan)"
+        fi
+
         if [ -f /etc/init.d/https-dns-proxy ]; then
-          if pidof https-dns-proxy >/dev/null 2>&1 || pidof https_dns_proxy >/dev/null 2>&1; then
-            check_pass "https-dns-proxy (DoH) running"
+          if awk 'NR>1 && $2 == "0100007F:13BD" { found=1 } END { exit found ? 0 : 1 }' /proc/net/udp 2>/dev/null; then
+            check_pass "https-dns-proxy Cloudflare (127.0.0.1:5053) listening"
           else
-            check_fail "https-dns-proxy (DoH) not running"
+            check_fail "https-dns-proxy Cloudflare (127.0.0.1:5053) not listening"
+          fi
+          if awk 'NR>1 && $2 == "0100007F:13BE" { found=1 } END { exit found ? 0 : 1 }' /proc/net/udp 2>/dev/null; then
+            check_pass "https-dns-proxy Quad9 (127.0.0.1:5054) listening"
+          else
+            check_fail "https-dns-proxy Quad9 (127.0.0.1:5054) not listening"
+          fi
+          if [ "$(uci -q get https-dns-proxy.config.force_dns)" = "0" ]; then
+            check_pass "https-dns-proxy force_dns disabled (workstation fallback allowed)"
+          else
+            check_fail "https-dns-proxy force_dns still enabled"
           fi
         else
           check_warn "https-dns-proxy not installed"
