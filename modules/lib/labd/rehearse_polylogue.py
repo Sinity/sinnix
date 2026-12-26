@@ -89,6 +89,19 @@ def losses(before, after):
             ).fetchone()[0]
         else:
             may_change, when = CHANGES.get(name, ((), ""))
+            if (file, name) == ("vectors.db", "meta"):
+                # The prose walk counts text IDs in one index generation.
+                # A replacement index starts its own count in the same space.
+                when += """ OR CASE WHEN o.key='filled' AND json_valid(n.value)
+                    THEN coalesce(
+                        (n.value ->> 'space') = (o.value ->> 'space')
+                        AND json_type(n.value, '$.text') = 'integer'
+                        AND (n.value ->> 'text') >= 0
+                        AND json_type(n.value, '$.index_instance') = 'text'
+                        AND length(n.value ->> 'index_instance') > 0
+                        AND ((n.value ->> 'index_instance') != (o.value ->> 'index_instance')
+                             OR (n.value ->> 'text') >= (o.value ->> 'text')), 0)
+                    ELSE 0 END"""
             original = ORIGINALS.get((file, name))
             saved = f"{name}_before_text"
             if original and saved not in old and saved in current:

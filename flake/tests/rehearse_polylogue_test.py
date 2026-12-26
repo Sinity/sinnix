@@ -136,3 +136,32 @@ with tempfile.TemporaryDirectory() as directory:
     with sqlite3.connect(after) as db:
         db.execute("DELETE FROM query_before_text")
     assert losses(before, after) == ["queries.db: 2 changed values of query.definition"]
+
+# Reindexing changes the background walk's position, never the paid bytes.
+with tempfile.TemporaryDirectory() as directory:
+    before = Path(directory) / "vectors.db"
+    after = Path(directory) / "after.db"
+    for file in (before, after):
+        with sqlite3.connect(file) as db:
+            db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+            db.execute("INSERT INTO meta VALUES ('archive_id','a')")
+            db.execute("""INSERT INTO meta VALUES
+                ('filled','{"index_instance":"old","space":"s","text":99}')""")
+            db.execute("CREATE TABLE vector(id INTEGER PRIMARY KEY, body BLOB)")
+            db.execute("INSERT INTO vector VALUES(1, x'01')")
+    with sqlite3.connect(after) as db:
+        db.execute("""UPDATE meta SET value='{"index_instance":"new","space":"s","text":1}'
+                      WHERE key='filled'""")
+    assert not losses(before, after)
+    for value in ('{"index_instance":"old","space":"s","text":1}',
+                  '{"index_instance":"new","space":"other","text":1}', '{}', 'bad'):
+        with sqlite3.connect(after) as db:
+            db.execute("UPDATE meta SET value=? WHERE key='filled'", (value,))
+        assert losses(before, after) == ["vectors.db: 1 changed values of meta.value"]
+    with sqlite3.connect(after) as db:
+        db.execute("UPDATE meta SET value='b' WHERE key='archive_id'")
+        db.execute("UPDATE vector SET body=x'02'")
+    assert sorted(losses(before, after)) == [
+        "vectors.db: 1 changed values of vector.body",
+        "vectors.db: 2 changed values of meta.value",
+    ]

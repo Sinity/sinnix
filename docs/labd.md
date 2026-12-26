@@ -47,6 +47,10 @@ A few minutes are enough. The index can be built again, so it is
 not compared, and the release need not catch up here: a fault that shows only
 late in a full reread appears on the live system.
 
+In `vectors.db` the `filled` cursor counts text IDs in one index. Its count
+can advance or restart in a new index for the same embedding space. The
+archive identity and existing vector bytes must still match.
+
 Only a successful rehearsal qualifies a release.
 The host trusts the operator's build of xtask. The result expires after 24
 hours and identifies the running package, system profile and candidate.
