@@ -119,6 +119,10 @@ def test_committed_snapshot(config, proposal, tmp_path, monkeypatch, capfd, code
 test "$*" = "run --locked --quiet -p xtask -- check" || exit 32
 test "$DEVKIT_SCRATCH" = "/dev/shm"
 test "$CARGO_TARGET_DIR" = "$AGENTCTL_SCRATCH/target"
+test "$SCCACHE_CLIENT" = "/fixture/client"
+test "$SCCACHE_DIR" = "/fixture/cache"
+test "$SCCACHE_SERVER_UDS" = "/fixture/socket"
+test -z "${{RUSTC_WRAPPER:-}}"
 touch "$DEVKIT_JUNIT_DIR/results.xml"
 exit {code}
 """,
@@ -126,6 +130,10 @@ exit {code}
     monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
     monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
     monkeypatch.setenv("DEVKIT_SCRATCH", "/dev/shm")
+    monkeypatch.setenv("SCCACHE_CLIENT", "/fixture/client")
+    monkeypatch.setenv("SCCACHE_DIR", "/fixture/cache")
+    monkeypatch.setenv("SCCACHE_SERVER_UDS", "/fixture/socket")
+    monkeypatch.setenv("RUSTC_WRAPPER", "/untrusted")
     assert (
         gate_check.check(
             project.root,
@@ -155,9 +163,20 @@ def test_verdict_requires_matching_unit_and_result(
     config, proposal, monkeypatch, phase, status, code, expected
 ):
     project, identity = gate.identity(config, proposal.project, proposal.commit)
-    monkeypatch.setattr(
-        gate.launch, "enqueue", lambda *a, **kw: {"task_id": 1, "job_id": "fixture"}
+    config.inherited_environment.update(
+        SCCACHE_CLIENT="/host/client", SCCACHE_DIR="/host/cache", RUSTC_WRAPPER="/bad"
     )
+    monkeypatch.setenv("SCCACHE_CLIENT", "/caller/client")
+    monkeypatch.setenv("SCCACHE_SERVER_UDS", "/caller/socket")
+
+    def enqueue(*args, environment, **kwargs):
+        assert environment["SCCACHE_CLIENT"] == "/host/client"
+        assert environment["SCCACHE_DIR"] == "/host/cache"
+        assert "SCCACHE_SERVER_UDS" not in environment
+        assert "RUSTC_WRAPPER" not in environment
+        return {"task_id": 1, "job_id": "fixture"}
+
+    monkeypatch.setattr(gate.launch, "enqueue", enqueue)
     job = {"phase": phase, "outcome": {"outcome": status, "exit_code": code}}
     monkeypatch.setattr(
         gate.job_queries,

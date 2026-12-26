@@ -539,3 +539,33 @@ def test_remote_run_binding_reaches_job_owner(adapter, monkeypatch, shell):
         "actor": "sinnix-gateway:operator:wfr_fixture",
         "remote_run_id": "wfr_fixture",
     }
+
+
+def test_owner_launch_skips_the_build_environment(
+    adapter: LocalJobs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+
+    def enqueue(config, **kwargs):
+        seen.update(kwargs)
+        return {**JOB_ROW, "label": kwargs["label"], "group": kwargs["group"]}
+
+    monkeypatch.setattr(launch, "enqueue", enqueue)
+    _call(
+        adapter,
+        "job.shell.start",
+        {
+            "project_id": "fixture",
+            "checkout_id": "default",
+            "argv": ["bash", "-c", "agentctl start fixture worker --brief 'a | b'"],
+            "group": "codex",
+        },
+    )
+    assert seen["argv"] == (
+        adapter.config.agentctl_executable,
+        "start",
+        "fixture",
+        "worker",
+        "--brief",
+        "a | b",
+    )

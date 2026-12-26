@@ -276,8 +276,14 @@ so resuming with `next_offset` also works when the log grows.
 
 `shell.run` queues a directly launched agent session (`argv[0]` is `claude`,
 `codex` or `pi`, other than the launcher's `--version`/`--help` helpers) in the
-independent `codex` pool, and every other command, including scripts and
-wrappers, in `disposable`, which pressure relief may kill. The response's
+independent `codex` pool. For clients missing the agents tools, send
+`["agentctl", "start", PROJECT, NAME, "--brief", BRIEF]` as an argument vector.
+AgentCTL owner start, ls, peek, identify and job list/get commands use the
+host executable in that independent pool without entering the project shell.
+A single `bash -c` command quoted exactly as Python's `shlex.join` is equivalent.
+Keep status reads separate from scripts. Use `projects.context`, `jobs.get`
+and `jobs.list` during measurements. Compound shell commands and builds stay
+in `disposable`, which pressure relief may kill. The response's
 `group` names the pool. Start an agent session from inside a script with
 `agents.start` or a declared operation. A caller's `timeout_seconds` sets a
 kill ceiling; omitted, the command runs until it ends or the week-long worker

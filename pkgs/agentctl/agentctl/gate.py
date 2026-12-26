@@ -164,6 +164,11 @@ def run(config, project, expected, directory):
         if key in os.environ
     }
     env["PATH"] = "/run/current-system/sw/bin:/run/wrappers/bin"
+    # Only the host selects the cache client. The proposal and the caller
+    # cannot supply a compiler wrapper to the committed-tree check.
+    for name in ("SCCACHE_CLIENT", "SCCACHE_DIR", "SCCACHE_SERVER_UDS"):
+        if name in config.inherited_environment:
+            env[name] = config.inherited_environment[name]
     started = launch.enqueue(
         config,
         project=project,

@@ -106,7 +106,9 @@ disposable, so pressure relief and F9 never fail a queue by killing its check.
 The check clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
 locked xtask check in `nix develop` with lock updates disabled and a fresh
-target directory.
+target directory. The locked shell can reuse compiler outputs through
+the host's shared sccache. Only the configured host client, cache directory
+and socket cross this boundary. A caller cannot select a wrapper or target.
 
 With `--base` this is the merge check: the base resolves to the merge base
 of the commit and the base, and the check runs with `DEVKIT_TEST_BASE` set

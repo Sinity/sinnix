@@ -25,3 +25,34 @@ from sinnix_agent_gateway import shell_pools
 )
 def test_group_follows_the_launched_program(argv: list[str], expected: str) -> None:
     assert shell_pools.group(argv) == expected
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["agentctl", "start", "fixture", "worker", "--brief", "read a file"],
+        ["agentctl", "agent", "identify"],
+        ["agentctl", "ls"],
+        ["agentctl", "job", "list", "--active"],
+        ["agentctl", "job", "get", "42"],
+        ["bash", "-c", "agentctl start fixture worker --brief 'read a file'"],
+    ],
+)
+def test_owner_control_does_not_wait_for_a_measurement(argv: list[str]) -> None:
+    assert shell_pools.group(argv) == "codex"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["agentctl", "job", "start", "fixture", "compile"],
+        ["bash", "-c", "agentctl ls; make"],
+        ["bash", "-c", "agentctl ls | head"],
+        ["bash", "-c", "agentctl start fixture owner --brief $(cat file)"],
+        ["bash", "-c", "agentctl ls >out"],
+        ["bash", "-c", "agentctl start '"],
+        ["bash", "-c", "agentctl ls", "extra"],
+    ],
+)
+def test_scripts_and_builds_still_yield(argv: list[str]) -> None:
+    assert shell_pools.group(argv) == "disposable"

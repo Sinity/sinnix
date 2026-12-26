@@ -472,12 +472,20 @@ class LocalJobs:
             else _require_int(arguments, "timeout_seconds")
         )
         idempotency_key = arguments.get("idempotency_key")
+        # Control commands belong to the host. Entering the project's
+        # development shell could fetch or build during a measurement.
+        control = shell_pools.control(argv)
+        command = (
+            (self.config.agentctl_executable, *control[1:])
+            if control
+            else project.environment.command_for(argv)
+        )
         submission = {
             "project": project,
             "operation": SHELL_OPERATION,
             "label": launch.label_for(project.project_id, SHELL_OPERATION),
             "group": group,
-            "argv": project.environment.command_for(argv),
+            "argv": command,
             "working_directory": cwd,
             "timeout_seconds": timeout_seconds,
             "result_kind": "exit",
