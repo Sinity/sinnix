@@ -24,6 +24,7 @@
         "sinnix-agent-gateway"
         "agentctl"
         "sinnix-rank-desktop"
+        "sinnix-ui-run"
         "sinnix-phone-app"
         "sinnix-phone-app-install"
         "tunnel-client"

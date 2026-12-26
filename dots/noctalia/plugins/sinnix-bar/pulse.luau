@@ -42,7 +42,7 @@ function update()
   barWidget.setTooltip(table.concat(tooltip, "\n"))
   barWidget.render(ui.row({ gap = 7, align = "center" }, {
     ui.glyph({ name = waiting > 0 and "bell" or "activity", color = tint }),
-    ui.label({ text = waiting > 0 and (waiting .. " alert") or (work.owners and (work.working .. "/" .. #work.owners) or "—"), color = tint, fontWeight = "bold" }),
+    ui.label({ text = waiting > 0 and (waiting .. (waiting == 1 and " alert" or " alerts")) or (work.owners and (work.working .. "/" .. #work.owners) or "—"), color = tint, fontWeight = "bold" }),
     ui.label({ text = "Codex " .. limit(codex), color = "on_surface" }),
     ui.label({ text = "Claude " .. limit(claude), color = "on_surface" }),
   }))

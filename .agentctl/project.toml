@@ -316,3 +316,8 @@ arguments = "required"
 description = "Run Lake in a trusted standalone Lean project (directory, Lake arguments)"
 exec = ["nix", "shell", "nixpkgs#elan", "--command", "bash", "-ec", 'cd "${1:?project directory required}" && shift && exec lake "$@"', "lake"]
 arguments = "required"
+
+[operations.verify_ui]
+description = "Exercise private Wayland sessions, real applications and isolation"
+exec = ["python3", "flake/tests/verify_ui.py"]
+arguments = "required"

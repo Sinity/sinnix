@@ -249,7 +249,7 @@ render = function()
   local usage, archive = data.usage or {}, data.archive or {}
   local work = data.work or {}
   local headline = work.owners and (work.working .. "/" .. #work.owners .. " active") or "Owners unavailable"
-  if work.attention and work.attention > 0 then headline = work.attention .. " alerts" end
+  if work.attention and work.attention > 0 then headline = work.attention .. (work.attention == 1 and " alert" or " alerts") end
   local jobs = work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable"
   if (work.failures or 0) > 0 then jobs ..= "   ·   " .. work.failures .. " failed <15m" end
   panel.render(ui.column({ gap = 9, padding = 16 }, {

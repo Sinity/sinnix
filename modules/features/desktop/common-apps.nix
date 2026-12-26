@@ -333,6 +333,7 @@ mkFeatureModule {
 
           home.packages = [
             nav.manager
+            scriptPkgs.sinnix-ui-run
             skwirMcp
           ]
           ++ nav.previewHelpers

@@ -272,6 +272,11 @@ let
     # policies. scripts/sinnix-rank is its text frontend.
     sinnix-rank-core = pkgs.callPackage ../pkgs/sinnix-rank-core/pkg.nix { inherit sinnix-lib; };
 
+    sinnix-ui-run = import ../pkgs/ui-lab {
+      pkgs = inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
+      skwir = inputs.skwir.packages.${pkgs.stdenv.hostPlatform.system}.full;
+    };
+
     sinnix-rank-desktop = pkgs.callPackage ../pkgs/sinnix-rank-desktop/pkg.nix {
       inherit sinnix-rank-core rankDesktopTools;
     };
