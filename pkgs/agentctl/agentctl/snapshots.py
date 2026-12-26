@@ -150,9 +150,23 @@ def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> None:
             timeout=CHECKOUT_TIMEOUT_SECONDS,
             owned=True,
         )
-        # Ignored files (build output, caches) stay for the next job.
+        # A killed link-common job cannot unlink. Checkout restored tracked
+        # locks, but Cargo would still load the ignored patch and a later
+        # unlink could restore a different snapshot's locks.
+        # Negate only those ignores, keeping build output and caches warm.
         _git(
-            path, "clean", "-d", "--force", "--quiet", timeout=CHECKOUT_TIMEOUT_SECONDS
+            path,
+            "clean",
+            "-d",
+            "--force",
+            "--quiet",
+            "-e",
+            "!/.cargo/local.toml",
+            "-e",
+            "!/.cargo/common-link.lock",
+            "-e",
+            "!/.cargo/common-link.*.lock",
+            timeout=CHECKOUT_TIMEOUT_SECONDS,
         )
     if _git(path, "rev-parse", "HEAD^{tree}") != snapshot["tree"] or _git(
         path, "status", "--porcelain=v1", "--untracked-files=all"

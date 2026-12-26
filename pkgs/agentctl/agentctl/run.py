@@ -575,7 +575,8 @@ def _unit_snapshot(unit: str) -> dict[str, str] | None:
     shown = _systemctl(
         "show",
         "-p",
-        "LoadState,ActiveState,SubState,Result,MainPID,ExecMainStatus,ExecMainCode,Type,ActiveEnterTimestampMonotonic,Job,MemoryPeak",
+        "LoadState,ActiveState,SubState,Result,MainPID,ExecMainStatus,ExecMainCode,Type,ActiveEnterTimestampMonotonic,Job,MemoryPeak,"
+        "CPUUsageNSec,IOReadBytes,IOWriteBytes",
         unit,
     )
     if shown is None:
@@ -1390,6 +1391,16 @@ def _run(
         record["reason"] = STOPPED_FROM_OUTSIDE
     if reconciliation is not None:
         record["assignments"] = reconciliation
+    # Use the terminal snapshot taken before stopping the retained unit.
+    # The final journal message can count only the stop hook's cgroup.
+    for prop, field in (
+        ("CPUUsageNSec", "cpu_usage_nsec"),
+        ("IOReadBytes", "io_read_bytes"),
+        ("IOWriteBytes", "io_write_bytes"),
+    ):
+        value = (properties or {}).get(prop, "")
+        if value.isdigit() and int(value) < 2**64 - 1:
+            record[field] = int(value)
     peak = (properties or {}).get("MemoryPeak", "")
     if peak.isdigit():
         # Page cache included, as the kernel counts it: what this run's unit

@@ -464,6 +464,10 @@ any measurement wait, and that wait counts as admission
 in its verdict. Successive jobs from one checkout prefer the same slot and
 take whichever frees first if both are busy. Ignored files such as build output
 stay between jobs, so compiler caches keyed by the checkout path are reused.
+An interrupted `link-common` is an exception. Before reusing a verification
+checkout, the runner removes the untracked Cargo patch and its saved locks
+there. The snapshot supplies the tracked locks. The writer's checkout and
+its local overrides stay untouched.
 The outcome (`success`, `failed`, `cancelled`) and the binding are separate:
 `execution_receipt.binding` is `snapshot` when both observations show the
 snapshot's clean tree, `changed` when the command itself changed it. A cached
@@ -488,11 +492,22 @@ children in the job's service by launching them normally from the declared
 command. A nested `systemd-run --scope` moves work out of that service.
 
 ```sh
-agentctl job start --project "$checkout" --unit-limit MemoryMax=2G check
+agentctl job start --project "$checkout" --unit-limit MemoryMax=2G lint
 ```
 
 The limits are saved in the launch input and apply on retry. Cache matches
 and idempotency keys include the requested limits by byte count.
+
+Size a hard limit from comparable builds of the same target. Even one Cargo
+worker can exceed several GiB compiling a test binary. A peak at the limit
+includes reclaimable pages and cannot tell you how much more a failed build
+needed. Avoid tightening limits just to reduce contention.
+
+The attempt outcome records `cpu_usage_nsec`, `io_read_bytes` and
+`io_write_bytes` when systemd supplies them at command completion. Read these
+before drawing conclusions from the journal's final unit summary, which can
+cover only scratch cleanup. The counters exclude work done by other units,
+including the shared compiler cache and Nix daemon.
 
 For Antigravity, run `agy` from the intended checkout and sign in with
 Google if prompted. Use `agy models` to see which Neon variants are

@@ -2653,11 +2653,20 @@ def test_snapshot_edits_prefer_the_same_idle_target(
 ) -> None:
     from agentctl import snapshots
 
+    (integration_checkout / ".gitignore").write_text(
+        "target/\n/.cargo/local.toml\n/.cargo/common-link*.lock\n"
+    )
+    cargo = integration_checkout / ".cargo"
+    cargo.mkdir()
+    (cargo / "config.toml").write_text("# tracked\n")
+    (cargo / "local.toml").write_text("# writer\n")
     launch = json.loads(
         _snapshot_launch(tmp_path, integration_checkout, ["true"]).read_text()
     )
     root = tmp_path / "verify"
     with snapshots.checked_out(launch, root) as first:
+        for name in ("local.toml", "common-link.lock", "common-link.fuzz.lock"):
+            (first.parent / ".cargo" / name).write_text("interrupted link")
         (first.parent / "target").mkdir()
         (first.parent / "target" / "cached").touch()
     (integration_checkout / "pkg" / "value").write_text("new edit\n")
@@ -2666,6 +2675,8 @@ def test_snapshot_edits_prefer_the_same_idle_target(
         assert second == first
         assert (second / "value").read_text() == "new edit\n"
         assert (second.parent / "target" / "cached").exists()
+        assert {p.name for p in (second.parent / ".cargo").iterdir()} == {"config.toml"}
+        assert (cargo / "local.toml").read_text() == "# writer\n"
 
 
 def test_snapshot_slots_are_held_exclusively(
@@ -2702,12 +2713,19 @@ def test_an_oom_is_final_and_units_never_swap(tmp_path, fake_systemd, fake_pueue
         ExecMainCode="killed",
         ExecMainStatus="9",
         MemoryPeak=str(128 * 2**20),
+        CPUUsageNSec="123456789",
+        IOReadBytes="0",
+        IOWriteBytes=str(2**64 - 1),
     )
     launch = write_launch(
         tmp_path, pool="normal", argv=["sh", "-c", f"echo started >> {tmp_path}/calls"]
     )
     assert main([str(launch)]) == OUT_OF_MEMORY_EXIT_CODE
     assert (tmp_path / "calls").read_text().splitlines() == ["started"]
+    receipt = outcome_of(tmp_path)
+    assert receipt["cpu_usage_nsec"] == 123456789
+    assert receipt["io_read_bytes"] == 0
+    assert "io_write_bytes" not in receipt
     argv = fake_systemd.run_argv()
     # A 10 s history does not shorten the caller's 30 s deadline.
     assert "RuntimeMaxSec=30" in argv and "MemorySwapMax=0" in argv
