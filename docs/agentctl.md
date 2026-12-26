@@ -145,6 +145,11 @@ Cargo config, toolchain, Nix inputs or selector changes. Cargo still checks
 freshness. A failed copy starts cold. No check builds in the seed, and checks
 without a base always start with an empty target.
 
+The landing queue can span host switches. Its development shell leaves
+`agentctl` on the active system path when the package wrapper would otherwise
+pin its own copy. A switch updates the driver for the next gate. Jobs already
+queued keep their original commands and checked commits.
+
 With `--base` this is the merge check: the base resolves to the merge base
 of the commit and the base, and the check runs with `DEVKIT_TEST_BASE` set
 to it, so each test step runs only the tests the change can affect, and

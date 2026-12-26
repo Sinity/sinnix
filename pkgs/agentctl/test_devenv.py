@@ -324,3 +324,31 @@ def test_directory_link_target_edits_invalidate_the_environment(workdir):
     before = devenv.cache_key(tree, INPUTS, "fixture")
     source.write_text("after")
     assert devenv.cache_key(tree, INPUTS, "fixture") != before
+
+
+@pytest.mark.parametrize("operation, expected", [("land_queue", "new"), ("exec", "old")])
+def test_queue_resolves_new_gates_after_a_switch(
+    tmp_path, monkeypatch, capfd, operation, expected
+):
+    old, new, current = (tmp_path / name for name in ("old", "new", "current"))
+    for version in (old, new):
+        version.mkdir()
+        cli = version / "agentctl"
+        cli.write_text(f"#!/bin/sh\necho {version.name}\n")
+        cli.chmod(0o755)
+    current.symlink_to(old)
+    monkeypatch.setattr(devenv, "DEFAULT_PATH", str(current))
+    monkeypatch.setattr(sys, "argv", [str(old / "agentctl-devenv")])
+    monkeypatch.setenv("PATH", f"{old}:{current}:{os.environ['PATH']}")
+    monkeypatch.setenv("AGENTCTL_OPERATION", operation)
+    shell = tmp_path / "shell"
+    shell.write_text("")
+    # Switch after the queue process acquired its PATH, before its gate.
+    code = 'rm "$1" && ln -s "$2" "$1" && agentctl'
+    assert (
+        devenv._run_command(
+            shell, ["bash", "-c", code, "queue", str(current), str(new)]
+        )
+        == 0
+    )
+    assert capfd.readouterr().out.strip() == expected

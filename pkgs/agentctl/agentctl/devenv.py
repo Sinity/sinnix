@@ -35,7 +35,7 @@ from typing import Sequence
 
 from sinnix_lib.atomic import atomic_publish
 
-from .environment import managed_cargo_target
+from .environment import DEFAULT_PATH, managed_cargo_target
 
 # A cache entry is ~80 KB; entries for abandoned worktrees are swept after
 # this long without use.
@@ -255,6 +255,16 @@ def _run_command(script: Path, command: Sequence[str]) -> int:
             if interrupted is not None:
                 return 128 + interrupted
             environment = dict(os.environ, TMPDIR=temporary)
+            if environment.get("AGENTCTL_OPERATION") == "land_queue":
+                # The Nix wrapper prepends its own store directory. A queue
+                # outlives switches, so let each new gate use the active CLI.
+                # Preserve custom paths and never expose an intervening binary.
+                own = str(Path(sys.argv[0]).resolve().parent)
+                path = os.pathsep.join(
+                    part for part in os.get_exec_path(environment) if part != own
+                )
+                if shutil.which("agentctl", path=path) == f"{DEFAULT_PATH}/agentctl":
+                    environment["PATH"] = path
             _cargo_environment(environment, command)
             if interrupted is not None:
                 return 128 + interrupted
