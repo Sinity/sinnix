@@ -8,6 +8,7 @@ content. The index can be built again and is not compared.
 
 import json
 import os
+import resource
 import signal
 import sqlite3
 import subprocess as sp
@@ -53,17 +54,48 @@ def tables(db, schema):
     """Each stored table's columns, and those that identify its rows."""
     found = {}
     names = db.execute(
-        f"SELECT name FROM {schema}.sqlite_master WHERE type='table' AND "
+        f"SELECT name, sql FROM {schema}.sqlite_master WHERE type='table' AND "
         "name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%'"
     ).fetchall()
-    for (name,) in names:
+    for name, sql in names:
         columns = db.execute(
             f"SELECT name, pk FROM pragma_table_info(?, '{schema}')", (name,)
         ).fetchall()
         keys = [c for c, pk in sorted(columns, key=lambda c: c[1]) if pk]
         every = [c for c, _ in columns]
-        found[name] = every, keys or every
+        found[name] = every, keys or every, sql
     return found
+
+
+def unchanged(db, name, every, keys):
+    """Prove containment by merging two storage-order scans.
+
+    Only for identical STRICT schemas: primary keys cannot be NULL and
+    each old key identifies at most one new row. Include the rowid in
+    ordinary tables to avoid sorting by an unrelated key such as blob.hash.
+    A moved row or any difference needs the full logical comparison.
+    """
+    wr, strict = db.execute(
+        "SELECT wr, strict FROM pragma_table_list WHERE schema='main' AND name=?",
+        (name,),
+    ).fetchone()
+    if not strict:
+        return False
+    columns = ", ".join(f'"{c}"' for c in every)
+    if wr:
+        order = ", ".join(f'"{c}"' for c in keys)
+    else:
+        if db.execute(
+            "SELECT 1 FROM pragma_table_xinfo(?, 'main') WHERE name='rowid' COLLATE NOCASE",
+            (name,),
+        ).fetchone():
+            return False
+        columns = f"rowid, {columns}"
+        order = "1"
+    return not db.execute(
+        f'SELECT EXISTS (SELECT {columns} FROM old."{name}"'
+        f' EXCEPT SELECT {columns} FROM main."{name}" ORDER BY {order})'
+    ).fetchone()[0]
 
 
 def losses(before, after):
@@ -74,10 +106,17 @@ def losses(before, after):
     db.execute("ATTACH ? AS old", (f"file:{before}?mode=ro",))
     current = tables(db, "main")
     old = tables(db, "old")
-    for name, (every, keys) in old.items():
-        count = db.execute(f'SELECT count(*) FROM old."{name}"').fetchone()[0]
-        kept = current[name][0] if name in current else []
+    for name, (every, keys, sql) in old.items():
+        kept, _, new_sql = current.get(name, ([], [], None))
         others = [column for column in every if column not in keys]
+        if (
+            others
+            and sql == new_sql
+            and "COLLATE" not in sql.upper()
+            and unchanged(db, name, every, keys)
+        ):
+            continue
+        count = db.execute(f'SELECT count(*) FROM old."{name}"').fetchone()[0]
         values = []
         if not set(keys) <= set(kept):
             pass  # no row can be found again
@@ -122,7 +161,6 @@ def losses(before, after):
                 for c in others
             )
             on = " AND ".join(f'o."{key}" = n."{key}"' for key in keys)
-            # One pass over the old rows, each looked up by its key.
             same, *values = db.execute(
                 f'SELECT count(*), {differs} FROM old."{name}" o'
                 f' CROSS JOIN main."{name}" n ON {on}'
@@ -250,15 +288,21 @@ def rehearse(binary, home, seconds):
         db.close()
 
     def check(stage):
-        lost = [
-            entry
-            for file in sorted(before.glob("*.db"))
-            for entry in (
-                losses(file, home / "archive" / file.name)
-                if (home / "archive" / file.name).is_file()
-                else [f"{file.name}: the file"]
+        lost = []
+        for file in sorted(before.glob("*.db")):
+            after = home / "archive" / file.name
+            if not after.is_file():
+                lost.append(f"{file.name}: the file")
+                continue
+            began = time.monotonic()
+            usage = resource.getrusage(resource.RUSAGE_SELF)
+            lost.extend(losses(file, after))
+            blocks = resource.getrusage(resource.RUSAGE_SELF).ru_inblock - usage.ru_inblock
+            print(
+                f"{stage}: checked {file.name} in {time.monotonic() - began:.2f} s,"
+                f" {blocks / 2048:.1f} MiB disk reads",
+                flush=True,
             )
-        ]
         if lost:
             raise Refused(f"{stage}: lost or changed {'; '.join(lost)}")
 

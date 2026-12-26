@@ -165,3 +165,42 @@ with tempfile.TemporaryDirectory() as directory:
         "vectors.db: 1 changed values of vector.body",
         "vectors.db: 2 changed values of meta.value",
     ]
+
+# Compare both physical layouts through SQLite, including committed pages
+# still in either WAL. Rowids can change without losing a logical row.
+with tempfile.TemporaryDirectory() as directory:
+    before = Path(directory) / "inputs.db"
+    after = Path(directory) / "after.db"
+    old = sqlite3.connect(before, isolation_level=None)
+    new = sqlite3.connect(after, isolation_level=None)
+    for db in (old, new):
+        db.executescript("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE blob(hash BLOB PRIMARY KEY, location BLOB, size INTEGER) STRICT;
+            CREATE TABLE extent(input TEXT, pos INTEGER, data ANY,
+                                PRIMARY KEY(input, pos)) STRICT, WITHOUT ROWID;
+            CREATE TABLE nullable(id TEXT PRIMARY KEY, body TEXT);
+            INSERT INTO blob VALUES(x'ff', NULL, 1), (x'00', x'01', 2);
+            INSERT INTO extent VALUES('a', 2, '42'), ('a', 1, x'00');
+            PRAGMA wal_checkpoint(TRUNCATE);
+        """)
+    new.execute("INSERT INTO blob VALUES(x'01', x'02', 3)")
+    assert not losses(before, after)
+    new.execute("UPDATE blob SET rowid = rowid + 10")
+    assert not losses(before, after)
+    new.execute("UPDATE blob SET location=x'00', size=4 WHERE hash=x'ff'")
+    new.execute("UPDATE extent SET data=42 WHERE pos=2")
+    old.execute("INSERT INTO extent VALUES('b', 1, NULL)")
+    for db in (old, new):
+        db.execute("INSERT INTO nullable VALUES(NULL, 'same')")
+    assert before.read_bytes() == after.read_bytes()
+    assert sorted(losses(before, after)) == [
+        "inputs.db: 1 changed values of blob.location",
+        "inputs.db: 1 changed values of blob.size",
+        "inputs.db: 1 changed values of extent.data",
+        "inputs.db: 1 rows of extent",
+        "inputs.db: 1 rows of nullable",
+    ]
+    old.close()
+    new.close()

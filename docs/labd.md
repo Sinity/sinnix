@@ -43,7 +43,14 @@ script with the reason; a release that converts others on purpose needs an
 entry there. When a saved query, run or request first changes to query text,
 the rehearsal checks the original bytes under the same key in the new
 `*_before_text` table. Later releases must preserve both representations.
-A few minutes are enough. The index can be built again, so it is
+
+After each stop, the helper reports elapsed time and disk reads per database.
+For matching strict tables it first asks SQLite to merge scans in storage
+order, including every old key and value. Extra rows are allowed. A difference
+such as a moved row falls back to comparison by logical key. Both paths read
+committed WAL contents through SQLite.
+
+The index can be built again, so it is
 not compared, and the release need not catch up here: a fault that shows only
 late in a full reread appears on the live system.
 
