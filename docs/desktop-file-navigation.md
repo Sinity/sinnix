@@ -94,12 +94,13 @@ for FileChooser.
 Open **Skwir Decisions** with Super+Alt+E or `skwir-decisions`. In Skwir,
 use **Review decisions** on selected files to include matching proposals
 and their related files. Clear the selection filter to see the full queue.
-The native action belongs to Skwir's editable settings. To recreate it,
-add a file action for any count, running `skwir-decisions %F` in the
-background. No shell or agent approval is needed to browse.
+Skwir imports this action from the
+Sinnix service menu, leaving personal custom actions editable.
 
 Choose a collection. Search narrows the group before **Select group**
-(Ctrl+Shift+A). Ctrl-click to exclude individual rows. Space or double-click
+(Ctrl+Shift+A). Ctrl-click to exclude individual rows for this selection. Defer an exception
+to keep it out of Pending after a restart. Stop after this file leaves the
+remaining rows pending. Resume by selecting those rows again. Space or double-click
 previews the focused file. Compare opens two Skwir previews. Verify hashes
 the focused file and compares the chosen related file. Add to shelf uses the
 open Skwir window with agent control enabled. The shelf is independent of

@@ -266,6 +266,22 @@ mkFeatureModule {
           # Skwir imports per-user Dolphin service menus as custom actions.
           # Keep this separate from the mutable native custom-actions list:
           # declaratively replacing that list would erase user-created actions.
+          xdg.dataFile."kio/servicemenus/sinnix-decisions.desktop" = {
+            executable = true;
+            text = ''
+              [Desktop Entry]
+              Type=Service
+              MimeType=all/allfiles;
+              Actions=review;
+              X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+
+              [Desktop Action review]
+              Name=Review decisions
+              Exec=skwir-decisions %F
+              Icon=document-properties
+            '';
+          };
+
           xdg.dataFile."kio/servicemenus/sinnix-play-mpv.desktop" = {
             executable = true;
             text = ''
