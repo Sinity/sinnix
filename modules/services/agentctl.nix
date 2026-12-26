@@ -182,6 +182,7 @@ mkServiceModule {
               ]
             ) config.environment.variables
             // {
+              SINNIX_GATE_SEEDER = "${scriptPkgs.sinnix-cargo-target}/bin/sinnix-cargo-target";
               LYNCHPIN_LOCAL_ROOT = "${config.environment.variables.LYNCHPIN_REPO_ROOT}/.lynchpin";
             };
           private_project_catalog = config.sinnix.projects.privateCatalogFile;

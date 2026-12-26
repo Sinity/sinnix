@@ -127,8 +127,16 @@ The check clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
 locked xtask check in `nix develop` with lock updates disabled and a fresh
 target directory. The locked shell can reuse compiler outputs through
-the host's shared sccache. Only the configured host client, cache directory
-and socket cross this boundary. A caller cannot select a wrapper or target.
+the host's shared sccache. A caller cannot select a wrapper, seed or target.
+
+Merge checks also start with a private reflink of external Cargo dependencies
+from one successful first-pass merge check of the same project. The host
+selector exports only dependency units from the locked build. Workspace
+outputs, incremental state and test reports stay behind. The per-project
+seed under the user Cargo cache is replaced when the lock, root manifest,
+Cargo config, toolchain, Nix inputs or selector changes. Cargo still checks
+freshness. A failed copy starts cold. No check builds in the seed, and checks
+without a base always start with an empty target.
 
 With `--base` this is the merge check: the base resolves to the merge base
 of the commit and the base, and the check runs with `DEVKIT_TEST_BASE` set

@@ -568,6 +568,23 @@ class CargoCache(unittest.TestCase):
                 for path in outputs:
                     self.assertEqual((target / path).read_bytes(), b"compiled")
 
+    def test_gate_exports_only_external_units_from_one_idle_build(self):
+        self.lanes()
+        source = self.root / "build"
+        destination = self.root / "seed"
+        destination.mkdir()
+        dep = self.build_unit(source, "dep-0123456789abcdef")
+        member = self.build_unit(source, "member-3333333333333333")
+        command = ["bash", SELECTOR, "--seed-dependencies", source, destination]
+        subprocess.run(command, cwd=self.checkout, env=self.env, check=True)
+        for path in dep:
+            self.assertEqual((destination / path).read_bytes(), (source / path).read_bytes())
+        for path in member:
+            self.assertFalse((destination / path).exists())
+        self.assertNotEqual(
+            subprocess.run(command, cwd=self.checkout, env=self.env).returncode, 0
+        )
+
     def test_a_new_checkout_gets_the_dependency_units_of_warm_targets(self):
         worktree, select_in = self.lanes()
         master = worktree("master")

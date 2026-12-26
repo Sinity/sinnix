@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -164,12 +165,28 @@ def test_verdict_requires_matching_unit_and_result(
 ):
     project, identity = gate.identity(config, proposal.project, proposal.commit)
     config.inherited_environment.update(
-        SCCACHE_CLIENT="/host/client", SCCACHE_DIR="/host/cache", RUSTC_WRAPPER="/bad"
+        SINNIX_CARGO_CACHE_ROOT="/host/cargo",
+        SINNIX_GATE_SEEDER="/host/selector",
+        SCCACHE_CLIENT="/host/client",
+        SCCACHE_DIR="/host/cache",
+        RUSTC_WRAPPER="/bad",
     )
     monkeypatch.setenv("SCCACHE_CLIENT", "/caller/client")
     monkeypatch.setenv("SCCACHE_SERVER_UDS", "/caller/socket")
 
+    monkeypatch.setenv("AGENTCTL_GATE_SEEDER", "/caller/selector")
+    monkeypatch.setenv("AGENTCTL_GATE_CACHE", "/caller/cache")
+
     def enqueue(*args, environment, **kwargs):
+        if identity["base"]:
+            assert environment["AGENTCTL_GATE_SEEDER"] == "/host/selector"
+            assert (
+                environment["AGENTCTL_GATE_CACHE"]
+                == f"/host/cargo/{os.getuid()}/gates/sinex"
+            )
+        else:
+            assert "AGENTCTL_GATE_SEEDER" not in environment
+            assert "AGENTCTL_GATE_CACHE" not in environment
         assert environment["SCCACHE_CLIENT"] == "/host/client"
         assert environment["SCCACHE_DIR"] == "/host/cache"
         assert "SCCACHE_SERVER_UDS" not in environment
@@ -191,6 +208,8 @@ def test_verdict_requires_matching_unit_and_result(
     record = gate.run(config, project, identity, config.state_dir)
     assert record["outcome"] == expected
     assert (record["task_id"], record["job_id"]) == (1, "fixture")
+    identity["base"] = proposal.commit
+    assert gate.run(config, project, identity, config.state_dir)["outcome"] == expected
 
 
 @pytest.mark.parametrize(
@@ -277,3 +296,45 @@ exit 32
     assert result["preexisting"] == preexisting
     # The merge base runs only for what still fails.
     assert (tmp_path / "reports/fixture-base").exists() == (alone != "pass")
+
+
+def test_private_dependency_seed(proposal, tmp_path, monkeypatch):
+    root = Path(proposal.project)
+    lock = root / "Cargo.lock"
+    lock.write_text("first")
+    git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=t@example.org"]
+    subprocess.run([*git, "add", "Cargo.lock"], check=True)
+    subprocess.run([*git, "commit", "-qm", "lock"], check=True)
+    seeder = tmp_path / "export"
+    seeder.write_text(
+        f"#!{sys.executable}\nimport shutil, sys\n"
+        'shutil.copy(sys.argv[2]+"/unit", sys.argv[3])\nprint(1)\n'
+    )
+    seeder.chmod(0o700)
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("AGENTCTL_GATE_CACHE", str(cache))
+    monkeypatch.setenv("AGENTCTL_GATE_SEEDER", str(seeder))
+    # The test sandbox has no reflinks.
+    copy = tmp_path / "cp"
+    copy.write_text(
+        f"#!{sys.executable}\nimport shutil, sys\n" "shutil.copytree(*sys.argv[-2:])\n"
+    )
+    copy.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
+    source = tmp_path / "build"
+    source.mkdir()
+    (source / "unit").write_text("original")
+    gate_check.dependency_seed(root, source, publish=True)
+    for name in ("first", "second"):
+        target = tmp_path / name
+        gate_check.dependency_seed(root, target)
+        assert (target / "unit").read_text() == "original"
+        (target / "unit").write_text("changed")
+    lock.write_text("different")
+    subprocess.run([*git, "commit", "-qm", "new lock", "--", "Cargo.lock"], check=True)
+    cold = tmp_path / "cold"
+    gate_check.dependency_seed(root, cold)
+    assert not cold.exists()
+    seeder.write_text(f"#!{sys.executable}\nraise SystemExit(1)\n")
+    gate_check.dependency_seed(root, source, publish=True)
+    assert not (cache / "ready").exists()

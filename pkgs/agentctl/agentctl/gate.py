@@ -169,6 +169,19 @@ def run(config, project, expected, directory):
     for name in ("SCCACHE_CLIENT", "SCCACHE_DIR", "SCCACHE_SERVER_UDS"):
         if name in config.inherited_environment:
             env[name] = config.inherited_environment[name]
+    host = config.inherited_environment
+    if (
+        expected["base"]
+        and "SINNIX_GATE_SEEDER" in host
+        and "SINNIX_CARGO_CACHE_ROOT" in host
+    ):
+        env["AGENTCTL_GATE_SEEDER"] = host["SINNIX_GATE_SEEDER"]
+        env["AGENTCTL_GATE_CACHE"] = str(
+            Path(host["SINNIX_CARGO_CACHE_ROOT"])
+            / str(os.getuid())
+            / "gates"
+            / project.project_id
+        )
     started = launch.enqueue(
         config,
         project=project,

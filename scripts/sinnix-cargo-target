@@ -37,7 +37,7 @@ cargo_needs_target() {
 }
 
 usage() {
-  echo "usage: sinnix-cargo-target [--select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune-incremental TARGET]" >&2
+  echo "usage: sinnix-cargo-target [--seed-dependencies SOURCE DEST | --select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune-incremental TARGET]" >&2
   exit 2
 }
 
@@ -196,8 +196,91 @@ prune_incremental() {
   done
 }
 
+# Artifact filenames are not content hashes: two builds can use the same
+# filename while their metadata requires different dependency builds. Seed an
+# empty target from one idle source only, then leave it entirely to Cargo.
+# All source profiles are locked together, and every output is copied before
+# any fingerprint. Path packages remain local to this checkout.
+seed_target() {
+  local seed="$1" packages="$2"
+  flock --nonblock "$target/.sinnix-seed.lock" \
+    bash -euo pipefail -c '
+      seed="$1" dest="$2" packages="$3"
+      shopt -s nullglob
+      profiles=()
+      for fingerprints in "$seed"/*/.fingerprint "$seed"/*/*/.fingerprint; do
+        [ -d "$fingerprints" ] || continue
+        profile="${fingerprints#"$seed/"}"
+        profile="${profile%/.fingerprint}"
+        mkdir -p "$dest/$profile"
+        exec {lock}>"$seed/$profile/.cargo-lock"
+        flock --nonblock "$lock" || exit 1
+        exec {lock}>"$dest/$profile/.cargo-lock"
+        flock --nonblock "$lock" || exit 1
+        profiles+=("$profile")
+      done
+      [ "${#profiles[@]}" -ne 0 ] || exit 1
+      [ -z "$(find "$dest" -type f ! -name .cargo-lock ! -name CACHEDIR.TAG \
+        ! -name .sinnix-seed.lock -print -quit)" ] || exit 1
+      work="$(mktemp -d)"
+      trap '\''rm -rf -- "$work"'\'' EXIT
+      : >"$work/outputs"
+      : >"$work/fingerprints"
+      for profile in "${profiles[@]}"; do
+        cd "$seed/$profile"
+        ls -1 -f .fingerprint | awk -v packages="$packages" '\''
+          BEGIN { n = split(packages, p, "\n"); for (i = 1; i <= n; i++) dependency[p[i]] = 1 }
+          /^.+-[0-9a-f]{16}$/ { if (substr($0, 1, length($0) - 17) in dependency) print }
+        '\'' >"$work/units"
+        {
+          [ ! -d build ] || ls -1 -f build \
+            | awk '\''NR == FNR { u[$0] = 1; next } $0 in u { print "build/" $0 }'\'' "$work/units" -
+          [ ! -d deps ] || ls -1 -f deps | awk '\''
+            NR == FNR { sub(/^.*-/, ""); h[$0] = 1; next }
+            match($0, /-[0-9a-f]{16}(\.|$)/) {
+              if (substr($0, RSTART + 1, 16) in h) print "deps/" $0
+            }'\'' "$work/units" -
+        } | sed "s|^|$profile/|" >>"$work/outputs"
+        sed "s|^|$profile/.fingerprint/|" "$work/units" >>"$work/fingerprints"
+      done
+      [ -s "$work/outputs" ] || exit 1
+      cd "$seed"
+      for list in outputs fingerprints; do
+        tr "\n" "\0" <"$work/$list" \
+          | xargs -0 -r cp -a --parents --reflink=always --update=none --target-directory="$dest/" --
+      done
+      wc -l <"$work/fingerprints"
+    ' bash "$seed" "$target" "$packages"
+}
+
+# A warm target can still contain workspace units removed on another branch.
+# Require a dependency name in both generated locks, with no local namesake.
+dependency_packages() {
+  awk '
+    /^name = / { name = $3; gsub(/"/, "", name); total[name]++ }
+    /^source = "(registry|git)\+/ { external[name]++; seen[name, ARGIND] = 1 }
+    END {
+      for (name in external)
+        if (external[name] == total[name] && seen[name, 1] && seen[name, 2]) print name
+    }
+  ' "$1" "$2"
+}
+
 populate=1
 case "${1:-}" in
+--seed-dependencies)
+  # The gate supplies a fresh, private target built from this exact lock.
+  [ "$#" -eq 3 ] || usage
+  target="$3"
+  packages="$(dependency_packages Cargo.lock Cargo.lock)"
+  [ -n "$packages" ] || exit 1
+  seed_target "$2" "$packages"
+  # A build script may link outside its output tree. Such a seed would
+  # depend on the old scratch or share writable files with another job.
+  special="$(find "$target" ! -type d ! -type f -print -quit)"
+  [ -z "$special" ] || exit 1
+  exit
+  ;;
 --select-only)
   [ "$#" -eq 1 ] || usage
   populate=0
@@ -275,76 +358,6 @@ flock --shared "$selecting"
 new_target=0
 [ -d "$target" ] || new_target=1
 mkdir -p "$target"
-
-# Artifact filenames are not content hashes: two builds can use the same
-# filename while their metadata requires different dependency builds. Seed an
-# empty target from one idle source only, then leave it entirely to Cargo.
-# All source profiles are locked together, and every output is copied before
-# any fingerprint. Path packages remain local to this checkout.
-seed_target() {
-  local seed="$1" packages="$2"
-  flock --nonblock "$target/.sinnix-seed.lock" \
-    bash -euo pipefail -c '
-      seed="$1" dest="$2" packages="$3"
-      shopt -s nullglob
-      profiles=()
-      for fingerprints in "$seed"/*/.fingerprint "$seed"/*/*/.fingerprint; do
-        [ -d "$fingerprints" ] || continue
-        profile="${fingerprints#"$seed/"}"
-        profile="${profile%/.fingerprint}"
-        mkdir -p "$dest/$profile"
-        exec {lock}>"$seed/$profile/.cargo-lock"
-        flock --nonblock "$lock" || exit 1
-        exec {lock}>"$dest/$profile/.cargo-lock"
-        flock --nonblock "$lock" || exit 1
-        profiles+=("$profile")
-      done
-      [ "${#profiles[@]}" -ne 0 ] || exit 1
-      [ -z "$(find "$dest" -type f ! -name .cargo-lock ! -name CACHEDIR.TAG \
-        ! -name .sinnix-seed.lock -print -quit)" ] || exit 1
-      work="$(mktemp -d)"
-      trap '\''rm -rf -- "$work"'\'' EXIT
-      : >"$work/outputs"
-      : >"$work/fingerprints"
-      for profile in "${profiles[@]}"; do
-        cd "$seed/$profile"
-        ls -1 -f .fingerprint | awk -v packages="$packages" '\''
-          BEGIN { n = split(packages, p, "\n"); for (i = 1; i <= n; i++) dependency[p[i]] = 1 }
-          /^.+-[0-9a-f]{16}$/ { if (substr($0, 1, length($0) - 17) in dependency) print }
-        '\'' >"$work/units"
-        {
-          [ ! -d build ] || ls -1 -f build \
-            | awk '\''NR == FNR { u[$0] = 1; next } $0 in u { print "build/" $0 }'\'' "$work/units" -
-          [ ! -d deps ] || ls -1 -f deps | awk '\''
-            NR == FNR { sub(/^.*-/, ""); h[$0] = 1; next }
-            match($0, /-[0-9a-f]{16}(\.|$)/) {
-              if (substr($0, RSTART + 1, 16) in h) print "deps/" $0
-            }'\'' "$work/units" -
-        } | sed "s|^|$profile/|" >>"$work/outputs"
-        sed "s|^|$profile/.fingerprint/|" "$work/units" >>"$work/fingerprints"
-      done
-      [ -s "$work/outputs" ] || exit 1
-      cd "$seed"
-      for list in outputs fingerprints; do
-        tr "\n" "\0" <"$work/$list" \
-          | xargs -0 -r cp -a --parents --reflink=always --update=none --target-directory="$dest/" --
-      done
-      wc -l <"$work/fingerprints"
-    ' bash "$seed" "$target" "$packages"
-}
-
-# A warm target can still contain workspace units removed on another branch.
-# Require a dependency name in both generated locks, with no local namesake.
-dependency_packages() {
-  awk '
-    /^name = / { name = $3; gsub(/"/, "", name); total[name]++ }
-    /^source = "(registry|git)\+/ { external[name]++; seen[name, ARGIND] = 1 }
-    END {
-      for (name in external)
-        if (external[name] == total[name] && seen[name, 1] && seen[name, 2]) print name
-    }
-  ' "$1" "$2"
-}
 
 try_sibling() {
   local seed="$1" source="$2" packages count

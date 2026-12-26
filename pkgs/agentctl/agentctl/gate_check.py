@@ -8,9 +8,11 @@ What fails there too runs at the merge base, and a test that also fails at the
 merge base is not the change's failure.
 """
 
+import fcntl
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ElementTree
@@ -159,6 +161,58 @@ def names(tests):
     return sorted(f"{suite} {name}" for suite, name in tests)
 
 
+def dependency_seed(root, target, *, publish=False):
+    """One external-dependency snapshot per project. Never build in the cache."""
+    cache = os.environ.get("AGENTCTL_GATE_CACHE")
+    seeder = os.environ.get("AGENTCTL_GATE_SEEDER")
+    if not cache or not seeder or not (root / "Cargo.lock").is_file():
+        return
+    cache = Path(cache)
+    try:
+        inputs = git(
+            root,
+            "ls-tree",
+            "-r",
+            "HEAD",
+            "--",
+            "Cargo.lock",
+            "Cargo.toml",
+            ".cargo",
+            "flake.lock",
+            "flake.nix",
+            "nix",
+            "rust-toolchain.toml",
+        )
+        key = hashlib.sha256((seeder + "\n" + inputs).encode()).hexdigest()
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (cache / "lock").open("a") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX if publish else fcntl.LOCK_SH)
+            seed = cache / "target"
+            ready = cache / "ready"
+            match = ready.is_file() and ready.read_text().strip() == key
+            if publish and not match:
+                # A killed publisher leaves an unusable seed, never a partial hit.
+                ready.unlink(missing_ok=True)
+                if seed.exists():
+                    shutil.rmtree(seed)
+                seed.mkdir()
+                count = subprocess.check_output(
+                    [seeder, "--seed-dependencies", target, seed], cwd=root, text=True
+                ).strip()
+                ready.write_text(key)
+                print(f"gate: saved {count} dependency units", file=sys.stderr)
+            elif match and not publish:
+                # Only expose a completely copied target to Cargo.
+                staging = target.with_name("seed")
+                subprocess.run(
+                    ["cp", "-a", "--reflink=always", "--", seed, staging], check=True
+                )
+                staging.rename(target)
+                print("gate: restored dependency units", file=sys.stderr)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"gate: dependency cache unavailable: {error}", file=sys.stderr)
+
+
 def check(repository, commit, tree, lock, base, junit):
     scratch = Path(os.environ["AGENTCTL_SCRATCH"])
     root = scratch / "source"
@@ -180,10 +234,13 @@ def check(repository, commit, tree, lock, base, junit):
     )
     if base:
         environment["DEVKIT_TEST_BASE"] = base
+        dependency_seed(root, scratch / "target")
     code = xtask(root, environment, scratch / "check.status", "check")
     identity(root, commit, tree, lock)
     if code is None:
         raise ValueError("locked check did not complete")
+    if base and code == 0:
+        dependency_seed(root, scratch / "target", publish=True)
     passed_alone, preexisting = set(), set()
     failed = test_results(reports)[1] if code and base else set()
     if failed:
