@@ -44,8 +44,10 @@ def vector(root, name):
 
 
 def classify(old, new):
-    if old is None or new is None or old["durable"] != new["durable"]:
-        return "IRREVERSIBLE"
+    if old is None or new is None:
+        return "UNKNOWN"
+    if old["durable"] != new["durable"]:
+        return "MIGRATION"
     if old["rebuild"] != new["rebuild"]:
         return "REBUILD"
     return "SAFE"

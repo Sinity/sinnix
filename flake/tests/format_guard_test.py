@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as directory:
         guard.main(["update", "polylogue", str(joined)])
         guard.main(["update", "polylogue", str(rebuild)])
         guard.check("polylogue", same, activate=True)
-    assert "deployed IRREVERSIBLE" in output.getvalue()
+    assert "deployed MIGRATION" in output.getvalue()
     assert "deployed REBUILD" in output.getvalue()
     assert "deployed SAFE" in output.getvalue()
     expect_refusal(joined, "lab rehearsal")
@@ -74,7 +74,9 @@ with tempfile.TemporaryDirectory() as directory:
     )
     (deployed / "share/polylogue/formats.json").unlink()
     guard.check("polylogue", deployed, activate=True)
-    expect_refusal(candidate, "lab rehearsal")
+    with contextlib.redirect_stdout(output):
+        expect_refusal(candidate, "lab rehearsal")
+    assert "deployed UNKNOWN" in output.getvalue()
     with patch.object(
         guard, "rehearsed", lambda _, *args: guard.matches(receipt, *args, 101)
     ):

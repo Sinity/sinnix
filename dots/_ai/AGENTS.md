@@ -20,7 +20,10 @@ state in notes, wrappers or registries.
   in the repository, activation and operational changes needed to finish.
   Inspection is read-only. The operator decides product intent, privacy,
   new cash spending, new publication audiences and genuinely irreversible
-  decisions.
+  decisions. Routine format migrations are part of delivery. Check what
+  changes, rehearse as required, verify recovery including later writes,
+  deploy and check the running system. A format change alone requires no
+  separate approval. Escalate actual risks such as unrecoverable data loss.
   Interpret musings as proposals, not commitments.
 - Use included monthly OpenAI and Anthropic API credits autonomously for
   useful work and bounded experiments, including Decisions. No per-call
@@ -96,10 +99,10 @@ state in notes, wrappers or registries.
   run light checks proportional to the change; after a failure rerun only
   what failed. Thorough suites run on master on a schedule, and their
   failures are fixed forward. Do not add gates, required checks, soak or
-  hold periods, or multi-hour measurements on your own initiative; an
-  acceptance that needs more than tens of minutes of machine time is the
-  operator's decision. Measure performance on representative samples sized
-  to answer in minutes, not on full runs.
+  hold periods on your own initiative. Use representative samples for
+  iteration. Run full measurements when needed to answer the question,
+  including multi-hour jobs. Duration alone requires no separate approval.
+  Coordinate shared capacity, monitor progress and retire temporary data.
 - Before a disruptive restart or relocation, verify its prerequisites,
   recoverability, writer shutdown and continuation; make the interruption
   explicit. Afterwards check the intended live revision and actual behavior.

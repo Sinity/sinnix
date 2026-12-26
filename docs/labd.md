@@ -58,8 +58,13 @@ After test-system activates the candidate, the original result still covers
 promotion from the same system profile.
 
 Update compares the candidate against the running generation and the system
-profile that a switch will displace. A durable difference or unknown prior
-format is IRREVERSIBLE. A change confined to derived data is REBUILD.
+profile that a switch will displace. MIGRATION means the durable format
+versions differ. UNKNOWN means format information is missing. REBUILD
+means only derived formats changed. All three require a successful
+rehearsal for activation. These labels describe compatibility and do
+not require separate operator approval. An older binary may be unable
+to read converted data. Verify recovery before switching and preserve
+writes made after the cut if restoring. See the rollback lifetime below.
 An unchanged package is SAFE even during bootstrap. A changed package must
 export its formats. Switch, test-system and boot check these results before
 changing the profile. Boot checks and snapshots when staging the boot default.
