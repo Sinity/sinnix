@@ -153,11 +153,11 @@
     "common": {
       "flake": false,
       "locked": {
-        "lastModified": 1798073328,
-        "narHash": "sha256-+TuLK889Nj9z51jiBtNfMHfgl+xYyQCgx3b4uTlZLEs=",
+        "lastModified": 1798244009,
+        "narHash": "sha256-hBZu0/zPX7CqFsJuq8zmuQFVEfHLf25sumOqB5a0Tq0=",
         "owner": "Sinity",
         "repo": "polylogue-sinex-common",
-        "rev": "1956d1c64f9ee11ed62da9a79fae4b818c1aac4d",
+        "rev": "0edda81187ec12cc28be067b8cd7e22e01b51cde",
         "type": "github"
       },
       "original": {
@@ -1287,17 +1287,17 @@
         "rust-overlay": "rust-overlay_4"
       },
       "locked": {
-        "lastModified": 1798228111,
-        "narHash": "sha256-ckg3Dq4/QXJfezoVTXltjnBwxfiJmmLVS0MZXTUNXzA=",
+        "lastModified": 1798250348,
+        "narHash": "sha256-Tx7WI+uTVSlKbXmEkiWnC7QUUzMUE1bkHpubj/kXZD0=",
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "1a5dc5ec792345dbc7f075e2dc3bce6993bc2ddc",
+        "rev": "d1bd0ff8e4da2ebc3a678bcffb7637ea59e5a008",
         "type": "github"
       },
       "original": {
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "1a5dc5ec792345dbc7f075e2dc3bce6993bc2ddc",
+        "rev": "d1bd0ff8e4da2ebc3a678bcffb7637ea59e5a008",
         "type": "github"
       }
     },
