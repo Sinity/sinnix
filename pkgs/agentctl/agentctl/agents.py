@@ -140,8 +140,7 @@ def activity_age(item):
     return None
 
 
-# How much of a transcript's end to read for its latest turn boundary. A turn
-# that has run longer than this without a boundary record is still running.
+# Bound the cost of listing owners even when one turn produces a large rollout.
 TAIL_BYTES = 4 << 20
 
 
@@ -196,7 +195,17 @@ def _claude_turn(record) -> str | None:
 def _codex_turn(record) -> str | None:
     if record.get("type") != "event_msg":
         return None
-    kind = (record.get("payload") or {}).get("type")
+    payload = record.get("payload") or {}
+    kind = payload.get("type")
+    # Long turns can push task_started out of the tail. Codex records
+    # individual model and tool items against the turn while it runs.
+    if (
+        kind == "item_completed"
+        and payload.get("turn_id")
+        and (payload.get("item") or {}).get("type")
+        in ("CommandExecution", "Reasoning", "AgentMessage")
+    ):
+        return "active"
     if kind == "task_started":
         return "active"
     if kind in ("task_complete", "turn_aborted"):
@@ -220,6 +229,7 @@ def turn(item) -> str | None:
         eligible = finite_scope(item["scope"])
         item["last_event"] = None
         for record in _tail_records(path):
+            found = reader(record)
             if item["last_event"] is None:
                 kind = record.get("type")
                 payload = record.get("payload") or {}
@@ -229,7 +239,7 @@ def turn(item) -> str | None:
                         if kind in ("response_item", "event_msg")
                         else None
                     )
-                if kind in (
+                if (reader is _codex_turn and found == "active") or kind in (
                     "assistant",
                     "function_call",
                     "function_call_output",
@@ -247,7 +257,6 @@ def turn(item) -> str | None:
                     and payload.get("codex_error_info") == "usage_limit_exceeded"
                 ):
                     return "rate limit"
-            found = reader(record)
             if not found:
                 continue
             answer = None

@@ -77,6 +77,13 @@ listing shares a process tree and a single lookup of those task IDs. A
 missing queue reading leaves the observed wait visible. Retirement always
 rechecks the live process tree.
 
+Codex owners run with `--no-daemon` to keep each owner's shell identity.
+Polylogue mail reaches them at a context-accepting hook. A prepared message
+cannot wake an idle owner on the shared app-server. Check delivery before
+relying on a handoff. For long turns whose start has left the 4 MiB transcript
+window, a turn-bound command, reasoning or assistant item shows activity.
+Token counts alone leave the state unknown.
+
 For an active Codex owner, `reconnecting` means the pane shows the network
 wait indicator and both the turn timer and the gap since recorded progress
 are at least five minutes. This estimates a stall, not the exact duration

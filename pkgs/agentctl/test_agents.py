@@ -300,6 +300,34 @@ def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeyp
     assert agents.state(owner, text=permission) == "waiting at permission prompt"
 
 
+def test_long_codex_turn_keeps_progress_past_the_start_record(tmp_path, monkeypatch):
+    path = tmp_path / "rollout.jsonl"
+    monkeypatch.setattr(agents, "transcript", lambda _: path)
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
+    monkeypatch.setattr(agents, "TAIL_BYTES", 512)
+    owner = _owner_row(identified=True, harness="codex")
+    _append(
+        path,
+        {"type": "event_msg", "payload": {"type": "task_started"}},
+        {"type": "response_item", "payload": {"output": "x" * 600}},
+        {"type": "event_msg", "payload": {"type": "token_count"}},
+    )
+    assert agents.state(owner, text="") == "unknown"
+    _append(path, {
+        "timestamp": "2026-12-20T14:12:21Z",
+        "type": "event_msg",
+        "payload": {
+            "type": "item_completed",
+            "turn_id": "turn",
+            "item": {"type": "CommandExecution"},
+        },
+    })
+    assert agents.state(owner, text="") == "working"
+    assert owner["last_event"] == "2026-12-20T14:12:21Z"
+    _append(path, {"type": "event_msg", "payload": {"type": "turn_aborted"}})
+    assert agents.state(owner, text="") == "idle"
+
+
 def test_an_identified_codex_owner_reads_its_rollout(tmp_path, monkeypatch):
     monkeypatch.setattr(agents, "_process_tree", lambda: {})
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
