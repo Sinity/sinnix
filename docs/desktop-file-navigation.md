@@ -151,10 +151,22 @@ the selected roots. Use real directories on noatime mounts.
 
 Run `agentctl job start --wait sinnix skwir_prepare -- /private/plan.json`.
 Inspect the adjacent preview.jsonl and coverage.json. Add `--sample 10` for
-a limited preview per root. Add `--publish` to a full run to replace the
-entire local proposal feed. Reload with F5. The producer leaves decisions
+a limited preview per root. Add `--publish` to a full run to append new sources.
+Existing rows stay intact. A conflicting ID, changed existing row or concurrent
+feed change stops publication. Review the preview and resolve conflicts
+before trying again. Publishers share the sibling `publish.lock`. Reload with F5. The producer leaves decisions
 and source files alone. Use `agentctl job start --wait sinnix skwir_prepare_test`
 for synthetic checks.
+
+Use `reference_only: true` to include comparison evidence without another
+queue row. For a known set of companion formats, give all members the same
+unique `bundle` string. On the one visible row set `members` to the expected
+total including that row. Full preparation stops on incomplete sets.
+For small PDF, HTML and Markdown revision families, use a common `revisions`
+string. The closest match shows the intersection divided by the union of
+distinct word triples when at least 15% overlap. This heuristic ignores
+layout and retains no passages. MOBI and AZW reader metadata describes
+the container only. Open descriptors are checked where visible under /proc.
 
 A rule without a destination produces review rows. Use `series` with the
 same string to connect a set, `text_compare` for PDF text comparisons,

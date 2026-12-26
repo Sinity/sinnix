@@ -3,7 +3,9 @@
 
 import argparse
 import collections
+import fcntl
 import hashlib
+import html
 import inspect
 import json
 import os
@@ -150,12 +152,17 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def save(path, content):
+def save(path, content, expected=None):
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
         try:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
+            if (
+                expected is not None
+                and (path.read_bytes() if path.exists() else b"") != expected
+            ):
+                raise ValueError("feed changed during publication")
             os.replace(f.name, path)
         finally:
             Path(f.name).unlink(missing_ok=True)
@@ -203,7 +210,115 @@ def image_text(p):
     )
 
 
+def reader_facts(p):
+    """Bounded Palm database metadata only. Never decode protected records."""
+    with p.open("rb") as stream:
+        header = stream.read(94)
+        if header[60:68] != b"BOOKMOBI":
+            return {
+                "problem": "Unrecognized reader container. Check with its original reader."
+            }
+        offset = int.from_bytes(header[78:82], "big")
+        end = int.from_bytes(header[86:90], "big")
+        stream.seek(offset)
+        record = stream.read(max(0, min(end - offset, 65536)))
+    if record[16:20] != b"MOBI" or len(record) < 92:
+        return {"problem": "Incomplete MOBI metadata. Check with its original reader."}
+    start = int.from_bytes(record[84:88], "big")
+    length = int.from_bytes(record[88:92], "big")
+    encoding = "utf8" if int.from_bytes(record[28:32], "big") == 65001 else "cp1252"
+    title = ""
+    if start >= 92 and start + length <= len(record) and length <= 1024:
+        title = record[start : start + length].decode(encoding, "replace").strip("\0")
+    return {
+        "detail": f"MOBI header v{int.from_bytes(record[36:40], 'big')}, {int.from_bytes(header[76:78], 'big')} records",
+        "name": title,
+    }
+
+
+def compare_sources(files):
+    """Compare transient word sequences within explicit small revision sets."""
+    sets = collections.defaultdict(dict)
+    for p, item in files.items():
+        family = item["rule"].get("revisions")
+        if not family:
+            continue
+        if p.suffix.lower() == ".pdf":
+            text = probe("pdftotext", p, "-")
+        else:
+            text = p.read_text()
+            if p.suffix.lower() == ".html":
+                text = re.sub(r"(?is)<(style|script)\b.*?</\1>|<[^>]*>", " ", text)
+                text = html.unescape(text)
+        words = re.findall(r"\w+", text.casefold())
+        sets[family][p] = set(zip(words, words[1:], words[2:], strict=False))
+    for family in sets.values():
+        for p, grams in family.items():
+            scores = sorted(
+                (
+                    (len(grams & other) / len(grams | other), q)
+                    for q, other in family.items()
+                    if q != p and grams and other
+                ),
+                reverse=True,
+            )
+            if scores and scores[0][0] >= 0.15:
+                score, q = scores[0]
+                files[p]["notes"].append(
+                    f"Closest wording: {q.name} ({score:.1%} overlap of distinct word triples)"
+                )
+                files[p]["closest"] = q
+
+
+def publish(out, rows, before):
+    """Extend an existing queue without changing any previous decision key."""
+    with (out.parent / "publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = out.read_bytes() if out.exists() else b""
+        if current != before:
+            raise ValueError("feed changed during preparation")
+        existing = [json.loads(line) for line in current.splitlines()]
+        sources = {r["source"]: r for r in existing}
+        ids = {r["id"] for r in existing}
+        if len(existing) != len(sources) or len(ids) != len(existing):
+            raise ValueError("duplicate existing identity")
+        additions = []
+        for row in rows:
+            if row["source"] in sources:
+                if sources[row["source"]] != row:
+                    raise ValueError("conflicting proposal for existing source")
+                continue
+            if row["id"] in ids:
+                raise ValueError("conflicting proposal ID")
+            ids.add(row["id"])
+            sources[row["source"]] = row
+            additions.append(json.dumps(row) + "\n")
+        if additions:
+            prefix = current.decode()
+            if prefix and not prefix.endswith("\n"):
+                prefix += "\n"
+            save(out, prefix + "".join(additions), current)
+
+
+def active_inodes():
+    """Best effort for visible processes. Recheck before publishing."""
+    result = set()
+    for process in Path("/proc").iterdir():
+        if process.name.isdecimal():
+            try:
+                for fd in (process / "fd").iterdir():
+                    try:
+                        info = fd.stat()
+                    except OSError:
+                        continue
+                    result.add((info.st_dev, info.st_ino))
+            except OSError:
+                continue
+    return result
+
+
 def scan(config, cache, sample):
+    active = active_inodes()
     catalog = {
         Path(a["current_path"]): a
         for a in json.loads(Path(config["catalog"]).read_text())["assets"]
@@ -252,9 +367,13 @@ def scan(config, cache, sample):
                     None,
                 )
                 if not rule or rule.get("skip"):
+                    counts["outside rules" if not rule else "explicit exclusion"] += 1
                     continue
                 if s[-1] != 1 or time.time_ns() - s[3] < 86400 * 10**9:
                     counts["linked or recent"] += 1
+                    continue
+                if tuple(s[:2]) in active:
+                    counts["open"] += 1
                     continue
                 counts["eligible"] += 1
                 if sample and counts["inspected"] >= sample:
@@ -265,7 +384,26 @@ def scan(config, cache, sample):
                     counts["reused"] += 1
                 else:
                     try:
-                        facts = inspect_file(p)
+                        if p.suffix.lower() in (
+                            ".mobi",
+                            ".azw",
+                            ".azw3",
+                            ".md",
+                            ".html",
+                            ".txt",
+                        ):
+                            with p.open("rb") as stream:
+                                facts = {
+                                    "sha256": hashlib.file_digest(
+                                        stream, "sha256"
+                                    ).hexdigest()
+                                }
+                            if p.suffix.lower() in (".mobi", ".azw", ".azw3"):
+                                facts.update(reader_facts(p))
+                            else:
+                                facts["detail"] = p.suffix[1:].upper() + " source"
+                        else:
+                            facts = inspect_file(p)
                     except (
                         OSError,
                         ValueError,
@@ -392,18 +530,41 @@ def groups(files):
     return pairs
 
 
-def proposals(files, coverage):
+def proposals(files, coverage, sample=False):
+    compare_sources(files)
     pairs = groups(files)
     rows = []
     targets = collections.Counter()
     for p, i in files.items():
         rule = i["rule"]
-        if "destination" in rule:
+        if "destination" in rule and not rule.get("reference_only"):
             targets[Path(rule["destination"]) / p.name] += 1
     for p, i in files.items():
         f = i["facts"]
         r = i["rule"]
+        if r.get("reference_only"):
+            continue
         links = pairs[p]
+        if bundle := r.get("bundle"):
+            links = {
+                q: "companion"
+                for q, entry in files.items()
+                if q != p and entry["rule"].get("bundle") == bundle
+            }
+            if len(links) + 1 != r["members"]:
+                if sample:
+                    continue
+                raise ValueError("incomplete comparison set")
+            for q in sorted(links):
+                other = files[q]["facts"]
+                if other.get("problem"):
+                    raise ValueError("unverified comparison member")
+                if other.get("name") and other["name"] != f.get("name"):
+                    i["notes"].append(f"{q.name} reports {other['name'][:100]}")
+                if other["sha256"] == f["sha256"]:
+                    links[q] = "sha256"
+        if "closest" in i:
+            links.setdefault(i["closest"], "wording")
         detail = [
             f.get("detail", ""),
             f.get("author", ""),
@@ -429,6 +590,8 @@ def proposals(files, coverage):
             caution = "Preserve the source. Verify any replacement independently."
             if f.get("problem", "").startswith("Large image"):
                 label = "Preview large images"
+        elif r.get("revisions") or r.get("bundle"):
+            pass
         elif strong:
             if any(".srt" in (q.suffix, p.suffix) for q in strong):
                 label = "Preserve subtitle pairing"
@@ -539,6 +702,8 @@ def main():
     args = parser.parse_args()
     if args.sample is not None and (args.sample < 1 or args.publish):
         parser.error("Cannot publish samples")
+    feed = Path.home() / ".local/share/skwir/decisions/proposals.jsonl"
+    before = feed.read_bytes() if args.publish and feed.exists() else b""
     folder = args.plan.parent
     config = json.loads(args.plan.read_text())
     cache = folder / "inspection.json"
@@ -549,9 +714,10 @@ def main():
         old.get("files", {}) if old.get("version") == version else {},
         args.sample,
     )
-    rows = proposals(files, coverage)
+    rows = proposals(files, coverage, args.sample)
+    active = active_inodes()
     for p, i in files.items():
-        if signature(p) != i["signature"]:
+        if tuple(i["signature"][:2]) in active or signature(p) != i["signature"]:
             raise ValueError("source changed")
     if not args.sample:
         save(
@@ -575,9 +741,10 @@ def main():
     if args.publish:
         if not rows or "walk" in errors.values():
             raise ValueError("incomplete scan")
-        out = Path.home() / ".local/share/skwir/decisions/proposals.jsonl"
-        out.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    save(out, "".join(json.dumps(row) + "\n" for row in rows))
+        feed.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        publish(feed, rows, before)
+    else:
+        save(out, "".join(json.dumps(row) + "\n" for row in rows))
     print(
         len(rows),
         "proposals,",

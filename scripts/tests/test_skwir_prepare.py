@@ -20,6 +20,74 @@ class Preparation(unittest.TestCase):
             Image.new("RGB", (128, 128), "white").save(image)
             self.assertEqual(prep["image_text"](image), "Little detected text")
 
+    def test_publication_preserves_prior_bytes_and_rejects_conflicts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = Path(tmp) / "feed"
+            prior = b'{"id":"1","source":"a","revision":"saved"}\n'
+            feed.write_bytes(prior)
+            row = {"id": "2", "source": "b"}
+            publish = prep["publish"]
+            publish(feed, [row], prior)
+            combined = feed.read_bytes()
+            self.assertTrue(combined.startswith(prior))
+            publish(feed, [row], combined)
+            for conflict in (dict(row, id="1", source="c"), dict(row, revision="edit")):
+                with self.assertRaises(ValueError):
+                    publish(feed, [conflict], combined)
+            feed.write_bytes(prior)
+            with self.assertRaises(ValueError):
+                publish(feed, [row], combined)
+            self.assertEqual(feed.read_bytes(), prior)
+
+    def test_reader_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "test.azw3"
+            p.write_bytes(b"truncated")
+            self.assertIn("problem", prep["reader_facts"](p))
+            data = bytearray(200)
+            data[60:68] = b"BOOKMOBI"
+            data[81] = 94
+            data[89] = 200
+            data[110:114] = b"MOBI"
+            data[181] = 92
+            data[185] = 4
+            data[186:190] = b"Test"
+            p.write_bytes(data)
+            self.assertEqual(prep["reader_facts"](p)["name"], "Test")
+
+    def test_companions_and_revision_privacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            catalog = base / "catalog"
+            catalog.write_text('{"assets":[]}')
+            src = base / "src"
+            src.mkdir()
+            for name in ["draft.md", "print.html"]:
+                p = src / name
+                p.write_text("sample words for private comparison")
+                os.utime(p, (1, 1))
+            rule = dict(bundle="manual", members=2, label="Keep", revisions="manual")
+            config = {
+                "roots": {
+                    str(src): [
+                        dict(rule, match="draft.md"),
+                        dict(rule, match="print.html", reference_only=True),
+                    ]
+                },
+                "catalog": str(catalog),
+                "exclude_dirs": [],
+            }
+            files, counts, _ = prep["scan"](config, {}, None)
+            (row,) = prep["proposals"](files, counts)
+            self.assertIn("100.0%", row["evidence"])
+            self.assertNotIn("sample words", str(row))
+            self.assertEqual(row["related"], [str(p)])
+            with p.open():
+                files, counts, _ = prep["scan"](config, {}, None)
+                self.assertEqual(counts[str(src)]["open"], 1)
+                with self.assertRaises(ValueError):
+                    prep["proposals"](files, counts)
+
     def test_review(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
