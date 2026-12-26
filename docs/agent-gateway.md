@@ -14,9 +14,15 @@ replacement on timeout or reboot. If startup fails after submission,
 the gateway marks the outcome indeterminate and refuses to repeat the
 launch with that key. Inspect the receipt and live owners.
 For retained evidence use `agentctl project path PROJECT analysis`.
-If the client has cached an older manifest, use `shell.run` with the
-same AgentCTL arguments after checking the installed CLI version with
-`agentctl agent --help`.
+During a measurement, read owners with `agents.list` and jobs with
+`jobs.list` or `jobs.get`. For steering use `mcp.change` with a unique
+idempotency key, target `polylogue` / `polylogue_act` and arguments
+`{"arguments":{"selection":"session:ORIGIN:ID","steps":[{"verb":"send","text":"MESSAGE"}]}}`.
+Check the nested delivery result before retrying. These calls bypass the
+build queue. If owner tools are missing from a cached manifest, use a
+standalone `shell.run` argv such as `["agentctl","ls"]` or
+`["agentctl","job","list","--active"]`. Filter the response locally.
+Pipes, command chains and project scripts wait behind measurements.
 
 The agent gateway is one MCP server (official Python SDK) that gives the
 operator's ChatGPT and Claude accounts typed access to this machine. Every action is one MCP tool.
@@ -329,7 +335,7 @@ requested owner actually started.
 - **Provenance.** Write `split_from` or `residual_of` as metadata on the new
   task (`bd update <id> --set-metadata 'split_from=<ref>'`).
   `discovered-from` and `supersedes` are native dependency edges.
-- **Sessions.** `mcp.tools` discovers Polylogue products; `mcp.call` invokes them.
+- **Sessions.** `mcp.tools` discovers Polylogue products; `mcp.call` reads and `mcp.change` sends messages.
 - **Current project context.** `context.compose` with `project.overview` or
   `project.triage`, and `projects.context`, read Git, the configured current
   Beads authority, one bounded AgentCTL job page and the live engineering

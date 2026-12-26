@@ -301,6 +301,7 @@ in
       agentResourcePolicy =
         let
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
+          operations = agentToolsRuntimeConfig.sinnix.services.agentctl.operations;
           queueDaemon = hm.systemd.user.services.pueued;
           userSlices = agentToolsRuntimeConfig.sinnix.runtime.inventory.slices.user;
         in
@@ -320,8 +321,29 @@ in
         assert lib.assertMsg (
           declaredPools.disposable.disposable && !declaredPools.codex.disposable
         ) "the gateway shell.run groups must be declared agentctl pools";
-        # One measurement at a time keeps its numbers valid; one system build
-        # at a time keeps activations ordered.
+        assert lib.assertMsg (
+          declaredPools.gate.parallel == 1
+          && !declaredPools.gate.disposable
+          && declaredPools.gate.measurement == "yields"
+          && declaredPools.codex.measurement == "independent"
+          && declaredPools.measurement.measurement == "exclusive"
+          &&
+            lib.all
+              (
+                project:
+                let
+                  ops = operations.${project};
+                in
+                declaredPools.${ops.lab.pool}.measurement == "yields"
+                && declaredPools.${ops.land_queue.pool}.measurement == "independent"
+                && declaredPools.${ops.measure.pool}.measurement == "exclusive"
+              )
+              [
+                "polylogue"
+                "sinex"
+                "polylogue_sinex_common"
+              ]
+        ) "serialize merge checks and keep controllers responsive during timing runs";
         assert lib.assertMsg (
           declaredPools.measurement.parallel == 1 && declaredPools.activation.parallel == 1
         ) "measurements and system builds each run one at a time";

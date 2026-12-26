@@ -320,7 +320,9 @@ descriptor limit.
 
 ## Queue
 
-The `measurement` and `activation` groups each run one job at a time.
+The `gate`, `measurement` and `activation` groups each run one job at a time.
+[Merge checks](agentctl.md#local-merge-checks) share one slot across products.
+Ordinary labs yield to measurements and can run alongside builds.
 The `disposable`, `codex` and `service` groups impose no slot limit.
 `agentctl pools apply` preserves paused groups and in-flight jobs.
 

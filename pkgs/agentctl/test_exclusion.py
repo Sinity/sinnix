@@ -80,6 +80,10 @@ def test_a_measurement_waits_for_running_builds_and_then_holds_them_off(
         order.append("build finished")
     assert measured.wait(5)
 
+    # Status and steering still make progress while the timing lock is held.
+    with hold("independent", tmp_path)[0] as control:
+        assert control and not release.is_set() and thread.is_alive()
+
     # A build arriving during the measurement waits for its end.
     later, messages = hold("yields", tmp_path)
     releaser = threading.Timer(0.1, release.set)

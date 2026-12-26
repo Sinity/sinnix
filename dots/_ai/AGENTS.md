@@ -102,7 +102,12 @@ state in notes, wrappers or registries.
   hold periods on your own initiative. Use representative samples for
   iteration. Run full measurements when needed to answer the question,
   including multi-hour jobs. Duration alone requires no separate approval.
-  Coordinate shared capacity, monitor progress and retire temporary data.
+  Submit ready changes to the project's landing queue immediately. Let the
+  service handle readiness and Pueue handle capacity. No release-owner
+  clearance, slot reservations or sleeps before submission or retry.
+  Coordinate actual conflicts such as shared edits and live cutovers.
+  Use exclusive measurements only for timing. Run correctness rehearsals
+  as ordinary jobs. Monitor progress and retire temporary data.
 - Before a disruptive restart or relocation, verify its prerequisites,
   recoverability, writer shutdown and continuation; make the interruption
   explicit. Afterwards check the intended live revision and actual behavior.

@@ -23,7 +23,20 @@ two maps of component names to format versions, e.g.
 
 ## Release checks
 
-Use the exact Nix output fetched by update.
+Use the exact Nix output fetched by update. Queue correctness checks as
+ordinary work. For a prebuilt command use the product's `lab` operation.
+For a release driver use the product's `exec` operation where available,
+for example
+
+    agentctl job start polylogue exec -- -u VOYAGE_API_KEY /run/current-system/sw/bin/labd rehearse polylogue PACKAGE SECONDS
+
+A sampling deadline alone does not require exclusive access. Use `measure`
+only for a timing comparison that requires a quiet host. Keep durable-data
+verification outside the timed interval. Set a measured job memory limit
+when needed. The lab unit inherits the effective ceiling, but its memory
+use is accounted separately from the launcher.
+
+Direct commands inside the job are
 
     labd rehearse sinex PACKAGE /absolute/path/to/xtask
     labd rehearse polylogue PACKAGE SECONDS

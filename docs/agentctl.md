@@ -126,9 +126,11 @@ snapshot-bound attempt and verify the digest before using the binary.
 For Polylogue, Sinex and their common repository, devkit-land calls
 `agentctl gate check --project CHECKOUT --commit FULL_SHA --base TIP --json`.
 Use a registered project ID or a linked checkout. The proposal may be an
-unreferenced commit. A queued `gate_check` runs in the `gate` pool, two at
-a time: a landing batch checks all its heads together, each check peaked at
-7.0 to 8.6 GiB, and three at once exhausted host memory. The pool is not
+unreferenced commit. Submit ready heads without arranging time slots.
+The landing services can enqueue checks concurrently. Pueue runs one
+`gate_check` across the three repositories at a time. Polylogue and Sinex
+peaked at 7.5 and 8.7 GiB respectively, leaving less than 1 GiB alongside
+14 GiB of protected memory on the 31 GiB workstation. The pool is not
 disposable, so pressure relief and F9 never fail a queue by killing its check.
 The check clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
@@ -653,7 +655,7 @@ measurements, system builds) never are. A pueue group the host does not
 declare runs in `agent-ctl-disposable.slice`. pueued and the wrappers are outside `agent.slice`, in
 `pueued.service`.
 
-Only `measurement` and `activation` serialize jobs. A width of zero in
+Each of `gate`, `measurement` and `activation` serializes its own jobs. A width of zero in
 `disposable`, `codex` or `service` lets wrappers start immediately.
 AgentCTL does not budget or reserve memory ([job memory](resource-control.md)).
 A job's runtime deadline is only an explicit one: the `timeout_seconds` of
@@ -686,17 +688,10 @@ Once the parent has ended (a detached child or a later retry) it waits for a
 running measurement like any other job, and its own pool's role still applies. A measure job must not itself
 wait on a job in a yielding pool.
 
-**Pausing work.** `pueue pause --group <pool> --wait` stops new jobs in a
-group while its running jobs finish. `pueue start --group <pool>` resumes it.
-
-- **Freezing running work:** a paused group admits nothing new, but jobs
-  already running keep running in their own units. To take the disk or memory
-  back now (for example while PostgreSQL finishes a checkpoint), freeze them:
-  `systemctl --user freeze agent-ctl.slice`, and `thaw` it afterwards. Each
-  unit shows `FreezerState=frozen-by-parent` while frozen.
-- **Builds, checks and copies** share `disposable`. Pause it to drain work
-  before measurements. Activations and long-lived controllers have separate
-  roles. Cargo still serializes writers to each target directory.
+Use `measure` for a timed interval that requires isolation. Submission is
+enough. The wrapper handles exclusion automatically. Use [ordinary lab
+jobs](labd.md) for correctness rehearsals. Builds, checks and copies yield
+to timing runs. Cargo still serializes writers to each target directory.
 
 ## Worktrees
 

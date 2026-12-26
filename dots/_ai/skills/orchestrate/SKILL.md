@@ -57,7 +57,9 @@ into a peer's terminal.
 
 Owners run `agentctl agent identify` in their own shell. The identified flag
 records that check-in only. The command lists project peers across worktrees.
-Refresh `agentctl ls` before shared edits, checks and delivery. Use the native reference in `agentctl ls`
+Refresh `agentctl ls` to identify overlapping edits or deployments.
+Submit ready work directly to the landing service. The queue handles
+capacity across owners. Do not wait for a peer to release a check slot. Use the native reference in `agentctl ls`
 with `polylogue session:ORIGIN:ID send 'TEXT'` for peer messages. Check the
 conversation if delivery is uncertain. Queuing alone proves no action. Ask
 the delegating owner to reach its own native child helpers through the

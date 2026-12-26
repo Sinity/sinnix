@@ -45,9 +45,15 @@ the first screen. Report `agentctl attach NAME` for steering or
 input. Its existence alone establishes no progress. Do not launch a
 replacement on timeout or reboot. Inspect the receipt and live owners.
 For retained evidence use `agentctl project path PROJECT analysis`.
-If the client has cached an older manifest, use `shell.run` with the
-same AgentCTL arguments after checking the installed CLI version with
-`agentctl agent --help`.
+During a measurement, read owners with `agents.list` and jobs with
+`jobs.list` or `jobs.get`. For steering use `mcp.change` with a unique
+idempotency key, target `polylogue` / `polylogue_act` and arguments
+`{"arguments":{"selection":"session:ORIGIN:ID","steps":[{"verb":"send","text":"MESSAGE"}]}}`.
+Check the nested delivery result before retrying. These calls bypass the
+build queue. If owner tools are missing from a cached manifest, use a
+standalone `shell.run` argv such as `["agentctl","ls"]` or
+`["agentctl","job","list","--active"]`. Filter the response locally.
+Pipes, command chains and project scripts wait behind measurements.
 
 - Use `projects.context` for current Git, Beads and job evidence about one
   project. Use `projects.diff` for its changes and `projects.read_many` for

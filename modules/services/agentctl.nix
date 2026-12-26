@@ -79,7 +79,6 @@ mkServiceModule {
         };
       }
     );
-    # Only measurements and activations need exclusive queue slots.
     default = {
       codex = {
         parallel = 0;
@@ -95,13 +94,11 @@ mkServiceModule {
         parallel = 0;
         disposable = true;
       };
-      # Merge checks of Polylogue, Sinex and their common repository. A
-      # landing batch checks every head at once and each check peaked at
-      # 7.0-8.6 GiB (December 2026); three together exhausted the 31 GiB
-      # host beside the operator's 14 GiB protected working set. A failed
-      # check fails the whole queue, so relief never takes one.
+      # Polylogue and Sinex checks peaked at 7.5 and 8.7 GiB. Together
+      # with 14 GiB protected on this 31 GiB host that leaves under 1 GiB
+      # for agents, other builds and the kernel. Queue across products.
       gate = {
-        parallel = 2;
+        parallel = 1;
         disposable = false;
       };
       measurement = {
@@ -133,7 +130,8 @@ mkServiceModule {
         land_queue.pool = "service";
         codex.pool = "codex";
         bench.pool = "measurement";
-        lab.pool = "measurement";
+        # Isolated state alone needs no quiet host.
+        lab.pool = "disposable";
         measure.pool = "measurement";
         measure_run.pool = "measurement";
       })

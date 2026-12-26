@@ -32,6 +32,13 @@ records. GitHub event subscriptions are unavailable (403): block on hosted
 checks with `gh pr checks N --watch --required` or `gh run watch <run>`,
 never a polling loop.
 
+Use `lab` for isolated correctness checks and `exec` for untimed drivers
+where declared. Use `measure` only when competing CPU or I/O would invalidate
+the result. Move setup, builds and comparisons outside that interval.
+Submit ready PRs directly. Let the landing service and Pueue schedule checks.
+A transient failure belongs to the service's retry policy. Investigate a
+real check failure from the receipt instead of sleeping and resubmitting.
+
 For shared edits, group affected packages, targets and test filters into one
 useful check. Prefer a warm verification slot (`--snapshot` when needed) so
 editing can continue. A nearby pass can settle an ordinary feedback decision.
