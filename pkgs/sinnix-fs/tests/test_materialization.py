@@ -353,6 +353,21 @@ def test_generation_and_status_include_content_failures(
         assert fs.cmd_status(SimpleNamespace(index_dir=index)) == 0
         status = json.loads(capsys.readouterr().out)
         assert status["valid"] is True and status["coverage"] == coverage
+        assert status["operation"] == "scan"
+        assert status["scan_roots_match_defaults"] is False
+        assert status["published_at"] == manifest["published_at"]
+        if omission == "none":
+            manifest["scan"]["kind"] = "fresh"
+            manifest["scan"]["finished_at"] = "2001-01-01T00:00:00+00:00"
+            (generation / "manifest.json").write_text(json.dumps(manifest))
+            assert fs.publish_generation(index) == 0
+            capsys.readouterr()
+            assert fs.cmd_status(SimpleNamespace(index_dir=index)) == 0
+            refreshed = json.loads(capsys.readouterr().out)
+            assert refreshed["operation"] == "refresh"
+            assert refreshed["scan"]["kind"] == "filesystem-walk"
+            assert refreshed["scan_age_seconds"] > 20 * 365 * 86400
+            assert refreshed["classifications_stale"] is False
     finally:
         source.chmod(0o600)
 

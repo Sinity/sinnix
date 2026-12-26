@@ -583,7 +583,7 @@ def test_content_type_accepts_a_relative_option_shaped_filename(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     source = Path("-report.md")
     source.write_text("Ordinary text\n")
-    assert fs.content_magic_type(source) == "text/plain"
+    assert fs.content_magic_types([source]) == ["text/plain"]
 
 
 def test_direct_root_alias_remains_an_error_without_enumeration(tmp_path, monkeypatch):
@@ -781,3 +781,58 @@ def test_inventory_entry_errors_make_ancestor_totals_incomplete(
         "SELECT total_bytes::BIGINT AS total_bytes, subtree_complete FROM inventory ORDER BY depth",
     )
     assert rows == [{"total_bytes": 4, "subtree_complete": False}] * 2
+
+
+def test_magic_batch_checks_names_and_recovers_partial_response(tmp_path, monkeypatch):
+    fs = load()
+    paths = [tmp_path / name for name in ("a\nb.txt", "x\udcff.txt", "-note.md")]
+    for path, data in zip(paths, [b"hello\n", b"", b"%PDF-1.6\n"], strict=True):
+        path.write_bytes(data)
+    expected = [
+        subprocess.check_output(["file", "-b", "--mime-type", "--", p]).decode().strip()
+        for p in paths
+    ]
+    run = subprocess.run
+    calls = []
+
+    def recording(argv, **kwargs):
+        calls.append(argv)
+        result = run(argv, **kwargs)
+        if len(calls) == 2:
+            result.stdout = result.stdout.replace(os.fsencode(paths[0]), b"wrong")
+        return result
+
+    monkeypatch.setattr(subprocess, "run", recording)
+    assert fs.content_magic_types(paths) == expected
+    assert len(calls) == 1
+    assert fs.content_magic_types(paths) == expected
+    assert len(calls) == 4
+
+
+def test_walk_batches_across_directories_and_rechecks_version(tmp_path, monkeypatch):
+    fs = load()
+    root = tmp_path / "input"
+    root.mkdir()
+    for i in range(5):
+        folder = root / str(i)
+        folder.mkdir()
+        (folder / "test.md").write_text("# Title\nBody")
+    calls = []
+
+    def probe(paths):
+        calls.append(len(paths))
+        if len(calls) == 1:
+            paths[0].write_text("replacement")
+        return ["text/plain"] * len(paths)
+
+    monkeypatch.setattr(fs, "MAGIC_BATCH_SIZE", 3)
+    monkeypatch.setattr(fs, "content_magic_types", probe)
+    output = tmp_path / "files.jsonl"
+    assert fs.content_walk([str(root)], output, 0) == 5
+    rows = list(map(json.loads, output.read_text().splitlines()))
+    assert calls == [3, 2]
+    assert rows[0]["error"] == "changed before fingerprint"
+    assert all(rows[0][key] is None for key in ("sha256", "head", "magic_type"))
+    for row in rows[1:]:
+        assert row["title"] == "Title" and row["line_count"] == 2
+        assert row["sha256"] == hashlib.sha256(b"# Title\nBody").hexdigest()

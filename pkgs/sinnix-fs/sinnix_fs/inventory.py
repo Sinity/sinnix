@@ -798,65 +798,43 @@ def content_excluded(path: str) -> str | None:
     return None
 
 
-def content_magic_type(path: Path) -> str | None:
-    """Real content type from `file -b --mime-type`, independent of extension.
+MAGIC_BATCH_SIZE = 96
 
-    Extension-based classification is what this scanner otherwise relies on
-    (CONTENT_EXTS), and extensions lie: a renamed archive, a misnamed export,
-    a script saved as .txt. magic_type is the cheap cross-check -- one
-    subprocess call, no new library dependency, and it is what would have
-    caught this system's own mismatched-build-system class of bug earlier if
-    it had existed on the file layer rather than only the config layer.
+
+def content_magic_types(paths: list[Path]) -> list[str | None]:
+    """Amortize file startup without guessing which answer belongs to a path.
+
+    Two -0 flags delimit both raw names and answers, including for names
+    containing newlines or undecodable bytes. Split failed batches so a
+    timeout, argv limit or malformed response cannot lose adjacent results.
     """
     try:
-        out = subprocess.run(
-            ["file", "-b", "--mime-type", "--", str(path)],
+        result = subprocess.run(
+            ["file", "-r", "-00", "--mime-type", "--", *paths],
             capture_output=True,
-            text=True,
             timeout=5,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if out.returncode != 0:
-        return None
-    return out.stdout.strip() or None
+        fields = result.stdout.split(b"\0")
+        if (
+            result.returncode == 0
+            and fields[-1] == b""
+            and fields[:-1:2] == [os.fsencode(p) for p in paths]
+            and len(fields) == 2 * len(paths) + 1
+        ):
+            return [value.decode("ascii").strip() or None for value in fields[1::2]]
+    except FileNotFoundError:
+        return [None] * len(paths)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        pass
+    if len(paths) <= 1:
+        return [None] * len(paths)
+    mid = len(paths) // 2
+    return content_magic_types(paths[:mid]) + content_magic_types(paths[mid:])
 
 
-def content_extract(
-    path: Path, size: int, ext: str
-) -> tuple[str | None, str | None, int | None, str | None]:
-    """(title, head, line_count, error) with a bounded, non-stream read.
-
-    Returns the reason in the fourth slot instead of swallowing it. A file that
-    could not be read used to be indistinguishable from a file with no title:
-    both produced (None, None). That is the same shape as sinnix's other
-    silent-success bugs -- the sibling scanner (sinnix-fs inventory) already
-    gets this right by writing an explicit permission-denied row.
-    """
-    if size > CONTENT_MAX_READ_BYTES or ext in {
-        ".pdf",
-        ".docx",
-        ".odt",
-        ".epub",
-        ".rtf",
-    }:
-        return None, None, None, None
-    try:
-        descriptor = os.open(
-            path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
-        )
-        with os.fdopen(descriptor, "rb") as handle:
-            opened = os.fstat(handle.fileno())
-            if not stat.S_ISREG(opened.st_mode):
-                return None, None, None, "not a regular file"
-            payload = handle.read(CONTENT_MAX_READ_BYTES + 1)
-        if len(payload) > CONTENT_MAX_READ_BYTES:
-            return None, None, None, "grew beyond extraction bound"
-        raw = payload.decode("utf-8", errors="replace")
-    except PermissionError:
-        return None, None, None, "permission denied"
-    except OSError as exc:
-        return None, None, None, f"read failed: {exc.__class__.__name__}"
+def content_extract(payload: bytes, ext: str) -> dict:
+    """Extract only from bytes already validated for the full fingerprint."""
+    raw = payload.decode("utf-8", errors="replace")
     title = None
     if ext in {".md", ".markdown"}:
         if raw.startswith("---"):
@@ -881,11 +859,11 @@ def content_extract(
     # than trusting the arithmetic.
     line_count = raw.count("\n") + (1 if raw and not raw.endswith("\n") else 0)
     head = " ".join(raw[: CONTENT_HEAD_CHARS * 3].split())[:CONTENT_HEAD_CHARS] or None
-    return title, head, line_count, None
+    return {"title": title, "head": head, "line_count": line_count}
 
 
 def content_fingerprint(
-    path: Path, size: int, expected: os.stat_result | None = None
+    path: Path, size: int, expected: os.stat_result | None = None, *, ext: str | None = None
 ) -> dict:
     """Read a bounded fingerprint of one stable regular file, never a stream.
 
@@ -900,6 +878,9 @@ def content_fingerprint(
         "fingerprint_kind": None,
         "fingerprint_bytes": 0,
     }
+
+    if ext is not None:
+        empty.update(title=None, head=None, line_count=None)
 
     def token(st):
         return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
@@ -948,6 +929,13 @@ def content_fingerprint(
             after = os.fstat(handle.fileno())
         if token(before) != token(after) or token(before) != token(path.lstat()):
             return {**empty, "error": "changed while fingerprinting"}
+        if (
+            ext is not None
+            and size <= CONTENT_MAX_READ_BYTES
+            and kind == "sha256-full"
+            and ext not in {".pdf", ".docx", ".odt", ".epub", ".rtf"}
+        ):
+            empty.update(content_extract(payload, ext))
         return {
             **empty,
             field: h.hexdigest(),
@@ -1030,6 +1018,39 @@ def content_walk(
             )
             written += 1
             skipped += 1
+
+        pending: list[tuple[Path, os.stat_result]] = []
+
+        def flush():
+            nonlocal written, errored
+            types = content_magic_types([path for path, _ in pending])
+            for (path, observed), mime in zip(pending, types, strict=True):
+                ext = path.suffix.lower()
+                fingerprint = content_fingerprint(
+                    path, observed.st_size, expected=observed, ext=ext
+                )
+                if fingerprint["error"]:
+                    errored += 1
+                row = {
+                    "schema": CONTENT_SCHEMA,
+                    "path": str(path),
+                    "dir": str(path.parent),
+                    "name": path.name,
+                    "ext": ext,
+                    "bytes": observed.st_size,
+                    "mtime": observed.st_mtime,
+                    **fingerprint,
+                    "kind": "file",
+                    "magic_type": None if fingerprint["error"] else mime,
+                }
+                out.write(json.dumps(safe(row), ensure_ascii=False) + "\n")
+                written += 1
+                if progress_every and written % progress_every == 0:
+                    print(
+                        f"  {written} files, {time.monotonic() - started:.0f}s",
+                        file=sys.stderr,
+                    )
+            pending.clear()
 
         root_paths: set[str] = set()
         for root in roots:
@@ -1155,48 +1176,11 @@ def content_walk(
                         written += 1
                         skipped += 1
                         continue
-                    title, head, line_count, read_error = content_extract(
-                        p, st.st_size, ext
-                    )
-                    fingerprint = content_fingerprint(p, st.st_size, expected=st)
-                    read_error = read_error or fingerprint["error"]
-                    if read_error:
-                        errored += 1
-                    # line_count is NULL for anything extract() skipped (too
-                    # large, or a binary-shaped extension like .pdf) -- it is
-                    # not computed from a second read, and is a real count of
-                    # what was read, not a lower bound guessed from the
-                    # excerpt.
-                    out.write(
-                        json.dumps(
-                            safe(
-                                {
-                                    "schema": CONTENT_SCHEMA,
-                                    "path": str(p),
-                                    "dir": dirpath,
-                                    "name": fn,
-                                    "ext": ext,
-                                    "bytes": st.st_size,
-                                    "mtime": st.st_mtime,
-                                    **fingerprint,
-                                    "kind": "file",
-                                    "title": title,
-                                    "head": head,
-                                    "magic_type": content_magic_type(p),
-                                    "line_count": line_count,
-                                    "error": read_error,
-                                }
-                            ),
-                            ensure_ascii=False,
-                        )
-                        + "\n"
-                    )
-                    written += 1
-                    if progress_every and written % progress_every == 0:
-                        print(
-                            f"  {written} files, {time.monotonic() - started:.0f}s",
-                            file=sys.stderr,
-                        )
+                    pending.append((p, st))
+                    if len(pending) == MAGIC_BATCH_SIZE:
+                        flush()
+        if pending:
+            flush()
     # errored is reported separately from skipped: `skipped` is deliberate
     # prune-exclusion, `errored` is the scanner failing to see something it was
     # asked to see. Conflating them is how an unreadable subtree reads as an
@@ -1733,7 +1717,7 @@ CREATE OR REPLACE VIEW population AS SELECT CASE WHEN document_like THEN 'docume
                 started = dt.datetime.now(dt.timezone.utc).isoformat()
                 scan_generation(stage, roots, ledger_copy)
                 scan = {
-                    "kind": "fresh",
+                    "kind": "filesystem-walk",
                     "started_at": started,
                     "finished_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                     "roots": roots,
@@ -1757,6 +1741,9 @@ CREATE OR REPLACE VIEW population AS SELECT CASE WHEN document_like THEN 'docume
             manifest = {
                 "schema": "sinnix.fs-generation.v1",
                 "generation": name,
+                "operation": "scan" if roots is not None else (
+                    "restore" if retained_inputs is not None else "refresh"
+                ),
                 "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                 "scan": scan,
                 "ledger_sha256": ledger["sha256"],
@@ -1915,10 +1902,27 @@ def cmd_status(args: argparse.Namespace) -> int:
         ):
             raise ValueError("invalid generation status metadata")
         validate_generation(generation)
+        scan = manifest["scan"].copy()
+        if scan.get("kind") == "fresh":
+            # Historical manifests describe how the observations originated.
+            scan["kind"] = "filesystem-walk"
+        finished = scan.get("finished_at")
+        age = None
+        if finished is not None:
+            if not isinstance(finished, str):
+                raise ValueError("invalid scan timestamp")
+            observed = dt.datetime.fromisoformat(finished)
+            if observed.tzinfo is None:
+                raise ValueError("scan timestamp has no timezone")
+            age = int((dt.datetime.now(dt.timezone.utc) - observed).total_seconds())
         result.update(
             valid=True,
+            published_at=manifest.get("published_at"),
+            operation=manifest.get("operation", "unknown"),
+            scan_age_seconds=age,
+            scan_roots_match_defaults=scan.get("roots") == DEFAULT_ROOTS,
             generation=str(generation),
-            scan=manifest["scan"],
+            scan=scan,
             invalid_definitions=manifest["invalid_definitions"],
             coverage=generation_coverage(generation),
             coverage_limitation="bounded generic inspection; native stores and exclusions require owner evidence",

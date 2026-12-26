@@ -32,6 +32,14 @@ cache and are preserved.
 `refresh --retained-inputs PATH` rebuilds from a retained scan and records that
 the scan was not fresh.
 
+Use `status.scan.finished_at` and `scan_age_seconds` to date observations.
+Age is unknown for undated retained inputs. `published_at` dates the
+generation, and `operation` distinguishes a scan, classification refresh,
+restore or unknown historical publication. `scan_roots_match_defaults`
+compares the recorded roots with today's defaults. A valid generation and
+an up-to-date judgment ledger say nothing about later filesystem changes.
+Check coverage and the recorded exclusions before using absence as evidence.
+
 The walkers write directory and content rows to zstd-compressed JSONL in
 job-owned scratch, and one DuckDB transaction reads them. A pipe would be
 smaller still, but DuckDB cannot spill `read_json`'s input buffers from a
@@ -65,7 +73,7 @@ resulting generation size).
 DuckDB chooses the buffer pool size and worker count for each session.
 It sizes the pool at about 80% of its cgroup's `memory.max`, or of physical
 RAM when the cgroup has no limit (24.9 GiB on this host). AgentCTL no longer
-bounds job memory, so `fs_index_scan` and `fs_index_restore` declare
+bounds job memory, so `fs_index_scan`, `fs_index_refresh` and `fs_index_restore` declare
 `MemoryMax=6G` in `.agentctl/project.toml`; DuckDB then takes about 4.7 GiB
 and spills larger joins to scratch.
 Prefix judgments use disjoint lexical intervals so the join can spill to
@@ -75,6 +83,13 @@ SIGKILL check the pressure service and kernel logs to determine the cause.
 Read-only queries run in DuckDB's safe mode and cannot write files.
 
 ## Content fingerprints
+
+The walker probes MIME types with up to 96 paths per `file` process, across
+directory boundaries. NUL-delimited names and answers must match the request
+in order. Failed batches split down to individual paths as needed. Each
+fingerprint still checks the version observed before the probe. Eligible
+excerpts and line counts come from the same validated bytes as the full
+digest. No payloads or MIME results are cached between walks.
 
 Files up to 8 MiB get a full SHA-256 (`fingerprint_kind: sha256-full`). Larger
 files get `sample_sha256` from the first MiB, the last MiB and the size
