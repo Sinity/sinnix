@@ -54,11 +54,12 @@ state in notes, wrappers or registries.
   sessions instead of exporting logs. Build, unpack and stage under managed
   scratch or in a worktree. Remove failed attempts and retire rollback copies
   after verification, preserving unique originals and recovery evidence.
-- Only for evidence worth keeping, resolve `agentctl project path ID analysis`
-  even from a worktree. Never guess a project path from an old prompt. Reuse
-  the subject's collection. A single report is a named file (for example,
-  `storage.md`), not a dated directory containing `REPORT.md`. Keep companion
-  files together only when needed. Skip empty directories and README templates.
+- Keep useful analyses and evidence in the project's analysis directory.
+  Resolve it with `agentctl project path ID analysis` even from a worktree.
+  Never guess a project path from an old prompt. Reuse stable subject
+  collections and include dates when they help distinguish findings.
+  Name standalone reports directly (for example, `storage.md`). Group
+  companion files together. Keep temporary bulk in managed scratch.
 - For a campaign, agree on the outcomes, limits and acceptance with the
   operator. For requested launches, inspect `agentctl ls`, then use
   `agentctl start PROJECT NAME --brief 'outcome and limits'` from anywhere
