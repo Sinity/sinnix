@@ -9,13 +9,13 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
-from decisions import Queue, path, verify
+from decisions import Queue, keep_default, matches_scope, path, verify
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
+    QBoxLayout,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressDialog,
@@ -43,7 +44,7 @@ def current(r):
 
 def suggestion(r):
     if not r["target"]:
-        return "Review only"
+        return "Keep in place" if keep_default(r) else "Review only"
     target = Path(r["target"])
     if target.name == Path(r["source"]).name:
         return "→ " + str(target.parent.name or "/") + "/"
@@ -81,8 +82,18 @@ class Review(QWidget):
         self.setWindowTitle("Skwir Decisions")
         self.resize(1170, 760)
         layout = QVBoxLayout(self)
-        bar = QHBoxLayout()
-        layout.addLayout(bar)
+        self.strips = []
+
+        def strip():
+            outer = QHBoxLayout()
+            self.strips.append(outer)
+            layout.addLayout(outer)
+            first, second = QHBoxLayout(), QHBoxLayout()
+            outer.addLayout(first, 1)
+            outer.addLayout(second)
+            return first, second
+
+        bar, filters = strip()
         bar.addWidget(QLabel("<h2>File decisions</h2>"))
         self.status = QComboBox()
         self.status.addItems(
@@ -106,12 +117,15 @@ class Review(QWidget):
         )
         QShortcut(QKeySequence("Ctrl+F"), self).activated.connect(self.search.setFocus)
         bar.addWidget(self.search, 1)
-        self.combine = QCheckBox("Across collections")
-        self.combine.toggled.connect(self.populate)
-        bar.addWidget(self.combine)
-        self.scope = button(bar, "Clear selection filter", self.clear_scope)
+        self.combine = QComboBox()
+        self.combine.addItems(
+            ["Collection", "Same instruction", "Folder", "Across collections"]
+        )
+        self.combine.currentIndexChanged.connect(self.populate)
+        filters.addWidget(self.combine)
+        self.scope = button(filters, "Clear selection filter", self.clear_scope)
         self.scope.setVisible(bool(paths))
-        button(bar, "Reload", self.refresh, "F5")
+        button(filters, "Reload", self.refresh, "F5")
         body = QSplitter()
         layout.addWidget(body, 1)
         self.groups = tree(["Collection", "Files"])
@@ -128,31 +142,34 @@ class Review(QWidget):
         right.addWidget(self.info)
         right.setSizes([310, 300])
         body.setSizes([325, 845])
-        tools = QHBoxLayout()
-        layout.addLayout(tools)
+        tools, actions = strip()
         button(tools, "Preview", lambda: self.open("preview"), "Space")
-        button(tools, "Folder", lambda: self.open("folder"))
+        self.folder = QPushButton("Folder")
+        self.ancestors = QMenu(self.folder)
+        self.folder.setMenu(self.ancestors)
+        tools.addWidget(self.folder)
         self.related = QComboBox()
         self.related.setMinimumWidth(65)
         self.related.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         tools.addWidget(self.related, 1)
-        self.compare = button(tools, "Compare", lambda: self.open("compare"))
+        self.compare = button(actions, "Compare", lambda: self.open("compare"))
         self.related_folder = button(
-            tools, "Related folder", lambda: self.open("related")
+            actions, "Related folder", lambda: self.open("related")
         )
-        button(tools, "Verify", self.check)
-        button(tools, "Add to shelf", self.shelf)
+        button(actions, "Verify", self.check)
+        button(actions, "Add to shelf", self.shelf)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
-        controls = QHBoxLayout()
-        layout.addLayout(controls)
+        controls, decisions = strip()
         button(controls, "Select group", self.items.selectAll, "Ctrl+Shift+A")
         button(controls, "Edit path", self.edit, "F2")
         self.kind = QComboBox()
-        self.kind.addItems(["All actions", "Moves", "Review only"])
+        self.kind.addItems(
+            ["All actions", "Moves", "Review only", "Keep defaults", "Catalog", "Comparisons"]
+        )
         self.kind.currentTextChanged.connect(self.populate)
         controls.addWidget(self.kind)
         controls.addStretch()
@@ -164,15 +181,30 @@ class Review(QWidget):
                 "Excluded": "Exclude",
                 "Accept": "Accept…",
             }[op]
-            b = button(controls, label, lambda op=op: self.apply(op))
+            b = button(decisions, label, lambda op=op: self.apply(op))
         b.setObjectName("primary")
-        self.status.currentTextChanged.connect(self.populate)
+        self.status.currentTextChanged.connect(self.change_status)
         self.search.textChanged.connect(self.populate)
         self.groups.currentItemChanged.connect(self.list_files)
         self.items.itemSelectionChanged.connect(self.details)
         self.items.currentItemChanged.connect(self.details)
         self.items.itemDoubleClicked.connect(lambda: self.open("preview"))
         self.populate()
+
+    def resizeEvent(self, event):
+        for strip in self.strips:
+            strip.setDirection(
+                QBoxLayout.Direction.TopToBottom
+                if event.size().width() < 850
+                else QBoxLayout.Direction.LeftToRight
+            )
+        super().resizeEvent(event)
+
+    def change_status(self, status):
+        if self.kind.currentText() == "Keep defaults" and status not in ("Pending", "Deferred"):
+            self.kind.setCurrentIndex(0)
+        else:
+            self.populate()
 
     def clear_scope(self):
         self.paths.clear()
@@ -187,34 +219,44 @@ class Review(QWidget):
         except (OSError, ValueError, TypeError, sqlite3.Error) as e:
             QMessageBox.warning(self, "Cannot reload", str(e))
 
+    def group_name(self, r):
+        mode = self.combine.currentText()
+        if mode == "Across collections":
+            return "All matching files"
+        if mode == "Folder":
+            return str(Path(current(r)).parent)
+        if mode == "Same instruction":
+            if keep_default(r):
+                return "Keep local articles in place"
+            action = "Move" if r["target"] else "Review"
+            return action + " · " + (r["exceptions"] or r["collection"])
+        return r["collection"]
+
     def populate(self):
         previous = self.groups.currentItem()
         group = previous.text(0) if previous else None
         self.filtered = []
+        kind = self.kind.currentText()
+        search = self.search.text().casefold()
         for r in self.q.rows:
-            if (
-                self.paths
-                and not self.paths.intersection(
-                    (r["source"], current(r), *r.get("related", []))
-                )
-                and not self.folders.intersection(Path(r["source"]).parents)
-                and not self.folders.intersection(Path(current(r)).parents)
-            ):
+            if not matches_scope(r, current(r), self.paths, self.folders):
                 continue
-            if self.kind.currentIndex() and bool(r["target"]) != (
-                self.kind.currentText() == "Moves"
-            ):
+            if kind == "Moves" and not r["target"]:
+                continue
+            if kind == "Review only" and r["target"]:
+                continue
+            if kind == "Keep defaults" and not keep_default(r):
+                continue
+            if kind == "Catalog" and " · Catalog " not in r["evidence"]:
+                continue
+            if kind == "Comparisons" and not r.get("related"):
                 continue
             if self.status.currentText() not in ("All", r["status"]):
                 continue
-            if (
-                self.search.text().casefold()
-                in json.dumps(r, ensure_ascii=False).casefold()
-            ):
+            if not search or search in json.dumps(r, ensure_ascii=False).casefold():
                 self.filtered.append(r)
-        counts = Counter(r["collection"] for r in self.filtered)
-        if self.combine.isChecked() and counts:
-            counts = {"All matching files": len(self.filtered)}
+        counts = Counter(self.group_name(r) for r in self.filtered)
+        self.groups.headerItem().setText(0, self.combine.currentText())
         self.groups.clear()
         for name, count in sorted(counts.items()):
             it = QTreeWidgetItem(self.groups, [name, str(count)])
@@ -232,7 +274,7 @@ class Review(QWidget):
         group = self.groups.currentItem()
         if group:
             for r in self.filtered:
-                if not self.combine.isChecked() and r["collection"] != group.text(0):
+                if self.group_name(r) != group.text(0):
                     continue
                 it = QTreeWidgetItem(
                     self.items,
@@ -246,6 +288,8 @@ class Review(QWidget):
                 it.setToolTip(0, r["source"])
                 it.setToolTip(1, r["target"])
         self.items.setCurrentItem(self.items.topLevelItem(0))
+        if self.kind.currentText() == "Keep defaults" and self.status.currentText() != "All":
+            self.items.selectAll()
         self.items.blockSignals(False)
         self.details()
 
@@ -257,6 +301,7 @@ class Review(QWidget):
         return it.row if it and it.isSelected() else next(iter(self.selected()), None)
 
     def details(self):
+        self.ancestors.clear()
         self.related.clear()
         self.compare.setEnabled(False)
         self.related_folder.setEnabled(False)
@@ -264,13 +309,21 @@ class Review(QWidget):
         rows = self.selected()
         moves = sum(bool(x["target"]) for x in rows)
         self.hint.setText(
-            f"{len(rows)} selected   ·   {moves} with destinations   ·   Exclude keeps exceptions out of Pending   ·   F2 edits the path"
+            f"{len(rows)} of {self.items.topLevelItemCount()} selected   ·   {moves} moves   ·   "
+            "Ctrl-click to omit once   ·   Exclude saves exceptions   ·   F2 edits the path"
         )
         if not r:
             self.info.setPlainText(
                 "No files selected. Try All, clear the filters or reload after a batch arrives."
             )
             return
+        for folder in Path(current(r)).parents:
+            if folder == folder.parent:
+                break
+            action = self.ancestors.addAction(str(folder).replace("&", "&&"))
+            action.triggered.connect(
+                lambda checked=False, folder=folder: subprocess.Popen(["skwir", str(folder)])
+            )
         related = [self.q.locate(p)[0] for p in r.get("related", [])]
         for p in related:
             self.related.addItem(Path(p).name, p)
@@ -322,8 +375,8 @@ class Review(QWidget):
         other = self.related.currentData()
         if how in ("compare", "related") and not other:
             return
-        if how in ("folder", "related"):
-            args = [str(Path(other if how == "related" else p).parent)]
+        if how == "related":
+            args = [str(Path(other).parent)]
         else:
             args = ["view", p]
             if how == "compare":
@@ -392,7 +445,7 @@ class Review(QWidget):
     def confirm(self, rows, op, errors):
         dialog = QDialog(self)
         dialog.setWindowTitle("Confirm " + op.lower())
-        dialog.resize(780, 460)
+        dialog.resize(min(780, self.width() - 24), 460)
         layout = QVBoxLayout(dialog)
         lines = []
         count = 0
@@ -412,14 +465,20 @@ class Review(QWidget):
                 + current(r)
                 + "\n    → "
                 + (dst or "Decision only")
+                + "\n    " + r["evidence"]
+                + ("\n    Check: " + r["exceptions"] if r["exceptions"] else "")
             )
+        omitted = self.items.topLevelItemCount() - len(rows) - len(errors)
+        summary = Counter(r["collection"] for r in rows)
+        lines.insert(0, "\n".join(f"{n} × {name}" for name, n in summary.items()))
         if errors:
             lines = ["SKIPPED · " + e for e in errors] + lines
-        layout.addWidget(
-            QLabel(
-                f"{len(rows)} ready · {count} moves · {len(errors)} skipped. Missing folders are created. Evidence is rechecked."
-            )
+        totals = QLabel(
+            f"{len(rows)} ready · {count} moves · {len(errors)} skipped · "
+            f"{omitted} unselected in group. Evidence is rechecked."
         )
+        totals.setWordWrap(True)
+        layout.addWidget(totals)
         view = QPlainTextEdit("\n\n".join(lines))
         view.setReadOnly(True)
         layout.addWidget(view)

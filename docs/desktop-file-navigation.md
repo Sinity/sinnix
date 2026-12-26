@@ -8,6 +8,15 @@ when they are on separate volumes. The Projects home shortcut still points
 to Realm. **Sinnix source** opens the checkout. **Sinnix analyses** opens
 its sibling reports folder. For other projects use the analysis links in
 **File catalog → NAVIGATION.md** or `agentctl project path ID analysis`.
+
+A project home groups its checkout (`repo`), dated findings (`analysis`)
+and other project material. `/realm/project` contains the Realm subset.
+Use `agentctl project list` for current checkouts on either disk and
+`agentctl project path ID home` for the owning directory. Review a project
+home in Skwir to include its prepared reports. Review just `analysis` to
+limit the scope. **Folder** in Decisions opens any parent of the focused
+file in Skwir, including its project home, without guessing a checkout.
+
 **Torrent inbox** opens Transmission’s download directory. Keep seeding
 layouts intact.
 
@@ -101,16 +110,28 @@ for FileChooser.
 
 Open **Skwir Decisions** with Super+Alt+E or `skwir-decisions`. In Skwir,
 use **Review decisions** on files or folders. Files match originals, moved
-paths and comparison references. Folders match original and current paths
+paths and comparison references. Folders match original, current and comparison paths
 below them in the prepared queue. No directory walk is needed. Clear the
 selection filter to see the full queue.
 Skwir imports this action from the
 Sinnix service menu, leaving personal custom actions editable.
 
-Choose a collection or check **Across collections**. Search and the
-**Moves** or **Review only** filter narrow the visible rows before **Select
-group** (Ctrl+Shift+A). Ctrl-click changes just this selection. **Exclude**
-keeps selected rows out of Pending across restarts and feed reordering for
+Start in **Pending**. Choose **Keep defaults** in the action filter to
+select eligible articles in the current collection. **Same instruction**
+combines matching recommendations across collections, separating moves
+from reviews. **Folder** groups by current directory. **Across collections**
+shows every match. Use **Catalog** for rows with catalog descriptions or
+**Comparisons** for rows with companions. Search and filters apply before
+**Select group** (Ctrl+Shift+A).
+
+For a batch, check the selected count. Ctrl-click to omit once, or select
+exceptions and press **Exclude** before choosing the batch. Changing filters
+or reloading rebuilds the selection. **Accept…** shows collection totals,
+paths, evidence, cautions and skipped files. Confirming a keep default
+records Reviewed without modifying any file. Switch to **Reviewed** to undo.
+Changing to a completed state clears the Keep defaults filter.
+
+**Exclude** keeps selected rows out of Pending across restarts and feed reordering for
 this revision. Use Excluded → Undo / reopen to restore them. **Defer**
 saves work for later. Select Deferred to accept it directly, including any
 edited destination. Stop after this file leaves unfinished decisions in
@@ -179,6 +200,20 @@ feed change stops publication. Review the preview and resolve conflicts
 before trying again. Publishers share the sibling `publish.lock`. Reload with F5. The producer leaves decisions
 and source files alone. Use `agentctl job start --wait sinnix skwir_prepare_test`
 for synthetic checks.
+
+### Group offline reading archives
+
+For a directory of saved HTML fragments, set `"top_level_only": true` on
+the plan to skip child directories and use a rule such as
+`{"match":"[0-9]{8}_.*[.]html","article":true,"label":"Local essays"}`.
+Put explicit skip rules for already covered sources and unwanted series
+first. Article rules require review-only HTML up to 1 MiB. Preparation
+reads local bytes again, without rendering or fetching linked resources.
+A plain leading H1 and at least 250 paragraph words support keeping a
+local copy in place. They cannot establish completeness or authorship.
+Rule cautions, access and script markers, short captures, catalog or export references,
+format problems and comparisons stay outside the default. Edited targets
+are always separate. Existing proposals and decisions retain their keys.
 
 ### Review catalog records without walking folders
 

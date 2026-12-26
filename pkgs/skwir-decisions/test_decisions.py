@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from decisions import Queue
+from decisions import Queue, keep_default, matches_scope
 
 
 class ReviewTest(unittest.TestCase):
@@ -36,6 +36,18 @@ class ReviewTest(unittest.TestCase):
         self.r = self.q.rows[0]
         self.addCleanup(self.q.db.close)
         self.addCleanup(self.q.lock.close)
+
+    def test_keep_exceptions_and_companion_scope(self):
+        row = dict(self.r, revision="a" * 64, action="review", destination="",
+                   target="", evidence="Keep local article in place · HTML heading")
+        self.assertTrue(keep_default(row))
+        for change in (dict(status="Excluded"), dict(status="Reviewed"),
+                       dict(target="/edited"), dict(action="move"), dict(exceptions="Check"),
+                       dict(related=["/comparison"]), dict(evidence="No recommendation")):
+            self.assertFalse(keep_default(row | change))
+        row["related"] = ["/other/sub/reference"]
+        for folder, expected in [("/other", True), ("/oth", False)]:
+            self.assertEqual(matches_scope(row, row["source"], {folder}, {Path(folder)}), expected)
 
     def test_resume(self):
         self.q.decide(self.r, "Deferred")

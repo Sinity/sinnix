@@ -52,6 +52,26 @@ def proposals(file):
             yield r
 
 
+def keep_default(r):
+    # The marker is part of the recommendation fingerprint.
+    return (
+        r["status"] in ("Pending", "Deferred")
+        and r["action"] == "review"
+        and not r["target"]
+        and not r.get("related")
+        and not r["exceptions"]
+        and len(r["revision"]) == 64
+        and r["evidence"].startswith("Keep local article in place · ")
+    )
+
+
+def matches_scope(r, current, paths, folders):
+    candidates = (r["source"], current, *r.get("related", []))
+    return not paths or bool(paths.intersection(candidates)) or any(
+        folders.intersection(Path(p).parents) for p in candidates
+    )
+
+
 def identity(s):
     return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns]
 

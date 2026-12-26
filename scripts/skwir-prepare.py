@@ -345,6 +345,28 @@ def catalog_paths(base, ids, catalog, excluded):
         yield folder, [], names
 
 
+def article_facts(data):
+    """Describe a saved HTML fragment without rendering it or following links."""
+    facts = {"sha256": hashlib.sha256(data).hexdigest()}
+    try:
+        page = data.decode("utf-8-sig")
+    except UnicodeError:
+        return facts | {"problem": "Unreadable article encoding"}
+    heading = re.match(r"\s*<h1>([^<]+)</h1>", page, re.I)
+    if not heading or not (title := html.unescape(heading[1]).strip()):
+        return facts | {"problem": "Missing article heading"}
+    body = page[heading.end():]
+    paragraphs = re.findall(r"<p(?:\s[^>]*)?>(.*?)</p>", body, re.I | re.S)
+    text = html.unescape(" ".join(re.sub("<[^>]*>", " ", x) for x in paragraphs))
+    words = len(re.findall(r"\b\w+\b", text))
+    facts.update(name=title, detail=f"HTML heading · {words} paragraph words")
+    if re.search(r"paywall|subscribe to (?:read|continue)|<script\b", page, re.I):
+        facts["hold"] = "Access or script marker. Check the offline copy."
+    elif words < 250:
+        facts["hold"] = "Short capture. Check for an excerpt or a notice."
+    return facts
+
+
 def scan(config, cache, sample):
     active = active_inodes()
     assets = json.loads(Path(config["catalog"]).read_text())["assets"]
@@ -379,6 +401,8 @@ def scan(config, cache, sample):
                 base, onerror=lambda e: errors.update({e.filename: "walk"})
             )
         for d, dirs, names in entries:
+            if config.get("top_level_only"):
+                dirs.clear()
             dirs[:] = sorted(
                 x
                 for x in dirs
@@ -427,7 +451,16 @@ def scan(config, cache, sample):
                 if sample and counts["inspected"] >= sample:
                     continue
                 saved = cache.get(str(p), {})
-                if saved.get("signature") == s:
+                if rule.get("article"):
+                    if p.suffix.lower() != ".html" or "destination" in rule:
+                        raise ValueError("article rules require review-only HTML")
+                    if s[2] > 2**20:
+                        counts["oversized article"] += 1
+                        continue
+                    facts = article_facts(p.read_bytes())
+                    if signature(p) != s:
+                        raise ValueError("article changed during inspection")
+                elif saved.get("signature") == s and not saved.get("article"):
                     facts = saved["facts"]
                     counts["reused"] += 1
                 else:
@@ -512,7 +545,9 @@ def scan(config, cache, sample):
                     note = catalog_state(catalog[p], s, facts["sha256"])
                     counts[note] += 1
                     notes.append(note)
-                    if selection is not None and "differs" not in note:
+                    if (
+                        selection is not None or rule.get("article")
+                    ) and "differs" not in note:
                         asset = catalog[p]
                         context.append(f"Catalog {asset['id']} · {asset['title']}")
                         context.append(asset["description"])
@@ -673,6 +708,14 @@ def proposals(files, coverage, sample=False):
             else:
                 label = "Compare titles and editions"
                 caution = "Different bytes. Check edition, completeness and sidecars together."
+        elif r.get("article"):
+            if caution or f.get("hold") or i["notes"] or links:
+                caution = " ".join(filter(None, (caution, f.get("hold"))))
+                caution = caution or "Check existing references individually."
+                label += " · inspect"
+            else:
+                detail.insert(0, "Keep local article in place")
+                caution = ""
         elif r.get("ocr") and f.get("ocr") not in (
             "Text-heavy",
             "Little detected text",
@@ -785,7 +828,11 @@ def main():
                 {
                     "version": version,
                     "files": {
-                        str(p): {"signature": i["signature"], "facts": i["facts"]}
+                        str(p): {
+                            "signature": i["signature"],
+                            "facts": i["facts"],
+                            "article": bool(i["rule"].get("article")),
+                        }
                         for p, i in files.items()
                         if str(p) not in errors
                     },

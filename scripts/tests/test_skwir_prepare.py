@@ -12,6 +12,39 @@ prep = runpy.run_path(str(Path(__file__).parents[1] / "skwir-prepare.py"))
 
 
 class Preparation(unittest.TestCase):
+    def test_article_defaults(self):
+        parse = prep["article_facts"]
+        page = b"<h1>One &amp; two</h1><p>" + b"word " * 250 + b"</p>"
+        self.assertEqual(parse(page)["name"], "One & two")
+        self.assertNotIn("hold", parse(page))
+        self.assertIn("hold", parse(page + b'<div class="paywall"></div>'))
+        self.assertIn("hold", parse(b"<h1>Short</h1><p>excerpt</p>"))
+        self.assertIn("problem", parse(b"403 forbidden"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / "catalog.json"
+            catalog.write_text('{"assets":[]}')
+            (root / "nested").mkdir()
+            for folder in [root, root / "nested"]:
+                p = folder / "story.html"
+                p.write_bytes(page)
+                os.utime(p, (1, 1))
+            rule = dict(label="Stories", match=".*[.]html", article=True)
+            plan = dict(roots={tmp: [rule]}, top_level_only=True,
+                        exclude_dirs=[], catalog=str(catalog))
+            files, counts, _ = prep["scan"](plan, {}, None)
+            (row,) = prep["proposals"](files, counts)
+            self.assertEqual(row["action"], "review")
+            self.assertTrue(row["evidence"].startswith("Keep local article in place · "))
+            self.assertEqual(row["exceptions"], "")
+            rule["caution"] = "Inspect the edition."
+            (held,) = prep["proposals"](files, counts)
+            self.assertEqual(held["exceptions"], rule["caution"])
+            self.assertNotEqual(held["revision"], row["revision"])
+            rule["destination"] = tmp
+            with self.assertRaises(ValueError):
+                prep["scan"](plan, {}, None)
+
     def test_issue_numbers_and_text(self):
         self.assertNotEqual(
             prep["stem"](Path("issue_10.pdf")), prep["stem"](Path("issue_11.pdf"))
