@@ -50,7 +50,12 @@ def test_owner_roundtrip(tmp_path, monkeypatch):
     first = ok(server, "agents.start", req)
     assert first == ok(server, "agents.start", req)
     assert first["owner"] == "archive" and len(sessions) == 1
-    assert ok(server, "agents.list", {})["agents"] == [first]
+    sessions[0].update(identified=True, progress_kind="tool_result", last_event="2026-01-01T00:00:00Z")
+    monkeypatch.setattr(agents, "turn", lambda row: "active")
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
+    listed, = ok(server, "agents.list", {})["agents"]
+    assert listed["owner"] == first["owner"] and listed["state"] == "working"
+    assert listed["progress_kind"] == "tool_result" and listed["progress_age_seconds"] >= 0
     assert ok(server, "agents.peek", {"name": "archive"})["screen"] == "owner archive"
     for k, bad in enumerate(
         ({"brief": " "}, {"parent": "issue-2"}, {"project": "/tmp"})

@@ -35,8 +35,9 @@ def test_location_and_guide(tmp_path, config, monkeypatch, capsys):
 
 
 def test_complete(config, monkeypatch):
+    monkeypatch.setattr(agents, "screen", lambda name: "")
     monkeypatch.setattr(completion, "load_config", lambda *_: config)
-    monkeypatch.setattr(agents, "inventory", lambda: iter([{"owner": "archive"}]))
+    monkeypatch.setattr(agents, "inventory", lambda: iter([_owner_row(owner="archive")]))
 
     def options(*args):
         return completion.candidates(cli.parser(), [*args, ""])
@@ -157,7 +158,7 @@ def test_ls_distinguishes_idle_owners_from_working_ones(tmp_path, monkeypatch):
         [{"type": "text", "text": "You are independent engineering owner fixture, x"}],
     )
     assert agents.state(row, now=9_999, text="> ") == "started"
-    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
     assert agents.state(_owner_row(identified=True), now=9_999, text="> ") == "working"
 
 
@@ -170,7 +171,7 @@ def _append(path, *records):
 
 
 def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeypatch):
-    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
     owner = _owner_row(identified=True)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "none"))
     # No transcript says nothing either way.
@@ -220,7 +221,7 @@ def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeyp
 
 
 def test_an_identified_codex_owner_reads_its_rollout(tmp_path, monkeypatch):
-    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     # A UUIDv7 begins with its creation time: 0x01a293cbdd9f ms is
     # 2026-12-20 14:12:21 UTC, so the rollout is filed under that day.
@@ -272,6 +273,9 @@ def test_an_identified_codex_owner_reads_its_rollout(tmp_path, monkeypatch):
     "argv, awaited",
     [
         (["agentctl", "job", "wait", "22795"], "job 22795"),
+        (["agentctl", "job", "wait", "--attempt", "3", "--job-id", "demo", "9"], "job 9"),
+        (["agentctl", "--json", "job", "wait", "--timeout-seconds", "6", "8"], "job 8"),
+        (["agentctl", "job", "start", "probe", "--", "--wait"], None),
         (
             ["/nix/store/x-python3/bin/python3.14", "/nix/store/y-agentctl/bin/.agentctl-wrapped", "job", "wait", "--json", "7"],
             "job 7",
@@ -291,6 +295,34 @@ def test_the_wait_an_owner_blocks_on(argv, awaited):
     assert agents.awaited_job(argv) == awaited
 
 
+def test_transcript_stops_after_the_latest_record_and_ignores_cut_prefix(tmp_path):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    class Measured(BytesIO):
+        bytes_read = 0
+
+        def read(self, size=-1):
+            data = super().read(size)
+            self.bytes_read += len(data)
+            return data
+
+    record = b'{"type":"assistant"}'
+    stream = Measured(b"x" * agents.TAIL_BYTES + b"\n" + record)
+    records = agents._tail_records(SimpleNamespace(open=lambda mode: stream))
+    assert next(records) == {"type": "assistant"}
+    assert stream.bytes_read == 64 * 1024
+    records.close()
+
+    # A cut through a long line can leave an apparently valid JSON suffix.
+    # It must never become evidence of a completed turn.
+    path = tmp_path / "session.jsonl"
+    latest = json.dumps({"text": "a" * 150_000}).encode()
+    tail = record + b"\n" + latest
+    path.write_bytes(b"prefix" + tail + b" " * (agents.TAIL_BYTES - len(tail)))
+    assert list(agents._tail_records(path)) == [json.loads(latest)]
+
+
 def test_an_owner_waiting_for_a_job_names_it(tmp_path, monkeypatch):
     _transcript(tmp_path, monkeypatch, "Run the suite.")
     commands = {
@@ -300,15 +332,33 @@ def test_an_owner_waiting_for_a_job_names_it(tmp_path, monkeypatch):
         13: ["zsh", "-c", "agentctl job wait 9"],
     }
     # (start time, pid): the latest wait is the one the turn blocks on now.
-    monkeypatch.setattr(
-        agents, "_descendants", lambda pid: [(100, 10), (101, 11), (300, 12), (299, 13)]
-    )
+    from agentctl import pueue
+
+    scans, requests = [], []
+    children = {1: [(100, 10), (101, 11), (300, 12), (299, 13)], 2: [(100, 10)]}
+    monkeypatch.setattr(agents, "_process_tree", lambda: scans.append(1) or children)
     monkeypatch.setattr(agents, "_cmdline", lambda pid: commands[pid])
-    monkeypatch.setattr(agents, "_job_phase", lambda awaited: " (queued)")
-    owner = _owner_row(identified=True)
-    assert agents.state(owner, text="> ") == "waiting for job 9 (queued)"
-    monkeypatch.setattr(agents, "_descendants", lambda pid: [(100, 11)])
-    assert agents.state(owner, text="> ") == "working"
+    monkeypatch.setattr(agents, "screen", lambda name: "> ")
+
+    def read(ids):
+        requests.append(ids)
+        return {9: pueue.Task(9, "fixture:test", "normal", "Queued", None, None, "/", ())}
+
+    monkeypatch.setattr(pueue, "tasks_by_ids", read)
+    owners = [_owner_row(identified=True, pid=pid) for pid in (1, 2, 1)]
+    assert [row["state"] for row in agents.observed(owners)] == [
+        "waiting for job 9 (queued)", "waiting for job 5", "waiting for job 9 (queued)"
+    ]
+    assert scans == [1] and requests == [[9, 5]]
+    children[1] = [(100, 11)]
+    assert agents.observed(owners[:1])[0]["state"] == "working"
+    assert scans == [1, 1] and requests == [[9, 5]]
+
+    def offline(ids):
+        raise pueue.PueueError("offline")
+
+    monkeypatch.setattr(pueue, "tasks_by_ids", offline)
+    assert agents.observed(owners[1:2])[0]["state"] == "waiting for job 5"
 
 
 def test_owner_environment(monkeypatch):
@@ -325,6 +375,7 @@ def test_owner_environment(monkeypatch):
 
 
 def test_transcript_age_and_claims(tmp_path, monkeypatch):
+    monkeypatch.setattr(agents, "screen", lambda name: "")
     path = _transcript(tmp_path, monkeypatch, "test")
     monkeypatch.setattr(agents.time, "time", lambda: path.stat().st_mtime + 185)
     monkeypatch.setattr(
@@ -409,7 +460,7 @@ def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
     monkeypatch.setattr(agents, "claims", lambda cwd: {})
     monkeypatch.setattr(agents, "pending_jobs", lambda config, row: False)
     monkeypatch.setattr(agents, "screen", lambda owner: "done")
-    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
     sent = []
     monkeypatch.setattr(agents.subprocess, "run", lambda cmd, **kw: sent.append(cmd))
     for changes in (
@@ -434,6 +485,11 @@ def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
         with monkeypatch.context() as patch:
             patch.setattr(agents, key, value)
             agents.retire(None, item)
+    # A shell started after the listing must still prevent retirement.
+    monkeypatch.setattr(agents, "_cmdline", lambda pid: ["/bin/sh", "-c", "read line"])
+    with monkeypatch.context() as patch:
+        patch.setattr(agents, "_process_tree", lambda: {item["pid"]: [(100, 12)]})
+        agents.retire(None, item)
     assert not sent
     agents.retire(None, item)
     assert len(sent) == 1
@@ -442,6 +498,8 @@ def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
 
 def test_identify_peers_follow_project_across_checkouts(monkeypatch):
     from types import SimpleNamespace
+
+    monkeypatch.setattr(agents, "screen", lambda name: "")
 
     row = _owner_row()
     other = _owner_row(owner="peer", cwd="/another-checkout")
@@ -479,7 +537,7 @@ def test_owner_jobs_checked_across_projects(monkeypatch):
 
 
 def test_weekly_refusal_survives_duration_and_task_notifications(tmp_path, monkeypatch):
-    monkeypatch.setattr(agents, "_descendants", lambda pid: [])
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
     owner = _owner_row(identified=True)
     path = _transcript(tmp_path, monkeypatch, "Begin")
     _append(
@@ -503,6 +561,7 @@ def test_weekly_refusal_survives_duration_and_task_notifications(tmp_path, monke
 
 
 def test_quick_listing_pairs_titles_without_another_read(monkeypatch):
+    monkeypatch.setattr(agents, "screen", lambda name: "")
     calls = []
     def read(*args, **kwargs):
         calls.append(args)

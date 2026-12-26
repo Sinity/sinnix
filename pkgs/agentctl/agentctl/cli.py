@@ -62,6 +62,7 @@ from .config import (
 )
 from .github import GithubError
 from .job_queries import JobError
+from .lines import reverse_lines
 from .operator_view import (
     DEFAULT_JOB_ROWS,
     DETAIL,
@@ -1019,9 +1020,6 @@ def _event_line(event: Mapping[str, Any]) -> str:
     return f"{stamp} {kind} {detail}"
 
 
-_TAIL_BLOCK_BYTES = 64 * 1024
-
-
 def _event_gap(reason: str, record_bytes: int) -> str:
     """A reader disposition, not an invented lifecycle event or project."""
     return json.dumps(
@@ -1053,45 +1051,14 @@ def _last_matching_lines(
     """
     if count <= 0:
         return []
-    handle.seek(0, os.SEEK_END)
-    position = handle.tell()
     found: list[str] = []
-    carry = b""
-    oversized_bytes = 0
-
-    def accept(raw: bytes, size: int) -> None:
-        if not size or len(found) == count:
-            return
-        line = (
-            _event_gap("oversized_record", size)
-            if size > MAX_EVENT_LINE_BYTES
-            else _decode_event_line(raw)
-        )
-        if size > MAX_EVENT_LINE_BYTES or wanted(line):
+    for raw, size in reverse_lines(handle, max_line=MAX_EVENT_LINE_BYTES):
+        if raw is None:
+            found.append(_event_gap("oversized_record", size))
+        elif wanted(line := _decode_event_line(raw)):
             found.append(line)
-
-    while position > 0 and len(found) < count:
-        step = min(_TAIL_BLOCK_BYTES, position)
-        position -= step
-        handle.seek(position)
-        block = handle.read(step)
-        parts = block.split(b"\n")
-        size = len(parts[-1]) + (oversized_bytes or len(carry))
-        raw = b"" if oversized_bytes else parts[-1] + carry
-        if len(parts) == 1 and position > 0:
-            # Keep only the count once a line exceeds the decoding budget.
-            carry = raw if size <= MAX_EVENT_LINE_BYTES else b""
-            oversized_bytes = size if size > MAX_EVENT_LINE_BYTES else 0
-            continue
-        accept(raw, size)
-        carry, oversized_bytes = b"", 0
-        for raw in reversed(parts[1:-1]):
-            accept(raw, len(raw))
-        if len(parts) > 1:
-            if position == 0:
-                accept(parts[0], len(parts[0]))
-            else:
-                carry = parts[0]
+        if len(found) == count:
+            break
     found.reverse()
     return found
 

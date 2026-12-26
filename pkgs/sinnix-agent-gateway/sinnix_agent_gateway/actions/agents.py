@@ -28,6 +28,8 @@ class Terminal(GatewayModel):
     created: int | None = None
     state: str | None = None
     activity_age_seconds: int | None = None
+    progress_age_seconds: int | None = None
+    progress_kind: str | None = None
     claims: list[str] | None = None
 
 

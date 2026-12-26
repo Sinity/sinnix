@@ -459,6 +459,12 @@ def test_project_context_counts_active_jobs_and_live_owners_separately(
     ]
     probed = []
     monkeypatch.setattr(agents, "inventory", lambda: iter([dict(o) for o in owners]))
+
+    def read_state(row, **kwargs):
+        assert row["owner"] == "gateway"
+        return "working"
+
+    monkeypatch.setattr(agents, "state", read_state)
     monkeypatch.setattr(
         agents,
         "claims",

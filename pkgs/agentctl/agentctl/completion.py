@@ -108,7 +108,7 @@ def _owners():
         row[
             "owner"
         ]: f"{row.get('state', '')} · {row.get('harness', '')} · {row.get('cwd', '')}"
-        for row in agents.inventory()
+        for row in agents.observed(agents.inventory())
     }
 
 
@@ -116,24 +116,24 @@ def _projects(config):
     return {row["id"]: row.get("root", "") for row in config.catalog().list()}
 
 
-def candidates(parser, words):
-    """Completions for the last word: each value with a short description."""
-    root = parser
-    prefix = words[-1] if words else ""
+def scan(parser, words):
+    """Read partial argv without invoking actions or exiting on bad input."""
     path = []
     positionals = []
     pending = None
     opts = {}
-    for word in expand(words[:-1]):
+    for word in expand(words):
         if pending:
             opts[pending.dest] = word
             pending = None
         elif word == "--":
-            return {}
+            break
         elif word.startswith("-"):
             flag, sep, value = word.partition("=")
             action = parser._option_string_actions.get(flag)
-            if action and action.nargs != 0:
+            if action and action.nargs == 0:
+                opts[action.dest] = True
+            elif action:
                 if sep:
                     opts[action.dest] = value
                 else:
@@ -143,6 +143,16 @@ def candidates(parser, words):
             path.append(word)
         else:
             positionals.append(word)
+    return parser, path, positionals, pending, opts
+
+
+def candidates(parser, words):
+    """Completions for the last word: each value with a short description."""
+    root = parser
+    prefix = words[-1] if words else ""
+    if "--" in words[:-1]:
+        return {}
+    parser, path, positionals, pending, opts = scan(parser, words[:-1])
     if pending and pending.dest != "project":
         return dict.fromkeys(pending.choices or [], "")
     if prefix.startswith("-"):

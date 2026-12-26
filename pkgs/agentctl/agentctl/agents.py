@@ -10,10 +10,12 @@ import sys
 import time
 import uuid
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 
 from . import style
 from .config import resolve_project
+from .lines import reverse_lines
 from .operator_view import DETAIL, TERMINAL, WRAP, table
 
 
@@ -142,19 +144,13 @@ TAIL_BYTES = 4 << 20
 def _tail_records(path: Path):
     """The transcript's last records, newest first."""
     with path.open("rb") as handle:
-        handle.seek(0, os.SEEK_END)
-        size = handle.tell()
-        handle.seek(max(0, size - TAIL_BYTES))
-        lines = handle.read().splitlines()
-    if size > TAIL_BYTES:
-        lines = lines[1:]  # the first line is cut
-    for line in reversed(lines):
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict):
-            yield record
+        for line, _ in reverse_lines(handle, tail_bytes=TAIL_BYTES):
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                yield record
 
 
 def _claude_turn(record) -> str | None:
@@ -266,8 +262,8 @@ def turn(item) -> str | None:
     return None
 
 
-def _descendants(pid: int) -> list[tuple[int, int]]:
-    """Every process below `pid`, as (start time in clock ticks, pid)."""
+def _process_tree() -> dict[int, list[tuple[int, int]]]:
+    """Children by parent, as (start time in clock ticks, pid)."""
     children: dict[int, list[tuple[int, int]]] = {}
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -280,6 +276,10 @@ def _descendants(pid: int) -> list[tuple[int, int]]:
         # fields after it start at the state (field 3).
         fields = stat.rpartition(")")[2].split()
         children.setdefault(int(fields[1]), []).append((int(fields[19]), int(entry.name)))
+    return children
+
+
+def _descendants(pid: int, children: dict[int, list[tuple[int, int]]]) -> list[tuple[int, int]]:
     found, pending = [], list(children.get(pid, []))
     while pending:
         child = pending.pop()
@@ -289,16 +289,13 @@ def _descendants(pid: int) -> list[tuple[int, int]]:
 
 
 AGENTCTL_NAMES = ("agentctl", ".agentctl-wrapped")
-# job start options that take a value.
-_VALUED = {
-    "--project",
-    "--workspace",
-    "--wait-seconds",
-    "--idempotency-key",
-    "--unit-limit",
-    "--priority",
-    "--assignments",
-}
+
+
+@cache
+def _command_parser():
+    from .cli import parser
+
+    return parser()
 
 
 def awaited_job(argv: list[str]) -> str | None:
@@ -307,27 +304,23 @@ def awaited_job(argv: list[str]) -> str | None:
         (i for i, word in enumerate(argv[:2]) if Path(word).name in AGENTCTL_NAMES),
         None,
     )
-    if head is None or argv[head + 1 : head + 2] != ["job"]:
+    if head is None or "job" not in argv[head + 1 :]:
         return None
-    verb, rest = argv[head + 2 : head + 3], argv[head + 3 :]
-    rest = rest[: rest.index("--")] if "--" in rest else rest
-    names = [
-        word
-        for i, word in enumerate(rest)
-        if not word.startswith("-") and (i == 0 or rest[i - 1] not in _VALUED)
-    ]
-    if verb == ["wait"] and names:
+    from .completion import scan
+
+    _, path, names, _, options = scan(_command_parser(), argv[head + 1 :])
+    if path == ["job", "wait"] and names:
         return "job " + names[0]
-    if verb == ["start"] and "--wait" in rest and names:
+    if path == ["job", "start"] and options.get("wait") and names:
         return " ".join(names[:2])
     return None
 
 
-def blocked_on(item) -> str | None:
+def blocked_on(item, tree) -> str | None:
     """The job the owner's latest agentctl wait blocks on, from its process
     tree: the harness itself shows only a running tool."""
     try:
-        processes = sorted(_descendants(item["pid"]), reverse=True)
+        processes = sorted(_descendants(item["pid"], tree()), reverse=True)
     except (KeyError, OSError, ValueError, IndexError):
         return None
     for _, pid in processes:
@@ -344,22 +337,26 @@ def _cmdline(pid: int) -> list[str]:
     return [word.decode(errors="replace") for word in raw.split(b"\0") if word]
 
 
-def _job_phase(awaited: str) -> str:
-    """The awaited job's own phase, so a wait behind other work reads as such."""
-    number = awaited.removeprefix("job ")
-    if not number.isdigit():
-        return ""
+def observed(rows):
+    """Read one process tree and one batch of awaited tasks per listing."""
     from . import pueue
     from .job_queries import job_view
 
-    try:
-        task = pueue.task(int(number))
-    except (OSError, ValueError, pueue.PueueError):
-        return ""
-    if task is None:
-        return ""
-    view = job_view(task)
-    return f" ({view['waiting_for'] or view['phase']})"
+    tree = cache(_process_tree)
+    waiting = {}
+    owners = list(rows)
+    for item in owners:
+        item["state"] = state(item, tree=tree, waiting=waiting)
+    if waiting:
+        try:
+            tasks = pueue.tasks_by_ids(list(waiting))
+        except (OSError, ValueError, pueue.PueueError):
+            return owners  # still know what each process is waiting for
+        for number, task in tasks.items():
+            view = job_view(task)
+            for item in waiting[number]:
+                item["state"] += f" ({view['waiting_for'] or view['phase']})"
+    return owners
 
 
 def age_text(seconds):
@@ -420,15 +417,17 @@ def listing(within=None, *, rows=None, quick=False):
     roots = None if within is None else [Path(root) for root in within]
     projects = {}
     if rows is None:
-        rows = list(inventory())
+        rows = inventory()
+    if roots is not None:
+        rows = (
+            row for row in rows
+            if any(Path(row["cwd"]).is_relative_to(root) for root in roots)
+        )
+    rows = observed(rows)
     titles = {}
     deadline = time.monotonic() + 1
     for row in rows:
         cwd = row["cwd"]
-        if roots is not None and not any(
-            Path(cwd).is_relative_to(root) for root in roots
-        ):
-            continue
         if cwd not in projects:
             if quick:
                 remaining = deadline - time.monotonic()
@@ -518,7 +517,7 @@ def can_retire(config, item) -> bool:
     ):
         return False
     # A background shell can be waiting for a pipe with no AgentCTL job.
-    for _, pid in _descendants(item["pid"]):
+    for _, pid in _descendants(item["pid"], _process_tree()):
         argv = _cmdline(pid)
         if argv and (
             Path(argv[0]).name in {"sh", "bash", "zsh", "fish", "dash"}
@@ -588,11 +587,11 @@ def notify_idle(session, config=None):
 
 
 def inventory():
+    """Live terminal metadata, without reading screens, transcripts or jobs."""
     for path in sorted(runtime_dir().glob(PREFIX + "*/terminal")):
         if path.is_socket():
             item = metadata(path.parent.name.removeprefix(PREFIX))
             if item:
-                item["state"] = state(item)
                 yield item
 
 
@@ -699,7 +698,9 @@ def reconnecting(text, stamp, now):
     return False
 
 
-def state(item, *, now: float | None = None, text: str | None = None) -> str:
+def state(
+    item, *, now: float | None = None, text: str | None = None, tree=None, waiting=None
+) -> str:
     """What the owner is doing, as far as its terminal and transcript show."""
     if text is None:
         try:
@@ -712,8 +713,10 @@ def state(item, *, now: float | None = None, text: str | None = None) -> str:
         current = turn(item)
         if current in ("idle", "weekly quota", "rate limit", "API error"):
             return current
-        if waited := blocked_on(item):
-            return f"waiting for {waited}{_job_phase(waited)}"
+        if waited := blocked_on(item, tree or _process_tree):
+            if waiting is not None and (match := re.fullmatch(r"job ([0-9]+)", waited)):
+                waiting.setdefault(int(match[1]), []).append(item)
+            return f"waiting for {waited}"
         if (
             current == "active"
             and item["harness"] == "codex"

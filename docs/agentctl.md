@@ -64,6 +64,12 @@ release stopped reading it. `ls` shows each owner's state: `starting`,
 `waiting at permission prompt`, `idle: brief not received` (a Claude owner
 without its brief after two minutes), or `not identified`.
 
+For owners waiting on AgentCTL, the listing identifies the latest blocking
+command and, for numbered jobs, the queue phase or admission reason. One
+listing shares a process tree and a single lookup of those task IDs. A
+missing queue reading leaves the observed wait visible. Retirement always
+rechecks the live process tree.
+
 For an active Codex owner, `reconnecting` means the pane shows the network
 wait indicator and both the turn timer and the gap since recorded progress
 are at least five minutes. This estimates a stall, not the exact duration
