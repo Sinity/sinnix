@@ -3,6 +3,14 @@
 Skwir opens folders and handles Show in Folder. Its file chooser is the
 preferred portal, with GTK as fallback. Yazi is the terminal route.
 
+**Development projects** and **Realm projects** open the two project homes
+when they are on separate volumes. The Projects home shortcut still points
+to Realm. **Sinnix source** opens the checkout. **Sinnix analyses** opens
+its sibling reports folder. For other projects use the analysis links in
+**File catalog → NAVIGATION.md** or `agentctl project path ID analysis`.
+**Torrent inbox** opens Transmission’s download directory. Keep seeding
+layouts intact.
+
 ## Reviewing files in Skwir
 
 Open **Saved** in the sidebar. A saved search reruns its expression, so a
@@ -171,6 +179,25 @@ feed change stops publication. Review the preview and resolve conflicts
 before trying again. Publishers share the sibling `publish.lock`. Reload with F5. The producer leaves decisions
 and source files alone. Use `agentctl job start --wait sinnix skwir_prepare_test`
 for synthetic checks.
+
+### Review catalog records without walking folders
+
+For a bounded selection, add a top-level `catalog_ids` object to the plan.
+Its keys must match the roots exactly. Each value is a nonempty list of
+asset IDs from the private catalog. For example, with just the incoming
+root above, use `"catalog_ids": {"/data/incoming": ["manual-id"]}` and
+remove rules with destinations. Only the selected current paths undergo
+inspection. The usual relative path rules and age, size and open-file
+checks still apply. Coverage counts the selected files only. Missing,
+unavailable or linked paths stop preparation. Hardlinked files are skipped.
+
+Search for a catalog title or ID with Ctrl+F. Check the evidence before
+accepting a group. A catalog description can be based on an excerpt.
+Matching inode, size and modification time alone cannot establish byte
+continuity. A conflicting identity or digest withholds the description.
+Keep the plan and generated evidence private. No tags are written.
+
+### Compare related files
 
 Use `reference_only: true` to include comparison evidence without another
 queue row. For a known set of companion formats, give all members the same

@@ -115,9 +115,9 @@ def inspect_file(p):
                 facts["aspect"] = round(im.width / im.height, 2)
     elif suffix == ".srt":
         facts.update(
-            detail="Subtitle sidecar"
-            if b"-->" in head
-            else "Unrecognized subtitle header"
+            detail=(
+                "Subtitle sidecar" if b"-->" in head else "Unrecognized subtitle header"
+            )
         )
     else:
         data = json.loads(
@@ -317,15 +317,50 @@ def active_inodes():
     return result
 
 
+def catalog_paths(base, ids, catalog, excluded):
+    """Visit only explicitly selected current records. Never walk a project."""
+    if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+        raise ValueError("expected catalog ID list")
+    wanted = set(ids)
+    if not wanted or len(wanted) != len(ids):
+        raise ValueError("empty or duplicate catalog selection")
+    folders = collections.defaultdict(list)
+    for p, asset in catalog.items():
+        if asset["id"] not in wanted:
+            continue
+        rel = p.relative_to(base)
+        if (
+            not rel.parts
+            or any(part.startswith(".") or part in excluded for part in rel.parts)
+            or asset["location_status"] != "available"
+            or p.resolve(strict=True) != p
+            or not p.is_file()
+            or not os.statvfs(p).f_flag & os.ST_NOATIME
+        ):
+            raise ValueError("unsafe catalog selection")
+        folders[p.parent].append(p.name)
+    if sum(map(len, folders.values())) != len(ids):
+        raise ValueError("missing or ambiguous catalog selection")
+    for folder, names in sorted(folders.items()):
+        yield folder, [], names
+
+
 def scan(config, cache, sample):
     active = active_inodes()
-    catalog = {
-        Path(a["current_path"]): a
-        for a in json.loads(Path(config["catalog"]).read_text())["assets"]
-    }
+    assets = json.loads(Path(config["catalog"]).read_text())["assets"]
+    catalog = {Path(a["current_path"]): a for a in assets}
+    if "catalog_ids" in config and (
+        len(catalog) != len(assets) or len({a["id"] for a in assets}) != len(assets)
+    ):
+        raise ValueError("ambiguous catalog")
     files = {}
     coverage = {}
     errors = {}
+    selection = config.get("catalog_ids")
+    if "catalog_ids" in config and (
+        not isinstance(selection, dict) or selection.keys() != config["roots"].keys()
+    ):
+        raise ValueError("select catalog IDs for every root")
     for root, rules in config["roots"].items():
         base = Path(root)
         if rules and not os.statvfs(base).f_flag & os.ST_NOATIME:
@@ -333,9 +368,17 @@ def scan(config, cache, sample):
         if not base.is_absolute() or base.resolve(strict=True) != base:
             raise ValueError("unsafe root")
         counts = coverage[root] = collections.Counter()
-        for d, dirs, names in os.walk(
-            base, onerror=lambda e: errors.update({e.filename: "walk"})
-        ):
+        if selection is not None:
+            if any("destination" in r for r in rules):
+                raise ValueError("catalog selections are review only")
+            entries = catalog_paths(
+                base, selection[root], catalog, config["exclude_dirs"]
+            )
+        else:
+            entries = os.walk(
+                base, onerror=lambda e: errors.update({e.filename: "walk"})
+            )
+        for d, dirs, names in entries:
             dirs[:] = sorted(
                 x
                 for x in dirs
@@ -345,7 +388,12 @@ def scan(config, cache, sample):
             )
             manifest = Path(d) / "hydrus-manifest.json"
             exports = {}
-            if rules and manifest.is_file() and not manifest.is_symlink():
+            if (
+                selection is None
+                and rules
+                and manifest.is_file()
+                and not manifest.is_symlink()
+            ):
                 exports = {
                     i["file"]: i["sha256"] for i in json.loads(manifest.read_text())
                 }
@@ -459,10 +507,19 @@ def scan(config, cache, sample):
                 counts["inspected"] += 1
                 counts["inspected bytes"] += s[2]
                 notes = []
+                context = []
                 if p in catalog:
                     note = catalog_state(catalog[p], s, facts["sha256"])
                     counts[note] += 1
                     notes.append(note)
+                    if selection is not None and "differs" not in note:
+                        asset = catalog[p]
+                        context.append(f"Catalog {asset['id']} · {asset['title']}")
+                        context.append(asset["description"])
+                        if asset.get("uncertainties"):
+                            context.append(
+                                "Caution: " + " ".join(asset["uncertainties"])
+                            )
                 if name in exports:
                     note = (
                         "export hash agrees"
@@ -477,6 +534,7 @@ def scan(config, cache, sample):
                     "facts": facts,
                     "signature": s,
                     "notes": notes,
+                    "context": context,
                     "rule": rule,
                     "root": root,
                 }
@@ -570,6 +628,7 @@ def proposals(files, coverage, sample=False):
             f.get("author", ""),
             f"{i['signature'][2]:,} bytes",
             *i["notes"],
+            *i.get("context", []),
         ]
         title = " ".join(f.get("name", "").split())[:120] or p.name
         label = r["label"]

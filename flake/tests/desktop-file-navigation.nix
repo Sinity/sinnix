@@ -114,6 +114,7 @@ in
             ) hm.home.sessionVariables;
             declaredRoots = [
               config.sinnix.paths.realmRoot
+              config.sinnix.paths.activeProjectRoot
               config.sinnix.paths.neoOuterRealm
               config.sinnix.paths.outerRealm
             ];
@@ -176,8 +177,19 @@ in
               message = "A declared preview helper is missing from the Home Manager profile; its content type would lose previews.";
             }
             {
-              assertion = nav.places != [ ];
-              message = "No frequent locations are declared, so the sidebar carries nothing to navigate to.";
+              assertion =
+                let
+                  paths = map (place: place.path) nav.places;
+                in
+                lib.allUnique paths
+                && builtins.all (p: builtins.elem p paths) [
+                  config.sinnix.projects.root
+                  config.sinnix.paths.activeProjectRoot
+                  "${config.sinnix.paths.activeProjectRoot}/sinnix/analysis"
+                  "${config.sinnix.paths.realmRoot}/report/catalog"
+                  "${config.sinnix.paths.torrentInbox}/torrent"
+                ];
+              message = "The sidebar must distinguish project roots, analyses, catalog and torrent downloads without duplicate paths.";
             }
             {
               assertion = builtins.all (place: fromDeclaredRoot place.path) nav.places;

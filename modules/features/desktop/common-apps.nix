@@ -210,36 +210,50 @@ mkFeatureModule {
         }
       ];
 
-      sinnix.features.desktop.common-apps.fileNavigation.places = lib.mkDefault [
-        {
-          name = "Projects";
-          path = config.sinnix.projects.root;
+      sinnix.features.desktop.common-apps.fileNavigation.places = lib.mkDefault (
+        lib.optional (paths.activeProjectRoot != config.sinnix.projects.root) {
+          name = "Development projects";
+          path = paths.activeProjectRoot;
         }
-        {
-          name = "Sinnix";
-          path = paths.projectRoot;
-        }
-        {
-          name = "Files";
-          path = paths.realmRoot;
-        }
-        {
-          name = "State";
-          path = paths.stateRoot;
-        }
-        {
-          name = "Library";
-          path = paths.libraryRoot;
-        }
-        {
-          name = "Downloads";
-          path = config.home-manager.users.${user}.xdg.userDirs.download;
-        }
-        {
-          name = "Torrent inbox";
-          path = paths.torrentInbox;
-        }
-      ];
+        ++ [
+          {
+            name = "Realm projects";
+            path = config.sinnix.projects.root;
+          }
+          {
+            name = "Sinnix source";
+            path = paths.projectRoot;
+          }
+          {
+            name = "Sinnix analyses";
+            path = "${paths.activeProjectRoot}/sinnix/analysis";
+          }
+          {
+            name = "File catalog";
+            path = "${paths.realmRoot}/report/catalog";
+          }
+          {
+            name = "Realm";
+            path = paths.realmRoot;
+          }
+          {
+            name = "Realm state";
+            path = paths.stateRoot;
+          }
+          {
+            name = "Library";
+            path = paths.libraryRoot;
+          }
+          {
+            name = "Downloads";
+            path = config.home-manager.users.${user}.xdg.userDirs.download;
+          }
+          {
+            name = "Torrent inbox";
+            path = "${paths.torrentInbox}/torrent";
+          }
+        ]
+      );
 
       home-manager.users.${user} =
         {

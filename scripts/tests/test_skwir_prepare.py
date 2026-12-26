@@ -1,4 +1,5 @@
 # @sinnix-package: skip
+import json
 import os
 import runpy
 import tempfile
@@ -87,6 +88,62 @@ class Preparation(unittest.TestCase):
                 self.assertEqual(counts[str(src)]["open"], 1)
                 with self.assertRaises(ValueError):
                     prep["proposals"](files, counts)
+
+    def test_catalog_scope_and_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = root / "report.md"
+            p.write_text("dated report")
+            os.utime(p, (1, 1))
+            (root / "hydrus-manifest.json").write_text("not part of this selection")
+            alias = root / "old"
+            alias.symlink_to(p)
+            asset = dict(
+                id="report",
+                title="Historical report",
+                description="The scope differs from the current edition.",
+                uncertainties=["Check publication date."],
+                location_status="available",
+                current_path=str(p),
+                identity=dict(inode=p.stat().st_ino, size=12, mtime_ns=10**9),
+            )
+            catalog = root / "catalog.json"
+            rule = dict(match=".*", label="Dated reports")
+            config = dict(
+                catalog=str(catalog),
+                roots={tmp: [rule]},
+                catalog_ids={tmp: ["report"]},
+                exclude_dirs=[],
+            )
+
+            def prepare():
+                catalog.write_text(json.dumps({"assets": [asset]}))
+                files, counts, _ = prep["scan"](config, {}, None)
+                self.assertEqual(counts[tmp]["files"], 1)
+                (row,) = prep["proposals"](files, counts)
+                return row
+
+            row = prepare()
+            self.assertEqual(row["collection"], "Dated reports")
+            self.assertIn("Historical report", row["evidence"])
+            self.assertIn("Check publication date", row["evidence"])
+            self.assertEqual(row["action"], "review")
+            asset["identity"]["sha256"] = "0" * 64
+            changed = prepare()
+            self.assertIn("hash differs", changed["evidence"])
+            self.assertNotIn("Historical report", changed["evidence"])
+            self.assertNotEqual(row["revision"], changed["revision"])
+            asset["current_path"] = str(alias)
+            with self.assertRaises(ValueError):
+                prepare()
+            asset["current_path"] = str(p)
+            rule["destination"] = tmp
+            with self.assertRaises(ValueError):
+                prepare()
+            del rule["destination"]
+            config["catalog_ids"] = {}
+            with self.assertRaises(ValueError):
+                prepare()
 
     def test_review(self):
         with tempfile.TemporaryDirectory() as tmp:
