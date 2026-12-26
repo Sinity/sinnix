@@ -56,24 +56,58 @@ def identity(s):
     return [s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns]
 
 
-def verify(p, digest, expected=None):
+def inspect_file(p, expected=None):
     before = p.lstat()
     if not stat.S_ISREG(before.st_mode):
         raise ValueError(f"Not a regular file: {p}")
     with open(
         p,
         "rb",
-        opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK),
+        opener=lambda name, flags: os.open(
+            name, flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOATIME
+        ),
     ) as f:
         stamp = identity(os.fstat(f.fileno()))
         if stamp != identity(before) or (expected and stamp != expected):
             raise ValueError(f"Replaced: {p}")
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
         if (
-            hashlib.file_digest(f, "sha256").hexdigest() != digest
-            or identity(p.lstat()) != stamp
+            identity(p.lstat()) != stamp
+            or os.fstat(f.fileno()).st_ctime_ns != before.st_ctime_ns
         ):
             raise ValueError(f"Content changed: {p}")
+    return stamp, digest
+
+
+def verify(p, digest, expected=None):
+    stamp, actual = inspect_file(p, expected)
+    if actual != digest:
+        raise ValueError(f"Content changed: {p}")
     return stamp
+
+
+def recommendation(r):
+    return {k: r[k] for k in FIELDS + ["related"] if k in r}
+
+
+def check_comparisons(r, locate):
+    # skwir-prepare fingerprints the original row and hashes in Path order.
+    # An edited target is a local decision, never part of that fingerprint.
+    if not r.get("related") and len(r["revision"]) != 64:
+        return
+    row = recommendation(r)
+    revision = row.pop("revision")
+    hashes = []
+    for original in sorted(map(path, r.get("related", []))):
+        location, expected = locate(str(original))
+        hashes.append(inspect_file(path(location), expected)[1])
+    actual = hashlib.sha256(
+        json.dumps([row, hashes], sort_keys=True).encode()
+    ).hexdigest()
+    if revision != actual:
+        raise ValueError(
+            "Recommendation or comparison changed. Prepare fresh evidence."
+        )
 
 
 def rename(src, dst, stamp):
@@ -113,14 +147,28 @@ class Queue:
         )
         r.update(changes)
 
+    def generation(self):
+        try:
+            return identity(self.file.stat())
+        except FileNotFoundError:
+            return None
+
     def reload(self):
+        generation = self.generation()
         old = {
             k: json.loads(v) for k, v in self.db.execute("SELECT id,row FROM decisions")
         }
         rows = []
         for r in proposals(self.file) if self.file.exists() else []:
             saved = old.pop(key(r), None)
+            if saved and recommendation(saved) != recommendation(r):
+                raise ValueError(
+                    "Changed proposal needs a new revision: " + r["source"]
+                )
             rows.append(saved or dict(r, status="Pending", target=r["destination"]))
+        if generation != self.generation():
+            raise ValueError("Proposals changed during reload. Reload again.")
+        active_keys = {key(r) for r in rows}
         # Keep undo and deferred work available across producer refreshes.
         active = {r["source"] for r in rows}
         rows.extend(
@@ -146,32 +194,67 @@ class Queue:
                     ),
                 )
         self.rows = rows
+        self.active = active_keys
+        self.loaded = generation
 
-    def decide(self, r, op):
-        state = r["status"]
-        if state == "Check paths":
+    def locate(self, original):
+        # A previous decision may already have filed a companion. Only follow
+        # our recorded move, with its identity, never a basename or a symlink.
+        moves = [
+            r for r in self.rows if r["source"] == original and r["status"] == "Moved"
+        ]
+        if len(moves) == 1 and not os.path.lexists(original):
+            return moves[0]["target"], moves[0]["stamp"]
+        return original, None
+
+    def preview(self, r, op):
+        undo = op == "Reopen" and r["status"] == "Moved"
+        if r["status"] in ("Check paths", "Moving", "Restoring"):
             raise ValueError("Interrupted operation. Check both paths and reload.")
-        undo = state == "Moved"
-        if undo and op != "Reopen":
-            raise ValueError("Undo the move first")
         if op == "Reopen" and not undo:
-            self.save(r, status="Pending")
-            return
-        if op in ("Deferred", "Dismissed"):
-            self.save(r, status=op)
-            return
-        if not undo and (op != "Accept" or state not in ("Pending", "Deferred")):
-            raise ValueError("Reopen this decision first")
+            return None
+        if not undo:
+            if op != "Accept" or r["status"] not in ("Pending", "Deferred"):
+                raise ValueError("Reopen this decision first")
+            if key(r) not in self.active or self.loaded != self.generation():
+                raise ValueError("Proposal withdrawn or feed changed. Reload first.")
         src = path(r["target"] if undo else r["source"])
         stamp = verify(src, r["sha256"], r.get("stamp"))
+        if not undo:
+            check_comparisons(r, self.locate)
+        if r["target"]:
+            dst = path(r["source"] if undo else r["target"])
+            if src.lstat().st_nlink != 1:
+                raise ValueError("Multiple hard links. Review without moving.")
+            if dst.parent.resolve() != dst.parent or src.parent.resolve() != src.parent:
+                raise ValueError("Use real folders without symbolic links")
+            if os.path.lexists(dst):
+                raise FileExistsError(f"Destination occupied: {dst}")
+            parent = next(p for p in dst.parents if p.exists())
+            if not parent.is_dir() or parent.stat().st_dev != stamp[0]:
+                raise ValueError("Choose a folder on the source filesystem")
+        if not undo and self.loaded != self.generation():
+            raise ValueError("Proposals changed. Reload first.")
+        return stamp
+
+    def decide(self, r, op, expected=None):
+        if op in ("Deferred", "Dismissed", "Excluded"):
+            if r["status"] not in ("Pending", "Deferred"):
+                raise ValueError("Reopen this decision first")
+            self.save(r, status=op)
+            return
+        stamp = self.preview(r, op)
+        if expected is not None and stamp != expected:
+            raise ValueError("File replaced since preview")
+        if stamp is None:
+            self.save(r, status="Pending")
+            return
         if not r["target"]:
             self.save(r, status="Reviewed")
             return
+        undo = op == "Reopen"
+        src = path(r["target"] if undo else r["source"])
         dst = path(r["source"] if undo else r["target"])
-        if src.lstat().st_nlink != 1:
-            raise ValueError("Multiple hard links. Review without moving.")
-        if dst.parent.resolve() != dst.parent or src.parent.resolve() != src.parent:
-            raise ValueError("Use real folders without symbolic links")
         self.save(r, status="Restoring" if undo else "Moving", stamp=stamp)
         try:
             rename(src, dst, stamp)

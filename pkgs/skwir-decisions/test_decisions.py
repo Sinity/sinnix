@@ -94,3 +94,100 @@ class ReviewTest(unittest.TestCase):
             self.q.decide(self.r, "Accept")
         self.assertTrue(self.src.exists())
         self.assertFalse(self.dst.exists())
+
+    def test_exclusion_survives_reorder(self):
+        self.q.decide(self.r, "Excluded")
+        self.file.write_text(
+            json.dumps(self.row | {"source": str(self.root / "other"), "id": "b"})
+            + "\n"
+            + json.dumps(self.row)
+        )
+        self.q.reload()
+        other, excluded = self.q.rows
+        self.assertEqual(other["status"], "Pending")
+        self.assertEqual(excluded["status"], "Excluded")
+        with self.assertRaises(ValueError):
+            self.q.decide(excluded, "Accept")
+        self.q.decide(excluded, "Reopen")
+        self.assertEqual(excluded["status"], "Pending")
+
+    def test_replaced_after_preview(self):
+        stamp = self.q.preview(self.r, "Accept")
+        self.assertFalse(self.dst.exists())
+        copy = self.root / "copy"
+        copy.write_bytes(self.src.read_bytes())
+        copy.replace(self.src)
+        with self.assertRaisesRegex(ValueError, "since preview"):
+            self.q.decide(self.r, "Accept", stamp)
+        self.assertFalse(self.dst.exists())
+
+    def test_withdrawn_deferred(self):
+        self.q.decide(self.r, "Deferred")
+        self.file.write_text("")
+        with self.assertRaises(ValueError):
+            self.q.decide(self.r, "Accept")
+        self.q.reload()
+        with self.assertRaises(ValueError):
+            self.q.decide(self.q.rows[0], "Accept")
+        self.assertTrue(self.src.exists())
+
+    def test_comparison_changed_after_preview(self):
+        companion = self.root / "other"
+        companion.write_bytes(b"edition")
+        row = dict(self.row, related=[str(companion)])
+        del row["revision"]
+        hashes = [hashlib.sha256(b"edition").hexdigest()]
+        row["revision"] = hashlib.sha256(
+            json.dumps([row, hashes], sort_keys=True).encode()
+        ).hexdigest()
+        self.file.write_text(json.dumps(row))
+        self.q.reload()
+        r = self.q.rows[0]
+        stamp = self.q.preview(r, "Accept")
+        companion.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "comparison"):
+            self.q.decide(r, "Accept", stamp)
+        self.assertFalse(self.dst.exists())
+        companion.write_bytes(b"edition")
+        self.q.decide(r, "Accept")
+        companion.unlink()
+        self.q.decide(r, "Reopen")
+        self.assertEqual(self.src.read_bytes(), b"original")
+
+    def test_same_revision_different_proposal(self):
+        self.q.decide(self.r, "Deferred")
+        self.file.write_text(json.dumps(self.row | {"evidence": "different"}))
+        with self.assertRaisesRegex(ValueError, "revision"):
+            self.q.reload()
+
+    def test_move_linked_group_across_restart(self):
+        second = self.root / "second"
+        second.write_bytes(b"original")
+        rows = []
+        for src, dst, peer in [
+            (self.src, self.dst, second),
+            (second, self.root / "filed", self.src),
+        ]:
+            row = dict(
+                self.row,
+                id=src.name,
+                source=str(src),
+                destination=str(dst),
+                related=[str(peer)],
+            )
+            del row["revision"]
+            row["revision"] = hashlib.sha256(
+                json.dumps([row, [row["sha256"]]], sort_keys=True).encode()
+            ).hexdigest()
+            rows.append(row)
+        self.file.write_text("\n".join(map(json.dumps, rows)))
+        self.q.reload()
+        self.q.decide(self.q.rows[0], "Accept")
+        self.q.db.close()
+        self.q.lock.close()
+        self.start()
+        self.q.decide(self.q.rows[1], "Accept")
+        self.assertFalse(second.exists())
+        for row in self.q.rows:
+            self.q.decide(row, "Reopen")
+        self.assertEqual(second.read_bytes(), self.src.read_bytes())

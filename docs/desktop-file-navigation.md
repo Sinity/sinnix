@@ -92,22 +92,32 @@ for FileChooser.
 ## Prepared decisions
 
 Open **Skwir Decisions** with Super+Alt+E or `skwir-decisions`. In Skwir,
-use **Review decisions** on selected files to include matching proposals
-and their related files. Clear the selection filter to see the full queue.
+use **Review decisions** on files or folders. Files match originals, moved
+paths and comparison references. Folders match original and current paths
+below them in the prepared queue. No directory walk is needed. Clear the
+selection filter to see the full queue.
 Skwir imports this action from the
 Sinnix service menu, leaving personal custom actions editable.
 
-Choose a collection. Search narrows the group before **Select group**
-(Ctrl+Shift+A). Ctrl-click to exclude individual rows for this selection. Defer an exception
-to keep it out of Pending after a restart. Stop after this file leaves the
-remaining rows pending. Resume by selecting those rows again. Space or double-click
+Choose a collection or check **Across collections**. Search and the
+**Moves** or **Review only** filter narrow the visible rows before **Select
+group** (Ctrl+Shift+A). Ctrl-click changes just this selection. **Exclude**
+keeps selected rows out of Pending across restarts and feed reordering for
+this revision. Use Excluded → Undo / reopen to restore them. **Defer**
+saves work for later. Select Deferred to accept it directly, including any
+edited destination. Stop after this file leaves unfinished decisions in
+their prior state. Space or double-click
 previews the focused file. Compare opens two Skwir previews. Verify hashes
 the focused file and compares the chosen related file. Add to shelf uses the
 open Skwir window with agent control enabled. The shelf is independent of
 decisions and can contain old paths after a move.
 
 F2 edits the focused destination. Clear the path for review only. Accept
-shows the full move list before confirmation. A review without a destination
+checks the selection and lists skipped rows, collections and exact paths.
+Cancel leaves the selection unchanged. Confirmation rechecks each ready
+file, including comparison hashes and feed freshness. A previously moved
+companion is followed by recorded path and identity. A withdrawn proposal
+cannot be accepted. A review without a destination
 just records Reviewed. Defer and Dismiss persist immediately. Select the
 corresponding state and Undo / reopen to bring a decision back. For Moved
 this previews the reverse move. Empty directories created along the way
@@ -122,7 +132,11 @@ Required strings are id, revision, collection, title, source, destination,
 action (move or review), sha256 (lowercase), evidence and exceptions.
 Use absolute file paths and an empty destination for review. Optional
 related is a list of absolute paths. Change revision when the recommendation
-changes. F5 reloads. The sibling review.sqlite stores operator decisions,
+changes. Rows with related paths and rows with 64-character revisions use
+the skwir-prepare fingerprint. Hash the UTF-8 bytes of Python
+`json.dumps([row_without_revision, related_hashes], sort_keys=True)` with
+SHA-256, using lowercase hex digests in sorted pathlib.Path order.
+An unverifiable comparison requires fresh preparation. F5 reloads. The sibling review.sqlite stores operator decisions,
 including the original evidence required to undo a move after batch refresh.
 
 ### Prepare a local batch

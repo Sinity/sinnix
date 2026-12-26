@@ -11,10 +11,22 @@ import threading
 import time
 
 parser = argparse.ArgumentParser()
-parser.add_argument("target", choices=["source", "installed"])
+parser.add_argument("target", choices=["source", "installed", "decisions"])
 parser.add_argument("--out", type=Path, help="retain captures under a fresh directory")
 args = parser.parse_args()
 runner = "sinnix-ui-run"
+if args.target == "decisions":
+    # Exercise checkout code with disposable paths in the installed lab.
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("decisions.py", "test_decisions.py"):
+            (Path(tmp) / name).write_bytes(
+                (Path("pkgs/skwir-decisions") / name).read_bytes()
+            )
+        sp.run(
+            [runner, "--input", tmp, "--", "python3", "-m", "unittest", "-v"],
+            check=True,
+        )
+    raise SystemExit
 if args.target == "source":
     store = sp.check_output(
         ["nix", "build", "--no-link", "--print-out-paths", ".#sinnix-ui-run"], text=True
@@ -44,7 +56,8 @@ def skwir(name):
         try:
             exchange(
                 p,
-                f"export name={name}\n" + r"""
+                f"export name={name}\n"
+                + r"""
 for path in /run/user /run/dbus /dev/input /dev/dri; do test ! -e "$path"; done
 test "$(ls /home)" = lab
 test -z "${DISPLAY-}${SSH_AUTH_SOCK-}${HYPRLAND_INSTANCE_SIGNATURE-}"

@@ -271,7 +271,7 @@ mkFeatureModule {
             text = ''
               [Desktop Entry]
               Type=Service
-              MimeType=all/allfiles;
+              MimeType=all/allfiles;inode/directory;
               Actions=review;
               X-KDE-ServiceTypes=KonqPopupMenu/Plugin
 

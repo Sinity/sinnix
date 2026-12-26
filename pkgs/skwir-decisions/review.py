@@ -15,6 +15,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -76,6 +77,7 @@ class Review(QWidget):
         super().__init__()
         self.q = q
         self.paths = set(paths)
+        self.folders = {Path(p) for p in paths if Path(p).is_dir()}
         self.setWindowTitle("Skwir Decisions")
         self.resize(1170, 760)
         layout = QVBoxLayout(self)
@@ -87,6 +89,7 @@ class Review(QWidget):
             [
                 "Pending",
                 "Deferred",
+                "Excluded",
                 "Moved",
                 "Reviewed",
                 "Dismissed",
@@ -103,6 +106,9 @@ class Review(QWidget):
         )
         QShortcut(QKeySequence("Ctrl+F"), self).activated.connect(self.search.setFocus)
         bar.addWidget(self.search, 1)
+        self.combine = QCheckBox("Across collections")
+        self.combine.toggled.connect(self.populate)
+        bar.addWidget(self.combine)
         self.scope = button(bar, "Clear selection filter", self.clear_scope)
         self.scope.setVisible(bool(paths))
         button(bar, "Reload", self.refresh, "F5")
@@ -145,12 +151,17 @@ class Review(QWidget):
         layout.addLayout(controls)
         button(controls, "Select group", self.items.selectAll, "Ctrl+Shift+A")
         button(controls, "Edit path", self.edit, "F2")
+        self.kind = QComboBox()
+        self.kind.addItems(["All actions", "Moves", "Review only"])
+        self.kind.currentTextChanged.connect(self.populate)
+        controls.addWidget(self.kind)
         controls.addStretch()
-        for op in ("Reopen", "Dismissed", "Deferred", "Accept"):
+        for op in ("Reopen", "Dismissed", "Excluded", "Deferred", "Accept"):
             label = {
                 "Reopen": "Undo / reopen",
                 "Dismissed": "Dismiss",
                 "Deferred": "Defer",
+                "Excluded": "Exclude",
                 "Accept": "Accept…",
             }[op]
             b = button(controls, label, lambda op=op: self.apply(op))
@@ -165,6 +176,7 @@ class Review(QWidget):
 
     def clear_scope(self):
         self.paths.clear()
+        self.folders.clear()
         self.scope.hide()
         self.populate()
 
@@ -180,8 +192,17 @@ class Review(QWidget):
         group = previous.text(0) if previous else None
         self.filtered = []
         for r in self.q.rows:
-            if self.paths and not self.paths.intersection(
-                (r["source"], current(r), *r.get("related", []))
+            if (
+                self.paths
+                and not self.paths.intersection(
+                    (r["source"], current(r), *r.get("related", []))
+                )
+                and not self.folders.intersection(Path(r["source"]).parents)
+                and not self.folders.intersection(Path(current(r)).parents)
+            ):
+                continue
+            if self.kind.currentIndex() and bool(r["target"]) != (
+                self.kind.currentText() == "Moves"
             ):
                 continue
             if self.status.currentText() not in ("All", r["status"]):
@@ -192,6 +213,8 @@ class Review(QWidget):
             ):
                 self.filtered.append(r)
         counts = Counter(r["collection"] for r in self.filtered)
+        if self.combine.isChecked() and counts:
+            counts = {"All matching files": len(self.filtered)}
         self.groups.clear()
         for name, count in sorted(counts.items()):
             it = QTreeWidgetItem(self.groups, [name, str(count)])
@@ -209,7 +232,7 @@ class Review(QWidget):
         group = self.groups.currentItem()
         if group:
             for r in self.filtered:
-                if r["collection"] != group.text(0):
+                if not self.combine.isChecked() and r["collection"] != group.text(0):
                     continue
                 it = QTreeWidgetItem(
                     self.items,
@@ -241,14 +264,15 @@ class Review(QWidget):
         rows = self.selected()
         moves = sum(bool(x["target"]) for x in rows)
         self.hint.setText(
-            f"{len(rows)} selected   ·   {moves} with destinations   ·   Ctrl / Shift to select exceptions   ·   F2 edits the focused file"
+            f"{len(rows)} selected   ·   {moves} with destinations   ·   Exclude keeps exceptions out of Pending   ·   F2 edits the path"
         )
         if not r:
             self.info.setPlainText(
                 "No files selected. Try All, clear the filters or reload after a batch arrives."
             )
             return
-        for p in r.get("related", []):
+        related = [self.q.locate(p)[0] for p in r.get("related", [])]
+        for p in related:
             self.related.addItem(Path(p).name, p)
             self.related.setItemData(
                 self.related.count() - 1, p, Qt.ItemDataRole.ToolTipRole
@@ -256,6 +280,7 @@ class Review(QWidget):
         self.compare.setEnabled(bool(self.related.count()))
         self.related_folder.setEnabled(bool(self.related.count()))
         fields = [
+            ("Collection", r["collection"]),
             ("Original", r["source"]),
             ("Destination", r["target"] or "Review only — no file change"),
         ]
@@ -267,7 +292,7 @@ class Review(QWidget):
             [
                 ("Evidence", r["evidence"]),
                 ("Uncertainty", r["exceptions"] or "None specified"),
-                ("Related", "\n".join(r.get("related", []))),
+                ("Related", "\n".join(related)),
                 ("Expected SHA-256", r["sha256"]),
             ]
         )
@@ -364,7 +389,7 @@ class Review(QWidget):
             except (ValueError, sqlite3.Error) as e:
                 QMessageBox.warning(self, "Cannot save", str(e))
 
-    def confirm(self, rows, op):
+    def confirm(self, rows, op, errors):
         dialog = QDialog(self)
         dialog.setWindowTitle("Confirm " + op.lower())
         dialog.resize(780, 460)
@@ -381,10 +406,18 @@ class Review(QWidget):
             )
             if dst:
                 count += 1
-            lines.append(current(r) + "\n    → " + (dst or "Decision only"))
+            lines.append(
+                r["collection"]
+                + "\n"
+                + current(r)
+                + "\n    → "
+                + (dst or "Decision only")
+            )
+        if errors:
+            lines = ["SKIPPED · " + e for e in errors] + lines
         layout.addWidget(
             QLabel(
-                f"{len(rows)} decisions · {count} moves. Missing folders are created. Conflicts are skipped."
+                f"{len(rows)} ready · {count} moves · {len(errors)} skipped. Missing folders are created. Evidence is rechecked."
             )
         )
         view = QPlainTextEdit("\n\n".join(lines))
@@ -395,35 +428,68 @@ class Review(QWidget):
             "Confirm " + op.lower(), QDialogButtonBox.ButtonRole.AcceptRole
         )
         accept.setAutoDefault(False)
+        accept.setEnabled(bool(rows))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
         buttons.rejected.connect(dialog.reject)
         buttons.accepted.connect(dialog.accept)
         layout.addWidget(buttons)
         return dialog.exec()
 
-    def apply(self, op):
-        rows = self.selected()
-        if not rows:
-            return
-        if op in ("Accept", "Reopen") and not self.confirm(rows, op):
-            return
+    def process(self, rows, label, action):
         errors = []
-        progress = QProgressDialog(
-            "Processing selection", "Stop after this file", 0, len(rows), self
-        )
+        progress = QProgressDialog(label, "Stop after this file", 0, len(rows), self)
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(350)
         for i, r in enumerate(rows):
             progress.setLabelText(
-                f"{i + 1} of {len(rows)} · {Path(r['source']).name[:55]}"
+                f"{label} · {i + 1} of {len(rows)} · {Path(r['source']).name[:55]}"
             )
             progress.setValue(i)
             if progress.wasCanceled():
-                break
+                progress.close()
+                return errors, True
             try:
-                self.q.decide(r, op)
+                action(r)
             except (OSError, ValueError, sqlite3.Error) as e:
                 errors.append(f"{r['source']}: {e}")
         progress.close()
+        return errors, False
+
+    def apply(self, op):
+        rows = self.selected()
+        if not rows:
+            return
+        stamps = {}
+        if op in ("Accept", "Reopen"):
+            eligible = (
+                "Deferred" if self.status.currentText() == "Deferred" else "Pending"
+            )
+            targets = Counter(r["target"] for r in rows if r["status"] == eligible)
+
+            def preflight(r):
+                if (
+                    op == "Reopen"
+                    and r["status"] in ("Excluded", "Deferred", "Dismissed")
+                    and self.status.currentText() != r["status"]
+                ):
+                    raise ValueError(f"Reopen from {r['status']}")
+                if op == "Accept":
+                    if (
+                        r["status"] == "Deferred"
+                        and self.status.currentText() != "Deferred"
+                    ):
+                        raise ValueError("Resume from Deferred")
+                    if r["target"] and targets[r["target"]] > 1:
+                        raise ValueError("Duplicate destination in selection")
+                stamps[id(r)] = self.q.preview(r, op)
+
+            skipped, stopped = self.process(rows, "Checking evidence", preflight)
+            rows = [r for r in rows if id(r) in stamps]
+            if stopped or not self.confirm(rows, op, skipped):
+                return
+        errors, _ = self.process(
+            rows, op, lambda r: self.q.decide(r, op, stamps.get(id(r)))
+        )
         self.refresh()
         if errors:
             alert = QMessageBox(self)
