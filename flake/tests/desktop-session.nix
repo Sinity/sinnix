@@ -73,6 +73,7 @@
           ''
                 mkdir -p scripts pkgs/sinnix-desktop-session/tests
                 cp ${../../scripts/sinnix-desktop-session} scripts/sinnix-desktop-session
+                cp ${../../scripts/sinnix-overview} scripts/sinnix-overview
                 cp ${../../scripts/sinnix-reboot} scripts/sinnix-reboot
                 cp ${../../pkgs/sinnix-desktop-session/tests/test_restore.py} pkgs/sinnix-desktop-session/tests/test_restore.py
                 cp ${../../pkgs/sinnix-desktop-session/tests/test_cutover.py} pkgs/sinnix-desktop-session/tests/test_cutover.py

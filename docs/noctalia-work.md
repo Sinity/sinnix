@@ -20,7 +20,27 @@ running. Work leaves existing keyboard shortcuts and personal capture alone.
 ## Finding your way
 
 Click the activity indicator or press **Super + I** to open the overview.
-Its number counts working sessions. A waiting count takes priority.
+The fraction counts working owners out of all owners. The bell counts
+owners needing review plus failures in the last 15 minutes. Q counts queued
+and waiting jobs. A plus marks an incomplete queue reading.
+
+**Owners** shows assignments and recent events. **Watch** opens the selected
+process read-only. Where an explicit wait identifies one job, **Job logs**
+opens that attempt. Dependencies show the blocking task numbers. **Jobs**
+separates active work from recent results and shows elapsed time and log
+modification age. A quiet log alone says nothing about completion.
+
+**Runs** lists transient user services separately from AgentCTL, owner and
+desktop application units. An active/exited service has stopped running.
+Frozen services are also excluded from the running count. **Journal** filters
+by invocation so a later run under the same name cannot replace it.
+
+The overview shows available RAM and free space on the development NVMe
+and Realm. **Health** adds total RAM and free root space. Stall percentages
+are Linux PSI “some” averages over ten seconds. Memory stalls of 10% or more
+highlight the row. A failed overview refresh marks retained data stale and
+disables Watch, Logs and Journal until readings recover.
+
 The two percentages show each provider's lowest recently observed remaining
 window. A dash means there is no recent unexpired reading. The panel shows
 the windows, reset times and observation times. Codex reports on turns.
@@ -49,7 +69,7 @@ recent consumption, which can change sharply during a large import.
 | Super + D                                       | `/s`     | Desktop actions, including direct searches for Sinex, Polylogue and system health |
 | Super + D                                       | `/b`     | Bookmarks and browser history                                                     |
 
-The bar reads grant balances every 15 minutes and on **Refresh**. It uses
+The bar reads grant balances every 15 minutes and on **Refresh credits**. It uses
 temporary background tabs in the shared Chrome profile and closes them after
 reading the visible billing tables. The times beside balances show successful
 reads. A failed update marks the previous amount stale. Use the credit links

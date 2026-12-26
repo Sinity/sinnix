@@ -641,3 +641,45 @@ def test_owner_wait_and_attempt(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         session.open_work(tmp_path, view["jobs"][0]["id"])
     assert commands[0][-6:] == ("logs", "7", "--job-id", "demo-a", "--attempt", "2")
+
+
+def test_transient_runs_are_not_queue_jobs():
+    import runpy
+    runs = runpy.run_path(str(SCRIPTS / "sinnix-overview"))["runs"]
+    unit = """Id={name}.service
+Transient=yes
+ActiveState=active
+SubState={state}
+Result=success
+ExecMainStatus=0
+FreezerState={freezer}
+InvocationID=0123456789abcdef0123456789abcdef"""
+    data = runs("\n\n".join(unit.format(name=n, state=s, freezer=f) for n, s, f in [
+        ("export-frozen", "exited", "running"), ("measure", "running", "running"),
+        ("agentctl-example", "running", "running"), ("paused", "running", "frozen-by-parent"),
+    ]))
+    assert data["running"] == 1
+    paused, running, done = data["rows"]
+    assert paused["alert"] and "frozen" in paused["subtitle"]
+    assert running["running"] and running["title"] == "measure"
+    assert not done["running"] and "active/exited · success · status 0" == done["subtitle"]
+
+
+def test_blocked_release_progress_and_recovery(monkeypatch, tmp_path):
+    owner = dict(owner="release", pid=42, harness="codex", claims=[],
+                 state="waiting for job 8 (queued)")
+    job = dict(task_id=8, job_id="sample", attempt=1, group="check", phase="queued",
+               wait=dict(reason="dependencies", waiting_for=[6]), terminal=False)
+    monkeypatch.setattr(session, "call", lambda *args: json.dumps(
+        [owner] if args[1] == "ls" else dict(jobs=[job], omitted=dict(total=0, active=0))))
+    view = session.delegated()
+    assert view["attention"] == 1 and view["owners"][0]["waiting"] == "dependencies #6"
+    assert view["owners"][0]["job"] == "job:8:sample:1"
+    log = tmp_path / "log"
+    log.write_text("private")
+    job.pop("wait")
+    job.update(phase="running", started_at=session.datetime.now().isoformat(), log_path=str(log))
+    owner.update(state="waiting for job 8 (running)")
+    view = session.delegated()
+    assert view["attention"] == 0 and "log updated" in view["jobs"][0]["progress"]
+    assert "private" not in json.dumps(view) and str(log) not in json.dumps(view)

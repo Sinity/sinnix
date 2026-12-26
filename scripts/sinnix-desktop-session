@@ -303,7 +303,7 @@ def owner_row(item):
     seconds = item.get("progress_age_seconds")
     if state == "working" and (seconds is None or seconds >= 300):
         state = "unconfirmed" if seconds is None else "quiet"
-    alert = state.startswith("waiting at") or state in (
+    alert = state.lower().startswith(("waiting at", "blocked")) or state in (
         "reconnecting",
         "weekly quota", "rate limit", "API error", "idle: brief not received", "not identified"
     )
@@ -367,6 +367,9 @@ def delegated():
             reason = job.get("waiting_for") or (job.get("wait") or {}).get("reason")
             if reason == "dependencies":
                 reason += " " + ", ".join(f"#{n}" for n in job["wait"].get("waiting_for", []))
+            if reason == "pool-full":
+                holders = ", ".join(f"#{row['task_id']}" for row in job["wait"].get("occupied_by", []))
+                reason = "pool full" + (f" · {holders}" if holders else "")
             if reason:
                 identity = reason + " · " + identity
             if caller:
@@ -377,9 +380,20 @@ def delegated():
             recent_failure = failed and elapsed is not None and elapsed < 900
             if recent_failure:
                 failures += 1
+            progress = age(elapsed)
+            if phase == "running" and job.get("started_at"):
+                progress = f"{elapsed // 60}m {elapsed % 60:02}s elapsed"
+                if job.get("log_path"):
+                    try:
+                        modified = Path(job["log_path"]).stat().st_mtime
+                        if modified >= time.time() - elapsed - 1:
+                            progress += " · log updated " + age(max(0, int(time.time() - modified)))
+                    except OSError:
+                        pass
+            label = f"#{task} · {project}:{operation}"
             jobs.append({
-                "id": ref, "title": f"#{task} · {project}:{operation} · {phase}",
-                "subtitle": f"{job['group']} · {identity} · {age(elapsed)}",
+                "id": ref, "title": f"{label} · {phase}", "operation": label,
+                "subtitle": f"{job['group']} · {identity} · {progress}", "progress": progress,
                 "alert": failed, "reason": reason,
                 "terminal": job["terminal"], "phase": phase, "recent_failure": recent_failure,
             })
@@ -397,7 +411,13 @@ def delegated():
             if len(matches) == 1:
                 match = matches[0]
                 owner["waiting"] = match["reason"] or match["title"]
+                owner["job"] = match["id"]
+                if not match["terminal"] and (match["reason"] or "").startswith(("dependencies", "group-paused")):
+                    owner["alert"] = True
                 owner["subtitle"] += " · " + match["title"] + " · " + match["subtitle"]
+        if result.get("owners"):
+            result["owners"].sort(key=lambda row: not row["alert"])
+            result["attention"] = sum(row["alert"] for row in result["owners"])
         result.update(jobs=jobs, failures=failures, omitted=snap["omitted"]["total"],
                       running=sum(j["phase"] == "running" for j in snap["jobs"]),
                       queued=sum(j["phase"] in ("queued", "waiting") for j in snap["jobs"]),

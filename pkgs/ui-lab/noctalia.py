@@ -36,26 +36,27 @@ plugin = Path(source["location"]).expanduser() / "sinnix-bar"
 if not plugin.exists():
     shutil.copytree(c["bar"], plugin)
 owners = []
-states = ["Blocked · quota", "waiting for job 42", "idle", "unknown"]
+states = ["Blocked by #41", "waiting for job 42", "idle", "unknown"]
 for i in range(24):
     state = states[i] if i < len(states) else "working"
-    name = ["index", "metrics", "review", "design"][i] if i < 4 else f"worker-{i}"
-    task = ["Rebuild search index", "Measure cold start", "Review results", "Check small displays"][i % 4]
+    name = ["release", "metrics", "review", "design"][i] if i < 4 else f"worker-{i}"
+    task = ["Publish after verification", "Measure cold start", "Review results", "Check small displays"][i % 4]
     progress = f"Atlas · codex · tool result {i + 1}m ago" if i < 3 else "Atlas · last event unknown" if i == 3 else "Atlas · claude · message 8s ago"
     owners.append(dict(
         id=f"owner:{name}:{40 + i}", title=f"{name} · {state}",
         assignment=f"atlas-{i}  {task}", progress=progress,
         subtitle=f"{progress} · {task}", alert=i == 0, state=state,
+        job="job:42:atlas-42:1" if i == 1 else None,
         waiting="Waiting for measurement" if i == 1 else None,
     ))
 jobs = [
     dict(id=f"job:{i}:atlas-{i}:1", title=f"#{i} · atlas:{op} · {phase}",
-         phase=phase, terminal=i < 42, alert=i == 41, recent_failure=i == 41,
-         subtitle=f"attempt 1 · {detail}")
+         operation=f"#{i} · atlas:{op}", phase=phase, terminal=i < 42, alert=i == 41, recent_failure=i == 41,
+         progress=detail, subtitle=f"attempt 1 · {detail}")
     for i, op, phase, detail in [
         (43, "publish", "queued", "waiting for capacity · 1m ago"),
         (42, "measure", "waiting", "measurement · 3m ago"),
-        (44, "test", "running", "metrics · 2m ago"),
+        (44, "test", "running", "2m 03s elapsed · log updated 8s ago"),
         (41, "verify", "failed", "exit 1 · 6m ago"),
         (40, "build", "succeeded", "12m ago"),
     ]
@@ -66,7 +67,14 @@ if not fixture.exists():
         json.dumps(
             dict(
                 time="12:34",
-                resources="8 GiB available   ·   stalled (10s)   CPU 12%   MEMORY 2%   IO 6%",
+                resources=dict(MemAvailable="1.8 GiB", MemTotal="64 GiB", fast="9.5 GiB",
+                               realm="436 GiB", root="85 GiB", cpu=12, memory=18.4, io=6),
+                runs=dict(running=1, rows=[
+                    dict(title="sample-build", subtitle="active/running · 52s elapsed · 830 MiB",
+                         invocation="a" * 32, running=True),
+                    dict(title="sample-frozen", subtitle="active/exited · success · status 0",
+                         invocation="b" * 32, running=False),
+                ]),
                 work=dict(
                     owners=owners, working=20, attention=1, jobs=jobs, running=1, queued=2, failures=1, omitted=0
                 ),
@@ -81,6 +89,7 @@ if not fixture.exists():
         )
     )
 for name, body in {
+    "kitty": 'echo "$@" > /work/selected',
     "hyprctl": "echo '[]'",
     "sinnix-overview": "(( $# == 0 )) || exit 1\ncat /work/overview.json",
     "sinnix-allowance": """echo '{"period":"Synthetic offline"}'""",

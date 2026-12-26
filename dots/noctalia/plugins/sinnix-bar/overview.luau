@@ -175,7 +175,7 @@ local function details(name)
       label(item.detail or "No reading", "on_surface_variant", 14),
     }),
     line({
-      label(data.time or "Reading…", "on_surface_variant", 14),
+      label((data.stale and "Stale · " or "") .. (data.time or "Reading…"), data.stale and "error" or "on_surface_variant", 14),
       action("Full status", source.cmd, "kitty --hold " .. source.cmd, "primary"),
     }),
     ui.scroll({ key = source.key, height = 285, gap = 9 }, rows),
@@ -211,10 +211,10 @@ local function frame(content)
     line({
       launcher("Work  /w", "w", "Super + W   ·   Find work and terminals"),
       ui.row({ gap = 6 }, {
-        tab(nil, "Overview"), tab("Work", "Owners"), tab("Jobs", "Jobs"),
+        tab(nil, "Overview"), tab("Work", "Owners"), tab("Jobs", "Jobs"), tab("Runs", "Runs"),
         tab("Quota", "Quota"), tab("Health", "Health"), tab("Links", "Links"),
       }),
-      label(data.time or "No reading", "on_surface_variant", 15),
+      label(data.stale and "STALE" or data.time or "No reading", data.stale and "error" or "on_surface_variant", 15),
       action("Refresh", "Update local readings", refresh),
     }),
     content,
@@ -222,6 +222,7 @@ local function frame(content)
 end
 
 local function link(row, owner)
+  if data.stale then return label("Stale", "error", 15) end
   if not row.id or row.id == "" then return label("Unverified", "on_surface_variant", 15) end
   return action(owner and "Watch" or "Logs",
     (owner and "Read only · Ctrl-b d to detach" or "Open this attempt") .. "\n" .. row.subtitle,
@@ -231,6 +232,9 @@ end
 local function entry(row, owner, compact)
   local limit = compact and 34 or 76
   local actions = {link(row, owner)}
+  if owner and row.job and row.job ~= "" and not data.stale and not compact then
+    table.insert(actions, 1, action("Job logs", row.waiting, {"sinnix-desktop-session", "work", row.job}))
+  end
   if owner and not compact and row.tasks and #row.tasks > 1 then
     table.insert(actions, 1, action(#row.tasks .. " tasks", table.concat(row.tasks, "\n"), function()
       page = "Tasks"
@@ -238,15 +242,19 @@ local function entry(row, owner, compact)
       render()
     end))
   end
+  local title = compact and row.operation or row.title
   local rows = {
-    line({ label(short(row.title, compact and 29 or 60), row.alert and "error" or "primary", 17), ui.row({gap = 6}, actions) }),
+    line({ label(short(title, compact and 29 or (row.job and 47 or 58)), row.alert and "error" or "primary", 17), ui.row({gap = 6}, actions) }),
   }
   if owner then
     table.insert(rows, label(short(row.assignment or row.subtitle, limit + 4), "on_surface", 16))
     if compact and row.waiting then table.insert(rows, label(short(row.waiting, limit + 4), "primary", 15)) end
   end
-  local activity = row.progress or row.subtitle
-  if not compact and row.waiting then activity ..= "   ·   " .. row.waiting end
+  local activity = (owner or (compact and row.phase == "running")) and row.progress or row.subtitle
+  if compact and not owner and row.phase ~= "running" then
+    activity = (row.phase or "?") .. " · " .. (row.reason or activity)
+  end
+  if not compact and row.waiting then activity = row.waiting .. "   ·   " .. activity end
   table.insert(rows, label(short(activity, limit + 6), "on_surface_variant", 15))
   return ui.column({ gap = 3 }, rows)
 end
@@ -267,6 +275,15 @@ local function workPage(work)
     for _, job in ipairs(work.jobs or {}) do
       if job.terminal == results then table.insert(items, job) end
     end
+  end
+  if results then
+    local ordered = {}
+    for _, failed in ipairs({true, false}) do
+      for _, row in ipairs(items) do
+        if (row.recent_failure == true) == failed then table.insert(ordered, row) end
+      end
+    end
+    items = ordered
   end
   local size = owners and 3 or 4
   local pages = math.max(1, math.ceil(#items / size))
@@ -289,6 +306,10 @@ local function workPage(work)
     }))
   end
   local rows = {line(controls)}
+  if #items == 0 then
+    table.insert(rows, label(owners and (work.owners and "No owners" or "Refresh to retry") or
+      (not work.jobs and "Jobs unavailable · Refresh to retry" or results and "No recent results" or "No active jobs")))
+  end
   for i = (offset - 1) * size + 1, math.min(offset * size, #items) do
     table.insert(rows, card({entry(items[i], owners)}))
   end
@@ -303,47 +324,81 @@ local function allowance(name, item)
   return label(name .. "  " .. text, (not least or item.stale or least <= 10) and "error" or "primary", 16)
 end
 
-local function home(work, usage)
-  local people, featured = {}, nil
-  for i, row in ipairs(work.owners or {}) do
-    if i > 3 then break end
-    table.insert(people, entry(row, true, true))
-  end
-  if #people == 0 then table.insert(people, label(work.owners and "No current assignments" or "Try Refresh or open Work to retry.")) end
-  for _, row in ipairs(work.jobs or {}) do
-    if row.recent_failure then featured = row break end
-    if not featured and not row.terminal then featured = row end
-  end
-  featured = featured or (work.jobs or {})[1]
-  local latest
-  for _, row in ipairs(work.jobs or {}) do
-    if row.terminal and row ~= featured then latest = row break end
-  end
-  local health = {}
+local function pressure(r)
+  return "10s stalls   CPU " .. (r.cpu or "?") .. "%   RAM " .. (r.memory or "?") .. "%   I/O " .. (r.io or "?") .. "%"
+end
+
+local function resources()
+  local r = type(data.resources) == "table" and data.resources or {}
+  local issues = {}
   for _, name in ipairs({"System", "Polylogue", "Sinex"}) do
     local item = data[sources[name].key]
-    if not item or item.alert ~= false then table.insert(health, name) end
+    if not item or item.alert ~= false then table.insert(issues, name) end
   end
-  local count = work.owners and ((work.working or 0) .. " of " .. #work.owners .. " active") or "Owners unavailable"
-  local alerts = work.attention or 0
-  return ui.row({ gap = 16 }, {
-    ui.column({ width = 430, gap = 10 }, {
-      line({label(count, "on_surface", 20), tab("Work", alerts > 0 and (alerts .. (alerts == 1 and " needs attention" or " need attention")) or "All owners")}),
-      ui.scroll({key = "preview", height = 338, gap = 14}, people),
+  return card({
+    line({
+      label("RAM   " .. (r.MemAvailable or "?") .. " available", "on_surface", 17),
+      label("Free   NVMe " .. (r.fast or "?") .. "   Realm " .. (r.realm or "?"), "on_surface", 16),
+      page == "Health" and tab(nil, "Overview") or tab("Health", "Health"),
     }),
-    ui.column({ width = 430, gap = 12 }, {
-      card({
-        line({label(jobsTitle(work), "on_surface", work.partial and 14 or 17), tab((work.failures or 0) > 0 and "Results" or "Jobs", (work.failures or 0) > 0 and (work.failures .. " failed <15m") or "All jobs")}),
-        featured and entry(featured, false, true) or label(work.jobs and "No jobs" or "No reading"),
-        latest and line({label(short(latest.title, 29), latest.alert and "error" or "primary", 15), tab("Results", "Recent")}) or tab("Results", "Recent results"),
+    line({
+      label(pressure(r), (r.memory or 0) >= 10 and "error" or "on_surface_variant", 14),
+      label(data.stale and ("Last read " .. (data.time or "unknown")) or (#issues == 0 and "Checks clear" or "Review   " .. table.concat(issues, " / ")),
+        (data.stale or #issues > 0) and "error" or "primary", 15),
+    }),
+  })
+end
+
+local function runPage()
+  local runs = data.runs or {}
+  local rows = {}
+  for _, row in ipairs(runs.rows or {}) do
+    local children = {label(short(row.title, 64), row.alert and "error" or "primary", 17)}
+    if row.invocation and row.invocation:match("^%x+$") and not data.stale then
+      table.insert(children, action("Journal", "Only this invocation",
+        {"kitty", "--hold", "journalctl", "--user", "_SYSTEMD_INVOCATION_ID=" .. row.invocation}))
+    end
+    table.insert(rows, card({line(children), label(row.subtitle, "on_surface", 16)}))
+  end
+  if #rows == 0 then table.insert(rows, label(runs.rows and "No transient runs" or "Runs unavailable · Refresh to retry")) end
+  return ui.column({gap = 12}, {
+    label("Transient user services   ·   " .. (runs.running or "?") .. " running   ·   Exited runs have stopped", "primary", 17),
+    ui.scroll({key = "runs", height = 340, gap = 10}, rows),
+  })
+end
+
+local function home(work, usage)
+  local people = {}
+  for i, row in ipairs(work.owners or {}) do
+    if i > 2 then break end
+    table.insert(people, entry(row, true, true))
+  end
+  if #people == 0 then table.insert(people, label(work.owners and "No current assignments" or "Refresh to retry owner lookup")) end
+  local live, failed
+  for _, row in ipairs(work.jobs or {}) do
+    if row.recent_failure and not failed then failed = row end
+    if not row.terminal and (not live or live.phase ~= "running") then live = row end
+  end
+  local count = work.owners and ((work.working or 0) .. "/" .. #work.owners .. " working") or "Owners unavailable"
+  local alerts = work.attention or 0
+  local runs = data.runs or {}
+  local jobs = {
+    line({label(jobsTitle(work), "on_surface", 16), tab("Jobs", "Jobs")}),
+    live and entry(live, false, true) or label(work.jobs and "No active jobs" or "Refresh to retry job lookup"),
+    line({label(failed and short(failed.operation or failed.title, 25) or "Recent results", failed and "error" or "on_surface_variant", 15),
+      tab("Results", failed and (work.failures .. " failed <15m") or "Results")}),
+    line({label("Systemd   " .. (runs.running or "?") .. " running", "on_surface", 16), tab("Runs", "Runs")}),
+  }
+  return ui.column({gap = 12}, {
+    resources(),
+    ui.row({gap = 16}, {
+      ui.column({width = 430, gap = 10}, {
+        line({label(count, "on_surface", 19), tab("Work", alerts > 0 and (alerts .. " to review") or "Owners")}),
+        ui.scroll({key = "preview", height = 220, gap = 12}, people),
       }),
-      card({
-        line({label("Quota left", "on_surface", 18), tab("Quota", "Usage & credits")}),
-        line({allowance("Codex", usage.codex), allowance("Claude", usage.claude)}),
-      }),
-      card({
-        line({label(#health == 0 and "All clear" or (#health == 1 and health[1] .. " needs review" or table.concat(health, " · ")), #health == 0 and "primary" or "error", 16), tab("Health", "Health")}),
-        label((data.resources or "Pressure unavailable"):gsub("   ·   stalled %(10s%)   ", "  ·  stalls over 10s\n"), "on_surface", 15),
+      ui.column({width = 430, gap = 10}, {
+        card(jobs),
+        line({allowance("Codex", usage.codex), allowance("Claude", usage.claude), tab("Quota", "Quota left")}),
       }),
     }),
   })
@@ -351,6 +406,7 @@ end
 
 render = function()
   local work, usage = data.work or {}, data.usage or {}
+  if page == "Runs" then panel.render(frame(runPage())) return end
   if page == "Work" or page == "Jobs" or page == "Results" then panel.render(frame(workPage(work))) return end
   if page == "Tasks" then
     local rows = {action("Back to owners", nil, function() page = "Work" render() end)}
@@ -387,7 +443,8 @@ render = function()
   if sources[page] then panel.render(details(page)) return end
   if page == "Health" then
     panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
-      label(data.resources or "Pressure unavailable", "primary", 17),
+      resources(),
+      label("Total RAM   " .. ((data.resources or {}).MemTotal or "?") .. "     Root free   " .. ((data.resources or {}).root or "?"), "on_surface", 16),
       card({statusRow("System", data.host)}),
       card({statusRow("Polylogue", data.archive)}),
       card({statusRow("Sinex", data.capture)}),
@@ -442,7 +499,7 @@ end
 
 function onOpen(context)
   offset = 1
-  page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Quota" or context == "Health" or sources[context] then context else nil
+  page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Runs" or context == "Quota" or context == "Health" or sources[context] then context else nil
   question, answer, request = "", {}, nil
   open = true
   data = noctalia.state.get("sinnix-bar.overview") or {}

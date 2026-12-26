@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # @sinnix-package
 # description: Compact readings for the Noctalia overview from the installed product clients
-# runtimeInputs: @sinnix-allowance @sinnix-runtime @sinnix-desktop-session
+# runtimeInputs: systemd @sinnix-allowance @sinnix-runtime @sinnix-desktop-session
 """Keep raw paths, session contents and error payloads out of shell state."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +13,8 @@ import json
 import os
 import subprocess
 import sys
+import re
+import time
 
 
 def sinex_command(*options):
@@ -147,6 +149,10 @@ def read(spec):
         )
         # A degraded Polylogue status exits 5 with a usable status document.
         if result.stdout:
+            if project is runs:
+                if result.returncode:
+                    raise ValueError
+                return runs(result.stdout.decode())
             return project(json.loads(result.stdout))
     except (
         OSError,
@@ -219,6 +225,63 @@ def suggest(goal):
         return {"message": "Lookup unavailable. Local search still works."}
 
 
+def resources():
+    values = {}
+    for key, path in (("fast", "/mnt/nvme-1tb"), ("realm", "/realm"), ("root", "/")):
+        try:
+            fs = os.statvfs(path)
+            free = fs.f_bavail * fs.f_frsize / 2**30
+            values[key] = f"{free:.1f} GiB"
+        except OSError:
+            pass
+    try:
+        memory = dict(line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())
+        for key in ("MemAvailable", "MemTotal"):
+            values[key] = f"{int(memory[key].split()[0]) / 2**20:.1f} GiB"
+    except (OSError, KeyError, IndexError, ValueError):
+        pass
+    for name in ("cpu", "memory", "io"):
+        try:
+            value = Path("/proc/pressure", name).read_text().split()[1].split("=")[1]
+            values[name] = float(value)
+        except (OSError, IndexError, ValueError):
+            pass
+    return values
+
+
+def runs(output):
+    """Transient user services outside the job queue. Never infer life from ActiveState alone."""
+    rows = []
+    for block in output.strip().split("\n\n"):
+        unit = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        name = unit.get("Id", "")
+        if unit.get("Transient") != "yes" or name.startswith(("app-", "dbus-", "agentctl-", "sinnix-owner-")):
+            continue
+        active, sub = unit["ActiveState"], unit["SubState"]
+        if active == "inactive":
+            continue
+        running = active == "active" and sub == "running"
+        frozen = running and unit.get("FreezerState", "").startswith("frozen")
+        invocation = unit.get("InvocationID", "")
+        detail = [active + "/" + sub]
+        if frozen:
+            detail.append("frozen")
+        if sub == "exited" or active == "failed":
+            detail.extend([unit["Result"], "status " + unit["ExecMainStatus"]])
+        elif running:
+            start = int(unit.get("ExecMainStartTimestampMonotonic", 0))
+            if start:
+                detail.append(f"{max(0, int(time.monotonic() - start / 1e6))}s elapsed")
+            ram = unit.get("MemoryCurrent", "")
+            if ram.isdigit():
+                detail.append(f"{int(ram) / 2**20:.0f} MiB")
+        rows.append(dict(title=name.removesuffix(".service"), subtitle=" · ".join(detail),
+                         running=running and not frozen, alert=frozen or active == "failed",
+                         invocation=invocation if re.fullmatch("[0-9a-f]{32}", invocation) else None))
+    rows.sort(key=lambda row: (not row["alert"], not row["running"], row["title"]))
+    return dict(rows=rows, running=sum(row["running"] for row in rows))
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "ask":
         print(json.dumps(suggest(sys.argv[2])))
@@ -227,6 +290,9 @@ if __name__ == "__main__":
         command = sinex_command()
         os.execvp(command[0], command)
     tasks = {
+        "runs": (["systemctl", "--user", "show", "*.service",
+                  "--property=Id,Transient,ActiveState,SubState,FreezerState,Result,ExecMainStatus,"
+                  "InvocationID,MemoryCurrent,ExecMainStartTimestampMonotonic"], runs),
         "work": (["sinnix-desktop-session", "delegated"], lambda data: data),
         "host": (["sinnix-runtime-status", "--json"], host),
         "archive": (["polylogue", "status", "--json", "--deadline", "1800"], archive),
@@ -235,15 +301,6 @@ if __name__ == "__main__":
     }
     with ThreadPoolExecutor(len(tasks)) as pool:
         snapshot = dict(zip(tasks, pool.map(read, tasks.values())))
-    try:
-        memory = dict(line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())
-        available = int(memory["MemAvailable"].split()[0]) / 2**20
-        pressure = []
-        for name in ("cpu", "memory", "io"):
-            value = Path("/proc/pressure", name).read_text().split()[1].split("=")[1]
-            pressure.append(f"{name.upper()} {float(value):.0f}%")
-        snapshot["resources"] = f"{available:.1f} GiB available   ·   stalled (10s)   " + "   ".join(pressure)
-    except (OSError, IndexError, ValueError, KeyError):
-        snapshot["resources"] = "Pressure unavailable"
+    snapshot["resources"] = resources()
     snapshot["time"] = datetime.now().strftime("%H:%M:%S")
     print(json.dumps(snapshot, ensure_ascii=False))

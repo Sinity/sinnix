@@ -51,7 +51,11 @@ local function refresh()
   local function finish(result)
     reading = false
     local value = result.exitCode == 0 and noctalia.json.decode(result.stdout)
-    noctalia.state.set("sinnix-bar.overview", if type(value) == "table" then value else {})
+    if type(value) ~= "table" or not value.time then
+      value = noctalia.state.get("sinnix-bar.overview") or {}
+      value.stale = true
+    end
+    noctalia.state.set("sinnix-bar.overview", value)
   end
   if not noctalia.runAsync("sinnix-overview", finish, 6000) then
     finish({exitCode = 1})
