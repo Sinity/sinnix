@@ -440,4 +440,12 @@ jq -e '[.hooks.SessionStart[] | select(.matcher // "" | split("|") | index("comp
   exit 1
 }
 
+# The judgment hook stays beside the session: silent, and never waited for.
+test -z "$(run_hook "$hooks_dir/devloop-shadow.py" 'not-json' 2>&1)"
+jq -e '[.hooks.Stop[].hooks[] | select(.command | endswith("/devloop-shadow.py"))] |
+  length == 1 and all(.async == true)' "$settings" >/dev/null || {
+  echo "devloop-shadow.py must run once per Stop, asynchronously" >&2
+  exit 1
+}
+
 echo 'hooks harness passed'
