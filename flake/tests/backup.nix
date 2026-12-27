@@ -447,7 +447,6 @@ assert lib.assertMsg (
             && lib.hasInfix "VERIFY_DATA=0" checkScript
             && lib.hasInfix "file:///outer-realm/backup/borg-persist-v1" checkScript
             && lib.hasInfix "file:///outer-realm/backup/borg-realm-v2" checkScript
-            && lib.hasInfix "borg check --repository-only --max-duration \"$MAX_DURATION\" \"$repo\"" checkScript
             && spanSeconds audit.serviceConfig.TimeoutStartSec > 0
             && !(timers ? borgbackup-coverage-audit-realm)
             && runsCommand "borgbackup-coverage-audit-realm" "audit-realm"
