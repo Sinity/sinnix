@@ -46,6 +46,7 @@ let
       # @sinnix-lib.
       sinnix-rank-core = externalPackages.sinnix-rank-core;
       sinnix-rank-learn = externalPackages.sinnix-rank-learn;
+      sinnix-playlist = externalPackages.sinnix-playlist;
       # sinnix-phone resolves its dispatcher runtime input to this package.
       sinnix-phone-dispatcher = externalPackages.sinnix-phone-dispatcher;
       sinnix-phone-keyguard = externalPackages.sinnix-phone-keyguard;

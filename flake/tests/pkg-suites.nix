@@ -191,6 +191,10 @@
             }
           '';
         };
+        sinnix-playlist = {
+          name = "sinnix-playlist";
+          extraInputs = [ pkgs.ffmpeg ];
+        };
         sinnix-lib.name = "sinnix-lib";
         sinnix-runtime.name = "sinnix-runtime";
         sinnix-capture.name = "sinnix-capture";
@@ -447,6 +451,9 @@
         # process.py -- caught by test_run_returns_a_result_when_the_command_hangs
         # (subprocess.TimeoutExpired; 1 failed, 30 passed); reverted after
         # confirming red.
+        # Provably fails when a reorder resends a move whose reply was lost,
+        # writes after a foreign change, or loses a duplicate entry.
+        sinnix-playlist-suite = suite suiteSpecs.sinnix-playlist;
         sinnix-lib-suite = suite suiteSpecs.sinnix-lib;
         sinnix-runtime-suite = suite suiteSpecs.sinnix-runtime;
         # Shell AI installs its Python payload beside the wrapper in libexec.

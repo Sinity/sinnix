@@ -279,6 +279,12 @@ let
       inherit sinnix-lib sinnix-rank-core;
     };
 
+    # A YouTube playlist as a ranking domain, and its careful rearrangement.
+    # scripts/sinnix-playlist is the command.
+    sinnix-playlist = pkgs.callPackage ../pkgs/sinnix-playlist/pkg.nix {
+      inherit sinnix-lib sinnix-rank-core sinnix-rank-learn;
+    };
+
     sinnix-ui-run = import ../pkgs/ui-lab {
       pkgs = inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
       skwir = inputs.skwir.packages.${pkgs.stdenv.hostPlatform.system}.full;

@@ -308,6 +308,119 @@ near copies by perceptual hash, and records page, creator and licence for each
 file. The pool is separate from the rotation. Nothing in it reaches the
 desktop until `import`.
 
+## A YouTube playlist
+
+`sinnix playlist` makes a playlist the second real domain. It asks three
+separate questions about each video: which one to watch again whole, which
+song is better, and which looks better. Each is a domain of its own
+(`music/replay`, `music/song`, `music/visuals`) with the same item ids.
+
+```bash
+sinnix playlist setup PLAYLIST --library ~/Videos   # its address, your own files
+sinnix playlist refresh            # read the list; --details adds years and tags
+sinnix playlist compare            # answer questions on a local page
+sinnix playlist orders --open      # compare orders; changes nothing
+sinnix playlist exposure           # what was on, from logs on this machine
+sinnix playlist windows            # cut your own files into aligned pieces
+sinnix playlist vectors --jobs F   # the lookup file for the embedding runner
+sinnix playlist matching           # do sound and picture meet in a model?
+```
+
+Reading takes metadata and thumbnails only, from the public page or, after a
+login, from the API. Nothing is played and no music is fetched. "Watch" is a
+plain link to YouTube that you click. Every entry of the list is kept as its
+own occurrence, so a video listed twice stays listed twice, and hidden or
+deleted entries keep their place.
+
+### What the model sees
+
+Title and tags, thumbnail, and for videos you own a file of: sound, stills and
+movement. A file is cut into six windows of ten seconds, and sound, clip and
+stills of one window cover the same moment. Clips have no sound track, so that
+movement cannot carry the music. What a video lacks is unknown to the model,
+not average.
+
+Tempo, bass, sharpness, beat, cuts and movement are measured in the same
+windows. Tempo is known up to a factor of two: 174 beats a minute can be read
+as 87. Channel, version (live, remix) and exposure are controls. The current
+place in the playlist is not an input, since it would teach the model the
+order it is meant to question.
+
+`matching` needs no answers. It asks whether a model puts the sound of a video
+nearer to its own pictures than to those of other videos, against shuffled
+partners. Where it does not, carrying a taste from pictures to sound with that
+model means little.
+
+### Exposure
+
+`exposure` joins the browser log, which knows the video, with the player log,
+which knows title and position. Overlapping spans count once. Every span says
+how it was matched, and what fits several videos stays undecided. The title
+rule is tested where the browser knows the answer.
+
+It says what was on, not what was liked or even heard: a playlist goes on in
+an empty room, and play time follows the order of the list. It becomes a
+control with its uncertainty, never an answer.
+
+### Orders
+
+| Order     | What it does                                                    |
+| --------- | --------------------------------------------------------------- |
+| `strict`  | best first                                                      |
+| `tiers`   | groups that clearly differ; within one, today's order stays     |
+| `variety` | the tiers, with videos of one channel spread out inside each    |
+| `novelty` | the tiers, with what was on least and longest ago first in each |
+
+`orders` shows for each how many moves it takes, how often one channel follows
+itself, and how well the ranking predicted random questions it had not seen. With few
+answers it says so. Variety and novelty are choices about a sequence, not
+about taste, and do not change what the model learns.
+
+### Rearranging it on YouTube
+
+```bash
+sinnix playlist setup --client-file client.json     # once: your OAuth client
+sinnix playlist login              # once: opens Google's consent page
+sinnix playlist plan tiers         # work out the moves; sends nothing
+sinnix playlist show PLAN          # the moves, and how far a plan got
+sinnix playlist apply PLAN         # asks you to type the number of moves
+sinnix playlist rollback PLAN      # plan the way back
+```
+
+Only `apply` writes, and only from a terminal, after a typed confirmation, as
+the owner of the playlist, which must be sorted manually. It needs an OAuth
+client of the type "Desktop app" with the YouTube Data API enabled. `plan`
+needs the login as well: only the API names the single entries of a list.
+
+A plan keeps the longest run of entries that are already in order and moves
+the rest, one `playlistItems.update` each. A move costs 50 units of the daily
+10,000 and the checks between them a few, so somewhat fewer than 200 fit in a
+day. `apply` stops when the quota is used and goes on the next day.
+
+Before the first write the whole list is saved. Every state between two moves
+is known in advance, so after a lost reply or an interruption `apply` reads
+the list, finds which state it is in and continues. If somebody else changed
+the list it stops, and a new plan is needed. At the end it reads the list
+again and compares it. `rollback` makes a plan like any other, from the list
+as it is now to the saved order.
+
+The login is kept in `$XDG_STATE_HOME/sinnix/playlist/`, readable by you only.
+`logout --withdraw` also ends the permission at Google.
+
+### Its files
+
+```
+/realm/activity/shared/ranking/<name>/
+    playlist.json           which playlist, and where your files are
+    replay/ song/ visuals/  the three domains
+    inventory.jsonl         every entry as it was read, append-only
+    videos.jsonl            what is known about each video, append-only
+    thumbnails/             pictures by video id
+    windows/, vectors/      derived from your own files
+    plans/                  each plan with its snapshot and progress
+    exposure.json           per video, with every span's certainty
+```
+
 ## `rank-options` skill
 
 `dots/_ai/skills/rank-options` routes agent-generated shortlists through the

@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: A YouTube playlist as a preference domain: compare its videos, preview orders, rearrange it on the owner's word
+# runtimeInputs: coreutils ffmpeg xdg-utils yt-dlp
+# pythonPackages: @sinnix-lib @sinnix-rank-core @sinnix-rank-learn @sinnix-playlist
+
+from sinnix_playlist.cli import main
+
+raise SystemExit(main())

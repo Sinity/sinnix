@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sinnix-playlist"
+version = "0.1.0"
+description = "A YouTube playlist as a preference domain: inventory, comparison, orders and a careful rearrangement"
+requires-python = ">=3.11"
+dependencies = ["sinnix-lib", "sinnix-rank-core", "sinnix-rank-learn", "numpy"]
+
+[tool.setuptools.packages.find]
+include = ["sinnix_playlist*"]
+
+[tool.setuptools.package-data]
+sinnix_playlist = ["*.json"]
