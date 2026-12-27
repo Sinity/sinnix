@@ -52,10 +52,11 @@ import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sinnix_lib.atomic_json import modify_json, read_json
+from sinnix_lib.atomic_json import modify_json, read_json, write_json_atomic
 from sinnix_lib.capture_checkpoint import committed_envelope_time
 from sinnix_lib.ledger import append_jsonl, utc_ts
 from sinnix_lib.notify import notify_desktop, notify_phone
@@ -296,6 +297,18 @@ def describe(
             "The probe itself failed (exit "
             f"{evidence_field(evidence, 'probe_exit') or '?'}), so this says "
             "nothing about the lane. Fix the probe before reading anything into it.",
+        )
+    if type_ == "rollout_capacity":
+        if status == "healthy":
+            return (
+                "Codex rollout growth settled",
+                "Recent sessions are below warning levels.",
+            )
+        return (
+            "Codex session files are growing large",
+            f"Largest active file: {evidence_field(evidence, 'largest_mib')} MiB. "
+            f"Net growth: {evidence_field(evidence, 'mib_per_min')} MiB/min. "
+            "Check for repeated inline media. Continue in fresh contexts with text references.",
         )
     if type_ == "mount_capacity":
         if status == "unknown":
@@ -1042,6 +1055,69 @@ def mount_usage_percent(path: str) -> int | None:
         return None
 
 
+def sweep_rollouts(emitter: Emitter, now: float) -> None:
+    """Sample recent start dates only. Never open a rollout or retain its name."""
+    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+    key = "capacity:codex-rollouts"
+    sample = emitter.ledger.with_name("rollout-sizes.json")
+    today = datetime.fromtimestamp(now).date()
+    totals: dict[str, int] = {}
+    largest = 0
+    try:
+        for date in (today, today - timedelta(days=1)):
+            day = date.strftime("%Y/%m/%d")
+            totals[day] = 0
+            try:
+                entries = os.scandir(root / day)
+            except FileNotFoundError:
+                continue
+            with entries:
+                for index, entry in enumerate(entries):
+                    if index >= 2048:
+                        # A partial aggregate cannot establish growth or recovery.
+                        emitter.observe(key)
+                        return
+                    if not (
+                        entry.name.startswith("rollout-")
+                        and entry.name.endswith(".jsonl")
+                    ):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(info.st_mode):
+                        totals[day] += info.st_size
+                        if now - 300 <= info.st_mtime <= now:
+                            largest = max(largest, info.st_size)
+        previous = read_json(sample, {})
+        write_json_atomic(sample, {"time": now, "bytes": totals}, mode=0o600)
+    except OSError:
+        emitter.observe(key)
+        return
+
+    rate = 0
+    # Compare overlapping dates across midnight and count the new day from zero.
+    if isinstance(previous, dict) and isinstance(previous.get("time"), (float, int)):
+        elapsed = now - previous["time"]
+        before = previous.get("bytes")
+        if (
+            30 <= elapsed <= 180
+            and isinstance(before, dict)
+            and all(isinstance(before.get(day, 0), int) for day in totals)
+        ):
+            growth = sum(size - before.get(day, 0) for day, size in totals.items())
+            rate = int(max(0, growth) * 60 / elapsed / 2**20)
+    size = largest // 2**20
+    emitter.emit(
+        key,
+        "rollout_capacity",
+        "codex-rollouts",
+        "warning" if size >= 512 or rate >= 128 else "healthy",
+        f"largest_mib={size};mib_per_min={rate}",
+    )
+
+
 def sweep_mounts(mounts: Iterable[dict[str, Any]], emitter: Emitter) -> None:
     for mount in mounts:
         path = str(mount.get("path") or "")
@@ -1246,6 +1322,7 @@ def sweep(
     sweep_payloads(captures, emitter)
     sweep_probes(captures, emitter)
     sweep_mounts(mounts_of(inventory), emitter)
+    sweep_rollouts(emitter, now)
     sweep_services(services, properties, emitter)
     emitter.prune(baseline)
     return emitter

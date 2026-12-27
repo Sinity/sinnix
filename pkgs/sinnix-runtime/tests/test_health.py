@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -176,6 +177,7 @@ def test_committed_capture_and_attempt_outcome_are_independent(tmp_path):
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     monkeypatch.setattr(health, "mount_usage_percent", lambda path: 96)
     recorder = Recorder()
 
@@ -1291,3 +1293,44 @@ def test_state_lives_in_the_persistent_directory(
     monkeypatch.setenv("SINNIX_RUNTIME_DIR", str(tmp_path / "run"))
     assert health.state_path() == tmp_path / "durable" / "health-state.json"
     assert health.ledger_path() == tmp_path / "run" / "health-transitions.jsonl"
+
+
+@pytest.mark.parametrize("large", [True, False])
+def test_rollout_capacity(tmp_path, monkeypatch, large):
+    home = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setattr(health, "RECOVERY_HOLD_SECONDS", 0)
+    recorder = Recorder()
+    emitter = health.Emitter(tmp_path / "state", tmp_path / "ledger", recorder)
+    start = datetime(2026, 1, 1, 23, 59).timestamp()
+
+    def create(now, name, mib):
+        day = home / "sessions" / datetime.fromtimestamp(now).strftime("%Y/%m/%d")
+        day.mkdir(parents=True, exist_ok=True)
+        path = day / f"rollout-{name}.jsonl"
+        with path.open("xb") as output:
+            output.truncate(mib << 20)
+        os.utime(path, (now, now))
+        return path
+
+    old = create(start - 600, "inactive", 2048)
+    old.with_name("rollout-link.jsonl").symlink_to(old)
+    health.sweep({}, emitter, start)
+    assert not recorder.notifications
+    for minute in (1, 2, 3):
+        now = start + minute * 60
+        if large:
+            if minute == 1:
+                create(now, "private", 512)
+        else:
+            for index in range(16):
+                create(now, f"private-{minute}-{index}", 8)
+        health.sweep({}, emitter, now)
+        assert len(recorder.notifications) == int(minute >= 2)
+    assert ("512 MiB" if large else "128 MiB/min") in recorder.notifications[0][2]
+    assert "private" not in emitter.ledger.read_text()
+    assert "private" not in (tmp_path / "rollout-sizes.json").read_text()
+    for minute in (10, 11):
+        health.sweep({}, emitter, start + minute * 60)
+    assert len(recorder.notifications) == 2
+    assert "settled" in recorder.notifications[-1][1]

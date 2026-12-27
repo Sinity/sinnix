@@ -83,6 +83,15 @@ state in notes, wrappers or registries.
   resource-shared. Discover syntax via help. Resolve uncertain
   actions before retrying. Use blocking waits, not polling loops; continue
   independent work while checks run.
+- Codex can copy inline media into every fork and compacted history. Keep
+  large tool results local. Return a path or native reference and a short
+  text result from exec, never dump base64 or whole media responses. When
+  perception needs inline audio or images, use the smallest useful excerpt
+  in a short fresh session with no inherited history (`fork_turns="none"`
+  for Codex helpers). Pass findings and references back as text. If media
+  is already inline, continue long work from a text handoff in fresh context
+  instead of forking that history or repeatedly compacting it. Preserve
+  originals and normal capture.
 - Use `agentctl job list`, `get` and `logs` for job history. For large
   directories, stream matches with `find` or `rg`. A shell expands a glob
   in full before a downstream `head` or `timeout` can limit it.
