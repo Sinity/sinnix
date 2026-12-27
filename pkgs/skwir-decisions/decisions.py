@@ -1,4 +1,9 @@
-"""Local review state. Only explicit file decisions invoke renameat2."""
+"""Local review state. Only explicit file decisions invoke renameat2.
+
+The filesystem catalog has no counterpart to share: it never moves a file, it
+records a move made elsewhere. Its identity check also covers directories and
+tolerates a changed device number, both of which a move here must refuse.
+"""
 
 import ctypes
 import fcntl

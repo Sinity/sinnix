@@ -1040,3 +1040,122 @@ def test_prefix_segment_join_matches_component_aware_rule(tmp_path, root_rule):
         if topic is not None:
             expected[path] = topic["value"]
     assert actual == expected
+
+
+def published_fixture(tmp_path):
+    """One published generation of a small tree with one operator judgment."""
+    import json
+
+    fs = load_script()
+    root = tmp_path / "tree"
+    (root / "first").mkdir(parents=True)
+    (root / "second").mkdir()
+    (root / "first/note.md").write_text("# Original note")
+    index = tmp_path / "index"
+    index.mkdir()
+    judgment = {
+        "target": "prefix:" + str(root),
+        "field": "topic",
+        "value": "fixture",
+        "method": "operator",
+        "evidence": "synthetic",
+        "ts": "2026-01-01T00:00:00Z",
+    }
+    (index / "judgments.jsonl").write_text(json.dumps(judgment) + "\n")
+    assert fs.publish_generation(index, roots=[str(root)]) == 0
+    return fs, root, index, judgment
+
+
+def test_killed_scan_leaves_one_generation_and_every_judgment(tmp_path, capsys):
+    """SIGKILL runs no cleanup, unlike every injected failure above."""
+    import json
+    import os
+    import signal
+
+    fs, root, index, judgment = published_fixture(tmp_path)
+    original = fs.resolve_generation(index)
+    incoming = tmp_path / "incoming.jsonl"
+    incoming.write_text(json.dumps(judgment | {"field": "owner", "value": "a"}) + "\n")
+    replay = SimpleNamespace(index_dir=index, action="import", observations=incoming)
+    assert fs.cmd_judgments(replay) == 0
+    ledger = (index / "judgments.jsonl").read_bytes()
+
+    reached, announce = os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            owner_of, seen = fs.owner_of, []
+
+            def pause_inside_second_directory(info):
+                seen.append(info)
+                if len(seen) == 2:
+                    os.write(announce, b"x")
+                    signal.pause()
+                return owner_of(info)
+
+            fs.owner_of = pause_inside_second_directory
+            fs.publish_generation(index, roots=[str(root)])
+        finally:
+            os._exit(1)
+    os.close(announce)
+    assert os.read(reached, 1) == b"x"
+    os.close(reached)
+    os.kill(child, signal.SIGKILL)
+    assert os.WTERMSIG(os.waitpid(child, 0)[1]) == signal.SIGKILL
+
+    assert fs.resolve_generation(index) == original
+    assert fs.validate_generation(original)
+    capsys.readouterr()
+    for _repeat in range(2):
+        assert fs.cmd_judgments(replay) == 0
+        assert json.loads(capsys.readouterr().out)["added"] == 0
+    assert (index / "judgments.jsonl").read_bytes() == ledger
+    fs.cmd_status(SimpleNamespace(index_dir=index))
+    status = json.loads(capsys.readouterr().out)
+    assert status["valid"] is True
+    assert status["publication_in_progress"] is False
+    assert len(status["unpublished_candidates"]) == 1
+
+    assert fs.publish_generation(index, roots=[str(root)]) == 0
+    current = fs.resolve_generation(index)
+    assert current != original
+    assert list((index / "generations").iterdir()) == [current]
+    assert (index / "judgments.jsonl").read_bytes() == ledger
+    counted = fs.duckdb_query(
+        current / "inventory.duckdb", "SELECT count(*) FROM nodes"
+    )
+    assert counted.stdout.strip() == "3"
+
+
+def test_source_changed_after_the_walk_is_published_as_observed(tmp_path, monkeypatch):
+    """The generation describes one walk and says when that walk ended."""
+    import datetime
+    import json
+
+    fs, root, index, _judgment = published_fixture(tmp_path)
+    ledger = (index / "judgments.jsonl").read_bytes()
+    note = root / "first/note.md"
+    observed_bytes = note.stat().st_size
+    validate = fs.validate_generation
+    changed = []
+
+    def change_source_then_validate(stage):
+        if not changed:
+            note.write_text("# Replaced after the walk with something longer")
+            (root / "second/added.md").write_text("# Added")
+            changed.append(datetime.datetime.now(datetime.timezone.utc))
+        return validate(stage)
+
+    monkeypatch.setattr(fs, "validate_generation", change_source_then_validate)
+    assert fs.publish_generation(index, roots=[str(root)]) == 0
+    generation = fs.resolve_generation(index)
+    rows = fs.duckdb_query(
+        generation / "inventory.duckdb",
+        "SELECT (SELECT sum(direct_files) FROM nodes) || ',' || "
+        "(SELECT sum(direct_bytes) FROM nodes) || ',' || "
+        "(SELECT count(*) FROM files) || ',' || (SELECT sum(bytes) FROM files)",
+    )
+    assert rows.stdout.strip() == f"1,{observed_bytes},1,{observed_bytes}"
+    scan = json.loads((generation / "manifest.json").read_text())["scan"]
+    assert datetime.datetime.fromisoformat(scan["finished_at"]) <= changed[0]
+    assert (index / "judgments.jsonl").read_bytes() == ledger

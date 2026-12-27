@@ -1,10 +1,13 @@
 import errno
 import hashlib
 import json
+import os
+import signal
 import tempfile
 import unittest
 from pathlib import Path
 
+import decisions
 from decisions import Queue, identity, keep_default, matches_scope, rename
 
 
@@ -167,6 +170,44 @@ class ReviewTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.q.decide(self.q.rows[0], "Reopen")
         self.assertEqual(self.src.read_bytes(), b"new")
+
+    def accept_and_die(self, *, moved):
+        """Accept in another process that is killed around the rename."""
+        self.q.lock.close()
+        self.q.db.close()
+        child = os.fork()
+        if child == 0:
+            try:
+                queue = Queue(self.root)
+
+                def die(*args):
+                    if moved:
+                        rename(*args)
+                    os.kill(os.getpid(), signal.SIGKILL)
+
+                decisions.rename = die
+                queue.decide(queue.rows[0], "Accept")
+            finally:
+                os._exit(1)
+        self.assertEqual(os.WTERMSIG(os.waitpid(child, 0)[1]), signal.SIGKILL)
+        self.start()
+
+    def test_killed_before_the_move(self):
+        self.accept_and_die(moved=False)
+        self.assertEqual(self.r["status"], "Pending")
+        self.assertEqual(self.src.read_bytes(), b"original")
+        self.assertFalse(self.dst.exists())
+        self.q.decide(self.r, "Accept")
+        self.assertEqual(self.dst.read_bytes(), b"original")
+
+    def test_killed_after_the_move_and_replayed(self):
+        self.accept_and_die(moved=True)
+        self.assertEqual(self.r["status"], "Moved")
+        self.src.write_bytes(b"newcomer")
+        with self.assertRaisesRegex(ValueError, "Reopen this decision first"):
+            self.q.decide(self.r, "Accept")
+        self.assertEqual(self.dst.read_bytes(), b"original")
+        self.assertEqual(self.src.read_bytes(), b"newcomer")
 
     def test_revision(self):
         self.q.decide(self.r, "Dismissed")
