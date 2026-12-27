@@ -187,6 +187,15 @@ in
                   refused instead of parked.
                 '';
               };
+              readinessPath = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+                description = ''
+                  HTTP path that answers 2xx only once the backend can serve.
+                  Set it for a backend that binds before it is ready; without
+                  it, readiness means that the backend accepts a connection.
+                '';
+              };
               exclusiveResource = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
                 default = null;

@@ -63,6 +63,8 @@ mkServiceModule {
           publicEndpoint = "127.0.0.1:${toString (portFor profile).public}";
           backendEndpoint = backendSocket name;
           inherit (profile) idleTimeout readinessTimeout;
+          # llama-server listens at once and answers 503 until the model is loaded.
+          readinessPath = "/health";
           exclusiveResource = if profile.requiresCuda then "gpu-inference" else null;
         };
         notifyOnFailure = true;

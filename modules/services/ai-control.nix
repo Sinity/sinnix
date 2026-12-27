@@ -32,8 +32,8 @@ let
   # backend. The proxy forwards as soon as ExecStart runs, but backends bind
   # their listener only after loading weights (~2s to ~105s) and it does not
   # retry -- requires+after order unit starts, not binds. waitForBackend
-  # gates ExecStart on a real accept, so a cold request is slow, not
-  # refused. readinessTimeout is the proxy's start timeout: systemd alone
+  # gates ExecStart on a real accept, or on readinessPath where a backend
+  # binds before it can serve, so a cold request is slow, not refused. readinessTimeout is the proxy's start timeout: systemd alone
   # bounds the wait, including a probe that blocks.
   mkProxy =
     name:
@@ -51,8 +51,17 @@ let
       # that listens only on a Unix socket.
       unixBackend = lib.hasPrefix "/" backendEndpoint;
       backendParts = lib.splitString ":" backendEndpoint;
-      listening =
-        if unixBackend then
+      readinessPath = surface.activation.readinessPath or null;
+      ready =
+        if readinessPath != null then
+          "${pkgs.curl}/bin/curl --silent --fail --output /dev/null "
+          + (
+            if unixBackend then
+              "--unix-socket ${backendEndpoint} http://localhost${readinessPath}"
+            else
+              "http://${backendEndpoint}${readinessPath}"
+          )
+        else if unixBackend then
           "${pkgs.curl}/bin/curl --silent --output /dev/null --unix-socket ${backendEndpoint} http://localhost/"
         else
           ''(exec 3<>"/dev/tcp/${lib.elemAt backendParts 0}/${lib.elemAt backendParts 1}") 2>/dev/null'';
@@ -62,7 +71,7 @@ let
         name = "${proxy}-wait-backend";
         runtimeInputs = [ pkgs.coreutils ];
         text = ''
-          until ${listening}; do
+          until ${ready}; do
             sleep 0.2
           done
         '';

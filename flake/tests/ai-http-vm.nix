@@ -33,8 +33,8 @@
             connection.connect("/run/sinnix-ai/fixture-one-proxy.sock")
             connection.recv(1)
       '';
-      backend = name: port: {
-        serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${backendSource} ${toString port} /run/${name}-starts";
+      backend = name: port: loadSeconds: {
+        serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${backendSource} ${toString port} /run/${name}-starts ${toString loadSeconds}";
       };
     in
     {
@@ -67,13 +67,15 @@
               fixture-native = lib.recursiveUpdate (fixture "fixture-native" 24825 24826) {
                 ai.browserRequests = "native-only";
                 activation.exclusiveResource = null;
+                activation.readinessPath = "/health";
                 activation.consumers = [ { unit = "fixture-consumer"; } ];
               };
             };
             systemd.services = {
-              fixture-one = backend "fixture-one" 24822;
-              fixture-two = backend "fixture-two" 24824;
-              fixture-native = backend "fixture-native" 24826;
+              fixture-one = backend "fixture-one" 24822 0;
+              fixture-two = backend "fixture-two" 24824 0;
+              # Its consumer fails on a 503, so the proxy has to wait for /health.
+              fixture-native = backend "fixture-native" 24826 3;
               fixture-consumer.serviceConfig = {
                 Type = "oneshot";
                 ExecStart = "${pkgs.curl}/bin/curl --fail --max-time 15 -sS http://127.0.0.1:24825/";
