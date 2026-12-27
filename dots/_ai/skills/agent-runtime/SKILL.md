@@ -46,8 +46,20 @@ real check failure from the receipt instead of sleeping and resubmitting.
 | Why did job N fail? | `agentctl job wait N`. On a finished job it returns at once with the first failure, the devkit run ID, and runtime and peak memory against their medians. Then `agentctl job logs N --offset -8192` for the assertion or compiler error. |
 | Is it queued, held or running? | `agentctl job get N`, and `agentctl job snapshot` for the reason. `queue` is time in the pool, `waited` is admission (a measurement or a verification checkout), `runtime` is the command. Only `runtime` says anything about the change. |
 | Did this test fail before, or is it flaky? | `cargo xtask history first-failing BINARY TEST` and `history intermittent`, with the checkouts below |
-| Which stage took the time, and what ran beside it? | devloop `metrics devkit:RUN` and `overlap devkit:RUN` ([private timings](../../../../docs/agentctl.md#private-development-timings)) |
-| Is it slower than before? | `cargo xtask history durations COMMAND --args-json ARGS`, or devloop `compare`. Equal arguments, cache state and host load come first; one slow run is not a regression. |
+| Which stage took the time, and what ran beside it? | `devloop profile --task N`, or `profile devkit:RUN` for the stages of one xtask run |
+| Is it slower than before? | `devloop trend devkit:RUN`. It compares earlier successes with the same arguments. `n: 0` means no comparable run, not no regression, and a duration above p90 is a candidate to check, not a finding. |
+
+`devloop` above is a read of a local index that needs no queue:
+
+```sh
+devloop() { python3 "$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py" "$@"; }
+```
+
+If it does not know the run, call `devloop refresh` once. Its output names the
+next commands to run; as queued jobs with `--wait` those print only a verdict,
+and `agentctl job logs` has the answer. Read `flags` before drawing a
+conclusion. [Private timings](../../../../docs/agentctl.md#private-development-timings)
+explains the fields.
 
 Rerun only what failed, with the same package and target:
 `agentctl job start --project "$PWD" focused --wait -- -p PACKAGE --lib -E 'test(=full::test::name)'`.
@@ -68,8 +80,9 @@ What these outputs do not say:
   `--lib` leaves out tests in a binary or under `tests/`. Status 101 is a
   build failure, and `history failures` lists no tests for either.
 - Exit 137 with a log that just stops is usually the host reclaiming memory,
-  not a result. `journalctl --user -u sinnix-pressure --since TIME` names the
-  stopped job. If it is there, `agentctl job retry N` instead of debugging.
+  not a result. If the verdict does not give the reason,
+  `journalctl --user -u sinnix-pressure --since TIME` names the stopped job.
+  Then `agentctl job retry N` instead of debugging.
 - The compiler cache line counts requests to the shared server, from every
   build on the host. `0 hits, 0 misses` does not mean nothing was compiled:
   incremental builds bypass the server and still show a long `test build`.
