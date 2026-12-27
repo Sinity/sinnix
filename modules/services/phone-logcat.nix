@@ -41,6 +41,9 @@ mkServiceModule {
       {
         name = "phone-logcat";
         path = "/realm/device/shared/phone/logcat";
+        # The directory outgrows the sweep's stat budget. The writer replaces
+        # this cursor only after publishing a chunk with a complete record.
+        producerProgressPath = "/realm/state/sinnix-phone/logcat.cursor";
         cadenceSeconds = 1800;
         staleAfterSeconds = 86400;
       }

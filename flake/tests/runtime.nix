@@ -668,6 +668,14 @@ in
         assert lib.assertMsg (
           gateway.Slice == "agent-service.slice" && gateway.TimeoutStopSec == "10s"
         ) "The gateway MCP server must run with agent tools and have time to drain";
+        assert lib.assertMsg (lib.any
+          (
+            lane:
+            lane.name == "phone-logcat"
+            && (lane.producerProgressPath or null) == "/realm/state/sinnix-phone/logcat.cursor"
+          )
+          host.sinnix.runtime.inventory.captures
+        ) "Phone log freshness must survive the directory scan budget";
         pkgs.runCommand "runtime-surface-policy-check" { } ''
           (export PATH=${lib.escapeShellArg sweepPath}
            bash -c 'command -v busctl && echo "probe 1" | awk "{print \$2}"' | grep -qx 1)
