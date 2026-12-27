@@ -22,6 +22,7 @@ let
     )
   );
   stateDir = "${config.sinnix.paths.stateRoot}/agentctl";
+  devloopDir = "${config.sinnix.paths.stateRoot}/devloop";
   eventSpool = "${stateDir}/events.jsonl";
 in
 mkServiceModule {
@@ -408,6 +409,10 @@ mkServiceModule {
           # agentctl and every recorded launch input name.
           "d ${stateDir} 0700 ${userName} users -"
           "L ${config.users.users.${userName}.home}/.local/state/agentctl - - - - ${stateDir}"
+          # Keep evidence, judgments and receipts across ephemeral-root boots.
+          # A plain L preserves any existing directory during migration.
+          "d ${devloopDir} 0700 ${userName} users -"
+          "L ${config.users.users.${userName}.home}/.local/state/devloop - - - - ${devloopDir}"
         ]
         ++ map (path: "d ${path} 0700 ${userName} users -") taskAuthorityParents;
         # Beads' Dolt chunk files use random I/O.  Mark the per-project
