@@ -1,5 +1,5 @@
 {
-  "root": "/realm/library/model/speech",
+  "root": "/realm/library/model/tts",
   "models": {
     "omnivoice": {
       "folder": "omnivoice",
