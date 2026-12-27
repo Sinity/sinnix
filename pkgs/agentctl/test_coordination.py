@@ -334,16 +334,17 @@ def test_a_main_checkout_is_judged_by_its_target_not_by_who_sits_in_it(
 def test_a_locked_checkout_keeps_its_target_until_dependencies_change(
     config: Config, worktrees: Path, tmp_path: Path
 ) -> None:
-    """Breaks if a verification slot's output expires by age, if a target from
-    before the default branch's current dependencies survives, or if replacing
-    the target takes the slot's other output."""
+    """Breaks if a verification slot's output expires by age or when only a
+    shared repository's pin moves, if a target from before a replaced package
+    or toolchain survives, or if replacing the target takes the slot's other
+    output."""
     repository = worktrees / "fresh"
     slot = worktrees / "fixture-verify-0"
     identity = ("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test")
 
-    def land(name: str, days_ago: int) -> None:
+    def land(name: str, days_ago: int, content: str = "") -> None:
         stamp = f"{int(time.time()) - days_ago * 86400} +0000"
-        (repository / name).write_text(name)
+        (repository / name).write_text(content)
         git(repository, "add", name)
         subprocess.run(
             ["git", "-C", str(repository), *identity, "commit", "-qm", name],
@@ -358,8 +359,35 @@ def test_a_locked_checkout_keeps_its_target_until_dependencies_change(
         "refs/remotes/origin/HEAD",
         "refs/remotes/origin/master",
     )
-    land("Cargo.lock", 50)
-    land("unrelated.txt", 1)
+    shared = "https://example.test/fixture/shared"
+
+    def cargo_lock(pin: str, *packages: str) -> str:
+        rows = [f'[[package]]\nname = "shared"\nversion = "1.0.0"\n'
+                f'source = "git+{shared}?branch=master#{pin}"\n']  # fmt: skip
+        for package in packages:
+            name, version = package.split("@")
+            rows.append(
+                f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+                'source = "registry+https://example.test/index"\n'
+            )
+        return "\n".join(rows)
+
+    def flake_lock(shared_pin: str, compiler_pin: str) -> str:
+        locked = {
+            "shared": {"type": "git", "url": shared, "rev": shared_pin},
+            "compiler": {
+                "type": "github",
+                "owner": "fixture",
+                "repo": "compiler",
+                "rev": compiler_pin,
+            },
+        }
+        nodes = {name: {"locked": pin} for name, pin in locked.items()}
+        return json.dumps({"nodes": {"root": {}, **nodes}})
+
+    land("Cargo.lock", 50, cargo_lock("a1", "hex@1.0.0"))
+    land("flake.lock", 49, flake_lock("a0", "c1"))
+    land("unrelated.txt", 1, "text")
     git(repository, "worktree", "add", "-q", "--detach", "--lock", str(slot))
     (slot / "target").mkdir()
     (slot / "target" / "artifact").write_text("in-tree output")
@@ -368,15 +396,26 @@ def test_a_locked_checkout_keeps_its_target_until_dependencies_change(
     tag.write_text("")
     os.utime(tag, (time.time() - 40 * 86400,) * 2)
 
-    kept = build_output.expire(
-        config, idle_days=0, apply=True, roots=[worktrees], paths=[slot]
-    )
-    assert kept["removed"] == [] and entry.exists()
+    def expired(*, apply: bool = False) -> bool:
+        result = build_output.expire(
+            config, idle_days=0, apply=apply, roots=[worktrees], paths=[slot]
+        )
+        return bool(result["removed"])
 
-    land("flake.lock", 2)
-    build_output.expire(
-        config, idle_days=30, apply=True, roots=[worktrees], paths=[slot]
-    )
+    assert not expired(apply=True) and entry.exists()
+    # The shared pin moves in either lock, and a package is added.
+    land("Cargo.lock", 9, cargo_lock("a2", "hex@1.0.0", "syn@2.0.0"))
+    land("flake.lock", 8, flake_lock("a3", "c1"))
+    assert not expired()
+    land("Cargo.lock", 7, cargo_lock("a2", "hex@1.0.1", "syn@2.0.0"))
+    assert expired()
+    land("Cargo.lock", 6, cargo_lock("a2", "hex@1.0.0"))
+    assert not expired()
+    land("rust-toolchain.toml", 5, "[toolchain]")
+    assert expired()
+    land("rust-toolchain.toml", 4)
+    land("flake.lock", 3, flake_lock("a3", "c2"))
+    assert expired(apply=True)
     assert not entry.exists()
     assert (slot / "target" / "artifact").exists()
 

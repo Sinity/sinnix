@@ -577,7 +577,9 @@ class CargoCache(unittest.TestCase):
         member = self.build_unit(source, "member-3333333333333333")
         with (self.checkout / "Cargo.lock").open("a") as lock:
             for name in ("remote", "mixed"):
-                lock.write(f'[[package]]\nname = "{name}"\nsource = "git+https://example.org"\n')
+                lock.write(
+                    f'[[package]]\nname = "{name}"\nsource = "git+https://example.org"\n'
+                )
             lock.write('[[package]]\nname = "mixed"\nsource = "registry+example"\n')
         remote = self.build_unit(source, "remote-4444444444444444")
         mixed = self.build_unit(source, "mixed-5555555555555555")
@@ -585,14 +587,22 @@ class CargoCache(unittest.TestCase):
         subprocess.run(command, cwd=self.checkout, env=self.env, check=True)
         registry = self.root / "registry"
         registry.mkdir()
-        subprocess.run(["bash", SELECTOR, "--seed-registry", destination, registry],
-                       cwd=self.checkout, env=self.env, check=True)
+        subprocess.run(
+            ["bash", SELECTOR, "--seed-registry", destination, registry],
+            cwd=self.checkout,
+            env=self.env,
+            check=True,
+        )
         for path in remote + mixed:
             self.assertTrue((destination / path).exists())
             self.assertFalse((registry / path).exists())
         for path in dep:
-            self.assertEqual((registry / path).read_bytes(), (source / path).read_bytes())
-            self.assertEqual((destination / path).read_bytes(), (source / path).read_bytes())
+            self.assertEqual(
+                (registry / path).read_bytes(), (source / path).read_bytes()
+            )
+            self.assertEqual(
+                (destination / path).read_bytes(), (source / path).read_bytes()
+            )
         for path in member:
             self.assertFalse((destination / path).exists())
         self.assertNotEqual(
@@ -1019,14 +1029,14 @@ class CargoCache(unittest.TestCase):
         unrelated = incremental / "not a unit"
         unrelated.mkdir()
         target = entry / "target"
-        refused = self.select("--prune-incremental", str(self.root), check=False)
+        refused = self.select("--prune", str(self.root), check=False)
         self.assertNotEqual(refused.returncode, 0)
         lock = (target / "debug" / ".cargo-lock").open()
         fcntl.flock(lock, fcntl.LOCK_EX)
-        self.select("--prune-incremental", str(target))
+        self.select("--prune", str(target))
         self.assertEqual(len(list(incremental.iterdir())), 11, "a held lock defers it")
         lock.close()
-        self.select("--prune-incremental", str(target))
+        self.select("--prune", str(target))
         self.assertEqual(
             sorted(p.name for p in incremental.iterdir()),
             sorted(
@@ -1035,6 +1045,44 @@ class CargoCache(unittest.TestCase):
                 + ["not a unit"]
             ),
         )
+
+    def test_old_builds_are_pruned_per_crate_except_registry_crates(self):
+        self.provision()
+        entry = self.make_target(self.checkout.resolve())
+        debug = entry / "target" / "debug"
+        now = time.time()
+        registry = "/home/user/.cargo/registry/src/index-0/dep-1.0.0/src/lib.rs"
+        builds = {
+            "own_store": ("crates/store/src/lib.rs", 14),
+            "shared-tool": ("/home/user/.cargo/git/checkouts/s-0/1/src/main.rs", 13),
+            "dep": (registry, 14),
+        }
+        for crate, (source, count) in builds.items():
+            for age in range(count):
+                unit = f"{crate}-{len(crate):08x}{age:08x}"
+                (debug / ".fingerprint" / unit).mkdir(parents=True)
+                (debug / ".fingerprint" / unit / "invoked.timestamp").touch()
+                (debug / "deps" / f"lib{unit}.rlib").write_text("x")
+                (debug / "deps" / unit).write_text("x")
+                record = debug / "deps" / f"{unit}.d"
+                record.write_text(f"{debug}/deps/{unit}.d: {source}\n\n{source}:\n")
+                os.utime(record, (now - age * 60, now - age * 60))
+        (debug / "deps" / "rmetaAb12Cd").write_text("x")
+        self.select("--prune", str(entry / "target"))
+
+        def left(pattern):
+            return {p.name for p in debug.glob(pattern)}
+
+        for crate, kept in (("own_store", 12), ("shared-tool", 12), ("dep", 14)):
+            units = {f"{crate}-{len(crate):08x}{age:08x}" for age in range(kept)}
+            self.assertEqual(left(f".fingerprint/{crate}-*"), units)
+            self.assertEqual(
+                left(f"deps/{crate}-*"), units | {f"{unit}.d" for unit in units}
+            )
+            self.assertEqual(
+                left(f"deps/lib{crate}-*"), {f"lib{unit}.rlib" for unit in units}
+            )
+        self.assertTrue((debug / "deps" / "rmetaAb12Cd").exists())
 
 
 if __name__ == "__main__":

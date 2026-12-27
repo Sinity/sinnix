@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import os
 import shutil
 import subprocess
+import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import urlsplit
 
 from . import gitcmd, pueue, worktrees
 from .config import Config
@@ -44,7 +47,8 @@ DEFAULT_ROOT = Path(
 )
 DU_TIMEOUT_SECONDS = 600
 # Files that settle which dependency builds a checkout's compiler makes.
-DEPENDENCY_FILES = ("Cargo.lock", "flake.lock", "rust-toolchain.toml", "rust-toolchain")
+TOOLCHAIN_FILES = ("rust-toolchain.toml", "rust-toolchain")
+DEPENDENCY_FILES = ("Cargo.lock", "flake.lock", *TOOLCHAIN_FILES)
 
 
 class BuildOutputError(RuntimeError):
@@ -205,27 +209,77 @@ def is_locked(path: Path) -> bool:
 
 
 def target_is_superseded(path: Path, cache: Sequence[Path]) -> bool:
-    """Whether the default branch changed its dependencies or toolchain after
-    this checkout's compiler target was made.
+    """Whether the default branch dropped or replaced a registry package, or
+    changed its toolchain, after this checkout's compiler target was made.
 
     Cargo never removes the builds of earlier dependency versions, so a target
-    kept indefinitely would collect them. The selector writes `CACHEDIR.TAG`
-    once, when it makes the target.
+    kept indefinitely would collect them. An added package or a new revision
+    of a Git dependency leaves the registry builds in use, and
+    `sinnix-cargo-target` prunes old builds of the other crates. The selector
+    writes `CACHEDIR.TAG` once, when it makes the target.
     """
-    changed = gitcmd.git(
-        path,
-        "log",
-        "-1",
-        "--first-parent",
-        "--format=%ct",
-        "refs/remotes/origin/HEAD",
-        "--",
-        *DEPENDENCY_FILES,
+    branch = "refs/remotes/origin/HEAD"
+    now = _dependencies(path, branch)
+    for entry in cache:
+        made = int(_mtime(entry / "target" / "CACHEDIR.TAG"))
+        then = gitcmd.git(
+            path,
+            "rev-list",
+            "-1",
+            "--first-parent",
+            f"--before=@{made}",
+            branch,
+            error=BuildOutputError,
+        )
+        if not then:
+            continue
+        packages, toolchain = _dependencies(path, then)
+        if packages - now[0] or toolchain != now[1]:
+            return True
+    return False
+
+
+def _dependencies(path: Path, commit: str) -> tuple[set[tuple[str, str]], Any]:
+    """The registry packages a commit locks, and what settles its toolchain:
+    the toolchain files and the flake inputs that are not Cargo's own Git
+    dependencies."""
+    names = gitcmd.git(
+        path, "ls-tree", "--name-only", commit, "--", *DEPENDENCY_FILES,
         error=BuildOutputError,
-    )
-    return bool(changed) and any(
-        _mtime(entry / "target" / "CACHEDIR.TAG") < int(changed) for entry in cache
-    )
+    ).split()  # fmt: skip
+    text = {
+        name: gitcmd.git(path, "show", f"{commit}:{name}", error=BuildOutputError)
+        for name in names
+    }
+    try:
+        locked = tomllib.loads(text.get("Cargo.lock", "")).get("package", [])
+        nodes = json.loads(text.get("flake.lock", "{}")).get("nodes", {})
+    except ValueError as error:
+        raise BuildOutputError(f"{path}: {commit}: {error}") from error
+    sources = [(row, row.get("source", "")) for row in locked]
+    packages = {
+        (row["name"], row["version"])
+        for row, source in sources
+        if source.startswith("registry+")
+    }
+    # The two locks may pin different revisions of one repository.
+    crates = {
+        _repository(source.removeprefix("git+"))
+        for _, source in sources
+        if source.startswith("git+")
+    }
+    inputs = {
+        name: pin
+        for name, node in nodes.items()
+        if (pin := node.get("locked"))
+        and _repository(pin.get("url") or f"/{pin.get('owner')}/{pin.get('repo')}")
+        not in crates
+    }
+    return packages, ({name: text.get(name) for name in TOOLCHAIN_FILES}, inputs)
+
+
+def _repository(url: str) -> str:
+    return urlsplit(url).path.strip("/").removesuffix(".git").lower()
 
 
 def _held_locks(entry: Path) -> list[Path]:

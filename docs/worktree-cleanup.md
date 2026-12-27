@@ -117,10 +117,13 @@ AgentCTL operations. Workspace manifests own debuginfo settings.
 
 Rustc names each incremental directory after its crate and a hash of the
 unit, so a changed `Cargo.lock`, feature set or flag set starts a new
-directory and leaves the old one. Each preparation of an existing target
-starts `sinnix-cargo-target --prune-incremental` in the background, which
-keeps the six most recently used incremental directories per crate in each
-profile and removes the rest, skipping a profile whose build lock is held.
+directory and leaves the old one. Cargo names a crate's builds the same way,
+and moving the pin of a shared repository renames the builds of every crate
+above it. Each preparation of an existing target starts
+`sinnix-cargo-target --prune` in the background. In each profile it keeps the
+six most recently used incremental directories and the twelve most recent
+builds per crate and removes the rest. It leaves builds of registry crates
+alone and skips a profile whose build lock is held.
 
 ## Build output of idle checkouts
 
@@ -163,9 +166,10 @@ is no longer ignored, untracked output. Compiler cache entries are retired by
 
 A locked checkout (`git worktree lock`; the verification slots are) is in use
 between jobs, so its output does not expire by age. Cargo never removes the
-builds of earlier dependency versions, so its compiler target goes once
-`Cargo.lock`, `flake.lock` or the Rust toolchain file has changed on the
-default branch since the target was made. The next target starts empty rather
+builds of earlier dependency versions, so its compiler target goes once the
+default branch has dropped or replaced a registry package, or changed a Rust
+toolchain file or flake input, since the target was made. A new revision of a
+repository that Cargo builds from Git does not count, in either lock. The next target starts empty rather
 than from a sibling's builds, and compiles dependencies through sccache.
 
 ## Where build output lives and what removes it

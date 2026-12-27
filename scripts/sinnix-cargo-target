@@ -37,7 +37,7 @@ cargo_needs_target() {
 }
 
 usage() {
-  echo "usage: sinnix-cargo-target [--seed-dependencies SOURCE DEST | --seed-registry SOURCE DEST | --select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune-incremental TARGET]" >&2
+  echo "usage: sinnix-cargo-target [--seed-dependencies SOURCE DEST | --seed-registry SOURCE DEST | --select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune TARGET]" >&2
   exit 2
 }
 
@@ -196,6 +196,42 @@ prune_incremental() {
   done
 }
 
+# Cargo names a build <crate>-<hash>, and the hash covers the identity of every
+# dependency. Moving the pin of a shared repository therefore renames the
+# builds of each crate above it and leaves the old ones: in a verification
+# target the store crate had 26 builds after a day. Keep the twelve most recent
+# per crate: check, test and clippy builds with the feature sets of different
+# package selections make up to eleven for one revision of a product crate.
+# Registry crates are left alone; they are the slow part of a cold build, and
+# expiry retires a target whose registry packages were replaced. A build's
+# dependency file (.d) names its sources, which tells the two apart. Removing
+# a build with its fingerprint costs a compile of that variant.
+builds_keep=12
+prune_builds() {
+  local target="$1" dir
+  for dir in "$target"/*/deps "$target"/*/*/deps; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    [ -f "$(dirname "$dir")/.cargo-lock" ] || continue
+    flock --nonblock "$(dirname "$dir")/.cargo-lock" bash -euo pipefail -c '
+      cd "$1"
+      stale="$(find . -maxdepth 1 -type f -name "*.d" -printf "%T@ %f\n" | sort -rn |
+        awk -v keep="$2" '\''
+          $2 ~ /^[A-Za-z0-9_-]+-[0-9a-f]+[.]d$/ && match($2, /-[0-9a-f]+[.]d$/) == length($2) - 18 {
+            crate = substr($2, 1, RSTART - 1)
+            if ((getline first < $2) > 0 && first !~ /\/registry\/src\// && ++seen[crate] > keep)
+              print substr($2, RSTART + 1, 16)
+            close($2)
+          }'\'')"
+      [ -n "$stale" ] || exit 0
+      find . ../.fingerprint -mindepth 1 -maxdepth 1 -name "*-*" -print0 |
+        gawk -v RS="\0" -v ORS="\0" -v stale="$stale" '\''
+          BEGIN { n = split(stale, names, "\n"); for (i = 1; i <= n; i++) old[names[i]] }
+          match($0, /-[0-9a-f]+([.][^\/]*)?$/) && (substr($0, RSTART + 1, 16) in old)'\'' |
+        xargs -0 --no-run-if-empty rm -rf --
+    ' bash "$dir" "$builds_keep" || true
+  done
+}
+
 # Artifact filenames are not content hashes: two builds can use the same
 # filename while their metadata requires different dependency builds. Seed an
 # empty target from one idle source only, then leave it entirely to Cargo.
@@ -313,7 +349,7 @@ case "${1:-}" in
   release_orphans
   exit 0
   ;;
---prune-incremental)
+--prune)
   [ "$#" -eq 2 ] || usage
   case "$2" in
   "$cache_root/$(id -u)"/*/target) ;;
@@ -323,6 +359,7 @@ case "${1:-}" in
     ;;
   esac
   prune_incremental "$2"
+  prune_builds "$2"
   exit 0
   ;;
 "") ;;
@@ -434,7 +471,7 @@ if [ "$new_target" -eq 1 ]; then
   setsid -f bash "$(realpath "${BASH_SOURCE[0]}")" --release-orphans \
     >/dev/null 2>&1 </dev/null || true
 else
-  setsid -f bash "$(realpath "${BASH_SOURCE[0]}")" --prune-incremental "$target" \
+  setsid -f bash "$(realpath "${BASH_SOURCE[0]}")" --prune "$target" \
     >/dev/null 2>&1 </dev/null || true
 fi
 printf '%s\n' "$target"
