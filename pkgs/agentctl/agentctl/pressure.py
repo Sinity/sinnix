@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .run import _systemctl, unit_for, unit_pool
+from .stop_evidence import pressure_stop
 
 # Names another PSI directory, for tests.
 DIRECTORY_VARIABLE = "AGENTCTL_PSI_DIR"
@@ -189,6 +190,8 @@ class WaitReport:
             if job.get("wait_timed_out")
             else outcome.get("outcome") or job.get("phase")
         )
+        if end and pressure_stop(outcome, end.timestamp()):
+            state = "stopped by host memory pressure (retry when pressure clears)"
         detail = f", first failure {first[:200]}" if first else ""
         sys.stdout.flush()
         print(

@@ -15,11 +15,17 @@ import sys
 import tempfile
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from datetime import datetime
+from io import StringIO
 from pathlib import Path
 
 from compression import zstd
+
+if __package__:
+    from . import devloop_analysis as analysis
+else:
+    import devloop_analysis as analysis
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources(path TEXT PRIMARY KEY,identity TEXT,offset INTEGER,bytes INTEGER);
@@ -28,6 +34,13 @@ CREATE TABLE IF NOT EXISTS runs(
  id TEXT PRIMARY KEY,source TEXT NOT NULL,project TEXT,operation TEXT,status TEXT,
  started REAL,seconds REAL,job TEXT,attempt INTEGER,task INTEGER,session TEXT,
  revision TEXT,queue_s REAL,admission_s REAL,pool TEXT,context TEXT,origin TEXT);
+CREATE TABLE IF NOT EXISTS diagnostics(
+ run TEXT, signature TEXT, level TEXT, code TEXT, package TEXT, file TEXT, line INTEGER,
+ message TEXT, occurrences INTEGER, PRIMARY KEY(run,signature));
+CREATE TABLE IF NOT EXISTS eta_samples(
+ run TEXT, position INTEGER, phase TEXT, seconds REAL, sampled REAL, PRIMARY KEY(run,position));
+CREATE INDEX IF NOT EXISTS cohorts ON runs(project,source,operation,started);
+CREATE INDEX IF NOT EXISTS tasks ON runs(task);
 CREATE INDEX IF NOT EXISTS jobs ON runs(job,attempt);
 CREATE INDEX IF NOT EXISTS chronology ON runs(source,started);
 CREATE TABLE IF NOT EXISTS units(
@@ -81,7 +94,7 @@ def put(db, ident, source, project, operation, status, origin, **fields):
         f"{k}=coalesce(excluded.{k},runs.{k})" for k in fields if k != "id"
     )
     db.execute(
-        f"insert into runs({names}) values({','.join('?'*len(fields))}) on conflict(id) do update set {updates}",
+        f"insert into runs({names}) values({','.join('?' * len(fields))}) on conflict(id) do update set {updates}",
         tuple(fields.values()),
     )
     return ident
@@ -267,7 +280,8 @@ def devkit(db, path):
     with closing(readonly(path)) as src:
         src.execute("begin")
         high = db.execute(
-            "select offset from sources where path=?", (str(path),)
+            "select offset from sources where identity='devkit2' and path=?",
+            (str(path),),
         ).fetchone()
         last = high[0] if high else 0
         pending = [
@@ -276,6 +290,10 @@ def devkit(db, path):
                 "select id from runs where source='devkit' and status='running'"
             )
         ]
+        tables = {
+            r[0]
+            for r in src.execute("select name from sqlite_master where type='table'")
+        }
         boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         for r in src.execute(
             "select * from runs where id>? or id in (select value from json_each(?)) order by id",
@@ -312,9 +330,19 @@ def devkit(db, path):
                 revision=r["head"],
                 context={
                     k: r[k]
-                    for k in ("dirty", "git_tree", "args", "toolchain", "checkout")
+                    for k in (
+                        "dirty",
+                        "git_tree",
+                        "args",
+                        "toolchain",
+                        "checkout",
+                        "failure",
+                        "observation_error",
+                    )
+                    if k in r.keys()
                 },
             )
+            analysis.devkit_details(db, src, tables, r["id"], ident)
             for s in src.execute("select * from stages where run=?", (r["id"],)):
                 metric(
                     db,
@@ -324,7 +352,7 @@ def devkit(db, path):
                     position=s["position"],
                 )
         db.execute(
-            "replace into sources values(?,?,?,?)", (str(path), "devkit", last, None)
+            "replace into sources values(?,?,?,?)", (str(path), "devkit2", last, None)
         )
 
 
@@ -362,7 +390,14 @@ def old_sinex(db, path):
                 ident = "xtask:" + key(
                     [r["started_at"], r["cwd"], r["command"], r["args_json"]]
                 )
-                if db.execute("select 1 from runs where id=?", (ident,)).fetchone():
+                prior = db.execute(
+                    "select origin,status from runs where id=?", (ident,)
+                ).fetchone()
+                if (
+                    prior
+                    and prior[0] != str(path)
+                    and not (prior[1] == "running" and r["status"] != "running")
+                ):
                     continue
                 ids[r["id"]] = put(
                     db,
@@ -379,9 +414,11 @@ def old_sinex(db, path):
                     context={
                         k: r[k]
                         for k in r.keys()
-                        if k not in ("output",) and r[k] is not None
+                        if k not in ("output", "stdout_content", "stderr_content")
+                        and r[k] is not None
                     },
                 )
+            analysis.legacy_details(db, src, tables, ids)
             for t in src.execute(
                 "select invocation_id,stage_name,duration_secs,id from stage_timings not indexed"
             ):
@@ -430,6 +467,8 @@ def gate(db, ident, log):
             if m := re.match(r"gate: selected (\d+) registry units", msg):
                 selection = "registry"
                 metric(db, ident, "registry units selected", int(m[1]), "units")
+            elif m := re.match(r"gate: saved (\d+) dependency units", msg):
+                metric(db, ident, "dependency units saved", int(m[1]), "units")
             elif msg == "gate: restored dependency units":
                 if selection == "unobserved":
                     selection = "full"
@@ -644,6 +683,8 @@ def agent(db, root, row, archive=None):
             queue_s=start - queued if n == 1 and start and queued else None,
         )
         for name, unit in [
+            ("exclusion_seconds", "s"),
+            ("preparation_seconds", "s"),
             ("cpu_usage_nsec", "ns"),
             ("memory_peak_mib", "MiB"),
             ("io_read_bytes", "bytes"),
@@ -660,7 +701,9 @@ def agent(db, root, row, archive=None):
                     tail,
                 )
             ):
-                for label, v in zip(("hits", "misses", "uncacheable"), m.groups()):
+                for label, v in zip(
+                    ("hits", "misses", "uncacheable"), m.groups(), strict=True
+                ):
                     metric(db, ident, "shared cache " + label, int(v), "requests", pos)
             for pos, m in enumerate(
                 re.finditer(
@@ -671,6 +714,7 @@ def agent(db, root, row, archive=None):
                 for label, v in zip(
                     ("checkout and seed", "shell and cargo", "seed publication"),
                     m.groups(),
+                    strict=True,
                 ):
                     metric(db, ident, label, float(v), position=pos)
 
@@ -783,6 +827,8 @@ def refresh(db, paths):
             st = path.stat()
             wal = Path(str(path) + "-wal")
             identity = f"{st.st_ino}/{st.st_mtime_ns}/{wal.stat().st_mtime_ns if wal.exists() else 0}"
+            if path.name.endswith("xtask-history.db"):
+                identity = "legacy2/" + identity
             if db.execute(
                 "select 1 from sources where path=? and identity=?",
                 (str(path), identity),
@@ -1047,7 +1093,11 @@ def trace_cargo(state, project, command):
 
 
 def github(endpoint):
-    return json.loads(subprocess.check_output(["gh", "api", endpoint], timeout=90))
+    return json.loads(
+        subprocess.check_output(
+            ["gh", "api", endpoint], timeout=90, stderr=subprocess.PIPE
+        )
+    )
 
 
 def ci_row(db, project, r):
@@ -1246,9 +1296,22 @@ def compare(db, a, b):
     )
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
 def main():
+
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    p = argparse.ArgumentParser(description=__doc__)
+    p = Parser(
+        prog="devloop",
+        description="Inspect private development history. Start with profile --task ID or history --limit 5.",
+        allow_abbrev=False,
+    )
+    p.add_argument(
+        "--agent", action="store_true", help="one bounded JSON document, also on errors"
+    )
     p.add_argument("--db", type=Path, default=state / "devloop/history.sqlite")
     p.add_argument("--csv", action="store_true")
     verbs = p.add_subparsers(dest="verb", required=True)
@@ -1298,7 +1361,23 @@ def main():
     ).add_argument("run")
     verbs.add_parser("compare").add_argument("runs", nargs=2)
     verbs.add_parser("tests").add_argument("number", type=int)
+    for verb, help_text in (
+        ("profile", "job, nested commands, measured stages, resources and gaps"),
+        ("eta", "prior phase quantiles and chronological backtest"),
+        ("trend", "timing and diagnostic changes against previous successes"),
+    ):
+        parser = verbs.add_parser(verb, help=help_text)
+        target = parser.add_mutually_exclusive_group(required=True)
+        target.add_argument("run", nargs="?", help="stable run ID, such as devkit:17")
+        target.add_argument("--task", type=int, help="AgentCTL task number")
+    verbs.add_parser(
+        "cost", help="repeat candidates after a successful matching scope and tree"
+    ).add_argument("--project", required=True)
     args = p.parse_args()
+    if args.agent and (args.csv or args.verb == "trace"):
+        p.error("Use the local CLI for CSV export or compiler tracing")
+    if args.agent and args.verb == "history" and not 1 <= args.limit <= 30:
+        p.error("agent history limit must be 1 through 30")
     if args.verb == "trace":
         sys.exit(trace_cargo(state, args.project, args.command))
     if args.verb == "ci-steps":
@@ -1331,10 +1410,24 @@ def main():
         return
     with closing(readonly(args.db)) as db:
         db.set_authorizer(
-            lambda action, *_: sqlite3.SQLITE_DENY
-            if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_PRAGMA)
-            else sqlite3.SQLITE_OK
+            lambda action, *_: (
+                sqlite3.SQLITE_DENY
+                if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_PRAGMA)
+                else sqlite3.SQLITE_OK
+            )
         )
+        if args.verb in ("profile", "trend", "eta"):
+            target = analysis.resolve(db, args)
+            data = (
+                analysis.profile(db, target)
+                if args.verb == "profile"
+                else analysis.analysis(db, target, args.verb)
+            )
+            print(json.dumps(data, allow_nan=False))
+            return
+        if args.verb == "cost":
+            print(json.dumps(analysis.cost(db, args.project)))
+            return
         if args.verb == "query":
             rows = db.execute(args.sql)
         elif args.verb == "history":
@@ -1386,7 +1479,10 @@ def main():
                 "compare produces heterogeneous JSON records. Use query for a flat CSV."
             )
         writer = None
-        for row in rows:
+        for index, row in enumerate(rows):
+            if args.agent and index >= 30:
+                print(json.dumps({"_truncated": True}))
+                break
             if args.csv:
                 if writer is None:
                     writer = csv.DictWriter(sys.stdout, fieldnames=row.keys())
@@ -1396,5 +1492,57 @@ def main():
                 print(json.dumps(dict(row), ensure_ascii=False))
 
 
+def agent_main():
+    # Keep one parseable document even if the verb fails after producing rows.
+    envelope = {"schema": "devloop.v1", "ok": True, "truncated": False}
+    output = StringIO()
+    try:
+        try:
+            with redirect_stdout(output):
+                main()
+        except SystemExit as exc:
+            if exc.code:
+                raise
+            envelope["help"] = output.getvalue()[:5000]
+        else:
+            rows = []
+            for line in output.getvalue().splitlines():
+                item = json.loads(line)
+                if item == {"_truncated": True}:
+                    envelope["truncated"] = True
+                    break
+                if len(json.dumps([*rows, item], allow_nan=False)) > 14000:
+                    envelope["truncated"] = True
+                    if not rows:
+                        raise ValueError(
+                            "record exceeds agent budget. Use profile or a narrower query"
+                        )
+                    break
+                rows.append(item)
+            envelope["rows"] = rows
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OSError,
+        sqlite3.Error,
+        subprocess.SubprocessError,
+        OverflowError,
+    ) as error:
+        envelope.update(
+            ok=False,
+            error={"kind": type(error).__name__, "message": str(error)[:450]},
+            next=analysis.command("history", "--limit", 5),
+        )
+    print(json.dumps(envelope, allow_nan=False))
+    return 0 if envelope["ok"] else 2
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--agent"]:
+        sys.exit(agent_main())
+    try:
+        main()
+    except (ValueError, sqlite3.Error, OSError) as exc:
+        sys.exit(str(exc))

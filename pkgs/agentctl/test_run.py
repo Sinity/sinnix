@@ -2821,4 +2821,15 @@ def test_bounded_probe_overlaps_exclusive_run(
         assert main([str(launch)]) == 0
     assert "RuntimeMaxSec=30" in fake_systemd.run_argv()
     assert outcome_of(tmp_path)["measurement_role"] == "independent"
-    assert all(n >= 0 for n in outcome_of(tmp_path)["host_stall_usec"].values())
+    result = outcome_of(tmp_path)
+    assert all(n >= 0 for n in result["host_stall_usec"].values())
+    assert result["exclusion_seconds"] >= 0
+    assert result["preparation_seconds"] >= 0
+    assert (
+        abs(
+            result["admission_seconds"]
+            - result["exclusion_seconds"]
+            - result["preparation_seconds"]
+        )
+        < 2e-6
+    )

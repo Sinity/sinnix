@@ -332,5 +332,5 @@ exec = ["nix", "develop", ".#skwir-prep", "--command", "python3", "scripts/tests
 
 [operations.devloop]
 description = "Refresh or query private development timings and evidence"
-exec = ["python3", "pkgs/agentctl/agentctl/devloop.py"]
+exec = ["python3", "pkgs/agentctl/agentctl/devloop.py", "--agent"]
 arguments = "required"

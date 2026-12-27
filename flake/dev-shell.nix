@@ -221,25 +221,29 @@
           # host; Nix 2.35+ computes `.path` lazily, so archive it on demand if
           # not yet materialized in the store.
           unset SINNIX_DEV_SHELL_FLAKE SINNIX_DEV_SHELL_REV SINNIX_DEV_SHELL_SOURCE
-          ${resolveFlakeDir}
-          _sinnix_shell_root="$_flake_dir"
-          if ! _sinnix_source_metadata=$(${nix} flake metadata --json --no-write-lock-file "$_sinnix_shell_root"); then
-            echo "sinnix: cannot capture devshell source" >&2
-            exit 69
-          fi
-          SINNIX_DEV_SHELL_SOURCE="$(printf '%s' "$_sinnix_source_metadata" | ${pkgs.jq}/bin/jq -er '.path')" || exit 69
-          SINNIX_DEV_SHELL_REV="$(printf '%s' "$_sinnix_source_metadata" | ${pkgs.jq}/bin/jq -er '.revision // .dirtyRevision // "unknown"')" || exit 69
-          if [ ! -f "$SINNIX_DEV_SHELL_SOURCE/flake.nix" ]; then
-            if ! ${nix} flake archive --json --no-write-lock-file "$_sinnix_shell_root" >/dev/null || [ ! -f "$SINNIX_DEV_SHELL_SOURCE/flake.nix" ]; then
-              echo "sinnix: cannot materialize devshell source: $SINNIX_DEV_SHELL_SOURCE" >&2
+          # History queries need the tools, not an activation snapshot. Avoid
+          # archiving the checkout and emitting Nix lock notices into job JSON.
+          if [[ ''${AGENTCTL_OPERATION-} != devloop ]]; then
+            ${resolveFlakeDir}
+            _sinnix_shell_root="$_flake_dir"
+            if ! _sinnix_source_metadata=$(${nix} flake metadata --json --no-write-lock-file "$_sinnix_shell_root"); then
+              echo "sinnix: cannot capture devshell source" >&2
               exit 69
             fi
+            SINNIX_DEV_SHELL_SOURCE="$(printf '%s' "$_sinnix_source_metadata" | ${pkgs.jq}/bin/jq -er '.path')" || exit 69
+            SINNIX_DEV_SHELL_REV="$(printf '%s' "$_sinnix_source_metadata" | ${pkgs.jq}/bin/jq -er '.revision // .dirtyRevision // "unknown"')" || exit 69
+            if [ ! -f "$SINNIX_DEV_SHELL_SOURCE/flake.nix" ]; then
+              if ! ${nix} flake archive --json --no-write-lock-file "$_sinnix_shell_root" >/dev/null || [ ! -f "$SINNIX_DEV_SHELL_SOURCE/flake.nix" ]; then
+                echo "sinnix: cannot materialize devshell source: $SINNIX_DEV_SHELL_SOURCE" >&2
+                exit 69
+              fi
+            fi
+            export SINNIX_DEV_SHELL_SOURCE SINNIX_DEV_SHELL_REV
+            export SINNIX_DEV_SHELL_FLAKE="$_sinnix_shell_root"
+            unset _sinnix_source_metadata
           fi
-          export SINNIX_DEV_SHELL_SOURCE SINNIX_DEV_SHELL_REV
-          export SINNIX_DEV_SHELL_FLAKE="$_sinnix_shell_root"
-          unset _sinnix_source_metadata
-          # Keep command stdout usable for typed AgentCTL results.
-          {
+          # AgentCTL collects both streams. Only greet interactive shells.
+          if [[ $- == *i* ]]; then
             echo ""
             echo "NixOS Configuration Development Environment"
             echo ""
@@ -247,7 +251,7 @@
             echo ""
             echo "  Run 'help' for descriptions."
             echo ""
-          } >&2
+          fi >&2
         '';
       };
 

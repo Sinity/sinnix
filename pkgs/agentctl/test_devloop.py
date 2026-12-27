@@ -351,3 +351,131 @@ def test_ci_job_intervals_are_attempt_specific(db, monkeypatch):
         "job test [success]": 7,
         "job test / 1 build [success]": 5,
     }
+
+
+def test_machine_navigation_and_errors(db, tmp_path, monkeypatch, capsys):
+    import sys
+
+    def request(*args):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["devloop", "--agent", "--db", str(tmp_path / "index.sqlite"), *args],
+        )
+        status = flow.agent_main()
+        captured = capsys.readouterr()
+        assert not captured.err
+        result = json.loads(captured.out)
+        assert result["ok"] == (status == 0)
+        return result
+
+    flow.put(
+        db,
+        "job:j:1",
+        "agent",
+        "demo",
+        "gate",
+        "success",
+        "root",
+        task=7,
+        job="j",
+        seconds=10,
+        started=10,
+        attempt=1,
+        context={"host_stall_usec": {"cpu": 8}},
+    )
+    flow.put(
+        db,
+        "devkit:1",
+        "devkit",
+        "demo",
+        "check",
+        "passed",
+        "db",
+        job="j",
+        started=11,
+        seconds=7,
+    )
+    flow.metric(db, "devkit:1", "test build", 5)
+    flow.metric(db, "job:j:1", "exclusion_seconds", 1)
+    db.commit()
+    assert request("history", "--task", "7")["rows"][0]["id"] == "job:j:1"
+    result = request("profile", "--task", "7")["rows"][0]
+    assert result["nested"][0]["phase_seconds"] == {"test build": 5}
+    assert result["phase_seconds"]["exclusion_seconds"] == 1
+    assert "profile devkit:1" in result["next"][0]
+    assert request("profile", "--task", "oops")["error"]["kind"] == "ValueError"
+    assert not request("profile", "devkit:99")["ok"]
+    assert not request("query", "drop table runs")["ok"]
+    assert request(
+        "query", "select value from json_each(json_array(" + ",".join(["0"] * 31) + "))"
+    )["truncated"]
+
+
+def test_repeats_and_chronological_eta_exclude_concurrent_runs(db):
+    from agentctl import devloop_analysis as a
+
+    for i, (start, duration) in enumerate(
+        [(1, 30), (10, 4), (20, 8), (31, 12), (50, 11), (70, 100)]
+    ):
+        ident = f"xtask:{i}"
+        flow.put(
+            db,
+            ident,
+            "xtask",
+            "demo",
+            "check",
+            "success",
+            "fixture",
+            context={"tree_fingerprint": "tree", "scope_key": "lib"},
+            seconds=duration,
+            started=start,
+        )
+        db.execute(
+            "insert into eta_samples values(?,?,?,?,?)",
+            (ident, i, "compile", duration / 2, start + duration),
+        )
+    flow.put(
+        db,
+        "xtask:other",
+        "xtask",
+        "demo",
+        "check",
+        "success",
+        "fixture",
+        context={"tree_fingerprint": "tree", "scope_key": "other"},
+        started=60,
+        seconds=1,
+    )
+    target = db.execute("select * from history where id='xtask:5'").fetchone()
+    a.diagnostic(db, "xtask:4", "warning", "old", "pkg", "lib.rs", 1, "before")
+    a.diagnostic(db, "xtask:5", "error", "new", "pkg", "lib.rs", 2, "after")
+    eta = a.analysis(db, target, "eta")
+    assert eta["legacy_eta_samples"] == 5
+    assert eta["phases"]["compile"]["median_s"] == 5.5
+    assert eta["duration"]["backtest_n"] == 2
+    assert (
+        a.estimate([(1, 100, 99), (2, 3, 1), (4, 5, 3), (6, 7, 9)])["backtest_n"] == 0
+    )
+    trend = a.analysis(db, target, "trend")
+    assert trend["diagnostics"]["added"]["examples"][0]["code"] == "new"
+    assert trend["diagnostics"]["absent"]["n"] == 1
+    assert trend["deltas"][0]["above_p90"]
+    cost = a.cost(db, "demo")
+    assert cost["repeat_count"] == 4
+    assert cost["potential_avoided_run_seconds"] == [0, 131]
+
+
+def test_pressure_requires_exact_unit_and_automatic_relief(monkeypatch):
+    from types import SimpleNamespace
+
+    from agentctl import stop_evidence as stops
+
+    result = SimpleNamespace(
+        stdout="pressure memory=12\n  stopped unit.service 12 MiB\n", returncode=0
+    )
+    monkeypatch.setattr(stops.subprocess, "run", lambda *a, **kw: result)
+    assert stops.pressure_stop({"unit": "unit.service", "exit_code": 137}, 100)
+    assert not stops.pressure_stop({"unit": "unit", "exit_code": 137}, 100)
+    result.stdout = result.stdout.replace("pressure memory=12", "manual")
+    assert not stops.pressure_stop({"unit": "unit.service", "exit_code": 137}, 100)

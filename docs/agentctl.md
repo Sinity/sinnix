@@ -729,6 +729,54 @@ agentctl job start sinnix devloop --wait -- refresh
 agentctl job start sinnix devloop --wait -- history --source agent --limit 5
 ```
 
+For a short answer start with a task or stable run ID.
+
+```sh
+agentctl job start sinnix devloop --wait -- profile --task 42
+agentctl job start sinnix devloop --wait -- profile devkit:17
+agentctl job start sinnix devloop --wait -- trend devkit:17
+agentctl job start sinnix devloop --wait -- eta devkit:17
+agentctl job start sinnix devloop --wait -- cost --project sinex
+```
+
+The declared operation uses `--agent`. Through the gateway, call
+`operations.run` with checkout project `sinnix`, operation `devloop` and
+`operation_args` such as `["profile","--task","42"]`. Wait for that task,
+then read `jobs.logs` from offset zero with at least 16384 bytes. Parse
+`content` as one `devloop.v1` JSON document, including on command failure.
+Check `ok`, `truncated` and either `rows` or `error.kind` and `error.message`.
+The command returns at most 30 rows within a 14 KB data budget. For larger
+exports use the direct CLI. Launch and infrastructure failures are separate
+from command results. For a task lookup, use the observed attempt ID and
+follow `nested[].id` or the proposed `next` commands. A job ID can span
+retries. Where multiple attempts exist, only time-matched children appear.
+
+A profile shows native stage names in seconds, available counters, host
+stalls and incomplete evidence. Admission includes exclusion acquisition
+and other preparation. Old receipts cannot split these. A listing stage
+covers the interval before the first test after building. Earlier producers
+included it in test time. A restored seed says which inputs were available.
+Cargo freshness, compiler invocation, incremental reuse and shared sccache
+requests are different observations. Zero shared requests can accompany a
+long build. Exit 137 alone cannot identify pressure relief. A matching
+automatic stop in the pressure service journal establishes the reason.
+
+`trend` compares with prior successes and reports diagnostic signatures
+added or absent since the last one. A signature includes package, file,
+severity, code and diagnostic text. Line movement alone is ignored.
+A duration above the historical 90th percentile is a candidate for
+investigation. Check the flags, overlapping work and input differences.
+`eta` reports medians and empirical quantiles over up to 60 previous
+matching completions, plus mean absolute error against later observations
+using only runs finished by each prediction point. It needs three earlier
+completions to score a prediction. Historical ETA samples take precedence
+over duplicate stage durations. Counts differ by phase. Never sum them.
+`cost` bounds candidate repeat time between zero and the combined durations
+of later runs with the same recorded tree and scope after a successful
+completion. That upper bound includes deliberate repeats. It cannot
+establish avoidable wall time. Missing keys and dirty devkit trees are
+excluded.
+
 Agents can pass the same arguments through the declared operation. For
 interactive reads and local export use the same Python 3.14 entry point
 in the checkout. The default database is `$XDG_STATE_HOME/devloop/history.sqlite`

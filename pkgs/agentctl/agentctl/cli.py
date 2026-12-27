@@ -864,6 +864,8 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         except PueueError as error:
             job["queue_unavailable"] = str(error)
         out.read(job, out.job_text(job))
+        if not out.as_json and job.get("terminal") and job.get("phase") == "failed":
+            pressure.WaitReport(config).finish(job, _report_failure(config, job))
         return EXIT_OK
     if verb == "logs":
         page = job_queries.read_job_artifact(

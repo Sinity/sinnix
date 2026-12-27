@@ -934,6 +934,7 @@ class _Admission:
     role: str
     nested: bool
     admitted: bool
+    exclusion_seconds: float
 
 
 @contextmanager
@@ -978,6 +979,7 @@ def _admit(
         # Job views show it as waiting, for this, until the command starts.
         waiting.set(text.removeprefix("agentctl: "))
 
+    lock_start = time.monotonic()
     with exclusion.held(
         role,
         cancelled=lambda: _marker_targets(marker, launch["attempt"]),
@@ -986,7 +988,9 @@ def _admit(
         drain_seconds=lambda: _running_work_drains_in(config),
         expected_seconds=expected_seconds,
     ) as admitted:
-        yield _Admission(start, role, nested, bool(admitted))
+        yield _Admission(
+            start, role, nested, bool(admitted), time.monotonic() - lock_start
+        )
 
 
 @contextmanager
@@ -1404,6 +1408,10 @@ def _run(
     else:
         admission_seconds = time.monotonic() - admission_start
     record["admission_seconds"] = round(admission_seconds, 6)
+    record["exclusion_seconds"] = round(admission.exclusion_seconds, 6)
+    record["preparation_seconds"] = round(
+        admission_seconds - admission.exclusion_seconds, 6
+    )
     record["measurement_role"] = role
     record["host_stall_usec"] = {
         name: total - pressure[name]
