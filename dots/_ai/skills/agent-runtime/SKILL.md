@@ -67,6 +67,9 @@ What these outputs do not say:
 - nextest exit status 4 means that no test matched. Check the target first:
   `--lib` leaves out tests in a binary or under `tests/`. Status 101 is a
   build failure, and `history failures` lists no tests for either.
+- Exit 137 with a log that just stops is usually the host reclaiming memory,
+  not a result. `journalctl --user -u sinnix-pressure --since TIME` names the
+  stopped job. If it is there, `agentctl job retry N` instead of debugging.
 - The compiler cache line counts requests to the shared server, from every
   build on the host. `0 hits, 0 misses` does not mean nothing was compiled:
   incremental builds bypass the server and still show a long `test build`.
