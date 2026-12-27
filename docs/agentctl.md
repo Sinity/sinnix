@@ -777,7 +777,9 @@ from command results. For a task lookup, use the observed attempt ID and
 follow `nested[].id` or the proposed `next` commands. A job ID can span
 retries. Where multiple attempts exist, only time-matched children appear.
 
-A profile shows native stage names in seconds, available counters, host
+A profile starts with `over_usual`: the phases furthest above their median in
+comparable earlier successes, for the longest nested command. It is null with
+fewer than five. A profile shows native stage names in seconds, available counters, host
 stalls and incomplete evidence. Admission includes exclusion acquisition
 and other preparation. Old receipts cannot split these. A listing stage
 covers the interval before the first test after building. Earlier producers

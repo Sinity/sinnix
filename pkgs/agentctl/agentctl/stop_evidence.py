@@ -22,7 +22,9 @@ def pressure_stop(outcome, ended):
                 "cat",
             ],
             capture_output=True,
-            timeout=3,
+            # An uncached journal took over 3 s, and a host short of memory
+            # is when this is asked. Only exit 137 pays for it.
+            timeout=20,
             text=True,
             errors="replace",
         )

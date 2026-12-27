@@ -697,3 +697,33 @@ def test_profile_imports_a_job_that_just_finished(tmp_path, monkeypatch, capsys)
     assert profile()["rows"][0]["status"] == "success"
     # An index named by the caller is never written to.
     assert profile("--db", str(other))["error"]["kind"] == "UnknownRun"
+
+
+def test_profile_names_the_phases_over_their_usual_time(db):
+    from agentctl import devloop_analysis as analysis
+
+    def run(number, build, test):
+        ident = f"devkit:{number}"
+        flow.put(
+            db, ident, "devkit", "sinex", "test", "passed", "", started=number * 1000,
+            seconds=build + test, context={"args": "same"},
+        )  # fmt: skip
+        for name, value in (("test build", build), ("test", test)):
+            flow.metric(db, ident, name, value, "s")
+        return db.execute("select * from history where id=?", (ident,)).fetchone()
+
+    for number in range(1, 5):
+        early = run(number, 10, 20)
+    assert analysis.profile(db, early)["over_usual"] is None
+    run(5, 10, 20)
+    run(6, 10, 20)
+    late = run(7, 90, 20)
+    analysis.diagnostic(db, "devkit:7", "error", "E1", "pkg", "lib.rs", 1, "broken")
+    data = analysis.profile(db, late)
+    assert "broken" in json.dumps(data)
+    found = data["over_usual"]
+    assert found["n"] == 6
+    assert {"phase": "test build", "seconds": 90, "usual_s": 10, "above_p90": True} in (
+        found["phases"]
+    )
+    assert "test" not in {row["phase"] for row in found["phases"]}

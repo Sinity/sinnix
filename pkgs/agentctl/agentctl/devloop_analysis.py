@@ -187,7 +187,7 @@ def diag(db, ident):
 def compact_diagnostic(item):
     return {
         k: str(v)[:180] if isinstance(v, str) else v
-        for k, v in item.items()
+        for k, v in dict(item).items()
         if k not in ("run",)
     }
 
@@ -315,9 +315,34 @@ def details(db, row):
     return result
 
 
+def over_usual(db, row):
+    """The phases furthest above their usual time, for a run with a baseline."""
+    if row["started"] is None or row["seconds"] is None:
+        return None
+    found = analysis(db, row, "trend")
+    if found["n"] < 5:
+        return None
+    return {
+        "run": row["id"],
+        "n": found["n"],
+        "phases": [
+            {
+                "phase": d["phase"],
+                "seconds": round(d["actual_s"], 1),
+                "usual_s": round(d["actual_s"] - d["delta_s"], 1),
+                "above_p90": d["above_p90"],
+            }
+            for d in found["deltas"]
+            if d["delta_s"] >= 1
+        ][:4],
+    }
+
+
 def profile(db, row):
     nested = children(db, row)
-    data = details(db, row)
+    # A job's own phases only wrap the command, so compare the longest command.
+    inner = max(nested, key=lambda r: r["seconds"] or 0, default=row)
+    data = {"over_usual": over_usual(db, inner), **details(db, row)}
     if (
         row["source"] == "agent"
         and db.execute(
