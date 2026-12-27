@@ -2,6 +2,7 @@
 # Provably fails when: the OCR helper acts on a cancelled (empty) selection,
 # or the scratchpad toggle stops showing/hiding or cold-launching its app.
 set -euo pipefail
+. "${NO_LIVE_DESKTOP:?run this test through its Nix check}"
 
 ocr_helper=$1
 toggle_helper=$2

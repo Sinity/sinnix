@@ -26,6 +26,17 @@
             chmod +x "$hypr" "$keyboard"
             patchShebangs "$hypr" "$keyboard"
             shellcheck -S warning "$hypr" "$keyboard"
+            export NO_LIVE_DESKTOP=${./no-live-desktop.sh}
+            # A reachable real tool stops the test before it runs any helper.
+            mkdir real
+            ln -s ${pkgs.coreutils}/bin/true real/wtype
+            if PATH="$PWD/real:$PATH" ${pkgs.bash}/bin/bash ${./hyprland-lua-tools.sh} \
+              "$chrome" "$hypr" "$keyboard" 2>refusal; then
+              echo "the test ran with a real wtype on PATH" >&2
+              exit 1
+            fi
+            grep -F "a real wtype is on PATH" refusal
+            test ! -e "$TMPDIR/bin"
             ${pkgs.bash}/bin/bash ${./hyprland-lua-tools.sh} "$chrome" "$hypr" "$keyboard"
             touch "$out"
           '';

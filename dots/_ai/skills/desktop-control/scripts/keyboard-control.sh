@@ -122,6 +122,16 @@ resolve_keyname() {
   esac
 }
 
+# Set modifiers to wtype's arguments for them: -M presses, -m releases.
+modifier_args() {
+  local flag="$1" name
+  shift
+  modifiers=()
+  for name in "$@"; do
+    modifiers+=("$flag" "${name,,}")
+  done
+}
+
 # ── Commands ───────────────────────────────────────────────────────────
 
 cmd="${1:-}"
@@ -244,15 +254,10 @@ key)
   fi
 
   if wt=$(find_wtype 2>/dev/null); then
-    args=()
-    for m in "${mods[@]}"; do
-      args+=(-M "${m,,}")
-    done
-    args+=(-k "$keyname")
-    for m in "${mods[@]}"; do
-      args+=(-m "${m,,}")
-    done
-    "$wt" "${args[@]}"
+    modifier_args -M "${mods[@]}"
+    args=("${modifiers[@]}" -k "$keyname")
+    modifier_args -m "${mods[@]}"
+    "$wt" "${args[@]}" "${modifiers[@]}"
   else
     # Fallback via hyprctl sendshortcut is only reliable for single-key
     need_cmd hyprctl
@@ -302,15 +307,10 @@ shortcut)
   fi
 
   if wt=$(find_wtype 2>/dev/null); then
-    args=()
-    for m in "${mods[@]}"; do
-      args+=(-M "${m,,}")
-    done
-    args+=(-k "$keyname")
-    for m in "${mods[@]}"; do
-      args+=(-m "${m,,}")
-    done
-    "$wt" "${args[@]}"
+    modifier_args -M "${mods[@]}"
+    args=("${modifiers[@]}" -k "$keyname")
+    modifier_args -m "${mods[@]}"
+    "$wt" "${args[@]}" "${modifiers[@]}"
   else
     need_cmd hyprctl
     need_cmd jq
@@ -349,12 +349,8 @@ press)
   keyname=$(resolve_keyname "$keyname")
 
   if wt=$(find_wtype 2>/dev/null); then
-    args=()
-    for m in "${mods[@]}"; do
-      args+=(-M "${m,,}")
-    done
-    args+=(-P "$keyname")
-    "$wt" "${args[@]}"
+    modifier_args -M "${mods[@]}"
+    "$wt" "${modifiers[@]}" -P "$keyname"
   else
     echo "press/release requires wtype; not available" >&2
     exit 1
@@ -387,12 +383,8 @@ release)
   keyname=$(resolve_keyname "$keyname")
 
   if wt=$(find_wtype 2>/dev/null); then
-    args=()
-    args+=(-p "$keyname")
-    for m in "${mods[@]}"; do
-      args+=(-m "${m,,}")
-    done
-    "$wt" "${args[@]}"
+    modifier_args -m "${mods[@]}"
+    "$wt" -p "$keyname" "${modifiers[@]}"
   else
     echo "press/release requires wtype; not available" >&2
     exit 1

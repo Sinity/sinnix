@@ -32,6 +32,25 @@ Examples:
 USAGE
 }
 
+# The options await and send-await share. Sets consumed to the arguments read.
+wait_option() {
+  consumed=2
+  case "$1" in
+  --timeout-sec) timeout_sec="${2:?missing timeout}" ;;
+  --interval-sec) interval_sec="${2:?missing interval}" ;;
+  --extent) extent="${2:?missing extent}" ;;
+  --out) out_file="${2:?missing out file}" ;;
+  --ansi)
+    ansi=1
+    consumed=1
+    ;;
+  *)
+    echo "unknown arg: $1" >&2
+    exit 2
+    ;;
+  esac
+}
+
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || {
     echo "missing dependency: $1" >&2
@@ -503,29 +522,9 @@ await)
       pattern="${2:?missing pattern}"
       shift 2
       ;;
-    --timeout-sec)
-      timeout_sec="${2:?missing timeout}"
-      shift 2
-      ;;
-    --interval-sec)
-      interval_sec="${2:?missing interval}"
-      shift 2
-      ;;
-    --extent)
-      extent="${2:?missing extent}"
-      shift 2
-      ;;
-    --ansi)
-      ansi=1
-      shift
-      ;;
-    --out)
-      out_file="${2:?missing out file}"
-      shift 2
-      ;;
     *)
-      echo "unknown arg: $1" >&2
-      exit 2
+      wait_option "$@"
+      shift "$consumed"
       ;;
     esac
   done
@@ -572,29 +571,9 @@ send-await)
       bracketed=1
       shift
       ;;
-    --timeout-sec)
-      timeout_sec="${2:?missing timeout}"
-      shift 2
-      ;;
-    --interval-sec)
-      interval_sec="${2:?missing interval}"
-      shift 2
-      ;;
-    --extent)
-      extent="${2:?missing extent}"
-      shift 2
-      ;;
-    --ansi)
-      ansi=1
-      shift
-      ;;
-    --out)
-      out_file="${2:?missing out file}"
-      shift 2
-      ;;
     *)
-      echo "unknown arg: $1" >&2
-      exit 2
+      wait_option "$@"
+      shift "$consumed"
       ;;
     esac
   done

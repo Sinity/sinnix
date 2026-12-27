@@ -4,6 +4,7 @@
 # by making is_descendant_of always true), targets a non-kitty focused window,
 # or stops falling back to a fresh terminal when it cannot resolve one.
 set -euo pipefail
+. "${NO_LIVE_DESKTOP:?run this test through its Nix check}"
 
 helper="$1"
 test_root="$(mktemp -d)"

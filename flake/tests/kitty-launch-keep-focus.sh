@@ -3,6 +3,7 @@
 # OS window, or does not restore the previously focused Hyprland window after
 # Kitty's existing OS window is activated.
 set -euo pipefail
+. "${NO_LIVE_DESKTOP:?run this test through its Nix check}"
 
 helper="$1"
 test_root="$(mktemp -d)"
@@ -56,6 +57,8 @@ if [[ ${*: -1} == ls ]]; then
   fi
 elif [[ $* == *launch* ]]; then
   printf '42\n'
+elif [[ $* == *get-text* ]]; then
+  printf 'ready\n'
 fi
 EOF
 
@@ -67,7 +70,6 @@ done
 export PATH="$test_root/bin:$PATH"
 export XDG_RUNTIME_DIR="$test_root/runtime"
 export USER=test
-unset KITTY_LISTEN_ON KITTY_PID KITTY_WINDOW_ID
 mkdir -p "$test_root/runtime"
 export KITTY_TEST_LOG="$test_root/kitty.log"
 export HYPR_LOG="$test_root/hypr.log"
@@ -120,3 +122,21 @@ if HYPR_TEST_MODE=unavailable "$helper" launch --type tab >"$test_root/stdout" 2
   exit 1
 fi
 ! grep -q -- ' launch ' "$KITTY_TEST_LOG"
+
+# await and send-await take the same waiting options but default to a
+# different extent; each still refuses the options that belong to neither.
+: >"$KITTY_TEST_LOG"
+"$helper" await --match id:9 --pattern ready --timeout-sec 1 --interval-sec 0.1 --extent screen --ansi --out "$test_root/await.txt"
+grep -F -- 'get-text --match id:9 --extent screen --ansi' "$KITTY_TEST_LOG"
+grep -Fx ready "$test_root/await.txt"
+: >"$KITTY_TEST_LOG"
+"$helper" await --match id:9 --pattern ready
+"$helper" send-await --match id:9 --text harmless --pattern ready
+grep -F -- 'get-text' "$KITTY_TEST_LOG" | sed 's/.*--extent //' >"$test_root/extents"
+printf 'all\nlast_cmd_output\n' | cmp - "$test_root/extents"
+for command in await send-await; do
+  status=0
+  "$helper" "$command" --match id:9 --pattern ready --nope 2>"$test_root/stderr" || status=$?
+  test "$status" -eq 2
+  grep -Fx 'unknown arg: --nope' "$test_root/stderr"
+done

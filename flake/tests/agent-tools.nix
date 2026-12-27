@@ -1111,6 +1111,7 @@ in
             cp ${../../dots/_ai/skills/desktop-control/scripts/kitty-remote-control.sh} "$helper"
             chmod +x "$helper"
             patchShebangs "$helper"
+            export NO_LIVE_DESKTOP=${../../flake/tests/no-live-desktop.sh}
             ${pkgs.bash}/bin/bash ${../../flake/tests/kitty-agent-here.sh} "$helper"
             touch "$out"
           '';
@@ -1130,6 +1131,7 @@ in
             cp ${../../dots/_ai/skills/desktop-control/scripts/kitty-remote-control.sh} "$helper"
             chmod +x "$helper"
             patchShebangs "$helper"
+            export NO_LIVE_DESKTOP=${../../flake/tests/no-live-desktop.sh}
             ${pkgs.bash}/bin/bash ${../../flake/tests/kitty-launch-keep-focus.sh} "$helper"
             touch "$out"
           '';
@@ -1234,6 +1236,7 @@ in
             cp ${../../scripts/toggle-scratch} "$toggle"
             chmod +x "$ocr" "$toggle"
             patchShebangs "$ocr" "$toggle"
+            export NO_LIVE_DESKTOP=${../../flake/tests/no-live-desktop.sh}
             ${pkgs.bash}/bin/bash ${../../flake/tests/desktop-capture.sh} "$ocr" "$toggle"
             touch "$out"
           '';
