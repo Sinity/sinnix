@@ -171,10 +171,10 @@
     ollama.enable = true; # local LLM/VLM hub
     litellm.enable = true; # Anthropic/OpenAI gateway
     open-webui.enable = true; # chat/RAG/voice frontend
-    # llama-server :8081 serving the local reranker (/v1/rerank — an API ollama
-    # does not provide). 0.6b Q8, bounded ctx-size (see
-    # modules/services/llama-cpp.nix); the 4B Q4 GGUF sits on disk as the
-    # quality-tier swap. gpuLayers = 0 is not zero VRAM: the CUDA-linked binary
+    # llama-server :8081 serving the local reranker, scored through
+    # `sinnix ai rerank`. 0.6b Q8 with a bounded context (see
+    # flake/data/local-models.nix); the 4B Q4 GGUF stays on disk for
+    # comparison and batch use. gpuLayers = 0 is not zero VRAM: the CUDA-linked binary
     # still holds a few hundred MiB of context/compute-buffer even with
     # --n-gpu-layers 0, released on exit. Socket-activated on demand but
     # deliberately outside the gpu-inference admission mesh
