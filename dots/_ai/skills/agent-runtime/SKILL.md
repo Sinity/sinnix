@@ -48,6 +48,7 @@ real check failure from the receipt instead of sleeping and resubmitting.
 | Did this test fail before, or is it flaky? | `cargo xtask history first-failing BINARY TEST --all-checkouts` and `history intermittent --all-checkouts` |
 | Which stage took the time, and what ran beside it? | `agentctl devloop profile --task N`, or `profile devkit:RUN` for the stages of one xtask run |
 | Is it slower than before? | `agentctl devloop trend --task N`, or `trend devkit:RUN`. It compares earlier successes with the same arguments. `n: 0` means no comparable run, not no regression, and a duration above p90 is a candidate to check, not a finding. |
+| Do agents read this evidence, and did a change to it help? | `agentctl devloop adoption --since 7d`, with `--split TIME` for before and after. Report counts with their denominators, and keep `unknown` and `open` apart from `none`. |
 
 `agentctl devloop` reads a local index without a queue. Each answer is one
 JSON document: `ok`, `rows` or `error`, and the `next`

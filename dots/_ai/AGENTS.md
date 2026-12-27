@@ -100,6 +100,7 @@ state in notes, wrappers or registries.
   - Job slow: `agentctl devloop profile --task N` names the phases over their
     usual time. `agentctl devloop trend --task N` compares earlier runs, and
     `agentctl devloop history --limit 5` finds a run.
+  - Whether agents use this evidence: `agentctl devloop adoption --since 2d`.
   - Job not starting: `agentctl job get N` gives the reason.
 - For large directories, stream matches with `find` or `rg`. A shell expands
   a glob in full before a downstream `head` or `timeout` can limit it.
