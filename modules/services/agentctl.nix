@@ -196,10 +196,14 @@ mkServiceModule {
             sinex = [
               "gate_check"
               "check"
+              "focused"
+              "test"
             ];
             polylogue_sinex_common = [
               "gate_check"
               "check"
+              "focused"
+              "test"
             ];
           };
           operations = cfg.operations;
