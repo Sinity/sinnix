@@ -56,6 +56,17 @@ let
         hf "dean2155/Qwen3-Reranker-0.6B-Q8_0-GGUF" "02978cf14cb674789c5b2074d1c42df983962e56"
           "qwen3-reranker-0.6b-q8_0.gguf";
     };
+    # Kept for comparison and batch use on the GPU. No service loads it.
+    qwenReranker4 = {
+      store = "gguf";
+      file = "Qwen.Qwen3-Reranker-4B.Q4_K_M.gguf";
+      digest = "a100990620d27660e54ecb10c84a2f79f14a8aaf1ef70034de241f81ae90af88";
+      bytes = 2496713696;
+      license = "apache-2.0";
+      url =
+        hf "DevQuasar/Qwen.Qwen3-Reranker-4B-GGUF" "52eee7c57657cfdd74ccada4ecfbb8efd71494be"
+          "Qwen.Qwen3-Reranker-4B.Q4_K_M.gguf";
+    };
     qwen38 = {
       store = "gguf";
       file = "Qwen3.8-27B-UD-IQ2_XXS.gguf";
@@ -130,7 +141,8 @@ let
     rerank = {
       artifact = "qwenReranker";
       service = "llama-cpp";
-      transport = "rerank";
+      # The weights answer yes or no and have no scoring layer.
+      transport = "qwen3-yes-no";
       inputs = [ "text" ];
       settings = { };
     };
@@ -253,13 +265,15 @@ rec {
       idleTimeout = "30s";
       readinessTimeout = 30;
       arguments = [
+        # One passage at a time. The full 40960 tokens would reserve over 4 GiB.
         "--ctx-size"
-        "0"
+        "8192"
+        "--parallel"
+        "1"
         "--flash-attn"
         "on"
         "--n-gpu-layers"
         "0"
-        "--reranking"
       ];
     };
     # Answers small embedding requests without the GPU, so a query during a

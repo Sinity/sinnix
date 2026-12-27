@@ -55,6 +55,8 @@ commands:
   verify [role]        Check that the declared weights are present and intact
   batch [--wait S] -- <command>
                        Run a finite GPU job; services wait for it, exit 75 if busy
+  rerank <query> [passage...]
+                       Score passages, best first (--check tests known answers)
   models               Every declared artifact, its size, users and recovery source
 
 Services are on-demand by design: start them when needed, stop them to
@@ -380,7 +382,7 @@ case "${1:-}" in
   unpin) shift; cmd_unpin "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   gpu) cmd_gpu ;;
-  resolve|verify|models|batch) exec sinnix-ai-models "$@" ;;
+  resolve|verify|models|rerank|batch) exec sinnix-ai-models "$@" ;;
   -h|--help|help|"") usage ;;
   *) echo "unknown command: $1" >&2; usage; exit 1 ;;
 esac
