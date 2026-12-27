@@ -86,8 +86,18 @@ if "show" in argv:
         print("LoadState=not-found\\nActiveState=inactive\\nSubState=dead\\nMainPID=0\\nControlGroup=")
         sys.exit(0)
     values = {"LoadState": "loaded", "ActiveState": "active", "SubState": "running", "MainPID": str(%d), "ControlGroup": "/user.slice/user-1000.slice/user@1000.service/app.slice/" + unit, "Id": unit, "NRestarts": "2"}
+    # systemd 262 prints no line at all for a property the unit type lacks.
+    process = {"MainPID", "ExecMainStartTimestamp", "NRestarts", "Restart"}
+    cgroup = {"ControlGroup", "CPUUsageNSec", "MemoryCurrent", "MemoryPeak", "Slice", "TasksCurrent"}
+    absent = {
+        "service": {"NextElapseUSecRealtime"},
+        "mount": process | {"NextElapseUSecRealtime"},
+        "socket": process | {"NextElapseUSecRealtime", "Type"},
+        "timer": process | cgroup | {"Type"},
+    }[unit.rpartition(".")[2]]
     for p in props:
-        print(f"{p}={values.get(p, '')}")
+        if p not in absent:
+            print(f"{p}={values.get(p, '')}")
     sys.exit(0)
 sys.exit(2)
 """
@@ -214,6 +224,13 @@ def test_units_list_get_logs(tmp_path: Path) -> None:
     assert detail["main_pid"] == __import__("os").getpid()
     assert detail["process_ref"].startswith("sinnix://processes/")
     assert detail["properties"]["NRestarts"] == "2"
+
+    for name in ("tmp.mount", "dbus.socket", "gamma.timer"):
+        unit = call(runtime, "machine.units.get", {"target": {"name": name}})["data"]
+        assert unit["active"] == "active"
+        assert unit["main_pid"] is None
+        assert "MainPID" not in unit["properties"]
+        assert (unit["control_group"] is None) == name.endswith(".timer")
 
     missing = call(runtime, "machine.units.get", {"target": {"name": "missing"}})
     assert missing["error"]["code"] == "not_found"

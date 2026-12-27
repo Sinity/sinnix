@@ -480,11 +480,8 @@ def _units_get(runtime: Runtime, inp: UnitGetInput) -> UnitDetail:
             f"unit {unit} is not known to the {scope} manager",
             details={"ref": ref},
         )
-    main_pid = (
-        int(shown["MainPID"])
-        if shown.get("MainPID", "0").isdigit() and shown["MainPID"] != "0"
-        else None
-    )
+    # systemd prints MainPID for services only: 0 there means no process.
+    main_pid = int(shown.get("MainPID") or 0) or None
     process_ref = None
     if main_pid:
         from ..locators import proc_row
