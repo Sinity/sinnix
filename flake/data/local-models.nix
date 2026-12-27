@@ -270,6 +270,10 @@ rec {
         "8192"
         "--parallel"
         "1"
+        # llama.cpp keeps up to 8 GiB of old prompts in RAM by default. Every
+        # passage is a new prompt, so that would only grow.
+        "--cache-ram"
+        "0"
         "--flash-attn"
         "on"
         "--n-gpu-layers"
