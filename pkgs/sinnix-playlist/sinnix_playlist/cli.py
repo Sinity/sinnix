@@ -221,8 +221,14 @@ def cmd_exposure(home: Home, args) -> int:
 def cmd_compare(home: Home, args) -> int:
     from sinnix_rank_learn import serve
 
-    rest = [q for q in QUESTIONS if q != args.question]
-    also = {q: (f"{home.name}/{q}", home.domain(q)) for q in rest}
+    if args.criterion is not None:
+        home.criteria.prepare(args.criterion)
+    name, folder, _ = home.asked(args.question, args.criterion)
+    also = {
+        q: (f"{home.name}/{q}", home.domain(q))
+        for q in QUESTIONS
+        if home.domain(q) != folder
+    }
 
     def opener(url):
         subprocess.Popen(
@@ -230,31 +236,36 @@ def cmd_compare(home: Home, args) -> int:
         )
 
     return serve.run(
-        f"{home.name}/{args.question}",
-        home.domain(args.question),
+        name,
+        folder,
         "127.0.0.1",
         args.port,
         opener if args.open else None,
         also=also,
+        place=home.criteria,
     )
 
 
-def judged(home: Home, question: str):
-    """The model behind an order, or why there is none yet."""
+def judged(home: Home, args):
+    """The model behind an order, or why there is none yet, and the question."""
     from sinnix_rank_learn.study import MIN_CHOICES, Study
 
-    study = Study(f"{home.name}/{question}", home.domain(question))
-    if study.answers < MIN_CHOICES:
+    name, folder, words = home.asked(args.question, args.criterion)
+    # Looking at an order nobody was asked about yet makes no folder for it.
+    study = Study(name, folder if folder.is_dir() else home.domain("replay"))
+    answers = study.answers if folder.is_dir() else 0
+    if answers < MIN_CHOICES:
         return (
             study,
             None,
             (
-                f"{study.answers} of at least {MIN_CHOICES} answers to "
-                f'"{QUESTIONS[question]}" are in, so there is no order to propose. '
+                f"{answers} of at least {MIN_CHOICES} answers to "
+                f'"{words}" are in, so there is no order to propose. '
                 "This is the playlist as it is."
             ),
+            words,
         )
-    return study, study.fit(), ""
+    return study, study.fit(), "", words
 
 
 def cost_line(cost: dict, entries: int) -> str:
@@ -275,7 +286,7 @@ def cmd_orders(home: Home, args) -> int:
     rows, videos = home.inventory.entries(), home.inventory.videos()
     if not rows:
         raise Problem("the playlist was not read yet: sinnix-playlist refresh")
-    study, model, why = judged(home, args.question)
+    study, model, why, words = judged(home, args)
     made, out = [], []
     for kind in orders.KINDS if model else ():
         order = orders.arrange(rows, model, kind, videos, roster.exposures(home))
@@ -284,7 +295,7 @@ def cmd_orders(home: Home, args) -> int:
         out.append({"order": kind} | cost | orders.quality(order, model, videos))
     tested = orders.tested(study) if model else None
     path = preview.write(
-        home.path / "preview.html", rows, made, why, home.inventory.picture
+        home.path / "preview.html", rows, made, why, home.inventory.picture, words
     )
     if args.json:
         say(json.dumps({"why": why, "orders": out, "tested": tested}, indent=1))
@@ -343,7 +354,7 @@ def show_plan(home: Home, plan: reorder.Plan, full: bool) -> None:
 def cmd_plan(home: Home, args) -> int:
     from . import orders
 
-    _, model, why = judged(home, args.question)
+    _, model, why, words = judged(home, args)
     if not model:
         raise Problem(why)
     listed = reorder.read(api_of(home), home.playlist)
@@ -357,7 +368,7 @@ def cmd_plan(home: Home, args) -> int:
         home.playlist,
         listed,
         [entry[name] for name in order.entries],
-        f"{args.order} order by {args.question}",
+        f'{args.order} order by "{words}"',
     )
     if not plan.moves:
         say("The playlist is in this order already.")
@@ -479,8 +490,11 @@ def cmd_status(home: Home, args) -> int:
         f"copies, {gone} unavailable; last change read {latest['at']} from the {latest['source']}"
     )
     say(f"  {len(home.config.get('files', {}))} among your own files")
-    for question in QUESTIONS:
-        log = Store(home.domain(question)).load_comparisons()
+    asked = {q: home.domain(q) for q in QUESTIONS}
+    for folder, words in home.criteria.asked().items():
+        asked[f'"{words}"'] = home.criteria.path / folder
+    for question, folder in asked.items():
+        log = Store(folder).load_comparisons()
         kinds = {k: sum(c.kind == k for c in log) for k in ("skip", "unknown")}
         answers = len(log) - sum(kinds.values())
         say(
@@ -513,7 +527,13 @@ def parser() -> argparse.ArgumentParser:
         return p
 
     def question(p):
-        p.add_argument("--question", choices=list(QUESTIONS), default="replay")
+        asking = p.add_mutually_exclusive_group()
+        asking.add_argument("--question", choices=list(QUESTIONS), default="replay")
+        asking.add_argument(
+            "--criterion",
+            metavar="WORDS",
+            help="anything else, in your own words; its answers are kept apart",
+        )
 
     p = command("setup", cmd_setup, "name the playlist and where things are")
     p.add_argument("playlist", nargs="?", help="its ID or address")

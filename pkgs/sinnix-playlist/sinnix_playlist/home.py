@@ -15,6 +15,7 @@ from pathlib import Path
 
 from rank_core.store import domain_path
 from sinnix_lib.atomic import atomic_publish
+from sinnix_rank_learn.criteria import Place, worded
 
 from .inventory import Inventory
 from .reorder import Book
@@ -145,6 +146,20 @@ class Home:
 
     def domain(self, question: str) -> Path:
         return self.path / question
+
+    @property
+    def criteria(self) -> Place:
+        """Where questions in other words go. Their items are those of the
+        first question, which every refresh keeps up to date."""
+        return Place(f"{self.name}/asked", self.path / "asked", self.domain("replay"))
+
+    def asked(self, question: str, criterion: str | None) -> tuple[str, Path, str]:
+        """Name, folder and words of a question, without making anything."""
+        if criterion is None:
+            folder = self.domain(question)
+            return f"{self.name}/{question}", folder, QUESTIONS[question]
+        folder = self.criteria.folder(criterion)
+        return self.criteria.name(folder), folder, worded(criterion)
 
 
 def _publish(path: Path, row) -> None:

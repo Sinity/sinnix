@@ -13,7 +13,7 @@ from .orders import Order
 WORDS = {
     "strict": (
         "Strict",
-        "Best first by estimated worth. Neighbours can be a coin toss.",
+        "Highest first, by estimate. Neighbours can be a coin toss.",
     ),
     "tiers": (
         "Tiers",
@@ -66,7 +66,7 @@ let kind = DATA.orders.length ? DATA.orders[0].kind : null, moved = false;
 function draw() {
   const order = DATA.orders.find(o => o.kind === kind);
   $("name").textContent = order ? order.title : "The playlist now";
-  $("about").textContent = order ? order.about : DATA.why;
+  $("about").textContent = order ? `By “${DATA.question}” ${order.about}` : DATA.why;
   $("cost").textContent = order ? order.cost : "";
   $("kinds").replaceChildren(...DATA.orders.map(o => {
     const b = el("button", {onclick: () => { kind = o.kind; draw(); }}, o.title);
@@ -113,6 +113,7 @@ def write(
     orders: list[tuple[Order, str]],
     why: str,
     picture,
+    question: str = "",
 ) -> Path:
     """`orders` come with a sentence about their cost; `picture` gives a
     thumbnail's file or None."""
@@ -136,6 +137,7 @@ def write(
         )
     data = {
         "why": why,
+        "question": question,
         "entries": entries,
         "orders": [
             {

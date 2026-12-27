@@ -155,6 +155,7 @@ those explanations.
 
 ```bash
 sinnix rank serve <domain> --open       # compare, discover, read findings
+sinnix rank serve <domain> --criterion "originality of the idea" --open
 sinnix rank explain <domain>            # the findings as text or --json
 sinnix rank discover <domain>           # unjudged items worth a look
 sinnix rank hypothesis <domain> list    # guesses and how their tests stand
@@ -197,6 +198,29 @@ the item, and is never read as a dislike. The item is not asked about again
 until it is judged by choice. A pick among several is one answer when answers
 are counted, although the model reads it as several pairs.
 
+### Asking by any criterion
+
+The items of a domain can be compared by anything, in words chosen at that
+moment: with `--criterion` or by "By another criterion" on the page. Nothing
+has to be declared before.
+
+- The words are kept exactly as typed, in every answer and in the folder's
+  `domain.json`. Beside them each answer has the `lead`, the few words the page
+  adds, such as "Which has more of it?".
+- The answers stay apart. A criterion is a domain of its own in
+  `<domain>/asked/<short name>-<hash of the words>/`, with links to the items
+  and vectors of the domain it asks about. More originality never counts as
+  being preferred, and `explain`, `transfer` and the other commands take the
+  folder like any domain.
+- Other words are another criterion, even if only a letter differs. Whether
+  two mean the same is not assumed. `transfer` measures whether one helps to
+  predict the other.
+- Tie, skip and "Don't know it" are always there. A wording is offered again
+  once it has an answer.
+
+`--question` changes the domain's own question instead. It is refused once
+there are answers, because they would be read as answers to the new words.
+
 ### What a domain can state
 
 All of it is optional and lives in the domain's `domain.json`:
@@ -204,6 +228,7 @@ All of it is optional and lives in the domain's `domain.json`:
 | Key           | Effect                                                           |
 | ------------- | ---------------------------------------------------------------- |
 | `question`    | the words above each comparison                                  |
+| `criterion`   | the question is about a quality, not about a preference          |
 | `noun`        | what one item is called                                          |
 | `captions`    | show title, maker and a link below a picture                     |
 | `unknown`     | offer "Don't know it"                                            |
@@ -334,6 +359,7 @@ way, or opposite ways, in both domains.
 <domain>/hypotheses.jsonl                 stated and withdrawn, append-only
 <domain>/readings.jsonl                   what answers were taken to mean
 <domain>/domain.json                      optional: the question and settings
+<domain>/asked/<criterion>/               the same again, for other questions
 <domain>/concepts.json, contrasts.json    optional: single and matched phrases
 <domain>/derived/                         can be deleted and rebuilt
     vectors/<run>/                        recipe.json, rows.ndjson, vectors.bin
@@ -388,12 +414,18 @@ song is better, and which looks better. Each is a domain of its own
 sinnix playlist setup PLAYLIST --library ~/Videos   # its address, your own files
 sinnix playlist refresh            # read the list; --details adds years and tags
 sinnix playlist compare            # answer questions on a local page
+sinnix playlist compare --criterion "originality of the story"
 sinnix playlist orders --open      # compare orders; changes nothing
 sinnix playlist exposure           # what was on, from logs on this machine
 sinnix playlist windows            # cut your own files into aligned pieces
 sinnix playlist vectors --jobs F   # the lookup file for the embedding runner
 sinnix playlist matching           # do sound and picture meet in a model?
 ```
+
+`compare`, `orders` and `plan` also take `--criterion` with any words. Such a
+question has its own answers and its own order; without at least 30 answers to
+exactly these words no order is proposed. Looking at `orders` for a criterion
+records nothing and makes no folder.
 
 Reading takes metadata and thumbnails only, from the public page or, after a
 login, from the API. Nothing is played and no music is fetched. "Watch" is a
@@ -490,6 +522,7 @@ you only. `logout --withdraw` also ends the permission at Google.
 /realm/activity/shared/ranking/<name>/
     playlist.json           which playlist, and where your files are
     replay/ song/ visuals/  the three domains
+    asked/                  questions in other words, one folder for each
     inventory.jsonl         every entry as it was read, append-only
     videos.jsonl            what is known about each video, append-only
     thumbnails/             pictures by video id

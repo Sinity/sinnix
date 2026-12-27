@@ -26,11 +26,14 @@ main { overflow: auto; min-height: 0; }
 
 /* Compare */
 #compare { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100%; overflow: hidden; }
-#questions { justify-content: center; padding-top: 0.5rem; }
-#questions:empty { padding: 0; }
-#questions a { color: var(--quiet); padding: 0.25rem 1rem; text-decoration: none; border-bottom: 2px solid transparent; }
+#questions { justify-content: center; flex-wrap: wrap; padding-top: 0.5rem; }
+#questions a { color: var(--quiet); padding: 0.25rem 1rem; text-decoration: none; border-bottom: 2px solid transparent; max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#questions button { color: var(--quiet); padding: 0.25rem 1rem; }
+#questions form { display: flex; gap: 0.5rem; align-items: center; }
+#questions input { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--quiet); border-radius: 3px; padding: 0.25rem 0.625rem; width: min(26rem, 60vw); }
 #questions a:hover { color: var(--ink); }
 #questions a[aria-current=page] { color: var(--ink); border-color: var(--mat); }
+#ask span { color: var(--quiet); margin-left: 0.625rem; }
 #ask { margin: 0; padding: 0.875rem 1.25rem 0.625rem; text-align: center; font-size: 1.125rem; font-weight: 400; }
 #pair { display: grid; grid-template: minmax(0, 1fr) / 1fr 1fr; gap: 0.875rem; padding: 0 0.875rem 0.875rem; min-height: 0; }
 .side { grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; padding: 0; border: 0; display: grid; place-items: center; border-radius: 0; }
@@ -203,7 +206,7 @@ function look(which) {
 }
 function show(payload) {
   const s = payload.status;
-  $("ask").textContent = s.question + (payload.cards && payload.cards.length > 2 ? " Pick the best of these." : "");
+  $("ask").replaceChildren(s.question, ...(payload.lead ? [" ", h("span", {}, payload.lead)] : []));
   document.title = "Compare: " + s.domain;
   const round = s.this_sitting % s.needed, full = s.this_sitting > 0 && round === 0;
   $("ticks").replaceChildren(...Array.from({length: s.needed}, (_, i) => h("i", {class: full || i < round ? "on" : ""})));
@@ -257,12 +260,15 @@ function watch(i) {
 }
 
 // Discover
+const MORE = CONFIG.criterion;
 const GROUPS = {
   not_known: ["You said you do not know these", "No question asks about them. Watch one, then compare it to bring it back."],
-  likely: ["Likely to suit you", "Not judged yet, and the model expects you to like them."],
+  likely: MORE ? ["Likely to have most of it", "Not judged yet, and the model expects you to put them high."]
+    : ["Likely to suit you", "Not judged yet, and the model expects you to like them."],
   unsure: ["Worth asking about", "Your answer about one of these would teach the model most."],
   different: ["Unlike anything you have judged", "Far from what you have seen here, whatever the model thinks."],
-  favourites: ["Your favourites so far", "Judged by you and most surely liked."],
+  favourites: MORE ? ["Highest so far", "Judged by you and most surely high."]
+    : ["Your favourites so far", "Judged by you and most surely liked."],
 };
 function frame(card, group) {
   const command = CONFIG.noun === "picture" && card.file && "sinnix-wallpaper import " + (/^[\w./-]+$/.test(card.file) ? card.file : "'" + card.file.replaceAll("'", "'\\''") + "'");
@@ -294,7 +300,7 @@ async function discover() {
     h("h1", {}, found.personal ? "Suggestions from your choices" : "A varied start"),
     h("p", {class: "lead"}, found.personal
       ? `From ${found.choices} choices. ${found.unjudged ? `${found.unjudged} items are not judged yet.` : "Every item has been judged. Add more to get suggestions."}${safe}`
-      : `${found.choices} of ${found.needed} answers are in, too few to say what you like. These are chosen to differ from each other.${safe}`),
+      : `${found.choices} of ${found.needed} answers are in, too few to ${MORE ? "suggest any" : "say what you like"}. These are chosen to differ from each other.${safe}`),
     ...Object.entries(found.groups).filter(([, cards]) => cards.length).flatMap(([name, cards]) => [
       ...(found.personal || name === "not_known" ? [h("h2", {}, GROUPS[name][0]), h("p", {class: "lead"}, GROUPS[name][1])] : []),
       h("div", {class: "wall"}, ...cards.map(card => frame(card, name)))]));
@@ -341,9 +347,24 @@ $("skip").onclick = () => cards && act("/skip", {id: newId(), set: ids()});
 $("undo").onclick = () => act("/undo", {});
 $("redo").onclick = () => act("/redo", {});
 $("look").onclick = () => look((looking + 1) % ($("pair").children.length + 1));
-if (CONFIG.questions.length > 1) $("questions").replaceChildren(...CONFIG.questions.map(q =>
-  h("a", {href: q.href, "aria-current": q.here ? "page" : null}, q.name)));
+// Criteria in any words. The server keeps each wording apart.
+function word() {
+  const field = h("input", {name: "wording", maxlength: "300", required: "", autocomplete: "off",
+    "aria-label": "What to compare by, in your own words", placeholder: "What to compare by, in your own words"});
+  const form = h("form", {onsubmit: async event => {
+    event.preventDefault();
+    try { location.href = (await call("/criterion", {wording: field.value})).href; }
+    catch (error) { fail(error.message); }
+  }, onkeydown: event => { if (event.key === "Escape") { form.replaceWith(other); other.focus(); } }},
+    field, h("button", {type: "submit"}, "Ask this"));
+  other.replaceWith(form);
+  field.focus();
+}
+const other = h("button", {onclick: word}, "By another criterion");
+$("questions").replaceChildren(...(CONFIG.questions.length > 1 ? CONFIG.questions : []).map(q =>
+  h("a", {href: q.href, title: q.name, "aria-current": q.here ? "page" : null}, q.name)), other);
 document.addEventListener("keydown", event => {
+  if (event.target.closest("input")) return;
   if (view !== "compare" || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
   const key = event.key.toLowerCase();
   if (/^[1-9]$/.test(key)) { event.preventDefault(); pick(Number(key) - 1); return; }

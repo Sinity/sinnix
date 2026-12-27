@@ -24,6 +24,7 @@ from sinnix_lib.http import read_body
 
 from . import images, settings, words
 from .ask import Asker
+from .criteria import FOLDER, Place
 from .observed import digest
 from .study import ALONE, MIN_CHOICES, Study, fresh
 
@@ -165,6 +166,15 @@ class Session:
             }
         return card
 
+    def lead(self, shown: int) -> str:
+        """What the page says after the question, for this many items."""
+        whole = self.question.endswith("?")
+        if not self.settings.criterion:
+            return "Pick the best of these." if shown > 2 else ""
+        if whole:
+            return "Pick one of these." if shown > 2 else ""
+        return "Which has most of it?" if shown > 2 else "Which has more of it?"
+
     def status(self) -> dict:
         data = self.study.data
         shown = {i for c in self.study.comparisons for i in c.set}
@@ -199,6 +209,7 @@ class Session:
             ahead = self.queue[1]["set"] if len(self.queue) > 1 else []
             return {
                 "cards": cards,
+                "lead": self.lead(len(cards)),
                 "pair": {"a": cards[0], "b": cards[1]} if len(cards) == 2 else None,
                 "preload": [self.card(i)["src"] for i in ahead if self.card(i)["src"]],
                 "status": self.status(),
@@ -232,6 +243,8 @@ class Session:
                 "surface": "serve",
                 "question": self.question,
             }
+            if lead := self.lead(len(members)):
+                origin["lead"] = lead
             origin |= details or {}
             if isinstance(took_ms, int) and 0 < took_ms < 3_600_000:
                 origin["took_ms"] = took_ms
@@ -421,14 +434,61 @@ class Session:
         return cards | {"chance_given": case.get("chance_given")}
 
 
+class Sessions:
+    """What one page can switch between, by the first part of the address. A
+    criterion is opened when somebody goes there."""
+
+    def __init__(self, main: Session, others: dict[str, Session], place: Place):
+        self.running = {"": main} | others
+        self.place = place
+        self.lock = threading.Lock()
+
+    def _open(self, folder: Path) -> Session:
+        for session in self.running.values():
+            if session.settings.criterion and session.study.dir.name == folder.name:
+                return session
+        base = f"/{folder.name}"
+        session = Session(self.place.name(folder), folder, base=base)
+        self.running[folder.name] = session
+        return session
+
+    def ask(self, wording: str) -> Session:
+        """The session for a criterion in these words, new or not."""
+        with self.lock:
+            return self._open(self.place.prepare(wording))
+
+    def routed(self, path: str) -> tuple[Session, str]:
+        """The session an address belongs to, and the rest of the address."""
+        name, _, rest = path.lstrip("/").partition("/")
+        if name in self.running and name:
+            return self.running[name], "/" + rest
+        if FOLDER.fullmatch(name) and name in (asked := self.place.asked()):
+            return self.ask(asked[name]), "/" + rest
+        return self.running[""], path
+
+    def listed(self, here: Session) -> list[dict]:
+        rows = {
+            s.study.dir.name: (s.question, s.base)
+            if s.settings.criterion
+            else (name or s.study.dir.name, s.base)
+            for name, s in list(self.running.items())
+        }
+        for name, wording in self.place.asked().items():
+            rows.setdefault(name, (wording, f"/{name}"))
+        return [
+            {"name": label, "href": base + "/"}
+            | ({"here": True} if name == here.study.dir.name else {})
+            for name, (label, base) in rows.items()
+        ]
+
+
 class Handler(BaseHTTPRequestHandler):
     """Loopback-only JSON and image surface for the page."""
 
     protocol_version = "HTTP/1.1"
     server_version = "sinnix-rank"
     sys_version = ""
-    #: By the first part of the path; "" is the one at the root.
-    sessions: dict[str, Session] = {}
+    sessions: Sessions | None = None
     session_state: Session | None = None
 
     def log_message(self, fmt, *args):
@@ -515,11 +575,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _routed(self, path: str) -> str:
         """Choose the session a path belongs to; the rest is its address."""
-        first, _, rest = path.lstrip("/").partition("/")
-        if first and first in self.sessions:
-            self.session_state = self.sessions[first]
-            return "/" + rest
-        self.session_state = self.sessions.get("", self.session_state)
+        if self.sessions:
+            self.session_state, path = self.sessions.routed(path)
         return path
 
     def _get(self):
@@ -533,11 +590,8 @@ class Handler(BaseHTTPRequestHandler):
                 "base": state.base,
                 "noun": state.study.noun,
                 "unknown": state.settings.unknown,
-                "questions": [
-                    {"name": name or s.study.dir.name, "href": s.base + "/"}
-                    | ({"here": True} if s is state else {})
-                    for name, s in self.sessions.items()
-                ],
+                "criterion": state.settings.criterion,
+                "questions": self.sessions.listed(state),
             }
             config = json.dumps(config).replace("<", "\\u003c")
             page = page.replace("__DOMAIN__", html.escape(state.study.domain))
@@ -587,11 +641,14 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._json({"error": "expected application/json"}, 415)
             return
-        path = self._routed(urllib.parse.urlsplit(self.path).path)
-        state = self.session_state
         try:
+            path = self._routed(urllib.parse.urlsplit(self.path).path)
+            state = self.session_state
             body = self._read_body()
-            if path == "/answer":
+            if path == "/criterion":
+                asked = self.sessions.ask(body.get("wording"))
+                self._json({"href": asked.base + "/"})
+            elif path == "/answer":
                 self._json(
                     state.answer(
                         body.get("id"),
@@ -632,29 +689,44 @@ def _small(source: Path) -> bytes:
 
 
 def build_server(
-    domain: str, domain_dir: Path, host="127.0.0.1", port=0, seed=None, also=None
+    domain: str,
+    domain_dir: Path,
+    host="127.0.0.1",
+    port=0,
+    seed=None,
+    also=None,
+    place: Place | None = None,
 ):
     """(bound server, session). The origin and host checks are not a login.
 
     `also` names further domains, such as other questions about the same
-    items, that the page can switch to: {"song": (domain, directory)}.
+    items, that the page can switch to: {"song": (domain, directory)}. Criteria
+    that somebody words on the page are kept in `place`.
     """
     state = Session(domain, domain_dir, seed=seed)
-    sessions = {"": state} | {
+    sessions = {
         name: Session(other, path, seed=seed, base=f"/{name}")
         for name, (other, path) in (also or {}).items()
     }
-    handler = type("BoundHandler", (Handler,), {"sessions": sessions})
+    place = place or Place.beside(domain, Path(domain_dir))
+    switch = Sessions(state, sessions, place)
+    handler = type("BoundHandler", (Handler,), {"sessions": switch})
     server = ThreadingHTTPServer((host, port), handler)
     server.configured_host = host
     return server, state
 
 
 def run(
-    domain: str, domain_dir: Path, host: str, port: int, opener=None, also=None
+    domain: str,
+    domain_dir: Path,
+    host: str,
+    port: int,
+    opener=None,
+    also=None,
+    place: Place | None = None,
 ) -> int:
     started = time.monotonic()
-    server, state = build_server(domain, domain_dir, host, port, also=also)
+    server, state = build_server(domain, domain_dir, host, port, also=also, place=place)
     status = state.status()
     missing = [i for i in state.study.ids if i not in state.study.usable]
     if missing:
@@ -679,6 +751,6 @@ def run(
         pass
     finally:
         server.server_close()
-    sessions = server.RequestHandlerClass.sessions.values()
+    sessions = server.RequestHandlerClass.sessions.running.values()
     print(f"recorded {sum(len(s.recorded) for s in sessions)} choices")
     return 0

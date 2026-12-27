@@ -49,9 +49,9 @@ def ready(run, youtube, tmp_path, monkeypatch):
     return fake, home
 
 
-def answer(home, count=55, question="replay"):
+def answer(home, count=55, question="replay", folder=None):
     """Later songs are liked more, without exception."""
-    store = Store(home.domain(question))
+    store = Store(folder or home.domain(question))
     videos = [r["video"] for r in home.inventory.entries()]
     ids = list(dict.fromkeys(videos))
     pairs = [(a, b) for a in range(len(ids)) for b in range(a + 1, len(ids))]
@@ -147,6 +147,33 @@ def test_answers_to_one_question_are_not_used_for_another(ready, run):
     answer(home, question="song")
     assert "0 of at least 30" in run("orders")
     assert "strict" in run("orders", "--question", "song")
+
+
+def test_any_criterion_orders_the_playlist_by_its_own_answers_only(ready, run):
+    fake, home = ready
+    words = "How original the story is"
+    answer(home)
+    said = run("orders", "--criterion", words)
+    assert f'0 of at least 30 answers to "{words}"' in said
+    assert "How original" not in run("status")
+    # Looking has made nothing, and no other wording has the answers.
+    assert not home.criteria.path.exists()
+    answer(home, folder=home.criteria.prepare(words))
+    assert "strict" in run("orders", "--criterion", words)
+    page = (home.path / "preview.html").read_text()
+    assert (
+        json.loads(page.split("const DATA = ")[1].split(";\n")[0])["question"] == words
+    )
+    assert "0 of at least 30" in run("orders", "--criterion", words.lower())
+    assert "0 of at least 30" in run("orders", "--question", "visuals")
+    assert f'"{words}": 55 answers' in run("status")
+    assert f'strict order by "{words}"' in run("plan", "strict", "--criterion", words)
+    assert fake.writes == 0
+    # A video that is added later is there as well.
+    fake.order.append("e99")
+    fake.video["e99"] = "video000099"
+    run("refresh")
+    assert "video000099" in Store(home.criteria.folder(words)).load_items()
 
 
 def test_always_picking_one_side_moves_nothing(ready, run):

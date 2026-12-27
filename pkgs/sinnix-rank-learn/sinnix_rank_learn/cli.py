@@ -12,7 +12,7 @@ from pathlib import Path
 from rank_core import Store, portable
 from rank_core.store import read_records
 
-from . import hypotheses, observed, represent, words
+from . import criteria, hypotheses, observed, represent, settings, words
 from .study import MIN_CHOICES, Study
 
 
@@ -69,13 +69,14 @@ def cmd_discover(args, domain_dir: Path) -> int:
             f"Not personal yet: {found['choices']} of at least {MIN_CHOICES} choices. "
             "These are picked to differ from each other."
         )
+    more = study.settings.criterion
     titles = {
-        "likely": "Likely to suit you",
+        "likely": "Likely to have most of it" if more else "Likely to suit you",
         "unsure": "Worth asking about",
         "different": "Unlike anything you have judged"
         if found["personal"]
         else "A varied start",
-        "favourites": "Your favourites so far",
+        "favourites": "Highest so far" if more else "Your favourites so far",
     }
     for name, cards in found["groups"].items():
         if cards:
@@ -198,7 +199,15 @@ def cmd_vectors(args, domain_dir: Path) -> int:
 def cmd_serve(args, domain_dir: Path) -> int:
     from . import serve
 
-    if args.question:
+    place = criteria.Place.beside(args.domain, domain_dir)
+    if args.question and args.question != settings.load(domain_dir).question:
+        if Store(domain_dir).load_comparisons():
+            print(
+                f"{args.domain} has answers to another question, and they would be "
+                "read as answers to this one. To ask beside it: --criterion",
+                file=sys.stderr,
+            )
+            return 2
         path = domain_dir / "domain.json"
         kept = json.loads(path.read_text()) if path.exists() else {}
         path.write_text(json.dumps(kept | {"question": args.question}) + "\n")
@@ -214,8 +223,23 @@ def cmd_serve(args, domain_dir: Path) -> int:
                 file=sys.stderr,
             )
 
+    domain, also = args.domain, None
+    if args.criterion is not None:
+        try:
+            folder = place.prepare(args.criterion)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
+        also = {place.of.name: (place.domain.rpartition("/")[0], place.of)}
+        domain, domain_dir = place.name(folder), folder
     return serve.run(
-        args.domain, domain_dir, args.host, args.port, opener if args.open else None
+        domain,
+        domain_dir,
+        args.host,
+        args.port,
+        opener if args.open else None,
+        also=also,
+        place=place,
     )
 
 
@@ -233,8 +257,16 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     # Ephemeral by default: a foreground process must not claim a port that
     # flake/data/ports.nix arbitrates.
     serve.add_argument("--port", type=int, default=0)
-    serve.add_argument(
-        "--question", help="what to ask about each pair; kept for the domain"
+    asking = serve.add_mutually_exclusive_group()
+    asking.add_argument(
+        "--question",
+        help="what to ask about each pair; kept for the domain, before any answers",
+    )
+    asking.add_argument(
+        "--criterion",
+        metavar="WORDS",
+        help="ask about these items by anything else, such as 'originality of the "
+        "idea'; kept apart from other answers",
     )
     serve.add_argument(
         "--open", action="store_true", help="open the page with xdg-open"

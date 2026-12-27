@@ -12,6 +12,8 @@ QUESTION = "Which do you prefer?"
 @dataclass(frozen=True)
 class Settings:
     question: str = QUESTION
+    #: The question is about some quality, not about which item is preferred.
+    criterion: bool = False
     #: What one item is called; pictures are recognized without it.
     noun: str | None = None
     #: Show title, maker and link under a picture. Off, because they can sway

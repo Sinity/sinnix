@@ -48,7 +48,7 @@ def _observed(o: dict) -> list[dict]:
         lines.append(
             f"{o['not_known']} item{' is' if o['not_known'] == 1 else 's are'} set aside "
             f"because you do not know {'it' if o['not_known'] == 1 else 'them'}. "
-            "That is not counted as a dislike."
+            "That does not count as an answer."
         )
     if o["repeats"]:
         text = f"Asked the same question again, you gave the same answer {o['same_answer']} of {o['repeats']} times."
