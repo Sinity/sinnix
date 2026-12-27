@@ -165,40 +165,45 @@ def codex_transcript(process: Path) -> Path | None:
     return None
 
 
-def proc_rows(proc):
-    """Return same-user processes with a stable parent and terminal view."""
-    rows = {}
-    for entry in proc.iterdir():
-        if not entry.name.isdecimal():
-            continue
-        try:
-            if entry.stat().st_uid != os.getuid():
+class ProcessSnapshot:
+    """Index same-user processes once for all panes in this capture."""
+
+    def __init__(self, proc):
+        self.proc = proc
+        self.rows = {}
+        self.children = {}
+        for entry in proc.iterdir():
+            if not entry.name.isdecimal():
                 continue
-        except OSError:
-            continue
-        pid = int(entry.name)
-        fields = stat_fields(proc, pid)
-        if fields and len(fields) > 19:
-            rows[pid] = fields
-    return rows
+            try:
+                if entry.stat().st_uid != os.getuid():
+                    continue
+            except OSError:
+                continue
+            pid = int(entry.name)
+            fields = stat_fields(proc, pid)
+            if fields and len(fields) > 19:
+                self.rows[pid] = fields
+                self.children.setdefault(int(fields[1]), []).append(pid)
+        self.claude = {
+            pid: (session, cwd)
+            for pid, session, cwd in claude_processes(claude_config_dir(), proc)
+        }
+
+    def descendants(self, root):
+        """Walk past Kitty's capture wrapper and recorder into the inner PTY."""
+        stack = [root]
+        while stack:
+            pid = stack.pop()
+            stack.extend(reversed(self.children.get(pid, ())))
+            yield pid
 
 
-def child_processes(rows, root):
-    """Walk past Kitty's capture wrapper and recorder into the inner PTY."""
-    children = {}
-    for pid, fields in rows.items():
-        children.setdefault(int(fields[1]), []).append(pid)
-    stack = [root]
-    while stack:
-        pid = stack.pop()
-        stack.extend(reversed(children.get(pid, ())))
-        yield pid
-
-
-def terminal_details(window, rows, claude, proc):
+def terminal_details(window, processes):
+    proc = processes.proc
     restore = {"title": window.get("title", ""), "cwd": window.get("cwd", "")}
-    for pid in child_processes(rows, window["pid"]):
-        fields = rows.get(pid)
+    for pid in processes.descendants(window["pid"]):
+        fields = processes.rows.get(pid)
         if not fields or fields[4] == "0":
             continue
         try:
@@ -209,8 +214,8 @@ def terminal_details(window, rows, claude, proc):
             # The inner PTY's shell is its session leader. Kitty reports the
             # outer recorder's original cwd even after an interactive cd.
             restore["cwd"] = cwd
-        if pid in claude:
-            session, cwd = claude[pid]
+        if pid in processes.claude:
+            session, cwd = processes.claude[pid]
             harness = "claude"
         else:
             argv = process_arguments(proc, pid)
@@ -616,7 +621,7 @@ def active_title(window):
     return None
 
 
-def kitty_windows(inventory, clients, rows, claude, proc):
+def kitty_windows(inventory, clients, processes):
     windows = []
     for pid, _, _, instance in inventory:
         for window in instance:
@@ -636,10 +641,7 @@ def kitty_windows(inventory, clients, rows, claude, proc):
             workspace = workspaces.pop() if len(workspaces) == 1 else None
             tabs = []
             for tab in window["tabs"]:
-                panes = [
-                    terminal_details(pane, rows, claude, proc)
-                    for pane in tab["windows"]
-                ]
+                panes = [terminal_details(pane, processes) for pane in tab["windows"]]
                 if panes:
                     tabs.append({"title": tab["title"], "panes": panes})
             if tabs:
@@ -671,18 +673,14 @@ def snapshot(root, boot, proc, runtime):
         return
     call("systemctl", "--user", "is-active", "graphical-session.target")
     clients = json.loads(call("hyprctl", "-j", "clients"))
-    rows = proc_rows(proc)
-    claude = {
-        pid: (session, cwd)
-        for pid, session, cwd in claude_processes(claude_config_dir(), proc)
-    }
-    kitty = kitty_windows(kitty_inventory(runtime), clients, rows, claude, proc)
+    processes = ProcessSnapshot(proc)
+    kitty = kitty_windows(kitty_inventory(runtime), clients, processes)
     chrome = any(
         client["class"].lower() in {"google-chrome", "google-chrome-stable"}
         for client in clients
     )
     if not chrome:
-        for pid in rows:
+        for pid in processes.rows:
             argv = process_arguments(proc, pid)
             if (
                 argv
@@ -1048,17 +1046,13 @@ def cutover_active(runtime):
 
 def live_agents(runtime, proc):
     """Interactive agent panes: Kitty socket, window, process, terminal."""
-    rows = proc_rows(proc)
-    claude = {
-        pid: (session, cwd)
-        for pid, session, cwd in claude_processes(claude_config_dir(), proc)
-    }
+    processes = ProcessSnapshot(proc)
     agents = []
     for _, socket, owner, instance in kitty_inventory(runtime):
         for window in instance:
             for tab in window["tabs"]:
                 for pane in tab["windows"]:
-                    details = terminal_details(pane, rows, claude, proc)
+                    details = terminal_details(pane, processes)
                     if "process" not in details:
                         continue
                     pid = details["process"]["pid"]
@@ -1066,8 +1060,8 @@ def live_agents(runtime, proc):
                         terminal = os.readlink(proc / str(pid) / "fd/0")
                     except OSError:
                         terminal = ""
-                    leader = int(rows[pid][3])
-                    shell = rows.get(leader)
+                    leader = int(processes.rows[pid][3])
+                    shell = processes.rows.get(leader)
                     agents.append(
                         {
                             **details,
@@ -1279,13 +1273,9 @@ def run_cutover(plan, root, boot, runtime, proc, reboot=None):
             # Captured before any agent stops; it carries the conversations.
             saved = {"captured_ns": time.time_ns()}
             clients = json.loads(call("hyprctl", "-j", "clients"))
-            rows = proc_rows(proc)
-            claude = {
-                pid: (session, cwd)
-                for pid, session, cwd in claude_processes(claude_config_dir(), proc)
-            }
+            processes = ProcessSnapshot(proc)
             saved["kitty"] = kitty_windows(
-                kitty_inventory(runtime), clients, rows, claude, proc
+                kitty_inventory(runtime), clients, processes
             )
         notify(
             "Cutover started",

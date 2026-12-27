@@ -611,6 +611,10 @@ in
           ]
         ) "The shared agent tree must allow idle RAM and swap to be used";
         assert lib.assertMsg (
+          host.systemd.user.services.sinnix-health-sweep.serviceConfig.Slice == "background.slice"
+          && host.systemd.user.services.sinnix-desktop-snapshot.serviceConfig.Slice == "background.slice"
+        ) "Minute health and snapshot jobs must run outside the protected application slice";
+        assert lib.assertMsg (
           handler.Slice == "session.slice"
           && handler.MemoryMin == "32M"
           && host.systemd.user.slices.session.sliceConfig ? MemoryMin
@@ -640,8 +644,8 @@ in
         ]) "Agent CLIs, services, merge checks, measurements and system builds are never oomd's candidates";
         assert lib.assertMsg (
           pools.disposable.disposable && pools.disposable.parallel == 0
-        ) "Memory admission chooses disposable job concurrency";
-        # Only measure is exclusive; agent CLI runs and landings never hold a
+        ) "The disposable pool has no fixed concurrency limit";
+        # Only controlled timing is exclusive; agent CLI runs and landings never hold a
         # measurement off, and everything else waits for one.
         assert lib.assertMsg (lib.all
           (
@@ -656,17 +660,7 @@ in
             )
           )
           (lib.attrNames pools)
-        ) "Measurement roles: measure exclusive, codex and service independent, the rest yield";
-        assert lib.assertMsg
-          (
-            let
-              operations = host.sinnix.services.agentctl.operations;
-            in
-            operations.polylogue.land_queue.pool == "service"
-            && operations.sinex.land_queue.pool == "service"
-            && operations.sinex.measure_run.pool == "measurement"
-          )
-          "The host schedules product operations: landings in the service pool with no deadline, measurements in measure";
+        ) "Measurement roles: measurement exclusive, codex and service independent, the rest yield";
         assert lib.assertMsg (
           services.noctalia.Service.Slice == "desktop-shell.slice"
         ) "The desktop shell must run under desktop.slice";

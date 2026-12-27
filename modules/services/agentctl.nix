@@ -129,11 +129,6 @@ mkServiceModule {
       lib.genAttrs [ "polylogue" "sinex" "polylogue_sinex_common" ] (_: {
         land_queue.pool = "service";
         codex.pool = "codex";
-        bench.pool = "disposable";
-        # Isolated state alone needs no quiet host.
-        lab.pool = "disposable";
-        measure.pool = "disposable";
-        measure_run.pool = "disposable";
       })
       // {
         sinnix = {

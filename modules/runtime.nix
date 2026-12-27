@@ -297,6 +297,7 @@ in
         {
           manager = "user";
           execStart = "${scriptPkgs.sinnix-runtime}/bin/sinnix-health sweep";
+          serviceConfig.Slice = "background.slice";
           timer = {
             # Leave minute jobs time to publish their systemd result.
             onCalendar = "*-*-* *:*:30";

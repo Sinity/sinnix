@@ -46,6 +46,7 @@ mkFeatureModule {
                 after = sessionBound.after ++ [ "${restore}.service" ];
               };
               serviceConfig = {
+                Slice = "background.slice";
                 TimeoutStartSec = "20s";
                 UMask = "0077";
                 # A run every minute: drop the manager's per-run

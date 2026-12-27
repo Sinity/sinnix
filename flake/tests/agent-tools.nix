@@ -301,7 +301,8 @@ in
       agentResourcePolicy =
         let
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
-          operations = agentToolsRuntimeConfig.sinnix.services.agentctl.operations;
+          host = inputs.self.nixosConfigurations.sinnix-prime.config;
+          configFile = host.environment.etc."sinnix/agentctl.json".source;
           queueDaemon = hm.systemd.user.services.pueued;
           userSlices = agentToolsRuntimeConfig.sinnix.runtime.inventory.slices.user;
         in
@@ -327,31 +328,25 @@ in
           && declaredPools.gate.measurement == "yields"
           && declaredPools.codex.measurement == "independent"
           && declaredPools.measurement.measurement == "exclusive"
-          &&
-            lib.all
-              (
-                project:
-                let
-                  ops = operations.${project};
-                in
-                declaredPools.${ops.lab.pool}.measurement == "yields"
-                && declaredPools.${ops.land_queue.pool}.measurement == "independent"
-                && lib.all (op: declaredPools.${ops.${op}.pool}.measurement == "yields") [
-                  "measure"
-                  "measure_run"
-                  "bench"
-                ]
-              )
-              [
-                "polylogue"
-                "sinex"
-                "polylogue_sinex_common"
-              ]
         ) "serialize merge checks and keep controllers responsive during timing runs";
         assert lib.assertMsg (
           declaredPools.measurement.parallel == 1 && declaredPools.activation.parallel == 1
         ) "measurements and system builds each run one at a time";
         pkgs.runCommand "sinnix-agent-resource-policy-check" { } ''
+          # Resolve defaults through the same code as job start and project get.
+          export AGENTCTL_CONFIG=${configFile}
+          export PYTHONPATH=${../../pkgs/agentctl}:${../../pkgs/sinnix-lib}
+          ${pkgs.python3}/bin/python - <<'PY'
+          from agentctl.config import load_config, operation_pool
+
+          config = load_config()
+          for project in ("polylogue", "sinex", "polylogue_sinex_common"):
+              landing = operation_pool(config, project, "land_queue")
+              assert landing == "service" and config.pool_measurement[landing] == "independent", project
+              for name in ("lab", "measure", "measure_run", "bench"):
+                  pool = operation_pool(config, project, name)
+                  assert pool == "disposable" and config.pool_measurement[pool] == "yields", (project, name, pool)
+          PY
           touch "$out"
         '';
 

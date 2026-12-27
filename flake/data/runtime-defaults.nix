@@ -142,19 +142,9 @@ rec {
         "agent-cli"
         "agent-tool"
         "agent-ctl"
-        # Existing units keep their original slice until they exit. Removing
-        # a loaded slice on a switch would terminate its writers.
-        "agent-ctl-shell"
-        "agent-ctl-shell-long"
-        "agent-ctl-shell-quick"
+        # The retired normal pool still has an active slice. Keep its
+        # definition until a boot without that pool (activation guard).
         "agent-ctl-normal"
-        "agent-ctl-compile"
-        "agent-ctl-interactive"
-        "agent-ctl-background"
-        "agent-ctl-bulk"
-        "agent-ctl-measure"
-        "agent-ctl-system"
-        "agent-ctl-system-build"
         # Long-lived services agents use (the gateway's MCP server, the
         # devkit database): inside agent.slice, never oomd's victims.
         "agent-service"

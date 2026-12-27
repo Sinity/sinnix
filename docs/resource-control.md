@@ -57,7 +57,9 @@ and its per-pool children, [agentctl](agentctl.md)), and the shared Rust
 compiler cache (`sccache.service`). Its siblings are the
 operator's: `app.slice` (applications, the browser, terminals, the Polylogue
 daemon), `session.slice` (compositor, Xwayland, PipeWire), `desktop.slice`
-(the desktop shell) and `background.slice`. On the system side, `user.slice`
+(the desktop shell) and `background.slice` (capture producers and the minute
+health and desktop snapshot jobs). Login restore stays in `app.slice`.
+On the system side, `user.slice`
 holds the user manager and `system.slice` the system services, PostgreSQL and
 the Sinex daemon among them.
 
@@ -334,7 +336,9 @@ descriptor limit.
 
 The `gate`, `measurement` and `activation` groups each run one job at a time.
 [Merge checks](agentctl.md#local-merge-checks) share one slot across products.
-Ordinary labs yield to measurements and can run alongside builds.
+Labs, `measure`, `measure_run` and `bench` use the default `disposable` pool.
+They can run alongside builds and yield to [controlled comparisons](agentctl.md)
+requested with `--controlled`.
 The `disposable`, `codex` and `service` groups impose no slot limit.
 `agentctl pools apply` preserves paused groups and in-flight jobs.
 
@@ -342,9 +346,10 @@ The `disposable`, `codex` and `service` groups impose no slot limit.
 
 `switch-to-configuration` stops a unit whose definition disappears from the
 new generation, and a stopped slice ends everything in it, the desktop
-session and every agent included. Slices declared once stay
-declared (empty when they carry no settings); removing one is a `boot`
-activation and a reboot. `switch` and `test-system` build the generation,
+session and every agent included. Keep an active retired slice declared,
+even when it has no tasks. Remove its definition via `boot` and reboot,
+or after verifying it is inactive in the relevant manager.
+`switch` and `test-system` build the generation,
 run `flake/activation-guard.py` on it, and refuse when its `dry-activate`
 would stop or restart a slice, a user manager, a session scope, the display
 manager, logind or the bus, or when a running slice's definition disappears
