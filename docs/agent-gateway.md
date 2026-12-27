@@ -106,7 +106,8 @@ agentctl keeps such values out of launch inputs and masks them in logs, the
 gateway redacts them from audit rows and call logs, job state is mode 0700, and
 launch inputs are excluded from backups.
 
-The tunnel request header supplies the `wfr_...` run label. Bead actors use
+The tunnel request header supplies the run label: `wfr_...` or a UUID, depending
+on the ChatGPT surface. A UUID covers one turn of a chat. Bead actors use
 `sinnix-gateway:operator:<run>`; declared and shell jobs retain `actor` and
 `remote_run_id` in their launch binding, and each `gateway.call` journal line
 records it as `run_id`, so one run's calls read back together. Calls without that header retain

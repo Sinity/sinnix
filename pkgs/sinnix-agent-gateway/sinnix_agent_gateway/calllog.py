@@ -4,8 +4,8 @@ The OpenAI tunnel-client logs only a terminal line per command (forwarded,
 upstream error, or response deadline reached) keyed by its ``request_id`` and
 the control plane's ``cmd_request_id``. It forwards the latter to this server
 as ``X-Request-Id``, so every line here joins to the tunnel's line for the same
-command, and the ``wfr_…`` prefix groups the calls of one ChatGPT run; each
-line records it as ``run_id``.
+command, and its first segment (``wfr_…`` or a UUID, by ChatGPT surface) groups
+the calls of one ChatGPT run; each line records it as ``run_id``.
 
 Lines go to stderr, which systemd sends to the journal of the MCP unit.
 Argument values pass through the gateway's redaction before they are written;
@@ -45,13 +45,17 @@ class HttpRequest:
     session_id: str | None
 
 
+_RUN_LABEL = re.compile(
+    r"(wfr_[A-Za-z0-9_-]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/.*)?"
+)
+
 RUN_ID: ContextVar[str | None] = ContextVar("gateway_run_id", default=None)
 
 
 def run_id(request: HttpRequest | None) -> str | None:
     """Extract a bounded run label from the tunnel header, never client controls."""
     value = request.request_id if request else None
-    match = re.match(r"^(wfr_[A-Za-z0-9_-]+)(?:/|$)", value or "")
+    match = _RUN_LABEL.fullmatch(value or "")
     return match[1] if match else None
 
 
