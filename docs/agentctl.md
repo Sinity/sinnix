@@ -722,7 +722,10 @@ Use the `devloop` operation to refresh the local SQLite index. It reads
 the AgentCTL queue event spool, retained monthly histories, attempt
 receipts and devkit's cross-checkout runs.db. A job, its nested xtasks
 and their stages are separate observations. Never add those times.
-Unqueued devkit runs remain visible without a job association.
+Refresh also discovers Polylogue verification receipts under the state
+directory or at `POLYLOGUE_VERIFICATION_EVIDENCE_PATH`. For older inputs,
+pass `refresh --files PATH` with one local path per line. Source databases
+are read-only. Readers see the last committed index during a refresh.
 
 ```sh
 agentctl job start sinnix devloop --wait -- refresh
@@ -734,12 +737,33 @@ the result. For a queued call, read the returned task with `agentctl job logs ID
 
 ```sh
 tool="$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py"
+python3 "$tool" --agent inventory
+python3 "$tool" --agent inventory --project polylogue --source devkit
+python3 "$tool" --agent history --checkout "$checkout_id"
+python3 "$tool" --agent history --job "$job_id"
+python3 "$tool" --agent profile --job "$job_id"
 python3 "$tool" --agent profile --task 42
 python3 "$tool" --agent profile devkit:17
 python3 "$tool" --agent trend devkit:17
 python3 "$tool" --agent eta devkit:17
 python3 "$tool" --agent cost --project sinex
 ```
+
+`inventory` groups all recorded checkouts by product and source. Use
+`--source devkit` across products or select `verify` for historical
+Polylogue and `xtask` for historical Sinex. Counts refer to command
+records. A missing job reference can mean direct execution or incomplete
+instrumentation. An unresolved ID has no retained match. A terminal event
+can establish an outcome without an attempt. Archive counts overlap these
+categories and establish membership only. The importer reads member IDs
+without unpacking logs or environments.
+
+`history --job` matches the exact job ID across commands and attempts.
+`profile --job` requires one retained parent. For retries choose an attempt
+from history and treat time-based child assignments as estimates. Checkout
+IDs hash recorded paths. Reusing a path can group different worktrees.
+Keep results private. Hashes can be guessed, and raw exports, diagnostics
+and the index can include paths, arguments and session references.
 
 The declared operation uses `--agent`. Through the gateway, call
 `operations.run` with checkout project `sinnix`, operation `devloop` and

@@ -104,7 +104,17 @@ def command(*args):
 
 
 def resolve(db, args):
-    if args.task is not None:
+    if args.job is not None:
+        rows = db.execute(
+            "select * from history where source='agent' and job=? order by attempt limit 2",
+            (args.job,),
+        ).fetchall()
+        if len(rows) != 1:
+            raise ValueError(
+                f"expected a single retained job record. Use history --job {shlex.quote(args.job)}"
+            )
+        row = rows[0]
+    elif args.task is not None:
         rows = db.execute(
             "select * from history where source='agent' and task=? order by attempt desc limit 2",
             (args.task,),
@@ -126,7 +136,7 @@ def children(db, row):
         return []
     # Some devkit releases recorded the job but not the attempt.
     return db.execute(
-        """select * from history where job=? and source in ('devkit','xtask','trace')
+        """select * from history where job=? and source in ('devkit','xtask','trace','verify')
          and (not exists(select 1 from runs where job=? and source='agent' and id<>?)
               or started between ?-1 and ?+?+1) order by started,id""",
         (
@@ -181,6 +191,12 @@ def compact_diagnostic(item):
 def details(db, row):
     c = context(row)
     result = identity(row)
+    if row["source"] in ("devkit", "verify", "xtask"):
+        result["checkout"] = checkout_id(
+            c.get("checkout")
+            if row["source"] != "xtask"
+            else c.get("workspace_root") or c.get("cwd")
+        )
     times = phases(db, row)
     result["phase_seconds"] = dict(list(times.items())[:28])
     flags = ["phases_truncated"] if len(times) > 28 else []
@@ -193,6 +209,9 @@ def details(db, row):
     if c.get("observation_error"):
         flags.append("observation_error")
     if row["source"] == "agent":
+        if row["attempt"] is None:
+            flags.append("terminal_event_only")
+            result["completed_at"] = c.get("completed_at")
         result.update(
             job=row["job"],
             attempt=row["attempt"],
@@ -295,6 +314,15 @@ def details(db, row):
 def profile(db, row):
     nested = children(db, row)
     data = details(db, row)
+    if (
+        row["source"] == "agent"
+        and db.execute(
+            "select 1 from runs where source='agent' and job=? and id<>?",
+            (row["job"], row["id"]),
+        ).fetchone()
+    ):
+        data["flags"].append("nested_attempt_inferred_from_time")
+        data["job_history"] = command("history", "--job", row["job"])
     data.update(nested_count=len(nested), nested=[details(db, r) for r in nested[:3]])
     data["boundary"] = (
         "Queue is estimated. Admission includes exclusion and preparation. Job, nested commands and stages overlap. Do not sum."
@@ -304,13 +332,25 @@ def profile(db, row):
         command("eta", row["id"]),
         command("metrics", row["id"]),
     ]
+    if row["source"] in ("devkit", "verify", "xtask") and not row["job"]:
+        data["flags"].append("job_reference_missing")
     if row["source"] != "agent" and row["job"]:
         data["job"] = row["job"]
         parents = db.execute(
-            "select id from history where source='agent' and job=? order by attempt limit 4",
+            "select id,attempt from history where source='agent' and job=? order by attempt limit 4",
             (row["job"],),
         ).fetchall()
+        data["archived_job"] = bool(
+            db.execute(
+                "select 1 from archive_jobs where job=?", (row["job"],)
+            ).fetchone()
+        )
+        if not parents or parents[0]["attempt"] is None:
+            data["flags"].append("job_attempt_unavailable")
+        elif len(parents) > 1:
+            data["flags"].append("attempt_ambiguous")
         data["next"].extend(command("profile", p[0]) for p in parents)
+        data["next"].append(command("history", "--job", row["job"]))
     if (
         row["source"] == "agent"
         and not nested
@@ -593,3 +633,78 @@ def analysis(db, row, verb):
         "Above p90 is a regression candidate only. Cache state, scope, contention and toolchain can change. Absent diagnostics need not be fixed."
     )
     return out
+
+
+# These are recorded path identities. Resolving symlinks today would silently
+# merge, or lose, retired checkouts. Never print the local path in summaries.
+CHECKOUT = """case when source='xtask' then coalesce(nullif(json_extract(context,'$.workspace_root'),''),json_extract(context,'$.cwd'))
+when source in ('verify','devkit') then json_extract(context,'$.checkout') end"""
+
+
+def checkout_id(path):
+    if not path:
+        return None
+    return hashlib.sha256(path.encode()).hexdigest()[:20]
+
+
+def inventory(db, project, source):
+    # Group by job before joining. A retry must not multiply a command's cost.
+    attempts = dict(
+        db.execute(
+            "select job,count(attempt) from runs indexed by jobs where source='agent' group by job"
+        )
+    )
+    archived = dict(db.execute("select job,project from archive_jobs"))
+    groups = defaultdict(Counter)
+    roots = defaultdict(Counter)
+    total = Counter()
+    for product, kind, job, path, seconds in db.execute(
+        f"""select project,source,job,{CHECKOUT},seconds
+        from runs where source in ('devkit','xtask','verify')
+        and (? is null or project=?) and (? is null or source=?)""",
+        (project, project, source, source),
+    ):
+        key = (product, kind)
+        counts = groups[key]
+        counts["runs"] += 1
+        counts["untimed"] += seconds is None
+        counts["checkout_unknown"] += not path
+        if path:
+            roots[key][path] += 1
+        counts["no_job_reference"] += not job
+        counts["job_unresolved"] += bool(
+            job and job not in attempts and job not in archived
+        )
+        counts["archive_only"] += job in archived and job not in attempts
+        counts["archived"] += job in archived
+        counts["terminal_only"] += attempts.get(job) == 0
+        counts["one_attempt"] += attempts.get(job) == 1
+        counts["multiple_attempts"] += attempts.get(job, 0) > 1
+    rows = []
+    for key, counts in sorted(groups.items()):
+        total.update(counts)
+        product, kind = key
+        rows.append(
+            {
+                "project": product,
+                "source": kind,
+                **counts,
+                "checkouts": len(roots[key]),
+                "largest": [
+                    {"checkout": checkout_id(p), "runs": n}
+                    for p, n in roots[key].most_common(3)
+                ],
+                "next": command(
+                    "history", "--project", product, "--source", kind, "--limit", 5
+                ),
+            }
+        )
+    return {
+        "scope": "all recorded checkouts",
+        "totals": dict(total),
+        "groups": rows,
+        "rejected_records_index_wide": db.execute(
+            "select count(*) from gaps"
+        ).fetchone()[0],
+        "note": "Checkout IDs hash recorded paths. Missing references do not establish direct execution. Archived overlaps the attempt counts. Job IDs alone cannot distinguish retries. Retention and missing checkouts limit coverage. Keep drilldowns private.",
+    }

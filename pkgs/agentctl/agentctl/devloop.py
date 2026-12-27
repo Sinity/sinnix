@@ -28,12 +28,15 @@ else:
     import devloop_analysis as analysis
 
 SCHEMA = """
+pragma journal_mode=wal;
 CREATE TABLE IF NOT EXISTS sources(path TEXT PRIMARY KEY,identity TEXT,offset INTEGER,bytes INTEGER);
 CREATE TABLE IF NOT EXISTS gaps(path TEXT,position INTEGER,error TEXT,PRIMARY KEY(path,position));
 CREATE TABLE IF NOT EXISTS runs(
  id TEXT PRIMARY KEY,source TEXT NOT NULL,project TEXT,operation TEXT,status TEXT,
  started REAL,seconds REAL,job TEXT,attempt INTEGER,task INTEGER,session TEXT,
  revision TEXT,queue_s REAL,admission_s REAL,pool TEXT,context TEXT,origin TEXT);
+CREATE TABLE IF NOT EXISTS archive_jobs(
+ job TEXT,project TEXT,origin TEXT,PRIMARY KEY(job,origin));
 CREATE TABLE IF NOT EXISTS diagnostics(
  run TEXT, signature TEXT, level TEXT, code TEXT, package TEXT, file TEXT, line INTEGER,
  message TEXT, occurrences INTEGER, PRIMARY KEY(run,signature));
@@ -108,11 +111,11 @@ def metric(db, ident, name, value, unit="s", position=0):
         )
 
 
-def lines(db, path, visit):
+def lines(db, path, visit, version=""):
     """Advance only past complete records, atomically with their facts."""
     with path.open("rb") as f:
         st = os.fstat(f.fileno())
-        identity = f"{st.st_dev}/{st.st_ino}"
+        identity = f"{version}{st.st_dev}/{st.st_ino}"
         old = db.execute(
             "select offset from sources where path=? and identity=?",
             (str(path), identity),
@@ -246,6 +249,14 @@ def legacy(db, path, row):
     task = "duration_ms" in row
     if task and row.get("duration_ms") is not None:
         seconds = row["duration_ms"] / 1000
+    # The durable receipt deliberately omits checkout paths. A local summary
+    # with the same run ID may supply one, regardless of import order.
+    previous = db.execute(
+        "select context from runs where id=?",
+        ("verify:" + rid,),
+    ).fetchone()
+    known = json.loads(previous[0] or "{}") if previous else {}
+    checkout = row.get("checkout_root") or row.get("cwd") or known.get("checkout")
     ident = put(
         db,
         "verify:" + rid,
@@ -258,8 +269,12 @@ def legacy(db, path, row):
         path,
         seconds=seconds,
         started=stamp(row.get("started_at")),
+        job=(row.get("agentctl") or {}).get("job_id")
+        or row.get("agentctl_job_id")
+        or row.get("job_id"),
         revision=row.get("source_revision") or row.get("git_head"),
-        context={
+        context=known
+        | {
             k: row[k]
             for k in (
                 "timestamp",
@@ -268,9 +283,11 @@ def legacy(db, path, row):
                 "selection",
                 "exit_code",
                 "pytest_count",
+                "verification_scope",
             )
             if k in row
-        },
+        }
+        | {"checkout": checkout},
     )
     for n, step in enumerate(row.get("steps") or []):
         metric(db, ident, step["name"], step.get("duration_s"), position=n)
@@ -521,6 +538,16 @@ def flight(db, path, events):
             metric(db, ident, "stage " + name, val, "us")
 
 
+# The retired publication project launched commands in the Sinex history.
+JOB_PROJECTS = (
+    "sinex",
+    "polylogue",
+    "polylogue_sinex_common",
+    "sinnix",
+    "sinex_linearization_delivery",
+)
+
+
 def agent(db, root, row, archive=None):
     if archive:
         launch = row.get("launch") or {}
@@ -532,10 +559,30 @@ def agent(db, root, row, archive=None):
             and row.get("completed_at")
             and row.get("job_id")
         ):
-            db.execute(
-                "update runs set status=coalesce(status,?) where id=?",
-                (row.get("phase"), "job:" + row["job_id"] + ":1"),
-            )
+            job = row["job_id"]
+            if (
+                row.get("project") in JOB_PROJECTS
+                and not db.execute(
+                    "select 1 from runs indexed by jobs where job=? and source='agent' and attempt is not null",
+                    (job,),
+                ).fetchone()
+            ):
+                put(
+                    db,
+                    "job:" + job + ":terminal",
+                    "agent",
+                    row["project"],
+                    row.get("operation"),
+                    row.get("phase"),
+                    root / "events.jsonl",
+                    job=job,
+                    context={"completed_at": row["completed_at"]},
+                )
+            else:
+                db.execute(
+                    "update runs set status=coalesce(status,?) where id=?",
+                    (row.get("phase"), "job:" + job + ":1"),
+                )
             return
         if row.get("kind") != "queue-task" or row.get("phase") not in (
             "started",
@@ -545,11 +592,13 @@ def agent(db, root, row, archive=None):
         launch = row
         project = row.get("project")
         attempts = [row]
-    if project not in ("sinex", "polylogue", "polylogue_sinex_common", "sinnix"):
+    if project not in JOB_PROJECTS:
         return
     job = row["job_id"]
     if not re.fullmatch(r"[A-Za-z0-9._-]+", job):
         raise ValueError("job")
+    if attempts:
+        db.execute("delete from runs where id=?", ("job:" + job + ":terminal",))
     for item in attempts:
         n = int(item.get("attempt", 1))
         ident = f"job:{job}:{n}"
@@ -812,16 +861,31 @@ def refresh(db, paths):
         if path.name == "runs.db":
             devkit(db, path)
         elif path.name == "events.jsonl":
-            lines(db, path, lambda r, path=path: agent(db, path.parent, r))
+            lines(
+                db,
+                path,
+                lambda r, path=path: agent(db, path.parent, r),
+                version="jobs2/",
+            )
         elif path.parent.name == "history" and re.fullmatch(
             r"\d{4}-\d{2}.jsonl", path.name
         ):
-            lines(db, path, lambda r, path=path: agent(db, path.parent.parent, r, path))
+            lines(
+                db,
+                path,
+                lambda r, path=path: agent(db, path.parent.parent, r, path),
+                version="jobs2/",
+            )
         elif path.name.endswith(".jsonl"):
             lines(
                 db,
                 path,
                 lambda r, path=path: record_line(db, path, r),
+                version="verification2/"
+                if path.name.startswith(
+                    ("verify-history", "history.", "evidence.", "task-history")
+                )
+                else "",
             )
         else:
             st = path.stat()
@@ -836,6 +900,20 @@ def refresh(db, paths):
                 continue
             if path.name.endswith("xtask-history.db"):
                 old_sinex(db, path)
+            elif path.suffix == ".sqlite" and path.parent.parent.name == "archive":
+                # Only scan the covering primary-key index. Never decompress
+                # environment, stdout, result or log members.
+                with closing(readonly(path)) as archive:
+                    db.execute("delete from archive_jobs where origin=?", (str(path),))
+                    db.executemany(
+                        "insert into archive_jobs values(?,?,?)",
+                        (
+                            (j[0], path.parent.name, str(path))
+                            for j in archive.execute(
+                                "select distinct job_id from members"
+                            )
+                        ),
+                    )
             elif path.name == "latency.json":
                 for item in json.loads(path.read_bytes()):
                     ident = put(
@@ -1231,6 +1309,8 @@ def current(state):
     yield state / "devkit/runs.db"
     root = state / "agentctl"
     yield from sorted((root / "history").glob("*.jsonl"))
+    for project in JOB_PROJECTS:
+        yield from sorted((root / "archive" / project).glob("????-??.sqlite"))
     yield root / "events.jsonl"
     yield from sorted((state / "devloop/traces").glob("*/trace.json"))
 
@@ -1347,7 +1427,21 @@ def main():
         "task",
     ):
         listing.add_argument("--" + field)
+    listing.add_argument(
+        "--job",
+        help="exact AgentCTL job ID, including all attempts and linked commands",
+    )
+    listing.add_argument("--checkout", help="checkout ID from inventory or history")
     listing.add_argument("--limit", type=int, default=30)
+    inventory = verbs.add_parser(
+        "inventory", help="all checkout counts and job reference gaps across products"
+    )
+    inventory.add_argument("--project", help="restrict to one product")
+    inventory.add_argument(
+        "--source",
+        choices=["devkit", "verify", "xtask"],
+        help="restrict to one history format",
+    )
     verbs.add_parser("coverage")
     verbs.add_parser("query").add_argument("sql")
     verbs.add_parser(
@@ -1370,6 +1464,9 @@ def main():
         target = parser.add_mutually_exclusive_group(required=True)
         target.add_argument("run", nargs="?", help="stable run ID, such as devkit:17")
         target.add_argument("--task", type=int, help="AgentCTL task number")
+        target.add_argument(
+            "--job", help="exact AgentCTL job ID with one retained attempt"
+        )
     verbs.add_parser(
         "cost", help="repeat candidates after a successful matching scope and tree"
     ).add_argument("--project", required=True)
@@ -1397,6 +1494,12 @@ def main():
         paths = [*current(state), *args.paths]
         if args.files:
             paths.extend(map(Path, args.files.read_text().splitlines()))
+        receipts = Path(
+            os.environ.get("POLYLOGUE_VERIFICATION_EVIDENCE_PATH")
+            or state / "polylogue/verification/evidence.jsonl"
+        )
+        if receipts.is_file():
+            paths.append(receipts)
         with closing(sqlite3.connect(args.db, timeout=60)) as db:
             refresh(db, paths)
             print(
@@ -1416,6 +1519,12 @@ def main():
                 else sqlite3.SQLITE_OK
             )
         )
+        db.create_function("checkout_id", 1, analysis.checkout_id, deterministic=True)
+        if hasattr(args, "project") and args.project == "polylogue-sinex-common":
+            args.project = "polylogue_sinex_common"
+        if args.verb == "inventory":
+            print(json.dumps(analysis.inventory(db, args.project, args.source)))
+            return
         if args.verb in ("profile", "trend", "eta"):
             target = analysis.resolve(db, args)
             data = (
@@ -1441,12 +1550,15 @@ def main():
                     "revision",
                     "session",
                     "task",
+                    "job",
+                    "checkout",
                 )
                 if getattr(args, k) is not None
             }
             where = " and ".join(f"{k}=?" for k in filters) or "1"
             rows = db.execute(
-                f"""select id,project,operation,status,utc,seconds,queue_s,admission_s,task,revision
+                f"""select id,project,operation,status,utc,seconds,queue_s,admission_s,task,revision,job,
+                    checkout_id({analysis.CHECKOUT}) as checkout
                 from history where {where} order by started desc,id limit ?""",
                 (*filters.values(), args.limit),
             )

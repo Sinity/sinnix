@@ -531,3 +531,130 @@ def test_devkit_cargo_and_selection_evidence_is_separate_from_cache(db):
     assert profile["selections"][0]["changed_files"] == 1
     assert profile["progress"][0]["stage"] == "test listing"
     assert "cargo_freshness_unknown" not in profile["flags"]
+
+
+def test_all_checkouts_and_exact_links_hide_paths_and_preserve_missing_evidence(
+    db, tmp_path, monkeypatch, capsys
+):
+    import sys
+
+    from agentctl import devloop_analysis as a
+
+    local = tmp_path / "verify-history.jsonl"
+    durable = tmp_path / "evidence.jsonl"
+    write(local, {"run_id": "old", "checkout_root": "/private/old", "tier": "quick"})
+    write(
+        durable,
+        {"run_id": "old", "agentctl": {"job_id": "j"}, "semantic_status": "passed"},
+        {"run_id": "missing", "agentctl": {"job_id": "unresolved"}},
+    )
+    events = tmp_path / "events.jsonl"
+    write(
+        events,
+        {
+            "kind": "declared-operation",
+            "project": "polylogue",
+            "job_id": "j",
+            "phase": "cancelled",
+            "completed_at": 5,
+        },
+    )
+    archive = tmp_path / "archive" / "polylogue" / "2026-09.sqlite"
+    archive.parent.mkdir(parents=True)
+    src = sqlite3.connect(archive)
+    src.executescript(
+        "create table members(job_id,path,data);insert into members values ('j','one','secret'),('j','two','private');"
+    )
+    src.commit()
+    src.close()
+    original = archive.read_bytes()
+    for _ in range(2):
+        flow.refresh(db, [local, durable, events, archive])
+    assert archive.read_bytes() == original
+    assert db.execute("select count(*) from archive_jobs").fetchone()[0] == 1
+    for i, project in enumerate(("polylogue", "polylogue", "sinex")):
+        flow.put(
+            db,
+            f"devkit:{i}",
+            "devkit",
+            project,
+            "test",
+            "passed",
+            "fixture",
+            context={"checkout": f"/private/path{i}"},
+            job="retry" if i == 0 else None,
+        )
+    for n in (1, 2):
+        flow.put(
+            db,
+            f"job:retry:{n}",
+            "agent",
+            "polylogue",
+            "test",
+            "success",
+            "fixture",
+            attempt=n,
+            job="retry",
+        )
+    db.commit()
+
+    def request(*args):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["devloop", "--agent", "--db", str(tmp_path / "index.sqlite"), *args],
+        )
+        status = flow.agent_main()
+        captured = capsys.readouterr()
+        assert "/private/" not in captured.out
+        return status, json.loads(captured.out)
+
+    totals = request("inventory")[1]["rows"][0]["totals"]
+    assert totals["runs"] == 5
+    assert (
+        totals["terminal_only"]
+        == totals["job_unresolved"]
+        == totals["multiple_attempts"]
+        == 1
+    )
+    assert totals["no_job_reference"] == 2
+    group = request("inventory", "--source", "devkit", "--project", "polylogue")[1][
+        "rows"
+    ][0]["groups"][0]
+    assert group["runs"] == group["checkouts"] == 2
+    old = request("history", "--checkout", a.checkout_id("/private/old"))[1]["rows"]
+    assert [r["id"] for r in old] == ["verify:old"]
+    assert len(request("history", "--job", "retry")[1]["rows"]) == 3
+    assert request("profile", "--job", "retry")[0] == 2
+    profile = request("profile", "--job", "j")[1]["rows"][0]
+    assert "terminal_event_only" in profile["flags"]
+    assert profile["nested"][0]["id"] == "verify:old"
+    assert profile["attempt"] is None
+    write(
+        events,
+        {
+            "kind": "queue-task",
+            "project": "polylogue",
+            "job_id": "j",
+            "phase": "started",
+            "emitted_at": 3,
+            "operation": "check",
+        },
+    )
+    flow.refresh(db, [events])
+    assert [
+        r[0] for r in db.execute("select id from runs where job='j' and source='agent'")
+    ] == ["job:j:1"]
+
+
+def test_readers_see_committed_index_during_refresh(tmp_path, db):
+    assert db.execute("pragma journal_mode").fetchone()[0] == "wal"
+    db.execute("begin immediate")
+    flow.put(db, "verify:test", "verify", "polylogue", "quick", "passed", "fixture")
+    reader = flow.readonly(tmp_path / "index.sqlite")
+    try:
+        assert reader.execute("select count(*) from runs").fetchone()[0] == 0
+        db.commit()
+        assert reader.execute("select count(*) from runs").fetchone()[0] == 1
+    finally:
+        reader.close()
