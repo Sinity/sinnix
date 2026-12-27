@@ -799,7 +799,7 @@ baseline. A normal success prints nothing more, and JSON output has no hint.
 
 `history` imports the newest local jobs first. `profile`, `trend` and `eta` do
 so once when the named run is missing or was indexed before it ended. An
-explicit `--db` is never written.
+explicit `--db` is never written. `adoption` imports new jobs and receipts first.
 
 `trend` compares with prior successes and reports diagnostic signatures
 added or absent since the last one. A signature includes package, file,
@@ -818,6 +818,51 @@ of later runs with the same recorded tree and scope after a successful
 completion. That upper bound includes deliberate repeats. It cannot
 establish avoidable wall time. Missing keys and dirty devkit trees are
 excluded.
+
+### Whether agents use the evidence
+
+`adoption` reports what happened after each failed or unusually slow job: did
+the finished job already return the cause, did the session read more, and what
+did its next run of the same command do.
+
+```sh
+agentctl job start sinnix devloop --wait -- refresh --sessions 7
+agentctl devloop adoption --since 2d
+agentctl devloop adoption --since 7d --split 2026-12-27T08:13Z
+agentctl devloop adoption --project sinex --facts --limit 5
+```
+
+There are two sources. Receipts in `$XDG_STATE_HOME/devloop/receipts.jsonl`
+record each inline read and each finished wait: time, session, verb, target,
+outcome, and for a wait whether it returned a cause and which command it named.
+`refresh --sessions DAYS` reads the same facts from Claude Code and Codex
+transcripts, which also covers earlier use, `xtask why`, `xtask history` and
+`job logs`. Later refreshes read only what was appended. Records over 4 MiB are
+passed over and counted in `gaps`. Neither source stores a command, a message,
+a path or SQL, and `adoption` never counts itself.
+
+An answer that already gave the cause needs no second read, so compare
+`cause_returned_inline` with `neither_returned_nor_read`, not only
+`read_evidence`. `use` has these values:
+
+| Value | Meaning |
+| --- | --- |
+| `read` | the job's own session named that run in `devloop`, `why` or `history` within the horizon |
+| `log_only` | it read only the job log |
+| `untargeted` | it read evidence without a literal run, job or task |
+| `none` | its transcript was read past the horizon and shows nothing |
+| `open` | the horizon has not passed |
+| `unknown` | no session is recorded, or its transcript is not imported that far |
+
+Shares leave out `open` and `unknown`, and give their denominator and a 95%
+interval. `origin` separates a read that followed a hint in the job's answer
+(`hinted`), one after a message naming the command (`prompted`), and the rest
+(`unprompted`). Standing instructions reach every session and are none of
+these. A retry has `same` input only if tree, uncommitted edits, arguments and
+toolchain all match. Before and after differ in work, agents and code, so a
+difference is not an effect. `--facts` prints one `devloop.eligible.v1` row per
+job for other tools. `coverage` shows how far transcripts reach and whether
+receipts and transcripts agree.
 
 The declared operation takes the same arguments, for a gateway without a
 shell. CSV export and compiler tracing need the Python 3.14 file in the

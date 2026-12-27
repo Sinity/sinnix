@@ -236,7 +236,8 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         "devloop",
         add_help=False,
         help="why a job or test run was slow, and whether it got slower: "
-        "profile --task N, trend --task N, history --limit 5",
+        "profile --task N, trend --task N, history --limit 5; "
+        "adoption reports whether agents read this evidence",
     )
     gate = verbs.add_parser(
         "gate", help="check a committed revision in a fresh pinned Nix checkout"
@@ -739,21 +740,21 @@ def _job_read_command(
 
 def _report_failure(
     config: Config, job: Mapping[str, Any], *, task: pueue.Task | None = None
-) -> str | None:
+) -> list[str]:
     """After a wait, a job that ended without success gets its failure lines
     and log tail on stderr, so the caller needs no second read."""
     if not (job.get("terminal") or job.get("wait_timed_out")):
-        return None
+        return []
     failed = job.get("terminal") and job.get("phase") != "succeeded"
     # A failure is explained at the end of its log, a page from byte 0 is not it.
     options = ("--offset", "-8192") if failed else ()
     command = _job_read_command("logs", job["task_id"], job, *options)
     print(f"  job log: {command}", file=sys.stderr)
     if not failed:
-        return None
+        return []
     attempt = job.get("attempt")
     if attempt == 0:
-        return
+        return []
     try:
         if task is None:
             task = job_queries.read_task(config, job["task_id"], job.get("job_id"))
@@ -762,10 +763,10 @@ def _report_failure(
             lines = job_queries.failure_excerpt(config, task, observed=job)
     except (JobError, PueueError) as error:
         print(f"(log unavailable: {error})", file=sys.stderr)
-        return
+        return []
     for line in lines:
         print(f"  {line}", file=sys.stderr)
-    return next((line for line in lines if job_queries.FAILURE_LINE.search(line)), None)
+    return lines
 
 
 def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:

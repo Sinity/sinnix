@@ -168,9 +168,11 @@ class WaitReport:
             )
         print(_fold(line), file=sys.stderr)
 
-    def finish(self, job, first=None):
+    def finish(self, job, lines=()):
         import sys
 
+        from .devloop_adoption import answer_receipt, answered
+        from .lines import FAILURE_LINE
         from .operator_view import parse_stamp
 
         outcome = job.get("outcome") or {}
@@ -202,6 +204,7 @@ class WaitReport:
         stopped = bool(end and pressure_stop(outcome, end.timestamp()))
         if stopped:
             state = "stopped by host memory pressure (retry when pressure clears)"
+        first = next((line for line in lines if FAILURE_LINE.search(line)), None)
         detail = f", first failure {first.strip()[:200]}" if first else ""
         sys.stdout.flush()
         print(
@@ -209,13 +212,18 @@ class WaitReport:
         )
         if stopped:
             print(f"next: agentctl job retry {job['task_id']}", file=sys.stderr)
-        else:
+        elif job.get("phase") == "succeeded":
             self.explain_slow(job, seconds)
+            return
+        diagnostic, hint = answered(lines)
+        # Lines that could not be read say nothing about what the log held.
+        answer_receipt(job, diagnostic if lines else None, "retry" if stopped else hint)
 
     def explain_slow(self, job, seconds=None):
         """Name the drilldown for an unusually slow success, else say nothing."""
         import sys
 
+        from .devloop_adoption import answer_receipt
         from .devloop_analysis import command
 
         if seconds is None:
@@ -223,7 +231,9 @@ class WaitReport:
         # Under a minute nothing qualifies, so do not read the history for it.
         if job.get("phase") != "succeeded" or not seconds or seconds <= 60:
             return
-        if self.baseline(job).unusually_slow(seconds):
+        slow = self.baseline(job).unusually_slow(seconds)
+        answer_receipt(job, None, "profile" if slow else None)
+        if slow:
             print(
                 "next (unusually slow; phases, cache, overlap): "
                 + command("profile", "--task", job["task_id"]),

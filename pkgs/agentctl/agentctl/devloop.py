@@ -24,11 +24,14 @@ from pathlib import Path
 from compression import zstd
 
 if __package__:
+    from . import devloop_adoption as adoption
     from . import devloop_analysis as analysis
 else:
+    import devloop_adoption as adoption
     import devloop_analysis as analysis
 
-SCHEMA = """
+SCHEMA = (
+    """
 pragma journal_mode=wal;
 CREATE TABLE IF NOT EXISTS sources(path TEXT PRIMARY KEY,identity TEXT,offset INTEGER,bytes INTEGER);
 CREATE TABLE IF NOT EXISTS gaps(path TEXT,position INTEGER,error TEXT,PRIMARY KEY(path,position));
@@ -60,6 +63,8 @@ CREATE VIEW IF NOT EXISTS coverage AS
  datetime(min(started),'unixepoch') AS first,datetime(max(started),'unixepoch') AS last
  FROM runs GROUP BY project,source,status;
 """
+    + adoption.SCHEMA
+)
 
 
 def stamp(value):
@@ -861,6 +866,8 @@ def refresh(db, paths):
         path = path.resolve(strict=True)
         if path.name == "runs.db":
             devkit(db, path)
+        elif path.name == "receipts.jsonl":
+            lines(db, path, lambda r: adoption.ingest_receipt(db, r))
         elif path.name == "events.jsonl":
             lines(
                 db,
@@ -1313,6 +1320,8 @@ def current(state):
     for project in JOB_PROJECTS:
         yield from sorted((root / "archive" / project).glob("????-??.sqlite"))
     yield root / "events.jsonl"
+    if adoption.receipts_path(state).exists():
+        yield adoption.receipts_path(state)
     yield from sorted((state / "devloop/traces").glob("*/trace.json"))
 
 
@@ -1323,13 +1332,17 @@ def catch_up(state, path, args):
     try:
         with closing(readonly(path)) as db:
             if (
-                args.verb != "history"
+                args.verb not in ("history", "adoption")
                 and analysis.resolve(db, args)["seconds"] is not None
             ):
                 return
     except analysis.UnknownRun:
         pass
-    sources = (state / "devkit/runs.db", state / "agentctl/events.jsonl")
+    sources = (
+        state / "devkit/runs.db",
+        state / "agentctl/events.jsonl",
+        adoption.receipts_path(state),
+    )
     try:
         with closing(sqlite3.connect(path, timeout=10)) as db:
             refresh(db, [source for source in sources if source.exists()])
@@ -1427,7 +1440,6 @@ def public_main(words):
 
 
 def main(argv=None, prog="devloop"):
-
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     p = Parser(
         prog=prog,
@@ -1460,6 +1472,35 @@ def main(argv=None, prog="devloop"):
     )
     sync.add_argument("paths", nargs="*", type=Path)
     sync.add_argument("--files", type=Path, help="newline-separated additional paths")
+    sync.add_argument(
+        "--sessions",
+        type=int,
+        metavar="DAYS",
+        help="also read evidence use from agent transcripts changed in this many days",
+    )
+    use = verbs.add_parser(
+        "adoption",
+        help="whether agents read evidence about failed and slow runs",
+        description="Whether agents read recorded evidence after a failed or unusually slow job, "
+        "or already had the cause from the finished job. Unknown stays separate from no.",
+        epilog="Examples: adoption --since 2d; adoption --since 7d --split 2026-12-27T08:13Z; "
+        "adoption --project sinex --facts --limit 5",
+    )
+    use.add_argument("--since", default="7d", help="12h, 7d or ISO time (default 7d)")
+    use.add_argument("--until", help="end of the window, default now")
+    use.add_argument("--split", help="compare before and after this time")
+    use.add_argument("--project", choices=adoption.PROJECTS)
+    use.add_argument(
+        "--horizon",
+        type=int,
+        default=60,
+        metavar="MINUTES",
+        help="how long after a run a read or retry counts (default 60)",
+    )
+    use.add_argument(
+        "--facts", action="store_true", help="one row per run instead of the summary"
+    )
+    use.add_argument("--limit", type=int, default=30, help="rows with --facts")
     listing = verbs.add_parser(
         "history", help="newest observations, with optional exact filters"
     )
@@ -1548,6 +1589,8 @@ def main(argv=None, prog="devloop"):
             paths.append(receipts)
         with closing(sqlite3.connect(args.db, timeout=60)) as db:
             refresh(db, paths)
+            if args.sessions:
+                adoption.sessions(db, args.sessions)
             print(
                 json.dumps(
                     {
@@ -1558,7 +1601,7 @@ def main(argv=None, prog="devloop"):
             )
         return
     if (
-        args.verb in ("history", "profile", "trend", "eta")
+        args.verb in ("history", "profile", "trend", "eta", "adoption")
         and args.db == default_db
         and args.db.exists()
     ):
@@ -1585,6 +1628,10 @@ def main(argv=None, prog="devloop"):
                 else analysis.analysis(db, target, args.verb)
             )
             print(json.dumps(data, allow_nan=False))
+            return
+        if args.verb == "adoption":
+            for row in adoption.report(db, args):
+                print(json.dumps(row, allow_nan=False))
             return
         if args.verb == "cost":
             print(json.dumps(analysis.cost(db, args.project)))
@@ -1669,6 +1716,8 @@ def failure(error, command):
 def agent_main(argv=None):
     # Keep one parseable document even if the verb fails after producing rows.
     envelope = {"schema": "devloop.v1", "ok": True, "truncated": False}
+    words = sys.argv[1:] if argv is None else argv
+    began = time.monotonic()
     output = StringIO()
     try:
         try:
@@ -1706,6 +1755,8 @@ def agent_main(argv=None):
     ) as error:
         envelope = failure(error, analysis.command("history", "--limit", 5))
     print(json.dumps(envelope, allow_nan=False))
+    if "--db" not in words:
+        adoption.read_receipt(words, envelope, time.monotonic() - began)
     return 0 if envelope["ok"] else 2
 
 

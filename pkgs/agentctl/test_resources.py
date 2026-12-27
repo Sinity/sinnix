@@ -58,7 +58,7 @@ def test_measured_history_and_projection(config, capsys, monkeypatch):
                 "memory_peak_mib": 350,
             },
         },
-        "error: stopped",
+        ["error: stopped"],
     )
     lines = capsys.readouterr().err.splitlines()
     assert len(lines) == 5 and "30s over median" in lines[0]
@@ -260,5 +260,3 @@ def test_snapshot_slot_takes_whichever_frees_first(tmp_path, monkeypatch):
         assert slot == 1
     for handle in held:
         handle.close()
-
-

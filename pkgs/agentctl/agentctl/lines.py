@@ -1,8 +1,17 @@
-"""Read newline-delimited records newest first, stopping with the consumer."""
+"""Log lines: newest first, and which ones state a failure."""
 
 import os
+import re
 from collections.abc import Iterator
 from typing import BinaryIO
+
+FAILURE_LINE = re.compile(
+    r"^\s*(FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL|SIGBUS|LEAK-FAIL)\s+\["
+    r"|^(error|warning: build failed)(\[E\d+\])?:"
+    r"|panicked at "
+    r"|^\s*recorded as run \d+"
+    r"|^(refused|timed out after|could not (start|control) the command)"
+)
 
 
 def reverse_lines(

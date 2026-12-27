@@ -23,6 +23,7 @@ from . import artifacts, exclusion, pueue, retention
 from .config import Config
 from .launch_input import secret_environment
 from .limits import MAX_LAUNCH_INPUT_BYTES
+from .lines import FAILURE_LINE
 from .pueue import PueueError, PueueTimeout, Task
 from .run import (
     CANCELLED_EXIT_CODE,
@@ -1144,13 +1145,6 @@ def task_logs(config: Config, task: Task, *, attempt: int | None = None) -> str:
 # Lines that say why a build or test command failed: nextest's per-test
 # verdicts, compiler errors, panics, the runner's own refusals and the devkit
 # history pointer ("recorded as run N; details: xtask history failures N").
-FAILURE_LINE = re.compile(
-    r"^\s*(FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL|SIGBUS|LEAK-FAIL)\s+\["
-    r"|^(error|warning: build failed)(\[E\d+\])?:"
-    r"|panicked at "
-    r"|^\s*recorded as run \d+"
-    r"|^(refused|timed out after|could not (start|control) the command)"
-)
 FAILURE_EXCERPT_LINES = 12
 FAILURE_TAIL_LINES = 8
 
