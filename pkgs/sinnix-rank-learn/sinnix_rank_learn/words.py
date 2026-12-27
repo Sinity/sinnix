@@ -293,10 +293,10 @@ def _properties(c: dict) -> list[dict]:
 READINGS = {
     "helps": "The other answers help here.",
     "hurts": "The other answers make the prediction worse, even with the model free to ignore them.",
-    "different taste": "Treating both as one taste makes the prediction worse. Weighed by how alike "
+    "different taste": "Treating both as one makes the prediction worse. Weighed by how alike "
     "they seem, the other answers have not been shown to help either.",
     "no better than a shuffled source": "The gain is no larger than with a shuffled source, so it "
-    "says nothing about a shared taste.",
+    "says nothing about something the two share.",
     "not separated": "Whether the other answers help cannot be told yet.",
 }
 
@@ -317,7 +317,7 @@ def transfer(report: dict) -> list[dict]:
         names = {
             "alone": "its own answers",
             "source_only": "only the other answers",
-            "one_taste": "both as one taste",
+            "one_taste": "both as one",
             "together": "both, as alike as they turn out to be",
         }
         gains = "; ".join(
@@ -334,7 +334,7 @@ def transfer(report: dict) -> list[dict]:
         )
         say(f"Bits saved a question, where guessing saves 0: {gains}.")
         say(
-            f"How alike the tastes are, from -1 (opposite) to 1 (the same): "
+            f"How alike the two are in what the answers follow, from -1 (opposite) to 1 (the same): "
             f"{alike['estimate']:+.2f} ({low:+.2f} to {high:+.2f})."
         )
         if points := way.get("learning_curve"):
