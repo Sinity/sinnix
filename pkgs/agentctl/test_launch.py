@@ -2317,3 +2317,28 @@ def test_a_launch_too_large_to_read_back_is_refused_before_submission(
         )
     assert fake_pueue._tasks == {}
     assert not list(config.inputs_dir.glob("*.json"))
+
+
+def test_timing_modes_select_real_queues_and_distinct_requests(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    project = load_project_adapter(project_root)
+    operation = project.operation("check")
+    config = replace(
+        config, pool_measurement={"measurement": "exclusive"}, operations={}
+    )
+    fake_pueue.groups["measurement"] = 1
+    for mode, group, seconds in [
+        ("controlled", "measurement", 0),
+        ("explore", "disposable", 30),
+    ]:
+        started = launch.start_operation(
+            config, project, operation, timing=mode, idempotency_key=mode
+        )
+        task = fake_pueue.task(started["task_id"])
+        assert task.group == group
+        assert read_launch(config, task)["timeout_seconds"] == seconds
+    with pytest.raises(JobError, match="different launch"):
+        launch.start_operation(
+            config, project, operation, timing="explore", idempotency_key="controlled"
+        )

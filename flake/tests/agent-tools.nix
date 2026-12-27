@@ -336,7 +336,11 @@ in
                 in
                 declaredPools.${ops.lab.pool}.measurement == "yields"
                 && declaredPools.${ops.land_queue.pool}.measurement == "independent"
-                && declaredPools.${ops.measure.pool}.measurement == "exclusive"
+                && lib.all (op: declaredPools.${ops.${op}.pool}.measurement == "yields") [
+                  "measure"
+                  "measure_run"
+                  "bench"
+                ]
               )
               [
                 "polylogue"

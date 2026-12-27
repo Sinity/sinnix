@@ -261,7 +261,8 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     path.add_argument("kind", nargs="?", default="repo", choices=agents.PATH_KINDS)
     _output_arguments(path)
     guide = project_verbs.add_parser(
-        "instructions", help="read AGENTS.md at fetched origin/master by ID or locally by path"
+        "instructions",
+        help="read AGENTS.md at fetched origin/master by ID or locally by path",
     )
     guide.add_argument("projects", metavar="PROJECT", nargs="+")
     _output_arguments(guide)
@@ -417,6 +418,21 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
         action="store_true",
         help='run even when an operation declaring cache = "tree+environment" '
         "already has a matching active or successful job",
+    )
+    timing = start.add_mutually_exclusive_group()
+    timing.add_argument(
+        "--controlled",
+        action="store_const",
+        const="controlled",
+        dest="timing",
+        help="serialize a timing comparison and exclude yielding jobs",
+    )
+    timing.add_argument(
+        "--explore",
+        action="store_const",
+        const="explore",
+        dest="timing",
+        help="run a lightweight probe alongside comparisons, with a 30 second deadline",
     )
     start.add_argument(
         "--snapshot",
@@ -766,6 +782,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             idempotency_key=arguments.idempotency_key,
             extra_argv=(*rest[1:], *getattr(arguments, "extra", [])),
             fresh=arguments.fresh,
+            timing=arguments.timing,
             priority=arguments.priority,
             unit_limits=arguments.unit_limit,
             assignments=(
@@ -1167,7 +1184,9 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         )
         return EXIT_OK
     if arguments.project_verb == "instructions":
-        guides = [agents.project_guide(config, selector) for selector in arguments.projects]
+        guides = [
+            agents.project_guide(config, selector) for selector in arguments.projects
+        ]
         lines = []
         for guide in guides:
             source = guide["path"]

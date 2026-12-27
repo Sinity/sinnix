@@ -703,8 +703,16 @@ Once the parent has ended (a detached child or a later retry) it waits for a
 running measurement like any other job, and its own pool's role still applies. A measure job must not itself
 wait on a job in a yielding pool.
 
-Use `measure` for a timed interval that requires isolation. Submission is
-enough. The wrapper handles exclusion automatically. Use [ordinary lab
+Ordinary `measure`, `measure_run` and `bench` jobs share capacity with builds.
+Use `agentctl job start --controlled polylogue measure -- DRIVER` for a
+paired comparison. Put both arms in that command. It drains yielding jobs
+and serializes comparisons. Use `--explore` on a disposable operation for a
+small probe that may overlap even a controlled comparison. It has a hard
+30 second command limit, as do qualifying gateway shells (explicit timeout
+of 1–30 seconds). Both flags bypass cached results. Independent commands,
+desktop work and services can still interfere. Inspect the outcome's
+`measurement_role`, host pressure deltas in microseconds and overlapping
+attempts before comparing times. A controlled run alone proves no speedup. Use [ordinary lab
 jobs](labd.md) for correctness rehearsals. Builds, checks and copies yield
 to timing runs. Cargo still serializes writers to each target directory.
 

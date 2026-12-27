@@ -162,6 +162,18 @@ def cancel_marker_for(log_path: object) -> Path:
     return _sibling(log_path, ".cancel")
 
 
+def _pressure() -> dict[str, int]:
+    """Host-wide time with at least one stalled task, including this job."""
+    totals = {}
+    for name in ("cpu", "io", "memory"):
+        try:
+            line = Path("/proc/pressure", name).read_text().splitlines()[0]
+            totals[name] = int(line.partition("total=")[2])
+        except (OSError, ValueError, IndexError):
+            pass
+    return totals
+
+
 def _running_work_drains_in(config: Any) -> float | None:
     """Seconds until every launched yielding unit reaches its deadline, or
     None when one may run past the gate horizon (no deadline, unreadable).
@@ -944,14 +956,18 @@ def _admit(
         if pool
         else exclusion.INDEPENDENT
     )
+    # Gateway shells and explicit exploratory commands remain disposable.
+    # Only the enforced command deadline qualifies them for concurrent work.
+    if pool == "disposable" and 0 < (launch.get("timeout_seconds") or 0) <= 30:
+        role = exclusion.INDEPENDENT
     nested = bool(launch.get("inside_measure_share"))
 
     def expected_seconds() -> float:
         # Read only when the job has to wait: the short-job opportunity
         # needs an estimate, admission itself does not.
-        return resources.histories(
-            config, launch["project_id"], [launch["operation"]]
-        )[launch["operation"]].median_seconds
+        return resources.histories(config, launch["project_id"], [launch["operation"]])[
+            launch["operation"]
+        ].median_seconds
 
     log_path = Path(launch["log_path"])
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1224,6 +1240,7 @@ def _run(
     admission_start = admission.start
     role = admission.role
     started = None
+    pressure = _pressure()
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
     with (
@@ -1387,6 +1404,12 @@ def _run(
     else:
         admission_seconds = time.monotonic() - admission_start
     record["admission_seconds"] = round(admission_seconds, 6)
+    record["measurement_role"] = role
+    record["host_stall_usec"] = {
+        name: total - pressure[name]
+        for name, total in _pressure().items()
+        if name in pressure and total >= pressure[name]
+    }
     if outcome is Outcome.FAILED and properties and _stopped_from_outside(properties):
         record["reason"] = STOPPED_FROM_OUTSIDE
     if reconciliation is not None:

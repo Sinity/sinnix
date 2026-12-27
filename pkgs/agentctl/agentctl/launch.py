@@ -655,6 +655,7 @@ def start_operation(
     extra_argv: Sequence[str] = (),
     binding: Mapping[str, Any] | None = None,
     idempotency_key: str | None = None,
+    timing: str | None = None,
     fresh: bool = False,
     priority: int = 0,
     assignments: Sequence[str] = (),
@@ -684,6 +685,16 @@ def start_operation(
         limits = invocation_unit_limits(operation.unit_properties, unit_limits)
     except QueueInputError as error:
         raise job_queries.JobError(str(error)) from error
+    if timing:
+        if operation_pool(config, project.project_id, operation.name) != "disposable":
+            raise job_queries.JobError("timing options require a disposable operation")
+        if timing == "controlled":
+            if config.pool_measurement.get("measurement") != "exclusive":
+                raise job_queries.JobError("no exclusive measurement pool configured")
+            if os.environ.get("AGENTCTL_MEASURE_SHARE"):
+                raise job_queries.JobError("cannot drain a parent job holding a share")
+        elif timing != "explore":
+            raise job_queries.JobError("unknown timing mode")
     if snapshot:
         operation = replace(operation, source="snapshot")
     if idempotency_key is None:
@@ -697,6 +708,7 @@ def start_operation(
                 workspace=workspace,
                 extra_argv=extra_argv,
                 unit_limits=limits,
+                timing=timing,
                 binding=binding,
                 fresh=fresh,
                 priority=priority,
@@ -713,6 +725,7 @@ def start_operation(
                 "extra_argv": list(extra_argv),
                 "descriptor": project.digest,
                 "assignments": list(assignments),
+                **({"timing": timing} if timing else {}),
                 **({"unit_limits": limits} if limits else {}),
                 **(
                     {"source": operation.source}
@@ -744,6 +757,7 @@ def start_operation(
                 workspace=workspace,
                 extra_argv=extra_argv,
                 unit_limits=limits,
+                timing=timing,
                 binding=binding,
                 idempotency_key=idempotency_key,
                 request_digest=fingerprint,
@@ -799,6 +813,7 @@ def _start_operation(
     binding: Mapping[str, Any] | None = None,
     idempotency_key: str | None = None,
     request_digest: str | None = None,
+    timing: str | None = None,
     fresh: bool = False,
     priority: int = 0,
     assignments: Sequence[str] = (),
@@ -831,7 +846,8 @@ def _start_operation(
             raise job_queries.JobError(str(error)) from error
     # A declared assignment set is work of its own; a cached job never stands in.
     if (
-        operation.cache == "tree+environment"
+        timing is None
+        and operation.cache == "tree+environment"
         and idempotency_key is None
         and not assignments
     ):
@@ -878,10 +894,12 @@ def _start_operation(
         project=project,
         operation=operation.name,
         label=label_for(project.project_id, operation.name),
-        group=operation_pool(config, project.project_id, operation.name),
+        group="measurement"
+        if timing == "controlled"
+        else operation_pool(config, project.project_id, operation.name),
         argv=project.environment.command_for(command),
         working_directory=working_directory,
-        timeout_seconds=0,
+        timeout_seconds=30 if timing == "explore" else 0,
         result_kind=operation.result,
         environment=environment,
         scratch=operation.scratch,

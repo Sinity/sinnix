@@ -30,7 +30,7 @@ for example
 
     agentctl job start polylogue exec -- -u VOYAGE_API_KEY /run/current-system/sw/bin/labd rehearse polylogue PACKAGE SECONDS
 
-A sampling deadline alone does not require exclusive access. Use `measure`
+A sampling deadline alone does not require exclusive access. Use `job start --controlled`
 only for a timing comparison that requires a quiet host. Keep durable-data
 verification outside the timed interval. Set a measured job memory limit
 when needed. The lab unit inherits the effective ceiling, but its memory

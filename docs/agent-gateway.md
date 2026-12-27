@@ -22,7 +22,8 @@ Check the nested delivery result before retrying. These calls bypass the
 build queue. If owner tools are missing from a cached manifest, use a
 standalone `shell.run` argv such as `["agentctl","ls"]` or
 `["agentctl","job","list","--active"]`. Filter the response locally.
-Pipes, command chains and project scripts wait behind measurements.
+For a lightweight shell probe set timeout_seconds to 1–30 to run concurrently
+with controlled comparisons. Longer or unbounded disposable commands wait.
 
 The agent gateway is one MCP server (official Python SDK) that gives the
 operator's ChatGPT and Claude accounts typed access to this machine. Every action is one MCP tool.

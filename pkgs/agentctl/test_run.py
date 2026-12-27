@@ -46,6 +46,7 @@ def phone_notifications(monkeypatch):
 
 # The pools a host declares; each has its own slice.
 DECLARED_POOLS = (
+    "disposable",
     "normal",
     "bulk",
     "compile",
@@ -2679,7 +2680,9 @@ def test_snapshot_edits_prefer_the_same_idle_target(
         assert (cargo / "local.toml").read_text() == "# writer\n"
 
 
-def test_snapshot_retry_prefers_the_slot_that_ran_the_tree(tmp_path, integration_checkout):
+def test_snapshot_retry_prefers_the_slot_that_ran_the_tree(
+    tmp_path, integration_checkout
+):
     from agentctl import snapshots
 
     launch = json.loads(
@@ -2715,7 +2718,9 @@ def test_snapshot_slots_are_held_exclusively(
             }
 
 
-def test_an_oom_is_final_and_units_never_swap(tmp_path, fake_systemd, fake_pueue, monkeypatch):
+def test_an_oom_is_final_and_units_never_swap(
+    tmp_path, fake_systemd, fake_pueue, monkeypatch
+):
     # No budget and no retry at a higher limit: the job ends at its OOM.
     from agentctl import resources
 
@@ -2805,3 +2810,15 @@ def test_measurement_only_considers_admitted_units(monkeypatch, config):
     assert ends("49min 59s", "50min 1s") is None
     assert ends("infinity") is None
 
+
+def test_bounded_probe_overlaps_exclusive_run(
+    tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
+) -> None:
+    from agentctl import exclusion
+
+    launch = write_launch(tmp_path, pool="disposable", operation="shell")
+    with exclusion.held("exclusive", cancelled=lambda: False, announce=print):
+        assert main([str(launch)]) == 0
+    assert "RuntimeMaxSec=30" in fake_systemd.run_argv()
+    assert outcome_of(tmp_path)["measurement_role"] == "independent"
+    assert all(n >= 0 for n in outcome_of(tmp_path)["host_stall_usec"].values())
