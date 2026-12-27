@@ -66,14 +66,14 @@ python3Packages.buildPythonPackage {
       --set SINNIX_MEDIA_WORKERS ${workers} --set-default SINNIX_MEDIA_MODELS ${./models.json} \
       --set SINNIX_MEDIA_PYTHON ${python312}/bin/python3.12 --set SINNIX_MEDIA_LIBRARIES ${libraries} \
       --prefix PATH : ${
-      lib.makeBinPath [
-        ffmpeg-full
-        fontconfig
-        yt-dlp
-        uv
-        curl
-      ]
-    }
+        lib.makeBinPath [
+          ffmpeg-full
+          fontconfig
+          yt-dlp
+          uv
+          curl
+        ]
+      }
   '';
   passthru = { inherit fonts; };
   doCheck = false;
