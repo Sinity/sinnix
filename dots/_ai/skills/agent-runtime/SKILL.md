@@ -46,16 +46,11 @@ real check failure from the receipt instead of sleeping and resubmitting.
 | Why did job N fail? | `agentctl job wait N`. On a finished job it returns at once with the first failure, the devkit run ID, and runtime and peak memory against their medians. If that does not settle it, `cargo xtask why RUN` gives the failed tests or compiler errors with their messages and the command that reruns only those. |
 | Is it queued, held or running? | `agentctl job get N`, and `agentctl job snapshot` for the reason. `queue` is time in the pool, `waited` is admission (a measurement or a verification checkout), `runtime` is the command. Only `runtime` says anything about the change. |
 | Did this test fail before, or is it flaky? | `cargo xtask history first-failing BINARY TEST --all-checkouts` and `history intermittent --all-checkouts` |
-| Which stage took the time, and what ran beside it? | `devloop profile --task N`, or `profile devkit:RUN` for the stages of one xtask run |
-| Is it slower than before? | `devloop trend --task N`, or `trend devkit:RUN`. It compares earlier successes with the same arguments. `n: 0` means no comparable run, not no regression, and a duration above p90 is a candidate to check, not a finding. |
+| Which stage took the time, and what ran beside it? | `agentctl devloop profile --task N`, or `profile devkit:RUN` for the stages of one xtask run |
+| Is it slower than before? | `agentctl devloop trend --task N`, or `trend devkit:RUN`. It compares earlier successes with the same arguments. `n: 0` means no comparable run, not no regression, and a duration above p90 is a candidate to check, not a finding. |
 
-`devloop` above is a read of a local index that needs no queue:
-
-```sh
-devloop() { python3 "$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py" --agent "$@"; }
-```
-
-Each answer is one JSON document: `ok`, `rows` or `error`, and the `next`
+`agentctl devloop` reads a local index without a queue. Each answer is one
+JSON document: `ok`, `rows` or `error`, and the `next`
 commands to run. Read `flags` before drawing a conclusion. [Private timings](../../../../docs/agentctl.md#private-development-timings)
 explains the fields.
 

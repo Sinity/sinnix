@@ -97,6 +97,9 @@ state in notes, wrappers or registries.
     its first failure, and a `next:` line where a command follows from it.
   - Rust run failed: `direnv exec . cargo xtask why RUN`, with the run ID the
     job printed. It ends with the command that reruns only what failed.
+  - Job slow: `agentctl devloop profile --task N` names the phases over their
+    usual time. `agentctl devloop trend --task N` compares earlier runs, and
+    `agentctl devloop history --limit 5` finds a run.
   - Job not starting: `agentctl job get N` gives the reason.
 - For large directories, stream matches with `find` or `rg`. A shell expands
   a glob in full before a downstream `head` or `timeout` can limit it.
