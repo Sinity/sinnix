@@ -70,6 +70,12 @@ its own archive when checking source changes; the ambient command is bound
 to the operator's live archive. Builds and tests run through the checkout's
 declared AgentCTL operations.
 
+To read traces that are not the operator's own, such as a public dataset or a
+colleague's export, start with `polylogue corpus datasets`; the checkout's
+`docs/corpora.md` has the rest. Every later command needs `--corpus NAME`:
+without it, it acts on the operator's archive. If the answer is `not_a_verb`,
+the installed version is older than the feature.
+
 `cargo xtask bench scale --out DIR` checks that delivery-history and
 side-file path reads do not grow with history. It counts SQLite steps on
 synthetic data in under a second, unaffected by host load; add a case there
