@@ -13,7 +13,7 @@ let
   declaration = pkgs.writeText "labd.json" (
     builtins.toJSON {
       user = cfg.user.name;
-      perf = toString config.boot.kernelPackages.perf;
+      perf = toString pkgs.perf;
       nats = toString pkgs.nats-server;
       postgres = toString inputs.sinex.packages.${pkgs.stdenv.hostPlatform.system}.postgresql;
       root = "${volume}/state/.labd";

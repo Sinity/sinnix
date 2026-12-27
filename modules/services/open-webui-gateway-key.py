@@ -35,7 +35,9 @@ def main(database: str, base_url: str, key_file: str) -> None:
             keys = list(stored.get("openai.api_keys") or [])
             keys += [""] * (len(urls) - len(keys))
             updated = [
-                key if index < len(urls) and urls[index].rstrip("/") == base_url else old
+                key
+                if index < len(urls) and urls[index].rstrip("/") == base_url
+                else old
                 for index, old in enumerate(keys)
             ]
             if updated == keys or "openai.api_keys" not in stored:

@@ -59,10 +59,8 @@ mkFeatureModule {
         yaml-language-server
         pyright
         sysstat
-        # Profilers on the host, not only in a project's devshell. perf
-        # comes from the running kernel's package set so it matches it;
-        # the host lowers perf_event_paranoid so it can see kernel frames.
-        args.config.boot.kernelPackages.perf
+        # The host lowers perf_event_paranoid so perf can see kernel frames.
+        perf
         samply
         heaptrack
         inferno

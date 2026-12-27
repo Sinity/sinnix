@@ -1,5 +1,5 @@
 # Shell environment: zsh, prompt (Starship/Atuin/Zoxide/FZF), CLI utilities
-# and session variables — each a separately toggleable subFeature.
+# and session variables.
 {
   mkFeatureModule,
   lib,
@@ -12,36 +12,17 @@ mkFeatureModule {
     "shell"
   ];
   description = "Advanced shell environment (Zsh/Starship/Atuin)";
-  # Gated only by the top-level enable, not per-subFeature: every subFeature
-  # below defaults to true and no host disables one individually, so this
-  # matches current behavior; if that ever changes, a disabled subFeature's
-  # dotfile symlink would still be created (harmless but unused).
   dotfiles.configFile = {
     "zsh/init.zsh" = "zsh/init.zsh";
     "zsh/agent-tool-scope.zsh" = "zsh/agent-tool-scope.zsh";
     "atuin/config.toml" = "atuin/config.toml";
     "nvim" = "nvim";
   };
-  subFeatures = {
-    zsh = {
-      description = "Zsh shell with oh-my-zsh and plugins";
-      default = true;
-    };
-    prompt = {
-      description = "Starship prompt with Atuin history";
-      default = true;
-    };
-    utilities = {
-      description = "CLI tools and session configuration";
-      default = true;
-    };
-  };
   configFn =
     {
       config,
       lib,
       pkgs,
-      cfg,
       user,
       inputs,
       helpers,
@@ -70,7 +51,7 @@ mkFeatureModule {
     in
     lib.mkMerge [
       # Zsh Configuration
-      (lib.mkIf cfg.zsh.enable {
+      {
         home-manager.users.${user} =
           {
             lib,
@@ -150,10 +131,10 @@ mkFeatureModule {
               };
             };
           };
-      })
+      }
 
       # Prompt & History Tools (Starship, Atuin, Zoxide, FZF)
-      (lib.mkIf cfg.prompt.enable {
+      {
         home-manager.users.${user} =
           {
             lib,
@@ -285,10 +266,10 @@ mkFeatureModule {
               historyWidget.command = "";
             };
           };
-      })
+      }
 
       # CLI Utilities & Session Config
-      (lib.mkIf cfg.utilities.enable {
+      {
         # Persistence for AI tools and dev caches (colocated with their config)
         sinnix.persistence.home = {
           directories = [
@@ -391,6 +372,6 @@ mkFeatureModule {
               '';
             };
           };
-      })
+      }
     ];
 } args

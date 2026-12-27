@@ -148,13 +148,9 @@ in
     # checkpoint frequency.
     services.sinex.database = {
       sharedBuffers = "1GB";
-      effectiveCacheSize = "12GB";
       # Per sort or hash node; with ~15 Sinex connections this bounds query
       # memory to a few GB on a 31 GiB desktop.
       workMem = "32MB";
-      maintenanceWorkMem = "512MB";
-      maxWalSize = "16GB";
-      checkpointTimeout = "30min";
       # Per-statement counters; the module preloads pg_stat_statements.
       statementStatistics.enable = true;
     };

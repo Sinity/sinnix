@@ -648,7 +648,7 @@ let
         ]
         ++ defaultModules;
       normalizeNode =
-        nodeName: nodeModule:
+        _nodeName: nodeModule:
         { ... }:
         {
           imports = baseNodeModules ++ [ nodeModule ];

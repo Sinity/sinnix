@@ -206,18 +206,11 @@ in
                   kb_layout = "pl";
                   repeat_rate = 40;
                   repeat_delay = 400;
-                  mouse_refocus = true;
-                  sensitivity = 0;
                   accel_profile = "flat";
-                  force_no_accel = 0;
-                  scroll_factor = 1;
-                  follow_mouse = 1;
                 };
                 general = {
                   border_size = 3;
                   gaps_in = 10;
-                  gaps_out = 20;
-                  layout = "dwindle";
                   resize_on_border = true;
                   col = {
                     active_border = {
@@ -232,10 +225,6 @@ in
                   };
                 };
                 dwindle = {
-                  force_split = 0;
-                  special_scale_factor = 1.0;
-                  split_width_multiplier = 1.0;
-                  use_active_for_splits = true;
                   preserve_split = true;
                 };
                 misc = {
@@ -244,15 +233,7 @@ in
                   vrr = 0;
                   mouse_move_enables_dpms = true;
                   key_press_enables_dpms = true;
-                  always_follow_on_dnd = true;
                   focus_on_activate = true;
-                  middle_click_paste = true;
-                  enable_swallow = false;
-                };
-                debug = {
-                  disable_logs = true;
-                  disable_time = true;
-                  enable_stdout_logs = false;
                 };
                 render = {
                   # Preserve the configured monitor signal during fullscreen
@@ -268,10 +249,6 @@ in
                 };
                 decoration = {
                   rounding = 10;
-                  active_opacity = 1.0;
-                  inactive_opacity = 1.0;
-                  dim_inactive = false;
-                  dim_strength = 0.0;
                   blur = {
                     # Off on purpose (the operator's choice, 30 November): with
                     # blur on, Noctalia's full-height notification surface asks
@@ -282,9 +259,7 @@ in
                     enabled = false;
                   };
                   shadow = {
-                    enabled = true;
                     range = 20;
-                    render_power = 3;
                     offset = "0 8";
                   };
                 };

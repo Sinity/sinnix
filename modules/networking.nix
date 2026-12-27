@@ -172,7 +172,6 @@ in
 
     hardware.bluetooth = lib.mkIf isDesktop {
       enable = lib.mkDefault true;
-      powerOnBoot = lib.mkDefault true;
       package = lib.mkDefault pkgs.bluez;
       settings = {
         Policy = {

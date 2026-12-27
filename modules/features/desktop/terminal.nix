@@ -54,11 +54,7 @@ mkFeatureModule {
               if executionCapture then "no-title no-cursor" else "no-prompt-mark no-title no-cursor";
             settings = {
               font_family = "SauceCodePro Nerd Font Mono";
-              bold_font = "auto";
-              italic_font = "auto";
-              bold_italic_font = "auto";
               font_size = 16;
-              disable_ligatures = "never";
               # Kitty's config watcher follows the Home Manager/Nix store
               # symlink path and can allocate millions of inotify watches.
               # Manual reload remains available via ctrl+shift+f5.
@@ -68,8 +64,6 @@ mkFeatureModule {
               scrollback_lines = 10000;
               enable_audio_bell = "no";
               mouse_hide_wait = 60;
-              wheel_scroll_multiplier = 5.0;
-              touch_scroll_multiplier = 5.0;
               # cursor_trail=0: off while the patched kitty build's idle
               # memory slope is baselined.
               cursor_trail = 0;
@@ -83,11 +77,9 @@ mkFeatureModule {
               # by Hyprland's kitty-focus-opacity windowrule (hyprland/rules.nix),
               # not by kitty remote-control.
               background_opacity = 0.90;
-              open_url_with = "xdg-open";
-              detect_urls = "yes";
+              # Narrower than the default: no mail, ssh, git or chat links on click.
               url_prefixes = "http https file ftp";
               url_style = "single";
-              allow_hyperlinks = "yes";
               shell = captureShellCmd;
             };
             extraConfig =

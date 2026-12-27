@@ -10,33 +10,11 @@ mkFeatureModule {
     "languages"
   ];
   description = "Programming language toolchains";
-  subFeatures = {
-    nix = {
-      description = "Nix language tooling (nixfmt, nixd, nix-diff)";
-      default = true;
-    };
-    python = {
-      description = "Python 3 with common packages";
-      default = true;
-    };
-    nodejs = {
-      description = "Node.js runtime";
-      default = true;
-    };
-    database = {
-      description = "Database clients (sqlite, pgcli)";
-      default = true;
-    };
-    ai = {
-      default = true;
-    };
-  };
   configFn =
     {
       config,
       pkgs,
       lib,
-      cfg,
       user,
       helpers,
       ...
@@ -169,7 +147,7 @@ mkFeatureModule {
       }
 
       # Nix tooling
-      (lib.mkIf cfg.nix.enable {
+      {
         # nixd (not nil): both editors' Nix LSP. Mason cannot provide a working
         # nixd on NixOS, and nixd's flake-aware option completion is the point
         # of an LSP on this machine; nil remains in the sinnix devshell only.
@@ -178,15 +156,15 @@ mkFeatureModule {
           nixd
           nix-diff
         ];
-      })
+      }
 
       # The uv cache includes built wheels and their archive entries, so a fresh worktree provisions without building wheels.
-      (lib.mkIf cfg.python.enable {
+      {
         environment.variables = {
           UV_CACHE_DIR = uvCacheRoot;
           UV_LINK_MODE = "clone";
         };
-      })
+      }
 
       # uv never removes cache entries itself: every new package version and
       # every uv release (a new bucket version) leaves the old entries in
@@ -195,33 +173,32 @@ mkFeatureModule {
       # prune` keeps every entry an installed wheel still references, so the
       # cache stays warm; it waits for running uv processes rather than
       # pruning under them.
-      (lib.mkIf cfg.python.enable (
-        lib.sinnix.mkScheduledJob
-          {
-            unitName = "sinnix-uv-cache-prune";
-            description = "Prune dangling uv cache entries";
-          }
-          {
-            manager = "user";
-            # A oneshot runs each command in turn.
-            execStart = map (dir: "${lib.getExe pkgs.uv} cache prune --cache-dir ${dir}") [
-              uvCacheRoot
-              "${config.users.users.${user}.home}/.cache/uv"
-            ];
-            serviceConfig = {
-              IOSchedulingClass = "idle";
-              TimeoutStartSec = "2h";
-            };
-            timer = {
-              onCalendar = "weekly";
-              persistent = true;
-              description = "Weekly uv cache prune";
-            };
-          }
-      ))
+      (lib.sinnix.mkScheduledJob
+        {
+          unitName = "sinnix-uv-cache-prune";
+          description = "Prune dangling uv cache entries";
+        }
+        {
+          manager = "user";
+          # A oneshot runs each command in turn.
+          execStart = map (dir: "${lib.getExe pkgs.uv} cache prune --cache-dir ${dir}") [
+            uvCacheRoot
+            "${config.users.users.${user}.home}/.cache/uv"
+          ];
+          serviceConfig = {
+            IOSchedulingClass = "idle";
+            TimeoutStartSec = "2h";
+          };
+          timer = {
+            onCalendar = "weekly";
+            persistent = true;
+            description = "Weekly uv cache prune";
+          };
+        }
+      )
 
       # Python with common packages
-      (lib.mkIf cfg.python.enable {
+      {
         # The uv cache lives beside the worktrees so venvs clone
         # (reflink) from it instead of copying ~450 MB across devices per
         # worktree. The directory exists before any variable points at it;
@@ -263,32 +240,32 @@ mkFeatureModule {
             ]
           ))
         ];
-      })
+      }
 
       # Node.js
-      (lib.mkIf cfg.nodejs.enable {
+      {
         home-manager.users.${user}.home.packages = with pkgs; [
           nodejs
         ];
-      })
+      }
 
       # Database tools
-      (lib.mkIf cfg.database.enable {
+      {
         home-manager.users.${user}.home.packages = with pkgs; [
           sqlite
           sqlite-vec
           turso
           pgcli
         ];
-      })
+      }
 
       # AI coding tools
-      (lib.mkIf cfg.ai.enable {
+      {
         home-manager.users.${user}.home.packages = [
           pkgs.gh
           pkgs.delta
           pkgs.jetbrains-mono
         ];
-      })
+      }
     ];
 } args

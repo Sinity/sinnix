@@ -10,39 +10,12 @@ mkFeatureModule {
     "media"
   ];
   description = "Media playback and creative tools";
-  subFeatures = {
-    mpv = {
-      description = "MPV video player with custom bindings";
-      default = true;
-    };
-    music = {
-      description = "Music streaming (Spotify, ncspot)";
-      default = false;
-    };
-    anime = {
-      description = "Anime tools (ani-cli, trackma)";
-      default = false;
-    };
-    graphics = {
-      description = "Image viewers and editors (imv, gimp)";
-      default = true;
-    };
-    documents = {
-      description = "Document viewers (zathura, ebook tools)";
-      default = true;
-    };
-    recording = {
-      description = "Screen recording and media tools (ffmpeg, yt-dlp)";
-      default = true;
-    };
-  };
   dotfiles.configFile."mpv/scripts/video-projection" = "mpv/scripts/video-projection";
   configFn =
     {
       config,
       lib,
       pkgs,
-      cfg,
       user,
       helpers,
       ...
@@ -54,7 +27,7 @@ mkFeatureModule {
     in
     lib.mkMerge [
       # MPV video player
-      (lib.mkIf cfg.mpv.enable {
+      {
         home-manager.users.${user} =
           {
             pkgs,
@@ -95,19 +68,15 @@ mkFeatureModule {
                 vo = "gpu-next";
                 hwdec = "auto-safe";
                 video-sync = "display-resample";
-                drm-vrr-enabled = "no";
                 wayland-content-type = "none";
                 audio-file-auto = "fuzzy";
-                audio-pitch-correction = true;
                 alang = "jp,jpn,en,eng,pl,pol";
                 slang = "en,eng,pl,pol,jp,jpn";
-                osd-level = 1;
                 osd-duration = 2000;
                 screenshot-format = "png";
                 screenshot-png-compression = 9;
                 screenshot-template = "${capturePaths.screenshot}/mpv/%F-%P-%n";
                 save-position-on-quit = true;
-                resume-playback = "yes";
                 hdr-compute-peak = false;
                 sub-auto = "fuzzy";
                 sub-file-paths = "sub:subs:subtitles";
@@ -192,26 +161,10 @@ mkFeatureModule {
               };
             };
           };
-      })
-
-      # Music streaming
-      (lib.mkIf cfg.music.enable {
-        home-manager.users.${user}.home.packages = with pkgs; [
-          spotify
-          ncspot
-        ];
-      })
-
-      # Anime tools
-      (lib.mkIf cfg.anime.enable {
-        home-manager.users.${user}.home.packages = with pkgs; [
-          ani-cli
-          trackma
-        ];
-      })
+      }
 
       # Graphics tools
-      (lib.mkIf cfg.graphics.enable {
+      {
         home-manager.users.${user} =
           { pkgs, lib, ... }:
           {
@@ -244,20 +197,20 @@ mkFeatureModule {
               ];
             };
           };
-      })
+      }
 
       # Document viewers
-      (lib.mkIf cfg.documents.enable {
+      {
         home-manager.users.${user}.home.packages = with pkgs; [
           zathura
           epy
           tdf
           fanficfare
         ];
-      })
+      }
 
       # Recording and media tools
-      (lib.mkIf cfg.recording.enable {
+      {
         # KMS capture needs the system wrapper so interactive recordings do
         # not fall back to a polkit/root-authentication round trip. The
         # command-line full-quality profile lives in scripts/screen-record;
@@ -275,6 +228,6 @@ mkFeatureModule {
           # freezes single-instance kitty.
           scriptPkgs.ytdlp-clip-watch
         ];
-      })
+      }
     ];
 } args
