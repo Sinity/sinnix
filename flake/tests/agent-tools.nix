@@ -1302,6 +1302,7 @@ in
             nativeBuildInputs = [
               pkgs.bash
               pkgs.coreutils
+              pkgs.git
               pkgs.gnused
               pkgs.jq
               # The explicit-model policy hook parses its structured payload

@@ -1,6 +1,6 @@
 ---
 name: agent-runtime
-description: Run, wait for, recover, or clean AgentCTL jobs and worktrees using native job identities and results.
+description: Run, wait for, diagnose, recover, or clean AgentCTL jobs and worktrees. Use when a build, test or check job failed, is waiting or was slow, to rerun exactly what failed, or to read its recorded evidence.
 ---
 
 # Agent runtime
@@ -38,6 +38,42 @@ the result. Move setup, builds and comparisons outside that interval.
 Submit ready PRs directly. Let the landing service and Pueue schedule checks.
 A transient failure belongs to the service's retry policy. Investigate a
 real check failure from the receipt instead of sleeping and resubmitting.
+
+## Read the evidence before running again
+
+| Question | Read |
+| --- | --- |
+| Why did job N fail? | `agentctl job wait N`. On a finished job it returns at once with the first failure, the devkit run ID, and runtime and peak memory against their medians. Then `agentctl job logs N --offset -8192` for the assertion or compiler error. |
+| Is it queued, held or running? | `agentctl job get N`, and `agentctl job snapshot` for the reason. `queue` is time in the pool, `waited` is admission (a measurement or a verification checkout), `runtime` is the command. Only `runtime` says anything about the change. |
+| Did this test fail before, or is it flaky? | `cargo xtask history first-failing BINARY TEST` and `history intermittent`, with the checkouts below |
+| Which stage took the time, and what ran beside it? | devloop `metrics devkit:RUN` and `overlap devkit:RUN` ([private timings](../../../../docs/agentctl.md#private-development-timings)) |
+| Is it slower than before? | `cargo xtask history durations COMMAND --args-json ARGS`, or devloop `compare`. Equal arguments, cache state and host load come first; one slow run is not a regression. |
+
+Rerun only what failed, with the same package and target:
+`agentctl job start --project "$PWD" focused --wait -- -p PACKAGE --lib -E 'test(=full::test::name)'`.
+For a failed merge check use the `cargo xtask reproduce TASK/JOB` line from
+the queue comment.
+
+What these outputs do not say:
+
+- Snapshot jobs (`focused`, `compile`) are recorded under the shared
+  verification checkouts. `history` and `status` read the current checkout,
+  so their empty answer there does not mean a test never failed. Add
+  `--checkout /mnt/nvme-1tb/development/worktree/PROJECT-verify-0` and the
+  same for `-1`. An explicit run ID needs neither.
+- `cargo` exists only in the development shell: `direnv exec . cargo xtask ...`
+  from the checkout. A cold worktree builds xtask first, so read the job
+  before reaching for `history`.
+- nextest exit status 4 means that no test matched. Check the target first:
+  `--lib` leaves out tests in a binary or under `tests/`. Status 101 is a
+  build failure, and `history failures` lists no tests for either.
+- The compiler cache line counts requests to the shared server, from every
+  build on the host. `0 hits, 0 misses` does not mean nothing was compiled:
+  incremental builds bypass the server and still show a long `test build`.
+  Units restored from a seed are not requests either. The counters cannot
+  name the crate that was rebuilt or the reason.
+
+## Checks and checkouts
 
 Group affected packages, targets and test filters into one useful check.
 Polylogue, Sinex and common `focused` and `compile` operations already take

@@ -397,6 +397,32 @@ printf 'gitdir: %s\n' "$ctx/repo/.git/worktrees/twin" >"$ctx/twin/.git"
 cp "$ctx/repo/AGENTS.md" "$ctx/twin/AGENTS.md"
 test -z "$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/twin/f")")"
 test -z "$(context_hook codex "$(read_payload twin-start "$ctx/repo" "$ctx/twin/f")")"
+# A shared checkout behind origin/master shows the fetched guide. A linked
+# worktree at the same commit, a local edit and a local commit keep their own.
+shared="$ctx/shared"
+g() { git -C "$shared" -c user.name=t -c user.email=t@example.invalid "$@"; }
+git init -q -b master "$shared"
+printf 'OLD GUIDE\n' >"$shared/AGENTS.md"
+g add AGENTS.md
+g commit -qm old
+printf 'NEW GUIDE\n' >"$shared/AGENTS.md"
+g commit -qam new
+g update-ref refs/remotes/origin/master HEAD
+g reset -q --hard HEAD~1
+g worktree add -q --detach "$ctx/behind" HEAD
+shown() { context_hook "$1" "$(read_payload "$2" "$ctx/home" "$3/f")" | jq -r '.hookSpecificOutput.additionalContext'; }
+for client in claude-code codex; do
+  case $(shown $client "behind-$client" "$shared") in
+  *"OLD GUIDE"*) echo "$client got a superseded guide" >&2; exit 1 ;;
+  *"at origin/master"*"NEW GUIDE"*) ;;
+  *) echo "$client got no guide from a shared checkout" >&2; exit 1 ;;
+  esac
+done
+case $(shown codex linked-behind "$ctx/behind") in *"OLD GUIDE"*) ;; *) exit 1 ;; esac
+printf 'EDITED GUIDE\n' >"$shared/AGENTS.md"
+case $(shown codex edited "$shared") in *"EDITED GUIDE"*) ;; *) exit 1 ;; esac
+g commit -qam diverged
+case $(shown codex diverged "$shared") in *"EDITED GUIDE"*) ;; *) exit 1 ;; esac
 # Compaction drops the conversation holding added text, so it comes back.
 test -z "$(context_hook claude-code "$(read_payload s1 "$ctx/home" "$ctx/repo/x")")"
 context_hook claude-code '{"session_id":"s1","hook_event_name":"SessionStart","source":"compact"}'

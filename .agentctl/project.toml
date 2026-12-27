@@ -28,7 +28,7 @@ cache = "tree+environment"
 [operations.check_focused]
 source = "snapshot"
 retry_after_reboot = true
-description = "Build explicitly selected Sinnix flake checks"
+description = "Build selected flake checks by full attribute, e.g. -- .#checks.x86_64-linux.hooks-harness. List names: nix eval .#checks.x86_64-linux --apply builtins.attrNames"
 exec = ["nix", "build", "--no-link"]
 
 [operations.verify_snapshot_restore]

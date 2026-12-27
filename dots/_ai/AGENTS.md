@@ -92,9 +92,11 @@ state in notes, wrappers or registries.
   is already inline, continue long work from a text handoff in fresh context
   instead of forking that history or repeatedly compacting it. Preserve
   originals and normal capture.
-- Use `agentctl job list`, `get` and `logs` for job history. For large
-  directories, stream matches with `find` or `rg`. A shell expands a glob
-  in full before a downstream `head` or `timeout` can limit it.
+- When a job failed, read `agentctl job wait N` before rerunning: on a
+  finished job it returns the first failure at once. The `agent-runtime`
+  skill maps failed, waiting and slow jobs to their evidence.
+- For large directories, stream matches with `find` or `rg`. A shell expands
+  a glob in full before a downstream `head` or `timeout` can limit it.
 - Write tool commands in plain POSIX/bash syntax, even though the shell is
   zsh: no zsh-only expansions such as `${(f)...}`, and no command output
   fed directly into `rm`. Claude Code cannot analyse those and stops an

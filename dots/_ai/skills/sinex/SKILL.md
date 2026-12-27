@@ -26,12 +26,10 @@ preservation checks.
 
 ## Commands
 
-`xtask` is the only Cargo frontend; never invoke bare Cargo. Its commands are
-`check`, `compile`, `test`, `warm`, `run`, `db`, `vm`, `coverage`,
-`boundaries`, `bench`, `link-common` and `unlink-common`; devkit adds
-`status`, `changed`, `runs` and `failures` for run history (`cargo xtask
---help` is authoritative). Discover the registered heavy routes with
-`agentctl project operations sinex`.
+`xtask` is the only Cargo frontend; never invoke bare Cargo. `cargo xtask
+--help` lists its commands, `agentctl project operations sinex` the queued
+routes. [agent-runtime](../agent-runtime/SKILL.md) covers failed, waiting and
+slow jobs.
 
 The checkout devshell owns PostgreSQL and NATS coordinates.
 SQLx compiles against the live dev database; do not create an offline cache.
@@ -50,8 +48,9 @@ health. Over MCP, `sinex_read` runs the same selections and steps
 
 ## Verification and deployment
 
-Type-check and run focused tests while iterating, and the full check on the
-head that lands (repository `AGENTS.md`).
+Type-check and run focused tests while iterating. The landing queue checks
+the combined tree; do not run the full check on a head first (repository
+`AGENTS.md`).
 
 Production deployment is owned by Sinnix. Pin the Sinex revision and run the
 Sinnix `switch` wrapper. Activation restarts `sinexd` whenever its unit

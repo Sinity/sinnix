@@ -25,6 +25,10 @@ each mutation names its exact target and is verified against the frozen state.
 
 ## Bugs: the diagnosis loop
 
+A failed, slow or waiting build or test job already has a recorded first
+failure, stages and earlier runs: read them through
+[agent-runtime](../agent-runtime/SKILL.md) before reproducing anything.
+
 1. **Build a loop.** One command that goes red on this exact symptom: fast,
    deterministic, runnable by you. Use the repository's focused test runner
    (it carries the project's isolation and fixtures), a request against a dev

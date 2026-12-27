@@ -24,6 +24,11 @@ to text already loaded (the global instructions, the startup chain, the same
 file in another worktree) is not. Compaction replaces the conversation that
 held these texts, so a SessionStart `compact` or `clear` event forgets them.
 
+A shared main checkout can stand behind origin/master for a while. Its
+unmodified instruction files are then read at the fetched origin/master, as
+`agentctl project instructions ID` does. Linked worktrees, local commits and
+local edits keep their own text.
+
 Usage: project-context.py [claude-code|codex]   (the event on stdin)
 Fails open: any error produces no output.
 """
@@ -33,6 +38,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -100,6 +106,35 @@ def instruction_files(root, directory):
         elif claude.is_file():
             found.append(claude)
     return found
+
+
+def git(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, text=True, timeout=5
+    )
+
+
+def guide_text(file, root):
+    """The file's text and, when it was read there, the origin/master commit."""
+    text = file.read_text(errors="replace")
+    if not (root / ".git").is_dir() or file.is_symlink():
+        return text, None
+    try:
+        tip = git(root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master")
+        revision = tip.stdout.strip()
+        name = file.relative_to(root).as_posix()
+        if (
+            tip.returncode
+            or git(root, "merge-base", "--is-ancestor", "HEAD", revision).returncode
+            or git(root, "diff", "--quiet", "HEAD", "--", name).returncode
+        ):
+            return text, None
+        current = git(root, "show", f"{revision}:{name}")
+    except (OSError, subprocess.SubprocessError):
+        return text, None
+    if current.returncode or current.stdout == text:
+        return text, None
+    return current.stdout, revision
 
 
 def loaded_digests(startup):
@@ -174,23 +209,26 @@ def main():
     fresh = []
     for file, root in candidates.items():
         try:
-            text = file.read_text(errors="replace")
+            text, revision = guide_text(file, root)
         except OSError:
             continue
         stamp = digest(text)
         if stamp not in seen:
             seen.add(stamp)
-            fresh.append((file, root, text, stamp))
+            fresh.append((file, root, revision, text, stamp))
     if not fresh:
         return
 
-    total = sum(len(text) for _, _, text, _ in fresh)
+    total = sum(len(text) for *_, text, _ in fresh)
     parts = ["Additional instructions apply to paths touched by this tool call."]
-    for file, root, text, _ in fresh:
+    for file, root, revision, text, _ in fresh:
+        source = f"checkout {root}"
+        if revision:
+            source += f", at origin/master {revision[:12]}; the checkout is behind"
         if total <= INLINE_LIMIT:
-            parts.append(f"Contents of {file} (checkout {root}):\n\n{text.rstrip()}")
+            parts.append(f"Contents of {file} ({source}):\n\n{text.rstrip()}")
         else:
-            parts.append(f"Read {file} (checkout {root}) before working there.")
+            parts.append(f"Read {file} ({source}) before working there.")
     context = "\n\n".join(parts)
 
     state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
