@@ -73,7 +73,11 @@ declared AgentCTL operations.
 `cargo xtask bench scale --out DIR` checks that delivery-history and
 side-file path reads do not grow with history. It counts SQLite steps on
 synthetic data in under a second, unaffected by host load; add a case there
-for another read with that risk. When a running
+for another read with that risk. To reproduce one
+slow behaviour at two sizes (a growing file, copied prefixes, one huge output,
+repeated media) use `bench case`, then `bench exponent`. For a synthetic
+workload shaped like measured sessions, and what it can stand for, `bench fit`.
+When a running
 daemon answers slowly, export its own request samples with
 `polylogue status --details --json | cargo xtask bench flight --out DIR`
 (`missing flight samples`: that daemon is older than the feature). Both and
