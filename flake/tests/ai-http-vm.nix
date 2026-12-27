@@ -46,12 +46,21 @@
             type = lib.types.str;
             default = "fixture";
           };
+          options.sinnix.paths.modelsRoot = lib.mkOption { type = lib.types.str; };
           options.sinnix.runtime.units = lib.mkOption {
             type = lib.types.attrsOf lib.types.anything;
             default = { };
           };
           config = {
-            _module.args.helpers.mkSinnixPackagesFor = _: { sinnix-ai = pkgs.emptyDirectory; };
+            _module.args.helpers = {
+              mkSinnixPackagesFor = _: { sinnix-ai = pkgs.emptyDirectory; };
+              data.localModels = {
+                artifacts = { };
+                profiles = { };
+                roles = { };
+              };
+            };
+            sinnix.paths.modelsRoot = "/var/empty";
             sinnix.runtime.units = {
               fixture-one = fixture "fixture-one" 24821 24822;
               fixture-two = fixture "fixture-two" 24823 24824;
@@ -126,11 +135,41 @@
             machine.succeed("curl --no-buffer -sS http://127.0.0.1:24821/hold </dev/null >/run/held-stream 2>/run/held-errors &")
             machine.wait_until_succeeds("grep -q 'still running' /run/held-stream")
             machine.succeed("systemctl is-active --quiet fixture-one.service")
+            # A peer's request queues behind the running one. It neither stops
+            # it nor starts the second backend.
+            machine.fail("curl --fail --max-time 4 -sS http://127.0.0.1:24823/")
+            machine.succeed("systemctl is-active --quiet fixture-one.service")
+            machine.succeed("pgrep -f 24821/hold")
+            machine.fail("test -e /run/fixture-two-starts")
+            # A CPU backend answers meanwhile.
+            assert "native fixture response" in machine.succeed("curl --fail --max-time 5 -sS http://127.0.0.1:24825/")
+            # Once the stream ends, the waiting backend gets its turn at once.
+            machine.succeed("pkill -f 24821/hold")
             assert "native fixture response" in machine.succeed("curl --fail --max-time 15 -sS http://127.0.0.1:24823/")
             machine.fail("systemctl is-active --quiet fixture-one.service")
             machine.fail("systemctl is-active --quiet fixture-one-proxy.service")
+            machine.fail("systemctl is-active --quiet fixture-one-admission.service")
             machine.succeed("test $(wc -l < /run/fixture-one-starts) = 4")
-            machine.succeed("test $(wc -l < /run/fixture-two-starts) = 1")
+            machine.wait_until_fails("systemctl is-active --quiet fixture-two.service", timeout=15)
+            # An idle holder is stopped without waiting for its idle window.
+            machine.succeed("curl --fail --max-time 15 -sS http://127.0.0.1:24821/")
+            machine.succeed("curl --fail --max-time 15 -sS http://127.0.0.1:24823/")
+            machine.fail("systemctl is-active --quiet fixture-one.service")
+            # A batch job waits for the active backend, then keeps GPU
+            # requests queued while CPU requests are answered.
+            machine.succeed("systemd-run --unit=fixture-batch --property=User=fixture --setenv=SINNIX_AI_BATCH_LOCK=/run/sinnix-ai/fixture-gpu.batch ${pkgs.python3}/bin/python3 ${../../scripts/sinnix-ai-models} batch --wait 30 -- ${pkgs.coreutils}/bin/sleep 600")
+            machine.wait_until_succeeds("tr '\\0' ' ' < /proc/$(systemctl show fixture-batch -p MainPID --value)/cmdline | grep -q '^[^ ]*/sleep 600'", timeout=20)
+            machine.fail("systemctl is-active --quiet fixture-two.service")
+            machine.fail("SINNIX_AI_BATCH_LOCK=/run/sinnix-ai/fixture-gpu.batch python3 ${../../scripts/sinnix-ai-models} batch --wait 1 -- true")
+            machine.fail("curl --fail --max-time 4 -sS http://127.0.0.1:24821/")
+            assert "native fixture response" in machine.succeed("curl --fail --max-time 5 -sS http://127.0.0.1:24825/")
+            machine.succeed("systemctl is-active --quiet fixture-batch.service")
+            # A killed job releases the resource without any cleanup step.
+            machine.succeed("systemctl kill --signal=KILL fixture-batch.service")
+            assert "native fixture response" in machine.succeed("curl --fail --max-time 15 -sS http://127.0.0.1:24821/")
+            machine.wait_until_fails("systemctl is-active --quiet fixture-one.service", timeout=15)
+            machine.wait_until_fails("systemctl is-active --quiet fixture-native.service", timeout=15)
+            machine.succeed("rm /run/fixture-two-starts /run/fixture-native-starts; curl --fail --max-time 15 -sS http://127.0.0.1:24823/")
             machine.wait_until_fails("systemctl is-active --quiet fixture-two.service", timeout=15)
             machine.succeed("systemctl reload caddy.service")
             assert machine.succeed("curl -s -o /dev/null -w '%{http_code}' -H 'Origin: null' http://127.0.0.1:24823/").strip() == "403"
@@ -153,7 +192,8 @@
             # including a nominally same-origin browser request.
             assert machine.succeed("curl -s -o /dev/null -w '%{http_code}' -H 'Origin: http://127.0.0.1:24825' http://127.0.0.1:24825/").strip() == "403"
             assert machine.succeed("curl -s -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:24825/").strip() == "403"
-            machine.fail("test -e /run/fixture-native-starts")
+            machine.fail("systemctl is-active --quiet fixture-native.service")
+            machine.succeed("rm -f /run/fixture-native-starts")
             assert "native fixture response" in machine.succeed("curl --fail --max-time 15 -sS http://127.0.0.1:24825/")
             machine.succeed("test $(wc -l < /run/fixture-native-starts) = 1")
             machine.wait_until_fails("systemctl is-active --quiet fixture-native.service", timeout=15)

@@ -106,6 +106,13 @@ mkAiService {
           RAG_EMBEDDING_MODEL = helpers.data.localModels.ragEmbeddingOllamaTag;
           RAG_OLLAMA_BASE_URL = "http://127.0.0.1:${toString helpers.data.ports.ollama.public}";
         }
+        // lib.optionalAttrs config.sinnix.services.llama-cpp.enable {
+          # The same weights on the CPU, so a document question neither waits
+          # for the GPU nor unloads the chat model it is about to use.
+          RAG_EMBEDDING_ENGINE = "openai";
+          RAG_OPENAI_API_BASE_URL = "http://127.0.0.1:${toString helpers.data.ports.llamaEmbed.public}/v1";
+          RAG_OPENAI_API_KEY = "sk-local";
+        }
         // lib.optionalAttrs (ttsProvider != null) {
           # Defaults seed new stores; existing operator settings remain owned
           # by Open WebUI's configuration API.

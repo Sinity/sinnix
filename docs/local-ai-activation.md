@@ -12,6 +12,7 @@ Most local AI backends use on-demand socket activation. Caddy checks Host and br
 | Qwen VRAM profile      | `127.0.0.1:8085`  | direct llama.cpp fully resident Qwen profile                                                                                              | on demand, 15 minute idle window | CUDA, one GPU inference occupant                     |
 | Open WebUI             | `127.0.0.1:8080`  | browser chat over Ollama and LiteLLM                                                                                                      | on demand, 10 min idle           | an open tab keeps it running                         |
 | llama.cpp reranker     | `127.0.0.1:8081`  | `/v1/rerank`                                                                                                                              | on demand                        | CPU resident by policy, outside GPU admission        |
+| llama.cpp embeddings   | `127.0.0.1:8082`  | `/v1/embeddings`, the Ollama embedding model's weights                                                                                    | on demand                        | CPU, outside GPU admission                           |
 | Speech to text         | `127.0.0.1:8090`  | `/v1/audio/transcriptions` or `sinnix stt`                                                                                                | on demand                        | Parakeet CPU service                                 |
 | Kokoro TTS             | `127.0.0.1:8890`  | `/v1/audio/speech`                                                                                                                        | on demand                        | CPU service                                          |
 | OpenedAI Speech        | `127.0.0.1:8000`  | `/v1/audio/speech`                                                                                                                        | on demand                        | container, GPU admission                             |
@@ -55,7 +56,15 @@ sinnix ai unpin muse-glimmer
 
 `start` prewarms a backend before work arrives. Glimmer can take several minutes to map its 17 GB GGUF and fit layers across GPU and RAM. `pin` keeps the private activation socket open through a transient user unit until its deadline, the backend closes the connection, or reboot. Only the operator and Caddy can access that socket.
 
-The GPU services share an exclusive `gpu-inference` resource. Ollama, the llama.cpp GPU profiles, ComfyUI, and the GPU TTS service cannot use the card concurrently. Starting one can stop a conflicting resident service. Check before and after a switch with `sinnix ai status` and `sinnix ai gpu`.
+The GPU services share an exclusive `gpu-inference` resource. Ollama, the llama.cpp GPU profiles, ComfyUI, and the GPU TTS service cannot use the card concurrently. A request for one stops another that is idle. If the other is answering a request or pinned, the new request queues until that ends or its client gives up. Nothing in flight is stopped.
+
+`sinnix ai batch -- COMMAND` runs a finite GPU job, such as a synthesis pass, with the card to itself. It waits for the active service to go idle and exits with status 75 if that takes longer than `--wait`. While it runs, GPU requests queue. The lock ends with the job, even if the job is killed. A long job should save its results in groups and take the lock again for each group, so that queued requests get a turn.
+
+## Roles
+
+`sinnix ai resolve ROLE --json` gives the profile behind a role such as `vision.frames` or `text.embed.query`, with its endpoint and the digest of its weights. Record that digest with results. `sinnix ai verify` checks the declared weights, and `sinnix ai models` lists them with the exact source that can restore them. `flake/data/local-models.nix` declares all three layers.
+
+Use `text.embed.query` for search queries and other small requests. It runs on the CPU at port 8082 and answers during GPU work. Use `text.embed` for backfills. Both use the same Qwen weights, and neither is compatible with a Voyage index.
 
 ## Muse Glimmer
 

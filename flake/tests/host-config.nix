@@ -202,6 +202,11 @@
             touch "$out"
           '';
 
+      checks.ai-models-cli = pkgs.runCommand "ai-models-cli" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+        python ${./ai_models_cli.py} ${../../scripts/sinnix-ai-models}
+        touch "$out"
+      '';
+
       checks.agentctl-boot-operation =
         let
           descriptor = builtins.fromTOML (builtins.readFile ../../.agentctl/project.toml);
