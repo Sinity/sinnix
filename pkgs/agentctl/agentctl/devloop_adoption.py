@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS reads(
 CREATE TABLE IF NOT EXISTS answers(
  id TEXT PRIMARY KEY,at REAL,session TEXT,job TEXT,attempt INTEGER,task INTEGER,
  outcome TEXT,diagnostic INTEGER,hint TEXT,surface TEXT);
+CREATE TABLE IF NOT EXISTS steps(
+ id TEXT PRIMARY KEY,at REAL,session TEXT,job TEXT,attempt INTEGER,hint TEXT);
 CREATE TABLE IF NOT EXISTS prompts(session TEXT PRIMARY KEY,at REAL);
 CREATE TABLE IF NOT EXISTS transcripts(
  path TEXT PRIMARY KEY,session TEXT,harness TEXT,first REAL,through REAL);
@@ -80,6 +82,32 @@ def receipt(**fields):
             os.close(fd)
     except OSError:
         pass
+
+
+def told(job, attempt):
+    """Whether this session was just pointed further for this attempt. Without
+    a session only the last ten minutes count, for a reader paging a log."""
+    session = caller()
+    try:
+        with receipts_path().open("rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 65536))
+            lines = f.read().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            row["kind"] in ("step", "answer")
+            and row.get("hint")
+            and (row.get("job"), row.get("attempt")) == (job, attempt)
+            and row.get("session") == session
+            and (session or row["at"] > time.time() - 600)
+        ):
+            return True
+    return False
 
 
 def read_receipt(words, envelope, seconds):
@@ -177,6 +205,18 @@ def ingest_receipt(db, row):
                 row.get("outcome"),
                 row.get("diagnostic"),
                 row.get("hint"),
+            ),
+        )
+    elif row["kind"] == "step":
+        db.execute(
+            "replace into steps values(?,?,?,?,?,?)",
+            (
+                ident,
+                float(row["at"]),
+                row.get("session"),
+                row["job"],
+                row.get("attempt"),
+                row["hint"],
             ),
         )
     else:
@@ -653,6 +693,10 @@ def facts(db, since, until, project=None, horizon=3600, now=None):
         (since - 60, until + horizon),
     ):
         answered_by[r["job"]].append(r)
+    steps_by = defaultdict(list)
+    for r in db.execute("select * from steps order by at"):
+        steps_by[r["job"]].append(r)
+    stepping = min((s[0]["at"] for s in steps_by.values()), default=math.inf)
     prompted = dict(db.execute("select session,at from prompts"))
     covered = dict(
         db.execute(
@@ -719,6 +763,8 @@ def facts(db, since, until, project=None, horizon=3600, now=None):
             run,
             reads_by,
             answered_by.get(run["row"]["job"], ()),
+            steps_by.get(run["row"]["job"], ()),
+            stepping,
             prompted,
             covered,
             later,
@@ -729,7 +775,18 @@ def facts(db, since, until, project=None, horizon=3600, now=None):
 
 
 def fact(
-    trigger, run, reads_by, told, prompted, covered, later, following, horizon, now
+    trigger,
+    run,
+    reads_by,
+    told,
+    steps,
+    stepping,
+    prompted,
+    covered,
+    later,
+    following,
+    horizon,
+    now,
 ):
     r, end, child = run["row"], run["end"], run["child"]
     session = r["session"]
@@ -742,9 +799,28 @@ def fact(
         "diagnostic": None,
         "hint": next((a["hint"] for a in own if a["hint"]), None),
         "evidence": first["surface"] if first else None,
+        "at": own[-1]["at"] if own else None,
     }
     if trigger == "failure" and own:
         inline["diagnostic"] = any(a["diagnostic"] for a in own)
+
+    # The pointer after a log page, apart from what a finished wait returned.
+    step = next(
+        (
+            s
+            for s in steps
+            if s["session"] == session
+            and session
+            and s["attempt"] in (None, r["attempt"])
+            and s["at"] <= limit
+        ),
+        None,
+    )
+    log_step = {
+        "shown": True if step else False if session and end >= stepping else None,
+        "hint": step["hint"] if step else None,
+        "at": step["at"] if step else None,
+    }
 
     named = {("job", r["job"]), ("task", r["task"]), ("run", r["id"])}
     named |= {("run", c["row"]["id"]) for c in run["children"]}
@@ -783,8 +859,28 @@ def fact(
             queries.append(item)
     direct = [q for q in queries if q["tool"] != "log" and q["same_session"]]
     observed = covered.get(session, 0) if session else 0
+    window = (
+        "unknown"
+        if session is None or not observed
+        else "open"
+        if limit > now
+        else "complete"
+        if observed >= limit
+        else "unknown"
+    )
+    # A transcript shows the attempt. Only a returned document or a receipt
+    # shows how it ended.
+    access = (
+        None
+        if not direct
+        else "succeeded"
+        if any(q["ok"] for q in direct)
+        else "attempted"
+        if any(q["ok"] is None for q in direct)
+        else "failed"
+    )
     if direct:
-        use = "read"
+        use = "read_failed" if access == "failed" else "read"
     elif session is None or not observed:
         use = "unknown"
     elif limit > now:
@@ -808,13 +904,17 @@ def fact(
             a["at"] <= at
             and (a["hint"], direct[0]["tool"])
             in (("why", "why"), ("history", "history"), ("profile", "devloop"))
-            for a in own
+            for a in (*own, *([step] if step else ()))
         )
         origin = (
             "prompted"
             if prompted.get(session, math.inf) <= at
             else "hinted"
             if hinted
+            else "other_action"
+            if any(
+                a["hint"] and a["at"] <= at for a in (*own, *([step] if step else ()))
+            )
             else "unprompted"
         )
 
@@ -833,7 +933,10 @@ def fact(
         "devkit_run": child["row"]["id"] if child else None,
         "input": child["input"] if child else None,
         "inline": inline,
+        "log_step": log_step,
+        "window": window,
         "use": use,
+        "access": access,
         "queries": queries[:8],
         "origin": origin,
         "retry": retry(run, later, limit),
@@ -889,50 +992,72 @@ def share(count, total):
 
 
 def summarize(rows):
-    use = Counter(r["use"] for r in rows)
-    known = sum(use[k] for k in ("read", "log_only", "untargeted", "none"))
-    out = {
+    """Shares come only from jobs whose whole follow-up window was seen. A read
+    counts at once and its absence only at the end, so a younger job could add
+    to the numerator but never to the denominator."""
+    seen = [r for r in rows if r["window"] == "complete"]
+    early = [r for r in rows if r["window"] != "complete" and r["access"]]
+    hinted = [r for r in seen if r["inline"]["hint"]]
+    answers = [r for r in seen if r["inline"]["evidence"]]
+    reads = [r for r in seen if r["access"]]
+    return {
         "eligible": len(rows),
         "attributed": sum(r["session"] is not None for r in rows),
-        "sessions": len({r["session"] for r in rows if r["session"]}),
-        "devkit_recorded": sum(r["devkit_run"] is not None for r in rows),
-        "read_evidence": share(use["read"], known),
-        "use": dict(use),
-        "origin": dict(Counter(r["origin"] or "unknown" for r in rows if r["origin"])),
-        "answer_seen": share(
-            sum(r["inline"]["evidence"] is not None for r in rows),
-            sum(r["session"] is not None for r in rows),
-        ),
-        "hint_shown": share(
-            sum(r["inline"]["hint"] is not None for r in rows),
-            sum(r["inline"]["evidence"] is not None for r in rows),
-        ),
-        "read_after_hint": share(
-            sum(r["use"] == "read" and r["inline"]["hint"] is not None for r in rows),
-            sum(
-                r["inline"]["hint"] is not None and r["use"] not in ("unknown", "open")
-                for r in rows
-            ),
-        ),
+        "window": dict(Counter(r["window"] for r in rows)),
+        "sessions": len({r["session"] for r in seen}),
+        "devkit_recorded": sum(r["devkit_run"] is not None for r in seen),
+        "read_evidence": share(sum(r["use"] == "read" for r in seen), len(seen)),
+        "use": dict(Counter(r["use"] for r in seen)),
+        "access": dict(Counter(r["access"] for r in reads)),
+        "origin": dict(Counter(r["origin"] for r in reads)),
+        "early_reads": {
+            "n": len(early),
+            "access": dict(Counter(r["access"] for r in early)),
+            "origin": dict(Counter(r["origin"] or "unknown" for r in early)),
+        },
+        "answer_seen": share(len(answers), len(seen)),
+        "hint_shown": share(len(hinted), len(answers)),
+        "read_after_hint": share(sum(r["use"] == "read" for r in hinted), len(hinted)),
         "run_s": round(sum(r["seconds"] for r in rows)),
     }
-    return out
+
+
+def followed(row):
+    """Whether the session did what the log step named, after it was shown."""
+    step = row["log_step"]
+    if step["hint"] == "wait":
+        return (row["inline"]["at"] or 0) >= step["at"]
+    return any(
+        q["at"] >= step["at"] and q["same_session"] and q["tool"] == step["hint"]
+        for q in row["queries"]
+    )
 
 
 def failures(rows):
     out = summarize(rows)
-    told = [r for r in rows if r["inline"]["diagnostic"] is not None]
+    seen = [r for r in rows if r["window"] == "complete"]
+    told = [r for r in seen if r["inline"]["diagnostic"] is not None]
     out["cause_returned_inline"] = share(
         sum(r["inline"]["diagnostic"] for r in told), len(told)
     )
-    known = [r for r in told if r["use"] not in ("unknown", "open")]
     out["neither_returned_nor_read"] = share(
-        sum(r["use"] == "none" and not r["inline"]["diagnostic"] for r in known),
-        len(known),
+        sum(r["use"] == "none" and not r["inline"]["diagnostic"] for r in told),
+        len(told),
     )
-    retries = [r for r in rows if r["retry"]]
+    logged = [
+        r
+        for r in seen
+        if r["log_step"]["shown"] is not None
+        and any(q["tool"] == "log" and q["same_session"] for q in r["queries"])
+    ]
+    out["log_step_shown"] = share(
+        sum(r["log_step"]["shown"] for r in logged), len(logged)
+    )
+    pointed = [r for r in seen if r["log_step"]["shown"]]
+    out["followed_log_step"] = share(sum(map(followed, pointed)), len(pointed))
+    retries = [r for r in seen if r["retry"]]
     out["retried"] = {
-        **share(len(retries), out["attributed"]),
+        **share(len(retries), len(seen)),
         "run_s": round(sum(r["retry"]["seconds"] or 0 for r in retries)),
         "passed": sum(r["retry"]["status"] in SUCCESS for r in retries),
         "source": dict(Counter(r["retry"]["source"] for r in retries)),
@@ -942,7 +1067,7 @@ def failures(rows):
             )
         ),
     }
-    out["passed_earlier_on_same_input"] = sum(r["repeat_of"] is not None for r in rows)
+    out["passed_earlier_on_same_input"] = sum(r["repeat_of"] is not None for r in seen)
     return out
 
 
@@ -1005,6 +1130,18 @@ def period(db, since, until, project, horizon, now):
         )
     )
     return out
+
+
+def compact(value):
+    """Leave out parts nothing fell into, to stay within the document's size."""
+    if not isinstance(value, dict) or "of" in value:
+        return value
+    items = ((k, compact(v)) for k, v in value.items())
+    return {
+        k: v
+        for k, v in items
+        if not (isinstance(v, dict) and (not v or v.get("of") == 0 or v == {"n": 0}))
+    }
 
 
 def iso(value):
@@ -1087,12 +1224,13 @@ def coverage(db, since, until):
 
 
 LIMITS = (
-    "Observational. Periods differ in work, agents and code. read counts the job's own "
-    "session naming that run in devloop, why or history within the horizon. log_only and "
-    "untargeted are weak signals, not adoption. Where answer_seen is false the session may "
-    "still have seen part of it, cut by a pipe. unknown lacks a session or an imported "
-    "transcript, open has time left. prompted means an earlier message named the command. "
-    "Reads through scripts, nested shells or files are missed. run_s is job time, not a saving."
+    "Observational. Periods differ in work, agents and code. Shares cover only jobs whose "
+    "whole follow-up window was seen. early_reads are counts without a denominator. read means "
+    "the job's own session named that run in devloop, why or history. access attempted is known "
+    "only from the command. log_only and untargeted are weak signals, not adoption. origin "
+    "other_action read something else than a shown hint named. prompted followed a message naming "
+    "the command. Probes of these tools count as reads. An answer cut by a pipe or a read inside a "
+    "script is missed. run_s is job time, not a saving."
 )
 
 
@@ -1110,20 +1248,6 @@ def report(db, args):
         )
         yield from rows[: args.limit]
         return
-    if args.split:
-        split = moment(args.split, now)
-        if not since < split < until:
-            raise ValueError("--split must lie between --since and --until")
-        yield {
-            "period": "before",
-            **period(db, since, split, args.project, horizon, now),
-        }
-        yield {
-            "period": "after",
-            **period(db, split, until, args.project, horizon, now),
-        }
-    else:
-        yield {"period": "all", **period(db, since, until, args.project, horizon, now)}
     yield {
         "horizon_minutes": args.horizon,
         "coverage": coverage(db, since, until),
@@ -1133,3 +1257,21 @@ def report(db, args):
             "agentctl job start sinnix devloop --wait -- refresh --sessions 7",
         ],
     }
+    if args.split:
+        split = moment(args.split, now)
+        if not since < split < until:
+            raise ValueError("--split must lie between --since and --until")
+        # A window that crosses the split belongs to neither side.
+        yield {
+            "period": "before",
+            **compact(period(db, since, split, args.project, horizon, split)),
+        }
+        yield {
+            "period": "after",
+            **compact(period(db, split, until, args.project, horizon, now)),
+        }
+    else:
+        yield {
+            "period": "all",
+            **compact(period(db, since, until, args.project, horizon, now)),
+        }

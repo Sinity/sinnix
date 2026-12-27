@@ -39,6 +39,7 @@ from . import (
     assignments,
     build_output,
     completion,
+    devloop_adoption,
     job_queries,
     launch,
     operator_view,
@@ -769,6 +770,61 @@ def _report_failure(
     return lines
 
 
+# Log text is untrusted. Only this exact pointer, with one number, is repeated.
+_RUN_POINTER = re.compile(
+    r"recorded as run (\d{1,9}); details: "
+    r"((?:direnv exec \. )?(?:cargo )?xtask (?:why|history failures)) \1(?!\d)"
+)
+
+
+def _log_step(job: Mapping[str, Any], page: Mapping[str, Any]) -> None:
+    """After a page of a failed job's log, name the one read that says more.
+
+    A page that already shows the cause or the pointer needs nothing, and a
+    session is told once per attempt.
+    """
+    if not (
+        page["available"]
+        and job.get("terminal")
+        and job.get("phase") == "failed"
+        and page["attempt"]
+    ):
+        return
+    if _RUN_POINTER.search(page["text"]):
+        return
+    try:
+        with open(page["path"], "rb") as log:
+            log.seek(max(0, page["size_bytes"] - 16384))
+            tail = log.read(16384).decode("utf-8", "replace")
+    except OSError:
+        return
+    pointer = next(reversed(list(_RUN_POINTER.finditer(tail))), None)
+    stopped = (job.get("outcome") or {}).get("exit_code") == 137
+    if pointer:
+        hint = pointer[2].split("xtask ")[1].split()[0]
+        reason = "failed tests or errors, and what reruns only those"
+        command = f"{pointer[2]} {pointer[1]}"
+    elif stopped or not (
+        page["complete"]
+        or devloop_adoption.answered(page["text"].splitlines())[0]
+    ):
+        hint = "wait"
+        reason = "why it was killed" if stopped else "first failure, time and memory"
+        command = _job_read_command("wait", job["task_id"], page)
+    else:
+        return
+    if devloop_adoption.told(page["job_id"], page["attempt"]):
+        return
+    print(f"next ({reason}): {command}", file=sys.stderr)
+    devloop_adoption.receipt(
+        kind="step",
+        job=page["job_id"],
+        attempt=page["attempt"],
+        task=job["task_id"],
+        hint=hint,
+    )
+
+
 def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
     verb = arguments.job_verb
     if verb == "start":
@@ -882,14 +938,15 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             pressure.WaitReport(config).explain_slow(job)
         return EXIT_OK
     if verb == "logs":
-        page = job_queries.read_job_artifact(
+        read = job_queries.read_job_artifact(
             config,
             arguments.task_id,
             arguments.job_id,
             attempt=arguments.attempt,
             offset=arguments.offset,
             limit=arguments.limit,
-        ).page
+        )
+        page = read.page
         out.read(page, page["text"])
         if not out.as_json:
             next_offset = page["next_offset"]
@@ -909,6 +966,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
                     str(arguments.limit),
                 )
                 print(f"{message}. Run `{command}`.", file=sys.stderr)
+            _log_step(read.job, page)
         return EXIT_OK
     if verb == "result":
         result = job_queries.result(

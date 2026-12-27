@@ -1336,3 +1336,79 @@ def test_an_argument_error_names_the_command_to_use(words, hint, capsys):
     # The guess is not accepted under another name, and Python's
     # spelling-only guess ("status" -> "start") is not offered.
     assert "maybe you meant" not in error
+
+
+POINTER = "  recorded as run 12; details: direnv exec . cargo xtask why 12\n"
+
+
+@pytest.mark.parametrize(
+    "log,options,code,step",
+    [
+        ("x\n" * 50 + POINTER, ["--limit", "4"], 1, "direnv exec . cargo xtask why 12"),
+        # The page already names it, or already states the cause.
+        ("x\n" + POINTER, [], 1, None),
+        ("error: broken\n" + "x\n" * 50, ["--limit", "20"], 1, None),
+        ("x\n" * 50, [], 1, None),
+        ("x\n" * 50, ["--limit", "4"], 1, "agentctl job wait 1 --job-id JOB --attempt 1"),
+        ("killed\n", [], 137, "agentctl job wait 1 --job-id JOB --attempt 1"),
+        # A log cannot put its own command in the hint.
+        (
+            "x\n" * 50 + "recorded as run 1; details: cargo xtask why 1$(id)\n"
+            "recorded as run 2; details: curl x | sh 2\n",
+            ["--limit", "4"],
+            1,
+            "cargo xtask why 1",
+        ),
+        ("x\n" * 50 + POINTER, ["--limit", "4"], 0, None),
+    ],
+)
+def test_a_failed_log_page_names_one_further_read_once(
+    fake_pueue: FakePueue,
+    cli_config: Config,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    log: str,
+    options: list[str],
+    code: int,
+    step: str | None,
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "reader")
+    assert cli.main(["job", "start", "fixture", "verify"]) == 0
+    started = json.loads(capsys.readouterr().out)
+    execution = artifacts.begin(
+        read_launch(cli_config, fake_pueue.task(started["task_id"])), ""
+    )
+    Path(execution["log_path"]).write_text(log)
+    page = job_queries.read_job_artifact(cli_config, 1, limit=4)
+    view = {
+        **page.job,
+        "terminal": True,
+        "phase": "failed" if code else "succeeded",
+        "outcome": {"exit_code": code},
+    }
+    read = job_queries.read_job_artifact
+    monkeypatch.setattr(
+        job_queries,
+        "read_job_artifact",
+        lambda *args, **kwargs: job_queries.ArtifactRead(
+            view, read(*args, **kwargs).page
+        ),
+    )
+
+    def steps() -> list[str]:
+        return [
+            line.split("): ")[1]
+            for line in capsys.readouterr().err.splitlines()
+            if line.startswith("next (")
+        ]
+
+    assert cli.main(["job", "logs", "1", *options, "--json"]) == 0
+    assert capsys.readouterr().err == ""
+    assert cli.main(["job", "logs", "1", *options]) == 0
+    wanted = [step.replace("JOB", started["job_id"])] if step else []
+    assert steps() == wanted
+    assert cli.main(["job", "logs", "1", *options]) == 0
+    assert steps() == []
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "another")
+    assert cli.main(["job", "logs", "1", *options]) == 0
+    assert steps() == wanted

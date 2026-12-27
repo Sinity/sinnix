@@ -797,6 +797,13 @@ requests are different observations. Zero shared requests can accompany a
 long build. Exit 137 alone cannot identify pressure relief. A matching
 automatic stop in the pressure service journal establishes the reason.
 
+`job logs` of a failed job names one further read on stderr: the `xtask why`
+or `history` command the job itself recorded, or `job wait` where the page shows
+no cause or the job was killed. It stays silent when the page already says so,
+when the session was told before for that attempt, and with `--json`. Adoption
+reports it as `log_step_shown` and `followed_log_step`, apart from what a
+finished wait returned.
+
 `job wait` and `job get` print a `next:` line on stderr where one applies:
 the profile of an unusually slow success, the retry of a job stopped for
 memory, or, from `wait`, `job get` for a job that has not started. Unusually
@@ -855,17 +862,28 @@ An answer that already gave the cause needs no second read, so compare
 | Value | Meaning |
 | --- | --- |
 | `read` | the job's own session named that run in `devloop`, `why` or `history` within the horizon |
+| `read_failed` | it tried, and every attempt is known to have failed |
 | `log_only` | it read only the job log |
 | `untargeted` | it read evidence without a literal run, job or task |
 | `none` | its transcript was read past the horizon and shows nothing |
 | `open` | the horizon has not passed |
 | `unknown` | no session is recorded, or its transcript is not imported that far |
 
-Shares leave out `open` and `unknown`, and give their denominator and a 95%
-interval. `origin` separates a read that followed a hint in the job's answer
-(`hinted`), one after a message naming the command (`prompted`), and the rest
-(`unprompted`). Standing instructions reach every session and are none of
-these. A retry has `same` input only if tree, uncommitted edits, arguments and
+Shares cover only jobs whose `window` is `complete`: the horizon has passed and
+the transcript reaches its end. A read shows at once but its absence only after
+the horizon, so counting younger jobs would inflate every share. Their reads
+appear in `early_reads` as bare counts. With `--split`, a job whose horizon
+crosses the split counts on neither side. Each share gives its denominator and
+a 95% interval. A part with no jobs is left out.
+
+`access` says how a read is known: `succeeded` or `failed` from the returned
+document or a receipt, `attempted` from the command alone. `origin` is
+`prompted` after a message naming the command, `hinted` when the session did
+what a shown hint named, `other_action` when a hint was shown and it read
+something else, and `unprompted` with neither. Standing instructions reach
+every session and are none of these. Checks of these tools by their own
+developers count as reads, so read the rows before claiming adoption.
+A retry has `same` input only if tree, uncommitted edits, arguments and
 toolchain all match. Before and after differ in work, agents and code, so a
 difference is not an effect. `--facts` prints one `devloop.eligible.v1` row per
 job for other tools. `coverage` shows how far transcripts reach and whether

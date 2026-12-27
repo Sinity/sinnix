@@ -324,6 +324,12 @@ def test_origin_prefers_a_prompt_over_a_hint(db):
     read(db, 60, run="devkit:1")
     assert rows(db)["j1"]["origin"] == "unprompted"
     db.execute(
+        "insert into answers values('b',?,'s','j1',1,1,'failed',1,'history','transcript')",
+        (NOW + 20,),
+    )
+    assert rows(db)["j1"]["origin"] == "other_action"
+    db.execute("delete from answers")
+    db.execute(
         "insert into answers values('a',?,'s','j1',1,1,'failed',1,'why','transcript')",
         (NOW + 30,),
     )
@@ -332,6 +338,7 @@ def test_origin_prefers_a_prompt_over_a_hint(db):
         "diagnostic": True,
         "hint": "why",
         "evidence": "transcript",
+        "at": NOW + 30,
     }
     db.execute("insert into prompts values('s',?)", (NOW + 90,))
     assert rows(db)["j1"]["origin"] == "hinted"
@@ -345,6 +352,7 @@ def test_retry_compares_the_whole_input(db):
     job(db, "j3", 200, "failed", tree="t")
     job(db, "j4", 300, "success", tree="u")
     job(db, "j5", 400, "failed")
+    covered(db)
     found = rows(db)
     assert found["j2"]["repeat_of"] == "devkit:1"
     assert (found["j2"]["retry"]["id"], found["j2"]["retry"]["input"]) == (
@@ -439,3 +447,79 @@ def test_receipt_and_transcript_of_one_call_are_one_query(db):
     )
     [query] = rows(db)["j7"]["queries"]
     assert (query["surface"], query["ok"]) == ("inline", True)
+
+
+def test_a_log_step_is_counted_apart_from_the_answer(db):
+    for number in (1, 2, 3):
+        job(db, f"j{number}", number * 5000, "failed", tree="t")
+        read(db, number * 5000 + 20, tool="log", task=number)
+    covered(db)
+    for number, hint in ((2, "why"), (3, "wait")):
+        use.ingest_receipt(
+            db,
+            {
+                "kind": "step",
+                "at": NOW + number * 5000 + 21,
+                "session": "s",
+                "job": f"j{number}",
+                "attempt": 1,
+                "hint": hint,
+            },
+        )
+    read(db, 10_030, run="devkit:2")
+    found = rows(db)
+    # Before the first recorded step nobody could have been shown one.
+    assert found["j1"]["log_step"]["shown"] is None
+    assert found["j2"]["log_step"]["hint"] == "why"
+    assert (found["j2"]["use"], found["j2"]["origin"]) == ("read", "hinted")
+    assert found["j2"]["inline"]["hint"] is None
+    summary = use.failures(list(found.values()))
+    assert (summary["log_step_shown"]["n"], summary["log_step_shown"]["of"]) == (2, 2)
+    assert summary["followed_log_step"]["n"] == 1
+
+
+def test_a_young_job_adds_no_share_even_when_already_read(db):
+    for number in range(1, 5):
+        job(db, f"j{number}", number * 1000, "failed", tree="t")
+    covered(db)
+    read(db, 4020, run="devkit:4")
+    # At this moment three windows have passed and the read one is still open.
+    summary = use.failures(list(rows(db, now=NOW + 6700, horizon=3600).values()))
+    assert summary["window"] == {"complete": 3, "open": 1}
+    assert (summary["read_evidence"]["n"], summary["read_evidence"]["of"]) == (0, 3)
+    assert summary["early_reads"]["n"] == 1
+    assert "share" not in summary["early_reads"]
+    assert summary["retried"]["of"] == 3
+    later = use.failures(list(rows(db, now=NOW + 9000, horizon=3600).values()))
+    assert (later["read_evidence"]["n"], later["read_evidence"]["of"]) == (1, 4)
+
+
+def test_a_read_past_the_imported_transcript_adds_no_share(db):
+    job(db, "j1", 0, "failed", tree="t")
+    covered(db, through=NOW + 100)
+    read(db, 20, run="devkit:1")
+    [row] = rows(db).values()
+    assert (row["window"], row["use"]) == ("unknown", "read")
+    assert use.failures([row])["read_evidence"]["of"] == 0
+
+
+def test_access_is_known_only_from_a_result(db):
+    for number, ok in ((1, None), (2, 1), (3, 0)):
+        job(db, f"j{number}", number * 5000, "failed", tree="t")
+        read(db, number * 5000 + 20, tool="devloop", run=f"devkit:{number}")
+        db.execute("update reads set ok=? where run=?", (ok, f"devkit:{number}"))
+    covered(db)
+    found = rows(db)
+    assert [r["access"] for r in found.values()] == ["attempted", "succeeded", "failed"]
+    assert [r["use"] for r in found.values()] == ["read", "read", "read_failed"]
+    assert use.failures(list(found.values()))["read_evidence"]["n"] == 2
+
+
+def test_a_report_leaves_out_empty_parts_but_keeps_zero_shares(db):
+    job(db, "j1", 0, "failed", tree="t")
+    covered(db)
+    found = use.compact(use.period(db, NOW, NOW + 10, "sinex", 3600, NOW + 9000))
+    row = found["failures"]["sinex"]
+    assert (row["read_evidence"]["n"], row["read_evidence"]["of"]) == (0, 1)
+    assert "slow" not in found and "early_reads" not in row
+    assert "cause_returned_inline" not in row
