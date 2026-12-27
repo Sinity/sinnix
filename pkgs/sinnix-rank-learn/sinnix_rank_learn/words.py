@@ -54,12 +54,14 @@ def _observed(o: dict) -> list[dict]:
 TITLES = {
     "features": "The named features",
     "measured picture": "The measured look of the pictures",
-    "maker": "Who made it",
+    "controls only": "The controls alone",
     "everything": "All inputs together",
 }
 
 
 def _title(name: str) -> str:
+    if name.startswith("control: "):
+        return f"The control “{name.removeprefix('control: ')}”"
     return TITLES.get(name, f"The model on {name}")
 
 
@@ -72,7 +74,12 @@ def _skill(name: str, row: dict) -> str:
         f"{score['right']} of {score['of_decided']} right on families it had not seen "
         f"({_between(score['accuracy_interval'])})"
     )
-    return f"{name}: {right}. {row['verdict'].capitalize()}."
+    over = {
+        "first is better": " It says more than the controls alone.",
+        "second is better": " The controls alone do better.",
+        "not separated": " It cannot be told apart from the controls alone yet.",
+    }.get(row.get("over_controls", {}).get("reading"), "")
+    return f"{name}: {right}. {row['verdict'].capitalize()}.{over}"
 
 
 def _computed(c: dict) -> list[dict]:
@@ -179,6 +186,34 @@ def _inputs(inputs: dict) -> list[dict]:
     return lines
 
 
+def _held_out(row: dict) -> str:
+    seen = row.get("on_unseen")
+    if not seen or not seen["choices"]:
+        return ""
+    return (
+        f" In families set aside while it was found, picks went the same way "
+        f"{seen['as_predicted']} of {seen['choices']} times ({_between(seen['share_interval'])})."
+    )
+
+
+def _prompts(checks: dict) -> list[dict]:
+    """Which contrasts were not used, and why."""
+    odd = [n for n, c in checks.items() if c["agreement"] <= c["needed"]]
+    off = [n for n, c in checks.items() if not c["used"] and n not in odd]
+    lines = []
+    if odd:
+        lines.append(
+            f"Not used, because different wordings put the items in different orders: "
+            f"{', '.join(odd)}."
+        )
+    for name in off:
+        m = checks[name]["measured"]
+        lines.append(
+            f"Not used, because it does not follow the measured {m['feature']}: {name}."
+        )
+    return [{"text": t} for t in lines]
+
+
 def _properties(c: dict) -> list[dict]:
     lines, unclear = [], []
     for row in c.get("properties", []):
@@ -192,7 +227,7 @@ def _properties(c: dict) -> list[dict]:
             {
                 "text": f"{'More' if row['weight'] > 0 else 'Less'} “{row['property']}”: picked "
                 f"{counted['in_that_direction']} of {counted['clear_differences']} times when two "
-                f"items clearly differed in it ({_between(counted['share_interval'])}).",
+                f"items clearly differed in it ({_between(counted['share_interval'])}).{_held_out(row)}",
                 "examples": counted["examples"],
                 "counterexamples": counted["counterexamples"],
             }
@@ -212,6 +247,8 @@ def _properties(c: dict) -> list[dict]:
                 "So far that could be luck."
             }
         )
+    if lines:
+        lines += _prompts(c.get("prompts", {}))
     missed = c.get("missed", {})
     for row in missed.get("properties", []):
         lines.append(
@@ -228,6 +265,73 @@ def _properties(c: dict) -> list[dict]:
             }
         )
     return lines
+
+
+READINGS = {
+    "helps": "The other answers help here.",
+    "hurts": "The other answers make the prediction worse, even with the model free to ignore them.",
+    "different taste": "Treating both as one taste makes the prediction worse. Weighed by how alike "
+    "they seem, the other answers have not been shown to help either.",
+    "no better than a shuffled source": "The gain is no larger than with a shuffled source, so it "
+    "says nothing about a shared taste.",
+    "not separated": "Whether the other answers help cannot be told yet.",
+}
+
+
+def transfer(report: dict) -> list[dict]:
+    """The result of `sinnix rank transfer`, one section per direction."""
+    out = []
+    for way in report["ways"]:
+        section = {
+            "heading": f"{' and '.join(way['from'])} to {way['to']}",
+            "lines": [],
+        }
+        out.append(section)
+        say = section["lines"].append
+        if way["status"] != "evaluated":
+            say("Too little to say. There are " + "; ".join(way["missing"]) + ".")
+            continue
+        names = {
+            "alone": "its own answers",
+            "source_only": "only the other answers",
+            "one_taste": "both as one taste",
+            "together": "both, as alike as they turn out to be",
+        }
+        gains = "; ".join(
+            f"{names[n]} {m['bits_saved']:+.3f} ({m['right']} of {m['of_decided']} right)"
+            for n, m in way["models"].items()
+        )
+        alike, against = way["alike"], way["together_against"]["alone"]
+        low, high = alike["interval"]
+        say(f"{READINGS[way['reading']]}")
+        say(
+            f"With the other answers it saves {against['bits']:+.3f} bits a question more "
+            f"({against['interval'][0]:+.3f} to {against['interval'][1]:+.3f}), "
+            f"on {against['choices']} random questions about unseen items."
+        )
+        say(f"Bits saved a question, where guessing saves 0: {gains}.")
+        say(
+            f"How alike the tastes are, from -1 (opposite) to 1 (the same): "
+            f"{alike['estimate']:+.2f} ({low:+.2f} to {high:+.2f})."
+        )
+        if points := way.get("learning_curve"):
+            steps = ", ".join(
+                f"{p['trained_on']}: {p['alone']:+.2f} and {p['together']:+.2f}"
+                for p in points
+            )
+            say(
+                f"Bits saved by its own answers so far, without and with the others: {steps}."
+            )
+    told = {n: r for n, r in report["properties"].items() if r["reading"] != "unclear"}
+    if told:
+        lines = []
+        for name, row in told.items():
+            steps = ", ".join(
+                f"{d} {v['worth_per_step']:+.2f}" for d, v in row["domains"].items()
+            )
+            lines.append(f"{row['reading'].capitalize()}: {name} ({steps}).")
+        out.append({"heading": "The same properties in each domain", "lines": lines})
+    return out
 
 
 def hypothesis_line(row: dict) -> str:

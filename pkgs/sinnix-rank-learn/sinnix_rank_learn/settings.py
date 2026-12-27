@@ -23,10 +23,13 @@ class Settings:
     cover: int = 0
     #: Compare across blocks, so that one order covers all items.
     across: bool = False
-    #: Treat facts, measured pictures and makers as inputs of their own.
+    #: Treat facts, and measured pictures as inputs of their own.
     separate: bool = False
     #: Groupings to hold out, the first one leading: "family", "creator".
     hold_out: tuple[str, ...] = ("family",)
+    #: Item fields that can sway a pick without being a taste, such as how well
+    #: something is known. Allowed for beside everything else, never explained.
+    controls: tuple[str, ...] = ()
     #: Whether close vectors also make a family. Not where close means a similar
     #: title: songs by one maker would become versions of each other.
     near_copies: bool = True

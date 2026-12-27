@@ -6,6 +6,7 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from . import hypotheses, observed, represent, words
@@ -139,22 +140,55 @@ def cmd_export(args, domain_dir: Path) -> int:
     return 0
 
 
+def cmd_transfer(args, root) -> int:
+    from . import transfer
+
+    named = []
+    for text in args.domains:
+        name, part = text, ""
+        if ":" in text and not (root(text) / "items.jsonl").exists():
+            name, _, part = text.rpartition(":")
+        if not (root(name) / "items.jsonl").exists():
+            print(f"domain {name!r} has no items", file=sys.stderr)
+            return 1
+        named.append((name, root(name), part))
+    if len(set(named)) < 2:
+        print("transfer needs two domains or two inputs", file=sys.stderr)
+        return 2
+    try:
+        report = transfer.report(named, args.vectors)
+    except transfer.NotComparable as error:
+        print(error, file=sys.stderr)
+        return 1
+    path = transfer.save(report, named[0][1])
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+    for section in words.transfer(report):
+        print(f"\n{section['heading']}")
+        for line in section["lines"]:
+            print(f"  {line}")
+    print(f"\nreport: {path}")
+    return 0
+
+
 def cmd_vectors(args, domain_dir: Path) -> int:
     study = Study(args.domain, domain_dir)
     if args.jobs:
-        jobs = represent.embedding_jobs(domain_dir, study.items)
+        jobs = represent.embedding_jobs(study.items, study.phrases)
         Path(args.jobs).write_text(json.dumps(jobs, indent=0))
         print(f"{len(jobs)} entries. Runs belong in {study.derived / 'vectors'}")
         return 0
     loaded = represent.load_vectors(study.derived / "vectors")
     for name, vectors in loaded.items():
         have = sum(
-            represent.content_id(item) in vectors.rows for item in study.items.values()
+            any(i in vectors.rows for ids in parts.values() for i in ids)
+            for parts in map(represent.fragments, study.items.values())
         )
-        phrases = represent.concept_phrases(domain_dir, study.items)
-        known = sum(represent.slug(p) in vectors.rows for p in phrases)
+        known = sum(represent.slug(p) in vectors.rows for p in study.phrases)
         print(
-            f"{name}: {have}/{len(study.items)} items, {known}/{len(phrases)} concepts"
+            f"{name}: {have}/{len(study.items)} items, "
+            f"{known}/{len(study.phrases)} phrases"
         )
     if not loaded:
         print(f"no vectors in {study.derived / 'vectors'}")
@@ -241,6 +275,15 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
         "export", cmd_export, "recorded choices as records that name content, not paths"
     )
 
+    text = "whether the taste in one domain helps to predict another, each way"
+    carry = sub.add_parser("transfer", help=text, description=text)
+    carry.add_argument(
+        "domains", nargs="+", metavar="DOMAIN[:INPUT]", help="two or more"
+    )
+    carry.add_argument("--vectors", metavar="MODEL", help="the vector model to use")
+    carry.add_argument("--json", action="store_true")
+    carry.set_defaults(learn=cmd_transfer)
+
     vectors = command(
         "vectors", cmd_vectors, "coverage of embedding runs, or the job file for one"
     )
@@ -249,7 +292,11 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     )
 
 
-def dispatch(args: argparse.Namespace, domain_dir: Path) -> int:
+def dispatch(args: argparse.Namespace, root: Callable[[str], Path]) -> int:
+    """Run a command; `root` gives the directory of a domain by name."""
+    if args.command == "transfer":
+        return cmd_transfer(args, root)
+    domain_dir = root(args.domain)
     if not (domain_dir / "items.jsonl").exists():
         print(
             f"domain {args.domain!r} has no items -- `sinnix rank add {args.domain} --items ...`",

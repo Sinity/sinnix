@@ -112,6 +112,25 @@ def choices(items: dict[str, Item], comparisons: list[Comparison]) -> list[Choic
     return sorted(out, key=lambda choice: choice.at)
 
 
+def grouped(keys: list[list]) -> list[int]:
+    """For every row the first row it belongs with: rows that share a key, or
+    are linked through others that do."""
+    first = list(range(len(keys)))
+
+    def root(i):
+        while first[i] != i:
+            first[i] = first[first[i]]
+            i = first[i]
+        return i
+
+    holder: dict = {}
+    for i, row in enumerate(keys):
+        for key in row:
+            a, b = sorted((root(i), root(holder.setdefault(key, i))))
+            first[b] = a
+    return [root(i) for i in range(len(keys))]
+
+
 def digest(ids) -> str:
     return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()
 

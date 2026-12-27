@@ -51,6 +51,8 @@ class World:
         taste="vector",
         strength=3.0,
         noise=True,
+        directions=None,
+        apart=0.0,
     ):
         rng = self.rng = np.random.default_rng(seed)
         self.dir, self.strength, self.noise = path, strength, noise
@@ -77,7 +79,12 @@ class World:
         self.store = Store(path)
         self.store.add_items(items)
         self.directions = np.linalg.qr(rng.normal(size=(DIMS, DIMS)))[0]
-        rows = {content_id(item): self.latent[k] for k, item in enumerate(items)}
+        if directions is not None:
+            self.directions = directions
+        # Another kind of thing sits elsewhere in the space (`apart`).
+        rows = {
+            content_id(item): self.latent[k] + apart for k, item in enumerate(items)
+        }
         rows |= {slug(c): self.directions[j] for j, c in enumerate(CONCEPTS)}
         write_run(path / "derived" / "vectors", "qwen-test", rows)
         (path / "concepts.json").write_text(json.dumps(CONCEPTS))

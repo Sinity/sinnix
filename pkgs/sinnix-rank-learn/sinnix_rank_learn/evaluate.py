@@ -14,7 +14,7 @@ import math
 import numpy as np
 
 from .model import fit
-from .observed import Choice
+from .observed import Choice, grouped
 
 BLOCKS = 5
 #: Fewer families than this cannot be split into blocks that mean anything.
@@ -44,12 +44,14 @@ def losses(chance: np.ndarray, data: list[Choice]) -> np.ndarray:
 
 
 def unseen_predictions(
-    ids, kernels, data, families, keep=None, strengths=None
+    ids, kernels, data, families, keep=None, strengths=None, either=None
 ) -> np.ndarray:
     """Chances for every choice from the choices that touch neither of the
     blocks its two items are in.
 
-    `keep(train)` can thin the training choices, for a learning curve.
+    `keep(train)` can thin the training choices, for a learning curve. Which
+    kernel of each group in `either` is used is settled on those choices too:
+    picking it on all of them would flatter the score.
     """
     ids, kernels = _used(ids, kernels, data)
     block = {i: block_of(families[i]) for i in ids}
@@ -58,11 +60,11 @@ def unseen_predictions(
     for held in sorted(set(pairs), key=sorted):
         test = [k for k, pair in enumerate(pairs) if pair == held]
         train = [c for c in data if not held & {block[c.left], block[c.right]}]
-        _predict(out, test, train, ids, kernels, data, keep, strengths)
+        _predict(out, test, train, ids, kernels, data, keep, strengths, either)
     return out
 
 
-def known_predictions(ids, kernels, data, strengths=None) -> np.ndarray:
+def known_predictions(ids, kernels, data, strengths=None, either=None) -> np.ndarray:
     """Chances for every choice from all choices about other pairs.
 
     Both items may have been judged before, against others. This is how well
@@ -75,7 +77,7 @@ def known_predictions(ids, kernels, data, strengths=None) -> np.ndarray:
         test = [k for k, f in enumerate(fold) if f == b]
         held = {data[k].pair for k in test}
         train = [c for c in data if c.pair not in held]
-        _predict(out, test, train, ids, kernels, data, None, strengths)
+        _predict(out, test, train, ids, kernels, data, None, strengths, either)
     return out
 
 
@@ -87,11 +89,11 @@ def _used(ids, kernels, data):
     }
 
 
-def _predict(out, test, train, ids, kernels, data, keep, strengths) -> None:
+def _predict(out, test, train, ids, kernels, data, keep, strengths, either) -> None:
     if keep:
         train = keep(train)
     if test and train:
-        model = fit(ids, kernels, train, strengths)
+        model = fit(ids, kernels, train, strengths, either)
         out[test] = model.chance(
             [data[k].left for k in test],
             [data[k].right for k in test],
@@ -100,11 +102,10 @@ def _predict(out, test, train, ids, kernels, data, keep, strengths) -> None:
 
 
 def _clusters(data: list[Choice]) -> list[np.ndarray]:
-    """Choices about the same two items stand or fall together."""
-    groups: dict[frozenset, list[int]] = {}
-    for k, c in enumerate(data):
-        groups.setdefault(c.pair, []).append(k)
-    return [np.array(g) for g in groups.values()]
+    """Choices about the same two items, or read from one answer, stand or
+    fall together."""
+    group = np.array(grouped([[c.pair, c.id] for c in data]))
+    return [np.flatnonzero(group == g) for g in np.unique(group)]
 
 
 def interval(values: np.ndarray, data: list[Choice], seed=0, draws=2000) -> list[float]:
@@ -127,6 +128,7 @@ def score(chance: np.ndarray, data: list[Choice]) -> dict:
     hits = sum((chance[k] > 0.5) == (data[k].picked_left == 1) for k in decided)
     return {
         "choices": len(data),
+        "answers": len({c.id for c in data}),
         "right": int(hits),
         "of_decided": len(decided),
         "accuracy": round(hits / len(decided), 3) if decided else None,
@@ -137,7 +139,7 @@ def score(chance: np.ndarray, data: list[Choice]) -> dict:
 
 
 def verdict(result: dict) -> str:
-    if result.get("choices", 0) < MIN_SCORED:
+    if result.get("answers", 0) < MIN_SCORED:
         return "too few choices"
     return (
         "predicts unseen families"
@@ -148,11 +150,16 @@ def verdict(result: dict) -> str:
 
 def compare(first: np.ndarray, second: np.ndarray, data: list[Choice]) -> dict:
     """Bits per choice the first model saves over the second, same choices."""
+    return advantage(losses(first, data), losses(second, data), data)
+
+
+def advantage(first: np.ndarray, second: np.ndarray, data: list[Choice]) -> dict:
+    """The same from bits lost per choice, NaN where one made no prediction."""
     known = ~np.isnan(first) & ~np.isnan(second)
     data = [c for c, k in zip(data, known, strict=True) if k]
-    if len(data) < MIN_SCORED:
+    if len({c.id for c in data}) < MIN_SCORED:
         return {"choices": len(data), "reading": "too few choices"}
-    gain = losses(second[known], data) - losses(first[known], data)
+    gain = (second - first)[known]
     low, high = interval(gain, data)
     reading = (
         "first is better"

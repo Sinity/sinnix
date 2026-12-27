@@ -44,6 +44,25 @@ def kernel(rows: np.ndarray, known: np.ndarray | None = None) -> np.ndarray:
     return table
 
 
+def alike_columns(table: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Columns that the same items have a value for, and which items those are."""
+    found: dict[bytes, list[int]] = {}
+    has = ~np.isnan(table)
+    for k in range(table.shape[1]):
+        found.setdefault(has[:, k].tobytes(), []).append(k)
+    return [(np.array(ks), has[:, ks[0]]) for ks in found.values()]
+
+
+def gapped_kernel(table: np.ndarray) -> np.ndarray:
+    """`kernel` for standardized columns with gaps. Columns with the same gaps
+    are taken together, so a missing value does not pass for an average one."""
+    out = np.zeros((len(table), len(table)))
+    for columns, known in alike_columns(table):
+        share = len(columns) / table.shape[1]
+        out += share * kernel(np.nan_to_num(table[:, columns]), known)
+    return out
+
+
 def moderated(mean, variance):
     """The chance of a pick when the worth difference is itself uncertain."""
     return logistic(mean / np.sqrt(1 + np.pi * np.asarray(variance) / 8))
@@ -105,7 +124,8 @@ class _Answers:
             b = root**2 * f + self.weight * (self.target - p)
             a = b - root * np.linalg.solve(inside, root * (joint @ b))
             new = joint @ a
-            done = np.abs(new - f).max() < 1e-7
+            # Every step squares the error, so the one after this is not needed.
+            done = np.abs(new - f).max() < 1e-5
             f = new
             if done:
                 break
@@ -121,40 +141,60 @@ class _Answers:
         return f, a, root, lower, float(evidence)
 
 
-def _strengths(answers: _Answers, kernels: dict[str, np.ndarray]) -> dict[str, float]:
+def _strengths(
+    answers: _Answers, kernels: dict[str, np.ndarray], either: list[list[str]]
+) -> dict[str, float]:
     """The strengths with the most evidence: a coarse grid, then one at a time.
-    A grid over many kernels would take minutes, so those start from its middle."""
-    names = list(kernels)
-    parts = [answers.between(kernels[k]) for k in names]
+    A grid over many kernels would take minutes, so those start from its middle.
+
+    The kernels of a group in `either` share one place, so moving it tries each
+    of them at every strength. The first is kept unless another is better.
+    """
+    groups = [found for g in either if (found := [k for k in g if k in kernels])]
+    grouped = {k for g in groups for k in g}
+    places = [[k] for k in kernels if k not in grouped] + groups
+    parts = {k: answers.between(table) for k, table in kernels.items()}
     start = None
+
+    tried = {}
 
     def evidence(chosen):
         nonlocal start
-        joint = sum(s * part for s, part in zip(chosen, parts, strict=True))
-        start, *_, value = answers.solve(joint, start)
-        return value
+        if chosen not in tried:
+            joint = sum(s * parts[k] for k, s in chosen)
+            start, *_, tried[chosen] = answers.solve(joint, start)
+        return tried[chosen]
 
-    # Ascending, and only a real gain replaces a choice: the flattest prior
-    # wins a draw, so silence is read as no effect.
-    tried = {}
+    def better(chosen, best, n):
+        """The flattest prior wins a draw, so silence is read as no effect."""
+        gain = evidence(chosen) - evidence(best)
+        return gain > 1e-6 or (abs(gain) <= 1e-6 and chosen[n][1] < best[n][1])
+
     best = None
-    coarse = STRENGTHS[1::2] if len(names) <= 3 else (0.3,)
-    for chosen in itertools.product(coarse, repeat=len(names)):
-        tried[chosen] = evidence(chosen)
-        if best is None or tried[chosen] > tried[best] + 1e-6:
+    coarse = STRENGTHS[1::2] if len(places) <= 3 else (0.3,)
+    for values in itertools.product(coarse, repeat=len(places)):
+        chosen = tuple((p[0], v) for p, v in zip(places, values, strict=True))
+        if best is None or evidence(chosen) > evidence(best) + 1e-6:
             best = chosen
     moved = True
     while moved:
         moved = False
-        for k in range(len(names)):
-            for value in STRENGTHS:
-                chosen = (*best[:k], value, *best[k + 1 :])
-                if chosen not in tried:
-                    tried[chosen] = evidence(chosen)
-                gain = tried[chosen] - tried[best]
-                if gain > 1e-6 or (abs(gain) <= 1e-6 and value < best[k]):
-                    best, moved = chosen, True
-    return dict(zip(names, best, strict=True))
+        for n, names in enumerate(places):
+            middle = STRENGTHS.index(best[n][1])
+            for name in names:
+                # Away from the present strength, down and then up, until it
+                # gets worse.
+                here = (*best[:n], (name, STRENGTHS[middle]), *best[n + 1 :])
+                for way in (-1, 1):
+                    k, last = middle + way, here
+                    while 0 <= k < len(STRENGTHS):
+                        chosen = (*here[:n], (name, STRENGTHS[k]), *here[n + 1 :])
+                        if not better(chosen, last, n):
+                            break
+                        k, last = k + way, chosen
+                    if better(last, best, n):
+                        best, moved = last, True
+    return dict(best)
 
 
 def fit(
@@ -162,8 +202,13 @@ def fit(
     kernels: dict[str, np.ndarray],
     data: list[Choice],
     strengths: dict[str, float] | None = None,
+    either: list[list[str]] | None = None,
 ) -> Fit:
-    """Fit worths under the named kernels, choosing their strengths if not given."""
+    """Fit worths under the named kernels, choosing their strengths if not given.
+
+    Of every group in `either` one kernel is used: the one that explains these
+    choices best, or the first if there are none.
+    """
     index = {item_id: i for i, item_id in enumerate(ids)}
     zero = np.zeros((len(ids), len(ids)))
 
@@ -171,10 +216,11 @@ def fit(
         return sum((s * kernels[k] for k, s in chosen.items()), zero)
 
     if not data:
-        chosen = strengths or dict.fromkeys(kernels, 1.0)
+        spare = {k for g in either or [] for k in [n for n in g if n in kernels][1:]}
+        chosen = strengths or {k: 1.0 for k in kernels if k not in spare}
         return Fit(ids, np.zeros(len(ids)), prior(chosen), 0.0, 0.0, chosen)
     answers = _Answers(data, index)
-    strengths = strengths or _strengths(answers, kernels)
+    strengths = strengths or _strengths(answers, kernels, either or [])
     table = prior(strengths)
     cross = table[answers.left] - table[answers.right]
     _, a, root, lower, evidence = answers.solve(answers.between(table))
@@ -187,6 +233,32 @@ def fit(
     return Fit(
         ids, cross.T @ a, table - half.T @ half, side, evidence, strengths, split
     )
+
+
+def slopes(
+    ids: list[str],
+    kernels: dict[str, np.ndarray],
+    strengths: dict[str, float],
+    data: list[Choice],
+    columns: np.ndarray,
+) -> list[tuple[float, float]]:
+    """How much worth goes with one step in each column by itself, as mean and
+    spread, beside what the kernels already explain.
+
+    With a kernel for every item alone, a few much liked items that were shown
+    often do not pass for a liking of what they have in common.
+    """
+    index = {item_id: i for i, item_id in enumerate(ids)}
+    answers = _Answers(data, index)
+    zero = np.zeros((len(ids), len(ids)))
+    base = answers.between(sum((s * kernels[k] for k, s in strengths.items()), zero))
+    out = []
+    for column in np.asarray(columns, float).T:
+        gap = np.nan_to_num(column[answers.left] - column[answers.right])
+        _, a, root, lower, _ = answers.solve(base + np.outer(gap, gap))
+        half = np.linalg.solve(lower, root * gap)
+        out.append((float(gap @ a), float(np.sqrt(max(1 - half @ half, 0)))))
+    return out
 
 
 def expected_information(mean: np.ndarray, variance: np.ndarray) -> np.ndarray:

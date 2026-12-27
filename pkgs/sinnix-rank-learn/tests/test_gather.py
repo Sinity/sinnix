@@ -94,6 +94,23 @@ class Offline(gather.Client):
         return self.files[url.rsplit("/", 1)[-1].removesuffix(".jpg")]
 
 
+@pytest.fixture(autouse=True)
+def an_idle_machine(monkeypatch):
+    """How busy this machine is must not decide how long a test waits."""
+    monkeypatch.setattr(gather, "memory_stalling", lambda: False)
+
+
+def test_a_run_waits_while_memory_is_short(tmp_path, monkeypatch):
+    short, waits = [True, True], []
+    monkeypatch.setattr(gather, "memory_stalling", lambda: short and short.pop())
+    client = Offline([page("one")], {"one": picture(1)})
+    client.sleep = waits.append
+    pool = gather.Pool(tmp_path, 10**9, avoid=[])
+    plan = {"featured": "", "kinds": [RULE]}
+    tally = gather.gather(pool, client, plan, 1, say=lambda *a, **k: None)
+    assert (waits, tally["added"]) == ([20, 20], 1)
+
+
 def test_a_run_skips_near_copies_and_corrupt_files_and_continues(tmp_path):
     files = {
         "one": picture(1),

@@ -97,18 +97,18 @@ def test(
     probes = [c for c in data if c.hypothesis == row["id"] and c.id not in used][
         : row["planned"]
     ]
-    decided = [c for c in probes if c.picked_left != 0.5]
+    gaps = {c.id: level[index[c.left]] - level[index[c.right]] for c in probes}
+    # A probe whose items have lost their value says nothing either way.
+    decided = [c for c in probes if c.picked_left != 0.5 and not np.isnan(gaps[c.id])]
     hits = sum(
-        bool((level[index[c.left]] - level[index[c.right]]) * row["direction"] > 0)
-        == (c.picked_left == 1)
-        for c in decided
+        bool(gaps[c.id] * row["direction"] > 0) == (c.picked_left == 1) for c in decided
     )
     out = base | {
         "answers": len(probes),
         "tested_on": [c.id for c in probes],
         "for": hits,
         "against": len(decided) - hits,
-        "ties": len(probes) - len(decided),
+        "ties": sum(c.picked_left == 0.5 for c in probes),
         "share_interval": wilson(hits, len(decided)),
     }
     if len(probes) < row["planned"]:

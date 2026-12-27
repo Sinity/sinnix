@@ -92,6 +92,7 @@ sinnix rank explain <domain>            # the findings as text or --json
 sinnix rank discover <domain>           # unjudged items worth a look
 sinnix rank hypothesis <domain> list    # guesses and how their tests stand
 sinnix rank export <domain>             # choices as records, no paths
+sinnix rank transfer <domain> <domain>  # does the taste in one help in the other
 sinnix rank vectors <domain>            # which embeddings are present
 ```
 
@@ -141,8 +142,9 @@ All of it is optional and lives in the domain's `domain.json`:
 | `unknown`     | offer "Don't know it"                                            |
 | `cover`       | begin by showing every item once, this many at a time            |
 | `across`      | compare any two items, for a domain that needs one order         |
-| `separate`    | facts, measured pictures and makers are inputs of their own      |
+| `separate`    | facts and measured pictures are inputs of their own              |
 | `hold_out`    | what to hold out whole: `family`, `creator`; the first one leads |
+| `controls`    | item fields that sway a pick without being a taste               |
 | `near_copies` | false: only stated families count, close vectors do not make one |
 
 With `across`, held-out scores train on choices that touch neither item's
@@ -152,16 +154,21 @@ An item can state a `content_id` that stays the same when its title or picture
 changes, a `family` and a `creator`, and `fragments`: the vector ids of each of
 its inputs, such as `{"sound": ["a", "b"], "text": "c"}`. Several ids of one
 input are averaged. An item without an input is unlike every other item in that
-respect and just as uncertain; it is not treated as average. What an input adds
+respect and just as uncertain; it is not treated as average. A property an item
+has no value for says nothing about its choices. With `separate`, features that
+fewer than half of the items have are inputs of their own. What an input adds
 is measured only on questions where both items have it. `set_aside` keeps an
 item's answers and stops asking about it.
 
 ### The model and its test
 
 The model is a Gaussian process over the items' worth, fitted to pair choices,
-with one source of similarity per kind of input: named features, each
-embedding model, and an item's own part. The strength of each source is chosen
-by marginal likelihood.
+with one source of similarity per kind of input: named features, each embedding
+model, and an item's own part. Of several embedding models each input uses the
+one that explains the choices best. For a score that is settled without the
+answers being predicted; the learning curve settles it once, on all answers, so
+its later points can look slightly better than the score. The strength of each
+source is chosen by marginal likelihood.
 
 Near-related items form families, and families are dealt into five blocks.
 Both items of a question come from the same block, so holding out a block
@@ -171,31 +178,99 @@ accuracy by the number of answers learned from. A model is said to have skill
 only if its interval excludes guessing. The share of repeats answered the same
 way limits what any model can reach.
 
+`controls` name what can sway a pick without being a taste: the channel, the
+version, how well something is known. A control is a label, a number, or
+`{"times": 12, "sure": 0.8}` for how often something was met; an item that
+does not state it is unknown, not zero. Every input is fitted beside the
+controls and compared with the controls alone. Controls are never offered as
+an explanation.
+
 ### Explanations
 
-Named properties are measured picture features, given numbers and labels, and
-short phrases placed in the same vector space as the items (`concepts.json` in
-the domain replaces the shipped list for pictures). A sparse model keeps the
-few that hold up when the choices are resampled, each with counted cases,
-examples and exceptions. Among many properties one always looks good by luck,
-so one is claimed only if its count beats the best count that random answers
-give to any property. Choices the model got wrong are searched for a shared
-property in the same way.
+Named properties are measured picture features, given numbers and labels,
+matched prompts and single phrases. The last two are placed in the same vector
+space as the items. `contrasts.json` and `concepts.json` in the domain replace
+the lists shipped for pictures.
+
+A matched prompt is a pair of opposite phrases, such as "a calm picture" and
+"a restless picture"; the property is the difference between them, so what all
+captions share cancels out:
+
+```json
+[
+  {
+    "name": "bright rather than dark sound",
+    "measured": "brightness of the sound",
+    "inputs": ["sound"],
+    "pairs": [
+      ["bright, sharp music", "dark, muffled music"],
+      ["shimmering high tones", "deep low tones"]
+    ]
+  }
+]
+```
+
+Every contrast needs at least two wordings. It is used only if its wordings
+order the items alike, more than unrelated phrases do, and if it follows the
+measured feature it names. The report lists the ones that failed. An encoder
+does not hear or see everything it can name, so name a measurement where one
+exists. With several encoders each contrast is read by the one that passes
+these checks best, and the more encoders there are, the more wordings must
+agree.
+
+A sparse model keeps the few properties that hold up when the choices are
+resampled, each with counted cases, examples and exceptions. One is claimed
+only if both of these hold:
+
+- Its count beats the best count that random answers give to any property,
+  since among many properties one always looks good by luck.
+- It still counts beside the controls and every item's own worth, so that two
+  favourites shown often do not pass for a liking of what they share.
+
+Next to it stands how often it went the same way in choices of families that
+were left out when the property and its direction were picked. Choices the
+model got wrong are searched for a shared property in the same way.
 
 `explain --propose`, or the button on the Findings page, turns the strongest
 into hypotheses. Each records the choices it came from. Only `probe` answers
 given later count for or against it. A hypothesis that holds up is a pattern
 in the choices, not the reason for them.
 
+### Between domains
+
+`sinnix rank transfer wallpaper video/visuals:frames video/song:sound` asks
+whether answers in one domain help to predict another, for every ordered pair
+and, with three or more, for all others together. `:INPUT` names an item's
+input; without it the item's only vector is used. All must have vectors from
+the same model. Each domain is centred and scaled by itself, since sounds and
+pictures sit apart even in a shared space.
+
+The model learns how alike the tastes are, from -1 (opposite) over 0
+(unrelated) to 1 (the same). On random questions about unseen items of the
+target it compares its own answers alone, the other domain's answers alone,
+both as one taste, and both weighed by how alike they seem. What is held out
+in the target is held out in the source too: the same thing, its family, and
+everything either domain lists in `hold_out`.
+
+The source is said to help only if it beats the target's own answers and also
+the same source with its vectors dealt out at random and with its answers
+flipped at random. It is said to hurt if it makes the prediction worse. The
+learning curve shows both by the number of target answers. With too few
+answers, random questions or groups, the command prints what is missing and
+claims nothing. The last section lists the matched prompts that point the same
+way, or opposite ways, in both domains.
+
 ### Files
 
 ```
 <domain>/items.jsonl, comparisons.jsonl   recorded, append-only
 <domain>/hypotheses.jsonl                 stated and withdrawn, append-only
-<domain>/domain.json, concepts.json       optional: the question, the phrases
+<domain>/domain.json                      optional: the question and settings
+<domain>/concepts.json, contrasts.json    optional: single and matched phrases
 <domain>/derived/                         can be deleted and rebuilt
     vectors/<run>/                        recipe.json, rows.ndjson, vectors.bin
     runs/<run>/report.json                inputs, recipe and results
+    transfer/<run>/report.json            the same for several domains
 ```
 
 A report names the choices, skips, items, code, seed and vector recipes it

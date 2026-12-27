@@ -18,9 +18,11 @@ from .observed import Choice
 def differences(
     table: np.ndarray, index: dict[str, int], data: list[Choice]
 ) -> np.ndarray:
+    """How far apart the two items of each choice are in every property. A
+    choice says nothing (0) about a property one of its items has no value for."""
     left = [index[c.left] for c in data]
     right = [index[c.right] for c in data]
-    return table[left] - table[right]
+    return np.nan_to_num(table[left] - table[right])
 
 
 def sparse_fit(x, y, weight, penalty: float, steps: int = 300) -> np.ndarray:
@@ -85,20 +87,41 @@ def stable_properties(
     return out
 
 
-def sparse_predictions(names, table, index, data, blocks, wanted=6) -> np.ndarray:
-    """Out-of-block chances from the sparse model alone, as in `evaluate`."""
+def on_unseen(
+    names, table, index, data, blocks, wanted=6, least=1.0
+) -> tuple[np.ndarray, dict[str, dict]]:
+    """The sparse model on blocks it was not fitted to, as in `evaluate`: its
+    chances, and for every property how often the picks went the way it said.
+
+    Neither the property nor its direction was chosen with the choices that
+    are counted for it.
+    """
     x = differences(table, index, data)
     y = np.array([c.picked_left for c in data])
     weight = np.array([c.weight for c in data])
+    pairs = [frozenset((blocks[c.left], blocks[c.right])) for c in data]
     out = np.full(len(data), np.nan)
-    for b in sorted(set(blocks.values())):
-        inside = np.array([blocks[c.left] == blocks[c.right] == b for c in data])
-        apart = np.array([b not in (blocks[c.left], blocks[c.right]) for c in data])
-        if inside.any() and apart.sum() >= 10:
-            penalty = _penalty(x[apart], y[apart], weight[apart], wanted)
-            w = sparse_fit(x[apart], y[apart], weight[apart], penalty)
-            out[inside] = logistic(x[inside] @ w)
-    return out
+    tried, right = np.zeros(len(names)), np.zeros(len(names))
+    for held in sorted(set(pairs), key=sorted):
+        inside = np.array([pair == held for pair in pairs])
+        apart = np.array([not pair & held for pair in pairs])
+        if apart.sum() < 10:
+            continue
+        penalty = _penalty(x[apart], y[apart], weight[apart], wanted)
+        w = sparse_fit(x[apart], y[apart], weight[apart], penalty)
+        out[inside] = logistic(x[inside] @ w)
+        clear = (np.abs(x[inside]) >= least) & (y[inside] != 0.5)[:, None] & (w != 0)
+        agrees = np.sign(x[inside]) * np.sign(w) == np.sign(y[inside] - 0.5)[:, None]
+        tried += clear.sum(0)
+        right += (clear & agrees).sum(0)
+    return out, {
+        names[k]: {
+            "choices": int(tried[k]),
+            "as_predicted": int(right[k]),
+            "share_interval": wilson(right[k], tried[k]),
+        }
+        for k in np.flatnonzero(tried)
+    }
 
 
 def evidence_for(name, names, table, index, data, sign, least=1.0, show=4) -> dict:

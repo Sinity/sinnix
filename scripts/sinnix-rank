@@ -721,7 +721,15 @@ def _parsers():
 
 
 #: Commands of the learning package. It needs numpy, so the others do not load it.
-LEARNING = {"serve", "explain", "discover", "hypothesis", "export", "vectors"}
+LEARNING = {
+    "serve",
+    "explain",
+    "discover",
+    "hypothesis",
+    "export",
+    "transfer",
+    "vectors",
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -759,7 +767,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.policy not in POLICIES:
             parser.error(f"unknown policy {args.policy!r}")
     if args.command in LEARNING:
-        return learning.dispatch(args, domain_dir(args.domain))
+        return learning.dispatch(args, domain_dir)
     return args.func(args)
 
 

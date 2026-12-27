@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import random
 from collections import Counter
@@ -291,3 +292,16 @@ def test_an_unknown_vector_format_is_refused(world):
     recipe.write_text(recipe.read_text().replace('"v": 1', '"v": 2'))
     with pytest.raises(ValueError, match="unknown vector format"):
         _ = Study("test", w.dir).vectors
+
+
+def test_a_copy_of_a_study_keeps_the_answers_it_was_taken_with(world):
+    """The page weighs a copy while new answers arrive."""
+    w = world(families=20)
+    study = w.sitting(6, arm="random")
+    taken = copy.copy(study)
+    before = [c.id for c in taken.data], len(taken.comparisons)
+    a, b = study.ids[:2]
+    study.store.record_comparison([a, b], winner=a, provenance={"arm": "random"})
+    study.reload()
+    assert len(study.data) == len(before[0]) + 1
+    assert ([c.id for c in taken.data], len(taken.comparisons)) == before

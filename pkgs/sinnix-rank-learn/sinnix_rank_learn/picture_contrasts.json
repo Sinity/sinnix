@@ -1,0 +1,154 @@
+[
+  {
+    "name": "bright rather than dark",
+    "measured": "brightness",
+    "pairs": [
+      ["a bright picture", "a dark picture"],
+      ["a scene full of light", "a scene in deep shadow"],
+      ["bright daylight", "night and darkness"]
+    ]
+  },
+  {
+    "name": "vivid rather than muted colours",
+    "measured": "saturation",
+    "pairs": [
+      ["a picture with vivid colours", "a picture with muted colours"],
+      ["strong saturated colours", "pale washed-out colours"],
+      ["a colourful scene", "a nearly colourless scene"]
+    ]
+  },
+  {
+    "name": "warm rather than cool colours",
+    "measured": "warmth",
+    "pairs": [
+      ["a picture in warm colours", "a picture in cool colours"],
+      ["red, orange and golden tones", "blue, teal and grey tones"],
+      ["warm light", "cold light"]
+    ]
+  },
+  {
+    "name": "finely detailed rather than plain",
+    "measured": "detail",
+    "pairs": [
+      ["a picture full of fine detail", "a plain picture with little detail"],
+      ["an intricate busy surface", "a smooth empty surface"],
+      ["a dense composition", "a minimalist composition"]
+    ]
+  },
+  {
+    "name": "strong rather than soft contrast",
+    "measured": "contrast",
+    "pairs": [
+      ["a picture with strong contrast", "a picture with soft contrast"],
+      ["hard light and deep shadows", "diffuse light without shadows"],
+      ["a crisp clear scene", "a hazy misty scene"]
+    ]
+  },
+  {
+    "name": "calm rather than restless",
+    "pairs": [
+      ["a calm picture", "a restless picture"],
+      ["a quiet peaceful scene", "a turbulent chaotic scene"],
+      ["stillness", "motion and commotion"]
+    ]
+  },
+  {
+    "name": "natural rather than built",
+    "pairs": [
+      ["a picture of nature", "a picture of buildings"],
+      ["a wild landscape", "a city"],
+      ["a natural place without people", "a man-made place"]
+    ]
+  },
+  {
+    "name": "painted or drawn rather than photographed",
+    "pairs": [
+      ["a painting", "a photograph"],
+      ["a hand-made artwork", "a camera picture"],
+      ["an illustration of a scene", "a photo of a scene"]
+    ]
+  },
+  {
+    "name": "abstract rather than of something",
+    "pairs": [
+      ["an abstract picture", "a realistic picture of a thing"],
+      [
+        "shapes and colours without a subject",
+        "a clearly recognizable subject"
+      ],
+      ["an abstract pattern", "a real place"]
+    ]
+  },
+  {
+    "name": "wide rather than close",
+    "pairs": [
+      ["a wide view into the distance", "a close-up of one object"],
+      ["a vast panorama", "a macro picture"],
+      ["a scene seen from far away", "a scene seen from very near"]
+    ]
+  },
+  {
+    "name": "with people rather than without",
+    "pairs": [
+      ["a picture with people in it", "a picture without any people"],
+      ["a person", "an empty place"],
+      ["a crowded scene", "a deserted scene"]
+    ]
+  },
+  {
+    "name": "with an animal rather than without",
+    "pairs": [
+      ["a picture of an animal", "a picture without any animals"],
+      ["wildlife", "a lifeless place"],
+      ["a bird or another creature", "only scenery"]
+    ]
+  },
+  {
+    "name": "old rather than modern",
+    "pairs": [
+      ["an old picture", "a modern picture"],
+      ["something historic", "something contemporary"],
+      ["an antique look", "a futuristic look"]
+    ]
+  },
+  {
+    "name": "orderly rather than irregular",
+    "pairs": [
+      ["a symmetrical orderly picture", "an irregular disorderly picture"],
+      ["straight lines and geometry", "organic irregular forms"],
+      ["a repeating regular pattern", "a random arrangement"]
+    ]
+  },
+  {
+    "name": "dramatic rather than gentle",
+    "pairs": [
+      ["a dramatic picture", "a gentle picture"],
+      ["an overwhelming powerful scene", "a soft delicate scene"],
+      ["a threatening mood", "a soothing mood"]
+    ]
+  },
+  {
+    "name": "cheerful rather than melancholy",
+    "pairs": [
+      ["a cheerful picture", "a melancholy picture"],
+      ["a joyful mood", "a sad mood"],
+      ["a happy friendly scene", "a lonely gloomy scene"]
+    ]
+  },
+  {
+    "name": "dreamlike rather than matter-of-fact",
+    "pairs": [
+      ["a dreamlike picture", "a matter-of-fact picture"],
+      ["a surreal otherworldly scene", "an ordinary everyday scene"],
+      ["a mysterious mood", "a plain documentary view"]
+    ]
+  },
+  {
+    "name": "cosy rather than bleak",
+    "pairs": [
+      ["a cosy picture", "a bleak picture"],
+      ["a warm inviting place", "a harsh hostile place"],
+      ["feeling at home", "feeling exposed"]
+    ]
+  }
+]
