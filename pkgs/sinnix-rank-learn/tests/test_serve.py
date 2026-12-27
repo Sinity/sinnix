@@ -317,6 +317,103 @@ def test_the_reply_does_not_wait_for_learning(serving, monkeypatch):
     assert [c.id for c in state.asker.data] == ["j1"]
 
 
+def test_answers_do_not_wait_while_the_inputs_are_weighed(image_domain, monkeypatch):
+    session = serve.Session("wallpaper", image_domain.domain_dir, seed=1)
+    before, release = session.strengths, threading.Event()
+    fit = serve.Study.fit
+
+    def slow(study, strengths=None):
+        if strengths is None:
+            assert release.wait(20)
+        return fit(study, strengths)
+
+    monkeypatch.setattr(serve.Study, "fit", slow)
+    for n in range(14):
+        cards = session.next_payload()["pair"]
+        shown = sorted([cards["a"]["id"], cards["b"]["id"]])
+        session.answer(f"j{n}", shown, shown[0])
+    session.catch_up()
+    # All answers count already, with the strengths from before.
+    assert session.weighing.is_alive() and session.strengths == before
+    assert len(session.asker.data) == 14
+    release.set()
+    session.weighing.join(20)
+    # That one knew the first answer only; the next one knows all of them.
+    session.catch_up()
+    session.weighing.join(20)
+    assert session.weighed_at == 14 and session.strengths != before
+    # The next sitting starts from there and has nothing to wait for.
+    release.clear()
+    again = serve.Session("wallpaper", image_domain.domain_dir, seed=2)
+    assert again.strengths == session.strengths
+    assert again.weighed_at == session.weighed_at
+
+
+def test_answers_go_on_while_a_report_is_made(image_domain, monkeypatch):
+    session = serve.Session("wallpaper", image_domain.domain_dir, seed=1)
+    begun, release, made = threading.Event(), threading.Event(), []
+    report = serve.Study.report
+
+    def slow(study):
+        begun.set()
+        assert release.wait(20)
+        return report(study)
+
+    monkeypatch.setattr(serve.Study, "report", slow)
+    asking = threading.Thread(target=lambda: made.append(session.findings()))
+    asking.start()
+    assert begun.wait(20)
+    cards = session.next_payload()["pair"]
+    shown = [cards["a"]["id"], cards["b"]["id"]]
+    assert session.answer("j1", shown, shown[0])["status"]["comparisons"] == 1
+    assert not made
+    release.set()
+    asking.join(20)
+    assert made[0]["sections"]
+
+
+def test_inputs_that_come_after_the_answers_are_weighed_at_the_next_opening(world):
+    made = world(families=15)
+    vectors = made.dir / "derived" / "vectors"
+    vectors.rename(aside := made.dir / "vectors of later")
+    for _ in range(40):
+        pair = [f"i{k}" for k in made.rng.choice(45, 2, replace=False)]
+        made.store.record_comparison(pair, winner=made.answer(*pair))
+
+    def opened():
+        session = serve.Session("test", made.dir, seed=1)
+        first, weighing = session.strengths, session.weighing
+        if weighing:
+            weighing.join(20)
+        return first, bool(weighing), session.strengths
+
+    before, _, _ = opened()
+    assert not any("qwen" in name for name in before)
+    assert opened() == (before, False, before)
+    # The vectors arrive, and nobody has answered anything since.
+    aside.rename(vectors)
+    first, weighed, after = opened()
+    assert first == before and weighed
+    assert any("qwen" in name for name in after)
+    assert opened() == (after, False, after)
+    # A model that lacks some of the items is not used, so its share goes too.
+    rows = next(vectors.glob("*/rows.ndjson"))
+    rows.write_text("\n".join(rows.read_text().splitlines()[5:]))
+    assert not any("qwen" in name for name in opened()[0])
+
+
+@pytest.mark.parametrize(
+    "text", ["{", "[]", '{"strengths": {"an input that is gone": 1.0}, "choices": 3}']
+)
+def test_remembered_strengths_that_do_not_fit_are_ignored(image_domain, text):
+    kept = image_domain.domain_dir / "derived" / "strengths.json"
+    kept.parent.mkdir(exist_ok=True)
+    kept.write_text(text)
+    session = serve.Session("wallpaper", image_domain.domain_dir, seed=1)
+    assert "an input that is gone" not in session.strengths
+    assert json.loads(kept.read_text())["choices"] == 0
+
+
 def test_an_item_can_be_put_up_next(serving):
     client, _state = serving
     payload = client.post("/ask", {"id": "gamma"})

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import functools
 import html
@@ -18,11 +19,13 @@ from importlib import resources
 from pathlib import Path
 
 from rank_core.store import append_log, read_log
+from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.http import read_body
 
 from . import images, settings, words
 from .ask import Asker
-from .study import MIN_CHOICES, Study, fresh
+from .observed import digest
+from .study import ALONE, MIN_CHOICES, Study, fresh
 
 
 def question_for(domain_dir: Path) -> str:
@@ -51,23 +54,81 @@ class Session:
             self.settings.across,
         )
         self.lock = threading.RLock()
+        #: Taken before the other one, never while holding it.
+        self.reporting = threading.Lock()
         self.queue: list[dict] = []
         self.recorded: list[str] = []
         self.undone: list[str] = []
         self.done = False
-        self.strengths, self.weighed_at = None, 0
+        self.weighing: threading.Thread | None = None
+        self.strengths, self.weighed_at = self._recall()
         self.learn()
 
     def learn(self) -> None:
         self.behind = False
         study = self.study
-        if fresh(study.data, self.weighed_at) or self.strengths is None:
-            self.fit = study.fit()
-            self.strengths, self.weighed_at = self.fit.strengths, len(study.data)
-        else:
+        if self.strengths:
             self.fit = study.fit(self.strengths)
+            now, before = len(study.data), self.weighed_at
+            if now != before and fresh(study.data, before):
+                self._weigh()
+        else:
+            self.fit = study.fit()
+            self._weighed(self.fit.strengths, study)
         self.asker.update(self.fit, study.data, study.asked(), study.not_known)
         self.asker.probes = study.probes(self.fit)
+
+    def _weigh(self) -> None:
+        """Choose the strengths of the inputs anew, beside the questions. With
+        several models and hundreds of answers it takes longer than a person
+        waits; until it is done the strengths from before are used."""
+        if self.weighing and self.weighing.is_alive():
+            return
+        # Reading the log again gives the study new answers, not its copy.
+        study = copy.copy(self.study)
+
+        def work():
+            found = study.fit()
+            with self.lock:
+                self._weighed(found.strengths, study)
+                self.behind = True
+
+        self.weighing = threading.Thread(target=work, daemon=True)
+        self.weighing.start()
+
+    def _weighed(self, strengths: dict[str, float], study: Study) -> None:
+        self.strengths, self.weighed_at = strengths, len(study.data)
+        row = {
+            "strengths": strengths,
+            "choices": self.weighed_at,
+            "inputs": self._inputs(study),
+        }
+        path = self.study.derived / "strengths.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_publish(path, json.dumps(row).encode(), fsync=False, mode=0o600)
+
+    @staticmethod
+    def _inputs(study: Study) -> str:
+        """Another text when an input was added, or covers other items."""
+        told = [study.recipe(), sorted(study.kernels), study.inputs()["items"]]
+        # Only now has everything been read that says which items it covers.
+        told += sorted([name, int(has.sum())] for name, has in study.known.items())
+        return digest([json.dumps(told, sort_keys=True)])[:16]
+
+    def _recall(self) -> tuple[dict[str, float] | None, int]:
+        """The strengths of the last sitting, if all its inputs still exist.
+        If there are others now, these serve until all are weighed anew."""
+        if not self.study.data:
+            return None, 0
+        try:
+            row = json.loads((self.study.derived / "strengths.json").read_text())
+            strengths, choices = dict(row["strengths"]), int(row["choices"])
+            same = row["inputs"] == self._inputs(self.study)
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, 0
+        if set(strengths) - {*self.study.kernels, ALONE}:
+            return None, 0
+        return strengths, choices if same else 0
 
     def refresh(self) -> set[str]:
         """Read the log again; other tools may have written to it."""
@@ -323,20 +384,26 @@ class Session:
             return found | {"needed": MIN_CHOICES}
 
     def findings(self, again: bool = False) -> dict:
-        """The last saved report, or a new one that also states its guesses."""
-        with self.lock:
-            self.catch_up()
+        """The last saved report, or a new one that also states its guesses.
+
+        A new one can take minutes. It is made from the answers so far, while
+        questions go on; whoever asks for it meanwhile waits for the same one.
+        """
+        with self.reporting:
+            with self.lock:
+                self.catch_up()
+                study = copy.copy(self.study)
             # Another version may have saved other fields; its runs are kept
             # but not shown.
-            recipe = self.study.recipe()
-            runs = [r for r in self.study.runs() if r["recipe"] == recipe]
-            if again or not runs:
-                report = self.study.report()
-                self.study.save(report)
-                if again and self.study.propose(report):
-                    self.learn()
-            else:
-                report = runs[-1]
+            recipe = study.recipe()
+            runs = [r for r in study.runs() if r["recipe"] == recipe]
+            new = again or not runs
+            report = study.report() if new else runs[-1]
+            if new:
+                study.save(report)
+        with self.lock:
+            if again and self.study.propose(report):
+                self.learn()
             report = report | {"hypotheses": self.study.tests()}
             sections = words.findings(report, self.study.standing(report))
             for section in sections:
