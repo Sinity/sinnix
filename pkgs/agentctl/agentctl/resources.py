@@ -23,6 +23,11 @@ from . import retention
 from .lines import reverse_lines
 
 
+# Runs a report compares with, newest first, as `devloop trend` does. A longer
+# window keeps calling a job fast after its operation was made faster.
+RECENT = 60
+
+
 @dataclass(frozen=True)
 class History:
     peaks: tuple[int, ...] = ()
@@ -33,13 +38,24 @@ class History:
         """The usual command time, 0 when unmeasured."""
         return statistics.median(self.durations) if self.durations else 0
 
+    def unusually_slow(self, seconds) -> bool:
+        """Whether a run is worth a look: above p90, half again the median and
+        a minute over it. Widely spread times mean the operation runs
+        unrelated commands, for which the median is no baseline."""
+        recent = sorted(self.durations[:RECENT])
+        if seconds is None or len(recent) < 5:
+            return False
+        usual = statistics.median(recent)
+        p90 = recent[math.ceil(0.9 * len(recent)) - 1]
+        return p90 <= 4 * usual and seconds > max(p90, 1.5 * usual, usual + 60)
+
     def comparison(self, seconds, peak):
         def compare(value, samples, unit):
             if value is None:
                 return "unknown"
             text = f"{value:g}{unit}"
             if samples:
-                usual = statistics.median(samples)
+                usual = statistics.median(samples[:RECENT])
                 text += f" ({value / usual:.1f}× median {usual:g}{unit})"
             else:
                 text += " (no history)"

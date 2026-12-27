@@ -736,9 +736,12 @@ def _report_failure(
     and log tail on stderr, so the caller needs no second read."""
     if not (job.get("terminal") or job.get("wait_timed_out")):
         return None
-    command = _job_read_command("logs", job["task_id"], job)
+    failed = job.get("terminal") and job.get("phase") != "succeeded"
+    # A failure is explained at the end of its log, a page from byte 0 is not it.
+    options = ("--offset", "-8192") if failed else ()
+    command = _job_read_command("logs", job["task_id"], job, *options)
     print(f"  job log: {command}", file=sys.stderr)
-    if job.get("phase") == "succeeded" or not job.get("terminal"):
+    if not failed:
         return None
     attempt = job.get("attempt")
     if attempt == 0:
@@ -866,6 +869,8 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         out.read(job, out.job_text(job))
         if not out.as_json and job.get("terminal") and job.get("phase") == "failed":
             pressure.WaitReport(config).finish(job, _report_failure(config, job))
+        elif not out.as_json and job.get("terminal"):
+            pressure.WaitReport(config).explain_slow(job)
         return EXIT_OK
     if verb == "logs":
         page = job_queries.read_job_artifact(

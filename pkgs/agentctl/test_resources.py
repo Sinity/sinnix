@@ -123,6 +123,60 @@ def test_wait_separates_admission_from_command(config, monkeypatch, capsys):
     assert "waited 270.0s, runtime 30s (3.0× median" in capsys.readouterr().err
 
 
+def finished(seconds, phase="succeeded"):
+    return {
+        "project": "fixture",
+        "operation": "check",
+        "task_id": 7,
+        "phase": phase,
+        "outcome": {"duration_seconds": seconds},
+    }
+
+
+def hint(config, capsys, seconds, phase="succeeded"):
+    pressure.WaitReport(config).finish(finished(seconds, phase))
+    lines = capsys.readouterr().err.splitlines()
+    return [line for line in lines if line.startswith("next")]
+
+
+def test_only_an_unusually_slow_success_names_the_profile(config, capsys):
+    for index, seconds in enumerate((90, 100, 100, 110)):
+        sample(config, f"run{index}", seconds, 100)
+    assert hint(config, capsys, 900) == []  # four runs are no baseline
+    sample(config, "run4", 120, 100)
+    assert hint(config, capsys, 100) == []
+    assert hint(config, capsys, 155) == []  # half again, but under a minute over
+    assert hint(config, capsys, 900, "failed") == []
+    [line] = hint(config, capsys, 200)
+    assert line.endswith("devloop.py\" --agent profile --task 7")
+
+
+def test_unrelated_commands_under_one_operation_are_never_slow(config, capsys):
+    for index, seconds in enumerate((2, 10, 12, 15, 200, 300)):
+        sample(config, f"run{index}", seconds, 100)
+    assert hint(config, capsys, 900) == []
+
+
+def test_a_job_that_has_not_started_names_why(config, capsys):
+    sample(config, "usual", 100, 100)
+    job = {**finished(None, "waiting"), "waiting_for": "waiting for measurement #5"}
+    job["started_at"] = "1970-01-01T00:00:05Z"
+    report = pressure.WaitReport(config)
+    report.progress(job)
+    report.progress(job)
+    first, second = capsys.readouterr().err.splitlines()
+    assert "measurement #5" in first and first.endswith("next: agentctl job get 7")
+    assert "measurement #5" in second and "next" not in second
+    assert "median" not in first + second
+
+
+def test_a_job_stopped_for_memory_names_the_retry(config, capsys, monkeypatch):
+    monkeypatch.setattr(pressure, "pressure_stop", lambda outcome, ended: True)
+    job = {**finished(3, "failed"), "ended_at": "1970-01-01T00:10:05Z"}
+    pressure.WaitReport(config).finish(job)
+    assert capsys.readouterr().err.endswith("next: agentctl job retry 7\n")
+
+
 def test_cancelled_admission_is_not_command_time(capsys):
     report = pressure.WaitReport(None)
     report.finish(

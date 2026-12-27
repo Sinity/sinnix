@@ -139,6 +139,15 @@ class WaitReport:
         if self.lines >= 4:
             return
         self.lines += 1
+        if job.get("phase") in {"queued", "waiting"}:
+            # Host pressure and the usual runtime say nothing about a job
+            # whose command has not started.
+            reason = job.get("waiting_for") or "queued"
+            line = f"not started: {reason}"
+            if self.lines == 1:
+                line += f"; next: agentctl job get {job['task_id']}"
+            print(_fold(line), file=sys.stderr)
+            return
         baseline = self.baseline(job)
         start = parse_stamp(job.get("started_at"))
         line = interval_line(job)
@@ -190,10 +199,33 @@ class WaitReport:
             if job.get("wait_timed_out")
             else outcome.get("outcome") or job.get("phase")
         )
-        if end and pressure_stop(outcome, end.timestamp()):
+        stopped = bool(end and pressure_stop(outcome, end.timestamp()))
+        if stopped:
             state = "stopped by host memory pressure (retry when pressure clears)"
-        detail = f", first failure {first[:200]}" if first else ""
+        detail = f", first failure {first.strip()[:200]}" if first else ""
         sys.stdout.flush()
         print(
             _fold(f"verdict {state}{detail}, queue {queue}, {summary}"), file=sys.stderr
         )
+        if stopped:
+            print(f"next: agentctl job retry {job['task_id']}", file=sys.stderr)
+        else:
+            self.explain_slow(job, seconds)
+
+    def explain_slow(self, job, seconds=None):
+        """Name the drilldown for an unusually slow success, else say nothing."""
+        import sys
+
+        from .devloop_analysis import command
+
+        if seconds is None:
+            seconds = (job.get("outcome") or {}).get("duration_seconds")
+        # Under a minute nothing qualifies, so do not read the history for it.
+        if job.get("phase") != "succeeded" or not seconds or seconds <= 60:
+            return
+        if self.baseline(job).unusually_slow(seconds):
+            print(
+                "next (unusually slow; phases, cache, overlap): "
+                + command("profile", "--task", job["task_id"]),
+                file=sys.stderr,
+            )

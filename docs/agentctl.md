@@ -763,6 +763,13 @@ requests are different observations. Zero shared requests can accompany a
 long build. Exit 137 alone cannot identify pressure relief. A matching
 automatic stop in the pressure service journal establishes the reason.
 
+`job wait` and `job get` print a `next:` line on stderr where one applies:
+the profile of an unusually slow success, the retry of a job stopped for
+memory, or, from `wait`, `job get` for a job that has not started. Unusually
+slow is above p90, 1.5 times the median and the median plus a minute, over
+the newest 60 successes. Fewer than five, or a p90 above four medians, is no
+baseline. A normal success prints nothing more, and JSON output has no hint.
+
 `trend` compares with prior successes and reports diagnostic signatures
 added or absent since the last one. A signature includes package, file,
 severity, code and diagnostic text. Line movement alone is ignored.
