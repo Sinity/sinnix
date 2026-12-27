@@ -12,6 +12,7 @@ import soundfile as sf
 
 from . import workers
 from .errors import MediaError
+from .hearing import listen_first
 from .media import new_directory, sha256, write_json, write_record
 
 MODEL = "omnivoice"
@@ -87,9 +88,13 @@ def speak(script_file: Path, output: Path, *, reuse: Path | None = None, cpu: bo
                            "lines": list(wanted.values())}, plan, ensure_ascii=False)
                 plan.flush()
                 workers.run("speech", "speak.py", plan.name, gpu=not cpu)
+        for line in lines:
+            if places := listen_first(made / line["wav"]):
+                line["listen_first"] = places
         write_json(made / "takes.json", lines)
         return write_record(made, "speak", {"script": script_file, **{
             f"voice {k}": Path(v["wav"]) for k, v in voices.items()}},
             {**SETTINGS, "model": MODEL, "revision": entry["revision"]},
             recorded=len(wanted), kept=len({r["wav"] for r in lines}) - len(wanted),
-            sound="unreviewed", warnings=warnings)
+            sound="unreviewed", listen_first=[r["id"] for r in lines if "listen_first" in r],
+            warnings=warnings)
