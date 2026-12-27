@@ -625,6 +625,7 @@ assert lib.assertMsg (
             && backup.jobs.freshness_seconds == 108000
             && lib.hasSuffix "/bin/sinnix-backup acquisition-freshness" (probe "borgbackup-job-genome")
             && lib.hasSuffix "/bin/sinnix-backup audit-status" (probe "borgbackup-coverage-audit-realm")
+            && lib.hasSuffix "/bin/sinnix-backup integrity-status" (probe "borgbackup-verify")
             && backup.jobs.genome.source == "/neo-outer-realm/content/genome"
             && backup.jobs.genome.max_observation_age_seconds == 64800
             && backup.jobs.genome.producer_unit == "btrbk-genome.service"

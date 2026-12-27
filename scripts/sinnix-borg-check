@@ -8,14 +8,14 @@
 # across runs, so this avoids surprise multi-hour archive data verification
 # while still advancing repository integrity coverage over time.
 #
-# Scheduled invocation happens inside borgbackup-verify.service after its main
-# repository checks. The default mode below advances repository-only partial
-# CRC checks; it does not restore data. The optional --verify-data mode checks
-# archive data cryptographically but also does not extract or restore a file.
-# The manual verb is `sinnix borg-check [--verify-data]`.
+# Started by hand as `sinnix borg-check [--verify-data]`; the weekly check of
+# every repository is `sinnix-backup check-repositories`, which writes the same
+# records. The default mode below advances repository-only partial CRC checks;
+# it does not restore data. The optional --verify-data mode checks archive data
+# cryptographically but also does not extract or restore a file.
 #
 # Required environment:
-#   BORG_PASSCOMMAND  — how to fetch the passphrase (set by the systemd unit)
+#   BORG_PASSCOMMAND  — how to fetch the passphrase
 #
 # Optional arguments:
 #   --repo URL[,URL,...]   override the default repo list
@@ -25,7 +25,7 @@
 #   --max-duration N       seconds per repository for default partial checks
 #                          (default 1800)
 #   --verify-data          explicit full archive-data integrity mode; this can
-#                          take many hours and is not used by the timer
+#                          take many hours
 
 set -euo pipefail
 
@@ -156,7 +156,7 @@ overall_exit=0
 started_at="$(date -u -Iseconds)"
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
-  echo "another Borg operation is active; skipping the check and keeping it queued for the next timer run" >&2
+  echo "another Borg operation is active; skipping the check" >&2
   emit_jsonl "all" "" "$started_at" "$(date -u -Iseconds)" 0 0 "skipped_busy" "another Borg operation holds $LOCK_FILE" "repository_partial"
   exit 0
 fi

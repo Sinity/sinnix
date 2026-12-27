@@ -42,6 +42,8 @@ restic unlock
 publish() {
   local target=$1
   cat >"$target.tmp"
+  # Names, sizes and times only; `sinnix backup custody` reads it as the operator.
+  chmod 0644 "$target.tmp"
   sync -f "$target.tmp"
   mv -- "$target.tmp" "$target"
 }

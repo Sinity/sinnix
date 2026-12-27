@@ -2,14 +2,14 @@
 
 import fcntl
 import json
-import os
-import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 from conftest import fixture_config_data, write_fixture_config
 from fakes import FakeHost
-from sinnix_backup import cli
+from sinnix_backup import checks, cli
 
 COMMIT = "0123456789abcdefghijklmnopqrstuv"
 
@@ -195,7 +195,7 @@ def test_beads_restore_records_every_store_only_after_all_restore(
 
 @pytest.fixture
 def integrity(fixture_config, backup_root, monkeypatch):
-    """Fakes, every checked repository initialized, and a sinnix-borg-check that logs the lock state."""
+    """Fakes, and every checked repository initialized."""
     config_path, config = fixture_config
     host = FakeHost(backup_root, config.lock_path)
     host.apply(monkeypatch)
@@ -203,30 +203,12 @@ def integrity(fixture_config, backup_root, monkeypatch):
         repository = config.repository(entry["repository"])
         repository.path.parent.mkdir(parents=True, exist_ok=True)
         host.borg("init", "--encryption=none", repository.url)
-    tools = backup_root / "check-bin"
-    tools.mkdir()
-    check_log = backup_root / "logs/sinnix-borg-check"
-    (tools / "sinnix-borg-check").write_text(
-        f"""#!{sys.executable}
-import fcntl, os
-with open(os.environ["SINNIX_BORG_GLOBAL_LOCK"], "a") as lock:
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        state = "free"
-    except BlockingIOError:
-        state = "held"
-with open({str(check_log)!r}, "a") as log:
-    log.write(state + "\\n")
-"""
-    )
-    (tools / "sinnix-borg-check").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("INVOCATION_ID", "fixture-invocation")
-    return config_path, config, host, check_log
+    return config_path, config, host
 
 
 def test_integrity_check_records_completion_then_releases_the_lock(integrity):
-    config_path, config, host, check_log = integrity
+    config_path, config, host = integrity
     assert cli.main(["check-repositories", "--config", str(config_path)]) == 0
     record = json.loads(Path(config.jobs["integrity"]["record"]).read_text())
     assert list(record) == [
@@ -271,11 +253,13 @@ def test_integrity_check_records_completion_then_releases_the_lock(integrity):
             strict=True,
         )
     ]
-    assert check_log.read_text() == "free\n"
+    # The lock is free again.
+    with config.lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def test_integrity_check_failure_records_failed_and_skips_partial_check(integrity):
-    config_path, config, host, check_log = integrity
+def test_integrity_check_failure_is_recorded_and_other_repositories_continue(integrity):
+    config_path, config, host = integrity
     (config.repository("sinex-blobs").path / "config").unlink()
     assert cli.main(["check-repositories", "--config", str(config_path)]) == 1
     record = json.loads(Path(config.jobs["integrity"]["record"]).read_text())
@@ -288,11 +272,10 @@ def test_integrity_check_failure_records_failed_and_skips_partial_check(integrit
         entry["repository"]: "failed" if entry["repository"] == "sinex-blobs" else "ok"
         for entry in config.jobs["integrity"]["repositories"]
     }
-    assert not check_log.exists()
 
 
 def test_integrity_check_skips_while_the_lock_is_held(integrity, capfd):
-    config_path, config, host, check_log = integrity
+    config_path, config, host = integrity
     with config.lock_path.open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         assert cli.main(["check-repositories", "--config", str(config_path)]) == 0
@@ -301,4 +284,91 @@ def test_integrity_check_skips_while_the_lock_is_held(integrity, capfd):
         in capfd.readouterr().out
     )
     assert not Path(config.jobs["integrity"]["record"]).exists()
-    assert not check_log.exists()
+    assert not Path(config.jobs["integrity"]["log"]).exists()
+
+
+def checks_logged(config):
+    log = Path(config.jobs["integrity"]["log"])
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def test_every_pass_is_logged_once_in_the_form_of_the_check_script(integrity):
+    config_path, config, host = integrity
+    (config.repository("sinex-blobs").path / "config").unlink()
+    assert cli.main(["check-repositories", "--config", str(config_path)]) == 1
+    logged = checks_logged(config)
+    declared = config.jobs["integrity"]["repositories"]
+    assert [check["repo"] for check in logged] == [
+        config.repository(entry["repository"]).url for entry in declared
+    ]
+    for entry, check in zip(declared, logged, strict=True):
+        failed = entry["repository"] == "sinex-blobs"
+        assert set(check) == {
+            "repo",
+            "archive",
+            "started_at",
+            "ended_at",
+            "duration_s",
+            "exit_code",
+            "status",
+            "stderr_tail",
+            "mode",
+            "within_days",
+            "max_duration_s",
+        }
+        assert check["mode"] == "repository_partial"
+        assert check["archive"] == ""
+        assert check["max_duration_s"] == entry["seconds"]
+        assert check["status"] == ("failed" if failed else "ok")
+        assert (check["exit_code"] != 0) == failed
+        assert bool(check["stderr_tail"]) == failed
+
+
+def test_only_a_successful_check_of_each_repository_keeps_the_status_current(
+    integrity, capfd
+):
+    config_path, config, host = integrity
+    status = ["integrity-status", "--config", str(config_path)]
+    log = Path(config.jobs["integrity"]["log"])
+    # Never checked.
+    assert cli.main(status) != 0
+    assert cli.main(["check-repositories", "--config", str(config_path)]) == 0
+    capfd.readouterr()
+    assert cli.main(status) == 0
+    assert set(json.loads(capfd.readouterr().out)) == {
+        entry["repository"] for entry in config.jobs["integrity"]["repositories"]
+    }
+
+    budget = config.jobs["integrity"]["status_max_age_seconds"]
+    now = int(time.time())
+    good = checks_logged(config)
+    late = now + budget + 60
+    with pytest.raises(ValueError, match="overdue"):
+        checks.integrity_status(config, late)
+
+    # Later runs that failed, were skipped, checked an archive, belong to
+    # another repository or were cut off do not renew the old success.
+    realm = config.repository("realm").url
+    ended = datetime.fromtimestamp(late - 60, timezone.utc).isoformat()
+    renewed = [check | {"ended_at": ended} for check in good]
+    others = [check for check in renewed if check["repo"] != realm]
+    this = next(check for check in renewed if check["repo"] == realm)
+    for bad in [
+        this | {"status": "failed", "exit_code": 2},
+        this | {"status": "skipped_busy", "repo": "all"},
+        this | {"mode": "archive_verify_data", "archive": "realm-x"},
+        this | {"repo": realm + "-other"},
+    ]:
+        log.write_text(
+            "".join(json.dumps(check) + "\n" for check in [*good, *others, bad])
+        )
+        with pytest.raises(ValueError, match="realm was last checked") as raised:
+            checks.integrity_status(config, late)
+        assert "persist" not in str(raised.value)
+    with log.open("a") as stream:
+        stream.write(json.dumps(this)[:-20] + "\n")
+    with pytest.raises(ValueError, match="realm was last checked"):
+        checks.integrity_status(config, late)
+    with log.open("a") as stream:
+        stream.write(json.dumps(this) + "\n")
+    assert checks.integrity_status(config, late)["realm"] == 60

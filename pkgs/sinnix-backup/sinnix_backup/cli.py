@@ -105,6 +105,11 @@ def _audit_status(config: BackupConfig, args: argparse.Namespace) -> int:
     return 0
 
 
+def _integrity_status(config: BackupConfig, args: argparse.Namespace) -> int:
+    _print_json(checks.integrity_status(config, time.time()))
+    return 0
+
+
 def _plan(config: BackupConfig, args: argparse.Namespace) -> int:
     print(json.dumps(drain.plan(config, args.label), indent=2))
     return 0
@@ -148,6 +153,9 @@ def parser() -> argparse.ArgumentParser:
     command(
         "acquisition-freshness", "probe: genome acquisitions are archived within budget"
     ).set_defaults(handler=_acquisition_freshness)
+    command(
+        "integrity-status", "probe: every repository has a recent successful check"
+    ).set_defaults(handler=_integrity_status)
     command("audit-status", "probe: the realm coverage audit is current").set_defaults(
         handler=_audit_status
     )

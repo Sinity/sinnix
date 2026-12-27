@@ -25,7 +25,6 @@ let
     ];
     scorePackage = discovered.registry.sinnix-score.package;
     backupScriptPackages = lib.genAttrs [
-      "sinnix-borg-check"
       "sinnix-borg-expire"
       "sinnix-borg-prune-dumps"
       "sinnix-sqlite-backup"

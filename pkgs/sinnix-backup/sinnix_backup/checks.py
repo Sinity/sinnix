@@ -10,17 +10,19 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import markers
-from .borg import BorgError, BorgLock, borg_environment, run_borg
+from .borg import BorgLock, borg_environment, run_borg
 from .config import BackupConfig
 from .jobs import STATE_GROUP, take_or_skip
 
 # Each weekly pass ends three hours after it starts, before the next archive window.
 INTEGRITY_SECONDS = 3 * 3600
+# The mode sinnix-borg-check also records for a pass over segments only.
+PARTIAL_CHECK = "repository_partial"
 DOLT_DATABASE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 DOLT_COMMIT = re.compile(r"^[0-9a-v]{32}$")
 
@@ -34,11 +36,41 @@ def compact_json(value: Any) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
+def _checked_repository(url: str, seconds: int, env: dict[str, str]) -> dict[str, Any]:
+    """One bounded pass over a repository's segments, as sinnix-borg-check logs it.
+
+    The archive field stays empty: such a pass reads no archive and restores nothing.
+    """
+    started = datetime.now(timezone.utc)
+    clock = time.monotonic()
+    result = subprocess.run(
+        ["borg", "check", "--repository-only", "--max-duration", str(seconds), url],
+        env=env,
+        stderr=subprocess.PIPE,
+    )
+    sys.stderr.buffer.write(result.stderr)
+    sys.stderr.flush()
+    return {
+        "repo": url,
+        "archive": "",
+        "started_at": started.isoformat(timespec="seconds"),
+        "ended_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "duration_s": int(time.monotonic() - clock),
+        "exit_code": result.returncode,
+        "status": "ok" if result.returncode == 0 else "failed",
+        "stderr_tail": result.stderr[-2048:].decode("utf-8", "replace").rstrip("\n"),
+        "mode": PARTIAL_CHECK,
+        "within_days": None,
+        "max_duration_s": seconds,
+    }
+
+
 def check_repositories(config: BackupConfig) -> int:
-    """Check repository segments within a time budget per repository, then run sinnix-borg-check.
+    """Check repository segments within a time budget per repository.
 
     `--max-duration` makes each pass incremental: successive weekly runs
-    cycle through a repository without holding its lock for a day.
+    cycle through a repository without holding its lock for a day. Every pass
+    is logged; `integrity_status` reads the last successful one from there.
     """
     settings = config.jobs["integrity"]
     env = borg_environment(config, config.repository("persist"))
@@ -49,6 +81,8 @@ def check_repositories(config: BackupConfig) -> int:
         run_id = os.environ.get("INVOCATION_ID") or f"borg-check-{int(time.time())}"
         start = int(time.time())
         deadline = start + INTEGRITY_SECONDS
+        log = Path(settings["log"])
+        markers.make_directory(log.parent, 0o755)
 
         outcomes: list[dict[str, Any]] = []
 
@@ -70,33 +104,27 @@ def check_repositories(config: BackupConfig) -> int:
 
         # A failing repository does not stop the others' passes; each
         # outcome is recorded, and any failure records "failed" and fails the
-        # run. A later sinnix-borg-check failure leaves the completed record.
+        # run.
         failures: list[str] = []
         try:
             write_record("running")
             for entry in settings["repositories"]:
                 started = time.monotonic()
-                try:
-                    run_borg(
-                        [
-                            "check",
-                            "--repository-only",
-                            "--max-duration",
-                            str(entry["seconds"]),
-                            config.repository(entry["repository"]).url,
-                        ],
-                        env,
+                check = _checked_repository(
+                    config.repository(entry["repository"]).url, entry["seconds"], env
+                )
+                with log.open("a") as stream:
+                    stream.write(compact_json(check) + "\n")
+                if check["status"] != "ok":
+                    failures.append(
+                        f"{entry['repository']}: borg check exited with status {check['exit_code']}"
                     )
-                    result = "ok"
-                except BorgError as error:
-                    result = "failed"
-                    failures.append(f"{entry['repository']}: {error}")
                 outcomes.append(
                     {
                         "repository": entry["repository"],
                         "max_seconds": entry["seconds"],
                         "elapsed_seconds": round(time.monotonic() - started, 1),
-                        "result": result,
+                        "result": check["status"],
                     }
                 )
                 write_record("running")
@@ -108,13 +136,43 @@ def check_repositories(config: BackupConfig) -> int:
             raise ValueError("repository check failed: " + "; ".join(failures))
         write_record("completed")
     finally:
-        # sinnix-borg-check takes the same lock in its own process; holding
-        # it here would make that check always skip.
         lock.release()
-    return subprocess.run(
-        ["sinnix-borg-check"],
-        env={**env, "SINNIX_BORG_GLOBAL_LOCK": str(config.lock_path)},
-    ).returncode
+    return 0
+
+
+def integrity_status(config: BackupConfig, now: float) -> dict[str, int]:
+    """Seconds since each repository's last successful partial check.
+
+    A skipped, failed or missing run leaves the earlier success to age.
+    Raises when any declared repository's is over budget or absent.
+    """
+    settings = config.jobs["integrity"]
+    last: dict[str, float] = {}
+    with Path(settings["log"]).open() as stream:
+        for line in stream:
+            try:
+                check = json.loads(line)
+                if check["mode"] == PARTIAL_CHECK and check["status"] == "ok":
+                    ended = datetime.fromisoformat(check["ended_at"]).timestamp()
+                    if ended <= now:
+                        last[check["repo"]] = max(ended, last.get(check["repo"], ended))
+            except (ValueError, TypeError, KeyError):
+                # A run cut off while writing leaves one unreadable line.
+                continue
+    ages = {}
+    overdue = []
+    for entry in settings["repositories"]:
+        name = entry["repository"]
+        ended = last.get(config.repository(name).url)
+        if ended is None:
+            overdue.append(f"{name} has no successful check")
+        elif now - ended > settings["status_max_age_seconds"]:
+            overdue.append(f"{name} was last checked {int(now - ended)} s ago")
+        else:
+            ages[name] = int(now - ended)
+    if overdue:
+        raise ValueError("repository check overdue: " + "; ".join(overdue))
+    return ages
 
 
 def _restore_record(

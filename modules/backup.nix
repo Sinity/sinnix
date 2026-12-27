@@ -384,13 +384,18 @@ let
   # recreate, the copies of it kept off its own subvolume, and the checks
   # that restored from those copies. `sinnix-backup custody` reports from
   # it, the health sweep watches every copy and check it names, and the
-  # snapshot sources' Borg exclusions come from its `exclusions`. A copy or
-  # check counts while its receipt is younger than its budget.
+  # snapshot sources' Borg exclusions come from its `exclusions`. A copy
+  # counts while its receipt is younger than its budget, a check while its
+  # record says that a restore succeeded within it; `record` names how that
+  # check says so (custody.py).
   # docs/backups.md ("Custody") explains the verdicts.
   receipt = name: path: maxAgeSeconds: {
     inherit name path;
     max_age_seconds = maxAgeSeconds;
   };
+  restoreCheck =
+    record: name: path: maxAgeSeconds:
+    receipt name path maxAgeSeconds // { inherit record; };
   weekly = 8 * 86400;
   # `memberRoot`: the directory the archive's member paths are relative to,
   # the snapshot root for a drained source and / for a direct archive.
@@ -418,7 +423,9 @@ let
   ) (label: if label == "persist" then "persist" else "realm");
   custodyDirectory = "${borgDrainStateRoot}/custody";
   sampleCheck =
-    name: receipt "sampled file restore" "${custodyDirectory}/${name}.sample-restore.json" weekly;
+    name:
+    restoreCheck "sample" "sampled file restore" "${custodyDirectory}/${name}.sample-restore.json"
+      weekly;
   mkDataset =
     {
       root,
@@ -434,7 +441,9 @@ let
     realm = {
       root = realmRoot;
       copies = [ (borgCopy "realm" "latest-archived" borgDailyMaxAgeSec realmRoot) ];
-      checks = [ (receipt "independent coverage audit" backupConfig.jobs.audit.record weekly) ];
+      checks = [
+        (restoreCheck "audit" "independent coverage audit" backupConfig.jobs.audit.record weekly)
+      ];
       exclusions = realmExclusions;
     };
     persist = {
@@ -464,7 +473,7 @@ let
           )
         ];
       checks = lib.optional config.sinnix.backup.restic.enable (
-        receipt "restic polylogue restore check"
+        restoreCheck "restic" "restic polylogue restore check"
           "${config.sinnix.backup.restic.root}/polylogue-restore-check.json"
           weekly
       );
@@ -479,7 +488,7 @@ let
         )
       ];
       checks = [
-        (receipt "restic sinex restore check"
+        (restoreCheck "restic" "restic sinex restore check"
           "${config.services.sinex.backup.artifactDir}/latest-restore-check.json"
           weekly
         )
@@ -510,7 +519,9 @@ let
     ++ lib.optional (label == "beads-state") (
       borgCopy "live-small" "last-success" borgHourlyMaxAgeSec "/"
     );
-    checks = lib.optional (label == beadsSource) (receipt "Beads restore check" beadsCheckLog 1814400);
+    checks = lib.optional (label == beadsSource) (
+      restoreCheck "beads" "Beads restore check" beadsCheckLog 1814400
+    );
     exclusions =
       if label == "recovery" then
         allowMissing recovery.localOnly
@@ -846,6 +857,10 @@ let
       };
       integrity = {
         record = "${borgDrainStateRoot}/integrity-check.json";
+        # Lynchpin reads this file by path; sinnix-borg-check appends to it too.
+        log = "${config.sinnix.paths.machineRoot}/borg_drill.jsonl";
+        # Three times the weekly cadence, so one late run is not stale.
+        status_max_age_seconds = 1814400;
         # --max-duration makes each weekly pass resume where the last stopped.
         # Every declared repository is checked; one without a budget here
         # fails evaluation rather than silently leaving the weekly pass.
@@ -1145,11 +1160,11 @@ in
                 )
               ];
             };
-            # Three times the weekly cadence, so one late run is not stale.
+            # The probe reads each repository's last successful check. The file's
+            # own age says nothing: failed and skipped runs write to it as well.
             borgbackup-verify = watchedUnit "borgbackup-verify" {
               captures = archiveCaptures [
-                (capture "borg-check" "${config.sinnix.paths.machineRoot}/borg_drill.jsonl" 1814400)
-                (capture "borg-integrity-receipt" backupConfig.jobs.integrity.record 1814400)
+                (capture "borg-check" backupConfig.jobs.integrity.log null // probe "integrity-status" 10)
               ];
             };
             borgbackup-maintenance = watchedUnit "borgbackup-maintenance" {

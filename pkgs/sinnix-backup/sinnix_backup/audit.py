@@ -324,6 +324,60 @@ def audit_latest(
     }
 
 
+def check_sample(audit):
+    """Raise unless the audit read file contents back from the archive and they matched."""
+    counts = (
+        "sampled_files",
+        "sample_byte_budget",
+        "sample_file_budget",
+        "source_hashed_bytes",
+        "archive_content_verified_bytes",
+    )
+    if (
+        any(type(audit.get(key)) is not int or audit[key] < 0 for key in counts)
+        or not 1 <= audit["sample_file_budget"] <= 128
+        or audit["sample_byte_budget"] <= 0
+        or audit["sampled_files"] == 0
+        or audit["sampled_files"] > audit["sample_file_budget"]
+        or audit["source_hashed_bytes"] > audit["sample_byte_budget"]
+        or audit["source_hashed_bytes"] != audit["archive_content_verified_bytes"]
+        or audit.get("content_coverage") != "partial"
+        or audit.get("content_verification")
+        != ("bounded_sample" if audit["sampled_files"] else "not_performed")
+        or not re.fullmatch(
+            r"[0-9a-f]{64}", str(audit.get("sample_content_sha256", ""))
+        )
+        or "content_sha256" in audit
+    ):
+        raise ValueError("invalid bounded content sample receipt")
+    objects = audit.get("sample_objects")
+    if not isinstance(objects, list) or len(objects) != audit["sampled_files"]:
+        raise ValueError("invalid sampled object evidence")
+    digest = hashlib.sha256()
+    paths = set()
+    total = 0
+    for item in objects:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("path"), str)
+            or item["path"] in paths
+            or type(item.get("size")) is not int
+            or item["size"] <= 0
+            or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", "")))
+        ):
+            raise ValueError("invalid sampled object evidence")
+        paths.add(item["path"])
+        total += item["size"]
+        digest.update(
+            json.dumps([item["path"], item["sha256"]], ensure_ascii=True).encode()
+        )
+    if (
+        total != audit["source_hashed_bytes"]
+        or digest.hexdigest() != audit["sample_content_sha256"]
+    ):
+        raise ValueError("sampled object evidence does not match receipt")
+
+
 def audit_status(receipt, coverage, max_age, *, mode="full"):
     try:
         audit = json.loads(Path(receipt).read_text())
@@ -344,56 +398,7 @@ def audit_status(receipt, coverage, max_age, *, mode="full"):
     except FileNotFoundError as error:
         raise ValueError(f"independent {mode} audit has not completed") from error
     if mode == "sampled":
-        counts = (
-            "sampled_files",
-            "sample_byte_budget",
-            "sample_file_budget",
-            "source_hashed_bytes",
-            "archive_content_verified_bytes",
-        )
-        if (
-            any(type(audit.get(key)) is not int or audit[key] < 0 for key in counts)
-            or not 1 <= audit["sample_file_budget"] <= 128
-            or audit["sample_byte_budget"] <= 0
-            or audit["sampled_files"] == 0
-            or audit["sampled_files"] > audit["sample_file_budget"]
-            or audit["source_hashed_bytes"] > audit["sample_byte_budget"]
-            or audit["source_hashed_bytes"] != audit["archive_content_verified_bytes"]
-            or audit.get("content_coverage") != "partial"
-            or audit.get("content_verification")
-            != ("bounded_sample" if audit["sampled_files"] else "not_performed")
-            or not re.fullmatch(
-                r"[0-9a-f]{64}", str(audit.get("sample_content_sha256", ""))
-            )
-            or "content_sha256" in audit
-        ):
-            raise ValueError("invalid bounded content sample receipt")
-        objects = audit.get("sample_objects")
-        if not isinstance(objects, list) or len(objects) != audit["sampled_files"]:
-            raise ValueError("invalid sampled object evidence")
-        digest = hashlib.sha256()
-        paths = set()
-        total = 0
-        for item in objects:
-            if (
-                not isinstance(item, dict)
-                or not isinstance(item.get("path"), str)
-                or item["path"] in paths
-                or type(item.get("size")) is not int
-                or item["size"] <= 0
-                or not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", "")))
-            ):
-                raise ValueError("invalid sampled object evidence")
-            paths.add(item["path"])
-            total += item["size"]
-            digest.update(
-                json.dumps([item["path"], item["sha256"]], ensure_ascii=True).encode()
-            )
-        if (
-            total != audit["source_hashed_bytes"]
-            or digest.hexdigest() != audit["sample_content_sha256"]
-        ):
-            raise ValueError("sampled object evidence does not match receipt")
+        check_sample(audit)
     return age
 
 

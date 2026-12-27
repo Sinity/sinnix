@@ -1,9 +1,10 @@
 """The custody inventory: which datasets have a current, restorable second copy.
 
 Nix declares each dataset with the copies that hold it and the checks that
-restored from them (backup.json `custody`, modules/backup.nix). A copy or
-check counts while its receipt is younger than its budget. `report` reads
-only receipt times and the sampled-restore records, so it runs unprivileged;
+restored from them (backup.json `custody`, modules/backup.nix). A copy
+counts while its receipt is younger than its budget. A check counts only
+while its record says that a restore succeeded within the budget. `report`
+only reads these files, and names the ones its user may not read;
 `sample` restores one file from each dataset's newest Borg copy as root.
 """
 
@@ -21,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import markers
+from . import audit, markers
 from .borg import BorgLock, borg_environment, run_borg
 from .config import BackupConfig
 
@@ -104,26 +105,61 @@ def _sample_record(
         return None
 
 
+def _restic_time(path: Path) -> float:
+    record = json.loads(path.read_text())
+    if record["result"] != "ok" or type(record["bytes"]) is not int:
+        raise ValueError("the restore check did not succeed")
+    if record["bytes"] <= 0:
+        raise ValueError("the restore check read nothing")
+    return datetime.fromisoformat(record["checked_at"]).timestamp()
+
+
+def _beads_time(path: Path) -> float:
+    # A run appends its records only after every store restored.
+    record = json.loads(path.read_text().splitlines()[-1])
+    if record["type"] != "beads_restore_drill" or record["ok"] is not True:
+        raise ValueError("the Beads restore check did not succeed")
+    return datetime.fromisoformat(record["ts"]).timestamp()
+
+
+def _audit_time(path: Path) -> float:
+    record = json.loads(path.read_text())
+    audit.check_sample(record)
+    return float(record["audited_epoch"])
+
+
+# How each kind of restore check says that it succeeded, and when.
+RECORD_TIME = {"restic": _restic_time, "beads": _beads_time, "audit": _audit_time}
+
+
+def _restored_at(entry: dict[str, Any]) -> float | None:
+    """When the check's record says a restore succeeded; None when it does not."""
+    try:
+        return RECORD_TIME[entry["record"]](Path(entry["path"]))
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+
+
 def dataset_state(name: str, dataset: dict[str, Any], now: float) -> dict[str, Any]:
     copies = [_entry_state(entry, now) for entry in dataset["copies"]]
     checks = []
     sampled = None
     for entry in dataset["restore_checks"]:
         check = _entry_state(entry, now)
-        if entry["name"] == "sampled file restore":
-            path = Path(entry["path"])
+        path = Path(entry["path"])
+        if entry["record"] == "sample":
             result = _sample_record(path, name, dataset)
-            if result is None:
-                check.update(current=False, age_seconds=None)
-                # Say so when a record exists that this user may not read.
-                check["unreadable"] = path.exists() and not os.access(path, os.R_OK)
-            else:
-                sampled, checked = result
-                age = now - checked
-                check["age_seconds"] = int(age)
-                check["current"] = (
-                    check["current"] and 0 <= age <= entry["max_age_seconds"]
-                )
+            sampled, checked = result if result is not None else (None, None)
+        else:
+            checked = _restored_at(entry)
+        if checked is None:
+            check.update(current=False, age_seconds=None)
+            # Say so when a record exists that this user may not read.
+            check["unreadable"] = os.path.lexists(path) and not os.access(path, os.R_OK)
+        else:
+            age = now - checked
+            check["age_seconds"] = int(age)
+            check["current"] = check["current"] and 0 <= age <= entry["max_age_seconds"]
         checks.append(check)
     if not any(copy["current"] for copy in copies):
         verdict = "no-current-copy"

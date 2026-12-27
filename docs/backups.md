@@ -745,7 +745,8 @@ nothing else can recreate (Realm, Persist, the development, Codex and Beads
 subvolumes, Polylogue's archive and predecessor state, running and retained
 Sinex, the genome workspace), its root, the copies that hold it elsewhere and
 the checks that restored from those copies. Each copy and check has a receipt
-and an age budget; a copy counts while its receipt is younger than the budget.
+and an age budget. A copy counts while its receipt is younger than the budget,
+a check only while its record says that a restore succeeded within it.
 The snapshot sources' Borg exclusions are the datasets' `exclusions`, so what
 a dataset leaves out is declared beside what holds it.
 
@@ -758,8 +759,8 @@ kept as a token in `--json`:
 - "NO CURRENT COPY" (`no-current-copy`): no copy within budget.
 
 It ends with how many datasets are copied and restore-checked, and exits
-non-zero unless all are. It reads only receipt times and
-the sampled-restore records, so it runs unprivileged. The health sweep watches
+non-zero unless all are. It only reads these files and names a record its user
+may not read. The health sweep watches
 the same receipts, whether or not archives are scheduled.
 
 `sinnix backup custody-sample [dataset ...]` (unit
@@ -771,7 +772,8 @@ the live file (`false` when the file changed since, `null` when it is gone), as
 well as the archive's original size. A sample counts only when its extraction
 time is within budget and its record
 names the dataset, a configured Borg copy and a member under the dataset root.
-A missing or malformed record leaves independent restore checks in effect.
+A missing or malformed record leaves independent restore checks in effect; those
+count by their own record's result and time, not by the file's age.
 A failed sample keeps the previous record, so its check goes stale.
 Read-only repositories are read with `--bypass-lock`.
 Restic copies have their own full restore checks.
@@ -824,11 +826,13 @@ The weekly repository checker covers every declared repository, each with
 its own partial-check budget (`jobs.integrity.repositories` in
 `modules/backup.nix`; a repository without a budget fails evaluation): realm
 7,200 seconds, persist and Sinex blobs 1,800 each, `polylogue-state`
-and `live-small` 600 each and the finished `root-snapshots` 300, plus 1,800-second
-passes for persist and realm from the no-argument check script, all within
+and `live-small` 600 each and the finished `root-snapshots` 300, all within
 the 4h30m service deadline. A failing repository does not stop the others;
 the integrity record lists each repository's result and elapsed time, and
-any failure fails the run. Checks resume Borg's
+any failure fails the run. Each pass is also appended to the check log, where
+`sinnix-backup integrity-status` finds every repository's last successful one.
+The health sweep asks it every minute and alerts after three weeks without a
+success; a skipped or failed run does not count. Checks resume Borg's
 saved segment cursor and verify segment CRCs. They do not cryptographically
 verify archive contents. The checker sets no I/O priority,
 weight or device bandwidth cap.

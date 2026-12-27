@@ -10,7 +10,6 @@
   sqlite,
   systemd,
   util-linux,
-  sinnix-borg-check,
   sinnix-borg-expire,
   sinnix-borg-prune-dumps,
   sinnix-sqlite-backup,
@@ -41,7 +40,6 @@ python3Packages.buildPythonPackage {
         sqlite
         systemd
         util-linux
-        sinnix-borg-check
         sinnix-borg-expire
         sinnix-borg-prune-dumps
         sinnix-sqlite-backup

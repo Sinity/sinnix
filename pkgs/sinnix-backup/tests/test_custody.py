@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -199,9 +200,103 @@ def test_only_a_matching_restore_record_counts_as_a_sample(realm):
         assert state()["verdict"] == "held"
 
     path.write_text("[]")
-    independent = path.with_name("independent")
-    independent.touch()
-    dataset["restore_checks"].append(
-        {"name": "independent restore", "path": str(independent), "max_age_seconds": 60}
-    )
-    assert state()["verdict"] == "held"
+    assert state()["verdict"] == "unchecked"
+
+
+def sampled_audit(checked):
+    content = hashlib.sha256(b"synthetic").hexdigest()
+    objects = [{"path": "a", "size": 9, "sha256": content}]
+    return {
+        "audited_epoch": int(checked),
+        "sampled_files": 1,
+        "sample_byte_budget": 1024,
+        "sample_file_budget": 1,
+        "source_hashed_bytes": 9,
+        "archive_content_verified_bytes": 9,
+        "content_coverage": "partial",
+        "content_verification": "bounded_sample",
+        "sample_content_sha256": hashlib.sha256(
+            json.dumps(["a", content]).encode()
+        ).hexdigest(),
+        "sample_objects": objects,
+    }
+
+
+def iso(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+
+
+RECORDS = {
+    "restic": lambda at: {"result": "ok", "bytes": 9, "checked_at": iso(at)},
+    "beads": lambda at: {"type": "beads_restore_drill", "ok": True, "ts": iso(at)},
+    "audit": sampled_audit,
+}
+FAILED = {
+    "restic": [{"result": "failed"}, {"bytes": 0}, {"checked_at": None}],
+    "beads": [{"ok": False}, {"type": "other"}, {"ts": "yesterday"}],
+    "audit": [
+        {"sampled_files": 0},
+        {"archive_content_verified_bytes": 8},
+        {"content_verification": "not_performed"},
+    ],
+}
+
+
+@pytest.mark.parametrize("kind", RECORDS)
+def test_a_named_restore_check_counts_by_its_result(realm, kind):
+    config_path, config, dataset = realm
+    path = Path(config.custody["directory"]) / "independent"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dataset["restore_checks"] = [
+        {
+            "name": "independent restore",
+            "path": str(path),
+            "max_age_seconds": 3600,
+            "record": kind,
+        }
+    ]
+    now = time.time()
+
+    def verdict():
+        return custody.dataset_state("realm", dataset, now + 1)["verdict"]
+
+    good = RECORDS[kind](now - 60)
+    path.write_text(json.dumps(good))
+    assert verdict() == "held"
+    partial = {
+        "mode": "repository_partial",
+        "status": "ok",
+        "archive": "",
+        "ended_at": iso(now),
+    }
+    # Every one of these files is new.
+    for bad in [
+        "",
+        "{",
+        "[]",
+        "null",
+        json.dumps(partial),
+        json.dumps(RECORDS[kind](now - 7200)),
+        json.dumps(RECORDS[kind](now + 7200)),
+        *(json.dumps(good | change) for change in FAILED[kind]),
+    ]:
+        path.write_text(bad)
+        assert verdict() == "unchecked", bad
+
+    if os.geteuid() != 0:
+        path.write_text(json.dumps(good))
+        path.chmod(0)
+        state = custody.dataset_state("realm", dataset, now + 1)
+        assert state["verdict"] == "unchecked"
+        assert state["restore_checks"][0]["unreadable"]
+
+
+def test_every_declared_restore_check_names_a_known_record(realm):
+    _, config, _ = realm
+    kinds = {
+        check["record"]
+        for dataset in config.custody["datasets"].values()
+        for check in dataset["restore_checks"]
+    }
+    assert kinds <= {"sample", *custody.RECORD_TIME}
+    assert "sample" in kinds
