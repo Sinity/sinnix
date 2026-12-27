@@ -83,6 +83,12 @@ let
       runtimeInputs = [ ];
       owner = "pkgs/sinnix-fs";
     };
+    sinnix-media = {
+      description = "Caption, dub, package and check films, and keep the offline film library";
+      package = externalPackages.sinnix-media;
+      runtimeInputs = [ ];
+      owner = "pkgs/sinnix-media";
+    };
     # The witness and its login helper are packaged entry points, so script
     # discovery cannot expose their existing operator commands by itself.
     sinnix-capture-xiaomi-cloud = {

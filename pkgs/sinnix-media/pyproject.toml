@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sinnix-media"
+version = "0.1.0"
+description = "Captions, sound, packaging and the offline film library"
+requires-python = ">=3.12"
+dependencies = ["numpy", "pillow", "soundfile"]
+
+[project.scripts]
+sinnix-media = "sinnix_media.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sinnix_media*"]
+
+[tool.setuptools.package-data]
+sinnix_media = ["view.html"]
