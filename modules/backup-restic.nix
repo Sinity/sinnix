@@ -46,7 +46,15 @@ let
         RuntimeDirectory = "polylogue-restic-${command}";
         RuntimeDirectoryMode = "0700";
         UMask = "0077";
-      };
+      }
+      # It reads the whole archive back. Unlimited, it starved other programs
+      # of both drives. Mounts, because drive names can swap at a boot.
+      // lib.optionalAttrs (command == "restore-check") (
+        lib.genAttrs [ "IOReadBandwidthMax" "IOWriteBandwidthMax" ] (_: [
+          "${realmRoot} 150M"
+          "${polylogueArchive.volume} 150M"
+        ])
+      );
       unit = {
         restartIfChanged = false;
         requires = [ "restic-layout.service" ];

@@ -38,6 +38,13 @@ let
     TimeoutStartSec = start;
     TimeoutStopSec = "15s";
   };
+  repositoryBandwidth = map (mount: "${mount} 150M") (
+    with config.sinnix.paths;
+    [
+      outerRealm
+      realmRoot
+    ]
+  );
   calendar = onCalendar: persistent: { inherit onCalendar persistent; };
   stateDirectory = backupConfig.state_directory;
   repositoryPath = name: backupConfig.repositories.${name}.path;
@@ -335,7 +342,12 @@ in
   (mkBackupJob "borgbackup-verify" {
     description = "Borg repository integrity checks with bounded partial passes";
     # Checks, partial checks and overhead end before the 18:00 archive window.
-    serviceConfig = timeouts "4h30m";
+    serviceConfig = timeouts "4h30m" // {
+      # It reads whole repositories and would starve other programs. The
+      # mounts are named because drive names can swap at a boot.
+      IOReadBandwidthMax = repositoryBandwidth;
+      IOWriteBandwidthMax = repositoryBandwidth;
+    };
     execStart = sinnixBackup "check-repositories";
     timer = calendar "Sun 13:00:00" false;
   })

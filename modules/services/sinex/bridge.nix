@@ -322,9 +322,16 @@ in
         # larger than the live one. On the state volume that took the space
         # btrfs needs to give its metadata room, and every writer there
         # waited for seconds.
-        serviceConfig.BindPaths = [
-          "${restoreScratch}:${config.services.sinex.stateDir}/backup-restore-check"
-        ];
+        serviceConfig = {
+          BindPaths = [
+            "${restoreScratch}:${config.services.sinex.stateDir}/backup-restore-check"
+          ];
+        }
+        # Unlimited, it starved other programs of both drives.
+        // lib.genAttrs [ "IOReadBandwidthMax" "IOWriteBandwidthMax" ] (_: [
+          "${config.sinnix.paths.realmRoot} 150M"
+          "${config.sinnix.paths.developmentVolume} 150M"
+        ]);
       }
     );
     # A run missed while the machine was off starts at the next boot. The
