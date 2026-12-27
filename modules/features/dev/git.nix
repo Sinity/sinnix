@@ -26,6 +26,43 @@ mkFeatureModule {
       # `quit=1` ends the exchange so an unusable login fails immediately
       # instead, and it is scoped to GitHub: other hosts keep the prompt.
       githubHelper = ''!f(){ ${lib.getExe pkgs.gh} auth git-credential "$@" || { [ "$1" = get ] && echo quit=1; }; }; f'';
+      # Name the agent that makes a commit, whichever launcher started it. The
+      # harness is the nearest one among the process's ancestors. A trailer it
+      # wrote itself stays, since it can also name the model.
+      agentCoAuthor = pkgs.writeShellApplication {
+        name = "git-agent-co-author";
+        runtimeInputs = [
+          pkgs.gitMinimal
+          pkgs.gnugrep
+          pkgs.gnused
+        ];
+        text = ''
+          message=$1
+          case "''${2:-}" in merge | commit) exit 0 ;; esac
+          # Replayed commits keep the authorship they had.
+          for state in rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD; do
+            if [ -e "$(git rev-parse --git-path "$state")" ]; then exit 0; fi
+          done
+          pid=$PPID
+          author=
+          while [ "$pid" -gt 1 ] && [ -r "/proc/$pid/comm" ]; do
+            case "$(<"/proc/$pid/comm")" in
+              claude) author="Claude <noreply@anthropic.com>" ;;
+              codex) author="Codex <noreply@openai.com>" ;;
+              agy | gemini) author="Gemini <noreply@google.com>" ;;
+            esac
+            if [ -n "$author" ]; then break; fi
+            pid=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status")
+          done
+          if [ -z "$author" ]; then exit 0; fi
+          address="<''${author#*<}"
+          if git interpret-trailers --parse "$message" \
+            | grep -i '^co-authored-by:' | grep -qiF "$address"; then
+            exit 0
+          fi
+          git interpret-trailers --in-place --trailer "Co-Authored-By: $author" "$message"
+        '';
+      };
     in
     lib.mkMerge [
       {
@@ -46,6 +83,11 @@ mkFeatureModule {
                 email = "ezo.dev@gmail.com";
               };
               gpg.ssh.allowedSignersFile = "~/.config/git/allowed_signers";
+              # Runs beside each repository's own hooks.
+              hook.agent-co-author = {
+                event = "prepare-commit-msg";
+                command = lib.getExe agentCoAuthor;
+              };
               alias = {
                 a = "add";
                 aa = "add --all";
