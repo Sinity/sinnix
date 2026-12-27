@@ -72,8 +72,8 @@ What these outputs do not say:
   printed. Without one they answer for the current checkout's last run,
   which can be another agent's.
 - `why`, `test --failed RUN` and `--all-checkouts` need a branch that has the
-  current shared crates. On an older one, or in Sinex until its pin moves,
-  use `history failures RUN` and `history diagnostics RUN`.
+  current shared crates. On an older one use `history failures RUN` and
+  `history diagnostics RUN`.
 - `cargo` exists only in the development shell: `direnv exec . cargo xtask ...`
   from the checkout. A cold worktree builds xtask first, so read the job
   before reaching for `history`.
