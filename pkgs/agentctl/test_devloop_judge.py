@@ -420,3 +420,12 @@ def test_commands_answer_with_one_document(host, monkeypatch, capsys):
     row = json.loads(capsys.readouterr().out)["rows"][0]
     assert row["facts"]["diagnostic_shown"] is True
     assert {i["by"] for i in row["inference"]} == {"rule"}
+
+
+def test_judge_has_its_own_grammar_behind_devloop(monkeypatch):
+    from agentctl import devloop, devloop_judge
+
+    seen = []
+    monkeypatch.setattr(devloop_judge, "main", lambda words: seen.append(words) or 3)
+    assert devloop.public_main(["judge", "session", "--help"]) == 3
+    assert seen == [["session", "--help"]]

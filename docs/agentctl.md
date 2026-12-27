@@ -864,6 +864,9 @@ difference is not an effect. `--facts` prints one `devloop.eligible.v1` row per
 job for other tools. `coverage` shows how far transcripts reach and whether
 receipts and transcripts agree.
 
+[Judgments](devloop-judgments.md) of what a session did with one failed check are
+separate and advisory: `agentctl devloop judge session`.
+
 The declared operation takes the same arguments, for a gateway without a
 shell. CSV export and compiler tracing need the Python 3.14 file in the
 checkout. The default database is `$XDG_STATE_HOME/devloop/history.sqlite`

@@ -1423,6 +1423,11 @@ QUEUED_VERBS = ("refresh", "ci", "ci-steps", "trace")
 
 def public_main(words):
     """`agentctl devloop`: evidence reads inline, always as one document."""
+    if words[:1] == ["judge"]:
+        # Its own grammar and document. The hook verb reads stdin.
+        from . import devloop_judge
+
+        return devloop_judge.main(words[1:])
     words = [word for word in words if word not in ("--agent", "--json")]
     if not words or {"-h", "--help"} & set(words):
         try:
@@ -1557,7 +1562,14 @@ def main(argv=None, prog="devloop"):
     verbs.add_parser(
         "cost", help="repeat candidates after a successful matching scope and tree"
     ).add_argument("--project", required=True)
+    verbs.add_parser(
+        "judge",
+        add_help=False,
+        help="advisory judgments of what followed a failed check, with their measured error",
+    )
     args = p.parse_args(argv)
+    if args.verb == "judge":
+        p.error("judge runs inline: agentctl devloop judge session")
     if args.agent and (args.csv or args.verb == "trace"):
         p.error("Use the local CLI for CSV export or compiler tracing")
     if args.agent and args.verb == "history" and not 1 <= args.limit <= 30:
