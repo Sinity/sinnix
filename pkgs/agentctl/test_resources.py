@@ -220,7 +220,7 @@ def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
     @contextmanager
     def checkout(launch, root):
         order.append("checkout")
-        yield root
+        yield root, []
 
     def fake_run(source, **kwargs):
         order.append("run")

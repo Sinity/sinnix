@@ -24,6 +24,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import os
+import shutil
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -122,8 +123,11 @@ def _slot(project_id: str, preferred: int) -> Iterator[int]:
         time.sleep(SLOT_POLL_SECONDS)
 
 
-def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> None:
+def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> list[str]:
+    """Put the checkout at ``path`` on the snapshot; the changes and link files
+    an earlier job left in it, which are gone afterwards."""
     commit = str(snapshot["commit"])
+    leftovers: list[str] = []
     if not (path / ".git").exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         with worktrees.repository_locked(repository):
@@ -140,6 +144,9 @@ def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> None:
                 timeout=CHECKOUT_TIMEOUT_SECONDS,
             )
     else:
+        leftovers = _git(
+            path, "diff", "HEAD", "--name-only", timeout=CHECKOUT_TIMEOUT_SECONDS
+        ).splitlines()
         _git(
             path,
             "checkout",
@@ -150,40 +157,41 @@ def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> None:
             timeout=CHECKOUT_TIMEOUT_SECONDS,
             owned=True,
         )
-        # A killed link-common job cannot unlink. Checkout restored tracked
-        # locks, but Cargo would still load the ignored patch and a later
-        # unlink could restore a different snapshot's locks.
-        # Negate only those ignores, keeping build output and caches warm.
-        _git(
-            path,
-            "clean",
-            "-d",
-            "--force",
-            "--quiet",
-            "-e",
-            "!/.cargo/local.toml",
-            "-e",
-            "!/.cargo/common-link.lock",
-            "-e",
-            "!/.cargo/common-link.*.lock",
-            timeout=CHECKOUT_TIMEOUT_SECONDS,
-        )
+        # A killed job cannot unlink, and Cargo would load the ignored patch in
+        # the next one. Only the link goes: build output and caches stay warm.
+        cargo = path / ".cargo"
+        for link in [cargo / "local.toml", *sorted(cargo.glob("common-link*"))]:
+            if link.is_dir() and not link.is_symlink():
+                shutil.rmtree(link)
+            elif os.path.lexists(link):
+                link.unlink()
+            else:
+                continue
+            leftovers.append(str(link.relative_to(path)))
+        removed = _git(path, "clean", "-d", "--force", timeout=CHECKOUT_TIMEOUT_SECONDS)
+        leftovers += [line.removeprefix("Removing ") for line in removed.splitlines()]
     if _git(path, "rev-parse", "HEAD^{tree}") != snapshot["tree"] or _git(
         path, "status", "--porcelain=v1", "--untracked-files=all"
     ):
         raise SnapshotError(f"{path} does not hold snapshot {commit}")
+    return leftovers
 
 
 @contextmanager
-def checked_out(launch: Mapping[str, Any], worktree_root: Path) -> Iterator[Path]:
-    """The working directory, inside an exclusively held checkout of the snapshot."""
+def checked_out(
+    launch: Mapping[str, Any], worktree_root: Path
+) -> Iterator[tuple[Path, list[str]]]:
+    """The working directory, inside an exclusively held checkout of the
+    snapshot, and what an earlier job had left there."""
     snapshot = launch["source_snapshot"]
     project_id = str(launch["project_id"])
     repository = Path(str(snapshot["origin"]))
     # Prefer the same tree after a spill to another slot or a worktree
     # change. Otherwise keep edits together, avoiding an unused cold slot.
     # This is only a hint. Always prepare and verify under the exclusive lock.
-    preferred = int.from_bytes(hashlib.sha256(os.fsencode(repository)).digest(), "big") % SLOTS
+    preferred = (
+        int.from_bytes(hashlib.sha256(os.fsencode(repository)).digest(), "big") % SLOTS
+    )
     warm = []
     for slot in range(SLOTS):
         candidate = slot_path(worktree_root, project_id, slot)
@@ -197,8 +205,8 @@ def checked_out(launch: Mapping[str, Any], worktree_root: Path) -> Iterator[Path
         preferred = max(warm)[2]
     with _slot(project_id, preferred) as slot:
         path = slot_path(worktree_root, project_id, slot)
-        _prepare(repository, path, snapshot)
-        yield path / str(snapshot.get("subdirectory") or ".")
+        leftovers = _prepare(repository, path, snapshot)
+        yield path / str(snapshot.get("subdirectory") or "."), leftovers
 
 
 def worktree_root() -> Path:

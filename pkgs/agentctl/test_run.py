@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -2079,7 +2080,7 @@ def test_startup_connection_refusal_recovers_without_duplicate_payload(
             str(payload),
         ],
     )
-    assert main([str(launch)]) == 0, log_of(tmp_path)
+    assert main([str(launch)]) == 0
     assert attempts.read_text() == "3"
     assert payload.read_text() == "run\n"
     assert CONNECT_REFUSED in log_of(tmp_path)
@@ -2691,6 +2692,44 @@ def test_snapshot_job_that_changes_its_own_source_is_not_bound(
     assert outcome_of(tmp_path)["execution_receipt"]["binding"] == "snapshot"
 
 
+def test_the_job_after_a_killed_one_starts_clean_and_says_so(
+    tmp_path: Path, integration_checkout: Path
+) -> None:
+    (integration_checkout / ".gitignore").write_text("/.cargo/local.toml\n")
+    # The wrapper dies with its command, so nothing after the kill can clean up.
+    launch = _snapshot_launch(
+        tmp_path,
+        integration_checkout,
+        [
+            "sh",
+            "-c",
+            "mkdir ../.cargo; echo linked > ../.cargo/local.toml; "
+            "echo linked > value; echo linked > new; kill -9 $PPID",
+        ],
+    )
+    killed = subprocess.run(
+        [sys.executable, "-m", "agentctl.run", str(launch)],
+        cwd=Path(__file__).parent,
+        check=False,
+    )
+    assert killed.returncode == -signal.SIGKILL
+    # Real jobs have their own IDs; this one reuses the killed one's scratch.
+    shutil.rmtree(tmp_path / "nvme" / "job-a")
+
+    look = ["sh", "-c", "test ! -e ../.cargo/local.toml && cat value; ls"]
+    launch = _snapshot_launch(tmp_path, integration_checkout, look)
+    assert main([str(launch)]) == 0
+    assert outcome_of(tmp_path)["execution_receipt"]["binding"] == "snapshot"
+    note = log_of(tmp_path).splitlines()[0]
+    assert "an earlier job left pkg/value, .cargo/local.toml, " in note
+    assert "pkg/new" in note
+
+    # A checkout left as it was found is not worth a line.
+    launch = _snapshot_launch(tmp_path, integration_checkout, look)
+    assert main([str(launch)]) == 0
+    assert "an earlier job left" not in log_of(tmp_path)
+
+
 def test_snapshot_edits_prefer_the_same_idle_target(
     tmp_path: Path, integration_checkout: Path
 ) -> None:
@@ -2707,14 +2746,17 @@ def test_snapshot_edits_prefer_the_same_idle_target(
         _snapshot_launch(tmp_path, integration_checkout, ["true"]).read_text()
     )
     root = tmp_path / "verify"
-    with snapshots.checked_out(launch, root) as first:
+    with snapshots.checked_out(launch, root) as (first, _):
         for name in ("local.toml", "common-link.lock", "common-link.fuzz.lock"):
             (first.parent / ".cargo" / name).write_text("interrupted link")
+        # The link's own directory ignores itself, as link-common writes it.
+        (first.parent / ".cargo" / "common-link" / "0").mkdir(parents=True)
+        (first.parent / ".cargo" / "common-link" / ".gitignore").write_text("*\n")
         (first.parent / "target").mkdir()
         (first.parent / "target" / "cached").touch()
     (integration_checkout / "pkg" / "value").write_text("new edit\n")
     launch["source_snapshot"] = snapshots.capture(integration_checkout / "pkg")
-    with snapshots.checked_out({**launch, "job_id": "job-b"}, root) as second:
+    with snapshots.checked_out({**launch, "job_id": "job-b"}, root) as (second, _):
         assert second == first
         assert (second / "value").read_text() == "new edit\n"
         assert (second.parent / "target" / "cached").exists()
@@ -2731,13 +2773,13 @@ def test_snapshot_retry_prefers_the_slot_that_ran_the_tree(
         _snapshot_launch(tmp_path, integration_checkout, ["true"]).read_text()
     )
     root = tmp_path / "verify"
-    with snapshots.checked_out(launch, root) as first:
+    with snapshots.checked_out(launch, root) as (first, _):
         (integration_checkout / "pkg" / "value").write_text("spilled edit")
         launch["source_snapshot"] = snapshots.capture(integration_checkout / "pkg")
-        with snapshots.checked_out(launch, root) as spill:
+        with snapshots.checked_out(launch, root) as (spill, _):
             assert first != spill
             (spill / "value").write_text("stale output")
-    with snapshots.checked_out(launch, root) as retry:
+    with snapshots.checked_out(launch, root) as (retry, _):
         assert retry == spill
         assert (retry / "value").read_text() == "spilled edit"
 
@@ -2751,8 +2793,8 @@ def test_snapshot_slots_are_held_exclusively(
         _snapshot_launch(tmp_path, integration_checkout, ["true"]).read_text()
     )
     root = tmp_path / "verify"
-    with snapshots.checked_out(launch, root) as first:
-        with snapshots.checked_out({**launch, "job_id": "job-b"}, root) as second:
+    with snapshots.checked_out(launch, root) as (first, _):
+        with snapshots.checked_out({**launch, "job_id": "job-b"}, root) as (second, _):
             assert first.parent != second.parent
             assert {first.parent.name, second.parent.name} == {
                 "fixture-verify-0",

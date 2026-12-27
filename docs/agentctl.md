@@ -519,10 +519,11 @@ then an existing checkout, with ties settled by the writer's path. A busy
 slot never blocks a free one. The runner still checks out and verifies the
 requested commit under lock. Ignored files such as build output
 stay between jobs, so compiler caches keyed by the checkout path are reused.
-An interrupted `link-common` is an exception. Before reusing a verification
-checkout, the runner removes the untracked Cargo patch and its saved locks
-there. The snapshot supplies the tracked locks. The writer's checkout and
-its local overrides stay untouched.
+An interrupted `link-common` is an exception. A killed job cannot unlink, so
+before reusing a verification checkout the runner removes the Cargo patch and
+its locks there, along with any changed or untracked file, and the job's log
+names what it removed. The snapshot supplies the tracked locks. The writer's
+checkout and its local overrides stay untouched.
 The outcome (`success`, `failed`, `cancelled`) and the binding are separate:
 `execution_receipt.binding` is `snapshot` when both observations show the
 snapshot's clean tree, `changed` when the command itself changed it. A cached

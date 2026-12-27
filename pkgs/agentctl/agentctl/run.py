@@ -1090,9 +1090,13 @@ def _source(launch: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
         yield launch
         return
     try:
-        with snapshots.checked_out(launch, snapshots.worktree_root()) as directory:
+        with snapshots.checked_out(launch, snapshots.worktree_root()) as (
+            directory,
+            leftovers,
+        ):
             yield {
                 **launch,
+                "source_leftovers": leftovers,
                 "origin_working_directory": launch["working_directory"],
                 "working_directory": str(directory),
             }
@@ -1333,6 +1337,14 @@ def _run(
         open(stdout_path, "ab") as stdout,
     ):
         admitted = admission.admitted
+        if leftovers := launch.get("source_leftovers"):
+            shown = ", ".join(leftovers[:5])
+            more = f" and {len(leftovers) - 5} more" if len(leftovers) > 5 else ""
+            _note(
+                log,
+                f"reset {launch['working_directory']}: an earlier job left "
+                f"{shown}{more}",
+            )
         if lost_secrets:
             log.write(
                 "secret environment no longer held (runtime directory was "
