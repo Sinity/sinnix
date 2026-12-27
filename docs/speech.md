@@ -99,7 +99,9 @@ word timestamps; Voxtral Transcribe 2 does not list Polish.
 ## Models
 
 About 690 MB under `/realm/library/model/sherpa`, fetched and verified by
-`sinnix stt models` and checked at every service start.
+`sinnix stt models` and checked at every service start. Each file is pinned to one
+revision and digest, because upstream has replaced the Parakeet weights under the
+same names. A file that differs is refused.
 
 | Model                                        | Size   | Role                 |
 | -------------------------------------------- | ------ | -------------------- |

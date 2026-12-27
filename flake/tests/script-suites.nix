@@ -162,6 +162,7 @@
           suiteDir = ../../pkgs/sinnix-stt/tests;
           scripts = [ "sinnix-stt" ];
           extraPythonPackages = [ sinnix-lib ];
+          nativeBuildInputs = [ pkgs.curl ];
         };
         stt-review-suite = mkScriptSuite {
           name = "sinnix-stt-review";

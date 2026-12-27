@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # @sinnix-package
 # description: Sinnix's speech-to-text stack — VAD-gated Parakeet transcription, diarization, and the OpenAI-compatible hub
-# runtimeInputs: coreutils ffmpeg sherpa-onnx curl gnutar bzip2 @sinnix-stt-vad-asr
+# runtimeInputs: coreutils ffmpeg sherpa-onnx curl @sinnix-stt-vad-asr
 # pythonPackages: @sinnix-lib
 
 """Speech to text, for a machine that listens all day.
@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -69,66 +70,83 @@ LEDGER = TRANSCRIPT_DIR / "transcribed.jsonl"
 # whatever the operator is actually doing.
 THREADS = int(os.environ.get("SINNIX_STT_THREADS", "10"))
 
-RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+HF = "https://huggingface.co/csukuangfj"
+PARAKEET_SOURCE = f"{HF}/{PARAKEET.name}/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78"
 
-#: The model set, as (destination, url, kind). Fetched rather than vendored in
-#: the Nix store: half a gigabyte of weights is not source, and sinnix
+#: The model set, as (destination, url, SHA-256). Fetched rather than vendored
+#: in the Nix store: half a gigabyte of weights is not source, and sinnix
 #: already keeps model files under /realm/library/model.
+#:
+#: Every file names one revision and its digest. Upstream has replaced the
+#: Parakeet release archive and the main branch with other weights under the
+#: same names; taking those would change transcripts without a trace.
+#: The phone app pins the same Silero file (phone-app flake input), so both
+#: sides cut speech alike.
 MODEL_SET = [
+    (PARAKEET / name, f"{PARAKEET_SOURCE}/{name}", digest)
+    for name, digest in (
+        ("encoder.int8.onnx", "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247"),
+        ("decoder.int8.onnx", "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e"),
+        ("joiner.int8.onnx", "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3"),
+        ("tokens.txt", "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
+    )
+] + [
     (
-        PARAKEET,
-        f"{RELEASES}/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-        "tar",
+        SEGMENTATION,
+        f"{HF}/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
+        "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
     ),
     (
-        SEGMENTATION.parent,
-        f"{RELEASES}/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
-        "tar",
+        EMBEDDING,
+        f"{HF}/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/nemo_en_titanet_small.onnx",
+        "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e",
     ),
-    (EMBEDDING, f"{RELEASES}/speaker-recongition-models/nemo_en_titanet_small.onnx", "file"),
     (
         SILERO,
-        # Pinned to a commit, not master. The phone app fetches this same file
-        # at build time and pins it (phone-app flake input, pkg.nix); one VAD
-        # behaviour across sinnix only holds if both sides fetch the same
-        # bytes, and a floating ref would silently end that the next time
-        # upstream changes the model. Verified identical today: md5
-        # 302cb198a7bb0400c62b73db2942737f on both sides.
         "https://github.com/snakers4/silero-vad/raw/"
         "76e3dc408eb2a5c655c34e230d2d5459b4439daa/src/silero_vad/data/silero_vad.onnx",
-        "file",
+        "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
     ),
 ]
 
 
 def models_present() -> bool:
-    return all(
-        p.exists()
-        for p in (
-            PARAKEET / "encoder.int8.onnx",
-            PARAKEET / "tokens.txt",
-            SILERO,
-            SEGMENTATION,
-            EMBEDDING,
-        )
-    )
+    return all(dest.exists() for dest, _, _ in MODEL_SET)
+
+
+def file_digest(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def cmd_models(args: argparse.Namespace) -> int:
-    MODEL_ROOT.mkdir(parents=True, exist_ok=True)
-    for dest, url, kind in MODEL_SET:
-        if dest.exists() and not args.force:
-            print(f"have {dest.name}")
-            continue
-        print(f"fetching {dest.name} …")
-        if kind == "tar":
-            with tempfile.NamedTemporaryFile(suffix=".tar.bz2") as tmp:
-                subprocess.run(["curl", "-sL", "-o", tmp.name, url], check=True)
-                subprocess.run(["tar", "xj", "-C", str(MODEL_ROOT), "-f", tmp.name], check=True)
-        else:
-            subprocess.run(["curl", "-sL", "-o", str(dest), url], check=True)
-    print("ok" if models_present() else "INCOMPLETE", "-", MODEL_ROOT)
-    return 0 if models_present() else 1
+    """Check every weight file, and fetch those missing. --force also replaces altered ones."""
+    bad = 0
+    for dest, url, digest in MODEL_SET:
+        if dest.exists():
+            if file_digest(dest) == digest:
+                print(f"intact {dest.name}")
+                continue
+            if not args.force:
+                print(f"ALTERED {dest} is not the pinned file; --force replaces it")
+                bad += 1
+                continue
+        print(f"fetching {dest.name} …", flush=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # Beside the target, so the finished file appears in one step.
+        partial = dest.with_name(f".{dest.name}.partial")
+        try:
+            fetched = subprocess.run(["curl", "-sSfL", "-o", str(partial), url]).returncode == 0
+            if fetched and file_digest(partial) == digest:
+                os.replace(partial, dest)
+                continue
+            reason = "has other content than pinned" if fetched else "could not be fetched"
+            print(f"REFUSED {url} {reason}")
+            bad += 1
+        finally:
+            partial.unlink(missing_ok=True)
+    print("INCOMPLETE" if bad else "ok", "-", MODEL_ROOT)
+    return 1 if bad else 0
 
 
 # --------------------------------------------------------------- transcribing
