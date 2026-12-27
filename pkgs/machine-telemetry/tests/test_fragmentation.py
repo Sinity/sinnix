@@ -86,3 +86,30 @@ def test_collector_batch_report_and_boot_boundary(tmp_path):
     output = frag.report(path, "new", "2026-01-01")
     assert "compact_stall 8" in output and "empty 6/40" in output
     assert "No recent" in frag.report(path, "other", "2026-01-01")
+
+
+def test_trigger_keeps_simultaneous_zones_and_owner(monkeypatch):
+    import json
+
+    sampler = frag.Sampler()
+    zones = {"0:Normal": [512, 16, 0, 0], "0:DMA32": [0, 0, 0, 29]}
+    monkeypatch.setattr(frag.os, "readlink", lambda path: "/bin/python")
+    monkeypatch.setattr(
+        frag.Path, "read_text", lambda path: "0::/system.slice/verify.service\n"
+    )
+    monkeypatch.setattr(frag, "composition", lambda: {})
+    monkeypatch.setattr(
+        frag,
+        "trace",
+        lambda: frag.aggregate(
+            ["python-8 [001] . 2: mm_vmscan_wakeup_kswapd: order=6"]
+        ),
+    )
+    sampler.incident("low_normal", zones, "2026-01-01")
+    at, kind, raw = sampler.pending.pop()
+    result = json.loads(raw)
+    assert (at, kind) == ("2026-01-01", "incident")
+    assert result["buddy_at_trigger"] == zones
+    assert result["trace"]["top_actors"] == {
+        "python@verify.service vmscan_wakeup_kswapd/6": 1
+    }

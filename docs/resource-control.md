@@ -37,7 +37,7 @@ Earlier segments may lack this table.
 | --- | --- |
 | `sample` | `buddy` counts indexed by order and `window` triples of polls, minimum and empty polls per node and zone. Cumulative VM counters, pressure, THP policy and zram original, compressed and allocated bytes. |
 | `detail` | Once per minute, migration types and free lists, fragmentation indexes where available, largest slab caches and positive allocation growth since the previous observation. |
-| `incident` | One second of allocation, reclaim, migration and compaction event counts, followed by a physical sample of up to 256 aligned 512-page regions in Normal memory. |
+| `incident` | Simultaneous zone counts at the trigger and one second of allocation, reclaim, wakeup, migration and compaction events, followed by a physical sample of up to 256 aligned 512-page regions in Normal memory. |
 
 An incident starts when a Normal zone has eight or fewer eligible blocks,
 or a sampling interval records 50 compaction stalls, 1,000 THP fault
@@ -45,7 +45,7 @@ fallbacks or an OOM kill. A five-minute cooldown bounds tracing. The private
 tracefs instance uses 64 KiB per CPU. Only aggregates survive. Event counts
 are partial if fewer events were buffered than written. Allocation and
 fallback events cover orders 3 and above, plus lower-order unmovable
-fallbacks. A request can cause multiple compaction attempts. Process names
+fallbacks. A request can cause multiple compaction attempts. Executable and service names
 are best-effort lookups at drain time with a thread-name fallback.
 The trigger can miss an earlier transient. Page flags measure overlap with
 slab and page tables, without establishing the cause of a failed migration.

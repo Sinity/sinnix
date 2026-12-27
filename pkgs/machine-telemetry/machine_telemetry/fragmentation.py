@@ -161,6 +161,8 @@ EVENTS = {
     "compaction/mm_compaction_end": "",
     "compaction/mm_compaction_migratepages": "",
     "vmscan/mm_vmscan_direct_reclaim_begin": "",
+    "vmscan/mm_vmscan_wakeup_kswapd": "order >= 3",
+    "compaction/mm_compaction_wakeup_kcompactd": "",
 }
 
 
@@ -168,9 +170,18 @@ def process_name(tid):
     # A worker's comm (e.g. tokio-rt-worker) rarely identifies the allocator.
     # Best effort only: exit or ID reuse is possible before we drain the ring.
     try:
-        return os.readlink(f"/proc/{int(tid)}/exe").rsplit("/", 1)[-1][:48]
+        proc = Path("/proc") / str(int(tid))
+        exe = os.readlink(proc / "exe").rsplit("/", 1)[-1][:48]
     except (OSError, ValueError):
         return None
+    try:
+        # Distinguish shared runtimes without storing command lines or paths.
+        leaf = (proc / "cgroup").read_text().strip().rsplit("/", 1)[-1]
+        if leaf.endswith(".service"):
+            return f"{exe}@{leaf[:64]}"
+    except (OSError, ValueError):
+        pass
+    return exe
 
 
 def aggregate(lines):
@@ -278,10 +289,10 @@ class Sampler:
                 (at, host, boot_id, kind, data),
             )
 
-    def incident(self, reason):
-        at = stamp()
+    def incident(self, reason, zones, at):
         result = {
             "reason": reason,
+            "buddy_at_trigger": zones,
             "trace": optional(trace),
             "pages": optional(composition),
         }
@@ -314,7 +325,9 @@ class Sampler:
             self.last = vm
         if reason and now >= self.next_trace:
             self.next_trace = now + COOLDOWN
-            threading.Thread(target=self.incident, args=(reason,), daemon=True).start()
+            threading.Thread(
+                target=self.incident, args=(reason, zones, stamp()), daemon=True
+            ).start()
         if now >= self.next_detail:
             self.next_detail = now + 60
             detail = {
@@ -397,5 +410,7 @@ def report(database, boot_id, since):
         result.append(
             f"Latest of {len(incidents)} triggered samples at {at} ({item['reason']})"
         )
-        result.append(json.dumps(item, ensure_ascii=True))
+        for key, value in item.items():
+            if key != "reason":
+                result.append(f"{key} {json.dumps(value, ensure_ascii=True)}")
     return "\n".join(result)
