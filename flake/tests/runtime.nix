@@ -799,22 +799,24 @@ in
         '';
       # The key Open WebUI stored for LiteLLM follows the secret; the
       # operator's other connections and a new store are left alone.
-      checks.open-webui-gateway-key =
-        pkgs.runCommand "open-webui-gateway-key-check" { nativeBuildInputs = [ pkgs.python3 ]; }
+      checks.open-webui-declared-settings =
+        pkgs.runCommand "open-webui-declared-settings-check" { nativeBuildInputs = [ pkgs.python3 ]; }
           ''
             cat > check.py <<'PYCODE'
             import json, sqlite3, subprocess, sys
 
-            SCRIPT = "${../../modules/services/open-webui-gateway-key.py}"
+            SCRIPT = "${../../modules/services/open-webui-declared-settings.py}"
             URL = "http://127.0.0.1:4000/v1"
 
             def sync(database):
-                subprocess.run([sys.executable, SCRIPT, database, URL, "key"], check=True)
+                subprocess.run([sys.executable, SCRIPT, database, URL, "key", "settings.json"], check=True)
 
             def rows(database):
                 return {k: (json.loads(v), t) for k, v, t in sqlite3.connect(database).execute("SELECT * FROM config")}
 
             open("key", "w").write("sk-new\n")
+            with open("settings.json", "w") as settings:
+                json.dump({"rag.embedding_engine": "openai", "rag.embedding_model": "m", "rag.unset": "x"}, settings)
             sync("absent.db")
             sqlite3.connect("empty.db").execute("CREATE TABLE other (x)")
             sync("empty.db")
@@ -824,12 +826,19 @@ in
             db.executemany("INSERT INTO config VALUES (?, ?, 1)", [
                 ("openai.api_base_urls", json.dumps(["http://127.0.0.1:9/v1", URL + "/", "http://other/v1"])),
                 ("openai.api_keys", json.dumps(["sk-mine", "sk-local"])),
+                ("rag.embedding_engine", json.dumps("ollama")),
+                ("rag.embedding_model", json.dumps("m")),
+                ("ui.theme", json.dumps("operator's choice")),
             ])
             db.commit()
             sync("webui.db")
             changed = rows("webui.db")
             assert changed["openai.api_keys"][0] == ["sk-mine", "sk-new", ""], changed
             assert changed["openai.api_base_urls"][1] == 1, changed
+            assert changed["rag.embedding_engine"][0] == "openai", changed
+            assert changed["rag.embedding_model"][1] == 1, changed
+            assert changed["ui.theme"] == ("operator's choice", 1), changed
+            assert "rag.unset" not in changed, changed
             sync("webui.db")
             assert rows("webui.db") == changed
             PYCODE

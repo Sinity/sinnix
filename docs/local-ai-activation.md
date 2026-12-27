@@ -161,7 +161,7 @@ curl --fail --silent http://127.0.0.1:11434/api/chat \
   }' | jq .message
 ```
 
-Open WebUI uses the roster's RAG embedding model directly through Ollama; it is not a LiteLLM chat route.
+Open WebUI embeds documents through llama.cpp on the CPU, or through Ollama where llama.cpp is disabled. Neither is a LiteLLM chat route.
 
 ## Driving local models from agents
 
@@ -185,7 +185,7 @@ Open `http://127.0.0.1:8080` or its hub frontend on port 8881; the first request
 
 The hub frontend applies the hub's own request checks and then forwards as a native client. Open WebUI requires its own login (`WEBUI_AUTH=True`, signup closed); the operator's password is the `open-webui-password` secret. Its admins can run server-side Python Tools, so neither the tailnet nor loopback is treated as authentication.
 
-The configuration provides Ollama models and LiteLLM model routes, including the direct llama.cpp profiles, through `OPENAI_API_BASE_URLS`. Document embeddings use the roster's Ollama embedding model. The actual model list still depends on those owners being reachable.
+The configuration provides Ollama models and LiteLLM model routes, including the direct llama.cpp profiles, through `OPENAI_API_BASE_URLS`. Document embeddings use the roster's embedding model. Each start writes the declared gateway key and embedding settings into its database; changes to those in the web interface do not last. The actual model list still depends on those owners being reachable.
 
 ## Speech, reranking, and media generation
 
@@ -204,7 +204,7 @@ The reranker is the llama.cpp endpoint at `127.0.0.1:8081` and answers `/v1/rera
 
 ## Troubleshooting
 
-- A first Glimmer request can wait during model load. Check `sinnix ai logs muse-glimmer`; a 503 during the initial load is different from a persistent load failure.
+- A first request to a llama.cpp model waits until the model is loaded, at most for the profile's `readinessTimeout`. If it fails, check `sinnix ai logs muse-glimmer`.
 - `unknown model architecture: muse-glimmer` means an old llama.cpp package is running. The installed llama.cpp must be v0.4.0 or newer.
 - Do not run `ollama pull muse-glimmer`. This deployment is intentionally not in the Ollama pull roster.
 - If a request returns `finish_reason: "length"` with no visible content, raise `max_tokens`; the reasoning trace consumed the budget.

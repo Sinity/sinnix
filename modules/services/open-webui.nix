@@ -73,6 +73,19 @@ mkAiService {
           }
         else
           null;
+      environment = config.services.open-webui.environment;
+      embeddingSettings = pkgs.writeText "open-webui-embedding-settings.json" (
+        builtins.toJSON (
+          {
+            "rag.embedding_engine" = environment.RAG_EMBEDDING_ENGINE;
+            "rag.embedding_model" = environment.RAG_EMBEDDING_MODEL;
+          }
+          // lib.optionalAttrs (environment ? RAG_OPENAI_API_BASE_URL) {
+            "rag.openai.api_base_url" = environment.RAG_OPENAI_API_BASE_URL;
+            "rag.openai.api_key" = environment.RAG_OPENAI_API_KEY;
+          }
+        )
+      );
     in
     {
 
@@ -132,15 +145,15 @@ mkAiService {
         home = "/var/lib/open-webui";
       };
       users.groups.open-webui = { };
-      # Open WebUI keeps connections in its database, where a stored key wins
-      # over the environment. The gateway's key belongs to Sinnix, so its one
-      # entry follows the secret; other connections stay as the operator set
-      # them. Runs while the service is stopped, before upstream's preStart,
-      # which exits early.
+      # Open WebUI copies its environment into its database once, and a stored
+      # value wins from then on. The gateway's key and the embedding model
+      # belong to Sinnix, so those entries follow the declaration; everything
+      # else stays as the operator set it. Runs while the service is stopped,
+      # before upstream's preStart, which exits early.
       systemd.services.open-webui.preStart = lib.mkBefore ''
-        ${pkgs.python3}/bin/python3 ${./open-webui-gateway-key.py} \
+        ${pkgs.python3}/bin/python3 ${./open-webui-declared-settings.py} \
           /var/lib/open-webui/data/webui.db ${gatewayUrl} \
-          "$CREDENTIALS_DIRECTORY/litellm-master-key"
+          "$CREDENTIALS_DIRECTORY/litellm-master-key" ${embeddingSettings}
       '';
       systemd.services.open-webui.serviceConfig = {
         LoadCredential = [
