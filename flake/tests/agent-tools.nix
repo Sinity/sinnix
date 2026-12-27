@@ -617,6 +617,9 @@ in
               bash -n "$wrapper"
             done
 
+            # LiteLLM rejects any other token.
+            grep -Fq 'export OPENAI_API_KEY="$(</run/agenix/litellm-master-key)"' "$HOME/.local/bin/hermes-local"
+
             jq -e '
               (has("mcpServers") | not) and
               .crossSessionInbound == "accept" and
@@ -993,7 +996,7 @@ in
 
             added = []
 
-            def add(*, group, label, command, working_directory, after=(), stashed=False, priority=0):
+            def add(*, group, label, command, working_directory, after=(), stashed=False, priority=0, path=None):
                 added.append({"group": group, "label": label, "command": command, "priority": priority})
                 return 7
 

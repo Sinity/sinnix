@@ -525,6 +525,20 @@ in
               assertion = !(lib.elem "ollama-proxy.service" (config.systemd.services.litellm.requires or [ ]));
               message = "LiteLLM must not unconditionally start the Ollama GPU backend; model backends activate independently";
             }
+            {
+              # LiteLLM refuses to start without a master key. A changed secret
+              # name or credential leaves the proxy or Open WebUI without it.
+              assertion =
+                let
+                  key = config.sinnix.secrets.paths.litellm-master-key;
+                in
+                config.systemd.services.litellm.serviceConfig.LoadCredential == [ "master-key:${key}" ]
+                &&
+                  config.systemd.services.open-webui.serviceConfig.LoadCredential == [
+                    "litellm-master-key:${key}"
+                  ];
+              message = "LiteLLM and Open WebUI must receive the same gateway key as a credential";
+            }
           ];
       };
       aiActivationEvaluated = evalTestSpec system aiActivationSpec;
@@ -795,6 +809,45 @@ in
           ${localModelRosterJson}
           EOF_ROSTER
         '';
+      # The key Open WebUI stored for LiteLLM follows the secret; the
+      # operator's other connections and a new store are left alone.
+      checks.open-webui-gateway-key =
+        pkgs.runCommand "open-webui-gateway-key-check" { nativeBuildInputs = [ pkgs.python3 ]; }
+          ''
+            cat > check.py <<'PYCODE'
+            import json, sqlite3, subprocess, sys
+
+            SCRIPT = "${../../modules/services/open-webui-gateway-key.py}"
+            URL = "http://127.0.0.1:4000/v1"
+
+            def sync(database):
+                subprocess.run([sys.executable, SCRIPT, database, URL, "key"], check=True)
+
+            def rows(database):
+                return {k: (json.loads(v), t) for k, v, t in sqlite3.connect(database).execute("SELECT * FROM config")}
+
+            open("key", "w").write("sk-new\n")
+            sync("absent.db")
+            sqlite3.connect("empty.db").execute("CREATE TABLE other (x)")
+            sync("empty.db")
+
+            db = sqlite3.connect("webui.db")
+            db.execute('CREATE TABLE config ("key" TEXT PRIMARY KEY, value JSON NOT NULL, updated_at BIGINT)')
+            db.executemany("INSERT INTO config VALUES (?, ?, 1)", [
+                ("openai.api_base_urls", json.dumps(["http://127.0.0.1:9/v1", URL + "/", "http://other/v1"])),
+                ("openai.api_keys", json.dumps(["sk-mine", "sk-local"])),
+            ])
+            db.commit()
+            sync("webui.db")
+            changed = rows("webui.db")
+            assert changed["openai.api_keys"][0] == ["sk-mine", "sk-new", ""], changed
+            assert changed["openai.api_base_urls"][1] == 1, changed
+            sync("webui.db")
+            assert rows("webui.db") == changed
+            PYCODE
+            python3 check.py
+            touch "$out"
+          '';
       # Parse the actual Home Manager-rendered Lua through the compositor.
       # This exercises the API contract, including structured monitor rules.
       checks.hyprland-lua-generated = pkgs.runCommand "hyprland-lua-generated-check" { } ''

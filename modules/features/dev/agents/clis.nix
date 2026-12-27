@@ -237,18 +237,18 @@ mkFeatureModule {
       # One mkHermesConfig call per flake/data/agent-profiles.nix hermesProfiles
       # entry, keyed by profile name (research/mirror/local/...).
       hermesProfileConfigFiles = lib.mapAttrs (
-        name: profile: mkHermesConfig name (removeAttrs profile [ "apiKeyLiteral" ])
+        name: profile: mkHermesConfig name (removeAttrs profile [ "apiKeySecret" ])
       ) agentProfiles.hermesProfiles;
       # Extra launch-time shell for hermes-<name> wrappers whose model uses a
       # custom endpoint: OPENAI_BASE_URL comes from the profile's own
-      # `model.base_url`; OPENAI_API_KEY from a static loopback token
-      # (`apiKeyLiteral`).
+      # `model.base_url`; OPENAI_API_KEY from the endpoint's own secret
+      # (`apiKeySecret`), replacing any other key the caller exports.
       hermesWrapperExtraPrelude =
         profile:
-        if profile ? apiKeyLiteral then
+        if profile ? apiKeySecret then
           ''
             export OPENAI_BASE_URL="${profile.model.base_url}"
-            export OPENAI_API_KEY="${profile.apiKeyLiteral}"
+            export OPENAI_API_KEY="$(<${lib.escapeShellArg sinnixCfg.secrets.paths.${profile.apiKeySecret}})"
           ''
         else
           "";

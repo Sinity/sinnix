@@ -10,15 +10,17 @@
 #
 # Stateless gateway: the only on-disk state is the UI scratch dir and the
 # tiktoken cache (seeded from the Nix store, no outbound fetch at boot), both
-# under /var/lib/litellm via the upstream module's StateDirectory. No secrets,
-# no master key: native loopback clients are trusted, browser pages are
-# limited by LiteLLM's own CORS settings below and by Chrome's Local Network
-# Access gate on public sites. The wrappers still send a dummy bearer token
-# because Claude Code requires a non-empty ANTHROPIC_AUTH_TOKEN.
+# under /var/lib/litellm via the upstream module's StateDirectory. LiteLLM
+# refuses to start without a master key. Every caller sends the
+# `litellm-master-key` secret as its bearer token: Open WebUI, the local Hermes
+# profiles, and `with-secrets litellm-master-key -- COMMAND` by hand. Browser
+# pages are also limited by LiteLLM's own CORS settings below and by Chrome's
+# Local Network Access gate on public sites.
 {
   mkServiceModule,
   lib,
   helpers,
+  pkgs,
   ...
 }@args:
 mkServiceModule {
@@ -56,6 +58,10 @@ mkServiceModule {
       ...
     }:
     let
+      secretWrapper = import ../lib/secret-wrapper.nix {
+        inherit lib pkgs;
+        inherit (config.sinnix) secrets;
+      };
       listenerPorts = [
         helpers.data.ports.litellm.public
         helpers.data.ports.litellm.backend
@@ -69,6 +75,10 @@ mkServiceModule {
     {
       services.litellm = {
         enable = true;
+        package = secretWrapper.mkCredentialCommand "litellm" {
+          command = lib.getExe pkgs.litellm;
+          env.LITELLM_MASTER_KEY = "master-key";
+        };
         # The public port is reserved for the socket-activated proxy.
         port = helpers.data.ports.litellm.backend;
         settings = {
@@ -91,9 +101,12 @@ mkServiceModule {
           LITELLM_CORS_ALLOW_CREDENTIALS = "false";
         };
         wantedBy = lib.mkIf (!cfg.autoStart) (lib.mkForce [ ]);
-        # Network-facing; the operator's data root does not exist in its
-        # namespace.
-        serviceConfig.InaccessiblePaths = [ "-/realm" ];
+        serviceConfig = {
+          LoadCredential = [ "master-key:${config.sinnix.secrets.paths.litellm-master-key}" ];
+          # Network-facing; the operator's data root does not exist in its
+          # namespace.
+          InaccessiblePaths = [ "-/realm" ];
+        };
       };
     };
 } args

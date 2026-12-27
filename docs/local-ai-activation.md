@@ -98,13 +98,13 @@ The startup log records actual layer placement. Inspect current GPU usage and pr
 
 ### Use Glimmer through LiteLLM
 
-LiteLLM exposes the same backend as `local-glimmer` on port 4000. This is the preferred route for generic OpenAI clients and the local agent wrappers:
+LiteLLM exposes the same backend as `local-glimmer` on port 4000. This is the preferred route for generic OpenAI clients and the local agent wrappers. Every request needs the `litellm-master-key` secret as its bearer token; Open WebUI and the local Hermes profiles receive it at start:
 
 ```bash
 set -o pipefail
 curl --fail --silent --show-error \
   http://127.0.0.1:4000/v1/chat/completions \
-  -H 'Authorization: Bearer sk-local' \
+  -H "Authorization: Bearer $(cat /run/agenix/litellm-master-key)" \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "local-glimmer",
@@ -118,7 +118,8 @@ List the models currently advertised by the gateway:
 
 ```bash
 set -o pipefail
-curl --fail --silent http://127.0.0.1:4000/v1/models | jq '.data[].id'
+curl --fail --silent -H "Authorization: Bearer $(cat /run/agenix/litellm-master-key)" \
+  http://127.0.0.1:4000/v1/models | jq '.data[].id'
 ```
 
 The gateway path can start both LiteLLM and the selected backend. The first request can therefore be a cold request. Use `sinnix ai pin muse-glimmer 2h` before a longer session if you want to avoid an idle teardown.

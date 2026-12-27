@@ -39,6 +39,7 @@ let
     "factorio-token"
     "firecrawl-api-key"
     "github-runner-polylogue-token"
+    "litellm-master-key"
     "mail-app-password"
     "open-webui-password"
     "openai-api-key"

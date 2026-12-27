@@ -61,6 +61,24 @@ let
       exec ${lib.escapeShellArgs ([ command ] ++ args)} "$@"
     '';
 
+  # A service's command with secrets systemd hands it as credentials
+  # (`LoadCredential`), for a program that reads only its environment. `env`
+  # maps each variable to its credential name. A missing credential stops the
+  # start.
+  mkCredentialCommand =
+    name:
+    { command, env }:
+    pkgs.writeShellScriptBin name ''
+      set -euo pipefail
+      ${lib.concatStrings (
+        lib.mapAttrsToList (envName: credential: ''
+          ${envName}="$(<"$CREDENTIALS_DIRECTORY/${credential}")"
+          export ${envName}
+        '') env
+      )}
+      exec ${lib.escapeShellArg command} "$@"
+    '';
+
   # `with-secrets NAME... -- COMMAND [ARG...]`: run one command with the named
   # secrets, for product commands run by hand and scripts that are not Nix
   # launchers. An unknown name is an error. So is an unreadable file, because
@@ -115,5 +133,10 @@ let
   };
 in
 {
-  inherit exports mkSecretWrapper withSecrets;
+  inherit
+    exports
+    mkCredentialCommand
+    mkSecretWrapper
+    withSecrets
+    ;
 }

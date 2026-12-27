@@ -19,6 +19,7 @@
   mkAiService,
   lib,
   helpers,
+  pkgs,
   ...
 }@args:
 mkAiService {
@@ -52,6 +53,11 @@ mkAiService {
       ...
     }:
     let
+      gatewayUrl = "http://127.0.0.1:${toString helpers.data.ports.litellm.public}/v1";
+      secretWrapper = import ../lib/secret-wrapper.nix {
+        inherit lib pkgs;
+        inherit (config.sinnix) secrets;
+      };
       ttsProvider =
         if config.sinnix.services.tts.enable then
           {
@@ -72,6 +78,12 @@ mkAiService {
 
       services.open-webui = {
         enable = true;
+        # The LiteLLM lanes' bearer token. This seeds a new store; preStart
+        # carries it into an existing one.
+        package = secretWrapper.mkCredentialCommand "open-webui" {
+          command = lib.getExe pkgs.open-webui;
+          env.OPENAI_API_KEYS = "litellm-master-key";
+        };
         # The public port belongs to the on-demand proxy.
         port = helpers.data.ports.openWebui.backend;
         environment = {
@@ -84,8 +96,7 @@ mkAiService {
           # this is how the direct llama.cpp endpoints (local-glimmer,
           # local-qwen38-vram) are reachable from the WebUI at all.
           ENABLE_OPENAI_API = "True";
-          OPENAI_API_BASE_URLS = "http://127.0.0.1:${toString helpers.data.ports.litellm.public}/v1";
-          OPENAI_API_KEYS = "sk-local";
+          OPENAI_API_BASE_URLS = gatewayUrl;
 
           # RAG / document chat via the Ollama embedding model. Sourced from
           # flake/data/local-models.nix (the roster shared with ollama.nix's
@@ -114,7 +125,20 @@ mkAiService {
         home = "/var/lib/open-webui";
       };
       users.groups.open-webui = { };
+      # Open WebUI keeps connections in its database, where a stored key wins
+      # over the environment. The gateway's key belongs to Sinnix, so its one
+      # entry follows the secret; other connections stay as the operator set
+      # them. Runs while the service is stopped, before upstream's preStart,
+      # which exits early.
+      systemd.services.open-webui.preStart = lib.mkBefore ''
+        ${pkgs.python3}/bin/python3 ${./open-webui-gateway-key.py} \
+          /var/lib/open-webui/data/webui.db ${gatewayUrl} \
+          "$CREDENTIALS_DIRECTORY/litellm-master-key"
+      '';
       systemd.services.open-webui.serviceConfig = {
+        LoadCredential = [
+          "litellm-master-key:${config.sinnix.secrets.paths.litellm-master-key}"
+        ];
         DynamicUser = lib.mkForce false;
         User = "open-webui";
         Group = "open-webui";

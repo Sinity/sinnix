@@ -24,7 +24,7 @@ let
     voiceEnabled = false;
   };
 
-  # Local models through LiteLLM; names live in local-models.nix.
+  # Local models through LiteLLM, which requires its master key; names live in local-models.nix.
   localHermes = model: {
     toolsets = [ "hermes-cli" ];
     model = {
@@ -32,7 +32,7 @@ let
       provider = "custom";
       base_url = "http://127.0.0.1:${toString ports.litellm.public}/v1";
     };
-    apiKeyLiteral = "sk-local";
+    apiKeySecret = "litellm-master-key";
   };
 in
 {
