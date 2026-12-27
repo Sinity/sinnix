@@ -1102,7 +1102,11 @@ def fetch_ci(db, repo, full=False):
         prior = []
         for n in range(1, row["run_attempt"]):
             ident = f"ci:{project}:{number}:{n}"
-            if not db.execute("select 1 from runs where id=?", (ident,)).fetchone():
+            if not db.execute(
+                """select 1 from runs where id=?
+                and json_extract(context,'$.status')='completed'""",
+                (ident,),
+            ).fetchone():
                 db.commit()
                 prior.append(github(f"{base}/{number}/attempts/{n}"))
         for previous in prior:

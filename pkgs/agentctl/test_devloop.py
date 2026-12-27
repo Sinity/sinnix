@@ -246,9 +246,11 @@ def test_ci_previous_attempts_and_missing_active_time(db, monkeypatch):
         "html_url": "fixture",
     }
 
+    previous = iter([{"status": "in_progress", "conclusion": None}, {}])
+
     def read(endpoint):
         if endpoint.endswith("/attempts/1"):
-            return {**item, "run_attempt": 1, "conclusion": "failure"}
+            return {**item, "run_attempt": 1, "conclusion": "failure", **next(previous)}
         return {"total_count": 1, "workflow_runs": [item]}
 
     monkeypatch.setattr(flow, "github", read)
