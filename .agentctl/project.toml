@@ -158,6 +158,12 @@ retry_after_reboot = true
 description = "Build the declared workstation configuration without activation"
 exec = ["build-system"]
 
+[operations.compare_candidate]
+retry_after_reboot = true
+description = "Show what a patch or the uncommitted changes alter in both evaluated hosts: derivations, warnings, generated files and chosen option leaves, e.g. -- --worktree --option home.programs.kitty.settings"
+exec = ["python3", "flake/tests/compare-candidate.py"]
+arguments = "required"
+
 [operations.eval_system]
 retry_after_reboot = true
 description = "Measure uncached workstation evaluation with native Nix statistics"
