@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from . import audio, captions, ingest, library, media, pack, review
+from . import audio, captions, hearing, ingest, library, media, pack, review, speech, workers
 from .errors import MediaError
 
 LIBRARY = Path("/realm/library/video/biblioteka")
@@ -46,6 +46,14 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--video", type=Path)
     p.add_argument("--fonts", type=Path)
     p.add_argument("--threads", type=int, default=4)
+    p = add("speak", "Read lines in their speakers' cloned voices on the local GPU.")
+    p.add_argument("script", type=Path, help="JSON with voices (wav, text) and lines (id, start, end, voice, text)")
+    p.add_argument("output", type=Path, help="new directory")
+    p.add_argument("--reuse", type=Path, metavar="FOLDER", help="keep unchanged takes from an earlier result")
+    p.add_argument("--cpu", action="store_true", help="run without the GPU, slowly")
+    p = add("models", "Check the local speech models, or fetch a declared one.")
+    p.add_argument("name", nargs="?")
+    p.add_argument("--fetch", action="store_true")
     p = add("fit", "Place recorded takes on the source clock, or name those that do not fit.")
     p.add_argument("takes", type=Path, help="JSON list of id, start, end and wav")
     p.add_argument("output", type=Path, help="new directory")
@@ -83,6 +91,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--track", type=int, default=0)
     p.add_argument("--seconds", type=int, default=15)
     p.add_argument("--codec", choices=["wav", "opus"], default="wav")
+    p = add("probe", "Test whether audio reaches you: make tones, listen, then give --answer.")
+    p.add_argument("folder", type=Path)
+    p.add_argument("--answer", metavar="LHLH...")
+    p = add("heard", "Say whether a listening record covers this exact file.")
+    p.add_argument("media", type=Path)
+    p.add_argument("record", type=Path)
     p = add("verify", "Check a film against its promised digest, languages and length.")
     p.add_argument("media", type=Path)
     p.add_argument("--languages", type=languages, help="audio languages in order, such as pol,eng")
@@ -110,6 +124,8 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("--languages", type=languages, required=True)
     q.add_argument("--sha256", required=True, help="digest of the file that was reviewed")
     q.add_argument("--captions", type=Path)
+    q.add_argument("--listening", type=Path, metavar="FILE",
+                   help="listening record; new sound without one is shown as unreviewed")
     q.add_argument("--details", type=Path, help="JSON with title, author, kind, poster and more")
     q = lib.add_parser("export", help="copy one edition to a drive and read it back")
     q.add_argument("title_id")
@@ -143,7 +159,7 @@ def _library(args: argparse.Namespace) -> Any:
     details = json.loads(args.details.read_text(encoding="utf-8")) if args.details else None
     return library.publish(root, args.title_id, args.film, edition_id=args.edition, kind=args.kind,
                            label=args.label, languages=args.languages, digest=args.sha256,
-                           captions=args.captions, details=details)
+                           captions=args.captions, details=details, listening=args.listening)
 
 
 def run(args: argparse.Namespace) -> Any:
@@ -156,6 +172,12 @@ def run(args: argparse.Namespace) -> Any:
         case "captions":
             return captions.make_captions(args.script, args.output, video=args.video,
                                           fonts=args.fonts, threads=args.threads)
+        case "speak":
+            return speech.speak(args.script, args.output, reuse=args.reuse, cpu=args.cpu)
+        case "models":
+            if args.fetch and args.name:
+                return workers.fetch(args.name)
+            return workers.status(args.name)
         case "fit":
             return audio.fit(args.takes, args.output, args.duration, max_speed=args.max_speed,
                              max_shift=args.max_shift, min_pause=args.min_pause)
@@ -181,6 +203,14 @@ def run(args: argparse.Namespace) -> Any:
             samples = review.review_audio(args.media, args.output, track=args.track,
                                           seconds=args.seconds, codec=args.codec)
             return {"prepared": str(args.output), "seconds": samples / 24000, "heard": False}
+        case "probe":
+            return (hearing.answer_probe(args.folder, args.answer) if args.answer
+                    else hearing.make_probe(args.folder))
+        case "heard":
+            state = hearing.listening_state(args.media, args.record)
+            if state["status"] != "heard":
+                raise MediaError("Unreviewed sound:\n" + "\n".join(f"  {m}" for m in state["missing"]))
+            return state
         case "verify":
             return pack.verify(args.media, languages=args.languages, duration=args.duration,
                                digest=args.sha256, decode=args.decode)

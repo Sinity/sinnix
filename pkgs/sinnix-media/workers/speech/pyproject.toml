@@ -1,0 +1,23 @@
+[project]
+name = "sinnix-media-speech"
+version = "1"
+description = "Pinned runtime for cloned Polish speech"
+requires-python = "==3.12.*"
+dependencies = [
+  "omnivoice==0.2.1",
+  "torch==2.6.0",
+  "torchaudio==2.6.0",
+  "transformers==5.5.4",
+  "numpy",
+  "soundfile",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# The demo page and the training tools are not used here.
+override-dependencies = [
+  "gradio; sys_platform == 'never'",
+  "tensorboardx; sys_platform == 'never'",
+  "webdataset; sys_platform == 'never'",
+]
