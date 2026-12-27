@@ -716,6 +716,107 @@ attempts before comparing times. A controlled run alone proves no speedup. Use [
 jobs](labd.md) for correctness rehearsals. Builds, checks and copies yield
 to timing runs. Cargo still serializes writers to each target directory.
 
+## Private development timings
+
+Use the `devloop` operation to refresh the local SQLite index. It reads
+the AgentCTL queue event spool, retained monthly histories, attempt
+receipts and devkit's cross-checkout runs.db. A job, its nested xtasks
+and their stages are separate observations. Never add those times.
+Unqueued devkit runs remain visible without a job association.
+
+```sh
+agentctl job start sinnix devloop --wait -- refresh
+agentctl job start sinnix devloop --wait -- history --source agent --limit 5
+```
+
+Agents can pass the same arguments through the declared operation. For
+interactive reads and local export use the same Python 3.14 entry point
+in the checkout. The default database is `$XDG_STATE_HOME/devloop/history.sqlite`
+(with the usual `~/.local/state` fallback). Use `--db PATH` before the verb
+to select a different index. Keep exports, traces and paths private.
+
+```sh
+tool="$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py"
+python3 "$tool" coverage
+python3 "$tool" history --project sinex --status failed
+python3 "$tool" history --task 42
+python3 "$tool" show devkit:17
+python3 "$tool" tests 17
+python3 "$tool" metrics devkit:17
+python3 "$tool" overlap devkit:17
+python3 "$tool" compare devkit:17 devkit:18
+python3 "$tool" --csv query "select project,operation,status,utc,seconds from history where source='devkit' order by started desc limit 20"
+```
+
+`history` returns the latest 30 records by default. Use `--limit -1` for
+all rows. `show` follows a job ID across attempts. A shared revision
+alone never establishes a link. `tests` decodes the native devkit record
+by numeric run ID, including ignored tests and excluding filtered tests.
+`metrics` returns stages in recorded order along with counters. Join
+`metrics.run` or `units.run` to `history.id` in read-only SQL. Inspect
+`sources` for input offsets (run number for devkit) and `gaps` for rejected
+records. A truncated final JSONL line waits for its newline. Refresh again
+after a run completes. The index is derived and can be rebuilt from the
+available inputs. Retention or source removal limits future rebuilds.
+
+Queue estimates use the first attempt's allocation time minus the recorded
+enqueue time. They include wrapper startup and timestamp rounding. Admission
+includes lock waiting and checkout. `seconds` is the recorded duration
+within the source's own boundary. Earlier AgentCTL events often supply only
+an event interval or allocation-to-receipt time under `metrics`. Unknown
+durations remain null. `overlap` finds timed AgentCTL attempts, including
+a containing job when applicable. It cannot see other host work or infer
+causation. Cache counters cover the shared server during xtask, excluding
+prior Cargo startup. Visible Git and path builds before and after the
+first dev profile completion are counted separately.
+
+`compare` prints conditions and suppresses deltas on known mismatches.
+A delta is descriptive. Check identical inputs, cache state, limits,
+revision, completed work and host stalls before drawing conclusions. A
+failed run or a timed-out prefix cannot establish completed throughput.
+
+### Additional inputs
+
+Append paths to `refresh` or use `refresh --files FILE` with one absolute
+path per line. Supply historical Polylogue task, verification and evidence
+JSONL in that order. Run IDs reconcile overlapping receipts. For frozen
+Sinex xtask-history.db files keep each WAL adjacent. The reader copies
+nonempty WAL pairs to temporary storage. It identifies copied invocations
+by start time, checkout, command and arguments. Only use this adapter on
+retired databases. Pass current devkit history through its live read API.
+
+Benchmark inputs include Polylogue result JSON, Sinex metrics.json with
+its environment.json sibling, observations.jsonl, windows.jsonl,
+perfetto.json and latency.json. Pass the individual files. Flight clocks
+are relative. Histogram positions are base-two microsecond buckets.
+Compare cumulative capture windows only in increasing uptime order on
+one process and revision. Historical artifacts themselves stay with
+their producers.
+
+For direct Cargo builds, run the tracer in the project's build environment.
+Use the normal queued operation and warm snapshot when applicable.
+
+```sh
+agentctl job start --snapshot polylogue exec -- python3 "$tool" trace polylogue build --locked -p PACKAGE
+agentctl job start sinnix devloop --wait -- refresh
+```
+
+Trace uses Cargo verbose diagnostics and native timing HTML, preserves
+failure exit codes, and records compact observations under
+`devloop/traces`. Use a Python 3.14 executable. Only pass nonsecret build
+flags. A 50 ms sampler follows Cargo descendants. Linker spans are lower
+bounds between sightings. Short links can be missed. Sampling adds work,
+so use this for diagnosis outside controlled comparisons. Existing Cargo
+timing HTML can be imported directly.
+
+For GitHub Actions use `ci --full OWNER/REPO` on first import and to recover
+late reruns of older workflows. Subsequent `ci OWNER/REPO` reads recent pages
+through a known page and refreshes pending runs. The authenticated gh
+client reads run metadata and separate attempts. GitHub update time is
+only an interval endpoint. Fetch individual job and step durations using
+`ci-steps RUN_ID`, then `metrics RUN_ID`. Concurrent job intervals overlap.
+Only attempts still exposed by the provider are recoverable this way.
+
 ## Worktrees
 
 `agentctl worktree clean` is an explicit request to retire completed,

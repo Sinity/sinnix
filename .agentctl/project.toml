@@ -329,3 +329,8 @@ exec = ["nix", "develop", ".#skwir-prep", "--command", "python3", "scripts/skwir
 [operations.skwir_prepare_test]
 description = "Exercise inspection, matching and proposal refresh on synthetic files"
 exec = ["nix", "develop", ".#skwir-prep", "--command", "python3", "scripts/tests/test_skwir_prepare.py"]
+
+[operations.devloop]
+description = "Refresh or query private development timings and evidence"
+exec = ["python3", "pkgs/agentctl/agentctl/devloop.py"]
+arguments = "required"
