@@ -90,6 +90,53 @@ with tempfile.TemporaryDirectory() as directory:
     (candidate / "share/polylogue/formats.json").unlink()
     expect_refusal(candidate, "lacks")
 
+# Numbers count from a named store. Another store is not an upgrade in place,
+# whichever way its numbers lie, and inside one store none may fall.
+with tempfile.TemporaryDirectory() as directory:
+    base = Path(directory).resolve()
+
+    def stored(name, version, store=None):
+        root = fixture(base / name, version, 1)
+        if store is not None:
+            path = root / "share/polylogue/formats.json"
+            path.write_text(json.dumps(json.loads(path.read_text()) | {"store": store}))
+        return root
+
+    old, older = stored("old", 11), stored("older", 10)
+    first, second = stored("first", 1, "fixture-1"), stored("second", 2, "fixture-1")
+    guard.CURRENT = guard.ROLLBACK = old
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        guard.check("polylogue", first, activate=False)
+    assert output.getvalue().count("NEW STORE") == 2
+    assert "MIGRATION" not in output.getvalue()
+    with (
+        contextlib.redirect_stdout(output),
+        patch.object(guard, "rehearsed", lambda *_: True),
+    ):
+        # An upgrade's receipt does not cover a new store.
+        expect_refusal(first, "rehearsal of its own")
+        for activate in (False, True):
+            try:
+                guard.check("polylogue", older, activate=activate)
+            except ValueError as error:
+                assert "go back in format: inputs" in str(error), error
+            else:
+                raise AssertionError("a format number fell inside one store")
+        # The generation to roll back to is not refused for its lower number.
+        guard.CURRENT, guard.ROLLBACK = old, older
+        guard.check("polylogue", older, activate=True)
+        # Later upgrades inside the new store keep the present rules.
+        guard.CURRENT = guard.ROLLBACK = first
+        guard.check("polylogue", second, activate=True)
+    with contextlib.redirect_stdout(output):
+        expect_refusal(second, "lab rehearsal")
+    for index, wrong in enumerate(("", 1, None, ["fixture-1"])):
+        root = stored(f"wrong-{index}", 1)
+        path = root / "share/polylogue/formats.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"store": wrong}))
+        expect_refusal(root, "invalid product format versions")
+
 # The numbers agree, so only the candidate's own check can tell that its
 # declarations differ from the installed ones.
 with tempfile.TemporaryDirectory() as directory:

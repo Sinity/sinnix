@@ -28,16 +28,18 @@ def vector(root, name):
         data = json.loads(path.read_text())
     except FileNotFoundError:
         return None
+    groups = ("durable", "rebuild")
     if (
         not isinstance(data, dict)
-        or set(data) != {"durable", "rebuild"}
-        or not all(isinstance(group, dict) for group in data.values())
+        or set(data) - {"store"} != set(groups)
+        or not all(isinstance(data[group], dict) for group in groups)
         or not data["durable"]
         or any(
             not key or type(value) is not int or value < 0
-            for group in data.values()
-            for key, value in group.items()
+            for group in groups
+            for key, value in data[group].items()
         )
+        or ("store" in data and (type(data["store"]) is not str or not data["store"]))
     ):
         raise ValueError(f"invalid product format versions at {path}")
     return data
@@ -46,11 +48,25 @@ def vector(root, name):
 def classify(old, new):
     if old is None or new is None:
         return "UNKNOWN"
+    # The numbers count from the named store; without a name, the first one.
+    if old.get("store") != new.get("store"):
+        return "NEW STORE"
     if old["durable"] != new["durable"]:
         return "MIGRATION"
     if old["rebuild"] != new["rebuild"]:
         return "REBUILD"
     return "SAFE"
+
+
+def fallen(old, new):
+    """Durable formats whose number falls inside one store."""
+    if classify(old, new) != "MIGRATION":
+        return []
+    return sorted(
+        key
+        for key, value in new["durable"].items()
+        if value < old["durable"].get(key, 0)
+    )
 
 
 def matches(receipt, deployed, rollback, candidate, now):
@@ -118,7 +134,7 @@ def check(name, root, *, activate):
     deployed = package(CURRENT, name)
     rollback = package(ROLLBACK, name)
     new = vector(candidate, name)
-    requires_lab = False
+    requires_lab = new_store = False
     for role, previous in (("deployed", deployed), ("rollback", rollback)):
         old = vector(previous, name)
         verdict = "SAFE" if previous == candidate else classify(old, new)
@@ -126,8 +142,17 @@ def check(name, root, *, activate):
         if verdict != "SAFE":
             print(f"  {old or 'unknown'} -> {new or 'unknown'}", flush=True)
             requires_lab = True
+            new_store = new_store or verdict == "NEW STORE"
     if candidate != deployed and new is None:
         raise ValueError(f"{name} candidate lacks share/{name}/formats.json")
+    # The live data has the running release's formats. Only the generation that
+    # wrote the older ones may be asked for again.
+    if candidate != rollback and (keys := fallen(vector(deployed, name), new)):
+        raise ValueError(f"{name} would go back in format: {', '.join(keys)}")
+    if activate and new_store:
+        # The upgrade rehearsal converts a copy of the live archive, which a
+        # new store refuses to open. Its receipt proves nothing here.
+        raise ValueError(f"{name} is a new store and needs a rehearsal of its own")
     if activate and requires_lab and not rehearsed(name, deployed, rollback, candidate):
         raise ValueError(
             f"{name} needs a successful lab rehearsal of this transition within 24h"

@@ -85,6 +85,14 @@ rehearsal for activation. These labels describe compatibility and do
 not require separate operator approval. An older binary may be unable
 to read converted data. Verify recovery before switching and preserve
 writes made after the cut if restoring. See the rollback lifetime below.
+NEW STORE means the numbers count from another store: `formats.json` names it
+in its optional `store` key, and a file without the key is the first store.
+A new store refuses the old archive instead of converting it, so an upgrade
+rehearsal cannot cover it and activation refuses it.
+Inside one store a durable number may not fall below the running release's,
+except when the candidate is the system profile's own package.
+An emergency rollback does not depend on these checks: start an older
+generation from the boot menu, or run its `bin/switch-to-configuration`.
 An unchanged package is SAFE even during bootstrap. A changed package must
 export its formats. Switch, test-system and boot check these results before
 changing the profile. Boot checks and snapshots when staging the boot default.
