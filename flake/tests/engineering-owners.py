@@ -2,10 +2,13 @@
 
 import json
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from pathlib import Path
 
@@ -74,6 +77,12 @@ if "--session-id" in sys.argv:
         out.write(json.dumps(record) + "\\n")
 with open(name, "w") as out:
     json.dump([os.environ["BEADS_ACTOR"], sys.argv[1:]], out)
+if name == "keys":
+    import tty
+    tty.setraw(0)
+    with open("keys.in", "wb", buffering=0) as out:
+        while True:
+            out.write(os.read(0, 128))
 print("running " + name, flush=True)
 time.sleep(30)
 """,
@@ -110,11 +119,46 @@ time.sleep(30)
             stderr=subprocess.DEVNULL,
         )
 
+    def check_keys():
+        # Exercise the actual attach path with a Kitty protocol peer. A
+        # direct tmux send-keys would skip the outer keyboard negotiation.
+        run("start", "fixture", "keys", "--interactive", "--harness", "codex")
+        received = checkout / "keys.in"
+        wait_for(received.exists)
+        pid, fd = pty.fork()
+        if not pid:
+            os.chdir(root)
+            termios.tcsetwinsize(0, (35, 120))
+            os.execve(
+                sys.executable,
+                [sys.executable, "-m", "agentctl.cli", "attach", "keys"],
+                dict(env, TERM="xterm-kitty"),
+            )
+        try:
+            output = b""
+            deadline = time.monotonic() + 5
+            while b"\x1b[>1u" not in output:
+                assert time.monotonic() < deadline, output[-400:]
+                if select.select([fd], [], [], 0.1)[0]:
+                    try:
+                        output += os.read(fd, 8192)
+                    except OSError as exc:
+                        raise AssertionError(output[-600:]) from exc
+            typed = b"a\x1b[13;2ub\rc"
+            os.write(fd, typed)
+            wait_for(lambda: received.read_bytes().endswith(b"c"))
+            assert received.read_bytes() == typed
+        finally:
+            os.close(fd)
+            os.waitpid(pid, 0)
+            end("keys")
+
     try:
         assert "Follow fixture guidance" in run("project", "instructions", "fixture")
         # Each completion line is the value, then a tab and its description.
         completions = run("__complete", "start", "").splitlines()
         assert [line.split("\t")[0] for line in completions] == ["fixture"], completions
+        check_keys()
         run("start", "fixture", "one", fail=True)
         run("start", "fixture", "one", "two", "--bead", "example-1", fail=True)
         run("start", "fixture", "bad/name", "--interactive", fail=True)
@@ -183,5 +227,5 @@ time.sleep(30)
             "resume",
         ]
     finally:
-        for n in ("one", "two", "three", "four", "five"):
+        for n in ("one", "two", "three", "four", "five", "keys"):
             end(n)

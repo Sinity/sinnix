@@ -981,6 +981,14 @@ def launch(owner, root, *, selection, brief, harness, model, resume, project):
         "set-option",
         "@scope",
         selection,
+        # Private servers ignore tmux.conf. Kitty needs its own keyboard
+        # protocol, not xterm modifyOtherKeys. Push/pop it on client
+        # attach/detach and preserve Shift+Enter even in a legacy pane.
+        ";", "set-option", "-s", "extended-keys", "on",
+        ";", "set-option", "-as", "terminal-features", ",xterm-kitty:extkeys",
+        ";", "set-option", "-as", "terminal-overrides",
+        r",xterm-kitty:Eneks=\E[>1u:Dseks=\E[<u",
+        ";", "bind-key", "-n", "S-Enter", "send-keys", "-l", "\x1b[13;2u",
     ]
     submitted = time.time()
     subprocess.run(cmd, check=True)

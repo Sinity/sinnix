@@ -24,6 +24,8 @@ agentctl watch archive
 agentctl attach archive
 ```
 
+In Kitty, Shift+Enter inserts a newline in the attached Claude or Codex
+prompt. Enter submits it. The private tmux server negotiates this on attach.
 Detach with Ctrl-b then d. The owner runs in its own user service, so
 the launching terminal can close immediately after startup. An interactive
 launch or a resume without a new brief stays open until you exit its CLI.

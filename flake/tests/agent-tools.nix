@@ -1336,6 +1336,7 @@ in
           ''
             ${pkgs.bash}/bin/bash ${../../flake/tests/agent-definitions.sh} ${../../dots/claude/agents}
             export PYTHONPATH="${sinnixScriptRegistry.packageSet.agentctl}/${pkgs.python3.sitePackages}:${sinnixScriptRegistry.packageSet.sinnix-lib}/${pkgs.python3.sitePackages}"
+            export TERMINFO_DIRS="${pkgs.kitty.terminfo}/share/terminfo:"
             ${pkgs.python3}/bin/python ${./engineering-owners.py}
             touch "$out"
           '';
