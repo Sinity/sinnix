@@ -71,6 +71,7 @@ let
       command = "mcp-lynchpin";
       # Mixed routers stay change at the tool grain. These action contracts are
       # documented reads and are admitted through mcp.call without mcp.change.
+      # Lynchpin's `confidence` and `media` can start a refresh, so they are not here.
       gatewayReadOnlyRoutes =
         readActions "lynchpin_project" [
           "campaign_evidence"
@@ -84,12 +85,10 @@ let
         ]
         ++ readActions "lynchpin_evidence" [
           "coverage"
-          "confidence"
         ]
         ++ readActions "lynchpin_personal" [
           "phone"
           "health"
-          "media"
           "reports"
         ]
         ++ readActions "lynchpin_machine" [

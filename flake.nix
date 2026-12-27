@@ -98,9 +98,8 @@
     };
 
     lynchpin = {
-      url = "github:Sinity/sinity-lynchpin/aba21175b5a1098bd2afc58a272adfb89190dc47";
+      url = "github:Sinity/sinity-lynchpin/da4df7993d50a0a0d60cf1739d23a4c577a3c207";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgsRepomix.follows = "nixpkgs";
     };
 
     # The non-flake phone app is sourced from GitHub; flake/scripts.nix calls its pkg.nix.

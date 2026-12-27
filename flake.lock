@@ -740,23 +740,20 @@
         "flake-utils": "flake-utils_2",
         "nixpkgs": [
           "nixpkgs"
-        ],
-        "nixpkgsRepomix": [
-          "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1796909511,
-        "narHash": "sha256-5/4HHSl1+lqocX5xTM2KRE2UxQLsOVgG6PaXwYfHqUA=",
+        "lastModified": 1798399215,
+        "narHash": "sha256-DFlzJHkHAVaS+ZwBxMGhpcykPGOIjF/62noRSDVjoGw=",
         "owner": "Sinity",
         "repo": "sinity-lynchpin",
-        "rev": "aba21175b5a1098bd2afc58a272adfb89190dc47",
+        "rev": "da4df7993d50a0a0d60cf1739d23a4c577a3c207",
         "type": "github"
       },
       "original": {
         "owner": "Sinity",
         "repo": "sinity-lynchpin",
-        "rev": "aba21175b5a1098bd2afc58a272adfb89190dc47",
+        "rev": "da4df7993d50a0a0d60cf1739d23a4c577a3c207",
         "type": "github"
       }
     },
