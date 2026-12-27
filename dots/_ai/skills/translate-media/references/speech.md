@@ -31,6 +31,11 @@ sinnix media speak script.json takes-1
 sinnix media speak script.json takes-2 --reuse takes-1   # only changed lines
 ```
 
+`takes.json` marks some lines with `listen_first`: a cut ending, or a short sound
+standing apart from the words. Hear those places first, then hear everything. About
+one good line in six is marked, and wrong or missing words are never marked. An
+unmarked line is not a checked line.
+
 `script.json` holds `voices` (`wav`, `text`) and `lines` (`id`, `start`, `end`,
 `voice`, `text`, optional `seed` and `duration`).
 

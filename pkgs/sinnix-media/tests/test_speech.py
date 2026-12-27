@@ -107,3 +107,34 @@ def test_a_guessed_probe_fails_and_cannot_be_retried(tmp_path):
         hearing.answer_probe(tmp_path / "probe", wrong)
     with pytest.raises(MediaError, match="already answered"):
         hearing.answer_probe(tmp_path / "probe", _tones(tmp_path))
+
+
+def spoken(*parts):
+    """Voiced pieces with a soft end, as (seconds, silence after)."""
+    out = [np.zeros(2400)]
+    for seconds, silence in parts:
+        clock = np.arange(round(seconds * 24000)) / 24000
+        fall = np.minimum(1, np.minimum(clock / 0.02, clock[::-1] / 0.15))
+        out += [0.3 * np.sin(2 * np.pi * 160 * clock) * fall, np.zeros(round(silence * 24000))]
+    return np.concatenate(out)
+
+
+@pytest.mark.parametrize("sound, why", [
+    (spoken((1.5, 0.2), (1.2, 0.3)), []),
+    (spoken((1.5, 0.3))[: -round(0.45 * 24000)], ["ends while"]),
+    (spoken((1.5, 0.3), (0.1, 0.05)), ["after the words"]),
+    (spoken((0.1, 0.3), (1.5, 0.3)), ["before the words"]),
+    (np.zeros(24000), ["silent"]),
+])
+def test_a_take_shaped_like_a_defect_is_pointed_at(tmp_path, sound, why):
+    sf.write(tmp_path / "take.wav", sound, 24000)
+    found = hearing.listen_first(tmp_path / "take.wav")
+    assert len(found) == len(why) and all(w in row["why"] for w, row in zip(why, found))
+
+
+def test_takes_name_the_lines_to_hear_first_and_stay_unreviewed(studio):
+    _, _, speak, folder = studio
+    record = speak("one")
+    takes = json.loads((folder / "one" / "takes.json").read_text())
+    assert [row["listen_first"][0]["why"] for row in takes] == ["the file ends while the voice is still loud"] * 2
+    assert record["listen_first"] == [1, 2] and record["sound"] == "unreviewed"
