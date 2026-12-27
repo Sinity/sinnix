@@ -372,6 +372,7 @@
         # test_second_execution_with_same_token_is_a_noop_duplicate (1
         # failed, 46 passed); reverted after confirming red.
         sinnix-phone-dispatcher-suite = suite suiteSpecs.sinnix-phone-dispatcher;
+        sinnix-media-suite = suite suiteSpecs.sinnix-media;
 
         # Provably fails when: the project-path sandbox stops rejecting a
         # path that resolves outside the project root (e.g. via a symlink).

@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from .errors import MediaError
+from .hearing import listening_state
 from .media import sha256
 from .pack import verify
 
@@ -143,13 +144,17 @@ def default_edition(title: dict[str, Any]) -> dict[str, Any]:
     return min(title["editions"], key=lambda e: PREFERENCE[e["kind"]])
 
 
+def _unheard(edition: dict[str, Any]) -> str:
+    return " · nieodsłuchane" if edition.get("listening", {}).get("status") == "unreviewed" else ""
+
+
 def viewer_rows(root: Path, manifest: dict[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for title in manifest["titles"]:
         first = title["editions"][0]
         versions = [{
             "key": e["key"], "kind": e["kind"], "src": quote(e["file"]), "duration": e["duration"],
-            "label": e["label"], "resolution": e["resolution"], "size": f"{e['bytes'] / 1e9:.2f} GB",
+            "label": e["label"] + _unheard(e), "resolution": e["resolution"], "size": f"{e['bytes'] / 1e9:.2f} GB",
             "captions": (inside(root, e["captions"]).read_text(encoding="utf-8-sig")
                          if e.get("captions") else None),
         } for e in title["editions"]]
@@ -266,7 +271,7 @@ def clone(source: Path, target: Path) -> str:
 
 def publish(root: Path, title_id: str, film: Path, *, edition_id: str, kind: str, label: str,
             languages: list[str], digest: str, captions: Path | None = None,
-            details: dict[str, Any] | None = None) -> dict[str, Any]:
+            details: dict[str, Any] | None = None, listening: Path | None = None) -> dict[str, Any]:
     """Add a reviewed file as an edition, or as the new rendition of one."""
     if kind not in PREFERENCE or not IDENTITY.fullmatch(edition_id) or not IDENTITY.fullmatch(title_id):
         raise MediaError("Invalid title id, edition id or kind.")
@@ -291,6 +296,8 @@ def publish(root: Path, title_id: str, film: Path, *, edition_id: str, kind: str
                "sha256": digest, "bytes": facts["bytes"], "duration": facts["duration"],
                "resolution": "4K" if picture["height"] >= 2160 else f"{picture['height']}p",
                "frame_rate": picture["frame_rate"], "languages": languages}
+        if kind != "original":
+            row["listening"] = listening_state(film, listening)
         if captions:
             row["captions"] = f"{folder}/{sha256(captions)[:12]}.vtt"
             if not inside(root, row["captions"]).is_file():
