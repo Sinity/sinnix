@@ -109,7 +109,9 @@ mkFeatureModule {
             # the cache sat at its limit and evicted what the next build
             # needed. At 16G, with Sinex, Polylogue and common building in
             # many worktrees, it sat full at a 71% hit rate (2026-12-20).
-            SCCACHE_CACHE_SIZE = "64G";
+            # At 64G the last 16G were entries unused for over 3.7 days, on a
+            # drive that ran short of space (2026-12-27).
+            SCCACHE_CACHE_SIZE = "48G";
             # Temporary files beside the cache, on the same filesystem.
             TMPDIR = "${sccacheDir}-tmp";
             # glibc keeps a heap arena per busy thread and rarely returns
