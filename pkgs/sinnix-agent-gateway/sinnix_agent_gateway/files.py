@@ -16,6 +16,7 @@ from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.lock import flock
 
 from .config import GatewayConfig
+from .digests import sha256_of as _sha256
 
 
 class FileError(ValueError):
@@ -29,14 +30,6 @@ _SECRET_ROOTS = (
     Path.home() / ".gnupg",
     Path.home() / ".config" / "age",
 )
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1_048_576), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def move_source_refusal(source: Path, destination: Path) -> str | None:

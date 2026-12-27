@@ -27,6 +27,7 @@ from ..locators import (
     proc_row,
     proc_snapshot,
     process_ref,
+    unit_ref,
 )
 from ..redaction import redact, redact_env
 from ..results import ProtocolError
@@ -97,7 +98,7 @@ def _unit_ref(unit: str | None, cgroup: str) -> str | None:
     scope: UnitScope = (
         "user" if "/user.slice/" in cgroup or cgroup.startswith("/user") else "system"
     )
-    return f"sinnix://machine/units/{scope}/{unit}"
+    return unit_ref(scope, unit)
 
 
 def _row(raw: dict[str, Any], *, boot: float, with_cmdline: bool) -> ProcessRow:

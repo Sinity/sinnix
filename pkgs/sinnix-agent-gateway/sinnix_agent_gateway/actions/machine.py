@@ -15,7 +15,7 @@ from ..action import (
     RequestControls,
 )
 from ..contracts import VerbFamily
-from ..locators import UNIT_REF_PREFIX, UnitLocator, UnitScope
+from ..locators import UnitLocator, UnitScope, unit_ref
 from ..owner_execution import (
     EnvironmentProfile,
     ExecutionProfile,
@@ -355,7 +355,7 @@ def _units_list(runtime: Runtime, inp: UnitsListInput) -> UnitsListing:
         raise ProtocolError("owner_failed", "systemctl returned malformed JSON")
     units = [
         UnitRow(
-            ref=f"{UNIT_REF_PREFIX}{inp.scope}/{row['unit']}",
+            ref=unit_ref(inp.scope, row["unit"]),
             unit=row["unit"],
             scope=inp.scope,
             load=row.get("load"),

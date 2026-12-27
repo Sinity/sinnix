@@ -24,6 +24,7 @@ from ..locators import (
     JobLocator,
     ProjectLocator,
     project_ref,
+    unit_ref,
 )
 from ..results import ProtocolError
 from ..schemas import GatewayModel
@@ -160,7 +161,7 @@ def _legacy_target(
         return ref, {"revision": condition.revision}
     if isinstance(condition, UnitState):
         return (
-            f"sinnix://machine/units/{condition.manager}/{condition.unit}",
+            unit_ref(condition.manager, condition.unit),
             {"state": condition.state},
         )
     if isinstance(condition, FileHash):

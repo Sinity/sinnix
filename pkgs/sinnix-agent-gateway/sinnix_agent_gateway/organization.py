@@ -16,19 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import ArtifactService
+from .digests import sha256_of as _sha256
 from .files import FileError, HostFileService, move_source_refusal, rename_noreplace
 
 
 class OrganizationError(ValueError):
     pass
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1_048_576), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def canonical_digest(value: dict[str, Any]) -> str:

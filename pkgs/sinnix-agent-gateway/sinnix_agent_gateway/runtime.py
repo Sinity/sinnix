@@ -24,7 +24,7 @@ from .desktop import DesktopService
 from .events import EventCursorError, NormalizedEventService
 from .execution import LocalJobs
 from .files import HostFileService
-from .locators import decode_file_ref
+from .locators import decode_file_ref, unit_from_segment
 from .mcp_broker import McpBrokerService
 from .observe import ObserveService
 from .owner_execution import OwnerDiagnosticError
@@ -440,8 +440,9 @@ class Runtime:
         manager = values["manager"]
         if manager not in {"user", "system"}:
             raise ProtocolError("invalid_request", f"unknown unit manager {manager}")
+        unit = unit_from_segment(values["unit"])
         shown = _unit_show(
-            self, values["unit"], manager, ("LoadState", "ActiveState", "SubState")
+            self, unit, manager, ("LoadState", "ActiveState", "SubState")
         )
         load = shown.get("LoadState")
         active = shown.get("ActiveState")
@@ -450,7 +451,7 @@ class Runtime:
                 "unavailable", "systemctl show returned no unit state"
             )
         return {
-            "unit": values["unit"],
+            "unit": unit,
             "manager": manager,
             "load": load,
             "present": load != "not-found",

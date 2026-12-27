@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
 from sinnix_agent_gateway.config import GatewayConfig
+from sinnix_agent_gateway.digests import sha256_of
 from sinnix_agent_gateway.files import FileError, HostFileService
 
 
@@ -309,3 +311,11 @@ def test_copy_preserves_a_destination_created_during_source_open(
     assert destination.stat().st_ino == expected_inode
     assert source.read_bytes() == b"source evidence"
     assert not list(tmp_path.glob(".copy-*"))
+
+
+@pytest.mark.parametrize("size", [0, 5, 3 * 1024 * 1024 + 7])
+def test_file_digest_matches_the_bytes(tmp_path: Path, size: int) -> None:
+    content = bytes(range(256)) * (size // 256) + b"\x00\xff" * (size % 256 // 2)
+    target = tmp_path / "content"
+    target.write_bytes(content)
+    assert sha256_of(target) == hashlib.sha256(content).hexdigest()

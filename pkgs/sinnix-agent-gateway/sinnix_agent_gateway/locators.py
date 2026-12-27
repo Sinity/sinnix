@@ -648,13 +648,31 @@ MCP_TOOL_REF_PREFIX = "sinnix://mcp/"
 UnitScope = Literal["user", "system"]
 
 
+def unit_ref(scope: UnitScope, unit: str) -> str:
+    """The canonical ref of a unit.
+
+    systemd escapes characters such as ``-`` in a path as ``\\x2d``, and
+    references refuse backslashes. Unit names never contain ``~``, so it
+    stands for the backslash.
+    """
+    return f"{UNIT_REF_PREFIX}{scope}/" + unit.replace("\\", "~")
+
+
+def unit_from_segment(segment: str) -> str:
+    """The native unit name behind a unit ref's last segment."""
+    return segment.replace("~", "\\")
+
+
 class UnitLocator(GatewayModel):
     """A systemd unit by canonical ref or by name and manager scope."""
 
     ref: str | None = Field(
         default=None,
         pattern=r"^sinnix://machine/units/(user|system)/[^/]{1,256}$",
-        description="Canonical unit ref: sinnix://machine/units/<user|system>/<unit>.",
+        description=(
+            "Canonical unit ref: sinnix://machine/units/<user|system>/<unit>, "
+            "with ~ for each backslash in the unit name."
+        ),
     )
     name: str | None = Field(
         default=None,
@@ -674,11 +692,11 @@ class UnitLocator(GatewayModel):
         """Return ``(unit, scope, canonical_ref)`` without touching systemd."""
         if self.ref is not None:
             scope, _, unit = self.ref[len(UNIT_REF_PREFIX) :].partition("/")
-            return unit, scope, self.ref  # type: ignore[return-value]
+            return unit_from_segment(unit), scope, self.ref  # type: ignore[return-value]
         unit = self.name or ""
         if "." not in unit:
             unit = f"{unit}.service"
-        return unit, self.scope, f"{UNIT_REF_PREFIX}{self.scope}/{unit}"
+        return unit, self.scope, unit_ref(self.scope, unit)
 
 
 def process_ref(pid: int, start_ticks: int) -> str:

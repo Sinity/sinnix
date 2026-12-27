@@ -171,6 +171,33 @@ def test_unit_locator_forms() -> None:
     )
 
 
+def test_escaped_unit_name_survives_every_reference(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from sinnix_agent_gateway.actions.processes import _unit_ref
+    from sinnix_agent_gateway.actions.waits import UnitState, _legacy_target
+    from sinnix_agent_gateway.refs import SinnixRef
+
+    native = r"home-example-go\x2dbuild.mount"
+    monkeypatch.setitem(UNITS[2], "unit", native)
+    runtime = make_runtime(tmp_path)
+    row = call(runtime, "machine.units.list", {"scope": "system"})["data"]["units"][2]
+    ref = row["ref"]
+    assert row["unit"] == native
+    assert UnitLocator(name=native, scope="system").resolve() == (native, "system", ref)
+    assert UnitLocator(ref=ref).resolve() == (native, "system", ref)
+    assert _unit_ref(native, "/system.slice/example") == ref
+    waited = UnitState(manager="system", unit=native, state="active")
+    assert _legacy_target(runtime, waited)[0] == ref
+
+    manager, segment = SinnixRef.parse(ref).segments[-2:]
+    view = runtime._unit_view({"manager": manager, "unit": segment})
+    assert view["unit"] == native and view["present"]
+    target = {"target": {"ref": ref}}
+    assert call(runtime, "machine.units.get", target)["data"]["unit"] == native
+    assert call(runtime, "machine.units.logs", target)["data"]["entries"]
+
+
 def test_units_list_get_logs(tmp_path: Path) -> None:
     runtime = make_runtime(tmp_path)
     listing = call(

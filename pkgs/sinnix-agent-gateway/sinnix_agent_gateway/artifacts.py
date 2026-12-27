@@ -14,6 +14,7 @@ from sinnix_lib.atomic import atomic_publish
 
 from .config import GatewayConfig
 from .contracts import PRINCIPAL
+from .digests import sha256_of as _sha256
 from .owner_execution import ExecutionResult
 from .payloads import retain_json
 from .redaction import redact
@@ -21,14 +22,6 @@ from .redaction import redact
 
 class ArtifactError(ValueError):
     pass
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1_048_576), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _snapshot(source: Path, destination: Path) -> tuple[int, str]:

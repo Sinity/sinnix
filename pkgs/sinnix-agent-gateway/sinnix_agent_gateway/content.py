@@ -9,7 +9,6 @@ described only in the structured envelope: some MCP clients materialize even a
 from __future__ import annotations
 
 import base64
-import hashlib
 import mimetypes
 import subprocess
 import tempfile
@@ -22,6 +21,7 @@ from mcp.types import (
 )
 from pydantic import Field
 
+from .digests import sha256_of
 from .schemas import GatewayModel
 
 INLINE_IMAGE_BYTES = 4 * 1024 * 1024
@@ -76,14 +76,6 @@ def is_text(media_type: str) -> bool:
         "application/x-shellscript",
         "inode/x-empty",
     }
-
-
-def sha256_of(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1_048_576), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def attach(
