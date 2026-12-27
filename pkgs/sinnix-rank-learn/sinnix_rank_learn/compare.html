@@ -25,7 +25,12 @@ main { overflow: auto; min-height: 0; }
 [hidden] { display: none !important; }
 
 /* Compare */
-#compare { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; overflow: hidden; }
+#compare { display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100%; overflow: hidden; }
+#questions { justify-content: center; padding-top: 0.5rem; }
+#questions:empty { padding: 0; }
+#questions a { color: var(--quiet); padding: 0.25rem 1rem; text-decoration: none; border-bottom: 2px solid transparent; }
+#questions a:hover { color: var(--ink); }
+#questions a[aria-current=page] { color: var(--ink); border-color: var(--mat); }
 #ask { margin: 0; padding: 0.875rem 1.25rem 0.625rem; text-align: center; font-size: 1.125rem; font-weight: 400; }
 #pair { display: grid; grid-template: minmax(0, 1fr) / 1fr 1fr; gap: 0.875rem; padding: 0 0.875rem 0.875rem; min-height: 0; }
 .side { grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; padding: 0; border: 0; display: grid; place-items: center; border-radius: 0; }
@@ -36,10 +41,24 @@ main { overflow: auto; min-height: 0; }
 .side.passed img, .side.passed .text { opacity: .35; }
 .text { background: var(--panel); border: 5px solid transparent; padding: 6vh 4vw; width: 100%; max-height: 100%; overflow: auto; text-align: left; font: 1.625rem/1.4 var(--serif); }
 .text p { font-size: 1.125rem; color: var(--quiet); }
-#pair.one { grid-template-columns: 1fr; padding: 0; gap: 0; }
+/* An item with its name below. Thumbnails are small files, so they are
+   scaled up to the space instead of sitting in it at their own size. */
+.with { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.with .side img { width: 100%; height: 100%; }
+.label { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; padding: 0.375rem 5px 0; }
+.label b { font: 400 1.375rem/1.25 var(--serif); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.label .from { color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label .tools { grid-column: 2; grid-row: 1 / span 2; margin: 0; white-space: nowrap; }
+.number { color: var(--quiet); margin-right: 0.5rem; }
+#pair.many { grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); }
+#pair.many .label { grid-template-columns: minmax(0, 1fr); }
+#pair.many .label b { font-size: 1.0625rem; -webkit-line-clamp: 1; }
+#pair.many .label .tools { grid-column: 1; grid-row: auto; margin-left: -0.75rem; }
+#pair.one { grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0; gap: 0; }
+#pair.one .label { display: none; }
 #pair.one .side img { width: 100%; height: 100%; object-fit: cover; border: 0; max-height: none; }
 #pair.one .away { display: none; }
-#compare.full #ask { display: none; }
+#compare.full #ask, #compare.full #questions { display: none; }
 #compare.full { grid-template-rows: minmax(0, 1fr); }
 
 /* The strip */
@@ -83,7 +102,10 @@ figcaption a { color: inherit; }
 .case span { max-width: 11.25rem; }
 @media (max-width: 760px) {
   #pair { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  #pair.many { grid-template: repeat(3, minmax(0, 1fr)) / 1fr 1fr; }
   #pair.one { grid-template-rows: 1fr; }
+  .label { grid-template-columns: minmax(0, 1fr); }
+  .label .tools { grid-column: 1; grid-row: auto; margin-left: -0.75rem; }
   kbd, #ticks { display: none; }
   .page { padding: 1.5rem 1rem 3.75rem; }
 }
@@ -92,6 +114,7 @@ figcaption a { color: inherit; }
 <body>
 <main>
   <section id="compare" aria-label="Compare">
+    <nav id="questions" aria-label="Question"></nav>
     <h1 id="ask"></h1>
     <div id="pair"></div>
   </section>
@@ -116,7 +139,7 @@ figcaption a { color: inherit; }
 <script>
 const CONFIG = __CONFIG_JSON__;
 const $ = id => document.getElementById(id);
-let pair = null, busy = false, over = false, shownAt = 0, looking = 0, view = "compare";
+let cards = null, opened = new Set(), busy = false, over = false, shownAt = 0, looking = 0, view = "compare";
 
 function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -134,7 +157,7 @@ function fail(message) {
 }
 async function call(path, body) {
   const options = body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
-  const reply = await fetch(path, options);
+  const reply = await fetch(CONFIG.base + path, options);
   const data = await reply.json();
   if (!reply.ok) throw new Error(data.error || "HTTP " + reply.status);
   return data;
@@ -143,42 +166,61 @@ const newId = () => self.crypto && crypto.randomUUID ? crypto.randomUUID()
   : "c-" + Date.now() + "-" + Math.random().toString(16).slice(2);
 
 // Compare
-function face(item, side) {
+function face(item, i) {
+  const many = cards.length > 2, side = many ? "number " + (i + 1) : ["left", "right"][i];
   const inside = item.src
     ? h("img", {src: item.src, alt: side + " picture", draggable: "false"})
     : h("div", {class: "text"}, item.label, item.description ? h("p", {}, item.description) : null);
   // The title is left out for pictures: a name or a maker can sway the pick.
-  return h("button", {class: "side", "aria-label": item.src ? "Pick the " + side + " picture" : "Pick " + item.label,
-                      onclick: () => pick(side)}, inside);
+  // Where the picture does not say what the item is, the name stands below it.
+  const said = item.caption;
+  const button = h("button", {class: "side", "aria-label": item.src && !said ? "Pick the " + side + " picture" : "Pick " + item.label,
+                      onclick: () => pick(i)}, inside);
+  if (!said && !many) return button;
+  const {by, about, link} = said || {};
+  return h("div", {class: "with"}, button, h("div", {class: "label"},
+    h("b", {title: item.label}, many ? h("span", {class: "number"}, String(i + 1)) : null, item.label),
+    h("span", {class: "from"}, [by, about].filter(Boolean).join(", ")),
+    h("span", {class: "tools"},
+      link ? h("a", {class: "act", href: link, target: "_blank", rel: "noreferrer",
+        onclick: () => opened.add(item.id)}, "Watch", many ? null : h("kbd", {}, "[]"[i])) : null,
+      CONFIG.unknown ? h("button", {onclick: () => unknown(i)}, "Don't know it", many ? null : h("kbd", {}, "NM"[i])) : null)));
 }
 function look(which) {
   looking = which;
   $("pair").classList.toggle("one", which > 0);
   $("compare").classList.toggle("full", which > 0);
   [...$("pair").children].forEach((side, i) => side.classList.toggle("away", which > 0 && i !== which - 1));
-  $("look").firstChild.textContent = ["Fill screen", "Show the other", "Show both"][which];
+  const all = $("pair").children.length;
+  $("look").firstChild.textContent = !which ? "Fill screen" : which < all ? `Show the ${all > 2 ? "next" : "other"}` : `Show ${all > 2 ? "all" : "both"}`;
 }
 function show(payload) {
   const s = payload.status;
-  $("ask").textContent = s.question;
+  $("ask").textContent = s.question + (payload.cards && payload.cards.length > 2 ? " Pick the best of these." : "");
   document.title = "Compare: " + s.domain;
   const round = s.this_sitting % s.needed, full = s.this_sitting > 0 && round === 0;
   $("ticks").replaceChildren(...Array.from({length: s.needed}, (_, i) => h("i", {class: full || i < round ? "on" : ""})));
-  $("note").textContent = s.comparisons < s.needed
+  $("note").textContent = s.to_cover
+    ? `First look: ${s.to_cover} ${CONFIG.noun}${s.to_cover === 1 ? "" : "s"} not shown yet`
+    : s.comparisons < s.needed
     ? `${s.comparisons} of ${s.needed} answers before anything can be said`
     : `${s.this_sitting} this sitting, ${s.comparisons} in all`;
   $("undo").disabled = !s.can_undo;
   $("redo").disabled = !s.can_redo;
-  if (payload.done || !payload.pair) {
+  if (payload.done || !payload.cards) {
     over = true;
-    pair = null;
+    cards = null;
+    $("pair").classList.remove("many");
     $("ask").textContent = "";
     $("pair").replaceChildren(h("div", {class: "text"}, `${s.this_sitting} answers saved. You can close this page.`));
     return;
   }
-  pair = payload.pair;
-  $("pair").replaceChildren(face(pair.a, "left"), face(pair.b, "right"));
-  $("look").hidden = !(pair.a.src || pair.b.src);
+  cards = payload.cards;
+  opened = new Set();
+  $("pair").classList.toggle("many", cards.length > 2);
+  $("pair").replaceChildren(...cards.map(face));
+  $("tie").disabled = cards.length > 2;
+  $("look").hidden = !cards.some(card => card.src);
   look(0);
   shownAt = performance.now();
   (payload.preload || []).forEach(url => { new Image().src = url; });
@@ -190,32 +232,41 @@ async function act(path, body) {
   catch (error) { fail(error.message + ". Nothing was saved."); document.querySelectorAll(".side").forEach(e => e.classList.remove("picked", "passed")); }
   finally { busy = false; }
 }
+const ids = () => cards.map(card => card.id);
 function answer(winner) {
-  return pair && act("/answer", {id: newId(), set: [pair.a.id, pair.b.id], winner, took_ms: Math.round(performance.now() - shownAt)});
+  return cards && act("/answer", {id: newId(), set: ids(), winner, opened: [...opened], took_ms: Math.round(performance.now() - shownAt)});
 }
-function pick(side) {
-  if (!pair || busy) return;
-  const [left, right] = $("pair").children;
-  (side === "left" ? left : right).classList.add("picked");
-  (side === "left" ? right : left).classList.add("passed");
-  return answer(side === "left" ? pair.a.id : pair.b.id);
+function pick(i) {
+  if (!cards || busy || i >= cards.length) return;
+  $("pair").querySelectorAll(".side").forEach((side, k) => side.classList.add(k === i ? "picked" : "passed"));
+  return answer(cards[i].id);
+}
+function unknown(i) {
+  return CONFIG.unknown && cards && act("/unknown", {id: newId(), set: ids(), which: [cards[i].id]});
+}
+function watch(i) {
+  const link = $("pair").children[i].querySelector("a.act");
+  if (link) link.click();
 }
 
 // Discover
 const GROUPS = {
+  not_known: ["You said you do not know these", "No question asks about them. Watch one, then compare it to bring it back."],
   likely: ["Likely to suit you", "Not judged yet, and the model expects you to like them."],
   unsure: ["Worth asking about", "Your answer about one of these would teach the model most."],
   different: ["Unlike anything you have judged", "Far from what you have seen here, whatever the model thinks."],
   favourites: ["Your favourites so far", "Judged by you and most surely liked."],
 };
 function frame(card, group) {
-  const command = card.file && "sinnix-wallpaper import " + (/^[\w./-]+$/.test(card.file) ? card.file : "'" + card.file.replaceAll("'", "'\\''") + "'");
+  const command = CONFIG.noun === "picture" && card.file && "sinnix-wallpaper import " + (/^[\w./-]+$/.test(card.file) ? card.file : "'" + card.file.replaceAll("'", "'\\''") + "'");
   const ask = () => { open("compare"); act("/ask", {id: card.id}); };
   return h("figure", {},
     card.src ? h("button", {class: "frame", "aria-label": "Compare " + card.label, onclick: ask},
       h("img", {src: card.src + "?small", alt: card.label, loading: "lazy"})) : null,
     h("figcaption", {},
       h("div", {class: "name", title: card.label}, card.label),
+      card.caption ? h("div", {class: "from"}, card.caption.by || "",
+        card.caption.link ? h("a", {class: "act", href: card.caption.link, target: "_blank", rel: "noreferrer"}, "Watch") : null) : null,
       card.licence ? h("div", {class: "from"}, card.licence + ", ",
         h("a", {href: card.page, target: "_blank", rel: "noreferrer"}, "source page")) : null,
       h("div", {class: "tools"},
@@ -230,7 +281,7 @@ async function discover() {
   const box = $("discover");
   box.replaceChildren(h("p", {class: "status"}, "Choosing…"));
   const found = await call("/discover");
-  const files = Object.values(found.groups).flat().some(card => card.file);
+  const files = CONFIG.noun === "picture" && Object.values(found.groups).flat().some(card => card.file);
   const safe = files ? " Nothing here changes your desktop." : "";
   box.replaceChildren(
     h("h1", {}, found.personal ? "Suggestions from your choices" : "A varied start"),
@@ -238,7 +289,7 @@ async function discover() {
       ? `From ${found.choices} choices. ${found.unjudged ? `${found.unjudged} items are not judged yet.` : "Every item has been judged. Add more to get suggestions."}${safe}`
       : `${found.choices} of ${found.needed} answers are in, too few to say what you like. These are chosen to differ from each other.${safe}`),
     ...Object.entries(found.groups).filter(([, cards]) => cards.length).flatMap(([name, cards]) => [
-      ...(found.personal ? [h("h2", {}, GROUPS[name][0]), h("p", {class: "lead"}, GROUPS[name][1])] : []),
+      ...(found.personal || name === "not_known" ? [h("h2", {}, GROUPS[name][0]), h("p", {class: "lead"}, GROUPS[name][1])] : []),
       h("div", {class: "wall"}, ...cards.map(card => frame(card, name)))]));
 }
 
@@ -279,14 +330,19 @@ function open(name) {
 }
 document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => open(b.dataset.view)));
 $("tie").onclick = () => answer(null);
-$("skip").onclick = () => pair && act("/skip", {id: newId(), set: [pair.a.id, pair.b.id]});
+$("skip").onclick = () => cards && act("/skip", {id: newId(), set: ids()});
 $("undo").onclick = () => act("/undo", {});
 $("redo").onclick = () => act("/redo", {});
-$("look").onclick = () => look((looking + 1) % 3);
+$("look").onclick = () => look((looking + 1) % ($("pair").children.length + 1));
+if (CONFIG.questions.length > 1) $("questions").replaceChildren(...CONFIG.questions.map(q =>
+  h("a", {href: q.href, "aria-current": q.here ? "page" : null}, q.name)));
 document.addEventListener("keydown", event => {
   if (view !== "compare" || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
   const key = event.key.toLowerCase();
-  const run = {arrowleft: () => pick("left"), arrowright: () => pick("right"), 1: () => pick("left"), 2: () => pick("right"),
+  if (/^[1-9]$/.test(key)) { event.preventDefault(); pick(Number(key) - 1); return; }
+  const two = cards && cards.length === 2 && {arrowleft: () => pick(0), arrowright: () => pick(1),
+    "[": () => watch(0), "]": () => watch(1), n: () => unknown(0), m: () => unknown(1)};
+  const run = {...two,
     t: () => $("tie").click(), d: () => $("tie").click(), s: () => $("skip").click(), u: () => $("undo").click(),
     r: () => $("redo").click(), " ": () => $("look").click(), escape: () => look(0)}[key];
   if (run) { event.preventDefault(); run(); }

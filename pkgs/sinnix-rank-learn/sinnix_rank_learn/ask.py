@@ -2,6 +2,8 @@
 
 Each question belongs to one arm, recorded with the answer:
 
+- `cover`: several items not shown before, the best of them to be picked. Only
+  in domains that ask for it, and first.
 - `random`: two items drawn evenly. The only unbiased test of a model.
 - `learn`: the pair whose answer should say most about what is liked.
 - `discover`: an unjudged item that may be liked, against a known favourite.
@@ -34,10 +36,14 @@ class Asker:
         families: dict[str, str],
         rng: random.Random,
         usable: set[str] | None = None,
+        cover: int = 0,
+        across: bool = False,
     ):
         self.items, self.ids, self.rng = items, list(items), rng
-        #: Items that can still be shown.
-        self.usable = [i for i in items if usable is None or i in usable]
+        self.cover, self.across = cover, across
+        #: Items that can still be shown, and those of them to ask about.
+        self.showable = [i for i in items if usable is None or i in usable]
+        self.usable = self.showable
         self.families = families
         blocked = len(set(families.values())) >= MIN_FAMILIES
         self.block = {i: block_of(families[i]) if blocked else 0 for i in self.ids}
@@ -49,8 +55,18 @@ class Asker:
         #: worth without that property, and probes still wanted.
         self.probes: list[dict] = []
 
-    def update(self, fit: Fit, data: list[Choice], asked: set[frozenset[str]]) -> None:
+    def update(
+        self,
+        fit: Fit,
+        data: list[Choice],
+        asked: set[frozenset[str]],
+        not_known: set[str] = frozenset(),
+    ) -> None:
         self.fit, self.data, self.asked = fit, data, asked
+        self.set_aside(not_known)
+
+    def set_aside(self, not_known: set[str]) -> None:
+        self.usable = [i for i in self.showable if i not in not_known]
 
     def shares(self) -> dict[str, float]:
         shares = dict(SHARES)
@@ -63,6 +79,9 @@ class Asker:
 
     def next(self, arm: str | None = None) -> dict:
         """The next question: `set` in display order, `arm` and its details."""
+        if arm is None and (question := self._cover()):
+            self.recent = (self.recent + question["set"])[-max(8, self.cover) :]
+            return {"arm": "cover"} | question
         shares = self.shares()
         order = [arm] if arm else []
         while shares:
@@ -85,11 +104,23 @@ class Asker:
         self.rng.shuffle(pair)
         return {"set": pair} | details
 
+    def _cover(self):
+        shown = set().union(*self.asked) if self.asked else set()
+        new = [i for i in self.usable if i not in shown and i not in self.recent]
+        if self.cover < 2 or not new:
+            return None
+        chosen = self.rng.sample(new, min(self.cover, len(new)))
+        fill = [i for i in self.usable if i in shown and i not in self.recent]
+        chosen += self.rng.sample(fill, min(self.cover - len(chosen), len(fill)))
+        return self._show(chosen) if len(chosen) > 1 else None
+
     def _pairs(self, count: int) -> list[tuple[str, str]]:
-        """Distinct unasked pairs from within a block, evenly drawn."""
+        """Distinct unasked pairs, evenly drawn; from within a block unless
+        the domain wants one order across all of them."""
         by_block: dict[int, list[str]] = {}
         for item_id in self.usable:
-            by_block.setdefault(self.block[item_id], []).append(item_id)
+            block = 0 if self.across else self.block[item_id]
+            by_block.setdefault(block, []).append(item_id)
         groups = [g for g in by_block.values() if len(g) > 1]
         if not groups:
             return []

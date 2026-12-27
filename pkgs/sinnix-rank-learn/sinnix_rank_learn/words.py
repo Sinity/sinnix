@@ -22,6 +22,11 @@ def _observed(o: dict) -> list[dict]:
         + f"about {o['items_seen']} items: "
         f"{o['ties']} tie{'' if o['ties'] == 1 else 's'}, {o['skipped']} skipped."
     ]
+    if o.get("not_known"):
+        lines.append(
+            f"{o['not_known']} item{' is' if o['not_known'] == 1 else 's are'} set aside "
+            "because you do not know them. That is not counted as a dislike."
+        )
     if o["repeats"]:
         text = f"Asked the same question again, you gave the same answer {o['same_answer']} of {o['repeats']} times."
         if "best_possible_accuracy" in o:
@@ -46,8 +51,16 @@ def _observed(o: dict) -> list[dict]:
     return [{"text": t} for t in lines]
 
 
+TITLES = {
+    "features": "The named features",
+    "measured picture": "The measured look of the pictures",
+    "maker": "Who made it",
+    "everything": "All inputs together",
+}
+
+
 def _title(name: str) -> str:
-    return "The named features" if name == "features" else f"The model on {name}"
+    return TITLES.get(name, f"The model on {name}")
 
 
 def _skill(name: str, row: dict) -> str:
@@ -78,7 +91,9 @@ def _computed(c: dict) -> list[dict]:
             }
         )
     for name, row in c.get("models", {}).items():
-        lines.append({"text": _skill(name, row)})
+        if not name.startswith("all but "):
+            lines.append({"text": _skill(name, row)})
+    lines += _reach(c) + _inputs(c.get("inputs", {}))
     for name, row in c.get("vectors_against_features", {}).items():
         name = _title(name)
         reading = {
@@ -103,6 +118,64 @@ def _computed(c: dict) -> list[dict]:
                 "text": f"Right on unseen families, by number of answers learned from: {steps}."
             }
         )
+    return lines
+
+
+def _reach(c: dict) -> list[dict]:
+    """How far the learned part carries: known items, new ones, new makers."""
+    lines = []
+    for by, row in c.get("also_held_out", {}).items():
+        kind = {"creator": "maker"}.get(by, by)
+        if "models" not in row:
+            lines.append(
+                {
+                    "text": f"There are only {row['groups']} {kind}s, too few to hold out."
+                }
+            )
+        for name, model in row.get("models", {}).items():
+            text = _skill(name, model)
+            text = text.replace(
+                "on families it had not seen", f"on {kind}s it had not seen"
+            )
+            lines.append({"text": f"With every {kind} held out whole. {text}"})
+    known = c.get("known_items", {})
+    alone, both = known.get("item_alone", {}), known.get("with_shared", {})
+    if min(alone.get("choices", 0), both.get("choices", 0)) >= 30:
+        lines.append(
+            {
+                "text": "Between items you have judged before, their own record gets "
+                f"{alone['right']} of {alone['of_decided']} right, and "
+                f"{both['right']} of {both['of_decided']} together with what items "
+                "share. Only the shared part says anything about new items."
+            }
+        )
+    return lines
+
+
+def _inputs(inputs: dict) -> list[dict]:
+    """What each input adds, and what cannot be known for want of it."""
+    lines = []
+    for name, row in inputs.items():
+        have = f"{_title(name)}: {row['items_with_it']} items have it"
+        adds = row["adds"]
+        if adds is None or adds["reading"] == "too few choices":
+            count = adds["choices"] if adds else 0
+            text = (
+                f"{have}. Only {count} random questions were about two such items, "
+                "too few to say what it adds."
+            )
+        else:
+            low, high = adds["interval"]
+            reading = {
+                "first is better": "It adds something the others lack",
+                "second is better": "It makes the prediction worse",
+                "not separated": "It cannot be told apart from adding nothing",
+            }[adds["reading"]]
+            text = (
+                f"{have}. {reading} ({adds['bits']:+.3f} bits a question, "
+                f"{low:+.3f} to {high:+.3f}, on {adds['choices']} questions)."
+            )
+        lines.append({"text": text})
     return lines
 
 

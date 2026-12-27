@@ -15,6 +15,13 @@ from rank_core import Comparison, Item
 
 
 def content_id(item: Item) -> str:
+    """What an item's vectors and measurements are filed under: the id it
+    states, for things that stay the same when their text changes, or else the
+    hash of its content."""
+    return str(item.meta.get("content_id") or content_hash(item))
+
+
+def content_hash(item: Item) -> str:
     """The hash that names an item's content: its file, or its text."""
     recorded = item.meta.get("sha256")
     if recorded:
@@ -28,7 +35,7 @@ def content_id(item: Item) -> str:
 
 def cite(item: Item) -> str:
     """How records and reports name an item: by content, never by path or label."""
-    return f"sha256:{content_id(item)}"
+    return f"sha256:{content_hash(item)}"
 
 
 @dataclass(frozen=True)
@@ -141,14 +148,20 @@ def export(
         members, winner = record.get("set", []), record.get("winner")
         if record.get("kind") in ("skip", "incomparable"):
             answer = record["kind"]
+        elif record.get("kind") == "unknown":
+            answer = {"not_known": [name(i) for i in origin.get("unknown", [])]}
         elif winner is None:
             answer = "tie"
         elif len(members) == 2 and winner in members:
             answer = ("left", "right")[members.index(winner)]
         else:
             answer = {"picked": name(winner)}
+        stated = [
+            items[m].meta.get("content_id") if m in items else None for m in members
+        ]
         out.append(
-            {
+            ({"shown_as": stated} if any(stated) else {})
+            | {
                 "v": 1,
                 "n": n,
                 "kind": "observed",

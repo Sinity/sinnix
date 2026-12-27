@@ -97,14 +97,13 @@ def cmd_hypothesis(args, domain_dir: Path) -> int:
                 file=sys.stderr,
             )
             return 2
-        image = any(item.meta.get("image") for item in study.items.values())
         row = hypotheses.state(
             domain_dir,
             args.value,
             -1 if args.less else 1,
             study.data,
             "stated by hand",
-            noun="picture" if image else "item",
+            noun=study.noun,
         )
         print(f"{row['id']}  {row['statement']}")
         return 0
@@ -166,9 +165,9 @@ def cmd_serve(args, domain_dir: Path) -> int:
     from . import serve
 
     if args.question:
-        (domain_dir / "domain.json").write_text(
-            json.dumps({"question": args.question}) + "\n"
-        )
+        path = domain_dir / "domain.json"
+        kept = json.loads(path.read_text()) if path.exists() else {}
+        path.write_text(json.dumps(kept | {"question": args.question}) + "\n")
 
     def opener(url):
         try:

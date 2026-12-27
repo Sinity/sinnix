@@ -22,7 +22,7 @@ from pathlib import Path
 from sinnix_lib.files import open_regular
 from sinnix_lib.ledger import append_jsonl, utc_ts
 
-VALID_KINDS = {"pair", "choice-set", "skip", "incomparable"}
+VALID_KINDS = {"pair", "choice-set", "skip", "incomparable", "unknown"}
 
 
 def domain_path(root: str | Path, domain: str) -> Path:

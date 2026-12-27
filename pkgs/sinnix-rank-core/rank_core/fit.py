@@ -88,7 +88,8 @@ def _effective_records(
     """(members, winner, weight) triples for every usable comparison."""
     out = []
     for c in comparisons:
-        if c.kind in ("skip", "incomparable"):
+        # Named, not excluded: a kind added later is no evidence by default.
+        if c.kind not in ("pair", "choice-set"):
             continue
         w = float(c.weight) * decay_weight(c.at, half_life_days, now_epoch)
         if c.kind == "pair" and c.winner is None:

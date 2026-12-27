@@ -20,28 +20,35 @@ from pathlib import Path
 from rank_core.store import append_log, read_log
 from sinnix_lib.http import read_body
 
-from . import images, words
+from . import images, settings, words
 from .ask import Asker
 from .study import MIN_CHOICES, Study, fresh
 
-QUESTION = "Which do you prefer?"
-
 
 def question_for(domain_dir: Path) -> str:
-    path = domain_dir / "domain.json"
-    return json.loads(path.read_text())["question"] if path.exists() else QUESTION
+    return settings.load(domain_dir).question
 
 
 class Session:
     """One sitting. The log is the truth; the rest is rebuilt from it."""
 
-    def __init__(self, domain: str, domain_dir: Path, seed: int | None = None):
+    def __init__(
+        self, domain: str, domain_dir: Path, seed: int | None = None, base: str = ""
+    ):
         self.study = Study(domain, domain_dir)
-        self.question = question_for(self.study.dir)
+        self.settings = self.study.settings
+        self.question = self.settings.question
+        #: Where this session's addresses begin on the server.
+        self.base = base
         self.name = "serve-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         self.rng = random.Random(seed)
         self.asker = Asker(
-            self.study.items, self.study.families, self.rng, self.study.usable
+            self.study.items,
+            self.study.families,
+            self.rng,
+            self.study.usable,
+            self.settings.cover,
+            self.settings.across,
         )
         self.lock = threading.RLock()
         self.queue: list[dict] = []
@@ -59,7 +66,7 @@ class Session:
             self.strengths, self.weighed_at = self.fit.strengths, len(study.data)
         else:
             self.fit = study.fit(self.strengths)
-        self.asker.update(self.fit, study.data, study.asked())
+        self.asker.update(self.fit, study.data, study.asked(), study.not_known)
         self.asker.probes = study.probes(self.fit)
 
     def refresh(self) -> set[str]:
@@ -80,20 +87,35 @@ class Session:
     def card(self, item_id: str) -> dict:
         item = self.study.items[item_id]
         has_image = bool(item.meta.get("image"))
-        return {
+        card = {
             "id": item_id,
             "label": item.label,
             "description": item.meta.get("description"),
-            "src": f"/image/{urllib.parse.quote(item_id)}" if has_image else None,
+            "src": f"{self.base}/image/{urllib.parse.quote(item_id)}"
+            if has_image
+            else None,
         }
+        if self.settings.captions:
+            page = str(item.meta.get("page") or "")
+            card["caption"] = {
+                "by": item.meta.get("creator"),
+                "about": item.meta.get("about"),
+                "link": page if page.startswith("https://") else None,
+            }
+        return card
 
     def status(self) -> dict:
         data = self.study.data
+        shown = {i for c in self.study.comparisons for i in c.set}
         return {
+            "to_cover": len(set(self.asker.usable) - shown)
+            if self.settings.cover
+            else 0,
+            "not_known": len(self.study.not_known),
             "domain": self.study.domain,
             "question": self.question,
             "items": len(self.study.ids),
-            "comparisons": len(data),
+            "comparisons": self.study.answers,
             "judged_items": len({i for c in data for i in (c.left, c.right)}),
             "this_sitting": len(self.recorded),
             "needed": MIN_CHOICES,
@@ -112,23 +134,30 @@ class Session:
                 self._fill()
             if self.done or not self.queue:
                 return {"done": True, "status": self.status()}
-            a, b = self.queue[0]["set"]
+            cards = [self.card(i) for i in self.queue[0]["set"]]
             ahead = self.queue[1]["set"] if len(self.queue) > 1 else []
             return {
-                "pair": {"a": self.card(a), "b": self.card(b)},
+                "cards": cards,
+                "pair": {"a": cards[0], "b": cards[1]} if len(cards) == 2 else None,
                 "preload": [self.card(i)["src"] for i in ahead if self.card(i)["src"]],
                 "status": self.status(),
             }
 
     def _members(self, members) -> list[str]:
-        if not isinstance(members, list) or len(members) != 2:
-            raise ValueError(f"a judgment names exactly two items: {members!r}")
+        if not isinstance(members, list):
+            raise ValueError(f"a judgment names its items: {members!r}")
         members = [str(m) for m in members]
-        if any(m not in self.study.items for m in members) or members[0] == members[1]:
-            raise ValueError(f"not a comparable pair of roster items: {members!r}")
+        if len(members) != 2 and all(q["set"] != members for q in self.queue):
+            raise ValueError(
+                f"a judgment names exactly two items, or the set shown: {members!r}"
+            )
+        if any(m not in self.study.items for m in members) or len(set(members)) < 2:
+            raise ValueError(f"not a comparable set of roster items: {members!r}")
         return members
 
-    def _record(self, record_id, members, winner, kind, took_ms=None) -> None:
+    def _record(
+        self, record_id, members, winner, kind, took_ms=None, details=None
+    ) -> None:
         # Any id the log ever carried is refused, undone ones included: a
         # repeated request must neither add a judgment nor revive one.
         record_id = str(record_id or uuid.uuid4())
@@ -142,6 +171,7 @@ class Session:
                 "surface": "serve",
                 "question": self.question,
             }
+            origin |= details or {}
             if isinstance(took_ms, int) and 0 < took_ms < 3_600_000:
                 origin["took_ms"] = took_ms
             append_log(
@@ -162,6 +192,7 @@ class Session:
         # The pair already on its way to the screen stays next.
         self.queue = [q for q in self.queue if set(q["set"]) != set(members)]
         self.asker.asked = self.study.asked()
+        self.asker.set_aside(self.study.not_known)
         self.behind = True
 
     def catch_up(self) -> None:
@@ -171,20 +202,43 @@ class Session:
             if self.behind:
                 self.learn()
 
-    def answer(self, record_id, members, winner, took_ms=None) -> dict:
+    def answer(self, record_id, members, winner, took_ms=None, opened=None) -> dict:
         with self.lock:
             self.catch_up()
             members = self._members(members)
             winner = str(winner) if winner is not None else None
             if winner is not None and winner not in members:
                 raise ValueError(f"winner {winner!r} is not one of {members!r}")
-            self._record(record_id, members, winner, "pair", took_ms)
+            if winner is None and len(members) > 2:
+                raise ValueError("a tie is between two items; skip the others")
+            kind = "pair" if len(members) == 2 else "choice-set"
+            looked = [m for m in members if m in (opened or [])]
+            details = {"opened": looked} if looked else None
+            self._record(record_id, members, winner, kind, took_ms, details)
             return self._payload()
 
     def skip(self, record_id, members) -> dict:
         with self.lock:
             self.catch_up()
             self._record(record_id, self._members(members), None, "skip")
+            return self._payload()
+
+    def not_known(self, record_id, members, which) -> dict:
+        """The person does not know some of the items shown. That says nothing
+        about liking them; they are not asked about until judged by choice."""
+        with self.lock:
+            self.catch_up()
+            members = self._members(members)
+            which = [m for m in members if m in (which or [])]
+            if not which:
+                raise ValueError("an unknown item must be one of those shown")
+            asked = next((q for q in self.queue if q["set"] == members), None)
+            details = {"unknown": which}
+            self._record(record_id, members, None, "unknown", details=details)
+            self.queue = [q for q in self.queue if not set(which) & set(q["set"])]
+            left = [m for m in members if m not in which]
+            if asked and len(members) > 2 and len(left) > 1:
+                self.queue.insert(0, asked | {"set": left})
             return self._payload()
 
     def undo(self) -> dict:
@@ -199,6 +253,8 @@ class Session:
                 self.undone.append(self.study.store.undo(self.recorded.pop()))
                 keep = ("arm", "repeat_of", "hypothesis", "expected_bits")
                 origin = {k: v for k, v in record["provenance"].items() if k in keep}
+                back = set(record["set"])
+                self.queue = [q for q in self.queue if not set(q["set"]) <= back]
                 self.queue.insert(0, {"set": record["set"]} | origin)
                 self.refresh()
                 self.learn()
@@ -262,6 +318,8 @@ class Session:
                 for card in group:
                     path = card.pop("image", None)
                     card |= self.card(card["id"]) | {"file": path}
+            cards = [self.card(i) for i in sorted(self.study.not_known)]
+            found["groups"] = {"not_known": cards} | found["groups"]
             return found | {"needed": MIN_CHOICES}
 
     def findings(self, again: bool = False) -> dict:
@@ -305,7 +363,9 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "sinnix-rank"
     sys_version = ""
-    session_state: Session
+    #: By the first part of the path; "" is the one at the root.
+    sessions: dict[str, Session] = {}
+    session_state: Session | None = None
 
     def log_message(self, fmt, *args):
         pass
@@ -389,13 +449,33 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError) as exc:
             self._json({"error": str(exc)}, 500)
 
+    def _routed(self, path: str) -> str:
+        """Choose the session a path belongs to; the rest is its address."""
+        first, _, rest = path.lstrip("/").partition("/")
+        if first and first in self.sessions:
+            self.session_state = self.sessions[first]
+            return "/" + rest
+        self.session_state = self.sessions.get("", self.session_state)
+        return path
+
     def _get(self):
-        state = self.session_state
         address = urllib.parse.urlsplit(self.path)
-        path = address.path
+        path = self._routed(address.path)
+        state = self.session_state
         if path == "/":
             page = resources.files(__package__).joinpath("compare.html").read_text()
-            config = json.dumps({"domain": state.study.domain}).replace("<", "\\u003c")
+            config = {
+                "domain": state.study.domain,
+                "base": state.base,
+                "noun": state.study.noun,
+                "unknown": state.settings.unknown,
+                "questions": [
+                    {"name": name or s.study.dir.name, "href": s.base + "/"}
+                    | ({"here": True} if s is state else {})
+                    for name, s in self.sessions.items()
+                ],
+            }
+            config = json.dumps(config).replace("<", "\\u003c")
             page = page.replace("__DOMAIN__", html.escape(state.study.domain))
             self._send(
                 200,
@@ -443,8 +523,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._json({"error": "expected application/json"}, 415)
             return
+        path = self._routed(urllib.parse.urlsplit(self.path).path)
         state = self.session_state
-        path = urllib.parse.urlsplit(self.path).path
         try:
             body = self._read_body()
             if path == "/answer":
@@ -454,10 +534,15 @@ class Handler(BaseHTTPRequestHandler):
                         body.get("set"),
                         body.get("winner"),
                         body.get("took_ms"),
+                        body.get("opened"),
                     )
                 )
             elif path == "/skip":
                 self._json(state.skip(body.get("id"), body.get("set")))
+            elif path == "/unknown":
+                self._json(
+                    state.not_known(body.get("id"), body.get("set"), body.get("which"))
+                )
             elif path == "/undo":
                 self._json(state.undo())
             elif path == "/redo":
@@ -482,18 +567,30 @@ def _small(source: Path) -> bytes:
     return images.thumbnail(source)
 
 
-def build_server(domain: str, domain_dir: Path, host="127.0.0.1", port=0, seed=None):
-    """(bound server, session). The origin and host checks are not a login."""
+def build_server(
+    domain: str, domain_dir: Path, host="127.0.0.1", port=0, seed=None, also=None
+):
+    """(bound server, session). The origin and host checks are not a login.
+
+    `also` names further domains, such as other questions about the same
+    items, that the page can switch to: {"song": (domain, directory)}.
+    """
     state = Session(domain, domain_dir, seed=seed)
-    handler = type("BoundHandler", (Handler,), {"session_state": state})
+    sessions = {"": state} | {
+        name: Session(other, path, seed=seed, base=f"/{name}")
+        for name, (other, path) in (also or {}).items()
+    }
+    handler = type("BoundHandler", (Handler,), {"sessions": sessions})
     server = ThreadingHTTPServer((host, port), handler)
     server.configured_host = host
     return server, state
 
 
-def run(domain: str, domain_dir: Path, host: str, port: int, opener=None) -> int:
+def run(
+    domain: str, domain_dir: Path, host: str, port: int, opener=None, also=None
+) -> int:
     started = time.monotonic()
-    server, state = build_server(domain, domain_dir, host, port)
+    server, state = build_server(domain, domain_dir, host, port, also=also)
     status = state.status()
     missing = [i for i in state.study.ids if i not in state.study.usable]
     if missing:
@@ -518,5 +615,6 @@ def run(domain: str, domain_dir: Path, host: str, port: int, opener=None) -> int
         pass
     finally:
         server.server_close()
-    print(f"recorded {len(state.recorded)} choices")
+    sessions = server.RequestHandlerClass.sessions.values()
+    print(f"recorded {sum(len(s.recorded) for s in sessions)} choices")
     return 0

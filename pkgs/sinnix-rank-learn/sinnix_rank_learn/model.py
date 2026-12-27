@@ -25,15 +25,23 @@ def logistic(x):
     return 0.5 * (1 + np.tanh(0.5 * np.asarray(x, float)))
 
 
-def kernel(rows: np.ndarray) -> np.ndarray:
-    """Similarities scaled so that two random items differ with variance 1."""
+def kernel(rows: np.ndarray, known: np.ndarray | None = None) -> np.ndarray:
+    """Similarities scaled so that two random items differ with variance 1.
+
+    An item that is not `known` in this respect is like no other, but just as
+    uncertain: a missing input must not look like a perfectly average one.
+    """
     rows = np.asarray(rows, float)
-    rows = rows - rows.mean(0)
-    n = len(rows)
+    known = np.ones(len(rows), bool) if known is None else np.asarray(known, bool)
+    n = int(known.sum())
+    rows = np.where(known[:, None], rows - rows[known].sum(0) / max(n, 1), 0.0)
     spread = 2 * (rows**2).sum() / max(n - 1, 1)
     if spread <= 1e-12:
-        return np.zeros((n, n))
-    return rows @ rows.T / spread
+        return np.zeros((len(rows), len(rows)))
+    table = rows @ rows.T / spread
+    missing = np.flatnonzero(~known)
+    table[missing, missing] = np.diag(table)[known].mean()
+    return table
 
 
 def moderated(mean, variance):
@@ -49,6 +57,8 @@ class Fit:
     side: float
     evidence: float
     strengths: dict[str, float]
+    #: What each kernel contributes to every item's mean worth.
+    parts: dict[str, np.ndarray] = field(default_factory=dict)
     index: dict[str, int] = field(init=False)
 
     def __post_init__(self):
@@ -112,7 +122,8 @@ class _Answers:
 
 
 def _strengths(answers: _Answers, kernels: dict[str, np.ndarray]) -> dict[str, float]:
-    """The strengths with the most evidence: a coarse grid, then one at a time."""
+    """The strengths with the most evidence: a coarse grid, then one at a time.
+    A grid over many kernels would take minutes, so those start from its middle."""
     names = list(kernels)
     parts = [answers.between(kernels[k]) for k in names]
     start = None
@@ -127,7 +138,8 @@ def _strengths(answers: _Answers, kernels: dict[str, np.ndarray]) -> dict[str, f
     # wins a draw, so silence is read as no effect.
     tried = {}
     best = None
-    for chosen in itertools.product(STRENGTHS[1::2], repeat=len(names)):
+    coarse = STRENGTHS[1::2] if len(names) <= 3 else (0.3,)
+    for chosen in itertools.product(coarse, repeat=len(names)):
         tried[chosen] = evidence(chosen)
         if best is None or tried[chosen] > tried[best] + 1e-6:
             best = chosen
@@ -168,7 +180,13 @@ def fit(
     _, a, root, lower, evidence = answers.solve(answers.between(table))
     side = SIDE_VARIANCE * float(answers.sided @ a)
     half = np.linalg.solve(lower, root[:, None] * cross)
-    return Fit(ids, cross.T @ a, table - half.T @ half, side, evidence, strengths)
+    split = {
+        k: s * ((kernels[k][answers.left] - kernels[k][answers.right]).T @ a)
+        for k, s in strengths.items()
+    }
+    return Fit(
+        ids, cross.T @ a, table - half.T @ half, side, evidence, strengths, split
+    )
 
 
 def expected_information(mean: np.ndarray, variance: np.ndarray) -> np.ndarray:

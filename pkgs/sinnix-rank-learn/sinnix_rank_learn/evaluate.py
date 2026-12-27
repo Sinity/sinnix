@@ -1,9 +1,9 @@
 """How well a model predicts choices between families it has never seen.
 
-Families of near-related items are assigned to fixed blocks. A block's choices
-are predicted by a model fitted without any choice that touches the block. Only
-questions drawn at random give an unbiased score: the others were picked
-because they were hard, so they are reported apart.
+Families of near-related items are assigned to fixed blocks. A choice is
+predicted by a model fitted without any choice that touches the block of
+either item. Only questions drawn at random give an unbiased score: the others
+were picked because they were hard, so they are reported apart.
 """
 
 from __future__ import annotations
@@ -46,30 +46,57 @@ def losses(chance: np.ndarray, data: list[Choice]) -> np.ndarray:
 def unseen_predictions(
     ids, kernels, data, families, keep=None, strengths=None
 ) -> np.ndarray:
-    """Out-of-block chances for every choice inside one block, else NaN.
+    """Chances for every choice from the choices that touch neither of the
+    blocks its two items are in.
 
     `keep(train)` can thin the training choices, for a learning curve.
     """
-    used = {i for c in data for i in (c.left, c.right)}
-    rows = [k for k, i in enumerate(ids) if i in used]
-    ids = [ids[k] for k in rows]
-    kernels = {name: table[np.ix_(rows, rows)] for name, table in kernels.items()}
+    ids, kernels = _used(ids, kernels, data)
     block = {i: block_of(families[i]) for i in ids}
+    pairs = [frozenset((block[c.left], block[c.right])) for c in data]
+    out = np.full(len(data), np.nan)
+    for held in sorted(set(pairs), key=sorted):
+        test = [k for k, pair in enumerate(pairs) if pair == held]
+        train = [c for c in data if not held & {block[c.left], block[c.right]}]
+        _predict(out, test, train, ids, kernels, data, keep, strengths)
+    return out
+
+
+def known_predictions(ids, kernels, data, strengths=None) -> np.ndarray:
+    """Chances for every choice from all choices about other pairs.
+
+    Both items may have been judged before, against others. This is how well
+    an order of known items holds, not what is known about new ones.
+    """
+    ids, kernels = _used(ids, kernels, data)
+    fold = [block_of(" ".join(sorted(c.pair))) for c in data]
     out = np.full(len(data), np.nan)
     for b in range(BLOCKS):
-        test = [k for k, c in enumerate(data) if block[c.left] == block[c.right] == b]
-        train = [c for c in data if b not in (block[c.left], block[c.right])]
-        if keep:
-            train = keep(train)
-        if not test or not train:
-            continue
+        test = [k for k, f in enumerate(fold) if f == b]
+        held = {data[k].pair for k in test}
+        train = [c for c in data if c.pair not in held]
+        _predict(out, test, train, ids, kernels, data, None, strengths)
+    return out
+
+
+def _used(ids, kernels, data):
+    used = {i for c in data for i in (c.left, c.right)}
+    rows = [k for k, i in enumerate(ids) if i in used]
+    return [ids[k] for k in rows], {
+        name: table[np.ix_(rows, rows)] for name, table in kernels.items()
+    }
+
+
+def _predict(out, test, train, ids, kernels, data, keep, strengths) -> None:
+    if keep:
+        train = keep(train)
+    if test and train:
         model = fit(ids, kernels, train, strengths)
         out[test] = model.chance(
             [data[k].left for k in test],
             [data[k].right for k in test],
             [data[k].sided for k in test],
         )
-    return out
 
 
 def _clusters(data: list[Choice]) -> list[np.ndarray]:

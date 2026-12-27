@@ -35,7 +35,19 @@ NOT_FEATURES = {
     "family",
     "description",
     "found_by",
+    "content_id",
+    "fragments",
+    "about",
+    "set_aside",
 }
+
+
+def fragments(item: Item) -> dict[str, list[str]]:
+    """The vector ids of each input an item has. Most have one, unnamed; an
+    item with a sound and a picture states ids for each, several if the input
+    was read in parts, such as windows of a song."""
+    stated = item.meta.get("fragments") or {"": content_id(item)}
+    return {k: [v] if isinstance(v, str) else list(v) for k, v in stated.items()}
 
 
 def slug(phrase: str) -> str:
@@ -97,16 +109,32 @@ def load_vectors(root: Path) -> dict[str, Vectors]:
     return found
 
 
-def item_matrix(items: dict[str, Item], vectors: Vectors) -> np.ndarray | None:
-    """Rows in item order; None unless every item has a vector."""
-    rows = [vectors.rows.get(content_id(item)) for item in items.values()]
-    return None if any(row is None for row in rows) else np.stack(rows)
+def item_matrix(
+    items: dict[str, Item], vectors: Vectors, part: str = ""
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Rows in item order and which of them are known; None if none is.
+
+    The row of an item without this input is zero and must not be read as a
+    vector: `kernel` needs the mask to treat it as unknown. An input in parts
+    is the mean of the parts that have a vector.
+    """
+    rows = []
+    for item in items.values():
+        ids = fragments(item).get(part, ())
+        found = [vectors.rows[i] for i in ids if i in vectors.rows]
+        rows.append(np.mean(found, axis=0) if found else None)
+    known = np.array([row is not None for row in rows])
+    if not known.any():
+        return None
+    empty = np.zeros_like(next(row for row in rows if row is not None))
+    return np.stack([empty if row is None else row for row in rows]), known
 
 
 def feature_table(
-    items: dict[str, Item], pictures: dict[str, dict]
+    items: dict[str, Item], pictures: dict[str, dict], given: bool = True
 ) -> tuple[list[str], np.ndarray]:
     """Named numeric columns: measured or given numbers, and common labels.
+    Without `given`, only what was measured in the pictures.
 
     A label becomes one column per value, if at least three items share it and
     there are not too many values to read. Missing numbers take the mean.
@@ -114,10 +142,11 @@ def feature_table(
     numbers: list[dict[str, float]] = []
     labels: list[dict[str, str]] = []
     for item in items.values():
-        given = pictures.get(content_id(item)) or item.meta.get("features") or {}
-        row = {k: float(v) for k, v in given.items() if isinstance(v, (int, float))}
+        stated = item.meta if given else {}
+        found = (stated.get("features") or {}) | pictures.get(content_id(item), {})
+        row = {k: float(v) for k, v in found.items() if isinstance(v, (int, float))}
         words = {}
-        for key, value in item.meta.items():
+        for key, value in stated.items():
             if key in NOT_FEATURES or value in (None, ""):
                 continue
             if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -164,13 +193,17 @@ def concept_table(phrases: list[str], matrix: np.ndarray, vectors: Vectors):
 
 
 def families(
-    items: dict[str, Item], matrix: np.ndarray | None, near: float = 0.999
+    items: dict[str, Item],
+    matrix: np.ndarray | None,
+    near: float = 0.999,
+    by: str = "family",
 ) -> dict[str, str]:
     """Group near-related items under the name of their first member.
 
     A stated `family` counts, and so do items whose vectors are closer than
     all but the closest `1 - near` share of pairs, or closer than all but 2%
-    if the same creator made both.
+    if the same creator made both. Grouping `by` "creator" also joins
+    everything one creator made.
     """
     ids = list(items)
     parent = list(range(len(ids)))
@@ -187,8 +220,9 @@ def families(
 
     stated: dict[str, int] = {}
     for i, item in enumerate(items.values()):
-        if item.meta.get("family"):
-            join(stated.setdefault(str(item.meta["family"]), i), i)
+        for key in dict.fromkeys(("family", by)):
+            if item.meta.get(key):
+                join(stated.setdefault(f"{key}:{item.meta[key]}", i), i)
     if matrix is not None and len(ids) > 2:
         unit = matrix - matrix.mean(0)
         unit = unit / np.maximum(np.linalg.norm(unit, axis=1, keepdims=True), 1e-9)

@@ -120,3 +120,12 @@ def test_external_anchors_keep_isolated_scores_and_position_of_partial_fits():
     assert full.records["A"].theta > anchors["A"]
     assert full.records["B"].theta < anchors["B"]
     assert math.isfinite(full.records["A"].se)
+
+
+def test_only_a_choice_or_a_tie_is_evidence():
+    kinds = ("skip", "incomparable", "unknown")
+    said = [
+        Comparison(kind, "2026-01-01T00:00:00Z", kind, ["a", "b"], winner="a")
+        for kind in kinds
+    ]
+    assert {r.matches for r in fit(["a", "b"], said).records.values()} == {0}

@@ -54,18 +54,19 @@ def test_a_block_never_trains_on_itself(monkeypatch):
         chosen(*(ids[j] for j in rng.choice(60, 2, replace=False))) for _ in range(200)
     ]
     seen = []
-    real = evaluate.fit
+    real = evaluate._predict
     monkeypatch.setattr(
-        evaluate, "fit", lambda i, k, d, s: seen.append(d) or real(i, k, d, s)
+        evaluate, "_predict", lambda *a: seen.append((a[1], a[2])) or real(*a)
     )
     chance = evaluate.unseen_predictions(ids, {"own": 0.5 * np.eye(60)}, data, families)
-    assert len(seen) == evaluate.BLOCKS
     block = {i: evaluate.block_of(i) for i in ids}
-    for b, train in enumerate(seen):
-        assert all(b not in (block[c.left], block[c.right]) for c in train)
-    # Knowing each item only by itself says nothing about unseen ones.
-    scored = ~np.isnan(chance)
-    assert scored.sum() == sum(block[c.left] == block[c.right] for c in data)
+    for test, train in seen:
+        held = {block[i] for k in test for i in data[k].pair}
+        assert len(held) <= 2
+        assert not held & {block[i] for c in train for i in c.pair}
+    # Every choice is scored once, across blocks as well as within one.
+    assert sorted(k for test, _ in seen for k in test) == list(range(200))
+    assert not np.isnan(chance).any()
 
 
 def test_a_planted_taste_is_predicted_and_beats_unrelated_features(world):

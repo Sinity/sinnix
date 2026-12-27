@@ -13,7 +13,7 @@ import numpy as np
 from rank_core.store import Store, read_log
 from sinnix_lib.ledger import append_jsonl, utc_ts
 
-from . import evaluate, explain, hypotheses, images, represent
+from . import evaluate, explain, hypotheses, images, represent, settings
 from .model import Fit, fit, kernel, moderated
 from .observed import Choice, choices, cite, digest
 
@@ -31,6 +31,9 @@ METHOD = (
 SEED = 20261227
 #: Below this no statement about a preference is made at all.
 MIN_CHOICES = 30
+#: An input fewer items have than this is left out and reported as missing.
+MIN_WITH_INPUT = 10
+ALONE = "this item alone"
 
 
 @cache
@@ -45,34 +48,77 @@ class Study:
     def __init__(self, domain: str, domain_dir: Path):
         self.domain, self.dir = domain, Path(domain_dir)
         self.derived = self.dir / "derived"
+        self.settings = settings.load(self.dir)
         self.store = Store(self.dir)
         self.items = self.store.load_items()
         self.ids = list(self.items)
         self.index = {item_id: i for i, item_id in enumerate(self.ids)}
+        # Filled in as inputs are read: which run a matrix came from, which
+        # items have an input, and inputs too few items have.
+        self.vector_runs, self.known, self.scarce = {}, {}, {}
         self.reload()
 
     @cached_property
     def usable(self) -> set[str]:
-        """Items that can be shown: all but pictures whose file is gone."""
+        """Items that can be shown: all but those set aside, as no longer part
+        of the domain, and pictures whose file is gone."""
         return {
             i
             for i, item in self.items.items()
-            if not item.meta.get("image") or Path(item.meta["image"]).is_file()
+            if not item.meta.get("set_aside")
+            and (not item.meta.get("image") or Path(item.meta["image"]).is_file())
         }
+
+    @property
+    def answers(self) -> int:
+        """Judgments given. A pick among six is one of them, though the model
+        reads it as five pairs."""
+        return len({c.id for c in self.data})
 
     def reload(self) -> None:
         self.comparisons = self.store.load_comparisons()
         self.data = choices(self.items, self.comparisons)
+        self.__dict__.pop("not_known", None)
+
+    @property
+    def noun(self) -> str:
+        image = any(item.meta.get("image") for item in self.items.values())
+        return self.settings.noun or ("picture" if image else "item")
+
+    @cached_property
+    def not_known(self) -> set[str]:
+        """Items the person last said they do not know."""
+        last = {}
+        for c in sorted(self.comparisons, key=lambda c: c.at):
+            named = (
+                (c.provenance or {}).get("unknown", []) if c.kind == "unknown" else []
+            )
+            for item in c.set:
+                if c.kind != "skip" and (c.kind != "unknown" or item in named):
+                    last[item] = c.kind
+        return {i for i, kind in last.items() if kind == "unknown" and i in self.items}
 
     # What is known about the items; none of it depends on the choices.
     @cached_property
     def vectors(self) -> dict[str, np.ndarray]:
-        loaded = represent.load_vectors(self.derived / "vectors")
-        self.vector_runs = loaded
-        found = {
-            name: represent.item_matrix(self.items, v) for name, v in loaded.items()
-        }
-        return {name: matrix for name, matrix in found.items() if matrix is not None}
+        """One matrix per embedding model and input; `known` has its mask."""
+        inputs = sorted(
+            {p for i in self.items.values() for p in represent.fragments(i)}
+        )
+        found = {}
+        for model, run in represent.load_vectors(self.derived / "vectors").items():
+            for part in inputs:
+                rows = represent.item_matrix(self.items, run, part)
+                name = f"{part} by {model}" if part else model
+                if rows is None:
+                    continue
+                # An unnamed input is the item itself, so it must be complete.
+                if rows[1].sum() < (MIN_WITH_INPUT if part else len(self.ids)):
+                    self.scarce[name] = int(rows[1].sum())
+                    continue
+                found[name], self.known[name] = rows
+                self.vector_runs[name] = run
+        return found
 
     @cached_property
     def pictures(self) -> dict[str, dict]:
@@ -96,7 +142,7 @@ class Study:
     @cached_property
     def concepts(self) -> tuple[list[str], np.ndarray]:
         phrases = represent.concept_phrases(self.dir, self.items)
-        for name in self.vector_names:
+        for name in self.complete:
             found = represent.concept_table(
                 phrases, self.vectors[name], self.vector_runs[name]
             )
@@ -115,28 +161,66 @@ class Study:
         """Freely licensed models first, then by name."""
         return sorted(self.vectors, key=lambda name: ("qwen" not in name, name))
 
+    @property
+    def complete(self) -> list[str]:
+        """Vectors every item has, usable to compare any two items."""
+        return [n for n in self.vector_names if self.known[n].all()]
+
     @cached_property
+    def groupings(self) -> dict[str, dict[str, str]]:
+        names = self.complete
+        close = names and self.settings.near_copies
+        matrix = self.vectors[names[0]] if close else None
+        return {
+            by: represent.families(self.items, matrix, by=by)
+            for by in self.settings.hold_out
+        }
+
+    @property
     def families(self) -> dict[str, str]:
-        names = self.vector_names
-        return represent.families(self.items, self.vectors[names[0]] if names else None)
+        return next(iter(self.groupings.values()))
 
     @cached_property
     def kernels(self) -> dict[str, np.ndarray]:
         parts = {}
-        if self.features[0]:
+        if self.settings.separate:
+            facts = represent.feature_table(self.items, {})
+            look = represent.feature_table(self.items, self.pictures, given=False)
+            sources = {"features": facts, "measured picture": look}
+            parts = {k: kernel(t) for k, (names, t) in sources.items() if names}
+            makers = [i.meta.get("creator") for i in self.items.values()]
+            count = Counter(m for m in makers if m)
+            if any(n > 1 for n in count.values()):
+                rows = np.array([[float(m == c) for c in count] for m in makers])
+                self.known["maker"] = np.array([bool(m) for m in makers])
+                parts["maker"] = kernel(rows, self.known["maker"])
+        elif self.features[0]:
             parts["features"] = kernel(self.features[1])
         for name in self.vector_names:
-            parts[name] = kernel(self.vectors[name])
+            parts[name] = kernel(self.vectors[name], self.known[name])
         return parts
+
+    def has(self, source: str) -> np.ndarray:
+        """Which items have this input."""
+        _ = self.kernels
+        return self.known.get(source, np.ones(len(self.ids), bool))
 
     # Fits.
     @cached_property
     def _own(self) -> np.ndarray:
         return 0.5 * np.eye(len(self.ids))
 
-    def final_parts(self, vector: str | None) -> dict[str, np.ndarray]:
-        parts = {k: v for k, v in self.kernels.items() if k in ("features", vector)}
-        return parts | {"this item alone": self._own}
+    def final_parts(self, model: str | None) -> dict[str, np.ndarray]:
+        """Every source together, with the vectors of one model only."""
+        parts = {
+            k: v
+            for k, v in self.kernels.items()
+            if k not in self.vectors or self.vector_runs[k].name == model
+        }
+        return parts | {ALONE: self._own}
+
+    def parts(self, names) -> dict[str, np.ndarray]:
+        return {k: self._own if k == ALONE else self.kernels[k] for k in names}
 
     def fit(self, strengths: dict[str, float] | None = None) -> Fit:
         """The model used for asking and recommending: all sources together.
@@ -145,12 +229,9 @@ class Study:
         used. Without choices every source gets the same strength.
         """
         if strengths:
-            parts = {
-                k: self._own if k == "this item alone" else self.kernels[k]
-                for k in strengths
-            }
-            return fit(self.ids, parts, self.data, strengths)
-        names = self.vector_names if self.data else self.vector_names[:1]
+            return fit(self.ids, self.parts(strengths), self.data, strengths)
+        names = list(dict.fromkeys(self.vector_runs[n].name for n in self.vector_names))
+        names = names if self.data else names[:1]
         fits = [
             fit(self.ids, self.final_parts(name), self.data) for name in names or [None]
         ]
@@ -219,11 +300,12 @@ class Study:
     def observed(self) -> dict:
         return {
             "kind": "observed",
-            "choices": len(self.data),
+            "choices": self.answers,
             "skipped": sum(c.kind == "skip" for c in self.comparisons),
+            "not_known": len(self.not_known),
             "sessions": len({c.session for c in self.data if c.session}),
             "items_seen": len({i for c in self.data for i in (c.left, c.right)}),
-            "by_reason": dict(Counter(c.arm for c in self.data)),
+            "by_reason": dict(Counter({c.id: c.arm for c in self.data}.values())),
         } | evaluate.reliability(self.data)
 
     def report(self) -> dict:
@@ -243,7 +325,7 @@ class Study:
         return {"run": name[:16]} | report
 
     def computed(self) -> dict:
-        n, families = len(self.data), len(set(self.families.values()))
+        n, families = self.answers, len(set(self.families.values()))
         if n < MIN_CHOICES:
             return {
                 "kind": "computed",
@@ -265,34 +347,43 @@ class Study:
         )
         sets = {name: {name: part} for name, part in self.kernels.items()}
         vectors = self.vector_names
-        if vectors and "features" in self.kernels:
+        if self.settings.separate:
+            model = self.fit().strengths
+            whole = {k: self.kernels[k] for k in model if k != ALONE}
+            if len(whole) > 1:
+                sets["everything"] = whole
+                for name in whole:
+                    rest = {k: v for k, v in whole.items() if k != name}
+                    sets[f"all but {name}"] = rest
+        elif vectors and "features" in self.kernels:
             sets[f"features + {vectors[0]}"] = {
                 k: self.kernels[k] for k in ("features", vectors[0])
             }
-        chances, models = {}, {}
-        for name, parts in sets.items():
-            chance = evaluate.unseen_predictions(
-                self.ids, parts, self.data, self.families
-            )
-            chances[name] = chance
-            unbiased = evaluate.score(np.where(random_arm, chance, np.nan), self.data)
-            models[name] = {
-                "random_questions": unbiased,
-                "all_questions": evaluate.score(chance, self.data),
-                "verdict": evaluate.verdict(unbiased),
-            }
+        chances, models = self._scored(sets, self.families, random_arm)
         out = {
             "kind": "computed",
             "status": "evaluated",
+            "held_out": next(iter(self.groupings)),
             "families": families,
             "models": models,
         }
+        only = lambda name: np.where(random_arm, chances[name], np.nan)  # noqa: E731
         if vectors and "features" in chances:
-            only = lambda name: np.where(random_arm, chances[name], np.nan)  # noqa: E731
             out["vectors_against_features"] = {
                 name: evaluate.compare(only(name), only("features"), self.data)
                 for name in vectors
             }
+        if "everything" in sets:
+            out["inputs"] = self._inputs(sets["everything"], only)
+        for by, groups in list(self.groupings.items())[1:]:
+            wanted = {k: sets[k] for k in ("everything", "features") if k in sets}
+            count = len(set(groups.values()))
+            out.setdefault("also_held_out", {})[by] = {"groups": count} | (
+                {"models": self._scored(wanted, groups, random_arm)[1]}
+                if count >= evaluate.MIN_FAMILIES
+                else {"status": "too few groups"}
+            )
+        out["known_items"] = self._known(sets.get("everything"), random_arm)
         best = max(
             chances, key=lambda k: models[k]["all_questions"].get("bits_saved", -9)
         )
@@ -310,6 +401,75 @@ class Study:
             ),
         }
         return out | self._explanations(chances[best])
+
+    def _scored(self, sets, groups, random_arm) -> tuple[dict, dict]:
+        chances, models = {}, {}
+        for name, parts in sets.items():
+            chance = evaluate.unseen_predictions(self.ids, parts, self.data, groups)
+            chances[name] = chance
+            unbiased = evaluate.score(np.where(random_arm, chance, np.nan), self.data)
+            models[name] = {
+                "random_questions": unbiased,
+                "all_questions": evaluate.score(chance, self.data),
+                "verdict": evaluate.verdict(unbiased),
+            }
+        return chances, models
+
+    def _inputs(self, whole: dict, only) -> dict:
+        """What each input adds, on choices where both items have it."""
+        out = {}
+        for name in whole:
+            has = self.has(name)
+            both = np.array(
+                [
+                    has[self.index[c.left]] and has[self.index[c.right]]
+                    for c in self.data
+                ]
+            )
+            full = np.where(both, only("everything"), np.nan)
+            out[name] = {
+                "items_with_it": int(has.sum()),
+                "choices_with_it": int(both.sum()),
+                "adds": evaluate.compare(full, only(f"all but {name}"), self.data),
+            }
+        for name, count in self.scarce.items():
+            out[name] = {"items_with_it": count, "choices_with_it": 0, "adds": None}
+        return out
+
+    def _known(self, whole: dict | None, random_arm) -> dict:
+        """How well known items can be placed, by themselves and with help
+        from what they share. New items have only the shared part."""
+        shared = whole or self.kernels
+        sets = {
+            "item_alone": {ALONE: self._own},
+            "with_shared": shared | {ALONE: self._own},
+        }
+        return {
+            name: evaluate.score(
+                np.where(
+                    random_arm,
+                    evaluate.known_predictions(self.ids, parts, self.data),
+                    np.nan,
+                ),
+                self.data,
+            )
+            for name, parts in sets.items()
+        }
+
+    def split(self, model: Fit) -> dict[str, np.ndarray]:
+        """Each item's worth by where it comes from.
+
+        What a kernel says about an item that lacks that input is about the
+        item alone, so it is counted there.
+        """
+        out = {k: v.copy() for k, v in model.parts.items()}
+        own = out.setdefault(ALONE, np.zeros(len(self.ids)))
+        for name in list(out):
+            if name != ALONE:
+                missing = ~self.has(name)
+                own[missing] += out[name][missing]
+                out[name][missing] = 0
+        return out
 
     def _explanations(self, chance: np.ndarray | None) -> dict:
         names, table = self.properties
@@ -393,11 +553,6 @@ class Study:
             (r["property"], r["direction"], "what the model missed")
             for r in computed.get("missed", {}).get("properties", [])
         ]
-        noun = (
-            "picture"
-            if any(i.meta.get("image") for i in self.items.values())
-            else "item"
-        )
         out = []
         for prop, direction, source in ideas:
             if open_now + len(out) >= hypotheses.MOST_OPEN:
@@ -405,7 +560,7 @@ class Study:
             if direction and (prop, direction) not in stated:
                 out.append(
                     hypotheses.state(
-                        self.dir, prop, direction, self.data, source, noun=noun
+                        self.dir, prop, direction, self.data, source, noun=self.noun
                     )
                 )
         return out
@@ -461,6 +616,7 @@ class Study:
             for i in self.ids
             if i not in seen
             and i in self.usable
+            and i not in self.not_known
             and (pool is None or self.items[i].meta.get("pool") == pool)
         ]
         free.sort(key=lambda i: i in skipped)
@@ -469,7 +625,7 @@ class Study:
         known = [i for i in self.ids if i in seen and i in self.usable]
         worth = {i: float(model.mean[self.index[i]]) for i in free + known}
         unsure = {i: float(spread[self.index[i]]) for i in free + known}
-        names = self.vector_names
+        names = self.complete
         near = self.kernels[names[0]] if names else self.kernels.get("features")
         taken: set[str] = set()
 
@@ -513,7 +669,7 @@ class Study:
                 if k in row.meta
             }
 
-        enough = len(self.data) >= MIN_CHOICES
+        enough = self.answers >= MIN_CHOICES
         third = max(1, count // 3)
         wide = (
             {i: -closest(i) for i in free}
@@ -540,7 +696,7 @@ class Study:
         return {
             "kind": "computed",
             "personal": enough,
-            "choices": len(self.data),
+            "choices": self.answers,
             "unjudged": len(free),
             "groups": groups,
         }

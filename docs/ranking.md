@@ -116,12 +116,45 @@ shows items that differ from each other.
 | `discover` | an unjudged item that may be liked, against a known | training, finding new things   |
 | `repeat`   | an earlier question with its sides swapped          | how consistent the answers are |
 | `probe`    | two items alike except in one property              | testing one hypothesis         |
+| `cover`    | several items never shown; the best is picked       | training, a first look at all  |
 
 The arm is stored with the answer (`provenance` in `comparisons.jsonl`) and is
 not shown on the page. Sides are drawn at random and the model allows for a
 pull to one side. A tie is evidence that two items are close. A skip is
 recorded but is not evidence. Undo adds a tombstone; undoing the undo restores
 the answer.
+
+"I don't know it" is a third kind of reply. It is stored as `unknown`, names
+the item, and is never read as a dislike. The item is not asked about again
+until it is judged by choice. A pick among several is one answer when answers
+are counted, although the model reads it as several pairs.
+
+### What a domain can state
+
+All of it is optional and lives in the domain's `domain.json`:
+
+| Key           | Effect                                                           |
+| ------------- | ---------------------------------------------------------------- |
+| `question`    | the words above each comparison                                  |
+| `noun`        | what one item is called                                          |
+| `captions`    | show title, maker and a link below a picture                     |
+| `unknown`     | offer "Don't know it"                                            |
+| `cover`       | begin by showing every item once, this many at a time            |
+| `across`      | compare any two items, for a domain that needs one order         |
+| `separate`    | facts, measured pictures and makers are inputs of their own      |
+| `hold_out`    | what to hold out whole: `family`, `creator`; the first one leads |
+| `near_copies` | false: only stated families count, close vectors do not make one |
+
+With `across`, held-out scores train on choices that touch neither item's
+block, so a held-out item is never seen in training.
+
+An item can state a `content_id` that stays the same when its title or picture
+changes, a `family` and a `creator`, and `fragments`: the vector ids of each of
+its inputs, such as `{"sound": ["a", "b"], "text": "c"}`. Several ids of one
+input are averaged. An item without an input is unlike every other item in that
+respect and just as uncertain; it is not treated as average. What an input adds
+is measured only on questions where both items have it. `set_aside` keeps an
+item's answers and stops asking about it.
 
 ### The model and its test
 
