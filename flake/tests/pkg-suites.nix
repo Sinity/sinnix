@@ -188,6 +188,7 @@
                 "openssh"
                 "beads-with-dolt"
                 "pueue"
+                "systemd"
                 "util-linux"
               ]
             ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies

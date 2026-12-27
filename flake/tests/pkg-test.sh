@@ -32,6 +32,13 @@ exec nix develop --ignore-environment --keep HOME --keep USER --keep LANG --keep
   export TMPDIR
   trap '"'"'rm -rf "$TMPDIR"'"'"' EXIT
   . "$root/flake/tests/no-live-desktop.sh"
+  # Tests of real units need the user manager, which systemctl looks for in
+  # the runtime directory. Nothing of the desktop comes back with it.
+  for socket in bus systemd; do
+    if [ -e "/run/user/$UID/$socket" ]; then
+      ln -s "/run/user/$UID/$socket" "$XDG_RUNTIME_DIR/$socket"
+    fi
+  done
   cd "$root/pkgs/$package"
   eval "$SINNIX_PKG_TEST_BEFORE"
   if [ "$#" -eq 0 ]; then
