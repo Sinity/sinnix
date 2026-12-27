@@ -23,16 +23,16 @@ function update()
   local host, archive, capture = snapshot.host or {}, snapshot.archive or {}, snapshot.capture or {}
   local codex, claude = usage.codex or {}, usage.claude or {}
   local work = snapshot.work or {}
-  local waiting = (work.attention or 0) + (work.failures or 0)
+  local waiting, failures = work.attention or 0, work.failures or 0
   local r = snapshot.metrics or {}
   local warning = snapshot.stale or not work.owners or not work.jobs or work.partial
   local tint = if waiting > 0 or warning then "error" else "primary"
   local tooltip = {
     snapshot.stale and "Stale readings · Super + I to refresh" or "Sinnix   ·   Super + I",
-    work.owners and (work.working .. "/" .. #work.owners .. " active   ·   " .. (work.attention or 0) .. " need attention") or "Owners unavailable",
+    work.owners and (work.working .. "/" .. #work.owners .. " owners working   ·   " .. (work.attention or 0) .. " need you") or "Owners unavailable",
     (work.attention or 0) > 0 and work.owners and work.owners[1].title or "Super + W   ·   Find work",
     work.jobs and (work.running .. " running   ·   " .. work.queued .. " waiting" .. (work.partial and " (partial)" or "")) or "Jobs unavailable",
-    (work.failures or 0) .. " failed in 15m   ·   Waiting includes queued jobs",
+    (work.failures or 0) .. " jobs failed in 15m   ·   Waiting includes queued jobs",
     snapshot.resources or "Pressure unavailable",
     "Free   ·   NVMe " .. (r.fast or "?") .. "   ·   Realm " .. (r.realm or "?"),
     "Observed   " .. (snapshot.time or "—"),
@@ -48,6 +48,7 @@ function update()
     ui.glyph({ name = waiting > 0 and "bell" or "activity", color = tint }),
     ui.label({ text = snapshot.stale and "Stale" or (work.owners and (work.working .. "/" .. #work.owners) or "?")
       .. (waiting > 0 and (" !" .. waiting) or "")
+      .. (failures > 0 and ("  " .. failures .. " failed") or "")
       .. (work.jobs and ("  " .. work.queued .. (work.partial and "+" or "") .. " wait") or " Jobs ?"), color = "on_surface", fontWeight = "bold" }),
     ui.column({ gap = 0 }, {
       ui.label({ text = "Codex  " .. (snapshot.stale and "?" or limit(codex)), color = "on_surface", fontSize = 12 }),

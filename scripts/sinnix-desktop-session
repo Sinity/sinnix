@@ -304,10 +304,11 @@ def owner_row(item):
     state = item["state"]
     seconds = item.get("progress_age_seconds")
     if state == "working" and (seconds is None or seconds >= 300):
-        state = "unconfirmed" if seconds is None else "quiet"
+        state += ", progress unknown" if seconds is None else f", no progress {duration(seconds)}"
     alert = state.lower().startswith(("waiting at", "blocked")) or state in (
         "reconnecting",
-        "weekly quota", "rate limit", "API error", "idle: brief not received", "not identified"
+        "weekly quota", "rate limit", "API error", "idle: brief not received", "not identified",
+        "finished, not closed: unsent input",
     )
     claims = item["claims"]
     tasks = ", ".join(claims) or "no claim" if claims is not None else "claims unavailable"
@@ -345,10 +346,10 @@ def delegated():
             raise ValueError
         callers = {i["session"].split(":")[-1]: i["owner"] for i in inventory if i.get("session")}
         owners = sorted(map(owner_row, inventory), key=lambda r: (
-            not r["alert"], not r["state"].startswith("waiting for "), r["state"] != "working"
+            not r["alert"], not r["state"].startswith("waiting"), not r["state"].startswith("working")
         ))
         result.update(owners=owners, attention=sum(r["alert"] for r in owners),
-                      working=sum(r["state"] == "working" for r in owners))
+                      working=sum(r["state"].startswith("working") for r in owners))
     except errors:
         result["owners"] = None
     try:

@@ -466,6 +466,11 @@ def claims(cwd, timeout=5, *, titles=None):
                 titles[task["id"]] = task.get("title", "")
             by_actor.setdefault(task.get("assignee"), []).append(task["id"])
         return by_actor
+    except subprocess.CalledProcessError as error:
+        # A project that does not use Beads has no claims to hold.
+        if "no beads database found" in f"{error.stdout}{error.stderr}".lower():
+            return {}
+        return None
     except (
         OSError,
         subprocess.SubprocessError,
@@ -477,7 +482,7 @@ def claims(cwd, timeout=5, *, titles=None):
         return None
 
 
-def listing(within=None, *, rows=None, quick=False):
+def listing(within=None, *, rows=None, quick=False, config=None):
     """Live owners, optionally only those working inside the given checkouts."""
     roots = None if within is None else [Path(root) for root in within]
     projects = {}
@@ -489,6 +494,7 @@ def listing(within=None, *, rows=None, quick=False):
             if any(Path(row["cwd"]).is_relative_to(root) for root in roots)
         )
     rows = observed(rows)
+    tree = cache(_process_tree)
     titles = {}
     deadline = time.monotonic() + 1
     for row in rows:
@@ -504,6 +510,15 @@ def listing(within=None, *, rows=None, quick=False):
         row["claims"] = (
             None if people is None else people.get("owner-" + row["owner"], [])
         )
+        if row["state"] == "finished":
+            try:
+                reason = open_reason(row, row["claims"], tree)
+                if not reason and config is not None and pending_jobs(config, row):
+                    reason = "queued or running jobs"
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                reason = None
+            if reason:
+                row["state"] += ", not closed: " + reason
         if quick:
             row["claim_titles"] = [titles[cwd].get(key, "") for key in row["claims"] or []]
         row["progress_age_seconds"] = progress_age(row.pop("last_event", None), time.time())
@@ -535,17 +550,82 @@ def pending_jobs(config, item) -> bool:
     return False
 
 
+RULE = re.compile(r"^─{20,}.*$", re.M)
+BACKGROUND = re.compile(
+    r"\b[1-9]\d* (?:shells?|monitors?|background (?:tasks?|terminals?)|(?:local )?agents?)\b", re.I
+)
+SGR = re.compile(r"\x1b\[([0-9;:]*)m")
+
+
+def background_work(item, text, tree) -> bool:
+    """Whether the harness reports, or its process tree shows, work outliving
+    the turn. Claude's tool shells can run outside its process tree, and only
+    its footer is live: a completed turn's own summary stays on screen."""
+    if item["harness"] == "codex":
+        if re.search(r"\b[1-9]\d* background terminals? running\b", text, re.I):
+            return True
+    elif BACKGROUND.search(RULE.split(text)[-1]):
+        return True
+    for _, pid in _descendants(item["pid"], tree()):
+        argv = _cmdline(pid)
+        if argv and (
+            Path(argv[0]).name in {"sh", "bash", "zsh", "fish", "dash"}
+            or awaited_job(argv)
+        ):
+            return True
+    return False
+
+
+def _bright(line: str) -> str:
+    """A styled line's text without its dim parts (suggestions, placeholders)."""
+    dim, kept, position = False, [], 0
+    for match in SGR.finditer(line):
+        if not dim:
+            kept.append(line[position : match.start()])
+        position = match.end()
+        codes = match[1].split(";")
+        if codes[0] in ("38", "48"):
+            continue  # a colour's own parameters are not attributes
+        for code in codes:
+            dim = code == "2" or (dim and code not in ("", "0", "22"))
+    if not dim:
+        kept.append(line[position:])
+    return "".join(kept).replace("\xa0", " ").strip()
+
+
+def unsent_input(styled: str) -> bool:
+    """Whether the input box holds typed text, which Ctrl-d would not exit past."""
+    for line in reversed(styled.splitlines()):
+        plain = SGR.sub("", line)
+        if plain.startswith(("›", "❯")):
+            return bool(_bright(line).lstrip("›❯ "))
+    return False
+
+
+def open_reason(item, held, tree) -> str | None:
+    """What in its terminal or claims keeps a signed-off owner open, if anything."""
+    if item["attached"]:
+        return "terminal attached"
+    if held is None:
+        return "claims unavailable"
+    if held:
+        return "open claims"
+    text = screen(item["owner"])
+    if kind := waiting_prompt(text):
+        return f"{kind} prompt"
+    if "esc to interrupt" in text.lower() or background_work(item, text, tree):
+        return "background work"
+    if unsent_input(screen(item["owner"], styled=True)):
+        return "unsent input"
+    return None
+
+
 def can_retire(config, item) -> bool:
-    if (
-        not item["identified"]
-        or item["attached"]
-        or not finite_scope(item["scope"])
-    ):
-        return False
-    if pending_jobs(config, item):
+    if not item["identified"] or not finite_scope(item["scope"]):
         return False
     people = claims(item["cwd"])
-    if people is None or people.get("owner-" + item["owner"]):
+    held = None if people is None else people.get("owner-" + item["owner"], [])
+    if pending_jobs(config, item) or open_reason(item, held, _process_tree):
         return False
     current = metadata(item["owner"])
     if (
@@ -554,25 +634,26 @@ def can_retire(config, item) -> bool:
         or any(current[key] != item[key] for key in ("session", "pid", "created"))
     ):
         return False
-    text = screen(item["owner"])
-    if waiting_prompt(text) or re.search(
-        r"\b[1-9]\d* (?:shells?|background tasks?|agents?) still running|esc to interrupt",
-        text,
-        re.I,
-    ):
-        return False
-    # A background shell can be waiting for a pipe with no AgentCTL job.
-    for _, pid in _descendants(item["pid"], _process_tree()):
-        argv = _cmdline(pid)
-        if argv and (
-            Path(argv[0]).name in {"sh", "bash", "zsh", "fish", "dash"}
-            or awaited_job(argv)
-        ):
-            return False
     return turn(item) == "finished"
 
 
-def retire(config, item):
+def close_finished(config):
+    """Ask signed-off owners to exit whose guard has cleared since their last
+    turn. The Stop hook only sees the moment that turn ended."""
+    closed = []
+    for item in inventory():
+        if turn(item) != "finished":
+            continue
+        try:
+            if retire(config, item):
+                closed.append(item["owner"])
+        except (AgentError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"{item['owner']}: {error}", file=sys.stderr)
+    return closed
+
+
+def retire(config, item) -> bool:
+    """Whether the owner was asked to exit."""
     # Stop hooks run before the harness writes its final turn boundary.
     # Wait only for that write, never for work or a new assignment.
     for _ in range(20):
@@ -580,10 +661,10 @@ def retire(config, item):
         if current == "finished":
             break
         if current not in (None, "active"):
-            return
+            return False
         time.sleep(0.25)
     else:
-        return
+        return False
     if can_retire(config, item):
         # Ask the native CLI to exit. Recheck the pane and attachments inside
         # tmux so an attach or a replacement owner cannot receive the keys.
@@ -596,6 +677,8 @@ def retire(config, item):
             [*tmux(item["owner"]), "if-shell", "-F", guard, "send-keys C-d C-d"],
             check=True,
         )
+        return True
+    return False
 
 
 def notify_idle(session, config=None):
@@ -660,6 +743,10 @@ PROMPTS = (
         ),
     ),
 )
+# A list of choices, such as Codex's model or safety dialogs, replaces the
+# input box: its key hint is the last line on screen.
+CHOICE_HINT = re.compile(r"\s*(?:press )?enter (?:to )?(?:select|confirm|continue)\b", re.I)
+CHOICE = re.compile(r"\s*[›❯] \d+\. ")
 # How long a briefed owner may take before its brief counts as not received.
 BRIEF_GRACE = 120
 
@@ -668,6 +755,9 @@ def waiting_prompt(text: str) -> str | None:
     for kind, markers in PROMPTS:
         if any(marker in text for marker in markers):
             return kind
+    lines = [line for line in text.splitlines() if line.strip()][-20:]
+    if lines and CHOICE_HINT.match(lines[-1]) and any(map(CHOICE.match, lines)):
+        return "choice"
     return None
 
 
@@ -745,12 +835,18 @@ def state(
         return f"waiting at {kind} prompt"
     if item["identified"]:
         current = turn(item)
-        if current in ("idle", "finished", "weekly quota", "rate limit", "API error"):
+        # The turn can end while a background job or shell will resume it.
+        tree = tree or cache(_process_tree)
+        if current == "idle" and not background_work(item, text, tree):
+            return "idle"
+        if current in ("finished", "weekly quota", "rate limit", "API error"):
             return current
-        if waited := blocked_on(item, tree or _process_tree):
+        if waited := blocked_on(item, tree):
             if waiting is not None and (match := re.fullmatch(r"job ([0-9]+)", waited)):
                 waiting.setdefault(int(match[1]), []).append(item)
             return f"waiting for {waited}"
+        if current == "idle":
+            return "waiting: background work"
         if (
             current == "active"
             and item["harness"] == "codex"
@@ -1093,10 +1189,10 @@ def acknowledge(
         time.sleep(poll)
 
 
-def screen(owner):
+def screen(owner, *, styled=False):
     name(owner)
     result = subprocess.run(
-        [*tmux(owner), "capture-pane", "-p"], capture_output=True, text=True
+        [*tmux(owner), "capture-pane", "-ep" if styled else "-p"], capture_output=True, text=True
     )
     if result.returncode:
         if not metadata(owner):
@@ -1116,8 +1212,16 @@ OWNER_GUIDE = """Lifecycle
   agentctl attach NAME        type into it
   Ctrl-b then d               leave watch or attach; the owner keeps running
 
-Prompts at a trust or permission question are the operator's to answer.
-Scoped owners exit after reporting completion with no clients, claims or finite jobs.
+States
+  working                     a turn is in progress
+  waiting for job N, waiting: background work
+                              the turn ended or blocks on work that resumes it
+  waiting at ... prompt       needs you: attach and answer
+  idle                        the turn ended without sign-off and nothing is running
+  finished                    signed off, about to exit; "not closed" gives the obstacle
+
+Prompts at a trust, permission or choice question are the operator's to answer.
+Scoped owners exit after reporting completion with no clients, claims, finite jobs or unsent input.
 For an interactive session exit the CLI from attach (/exit or Ctrl-d twice)."""
 
 
@@ -1195,6 +1299,9 @@ def register(verbs, output):
     actions.add_parser(
         "idle", help="report a stopped owner turn with open claims"
     ).add_argument("session")
+    output(actions.add_parser(
+        "close-finished", help="ask signed-off owners with nothing left open to exit"
+    ))
     launch_parser = actions.add_parser(
         "start",
         help="open a scoped Claude or Codex terminal",
@@ -1254,6 +1361,9 @@ def dispatch(args, config, out):
     try:
         if action == "idle":
             notify_idle(args.session, config)
+        elif action == "close-finished":
+            closed = close_finished(config)
+            out.read(closed, "\n".join("closing " + owner for owner in closed))
         elif action == "identify":
             row = identify()
             row["peers"] = list(peers(config, row))
@@ -1291,7 +1401,7 @@ def dispatch(args, config, out):
                 ),
             )
         elif action in ("list", "ls"):
-            rows = list(listing(quick=args.quick))
+            rows = list(listing(quick=args.quick, config=config))
             if out.as_json:
                 lookup = _project_ids(config)
                 for row in rows:

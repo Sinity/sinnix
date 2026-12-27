@@ -132,7 +132,7 @@ until noctalia msg panel-open sinity/sinnix-bar:overview >/dev/null 2>&1; do kil
             )
             for page, point, words in [
                 ("overview", None, ["Blocked", "measurement", "Watch", "NVMe", "elapsed"]),
-                ("owners", (1700, 1380), ["Quiet", "Blocked", "Watch"]),
+                ("owners", (1700, 1380), ["24 owners", "Blocked", "Watch"]),
                 ("last", (2330, 1451), ["worker-23", "Watch"]),
                 ("runs", (1855, 1380), ["active/running", "active/exited", "Journal"]),
                 ("jobs", (1770, 1380), ["measurement", "capacity", "Logs"]),

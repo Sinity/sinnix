@@ -35,8 +35,14 @@ clients, prompts, Beads claims, active jobs and background work before
 asking the CLI to exit. A running `land_queue` in the service pool belongs
 to the project and keeps running independently. Queued or paused landings
 and finite service jobs still keep the owner open. Listings show `finished`
-when the scoped owner signed off, even if a guard keeps the pane open.
-Ordinary completed turns show `idle`. A pause, interruption or idle timeout cannot finish
+when the scoped owner signed off, and add the
+obstacle when something keeps the pane open, for example `finished, not closed: unsent input`. The
+`agentctl-close-finished` timer retries every two minutes, so a cleared
+obstacle needs no further turn. Unsent input is never discarded. A project
+without a Beads database holds no claims, while a failed lookup keeps the
+terminal open. A completed turn whose background shell or job will resume it
+shows `waiting for job N` or `waiting: background work`. Other completed
+turns show `idle`. A pause, interruption or idle timeout cannot finish
 an assignment. A blocked owner records what remains in Beads and releases
 its claims before finishing. If a check keeps a session open, inspect it
 with `agentctl peek NAME` and attach to continue or exit it. Native history
@@ -73,7 +79,8 @@ then resume with `--brief`. Every directory is trusted for Claude
 release stopped reading it. `ls` shows each owner's state: `starting`,
 `started` (Claude recorded the brief), `working` (it ran
 `agentctl agent identify`), `interactive`, `waiting at trust prompt` or
-`waiting at permission prompt`, `idle: brief not received` (a Claude owner
+`waiting at permission prompt`, `waiting at choice prompt` (a dialog with
+numbered options), `idle: brief not received` (a Claude owner
 without its brief after two minutes), or `not identified`.
 
 For owners waiting on AgentCTL, the listing identifies the latest blocking
@@ -1148,6 +1155,7 @@ Ordinary work defaults to `disposable`. It installs `agentctl`, `wt`, `pueue` an
 `/realm/state/agentctl` beside the event spool) off the root disk, and
 declares these units:
 
+- `agentctl-close-finished` (every two minutes: exits signed-off owners).
 - `agentctl-clean-queue` (hourly: removes tasks finished over 24 hours ago).
 - `agentctl-pools`, which reapplies pool widths whenever pueued starts or the
   configuration changes.

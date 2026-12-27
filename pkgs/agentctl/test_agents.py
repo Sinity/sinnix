@@ -560,6 +560,7 @@ def test_only_completed_owner_turn_releases_terminal(tmp_path, monkeypatch, harn
     row = _owner_row(harness=harness, identified=True)
     path = tmp_path / "session.jsonl"
     monkeypatch.setattr(agents, "transcript", lambda item: path)
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
 
     def record(**fields):
         with path.open("a") as f:
@@ -600,7 +601,7 @@ def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
     monkeypatch.setattr(agents, "metadata", lambda owner: current)
     monkeypatch.setattr(agents, "claims", lambda cwd: {})
     monkeypatch.setattr(agents, "pending_jobs", lambda config, row: False)
-    monkeypatch.setattr(agents, "screen", lambda owner: "done")
+    monkeypatch.setattr(agents, "screen", lambda owner, **_: "done")
     monkeypatch.setattr(agents, "_process_tree", lambda: {})
     sent = []
     monkeypatch.setattr(agents.subprocess, "run", lambda cmd, **kw: sent.append(cmd))
@@ -619,8 +620,9 @@ def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
         ("claims", lambda cwd: None),
         ("claims", lambda cwd: {"owner-fixture": ["test-1"]}),
         ("pending_jobs", lambda config, item: True),
-        ("screen", lambda owner: "1 shell still running"),
-        ("screen", lambda owner: "Do you want to proceed?"),
+        ("screen", lambda owner, **_: "1 shell still running"),
+        ("screen", lambda owner, **_: "Do you want to proceed?"),
+        ("screen", lambda owner, **_: "\x1b[1m›\x1b[0m A draft"),
         ("turn", lambda item: "idle"),
         ("turn", lambda item, states=iter(["finished", "active"]): next(states)),
     ):
@@ -736,3 +738,71 @@ def test_quick_listing_pairs_titles_without_another_read(monkeypatch):
     assert rows[0]["claim_titles"] == ["Measure"]
     assert rows[1]["claim_titles"] == []
     assert len(calls) == 1
+
+
+RULE = "─" * 40
+
+
+@pytest.mark.parametrize(
+    "styled, typed",
+    [
+        ("\x1b[39m❯\xa0\x1b[2msuggested next step\x1b[0m", False),
+        ("\x1b[1m\x1b[39m›\x1b[0m A real draft", True),
+        ("\x1b[38;2;1;2;3m❯\x1b[39m typed", True),
+        ("› \n" + RULE, False),
+        ("no input box", False),
+    ],
+)
+def test_unsent_input_ignores_suggestions(styled, typed):
+    assert agents.unsent_input(styled) is typed
+
+
+def test_choice_dialog_needs_the_operator():
+    dialog = "Turn on the option?\n\n› 1. Switch model\n  2. Not now\n\n  enter select · esc back\n"
+    assert agents.waiting_prompt(dialog) == "choice"
+    # The same words quoted in a transcript are not a live dialog.
+    assert agents.waiting_prompt(dialog + RULE + "\n› \n") is None
+
+
+def test_idle_turn_with_background_work_is_waiting(monkeypatch):
+    monkeypatch.setattr(agents, "turn", lambda item: "idle")
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
+    owner = _owner_row(identified=True)
+    past = f"✻ Worked for 2m · done · 1 shell still running\n{RULE}\n❯ \n{RULE}\n  bypass permissions on"
+    assert agents.state(owner, text=past) == "idle"
+    assert agents.state(owner, text=past + " · 1 shell · ↓ to manage") == "waiting: background work"
+    monkeypatch.setattr(agents, "_process_tree", lambda: {owner["pid"]: [(1, 12)]})
+    monkeypatch.setattr(agents, "_cmdline", lambda pid: ["agentctl", "job", "wait", "7"])
+    assert agents.state(owner, text=past) == "waiting for job 7"
+
+
+def test_claims_distinguish_no_database_from_failure(monkeypatch):
+    def fail(message):
+        def run(*args, **kwargs):
+            raise subprocess.CalledProcessError(1, "bd", output="", stderr=message)
+        monkeypatch.setattr(agents.subprocess, "run", run)
+        return agents.claims("/work")
+
+    assert fail("Error: no beads database found") == {}
+    assert fail("Error: connection refused") is None
+
+
+def test_listing_names_what_holds_a_finished_owner(monkeypatch):
+    monkeypatch.setattr(agents, "state", lambda item, **_: "finished")
+    monkeypatch.setattr(agents, "_process_tree", lambda: {})
+    monkeypatch.setattr(agents, "claims", lambda cwd: {})
+    shown = {"text": "› draft"}
+    monkeypatch.setattr(agents, "screen", lambda owner, **_: shown["text"])
+    row, = agents.listing(rows=[_owner_row(identified=True)])
+    assert row["state"] == "finished, not closed: unsent input"
+    shown["text"] = "› "
+    row, = agents.listing(rows=[_owner_row(identified=True)])
+    assert row["state"] == "finished"
+
+
+def test_close_finished_only_retries_signed_off_owners(monkeypatch):
+    rows = [_owner_row(owner="done"), _owner_row(owner="busy")]
+    monkeypatch.setattr(agents, "inventory", lambda: iter(rows))
+    monkeypatch.setattr(agents, "turn", lambda item: "finished" if item["owner"] == "done" else "idle")
+    monkeypatch.setattr(agents, "retire", lambda config, item: True)
+    assert agents.close_finished(None) == ["done"]

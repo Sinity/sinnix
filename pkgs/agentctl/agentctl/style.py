@@ -201,6 +201,6 @@ def state(text: str) -> str:
         return paint(text, BOLD, RED)
     if text.startswith("idle:"):
         return paint(text, YELLOW)
-    if text.startswith("waiting for"):
+    if text.startswith(("waiting for", "waiting:", "finished, not closed")):
         return paint(text, YELLOW)
     return paint(text, *_STATE_COLOURS.get(text, ()))

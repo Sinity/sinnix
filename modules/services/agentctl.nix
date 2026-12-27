@@ -250,6 +250,23 @@ mkServiceModule {
           };
         }
       )
+      # The Stop hook tries once, when the final turn ends. A job, claim or
+      # attached client that clears later leaves nothing else to close it.
+      (lib.sinnix.mkScheduledJob
+        {
+          unitName = "agentctl-close-finished";
+          description = "Close signed-off engineering owners";
+        }
+        {
+          manager = "user";
+          execStart = "${scriptPkgs.agentctl}/bin/agentctl agent close-finished";
+          serviceConfig.TimeoutStartSec = "2min";
+          timer = {
+            onCalendar = "*:0/2";
+            description = "Close signed-off engineering owners once nothing holds them open";
+          };
+        }
+      )
       (lib.sinnix.mkScheduledJob
         {
           unitName = "agentctl-clean-queue";

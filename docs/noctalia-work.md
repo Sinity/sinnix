@@ -20,8 +20,9 @@ running. Work leaves existing keyboard shortcuts and personal capture alone.
 ## Finding your way
 
 Click the activity indicator or press **Super + I** to open the overview.
-The fraction counts working owners out of all owners. The bell counts
-owners needing review plus failures in the last 15 minutes. **wait** counts queued
+The fraction counts working owners out of all owners. The bell and
+**!** count owners that need you, **failed** the jobs that failed in the last
+15 minutes. An owner without recorded progress for five minutes shows for how long. **wait** counts queued
 and waiting jobs. A plus marks an incomplete queue reading.
 
 Click **to review** for just the owners needing attention. **Show all**

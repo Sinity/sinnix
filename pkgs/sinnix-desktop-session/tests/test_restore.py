@@ -586,7 +586,7 @@ def test_delegated_is_private_and_pins_process(tmp_path, monkeypatch):
     assert view["jobs"] is None
     ref = view["owners"][0]["id"]
     item.update(pid=41, state="working", progress_age_seconds=305)
-    assert session.owner_row(item)["state"] == "quiet"
+    assert session.owner_row(item)["state"] == "working, no progress 5m"
     commands = []
     def launch(*args):
         commands.append(args)

@@ -321,7 +321,7 @@ local function workPage(work)
     offset = (offset - 1 + n) % pages + 1
     render()
   end
-  local title = owners and (work.owners and total .. " owners   ·   Quiet after 5 min" or "Owners unavailable")
+  local title = owners and (work.owners and total .. " owners" or "Owners unavailable")
     or (results and ("Recent results   ·   " .. (work.omitted or 0) .. " omitted") or jobsTitle(work))
   local controls = { label(title, "primary", 17) }
   if owners and work.owners and (review or (work.attention or 0) > 0) then
@@ -445,7 +445,7 @@ local function home(work, usage)
   local waiting
   for i, row in ipairs(owners) do
     if row.waiting and not waiting then waiting = row end
-    if i > 1 and row.state == "working" and second.state ~= "working" then second = row end
+    if i > 1 and (row.state or ""):find("^working") and not (second.state or ""):find("^working") then second = row end
   end
   for _, row in ipairs({owners[1], second}) do
     table.insert(people, card({entry(row, true, true)}))

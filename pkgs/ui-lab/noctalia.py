@@ -36,7 +36,7 @@ plugin = Path(source["location"]).expanduser() / "sinnix-bar"
 if not plugin.exists():
     shutil.copytree(c["bar"], plugin)
 owners = []
-states = ["Blocked by #41", "waiting for job 42", "idle", "unknown"]
+states = ["Blocked by #41", "waiting for job 42", "idle", "working, no progress 9m"]
 for i in range(24):
     state = states[i] if i < len(states) else "working"
     name = ["release", "metrics", "review", "design"][i] if i < 4 else f"worker-{i}"
