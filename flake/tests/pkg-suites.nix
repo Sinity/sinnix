@@ -174,6 +174,23 @@
             export TEST_HIGHLIGHT=${pkgs.zsh-syntax-highlighting}/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
           '';
         };
+        sinnix-media = {
+          name = "sinnix-media";
+          extraInputs = [
+            pkgs.ffmpeg-full
+            pkgs.fontconfig
+          ];
+          testEnvironment = ''
+            export FONTCONFIG_FILE=${
+              pkgs.makeFontsConf {
+                fontDirectories = [
+                  pkgs.inter
+                  pkgs.atkinson-hyperlegible
+                ];
+              }
+            }
+          '';
+        };
         sinnix-lib.name = "sinnix-lib";
         sinnix-runtime.name = "sinnix-runtime";
         sinnix-capture.name = "sinnix-capture";
