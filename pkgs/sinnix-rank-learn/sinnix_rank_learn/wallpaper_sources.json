@@ -1,0 +1,148 @@
+{
+  "featured": "incategory:\"Featured pictures on Wikimedia Commons\"",
+  "kinds": [
+    {
+      "kind": "landscape",
+      "want": 110,
+      "search": ["deepcat:\"Featured pictures of landscapes\""]
+    },
+    {
+      "kind": "astronomy",
+      "want": 70,
+      "search": ["deepcat:\"Featured pictures of astronomy\""]
+    },
+    {
+      "kind": "night",
+      "want": 45,
+      "search": ["deepcat:\"Featured night photography\""]
+    },
+    {
+      "kind": "city",
+      "want": 50,
+      "search": ["deepcat:\"Featured pictures of cityscapes\""]
+    },
+    {
+      "kind": "interior",
+      "want": 45,
+      "search": [
+        "{featured} interior",
+        "{featured} ceiling",
+        "{featured} staircase",
+        "{featured} library"
+      ]
+    },
+    {
+      "kind": "aerial",
+      "want": 55,
+      "search": [
+        "{featured} aerial",
+        "deepcat:\"Featured pictures taken from satellites\""
+      ]
+    },
+    {
+      "kind": "sea",
+      "want": 45,
+      "search": ["{featured} sea", "{featured} waves", "{featured} lighthouse"]
+    },
+    {
+      "kind": "forest",
+      "want": 45,
+      "search": ["{featured} forest", "{featured} autumn trees"]
+    },
+    {
+      "kind": "fog and snow",
+      "want": 50,
+      "search": [
+        "{featured} fog",
+        "{featured} mist",
+        "{featured} snow",
+        "{featured} glacier"
+      ]
+    },
+    {
+      "kind": "desert and volcano",
+      "want": 45,
+      "search": ["{featured} desert", "{featured} canyon", "{featured} volcano"]
+    },
+    {
+      "kind": "underwater",
+      "want": 30,
+      "search": ["{featured} underwater", "{featured} reef"]
+    },
+    {
+      "kind": "birds",
+      "want": 30,
+      "search": ["deepcat:\"Featured pictures of birds\""]
+    },
+    {
+      "kind": "macro and mineral",
+      "want": 45,
+      "search": ["{featured} macro", "{featured} crystal", "{featured} mineral"]
+    },
+    {
+      "kind": "abstract photograph",
+      "want": 70,
+      "search": [
+        "deepcat:\"Abstract photography\"",
+        "incategory:\"Quality images\" pattern",
+        "incategory:\"Quality images\" texture"
+      ]
+    },
+    {
+      "kind": "fractal",
+      "want": 70,
+      "search": ["deepcat:\"Fractal art\"", "deepcat:\"Fractals\" flame"]
+    },
+    {
+      "kind": "abstract painting",
+      "want": 80,
+      "min_aspect": 1.2,
+      "per_creator": 24,
+      "search": [
+        "deepcat:\"Paintings by Wassily Kandinsky\"",
+        "deepcat:\"Paintings by Paul Klee\"",
+        "deepcat:\"Paintings by Piet Mondrian\"",
+        "deepcat:\"Paintings by Kazimir Malevich\"",
+        "deepcat:\"Paintings by Robert Delaunay\"",
+        "deepcat:\"Hilma af Klint\"",
+        "deepcat:\"Paintings by Franz Marc\""
+      ]
+    },
+    {
+      "kind": "landscape painting",
+      "want": 130,
+      "min_aspect": 1.25,
+      "per_creator": 14,
+      "search": [
+        "deepcat:\"Paintings by Caspar David Friedrich\"",
+        "deepcat:\"Paintings by Ivan Aivazovsky\"",
+        "deepcat:\"Paintings by Albert Bierstadt\"",
+        "deepcat:\"Paintings by Claude Monet\"",
+        "deepcat:\"Paintings by Joseph Mallord William Turner\"",
+        "deepcat:\"Paintings by Thomas Cole\"",
+        "deepcat:\"Paintings by Frederic Edwin Church\"",
+        "deepcat:\"Paintings by Isaac Levitan\"",
+        "deepcat:\"Paintings by Vincent van Gogh\" landscape",
+        "deepcat:\"Paintings by Nicholas Roerich\"",
+        "deepcat:\"Google Art Project\" landscape"
+      ]
+    },
+    {
+      "kind": "woodblock print",
+      "want": 45,
+      "min_aspect": 1.25,
+      "per_creator": 30,
+      "search": [
+        "deepcat:\"Prints by Utagawa Hiroshige in the Metropolitan Museum of Art\"",
+        "deepcat:\"36 Views of Mount Fuji\"",
+        "deepcat:\"The Fifty-three Stations of the Tōkaidō (Hoeidō Edition) original prints-variants\"",
+        "deepcat:\"Prints by Utagawa Hiroshige\""
+      ]
+    },
+    {
+      "kind": "map and chart",
+      "want": 25,
+      "search": ["incategory:\"Featured maps\"", "deepcat:\"Celestial maps\""]
+    }
+  ]
+}

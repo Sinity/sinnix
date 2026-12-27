@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Wallpaper corpus + Noctalia palette CLI (current/next/prev/pin/import/status)
-# runtimeInputs: bash coreutils jq imagemagick systemd
+# runtimeInputs: bash coreutils jq imagemagick systemd @sinnix-wallpaper-gather
 set -euo pipefail
 
 export LC_ALL=C
@@ -27,6 +27,9 @@ commands:
       --no-oled-check        Skip the brightness/uniformity OLED heuristic
   classify <pool-path> --mood <name> --mode <dark|light>
                              Symlink an already-imported image into a set
+  gather <command>          Collect freely licensed pictures into the separate
+                             discovery pool (fetch/withdraw/items/verify/summary).
+                             Nothing there is shown until you import it
   status                    Corpus counts, active set, timers
 
 Corpus root defaults to /realm/library/image/wallpaper (override via
@@ -222,6 +225,7 @@ case "${1:-}" in
   unpin) cmd_unpin ;;
   import) shift; cmd_import "$@" ;;
   classify) shift; cmd_classify "$@" ;;
+  gather) shift; exec sinnix-wallpaper-gather "$@" ;;
   status) cmd_status ;;
   -h|--help|help|"") usage ;;
   *) echo "unknown command: $1" >&2; usage; exit 1 ;;

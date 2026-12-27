@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare: __DOMAIN__</title>
+<style>
+/* A light table: the surround is neutral grey and nothing here has a colour,
+   so the pictures are judged against each other and not against the page. */
+:root {
+  --surround: #565656; --panel: #2e2e2e; --ink: #f4f4f4; --quiet: #d8d8d8;
+  --line: #7a7a7a; --mat: #ffffff;
+  --sans: "Noto Sans", "Segoe UI", sans-serif; --serif: "Noto Serif", Georgia, serif;
+}
+* { box-sizing: border-box; }
+html { font-size: clamp(16px, .625vw, 28px); }
+html, body { margin: 0; height: 100%; background: var(--surround); color: var(--ink); }
+body { font: .9375rem/1.45 var(--sans); }
+body { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+button, a.act { font: inherit; color: var(--ink); background: none; border: 1px solid transparent; border-radius: 3px; padding: 0.375rem 0.75rem; cursor: pointer; text-decoration: none; }
+button:hover:not(:disabled), a.act:hover { background: var(--surround); }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 3px solid var(--mat); outline-offset: 2px; }
+kbd { font: inherit; font-size: 0.8125rem; color: var(--quiet); margin-left: 0.375rem; }
+main { overflow: auto; min-height: 0; }
+[hidden] { display: none !important; }
+
+/* Compare */
+#compare { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; overflow: hidden; }
+#ask { margin: 0; padding: 0.875rem 1.25rem 0.625rem; text-align: center; font-size: 1.125rem; font-weight: 400; }
+#pair { display: grid; grid-template: minmax(0, 1fr) / 1fr 1fr; gap: 0.875rem; padding: 0 0.875rem 0.875rem; min-height: 0; }
+.side { grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; padding: 0; border: 0; display: grid; place-items: center; border-radius: 0; }
+.side:hover:not(:disabled) { background: none; }
+.side img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; border: 5px solid transparent; transition: opacity .12s, border-color .12s; }
+.side:hover img, .side:focus-visible img { border-color: #a8a8a8; }
+.side.picked img, .side.picked .text { border-color: var(--mat); }
+.side.passed img, .side.passed .text { opacity: .35; }
+.text { background: var(--panel); border: 5px solid transparent; padding: 6vh 4vw; width: 100%; max-height: 100%; overflow: auto; text-align: left; font: 1.625rem/1.4 var(--serif); }
+.text p { font-size: 1.125rem; color: var(--quiet); }
+#pair.one { grid-template-columns: 1fr; padding: 0; gap: 0; }
+#pair.one .side img { width: 100%; height: 100%; object-fit: cover; border: 0; max-height: none; }
+#pair.one .away { display: none; }
+#compare.full #ask { display: none; }
+#compare.full { grid-template-rows: minmax(0, 1fr); }
+
+/* The strip */
+footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 1.125rem; background: var(--panel); padding: 0.375rem 0.875rem; min-height: 3rem; }
+nav { display: flex; }
+nav button[aria-current=page] { border-bottom-color: var(--mat); border-radius: 3px 3px 0 0; }
+#progress { display: flex; align-items: center; gap: 0.75rem; flex: 1; min-width: 12.5rem; }
+#ticks { display: flex; gap: 3px; }
+#ticks i { width: 5px; height: 1rem; background: var(--line); opacity: .55; }
+#ticks i.on { background: var(--mat); opacity: 1; }
+#note { color: var(--quiet); }
+#keys { display: flex; flex-wrap: wrap; }
+#error { background: var(--mat); color: #000; padding: 4px 0.625rem; }
+
+/* Reading views */
+.page { max-width: 93.75rem; margin: 0 auto; padding: 2.5rem 1.75rem 5rem; }
+h1 { font: 400 2.125rem/1.2 var(--serif); margin: 0 0 0.5rem; }
+h2 { font: 400 1.5rem/1.3 var(--serif); margin: 3rem 0 4px; }
+.lead { max-width: 66ch; margin: 0 0 0.5rem; color: var(--quiet); font-size: 1.062rem; }
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(18.75rem, 1fr)); gap: 1.625rem 1.375rem; margin-top: 1.125rem; }
+.wall figure, .case figure { margin: 0; }
+.wall .frame { display: block; width: 100%; padding: 0; border: 0; border-radius: 0; }
+.wall img { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: var(--panel); }
+figcaption { padding: 0.5rem 0 0; font-size: 0.875rem; }
+figcaption .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+figcaption .from { color: var(--quiet); }
+figcaption a { color: inherit; }
+.tools { margin: 4px 0 0 -12px; }
+.findings .tools { margin: 1rem 0 0; }
+.findings .tools button { border-color: var(--line); }
+.findings { max-width: 77.5rem; }
+.finding { max-width: 68ch; margin: 0.875rem 0 0; font: 1.125rem/1.6 var(--serif); }
+.status { color: var(--quiet); margin: 0; }
+.cases { display: flex; flex-wrap: wrap; gap: 0.875rem 1.625rem; margin: 0.875rem 0 0.375rem; }
+.cases + .cases { margin-top: 0; }
+.cases > p { flex-basis: 100%; margin: 0; color: var(--quiet); }
+.case { display: flex; gap: 0.375rem; align-items: center; }
+.case img { width: 8rem; aspect-ratio: 16/9; object-fit: cover; display: block; border: 3px solid transparent; }
+.case .was img { border-color: var(--mat); }
+.case .not img { opacity: .45; }
+.case span { max-width: 11.25rem; }
+@media (max-width: 760px) {
+  #pair { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  #pair.one { grid-template-rows: 1fr; }
+  kbd, #ticks { display: none; }
+  .page { padding: 1.5rem 1rem 3.75rem; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<body>
+<main>
+  <section id="compare" aria-label="Compare">
+    <h1 id="ask"></h1>
+    <div id="pair"></div>
+  </section>
+  <section id="discover" class="page" hidden></section>
+  <section id="findings" class="page findings" hidden></section>
+</main>
+<footer>
+  <nav aria-label="Views">
+    <button data-view="compare">Compare</button>
+    <button data-view="discover">Discover</button>
+    <button data-view="findings">Findings</button>
+  </nav>
+  <div id="progress"><span id="ticks" aria-hidden="true"></span><span id="note" role="status"></span><span id="error" role="alert" hidden></span></div>
+  <div id="keys">
+    <button id="tie">Tie<kbd>T</kbd></button>
+    <button id="skip">Skip<kbd>S</kbd></button>
+    <button id="look">Fill screen<kbd>Space</kbd></button>
+    <button id="undo">Undo<kbd>U</kbd></button>
+    <button id="redo">Redo<kbd>R</kbd></button>
+  </div>
+</footer>
+<script>
+const CONFIG = __CONFIG_JSON__;
+const $ = id => document.getElementById(id);
+let pair = null, busy = false, over = false, shownAt = 0, looking = 0, view = "compare";
+
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "class") node.className = value;
+    else if (value !== null && value !== undefined) node.setAttribute(key, value);
+  }
+  node.append(...children.filter(child => child !== null && child !== undefined));
+  return node;
+}
+function fail(message) {
+  $("error").textContent = message;
+  $("error").hidden = !message;
+}
+async function call(path, body) {
+  const options = body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const reply = await fetch(path, options);
+  const data = await reply.json();
+  if (!reply.ok) throw new Error(data.error || "HTTP " + reply.status);
+  return data;
+}
+const newId = () => self.crypto && crypto.randomUUID ? crypto.randomUUID()
+  : "c-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+
+// Compare
+function face(item, side) {
+  const inside = item.src
+    ? h("img", {src: item.src, alt: side + " picture", draggable: "false"})
+    : h("div", {class: "text"}, item.label, item.description ? h("p", {}, item.description) : null);
+  // The title is left out for pictures: a name or a maker can sway the pick.
+  return h("button", {class: "side", "aria-label": item.src ? "Pick the " + side + " picture" : "Pick " + item.label,
+                      onclick: () => pick(side)}, inside);
+}
+function look(which) {
+  looking = which;
+  $("pair").classList.toggle("one", which > 0);
+  $("compare").classList.toggle("full", which > 0);
+  [...$("pair").children].forEach((side, i) => side.classList.toggle("away", which > 0 && i !== which - 1));
+  $("look").firstChild.textContent = ["Fill screen", "Show the other", "Show both"][which];
+}
+function show(payload) {
+  const s = payload.status;
+  $("ask").textContent = s.question;
+  document.title = "Compare: " + s.domain;
+  const round = s.this_sitting % s.needed, full = s.this_sitting > 0 && round === 0;
+  $("ticks").replaceChildren(...Array.from({length: s.needed}, (_, i) => h("i", {class: full || i < round ? "on" : ""})));
+  $("note").textContent = s.comparisons < s.needed
+    ? `${s.comparisons} of ${s.needed} answers before anything can be said`
+    : `${s.this_sitting} this sitting, ${s.comparisons} in all`;
+  $("undo").disabled = !s.can_undo;
+  $("redo").disabled = !s.can_redo;
+  if (payload.done || !payload.pair) {
+    over = true;
+    pair = null;
+    $("ask").textContent = "";
+    $("pair").replaceChildren(h("div", {class: "text"}, `${s.this_sitting} answers saved. You can close this page.`));
+    return;
+  }
+  pair = payload.pair;
+  $("pair").replaceChildren(face(pair.a, "left"), face(pair.b, "right"));
+  $("look").hidden = !(pair.a.src || pair.b.src);
+  look(0);
+  shownAt = performance.now();
+  (payload.preload || []).forEach(url => { new Image().src = url; });
+}
+async function act(path, body) {
+  if (busy || over) return;
+  busy = true;
+  try { show(await call(path, body)); fail(""); }
+  catch (error) { fail(error.message + ". Nothing was saved."); document.querySelectorAll(".side").forEach(e => e.classList.remove("picked", "passed")); }
+  finally { busy = false; }
+}
+function answer(winner) {
+  return pair && act("/answer", {id: newId(), set: [pair.a.id, pair.b.id], winner, took_ms: Math.round(performance.now() - shownAt)});
+}
+function pick(side) {
+  if (!pair || busy) return;
+  const [left, right] = $("pair").children;
+  (side === "left" ? left : right).classList.add("picked");
+  (side === "left" ? right : left).classList.add("passed");
+  return answer(side === "left" ? pair.a.id : pair.b.id);
+}
+
+// Discover
+const GROUPS = {
+  likely: ["Likely to suit you", "Not judged yet, and the model expects you to like them."],
+  unsure: ["Worth asking about", "Your answer about one of these would teach the model most."],
+  different: ["Unlike anything you have judged", "Far from what you have seen here, whatever the model thinks."],
+  favourites: ["Your favourites so far", "Judged by you and most surely liked."],
+};
+function frame(card, group) {
+  const command = card.file && "sinnix-wallpaper import " + (/^[\w./-]+$/.test(card.file) ? card.file : "'" + card.file.replaceAll("'", "'\\''") + "'");
+  const ask = () => { open("compare"); act("/ask", {id: card.id}); };
+  return h("figure", {},
+    card.src ? h("button", {class: "frame", "aria-label": "Compare " + card.label, onclick: ask},
+      h("img", {src: card.src + "?small", alt: card.label, loading: "lazy"})) : null,
+    h("figcaption", {},
+      h("div", {class: "name", title: card.label}, card.label),
+      card.licence ? h("div", {class: "from"}, card.licence + ", ",
+        h("a", {href: card.page, target: "_blank", rel: "noreferrer"}, "source page")) : null,
+      h("div", {class: "tools"},
+        h("button", {onclick: ask}, "Compare it"),
+        command ? h("button", {onclick: async event => {
+          const button = event.target;
+          try { await navigator.clipboard.writeText(command); button.textContent = "Copied"; }
+          catch { button.replaceWith(h("code", {}, command)); }
+        }}, "Copy import command") : null)));
+}
+async function discover() {
+  const box = $("discover");
+  box.replaceChildren(h("p", {class: "status"}, "Choosing…"));
+  const found = await call("/discover");
+  const files = Object.values(found.groups).flat().some(card => card.file);
+  const safe = files ? " Nothing here changes your desktop." : "";
+  box.replaceChildren(
+    h("h1", {}, found.personal ? "Suggestions from your choices" : "A varied start"),
+    h("p", {class: "lead"}, found.personal
+      ? `From ${found.choices} choices. ${found.unjudged ? `${found.unjudged} items are not judged yet.` : "Every item has been judged. Add more to get suggestions."}${safe}`
+      : `${found.choices} of ${found.needed} answers are in, too few to say what you like. These are chosen to differ from each other.${safe}`),
+    ...Object.entries(found.groups).filter(([, cards]) => cards.length).flatMap(([name, cards]) => [
+      ...(found.personal ? [h("h2", {}, GROUPS[name][0]), h("p", {class: "lead"}, GROUPS[name][1])] : []),
+      h("div", {class: "wall"}, ...cards.map(card => frame(card, name)))]));
+}
+
+// Findings
+const STANDING = {observed: "Recorded facts", computed: "Worked out by a model from those facts",
+                  hypothesis: "Not established. Each is tested only on answers given after it was stated"};
+const small = (card, cls) => card && h("figure", {class: cls}, card.src
+  ? h("img", {src: card.src + "?small", alt: card.label, title: card.label, loading: "lazy"}) : h("span", {}, card.label));
+function cases(title, list) {
+  return list && list.length ? h("div", {class: "cases"}, h("p", {}, title),
+    ...list.map(c => h("div", {class: "case"}, small(c.picked, "was"), small(c.over, "not")))) : null;
+}
+function paintFindings(found) {
+  $("findings").replaceChildren(
+    h("h1", {}, "Findings"),
+    h("p", {class: "lead"}, "Worked out " + new Date(found.made_at).toLocaleString() + "."),
+    h("div", {class: "tools"}, h("button", {onclick: () => findings(true)}, "Work it out again and state new guesses")),
+    ...found.sections.flatMap(section => [
+      h("h2", {}, section.heading), h("p", {class: "status"}, STANDING[section.kind] + "."),
+      ...section.lines.flatMap(line => [h("p", {class: "finding"}, line.text),
+        cases("Picked over the dimmed one", line.examples), cases("Exceptions", line.counterexamples)])
+        .filter(Boolean)]));
+}
+async function findings(again) {
+  $("findings").replaceChildren(h("p", {class: "status"}, "Working it out. This can take a minute…"));
+  paintFindings(await call("/findings", again ? {} : undefined));
+}
+
+function open(name) {
+  view = name;
+  for (const id of ["compare", "discover", "findings"]) $(id).hidden = id !== name;
+  document.querySelectorAll("nav button").forEach(b => b.dataset.view === name
+    ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  $("keys").hidden = name !== "compare";
+  fail("");
+  const load = {discover, findings: () => findings(false)}[name];
+  if (load) load().catch(error => fail(error.message));
+}
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => open(b.dataset.view)));
+$("tie").onclick = () => answer(null);
+$("skip").onclick = () => pair && act("/skip", {id: newId(), set: [pair.a.id, pair.b.id]});
+$("undo").onclick = () => act("/undo", {});
+$("redo").onclick = () => act("/redo", {});
+$("look").onclick = () => look((looking + 1) % 3);
+document.addEventListener("keydown", event => {
+  if (view !== "compare" || event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  const key = event.key.toLowerCase();
+  const run = {arrowleft: () => pick("left"), arrowright: () => pick("right"), 1: () => pick("left"), 2: () => pick("right"),
+    t: () => $("tie").click(), d: () => $("tie").click(), s: () => $("skip").click(), u: () => $("undo").click(),
+    r: () => $("redo").click(), " ": () => $("look").click(), escape: () => look(0)}[key];
+  if (run) { event.preventDefault(); run(); }
+});
+open("compare");
+act("/next");
+</script>
+</body>
+</html>

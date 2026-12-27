@@ -15,6 +15,9 @@
       sinnix-rank-core = pkgs.callPackage ../../pkgs/sinnix-rank-core/pkg.nix {
         inherit sinnix-lib;
       };
+      sinnix-rank-learn = pkgs.callPackage ../../pkgs/sinnix-rank-learn/pkg.nix {
+        inherit sinnix-lib sinnix-rank-core;
+      };
       # The suites resolve their subject as parents[3]/scripts/<name>, so the
       # fixture must reproduce that layout rather than pass a path.
       mkScriptSuite =
@@ -211,14 +214,15 @@
           extraPythonPackages = [ sinnix-lib ];
         };
         # Provably fails when ingest re-imports a tombstoned or already-seen
-        # judgment, or the retained image/feedback frontends stop using the
-        # canonical store, selector and engine without rewriting history.
+        # judgment, `relocate` rebinds a file whose content differs, or the
+        # learning commands stop reading the same store.
         rank-suite = mkScriptSuite {
           name = "sinnix-rank";
           suiteDir = ../../pkgs/sinnix-rank/tests;
           scripts = [ "sinnix-rank" ];
           extraPythonPackages = [
             sinnix-rank-core
+            sinnix-rank-learn
             sinnix-lib
           ];
         };

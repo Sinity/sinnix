@@ -45,6 +45,7 @@ let
       # consumed by scripts/sinnix-rank the same way scripts import
       # @sinnix-lib.
       sinnix-rank-core = externalPackages.sinnix-rank-core;
+      sinnix-rank-learn = externalPackages.sinnix-rank-learn;
       # sinnix-phone resolves its dispatcher runtime input to this package.
       sinnix-phone-dispatcher = externalPackages.sinnix-phone-dispatcher;
       sinnix-phone-keyguard = externalPackages.sinnix-phone-keyguard;

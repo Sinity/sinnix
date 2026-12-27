@@ -273,6 +273,12 @@ let
     # policies. scripts/sinnix-rank is its text frontend.
     sinnix-rank-core = pkgs.callPackage ../pkgs/sinnix-rank-core/pkg.nix { inherit sinnix-lib; };
 
+    # What recorded choices say about a person: prediction, explanation,
+    # recommendation and the local page. Needs numpy, unlike the engine.
+    sinnix-rank-learn = pkgs.callPackage ../pkgs/sinnix-rank-learn/pkg.nix {
+      inherit sinnix-lib sinnix-rank-core;
+    };
+
     sinnix-ui-run = import ../pkgs/ui-lab {
       pkgs = inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
       skwir = inputs.skwir.packages.${pkgs.stdenv.hostPlatform.system}.full;

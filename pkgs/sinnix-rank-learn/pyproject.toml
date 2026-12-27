@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sinnix-rank-learn"
+version = "0.1.0"
+description = "Predict and explain recorded preferences: pairwise models, unseen-family evaluation, question choice, concepts and hypotheses"
+requires-python = ">=3.11"
+dependencies = ["sinnix-lib", "sinnix-rank-core", "numpy", "pillow"]
+
+[tool.setuptools.packages.find]
+include = ["sinnix_rank_learn*"]
+
+[tool.setuptools.package-data]
+sinnix_rank_learn = ["*.json", "*.html"]

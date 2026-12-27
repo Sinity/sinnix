@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # @sinnix-package
 # description: Preference ranking over any item domain (backlog, options, images) on the shared rank-core engine
-# runtimeInputs: coreutils xdg-utils @sinnix-image-features
-# pythonPackages: @sinnix-lib @sinnix-rank-core
+# runtimeInputs: coreutils xdg-utils
+# pythonPackages: @sinnix-lib @sinnix-rank-core @sinnix-rank-learn
 
 """Frontend for rank_core: register items into a domain, compare them (in a
-terminal, through an agent, or on a live loopback page for image domains), read the fitted ranking with its stopping statement, explain
-choices against item features, and draw one item per a policy.
+terminal, through an agent, or on a local page), read the fitted ranking with
+its stopping statement, and draw one item per a policy. Predicting, explaining
+and recommending are commands of `sinnix_rank_learn`, loaded when used.
 
 Store convention: raw comparisons and items are behavioral capture, kept
 forever under /realm/activity/shared/ranking/<domain>/; fits are never
@@ -20,26 +21,20 @@ evidence about an item that is no longer part of the domain.
 from __future__ import annotations
 
 import argparse
-import datetime as dt
-import html
+import hashlib
 import json
-import math
-import mimetypes
 import os
 import random
+import re
 import shutil
-import subprocess
 import sys
-import threading
-import urllib.parse
-import uuid
 from dataclasses import replace
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from rank_core import Item, Store, build_selector, draw, fit, top_k_stability
 from rank_core.draw import POLICIES
-from rank_core.store import VALID_KINDS, append_log, domain_path, read_log
+from rank_core.store import VALID_KINDS, domain_path
+from sinnix_lib.ledger import utc_ts
 
 CAPTURE_ROOT = Path(
     os.environ.get("SINNIX_RANK_ROOT", "/realm/activity/shared/ranking")
@@ -129,36 +124,6 @@ def check_identity(
     return to_add, conflicts
 
 
-def add_image_features(items: list[Item]) -> None:
-    """Give image items a feature vector so `explain` has something to fit.
-
-    Failures are reported, never silently dropped: an item quietly missing
-    its features degrades `explain` in a way nothing else surfaces.
-    """
-    computed = failed = 0
-    for item in items:
-        image = item.meta.get("image")
-        if not image or "features" in item.meta:
-            continue
-        try:
-            out = subprocess.run(
-                ["sinnix-image-features", image],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=True,
-            )
-            item.meta["features"] = json.loads(out.stdout)
-            computed += 1
-        except (subprocess.SubprocessError, json.JSONDecodeError, OSError) as exc:
-            print(f"  feature extraction failed for {item.id}: {exc}", file=sys.stderr)
-            failed += 1
-    print(
-        f"computed image features for {computed} item(s)"
-        + (f", {failed} failed" if failed else "")
-    )
-
-
 def cmd_add(args: argparse.Namespace) -> int:
     raw = sys.stdin.read() if args.items == "-" else Path(args.items).read_text()
     items = load_items_input(raw)
@@ -179,14 +144,81 @@ def cmd_add(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    if args.image_features:
-        add_image_features(to_add)
     n = store.add_items(to_add)
     print(
         f"added {n} new item(s) to domain {args.domain!r} "
         f"({len(items) - n} already registered)"
     )
     return 0
+
+
+CONTENT_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def content_hash(item: Item) -> str | None:
+    """The SHA-256 that identifies an item's file, however its path changed."""
+    recorded = item.meta.get("sha256")
+    if recorded:
+        return str(recorded)
+    stem = Path(str(item.meta.get("image") or "")).stem
+    return stem if CONTENT_HASH.fullmatch(stem) else None
+
+
+def relocate(items: dict[str, Item], roots: list[Path]) -> tuple[list[Item], list[str]]:
+    """Find moved files by content; returns (rebound items, unresolved ids).
+
+    A file is accepted only when its bytes have the recorded hash. Files with
+    a matching name are read first, the rest only for items still missing.
+    """
+    wanted: dict[str, list[Item]] = {}
+    unresolved = []
+    for item in items.values():
+        image = item.meta.get("image")
+        if not image or Path(image).is_file():
+            continue
+        digest = content_hash(item)
+        if digest is None:
+            unresolved.append(item.id)
+        else:
+            wanted.setdefault(digest, []).append(item)
+    files = [
+        path
+        for root in roots
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and not path.is_symlink()
+    ]
+    names = {Path(i.meta["image"]).name for found in wanted.values() for i in found}
+    files.sort(key=lambda path: path.name not in names)
+    rebound = []
+    for path in files:
+        if not wanted:
+            break
+        with path.open("rb") as handle:
+            digest = hashlib.file_digest(handle, "sha256").hexdigest()
+        for item in wanted.pop(digest, []):
+            meta = item.meta | {
+                "image": str(path),
+                "image_since": utc_ts(),
+                "sha256": digest,
+            }
+            rebound.append(replace(item, meta=meta))
+    unresolved += [item.id for found in wanted.values() for item in found]
+    return rebound, unresolved
+
+
+def cmd_relocate(args: argparse.Namespace) -> int:
+    store = Store(domain_dir(args.domain))
+    rebound, unresolved = relocate(
+        store.load_items(), [Path(root).resolve() for root in args.under]
+    )
+    if not args.dry_run:
+        store.add_items(rebound)
+    print(
+        f"{'would rebind' if args.dry_run else 'rebound'} {len(rebound)} item(s) by "
+        f"verified SHA-256; {len(unresolved)} unresolved"
+        + (f": {', '.join(unresolved[:5])}" if unresolved else "")
+    )
+    return 1 if unresolved else 0
 
 
 def roster_comparisons(items, comparisons):
@@ -552,639 +584,6 @@ def cmd_list(_args: argparse.Namespace) -> int:
     return 0
 
 
-# ──────────────────────────────────────────────────────────────────────────
-# explain: which item features the operator's choices track
-# ──────────────────────────────────────────────────────────────────────────
-def _logistic(x):
-    if x >= 0:
-        z = math.exp(-x)
-        return 1 / (1 + z)
-    z = math.exp(x)
-    return z / (1 + z)
-
-
-def pair_outcome(comparison):
-    """(a, b, y) for a two-item judgment: y=1 a won, 0 b won, 0.5 a tie."""
-    if comparison.kind != "pair" or len(comparison.set) != 2:
-        return None
-    a, b = comparison.set
-    if comparison.winner is None:
-        return a, b, 0.5
-    if comparison.winner == a:
-        return a, b, 1.0
-    if comparison.winner == b:
-        return a, b, 0.0
-    return None
-
-
-def explain(items, comparisons, result):
-    """Regress standardised feature deltas on the operator's pair choices.
-
-    A question about the items rather than the ranking, so it reads the
-    `features` an image domain's items carry (`add --image-features`).
-    """
-    feats = {}
-    for item_id, item in items.items():
-        f = item.meta.get("features")
-        if isinstance(f, dict):
-            feats[item_id] = {k: float(v) for k, v in f.items()}
-    if not feats:
-        return {
-            "note": "no items carry feature vectors; explain has nothing to work with"
-        }
-    keys = sorted({k for f in feats.values() for k in f})
-
-    def std(k):
-        vals = [f[k] for f in feats.values() if k in f]
-        if len(vals) < 2:
-            return None
-        m = sum(vals) / len(vals)
-        v = sum((x - m) ** 2 for x in vals) / (len(vals) - 1)
-        return math.sqrt(v) or None
-
-    stds = {k: std(k) for k in keys}
-    usable = [k for k in keys if stds[k]]
-
-    rows = []
-    for c in comparisons:
-        outcome = pair_outcome(c)
-        if outcome is None:
-            continue
-        a, b, y = outcome
-        fa, fb = feats.get(a), feats.get(b)
-        if not (fa and fb):
-            continue
-        rows.append(([(fa.get(k, 0.0) - fb.get(k, 0.0)) / stds[k] for k in usable], y))
-
-    weights = [0.0] * len(usable)
-    if rows:
-        lam = 1.0 / len(rows)
-        lr = 0.5
-        for _ in range(2000):
-            grad = [lam * w for w in weights]
-            for x, y in rows:
-                p = _logistic(sum(w * xi for w, xi in zip(weights, x, strict=True)))
-                for i, xi in enumerate(x):
-                    grad[i] += (p - y) * xi / len(rows)
-            weights = [w - lr * g for w, g in zip(weights, grad, strict=True)]
-
-    records = result.records
-
-    def pearson(k):
-        pts = [
-            (feats[i][k], records[i].theta)
-            for i in feats
-            if k in feats[i] and i in records
-        ]
-        if len(pts) < 3:
-            return None
-        mx = sum(p[0] for p in pts) / len(pts)
-        my = sum(p[1] for p in pts) / len(pts)
-        sx = math.sqrt(sum((p[0] - mx) ** 2 for p in pts))
-        sy = math.sqrt(sum((p[1] - my) ** 2 for p in pts))
-        if not sx or not sy:
-            return None
-        return sum((p[0] - mx) * (p[1] - my) for p in pts) / (sx * sy)
-
-    features = []
-    for k, w in zip(usable, weights, strict=True):
-        corr = pearson(k)
-        features.append(
-            {
-                "feature": k,
-                "choice_weight": round(w, 4),
-                "theta_correlation": round(corr, 4) if corr is not None else None,
-            }
-        )
-    features.sort(key=lambda r: -abs(r["choice_weight"]))
-    return {
-        "n_comparisons_used": len(rows),
-        "reading": "choice_weight > 0 means the operator tends to pick the item with the HIGHER value of that feature; theta_correlation is the same question asked of the fitted ranking. Agreement in sign across both = a real pattern; treat |weight| on <10 comparisons as anecdote.",
-        "features": features,
-    }
-
-
-def cmd_explain(args: argparse.Namespace) -> int:
-    store = Store(domain_dir(args.domain))
-    items, comparisons, result = _fit_domain(store)
-    if not require_items(args, items):
-        return 1
-    report = explain(items, comparisons, result)
-    if args.json:
-        print(json.dumps(report, indent=2))
-        return 0
-    if "features" not in report:
-        print(report.get("note", "nothing to explain"))
-        return 0
-    print(f"{report['n_comparisons_used']} feature-bearing comparisons")
-    print(f"({report['reading']})")
-    for f in report["features"]:
-        corr = f["theta_correlation"]
-        corr_s = f"{corr:+.2f}" if corr is not None else "  n/a"
-        print(f"  {f['choice_weight']:+7.3f}  (θ-corr {corr_s})  {f['feature']}")
-    return 0
-
-
-# ──────────────────────────────────────────────────────────────────────────
-# serve: live side-by-side comparison on a loopback page
-# ──────────────────────────────────────────────────────────────────────────
-# `serve` judges against a live process: it refits after every answer, so the
-# next pair is chosen from what the operator just said, and a 126-image roster is one sitting rather than rounds
-# of page, tap, drain, refit. It selects through `rank_core.build_selector`,
-# which deliberately bridges components; without that, a cold roster's thetas
-# stay mutually meaningless however long the operator clicks.
-SERVE_PAGE = """<!doctype html>
-<meta charset="utf-8">
-<title>rank: __DOMAIN__</title>
-<style>
- html,body{margin:0;height:100%;background:#0b0b0b;color:#ddd;
-           font-family:system-ui,sans-serif;overflow:hidden}
- #stage{position:absolute;inset:0 0 34px 0;display:flex;gap:6px;padding:6px}
- .opt{flex:1;position:relative;display:flex;align-items:center;justify-content:center;
-      border:2px solid #222;border-radius:6px;overflow:hidden;background:#000;cursor:pointer}
- .opt:hover{border-color:#4ea1ff}
- .opt img{max-width:100%;max-height:100%;object-fit:contain}
- .opt .cap{position:absolute;left:0;bottom:0;padding:2px 8px;font-size:12px;
-           color:#9a9a9a;background:rgba(0,0,0,.65)}
- #bar{position:absolute;left:0;right:0;bottom:0;height:34px;display:flex;align-items:center;
-      gap:20px;padding:0 12px;font-size:13px;background:#141414;color:#8a8a8a;
-      white-space:nowrap;overflow:hidden}
- #err{color:#e07a5f}
- #done{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
-       flex-direction:column;gap:12px;font-size:20px;text-align:center;padding:40px}
-</style>
-<div id="stage">
- <div class="opt" id="left"></div>
- <div class="opt" id="right"></div>
-</div>
-<div id="done"></div>
-<div id="bar">
- <span>&larr;/&rarr; pick &middot; d draw &middot; s skip &middot; u undo &middot; q quit</span>
- <span id="count"></span><span id="stab"></span><span id="lead"></span><span id="err"></span>
-</div>
-<script>
-const CONFIG = __CONFIG_JSON__;
-let cur = null, busy = false, over = false;
-const el = id => document.getElementById(id);
-function newId(){
-  if (self.crypto && crypto.randomUUID) return crypto.randomUUID();
-  return "c-" + Date.now() + "-" + Math.random().toString(16).slice(2);
-}
-function paint(side, item){
-  const box = el(side);
-  box.textContent = "";
-  const img = document.createElement("img");
-  img.src = item.src;
-  img.alt = item.label;
-  box.appendChild(img);
-  const cap = document.createElement("div");
-  cap.className = "cap";
-  cap.textContent = item.label;
-  box.appendChild(cap);
-  box.onclick = () => answer(side === "left" ? cur.a.id : cur.b.id);
-}
-function status(s){
-  el("count").textContent = s.comparisons + " comparisons · " + s.judged_items + "/" +
-    s.items + " items seen · " + s.components + " groups";
-  el("stab").textContent = "top-" + s.stability.k + " stability p=" +
-    s.stability.p_stable + (s.stability.settled ? " (settled)" : "");
-  el("lead").textContent = s.top.length ? "leader: " + s.top[0].label : "";
-}
-function finish(s){
-  over = true;
-  el("stage").style.display = "none";
-  const d = el("done");
-  d.style.display = "flex";
-  d.textContent = s.recorded_this_session + " judgments recorded this run, " +
-    s.comparisons + " in the domain. The server has stopped. " +
-    "Read the ranking with: sinnix rank status " + CONFIG.domain;
-}
-function show(payload){
-  if (payload.status) status(payload.status);
-  if (payload.done || !payload.pair){ finish(payload.status); return; }
-  cur = payload.pair;
-  paint("left", cur.a);
-  paint("right", cur.b);
-  (payload.preload || []).forEach(url => { const im = new Image(); im.src = url; });
-}
-async function call(path, body){
-  if (busy || over) return;
-  busy = true;
-  try {
-    const opts = body ? {method: "POST", headers: {"Content-Type": "application/json"},
-                         body: JSON.stringify(body)} : {};
-    const r = await fetch(path, opts);
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    el("err").textContent = "";
-    show(await r.json());
-  } catch (e) {
-    el("err").textContent = "error: " + e.message + " (nothing recorded)";
-  } finally {
-    busy = false;
-  }
-}
-const answer = winner => cur && call("/answer",
-  {id: newId(), set: [cur.a.id, cur.b.id], winner: winner});
-const skip = () => cur && call("/skip", {set: [cur.a.id, cur.b.id]});
-document.addEventListener("keydown", e => {
-  if (e.key === "ArrowLeft" || e.key === "1") cur && answer(cur.a.id);
-  else if (e.key === "ArrowRight" || e.key === "2") cur && answer(cur.b.id);
-  else if (e.key === "d" || e.key === "t") answer(null);
-  else if (e.key === "s") skip();
-  else if (e.key === "u") call("/undo", {});
-  else if (e.key === "q") call("/quit", {});
-  else return;
-  e.preventDefault();
-});
-call("/next");
-</script>
-"""
-
-
-class ServeSession:
-    """The comparison loop's live state.
-
-    The append-only log is the truth and everything here is a view of it,
-    rebuilt after every judgment: a run is resumable because starting a second
-    time over the same domain reconstructs the same state.
-    """
-
-    def __init__(
-        self, domain, top_k=10, seed=None, stability_samples=200, session=None
-    ):
-        self.domain = domain
-        self.store = Store(domain_dir(domain))
-        self.items = self.store.load_items()
-        self.ids = list(self.items)
-        self.top_k = max(1, min(top_k, len(self.ids)))
-        self.stability_samples = stability_samples
-        self.session = session or (
-            "serve-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        )
-        self.rng = random.Random(seed)
-        self.selector = None
-        self.lock = threading.RLock()
-        self.queue = []
-        self.recorded = []
-        self.done = False
-        self.reload()
-
-    # ── state ────────────────────────────────────────────────────────────
-    def reload(self):
-        # Dedup against every id the log has ever carried, tombstones
-        # included, re-read on every judgment: a record the operator undid is
-        # still one this domain has seen, and the hub drain appends to the
-        # same log while this loop runs.
-        replay = read_log(self.store.comparisons_path)
-        self.known_ids = replay.seen_ids | replay.tombstoned
-        self.comparisons = roster_comparisons(self.items, self.store.load_comparisons())
-        self.fit = fit(self.ids, self.comparisons)
-        self.selector = build_selector(
-            self.ids, self.comparisons, self.fit, grid_n=2, rng=self.rng
-        )
-        self.judged = {
-            frozenset(c.set)
-            for c in self.comparisons
-            if c.kind == "pair" and len(c.set) == 2
-        }
-
-    def status(self):
-        stability = top_k_stability(
-            self.fit, k=self.top_k, samples=self.stability_samples, seed=0
-        )
-        records = self.fit.records
-        return {
-            "domain": self.domain,
-            "items": len(self.ids),
-            "comparisons": len(self.comparisons),
-            "recorded_this_session": len(self.recorded),
-            "judged_items": sum(1 for r in records.values() if r.matches > 0),
-            "components": len({r.component for r in records.values()}),
-            "stability": {
-                "k": stability.k,
-                "p_stable": round(stability.p_stable, 3),
-                "settled": stability.p_stable >= DEFAULT_STOP_AT,
-                "top_k": list(stability.top_k),
-            },
-            "top": [
-                {
-                    "id": r.id,
-                    "label": self.items[r.id].label,
-                    "theta": round(r.theta, 3),
-                    "se": round(r.se, 3),
-                }
-                for r in self.fit.ranked()[: self.top_k]
-            ],
-        }
-
-    # ── pair supply ──────────────────────────────────────────────────────
-    def _pick(self):
-        queued = {frozenset(p) for p in self.queue}
-        chosen = None
-        for _ in range(40):
-            candidate, _strategy = self.selector.pick_set()
-            key = frozenset(candidate)
-            chosen = candidate
-            if len(key) == 2 and key not in self.judged and key not in queued:
-                return candidate
-        # Fresh pairs exhausted, or the selector keeps landing on judged ones:
-        # re-asking beats stalling the loop, and a repeated comparison is
-        # evidence about consistency rather than a duplicate record.
-        return chosen
-
-    def _fill(self):
-        while len(self.queue) < 2:
-            pair = self._pick()
-            if not pair or len(set(pair)) < 2:
-                break
-            self.queue.append(list(pair))
-
-    def _drop(self, members):
-        key = frozenset(members)
-        self.queue = [p for p in self.queue if frozenset(p) != key]
-
-    def _card(self, item_id):
-        return {
-            "id": item_id,
-            "label": self.items[item_id].label,
-            "src": f"/image/{urllib.parse.quote(item_id)}",
-        }
-
-    def next_payload(self):
-        with self.lock:
-            if self.done:
-                return {"done": True, "status": self.status()}
-            self._fill()
-            if not self.queue:
-                return {"done": True, "status": self.status()}
-            a, b = self.queue[0]
-            ahead = self.queue[1] if len(self.queue) > 1 else []
-            return {
-                "pair": {"a": self._card(a), "b": self._card(b)},
-                "preload": [self._card(i)["src"] for i in ahead],
-                "status": self.status(),
-            }
-
-    def _pair(self, members):
-        if not isinstance(members, list) or len(members) != 2:
-            raise ValueError(f"a judgment names exactly two items: {members!r}")
-        members = [str(m) for m in members]
-        if any(m not in self.items for m in members) or members[0] == members[1]:
-            raise ValueError(f"not a comparable pair of roster items: {members!r}")
-        return members
-
-    # ── judgments ────────────────────────────────────────────────────────
-    def answer(self, record_id, members, winner):
-        with self.lock:
-            members = self._pair(members)
-            winner = str(winner) if winner is not None else None
-            if winner is not None and winner not in members:
-                raise ValueError(f"winner {winner!r} is not one of {members!r}")
-            record_id = str(record_id or uuid.uuid4())
-            self.reload()
-            if record_id not in self.known_ids:
-                append_log(
-                    self.store.comparisons_path,
-                    {
-                        "id": record_id,
-                        "kind": "pair",
-                        "set": members,
-                        "winner": winner,
-                        "weight": 1.0,
-                        "context": self.session,
-                    },
-                )
-                self.recorded.append(record_id)
-                self.reload()
-            self._drop(members)
-            return self.next_payload()
-
-    def skip(self, members):
-        with self.lock:
-            self._drop(self._pair(members))
-            return self.next_payload()
-
-    def undo(self):
-        with self.lock:
-            if self.recorded:
-                self.store.undo(self.recorded.pop())
-                self.reload()
-            return self.next_payload()
-
-    def finish(self):
-        with self.lock:
-            self.done = True
-            return {"done": True, "status": self.status()}
-
-
-class ServeHandler(BaseHTTPRequestHandler):
-    """Loopback-only JSON/image surface for SERVE_PAGE."""
-
-    protocol_version = "HTTP/1.1"
-    server_version = "sinnix-rank"
-    sys_version = ""
-    session_state = None
-
-    def log_message(self, fmt, *args):
-        pass
-
-    # ── plumbing ─────────────────────────────────────────────────────────
-    def _send(self, code, body, content_type, extra=None):
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        for key, value in (extra or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, payload, code=200):
-        self._send(code, json.dumps(payload).encode(), "application/json")
-
-    def _read_body(self):
-        from sinnix_lib.http import read_body
-
-        raw = read_body(
-            self.headers,
-            self.rfile,
-            max_bytes=sys.maxsize,
-            require_content_length=False,
-        )
-        body = json.loads(raw or b"{}")
-        if not isinstance(body, dict):
-            raise ValueError("request body must be a JSON object")
-        return body
-
-    # ── routes ───────────────────────────────────────────────────────────
-    def _browser_request_allowed(self):
-        # Reachability is not authorization for web content. Validate Host
-        # before serving private views as well as mutations (DNS rebinding),
-        # and reject cross-origin browser requests before reading their body.
-        hosts = self.headers.get_all("Host", [])
-        origins = self.headers.get_all("Origin", [])
-        sites = self.headers.get_all("Sec-Fetch-Site", [])
-        bind_host, port = self.server.server_address[:2]
-        allowed = {str(bind_host).lower(), self.server.configured_host.lower()}
-        if allowed & {"127.0.0.1", "localhost", "::1"}:
-            allowed.update({"127.0.0.1", "localhost", "::1"})
-        try:
-            host = (
-                urllib.parse.urlsplit("http://" + hosts[0]) if len(hosts) == 1 else None
-            )
-            valid = (
-                host is not None
-                and host.hostname in allowed
-                and (host.port if host.port is not None else 80) == port
-                and host.username is None
-                and host.password is None
-                and not host.path
-                and not host.query
-                and not host.fragment
-                and len(origins) <= 1
-                and len(sites) <= 1
-                and (not sites or sites[0] in {"none", "same-origin"})
-            )
-            if valid and origins:
-                origin = urllib.parse.urlsplit(origins[0])
-                valid = (
-                    origin.scheme == "http"
-                    and origin.hostname == host.hostname
-                    and (origin.port if origin.port is not None else 80) == port
-                    and origin.username is None
-                    and origin.password is None
-                    and not origin.path
-                    and not origin.query
-                    and not origin.fragment
-                )
-        except ValueError:
-            valid = False
-        if not valid:
-            self.close_connection = True
-            self._json({"error": "browser request origin or host refused"}, 403)
-        return valid
-
-    def do_GET(self):
-        if not self._browser_request_allowed():
-            return
-        state = self.session_state
-        path = urllib.parse.urlparse(self.path).path
-        if path == "/":
-            page = SERVE_PAGE.replace("__DOMAIN__", html.escape(state.domain)).replace(
-                "__CONFIG_JSON__", json.dumps({"domain": state.domain})
-            )
-            self._send(200, page.encode(), "text/html; charset=utf-8")
-        elif path == "/next":
-            self._json(state.next_payload())
-        elif path == "/status":
-            self._json(state.status())
-        elif path.startswith("/image/"):
-            self._image(urllib.parse.unquote(path[len("/image/") :]))
-        else:
-            self._json({"error": "not found"}, 404)
-
-    def _image(self, item_id):
-        # The roster is the only source of paths, so a crafted request reaches
-        # no file the operator did not register.
-        item = self.session_state.items.get(item_id)
-        image = item.meta.get("image") if item else None
-        source = Path(image) if image else None
-        if source is None or not source.is_file():
-            self._json({"error": f"no image for item {item_id}"}, 404)
-            return
-        content_type = (
-            mimetypes.guess_type(source.name)[0] or "application/octet-stream"
-        )
-        self._send(
-            200, source.read_bytes(), content_type, {"Cache-Control": "max-age=3600"}
-        )
-
-    def do_POST(self):
-        if not self._browser_request_allowed():
-            return
-        content_types = self.headers.get_all("Content-Type", [])
-        if len(content_types) > 1 or (
-            content_types
-            and content_types[0].split(";", 1)[0].strip().lower() != "application/json"
-        ):
-            self.close_connection = True
-            self._json({"error": "expected application/json"}, 415)
-            return
-        state = self.session_state
-        path = urllib.parse.urlparse(self.path).path
-        try:
-            body = self._read_body()
-            if path == "/answer":
-                self._json(
-                    state.answer(body.get("id"), body.get("set"), body.get("winner"))
-                )
-            elif path == "/skip":
-                self._json(state.skip(body.get("set")))
-            elif path == "/undo":
-                self._json(state.undo())
-            elif path == "/quit":
-                self._json(state.finish())
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
-            else:
-                self._json({"error": "not found"}, 404)
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
-            self._json({"error": str(exc)}, 400)
-
-
-def build_serve_server(domain, host="127.0.0.1", port=0, top_k=10, seed=None):
-    """(bound server, session). Browser origin/host checks are not user authentication."""
-    state = ServeSession(domain, top_k=top_k, seed=seed)
-    handler = type("BoundServeHandler", (ServeHandler,), {"session_state": state})
-    server = ThreadingHTTPServer((host, port), handler)
-    server.configured_host = host
-    return server, state
-
-
-def cmd_serve(args: argparse.Namespace) -> int:
-    store = Store(domain_dir(args.domain))
-    if not require_items(args, store.load_items(), 2):
-        return 1
-    server, state = build_serve_server(
-        args.domain, host=args.host, port=args.port, top_k=args.top_k
-    )
-    url = f"http://{args.host}:{server.server_port}/"
-    missing = [
-        item_id
-        for item_id, item in state.items.items()
-        if not Path(item.meta.get("image") or "").is_file()
-    ]
-    if missing:
-        print(
-            f"{len(missing)} item(s) have no readable image, e.g. {', '.join(missing[:5])}",
-            file=sys.stderr,
-        )
-    print(
-        f"{args.domain}: {len(state.ids)} items, {len(state.comparisons)} comparisons"
-    )
-    # Flushed: the URL is the only way in, and a redirected stdout would hold
-    # it in the buffer until the server stops.
-    print(
-        f"serving {url}  (left/right pick, d draw, s skip, u undo, q quit)", flush=True
-    )
-    if args.open:
-        try:
-            subprocess.Popen(
-                ["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-        except OSError as exc:
-            print(
-                f"could not open a browser ({exc}); the URL above still works",
-                file=sys.stderr,
-            )
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    print(f"recorded {len(state.recorded)} comparisons")
-    return 0
-
-
 def add_next_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--next",
@@ -1197,6 +596,11 @@ def add_next_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    return _parsers()[0]
+
+
+def _parsers():
+    """The parser, and its commands so that more can be added."""
     parser = argparse.ArgumentParser(
         description="Preference ranking over any item domain"
     )
@@ -1221,12 +625,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="relabel existing ids instead of refusing them; comparisons already recorded against the id are kept",
     )
-    add.add_argument(
-        "--image-features",
-        action="store_true",
-        help="compute a feature vector for each new item carrying an `image` path (for `explain`)",
-    )
     add.set_defaults(func=cmd_add)
+
+    moved = sub.add_parser(
+        "relocate", help="find registered files that moved, by their content hash"
+    )
+    moved.add_argument("domain")
+    moved.add_argument(
+        "--under", action="append", required=True, help="directory to search (repeatable)"
+    )
+    moved.add_argument("--dry-run", action="store_true")
+    moved.set_defaults(func=cmd_relocate)
 
     nxt = sub.add_parser("next", help="print the next comparison set without prompting")
     nxt.add_argument("domain")
@@ -1303,39 +712,16 @@ def build_parser() -> argparse.ArgumentParser:
     spin.set_defaults(policy="thompson")
     spin.set_defaults(func=cmd_spin)
 
-    explain_parser = sub.add_parser(
-        "explain", help="which item features the operator's choices track"
-    )
-    explain_parser.add_argument("domain")
-    explain_parser.add_argument("--json", action="store_true")
-    explain_parser.set_defaults(func=cmd_explain)
-
-    serve = sub.add_parser(
-        "serve", help="live side-by-side image comparison on a loopback page"
-    )
-    serve.add_argument("domain")
-    serve.add_argument("--host", default="127.0.0.1")
-    # Ephemeral by default: this is an operator-run foreground process, not a
-    # declared service, so it must not claim a number flake/data/ports.nix
-    # arbitrates. The URL is printed, and --open follows it.
-    serve.add_argument("--port", type=int, default=0)
-    serve.add_argument(
-        "--top-k",
-        type=int,
-        default=10,
-        help="how many leaders the stopping statistic must agree on",
-    )
-    serve.add_argument(
-        "--open", action="store_true", help="launch the page with xdg-open"
-    )
-    serve.set_defaults(func=cmd_serve)
-
     listing = sub.add_parser(
         "list", help="list domains with item and comparison counts"
     )
     listing.set_defaults(func=cmd_list)
 
-    return parser
+    return parser, sub
+
+
+#: Commands of the learning package. It needs numpy, so the others do not load it.
+LEARNING = {"serve", "explain", "discover", "hypothesis", "export", "vectors"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1353,7 +739,12 @@ def main(argv: list[str] | None = None) -> int:
                 "--", *command,
             ]
         os.execvp(command[0], command)
-    parser = build_parser()
+    parser, sub = _parsers()
+    wants_help = not argv or argv[0].startswith("-")
+    if wants_help or argv[0] in LEARNING:
+        from sinnix_rank_learn import cli as learning
+
+        learning.add_commands(sub)
     args = parser.parse_args(argv)
     for name in [getattr(args, "domain", None), *getattr(args, "domains", [])]:
         if name is None:
@@ -1367,6 +758,8 @@ def main(argv: list[str] | None = None) -> int:
             args.policy = "softmax"
         if args.policy not in POLICIES:
             parser.error(f"unknown policy {args.policy!r}")
+    if args.command in LEARNING:
+        return learning.dispatch(args, domain_dir(args.domain))
     return args.func(args)
 
 

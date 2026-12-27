@@ -2,22 +2,24 @@
 
 Every assertion goes through a running server on a loopback port, because the
 surface being tested is the request handling: the routes are what the page
-calls, and an in-process call to `ServeSession` would prove nothing about them.
+calls, and an in-process call to `Session` would prove nothing about them.
 """
 
 from __future__ import annotations
 
 import json
+import pathlib
 import struct
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 
 import pytest
-from rank_core import fit as rank_fit
-from rank_core import top_k_stability
+from rank_core import Item, Store
 from rank_core.store import append_log
+from sinnix_rank_learn import serve
 
 
 # ── fixture images: synthetic PNGs, generated here, never repository content ──
@@ -41,17 +43,16 @@ def png(width=8, height=8, rgb=(200, 40, 40)):
 
 
 @pytest.fixture()
-def image_domain(rank_module, domain, store, tmp_path):
+def image_domain(tmp_path):
     """A four-item image roster, each item's file written by this test."""
+    store = Store(tmp_path / "ranking" / "wallpaper")
     stash = tmp_path / "stash"
     stash.mkdir()
     items = []
     for index, name in enumerate(("alpha", "beta", "gamma", "delta")):
         path = stash / f"{name}.png"
         path.write_bytes(png(rgb=(40 * index, 200 - 40 * index, 90)))
-        items.append(
-            rank_module.Item(id=name, label=f"{name} 8x8", meta={"image": str(path)})
-        )
+        items.append(Item(id=name, label=f"{name} 8x8", meta={"image": str(path)}))
     store.add_items(items)
     return store
 
@@ -79,9 +80,9 @@ class Client:
 
 
 @pytest.fixture()
-def serving(rank_module, domain, image_domain):
-    server, state = rank_module.build_serve_server(domain, port=0, top_k=2, seed=7)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+def serving(image_domain):
+    server, state = serve.build_server("wallpaper", image_domain.domain_dir, seed=7)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield Client(f"http://127.0.0.1:{server.server_port}"), state
@@ -222,49 +223,124 @@ def test_an_already_judged_pair_is_not_asked_again_while_fresh_ones_remain(
         )
 
 
-def test_skip_asks_something_else_and_records_nothing(serving, image_domain):
+def test_a_skip_is_recorded_as_no_judgment_and_asks_something_else(
+    serving, image_domain
+):
     client, _state = serving
     pair = client.json_get("/next")["pair"]
+    shown = [pair["a"]["id"], pair["b"]["id"]]
+    payload = client.post("/skip", {"id": "s1", "set": shown})
+    assert {payload["pair"]["a"]["id"], payload["pair"]["b"]["id"]} != set(shown)
+    (record,) = judgments(image_domain)
+    assert (record["kind"], record["winner"], record["set"]) == ("skip", None, shown)
+    assert payload["status"]["comparisons"] == 0
+    assert client.post("/undo", {})["pair"]["a"]["id"] == shown[0]
 
-    payload = client.post("/skip", {"set": [pair["a"]["id"], pair["b"]["id"]]})
 
-    assert frozenset(
-        (payload["pair"]["a"]["id"], payload["pair"]["b"]["id"])
-    ) != frozenset((pair["a"]["id"], pair["b"]["id"]))
+def test_a_domain_whose_pairs_are_all_asked_goes_on_answering(serving, image_domain):
+    client, _state = serving
+    for index in range(9):  # four items make six pairs
+        pair = client.json_get("/next")["pair"]
+        shown = [pair["a"]["id"], pair["b"]["id"]]
+        client.post("/answer", {"id": f"j{index}", "set": shown, "winner": shown[0]})
+    assert len(image_domain.load_comparisons()) == 9
+
+
+def test_an_answer_carries_why_it_was_asked_and_not_to_the_page(serving, image_domain):
+    client, state = serving
+    payload = client.json_get("/next")
+    assert "arm" not in json.dumps(payload)
+    pair = payload["pair"]
+    asked = state.queue[0]["arm"]
+    client.post(
+        "/answer",
+        {
+            "id": "j1",
+            "set": [pair["a"]["id"], pair["b"]["id"]],
+            "winner": pair["a"]["id"],
+            "took_ms": 900,
+        },
+    )
+    origin = judgments(image_domain)[0]["provenance"]
+    assert (origin["arm"], origin["surface"], origin["took_ms"]) == (
+        asked,
+        "serve",
+        900,
+    )
+    assert origin["question"] == "Which do you prefer?"
+
+
+def test_undo_brings_the_question_back_and_redo_restores_the_answer(
+    serving, image_domain
+):
+    client, _state = serving
+    pair = client.json_get("/next")["pair"]
+    shown = [pair["a"]["id"], pair["b"]["id"]]
+    client.post("/answer", {"id": "j1", "set": shown, "winner": shown[1]})
+    again = client.post("/undo", {})
+    assert [again["pair"]["a"]["id"], again["pair"]["b"]["id"]] == shown
+    assert again["status"]["can_redo"] is True
+    after = client.post("/redo", {})
+    assert after["status"]["comparisons"] == 1 and after["status"]["can_undo"] is True
+    assert {after["pair"]["a"]["id"], after["pair"]["b"]["id"]} != set(shown)
+    assert [c.winner for c in image_domain.load_comparisons()] == [shown[1]]
+
+
+def test_a_picture_whose_file_is_gone_is_not_asked_about(image_domain):
+    pathlib.Path(image_domain.load_items()["alpha"].meta["image"]).unlink()
+    session = serve.Session("wallpaper", image_domain.domain_dir, seed=1)
+    for _ in range(6):
+        cards = session.next_payload()["pair"]
+        shown = [cards["a"]["id"], cards["b"]["id"]]
+        assert "alpha" not in shown
+        session.answer(None, shown, shown[0])
+    found = session.discover()["groups"]
+    assert all(card["id"] != "alpha" for group in found.values() for card in group)
+
+
+def test_the_reply_does_not_wait_for_learning(serving, monkeypatch):
+    client, state = serving
+    learn, release = state.learn, threading.Event()
+
+    def slow():
+        release.wait(10)
+        learn()
+
+    monkeypatch.setattr(state, "learn", slow)
+    pair = client.json_get("/next")["pair"]
+    shown = [pair["a"]["id"], pair["b"]["id"]]
+    reply = client.post("/answer", {"id": "j1", "set": shown, "winner": shown[0]})
+    assert reply["status"]["comparisons"] == 1
+    assert {reply["pair"]["a"]["id"], reply["pair"]["b"]["id"]} != set(shown)
+    release.set()
+    client.json_get("/next")
+    assert [c.id for c in state.asker.data] == ["j1"]
+
+
+def test_an_item_can_be_put_up_next(serving):
+    client, _state = serving
+    payload = client.post("/ask", {"id": "gamma"})
+    assert "gamma" in (payload["pair"]["a"]["id"], payload["pair"]["b"]["id"])
+    with pytest.raises(urllib.error.HTTPError):
+        client.post("/ask", {"id": "nobody"})
+
+
+def test_discover_and_findings_admit_how_little_is_known(serving, image_domain):
+    client, _state = serving
+    found = client.json_get("/discover")
+    assert found["personal"] is False and found["groups"]["likely"] == []
+    sections = client.json_get("/findings")["sections"]
+    kinds = {s["kind"] for s in sections}
+    assert kinds == {"observed", "computed", "hypothesis"}
+    text = json.dumps(sections)
+    assert "Nothing yet. 0 of at least 30 answers are in." in text
     assert judgments(image_domain) == []
 
 
-def test_status_reports_the_engines_own_fit_and_stopping_statistic(
-    serving, image_domain, rank_module
-):
-    client, _state = serving
-    for index, (winner, loser) in enumerate([("alpha", "beta"), ("alpha", "gamma")]):
-        client.post(
-            "/answer", {"id": f"j{index}", "set": [winner, loser], "winner": winner}
-        )
-
-    status = client.json_get("/status")
-
-    ids = list(image_domain.load_items())
-    expected_fit = rank_fit(ids, image_domain.load_comparisons())
-    expected_stability = top_k_stability(expected_fit, k=2, samples=200, seed=0)
-    assert [row["id"] for row in status["top"]] == [
-        r.id for r in expected_fit.ranked()[:2]
-    ]
-    assert status["top"][0]["id"] == "alpha"
-    assert status["stability"]["p_stable"] == round(expected_stability.p_stable, 3)
-    assert status["stability"]["top_k"] == list(expected_stability.top_k)
-    assert status["comparisons"] == 2
-    assert status["judged_items"] == 3
-    assert status["items"] == 4
-
-
-def test_an_unjudged_roster_is_not_reported_as_settled(serving):
+def test_status_counts_only_what_was_answered(serving):
     client, _state = serving
     status = client.json_get("/status")
-    assert status["comparisons"] == 0
-    assert status["stability"]["settled"] is False
-    assert status["components"] == 4
+    assert (status["items"], status["comparisons"], status["judged_items"]) == (4, 0, 0)
 
 
 def test_images_come_from_the_roster_and_nothing_else(serving, image_domain, tmp_path):
@@ -291,7 +367,7 @@ def test_the_page_is_served_and_names_its_domain(serving):
     page = body.decode()
     assert '"domain": "wallpaper"' in page
     assert "__CONFIG_JSON__" not in page
-    assert "/answer" in page and "ArrowLeft" in page
+    assert "/answer" in page and "arrowleft" in page
 
 
 def test_a_malformed_judgment_is_refused_and_writes_nothing(serving, image_domain):
@@ -307,7 +383,7 @@ def test_a_malformed_judgment_is_refused_and_writes_nothing(serving, image_domai
     assert judgments(image_domain) == []
 
 
-def test_a_second_run_resumes_from_the_log(rank_module, domain, serving):
+def test_a_second_run_resumes_from_the_log(serving, image_domain):
     client, _state = serving
     pair = client.json_get("/next")["pair"]
     client.post(
@@ -319,10 +395,10 @@ def test_a_second_run_resumes_from_the_log(rank_module, domain, serving):
         },
     )
 
-    resumed = rank_module.ServeSession(domain, top_k=2, seed=1)
+    resumed = serve.Session("wallpaper", image_domain.domain_dir, seed=1)
 
     assert resumed.status()["comparisons"] == 1
-    assert "j1" in resumed.known_ids
+    assert "j1" in resumed.refresh()
     assert resumed.recorded == []
     fresh = resumed.next_payload()["pair"]
     assert frozenset((fresh["a"]["id"], fresh["b"]["id"])) != frozenset(
@@ -331,14 +407,14 @@ def test_a_second_run_resumes_from_the_log(rank_module, domain, serving):
 
 
 def test_quit_reports_the_final_state_and_writes_no_fit(serving, image_domain):
-    """The log is the only state; sinnix-rank refits on every read."""
+    """The log is the only state; a fit is made again on every read."""
     client, _state = serving
     client.post("/answer", {"id": "j1", "set": ["alpha", "beta"], "winner": "alpha"})
 
     payload = client.post("/quit", {})
 
     assert payload["done"] is True
-    assert payload["status"]["top"][0]["id"] == "alpha"
+    assert payload["status"]["this_sitting"] == 1
     written = {p.name for p in image_domain.domain_dir.iterdir()}
     assert {"comparisons.jsonl", "items.jsonl"} <= written
     assert not [name for name in written if name.endswith(".json")]
@@ -362,11 +438,11 @@ def test_a_tie_is_recorded_as_a_pair_without_a_winner(serving, image_domain):
         ([("Content-Length", "1")], b"2"),
     ],
 )
-def test_bad_framing_or_nonobject_cannot_undo(rank_module, framing, raw):
+def test_bad_framing_or_nonobject_cannot_undo(framing, raw):
     import io
     from email.message import Message
 
-    handler = object.__new__(rank_module.ServeHandler)
+    handler = object.__new__(serve.Handler)
     handler.headers = Message()
     handler.headers["Host"] = "127.0.0.1:8080"
     handler.headers["Content-Type"] = "application/json"
@@ -391,11 +467,11 @@ def test_bad_framing_or_nonobject_cannot_undo(rank_module, framing, raw):
     assert responses == [400]
 
 
-def test_empty_request_preserves_undo_protocol(rank_module):
+def test_empty_request_preserves_undo_protocol():
     import io
     from email.message import Message
 
-    handler = object.__new__(rank_module.ServeHandler)
+    handler = object.__new__(serve.Handler)
     handler.headers = Message()
     handler.headers["Host"] = "127.0.0.1:8080"
     handler.server = type(
@@ -412,10 +488,13 @@ def test_empty_request_preserves_undo_protocol(rank_module):
             calls.append("undo")
             return {"ok": True}
 
+        def catch_up(self):
+            calls.append("learn")
+
     handler.session_state = State()
     handler._json = lambda body, code=200: None
     handler.do_POST()
-    assert calls == ["undo"]
+    assert calls == ["undo", "learn"]
 
 
 @pytest.mark.parametrize(
@@ -499,14 +578,12 @@ def test_duplicate_host_is_refused(serving):
         connection.close()
 
 
-def test_explicit_listen_hostname_remains_an_allowed_authority(
-    rank_module, domain, image_domain
-):
-    server, _state = rank_module.build_serve_server(domain, port=0)
+def test_explicit_listen_hostname_remains_an_allowed_authority(image_domain):
+    server, _state = serve.build_server("wallpaper", image_domain.domain_dir)
     # Model the declared hostname resolving to this listener, without using
     # external DNS or changing the machine's hosts file.
     server.configured_host = "ranking.example.invalid"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         authority = f"ranking.example.invalid:{server.server_port}"

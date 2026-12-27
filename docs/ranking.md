@@ -75,27 +75,130 @@ components, items with no comparisons, the stopping threshold, and
 `settled` with the reasons it is not. A total order always exists; whether it
 means anything is what `evidence` answers.
 
-### Image domains
+`relocate <domain> --under DIR` finds registered files that moved. It rebinds
+an item only to a file with the recorded content hash and appends the new
+path, so ids, comparisons and earlier rows stay as they were.
+
+## Learning from the choices
+
+`pkgs/sinnix-rank-learn` (`sinnix_rank_learn`) works on any domain. The engine
+above orders the items that were compared. This package predicts choices
+between items that were not, says what the choices have in common, and tests
+those explanations.
 
 ```bash
-sinnix rank add wallpaper --items items.json --image-features
-sinnix rank serve wallpaper --open           # side-by-side page on this machine
-sinnix rank explain wallpaper                # which features the choices track
+sinnix rank serve <domain> --open       # compare, discover, read findings
+sinnix rank explain <domain>            # the findings as text or --json
+sinnix rank discover <domain>           # unjudged items worth a look
+sinnix rank hypothesis <domain> list    # guesses and how their tests stand
+sinnix rank export <domain>             # choices as records, no paths
+sinnix rank vectors <domain>            # which embeddings are present
 ```
 
-`--image-features` fills each new image item's `features` from
-`sinnix-image-features`. `explain` regresses standardised feature deltas on
-the operator's pair choices and correlates each feature with the fitted
-theta, which is a question about the items rather than about the ranking.
+### Three kinds of statement
 
-`serve` judges against a live process on this machine: two
-images filling the screen, one keypress each (left/right pick, `d` draw, `s`
-skip, `u` undo, `q` quit), a refit after every answer, and the next pair
-chosen from what the operator just said. It ranks a 126-image roster in one
-sitting. The status bar shows comparison count, items seen, component count
-and `top_k_stability` for the top ten, which answers "am I done". `u` adds a
-tombstone instead of rewriting the log. The port is ephemeral and printed
-(`--open` opens it); only image paths registered on items are served.
+Every report keeps these apart, in its JSON and on the page:
+
+- **observed**: what was recorded. Choices, ties, skips, sides, repeats.
+- **computed**: what a model derives from those records. It can be deleted
+  and rebuilt.
+- **hypothesis**: a guess about the person, stated before it is tested.
+
+With fewer than 30 choices nothing personal is computed, and `discover` only
+shows items that differ from each other.
+
+### How a question is chosen
+
+| Arm        | Question                                            | Used for                       |
+| ---------- | --------------------------------------------------- | ------------------------------ |
+| `random`   | two items drawn evenly                              | the only score that is trusted |
+| `learn`    | the pair whose answer should say most               | training                       |
+| `discover` | an unjudged item that may be liked, against a known | training, finding new things   |
+| `repeat`   | an earlier question with its sides swapped          | how consistent the answers are |
+| `probe`    | two items alike except in one property              | testing one hypothesis         |
+
+The arm is stored with the answer (`provenance` in `comparisons.jsonl`) and is
+not shown on the page. Sides are drawn at random and the model allows for a
+pull to one side. A tie is evidence that two items are close. A skip is
+recorded but is not evidence. Undo adds a tombstone; undoing the undo restores
+the answer.
+
+### The model and its test
+
+The model is a Gaussian process over the items' worth, fitted to pair choices,
+with one source of similarity per kind of input: named features, each
+embedding model, and an item's own part. The strength of each source is chosen
+by marginal likelihood.
+
+Near-related items form families, and families are dealt into five blocks.
+Both items of a question come from the same block, so holding out a block
+holds out whole families. `explain` compares named features with embeddings
+on the `random` questions of held-out blocks only, gives intervals, and shows
+accuracy by the number of answers learned from. A model is said to have skill
+only if its interval excludes guessing. The share of repeats answered the same
+way limits what any model can reach.
+
+### Explanations
+
+Named properties are measured picture features, given numbers and labels, and
+short phrases placed in the same vector space as the items (`concepts.json` in
+the domain replaces the shipped list for pictures). A sparse model keeps the
+few that hold up when the choices are resampled, each with counted cases,
+examples and exceptions. Among many properties one always looks good by luck,
+so one is claimed only if its count beats the best count that random answers
+give to any property. Choices the model got wrong are searched for a shared
+property in the same way.
+
+`explain --propose`, or the button on the Findings page, turns the strongest
+into hypotheses. Each records the choices it came from. Only `probe` answers
+given later count for or against it. A hypothesis that holds up is a pattern
+in the choices, not the reason for them.
+
+### Files
+
+```
+<domain>/items.jsonl, comparisons.jsonl   recorded, append-only
+<domain>/hypotheses.jsonl                 stated and withdrawn, append-only
+<domain>/domain.json, concepts.json       optional: the question, the phrases
+<domain>/derived/                         can be deleted and rebuilt
+    vectors/<run>/                        recipe.json, rows.ndjson, vectors.bin
+    runs/<run>/report.json                inputs, recipe and results
+```
+
+A report names the choices, skips, items, code, seed and vector recipes it
+used, and cites items by content hash, as `export` does. It is `stale` when an
+answer it used is undone or the items, their features or the method change, and
+`behind` when there are newer or restored answers. The export names no path,
+but the hash of a short text can be guessed: treat it as personal. Embeddings come from the shared local models:
+`vectors <domain> --jobs FILE` writes the lookup of content hash to file or
+text, and a finished run is put in `derived/vectors/`. Without vectors
+everything works on the named features alone.
+
+### The page
+
+`serve` listens on this machine only, on a port it prints. Two items fill the
+screen: left and right arrows or 1 and 2 pick, `t` tie, `s` skip, `u` undo,
+`r` redo, Space shows each picture full screen in turn. Titles and makers are
+left out for pictures, because they can sway the pick. The model learns from
+each answer before it chooses the question after next. Only registered
+pictures are served.
+
+### Wallpapers
+
+```bash
+sinnix wallpaper gather fetch --max-gb 5   # download; continues where it stopped
+sinnix wallpaper gather verify             # bytes, decoding, sources, near copies
+sinnix wallpaper gather withdraw ID --reason "a chart"
+sinnix wallpaper gather items | sinnix rank add wallpaper --items -
+sinnix wallpaper import FILE --mood evening --mode dark   # use one
+```
+
+`gather` collects featured and quality pictures and public domain art from
+Wikimedia Commons, by a plan of subjects (`wallpaper_sources.json`). It keeps
+only public domain, CC0, CC BY and CC BY-SA files that fill a 4K screen, drops
+near copies by perceptual hash, and records page, creator and licence for each
+file. The pool is separate from the rotation. Nothing in it reaches the
+desktop until `import`.
 
 ## `rank-options` skill
 

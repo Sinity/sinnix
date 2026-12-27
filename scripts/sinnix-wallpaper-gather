@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: Collect freely licensed wallpapers into a separate discovery pool, with their sources
+# runtimeInputs: coreutils
+# pythonPackages: @sinnix-lib @sinnix-rank-core @sinnix-rank-learn
+import sys
+
+from sinnix_rank_learn.gather import main
+
+if __name__ == "__main__":
+    sys.exit(main())

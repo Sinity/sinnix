@@ -1,46 +1,23 @@
-"""`explain` and `list`."""
+"""`list`, `record --next`, `relocate` and the hand-over to the learning package."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 
 import pytest
 
 
-def test_explain_tracks_the_feature_the_choices_follow(rank_module, domain, store):
-    store.add_items(
-        [
-            rank_module.Item(
-                id=f"i{n}",
-                label=f"item {n}",
-                meta={
-                    "features": {"brightness": float(n), "noise": float((n * 7) % 5)}
-                },
-            )
-            for n in range(6)
-        ]
-    )
-    for brighter in range(1, 6):
-        for darker in range(brighter):
-            store.record_comparison(
-                [f"i{brighter}", f"i{darker}"], winner=f"i{brighter}", kind="pair"
-            )
-
-    items, comparisons, result = rank_module._fit_domain(store)
-    report = rank_module.explain(items, comparisons, result)
-
-    top = report["features"][0]
-    assert top["feature"] == "brightness"
-    assert top["choice_weight"] > 0
-    assert top["theta_correlation"] > 0.9
-    assert report["n_comparisons_used"] == 15
-
-
-def test_explain_says_so_when_items_carry_no_features(rank_module, domain, store):
-    store.add_items([rank_module.Item(id=i, label=i) for i in "ab"])
-    items, comparisons, result = rank_module._fit_domain(store)
-    assert "note" in rank_module.explain(items, comparisons, result)
+def test_learning_commands_reach_the_domain(rank_module, domain, store, capsys):
+    assert rank_module.main(["explain", domain]) == 1
+    assert "has no items" in capsys.readouterr().err
+    store.add_items([rank_module.Item(id=name, label=name) for name in ("a", "b")])
+    assert rank_module.main(["explain", domain]) == 0
+    out = capsys.readouterr().out
+    assert "What you did (observed)" in out
+    assert "0 of at least 30 answers" in out
+    assert rank_module.main(["export", domain]) == 0
 
 
 def test_list_names_every_domain(rank_module, domain, store, capsys):
@@ -128,3 +105,36 @@ def test_desktop_runs_compare_in_its_own_app_scope(rank_module, monkeypatch):
     assert argv[:2] == ["systemd-run", "--user"]
     assert "--slice=app.slice" in argv
     assert argv[argv.index("--") + 1 :] == ["sinnix-rank-desktop", "--stash"]
+
+
+def test_relocate_rebinds_by_content_and_keeps_the_old_row(
+    rank_module, domain, store, tmp_path, capsys
+):
+    moved = tmp_path / "pool"
+    moved.mkdir()
+    digests = {}
+    for name in ("one", "two"):
+        digest = hashlib.sha256(name.encode()).hexdigest()
+        digests[name] = digest
+        meta = {"image": f"/gone/{digest}.png", "features": {"luminance": 0.5}}
+        store.add_items([rank_module.Item(id=name, label=name, meta=meta)])
+    (moved / "renamed.png").write_bytes(b"one")
+    # The right name with other bytes is not the registered picture.
+    (moved / f"{digests['two']}.png").write_bytes(b"something else")
+
+    argv = ["relocate", domain, "--under", str(moved)]
+    assert rank_module.main([*argv, "--dry-run"]) == 1
+    assert len(store.items_path.read_text().splitlines()) == 2
+    assert rank_module.main(argv) == 1
+    assert "rebound 1" in capsys.readouterr().out
+
+    items = store.load_items()
+    assert items["one"].meta["image"] == str(moved / "renamed.png")
+    assert items["one"].meta["sha256"] == digests["one"]
+    assert items["one"].meta["features"] == {"luminance": 0.5}
+    assert items["two"].meta["image"].startswith("/gone/")
+    rows = [json.loads(line) for line in store.items_path.read_text().splitlines()]
+    assert rows[0]["meta"]["image"].startswith("/gone/")
+    # Nothing left to move: a second run writes nothing for the resolved item.
+    rank_module.main(argv)
+    assert len(store.items_path.read_text().splitlines()) == 3
