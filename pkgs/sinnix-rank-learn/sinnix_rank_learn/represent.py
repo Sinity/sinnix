@@ -142,7 +142,7 @@ def feature_table(
     """Named numeric columns: measured or given numbers, and common labels.
     Without `given`, only what was measured in the pictures.
 
-    A label becomes one column per value, if at least three items share it and
+    A label becomes one column per value, if at least two items share it and
     there are not too many values to read. What an item does not state is NaN.
     `leave_out` names what is a control here and not a property to like.
     """
@@ -156,7 +156,11 @@ def feature_table(
             for k, v in found.items()
             if isinstance(v, (int, float)) and k not in leave_out
         }
-        words = {}
+        words = {
+            k: v
+            for k, v in found.items()
+            if isinstance(v, str) and v and k not in leave_out
+        }
         for key, value in stated.items():
             if key in (*NOT_FEATURES, *leave_out) or value in (None, ""):
                 continue
@@ -174,7 +178,7 @@ def feature_table(
             columns.append([row.get(key, np.nan) for row in numbers])
     for key in sorted({k for row in labels for k in row}):
         counts = Counter(row[key] for row in labels if key in row)
-        common = sorted(value for value, n in counts.items() if n >= 3)
+        common = sorted(value for value, n in counts.items() if n >= 2)
         if len(counts) <= 40 and len(common) > 1:
             for value in common:
                 names.append(f"{key} = {value}")

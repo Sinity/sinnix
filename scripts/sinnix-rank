@@ -31,7 +31,16 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from rank_core import Item, Store, build_selector, draw, fit, top_k_stability
+from rank_core import (
+    Item,
+    Store,
+    build_selector,
+    draw,
+    fit,
+    portable,
+    readings,
+    top_k_stability,
+)
 from rank_core.draw import POLICIES
 from rank_core.store import VALID_KINDS, domain_path
 from sinnix_lib.ledger import utc_ts
@@ -438,7 +447,10 @@ def cmd_record(args: argparse.Namespace) -> int:
     if unknown:
         print(f"unknown item id(s): {', '.join(unknown)}", file=sys.stderr)
         return 2
-    if len(set_ids) < 2:
+    if args.kind == "remark" and not args.said:
+        print("a remark needs --said", file=sys.stderr)
+        return 2
+    if len(set_ids) < 2 and args.kind != "remark":
         print("a comparison needs at least two items", file=sys.stderr)
         return 2
     if len(set(set_ids)) != len(set_ids):
@@ -463,11 +475,61 @@ def cmd_record(args: argparse.Namespace) -> int:
         winner=args.winner if kind in ("pair", "choice-set") else None,
         kind=kind,
         context=args.context,
+        provenance={"question": args.question} if args.question else None,
+        said=args.said,
     )
     if args.next:
         print_with_next(args, store, {"comparison": comparison_id})
         return 0
     print(comparison_id)
+    return 0
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    """Answers recorded elsewhere or saved before; all lines or none."""
+    raw = sys.stdin.read() if args.source == "-" else Path(args.source).read_text()
+    rows = []
+    for n, line in enumerate(raw.splitlines(), 1):
+        if line.strip():
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError as error:
+                print(f"line {n}: not JSON: {error}", file=sys.stderr)
+                return 2
+    try:
+        done = portable.merge(Store(domain_dir(args.domain)), rows)
+    except ValueError as error:
+        print(f"{error}\nnothing was written", file=sys.stderr)
+        return 2
+    print(json.dumps(done))
+    if n := done["answers_about_unknown_items"]:
+        print(
+            f"{n} answer(s) do not say what their items were, and this domain does "
+            "not know them. They are kept but cannot be used. Answers from before "
+            "descriptions were recorded need `export --raw`, or the item list.",
+            file=sys.stderr,
+        )
+    if n := done["undos_of_unknown_answers"]:
+        print(f"{n} undo(s) name an answer that is not here", file=sys.stderr)
+    return 0
+
+
+def cmd_interpret(args: argparse.Namespace) -> int:
+    store = Store(domain_dir(args.domain))
+    about = [part.strip() for part in args.about.split(",") if part.strip()]
+    try:
+        print(
+            readings.add(store, about, args.by, args.text, args.topic, args.replaces)
+        )
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_readings(args: argparse.Namespace) -> int:
+    for row in readings.current(Store(domain_dir(args.domain))):
+        print(json.dumps(row, ensure_ascii=False))
     return 0
 
 
@@ -661,11 +723,41 @@ def _parsers():
         "--kind",
         default="pair",
         choices=sorted(VALID_KINDS),
-        help="pair/choice-set need a winner (or --tie for a pair); skip and incomparable do not",
+        help="pair/choice-set need a winner (or --tie for a pair); the others do not",
     )
+    record.add_argument("--question", help="the exact words the operator was asked")
+    record.add_argument("--said", help="the operator's own words, verbatim")
     record.add_argument("--context", default=None)
     add_next_arguments(record)
     record.set_defaults(func=cmd_record)
+
+    bring = sub.add_parser(
+        "import", help="add answers from a file, or restore a domain from one"
+    )
+    bring.add_argument("domain")
+    bring.add_argument(
+        "--from",
+        dest="source",
+        required=True,
+        metavar="FILE",
+        help="comparisons.jsonl or the output of export --raw; - for stdin",
+    )
+    bring.set_defaults(func=cmd_import)
+
+    meant = sub.add_parser(
+        "interpret", help="note what answers were taken to mean; never evidence"
+    )
+    meant.add_argument("domain")
+    meant.add_argument("--about", required=True, help="comma-separated answer ids")
+    meant.add_argument("--by", required=True, help="the model or person reading them")
+    meant.add_argument("--text", required=True)
+    meant.add_argument("--topic")
+    meant.add_argument("--replaces", metavar="READING")
+    meant.set_defaults(func=cmd_interpret)
+
+    held = sub.add_parser("readings", help="the interpretations now held, as JSON lines")
+    held.add_argument("domain")
+    held.set_defaults(func=cmd_readings)
 
     retract = sub.add_parser("retract", help="tombstone one recorded comparison")
     retract.add_argument("domain")

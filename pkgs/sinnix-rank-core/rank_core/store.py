@@ -14,15 +14,29 @@ is always reproducible.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from sinnix_lib.files import open_regular
 from sinnix_lib.ledger import append_jsonl, utc_ts
 
-VALID_KINDS = {"pair", "choice-set", "skip", "incomparable", "unknown"}
+#: A `pair` without a winner is a tie. `neither` is not: both are unwanted.
+#: `unknown` names items the person does not know. A `remark` is words without
+#: a choice.
+VALID_KINDS = {
+    "pair",
+    "choice-set",
+    "skip",
+    "neither",
+    "incomparable",
+    "unknown",
+    "remark",
+}
 
 
 def domain_path(root: str | Path, domain: str) -> Path:
@@ -54,7 +68,7 @@ class LogReplay:
     tombstoned: set[str] = field(default_factory=set)
 
 
-def _read_records(path: Path):
+def read_records(path: Path):
     """Read strict JSONL; only an absent ledger denotes no evidence yet."""
     try:
         with open_regular(path, "r") as handle:
@@ -75,22 +89,39 @@ def read_log(path: str | Path) -> LogReplay:
     rows: list[dict] = []
     undos: list[dict] = []
     replay = LogReplay()
-    for rec in _read_records(path):
+    for rec in read_records(path):
         if "delete" in rec:
             undos.append(rec)
         else:
             rows.append(rec)
             replay.seen_ids.add(rec.get("id"))
-    # An undo can itself be undone, which restores the judgment. Only undos are
-    # read newest first: a judgment stays undone wherever its undo sits, since
-    # a retry can append the same judgment again after it.
-    revoked: set[str] = set()
-    for rec in reversed(undos):
-        if rec.get("id") not in revoked:
-            revoked.add(rec["delete"])
-    replay.tombstoned = revoked - {rec.get("id") for rec in undos}
+    replay.tombstoned = _undone(undos)
     replay.live = [r for r in rows if r.get("id") not in replay.tombstoned]
     return replay
+
+
+def _undone(undos: list[dict]) -> set[str]:
+    """Judgments that are undone. An undo that is itself undone does not count.
+
+    The place of a line does not matter: a retry can append a judgment again
+    after its undo, and merged files can have an undo before what it undoes.
+    """
+    by_id = {rec["id"]: rec for rec in undos if "id" in rec}
+    waiting = Counter(rec["delete"] for rec in by_id.values())
+    ready = [rec for rec in undos if not waiting[rec.get("id")]]
+    gone: set[str] = set()
+    # From the undos nobody undid towards the judgments. Undos that undo each
+    # other in a circle never get their turn and count for nothing.
+    while ready:
+        rec = ready.pop()
+        target = rec["delete"]
+        if rec.get("id") not in gone:
+            gone.add(target)
+        if target in by_id and "id" in rec:
+            waiting[target] -= 1
+            if not waiting[target]:
+                ready.append(by_id[target])
+    return gone - set(by_id)
 
 
 def append_log(path: str | Path, record: dict) -> str:
@@ -114,7 +145,12 @@ class Comparison:
     #: How the question came about: session, surface, question text, why this
     #: set was chosen, the judgment it repeats. `set` is the order shown, so
     #: its first member was on the left. The fit never reads this.
+    #: `question` is the exact wording shown; without it none was recorded.
     provenance: dict = field(default_factory=dict)
+    #: Every item as it was when shown, from `describe`.
+    shown: list[dict] = field(default_factory=list)
+    #: The person's own words, verbatim.
+    said: str | None = None
 
     @classmethod
     def from_dict(cls, d: dict) -> "Comparison":
@@ -127,6 +163,8 @@ class Comparison:
             weight=float(d.get("weight", 1.0)),
             context=d.get("context"),
             provenance=d.get("provenance") or {},
+            shown=d.get("shown") or [],
+            said=d.get("said"),
         )
 
     def to_dict(self) -> dict:
@@ -139,7 +177,8 @@ class Comparison:
             "weight": self.weight,
             "context": self.context,
         }
-        return record | ({"provenance": self.provenance} if self.provenance else {})
+        more = {"provenance": self.provenance, "shown": self.shown, "said": self.said}
+        return record | {k: v for k, v in more.items() if v}
 
 
 @dataclass
@@ -160,6 +199,33 @@ class Item:
         return {"id": self.id, "label": self.label, "meta": self.meta}
 
 
+def content_hash(item: Item) -> str:
+    """The hash that names an item's content: its file, or its text."""
+    recorded = item.meta.get("sha256")
+    if recorded:
+        return str(recorded)
+    stem = Path(str(item.meta.get("image") or "")).stem
+    if re.fullmatch(r"[0-9a-f]{64}", stem):
+        return stem
+    text = item.label + "\n" + str(item.meta.get("description") or "")
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def cite(item: Item) -> str:
+    """How records and reports name an item: by content, never by path or label."""
+    return f"sha256:{content_hash(item)}"
+
+
+def describe(item: Item) -> dict:
+    """An item as an answer keeps it, enough to register it again."""
+    return {
+        "id": item.id,
+        "label": item.label,
+        "content": cite(item),
+        "meta": item.meta,
+    }
+
+
 class Store:
     """One domain's comparisons.jsonl (append-only + tombstones) + items.jsonl
     (append-only registry, last write per id wins on replay)."""
@@ -172,7 +238,7 @@ class Store:
     # -- items -------------------------------------------------------------
     def load_items(self) -> dict[str, Item]:
         items: dict[str, Item] = {}
-        for rec in _read_records(self.items_path):
+        for rec in read_records(self.items_path):
             items[str(rec["id"])] = Item.from_dict(rec)
         return items
 
@@ -200,9 +266,23 @@ class Store:
         weight: float = 1.0,
         context: str | None = None,
         provenance: dict | None = None,
+        said: str | None = None,
+        record_id: str | None = None,
+        items: dict[str, Item] | None = None,
     ) -> str:
+        """Append one answer with a description of what was shown.
+
+        `items` are the items as the caller showed them, if it read them
+        earlier than now.
+        """
         if kind not in VALID_KINDS:
             raise ValueError(f"unknown comparison kind: {kind!r}")
+        if kind == "remark" and not said:
+            raise ValueError("a remark needs words")
+        items = self.load_items() if items is None else items
+        shown = [
+            describe(items[i]) if i in items else {"id": i} for i in map(str, set_ids)
+        ]
         return self._append_raw(
             {
                 "kind": kind,
@@ -211,7 +291,10 @@ class Store:
                 "weight": weight,
                 "context": context,
             }
+            | ({"id": record_id} if record_id else {})
             | ({"provenance": provenance} if provenance else {})
+            | ({"said": said} if said else {})
+            | ({"shown": shown} if any(len(s) > 1 for s in shown) else {})
         )
 
     def undo(self, record_id: str) -> str:

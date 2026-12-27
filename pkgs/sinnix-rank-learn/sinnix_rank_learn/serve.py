@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from rank_core.store import append_log, read_log
+from rank_core import read_log
 from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.http import read_body
 
@@ -235,17 +235,14 @@ class Session:
             origin |= details or {}
             if isinstance(took_ms, int) and 0 < took_ms < 3_600_000:
                 origin["took_ms"] = took_ms
-            append_log(
-                self.study.store.comparisons_path,
-                {
-                    "id": record_id,
-                    "kind": kind,
-                    "set": members,
-                    "winner": winner,
-                    "weight": 1.0,
-                    "context": self.name,
-                    "provenance": origin,
-                },
+            self.study.store.record_comparison(
+                members,
+                winner,
+                kind=kind,
+                context=self.name,
+                provenance=origin,
+                record_id=record_id,
+                items=self.study.items,
             )
             self.recorded.append(record_id)
             self.undone.clear()

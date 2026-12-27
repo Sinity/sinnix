@@ -9,6 +9,9 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from rank_core import Store, portable
+from rank_core.store import read_records
+
 from . import hypotheses, observed, represent, words
 from .study import MIN_CHOICES, Study
 
@@ -126,16 +129,13 @@ def cmd_hypothesis(args, domain_dir: Path) -> int:
 
 
 def cmd_export(args, domain_dir: Path) -> int:
-    from .serve import question_for
-
-    study = Study(args.domain, domain_dir)
-    path = study.store.comparisons_path
-    raw = (
-        [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
-        if path.exists()
-        else []
-    )
-    for row in observed.export(args.domain, study.items, raw, question_for(domain_dir)):
+    store = Store(domain_dir)
+    if args.raw:
+        rows = portable.lines(store)
+    else:
+        raw = list(read_records(store.comparisons_path))
+        rows = observed.export(args.domain, store.load_items(), raw)
+    for row in rows:
         print(json.dumps(row, ensure_ascii=False))
     return 0
 
@@ -271,8 +271,13 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     )
     guess.add_argument("--json", action="store_true")
 
-    command(
+    out = command(
         "export", cmd_export, "recorded choices as records that name content, not paths"
+    )
+    out.add_argument(
+        "--raw",
+        action="store_true",
+        help="everything recorded, with what was shown, for `import`",
     )
 
     text = "whether the taste in one domain helps to predict another, each way"

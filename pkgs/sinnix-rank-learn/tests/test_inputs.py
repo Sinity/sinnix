@@ -211,7 +211,7 @@ def test_a_stated_id_outlives_a_changed_title_and_both_names_are_exported():
     assert content_id(old) == content_id(new) == "video:1"
     assert cite(old) != cite(new)
     raw = [{"id": "c", "at": "t", "kind": "pair", "set": ["a", "b"], "winner": "a"}]
-    row = export("d", {"a": new, "b": Item("b", "B")}, raw, "?")[0]
+    row = export("d", {"a": new, "b": Item("b", "B")}, raw)[0]
     assert row["shown_as"] == ["video:1", None]
     assert row["shown"][0] == cite(new)
 

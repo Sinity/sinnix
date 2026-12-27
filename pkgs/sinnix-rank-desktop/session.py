@@ -15,7 +15,6 @@ from pathlib import Path
 from rank_core import (
     Comparison,
     Store,
-    append_log,
     build_selector,
     fit,
     read_log,
@@ -140,15 +139,11 @@ class DomainSource:
 
     def record(self, pair, winner, operation_id):
         if operation_id not in read_log(self.store.comparisons_path).seen_ids:
-            append_log(
-                self.store.comparisons_path,
-                {
-                    "id": operation_id,
-                    "kind": "pair",
-                    "set": [item.id for item in pair],
-                    "winner": winner,
-                    "context": "desktop",
-                },
+            self.store.record_comparison(
+                [item.id for item in pair],
+                winner,
+                context="desktop",
+                record_id=operation_id,
             )
         return True
 

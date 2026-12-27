@@ -76,6 +76,10 @@ sinnix rank record design-directions --set opt-hub-page,opt-phone-deck \
     --winner opt-phone-deck --context "2026-09-05 shortlist pass"
 ```
 
+Add `--question "the exact words you asked"`, and `--said "…"` if the operator
+gave a reason: their own words, not your summary. `--kind neither` records that
+both are unwanted, which is not a tie.
+
 `--context` is free text carried on the comparison; use it to name the pass so
 a later refit can tell one sitting from another.
 

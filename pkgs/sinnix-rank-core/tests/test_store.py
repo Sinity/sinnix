@@ -1,4 +1,5 @@
 import json
+import random
 import re
 
 from rank_core.store import Item, Store, append_log, read_log
@@ -117,3 +118,27 @@ def test_provenance_round_trips_and_is_absent_when_unknown(tmp_path):
     assert first.provenance == {"arm": "random"}
     assert first.to_dict()["provenance"] == {"arm": "random"}
     assert "provenance" not in second.to_dict()
+
+
+def test_the_order_of_lines_does_not_decide_what_is_undone(tmp_path):
+    """Chains and branches of undos, merged from files in any order."""
+    rows = [{"id": i, "kind": "pair", "set": ["a", "b"]} for i in ("p", "q", "r")]
+    rows += [
+        {"id": "u1", "delete": "p"},
+        {"id": "u2", "delete": "u1"},
+        {"id": "u3", "delete": "u2"},
+        # Undone twice, and only one of the two taken back.
+        {"id": "v1", "delete": "q"},
+        {"id": "v2", "delete": "q"},
+        {"id": "v3", "delete": "v1"},
+        {"id": "w1", "delete": "r"},
+        {"id": "w2", "delete": "w1"},
+    ]
+    for seed in range(60):
+        random.Random(seed).shuffle(rows)
+        path = tmp_path / f"{seed}.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        assert read_log(path).tombstoned == {"p", "q"}
+    # Undos in a circle undo nothing, and do not hang.
+    path.write_text('{"id": "x", "delete": "y"}\n{"id": "y", "delete": "x"}\n')
+    assert read_log(path).tombstoned == set()

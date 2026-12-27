@@ -7,11 +7,9 @@ it stood and why the question was asked. Nothing computed is in here.
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
-from pathlib import Path
 
-from rank_core import Comparison, Item
+from rank_core import Comparison, Item, cite, content_hash
 
 
 def content_id(item: Item) -> str:
@@ -19,23 +17,6 @@ def content_id(item: Item) -> str:
     states, for things that stay the same when their text changes, or else the
     hash of its content."""
     return str(item.meta.get("content_id") or content_hash(item))
-
-
-def content_hash(item: Item) -> str:
-    """The hash that names an item's content: its file, or its text."""
-    recorded = item.meta.get("sha256")
-    if recorded:
-        return str(recorded)
-    stem = Path(str(item.meta.get("image") or "")).stem
-    if re.fullmatch(r"[0-9a-f]{64}", stem):
-        return stem
-    text = item.label + "\n" + str(item.meta.get("description") or "")
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def cite(item: Item) -> str:
-    """How records and reports name an item: by content, never by path or label."""
-    return f"sha256:{content_hash(item)}"
 
 
 @dataclass(frozen=True)
@@ -135,39 +116,63 @@ def digest(ids) -> str:
     return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()
 
 
-def export(
-    domain: str, items: dict[str, Item], raw: list[dict], question: str
-) -> list[dict]:
+def changed_since(items: dict[str, Item], comparisons: list[Comparison]) -> list[str]:
+    """Answers about an item whose content has been replaced since."""
+    return [
+        c.id
+        for c in comparisons
+        if any(
+            told.get("content")
+            and told["id"] in items
+            and told["content"] != cite(items[told["id"]])
+            for told in c.shown
+        )
+    ]
+
+
+def export(domain: str, items: dict[str, Item], raw: list[dict]) -> list[dict]:
     """Observed records for a reader outside this store, undos included.
 
     Items are named by content hash. The hash of a short text can be guessed,
     so the records are as personal as the choices. `n` is the place in the log,
-    since several choices can share a second.
+    since several choices can share a second. A `question` of null means that
+    none was recorded, and an item of null that nothing says what it was.
+    `described: later` marks an answer that does not say what its items were
+    when shown; they are cited as they were registered afterwards.
     """
-
-    def name(item_id: str) -> str:
-        return cite(items.get(item_id) or Item(id=item_id, label=item_id))
-
     out = []
     for n, record in enumerate(raw, 1):
+        common = {
+            "v": 1,
+            "n": n,
+            "kind": "observed",
+            "id": record["id"],
+            "at": record["at"],
+        }
         if "delete" in record:
-            out.append(
-                {
-                    "v": 1,
-                    "n": n,
-                    "kind": "observed",
-                    "type": "undo",
-                    "id": record["id"],
-                    "at": record["at"],
-                    "undoes": record["delete"],
-                }
-            )
+            out.append(common | {"type": "undo", "undoes": record["delete"]})
             continue
         origin = record.get("provenance") or {}
         members, winner = record.get("set", []), record.get("winner")
-        if record.get("kind") in ("skip", "incomparable"):
-            answer = record["kind"]
-        elif record.get("kind") == "unknown":
+        # As shown then; an old record does not say, so as registered now.
+        told = {s["id"]: s for s in record.get("shown") or [] if "content" in s}
+
+        def name(i: str, told=told) -> str | None:
+            if i in told:
+                return told[i]["content"]
+            return cite(items[i]) if i in items else None
+
+        def stated(key: str, members=members, told=told) -> list:
+            metas = [
+                told[m]["meta"] if m in told else items[m].meta if m in items else {}
+                for m in members
+            ]
+            return [meta.get(key) for meta in metas]
+
+        kind = record.get("kind")
+        if kind in ("skip", "incomparable", "neither", "remark"):
+            answer = kind
+        elif kind == "unknown":
             answer = {"not_known": [name(i) for i in origin.get("unknown", [])]}
         elif winner is None:
             answer = "tie"
@@ -175,26 +180,29 @@ def export(
             answer = ("left", "right")[members.index(winner)]
         else:
             answer = {"picked": name(winner)}
-        stated = [
-            items[m].meta.get("content_id") if m in items else None for m in members
-        ]
-        out.append(
-            ({"shown_as": stated} if any(stated) else {})
-            | {
-                "v": 1,
-                "n": n,
-                "kind": "observed",
-                "type": "choice",
-                "id": record["id"],
-                "at": record["at"],
-                "domain": domain,
-                "question": origin.get("question") or question,
-                "shown": [name(m) for m in members],
-                "answer": answer,
-                "session": origin.get("session") or record.get("context"),
-                "asked_because": origin.get("arm"),
-                "repeats": origin.get("repeat_of"),
-                "surface": origin.get("surface"),
-            }
+        row = common | {
+            "type": "choice",
+            "domain": domain,
+            "question": origin.get("question"),
+            "shown": [name(m) for m in members],
+            "answer": answer,
+            "session": origin.get("session") or record.get("context"),
+            "asked_because": origin.get("arm"),
+            "repeats": origin.get("repeat_of"),
+            "surface": origin.get("surface"),
+        }
+        later = any("described" in s for s in told.values()) or any(
+            m in items and m not in told for m in members
         )
+        more = {
+            "described": "later" if later else None,
+            "lead": origin.get("lead"),
+            "criterion_ref": origin.get("criterion_ref"),
+            "shown_with": origin.get("shown_with"),
+            "presentation": origin.get("presentation"),
+            "said": record.get("said"),
+        }
+        for field, key in (("shown_as", "content_id"), ("refs", "refs")):
+            more[field] = stated(key) if any(stated(key)) else None
+        out.append(row | {k: v for k, v in more.items() if v})
     return out

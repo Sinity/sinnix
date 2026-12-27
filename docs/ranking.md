@@ -50,6 +50,8 @@ sinnix rank compare <domain> --rounds 20       # the operator's own loop
 sinnix rank next <domain> --json               # one set, no TTY
 sinnix rank record <domain> --set A,B --winner A   # or --tie
 sinnix rank retract <domain> --comparison <id>
+sinnix rank export <domain> --raw > FILE       # everything recorded
+sinnix rank import <domain> --from FILE        # restore, or add answers
 sinnix rank status <domain> --json             # order + evidence
 sinnix rank spin <domain>                      # draw one
 sinnix rank list                               # every domain
@@ -79,6 +81,71 @@ means anything is what `evidence` answers.
 an item only to a file with the recorded content hash and appends the new
 path, so ids, comparisons and earlier rows stay as they were.
 
+### What an answer keeps
+
+Every line of `comparisons.jsonl` stands alone. It can be read, moved and
+restored without a database, an index or the item registry:
+
+```json
+{
+  "id": "0b8e…",
+  "at": "2026-01-31T12:00:00Z",
+  "kind": "pair",
+  "set": ["timeline-2", "themes-1"],
+  "winner": "themes-1",
+  "said": "I see the reasons sooner",
+  "shown": [
+    {
+      "id": "timeline-2",
+      "label": "Timeline",
+      "content": "sha256:…",
+      "meta": { "features": { "density": "high" }, "refs": ["note:7@3"] }
+    },
+    { "id": "themes-1", "label": "Themes", "content": "sha256:…", "meta": {} }
+  ],
+  "provenance": {
+    "question": "Which explains the decision better?",
+    "criterion_ref": "explains@2",
+    "shown_with": ["session:12@4"],
+    "presentation": { "width": 1280 }
+  }
+}
+```
+
+- `set` is the order shown. `shown` describes each item as it was at that
+  moment: label, content hash and every stated fact. `refs` are stable
+  references of any kind, a Sinex or Polylogue id among them, with a revision
+  where there is one. None is needed to read the line.
+- `provenance.question` is the exact wording. If it is absent, none was
+  recorded; nothing fills it in later. `criterion_ref` can point to a versioned
+  text. `shown_with`, `presentation` and unknown fields are kept and never
+  interpreted.
+- `kind` is `pair` (without a winner a tie), `choice-set`, `skip`,
+  `neither` (both unwanted, which is not a tie), `incomparable`, `unknown` or
+  `remark` (words without a choice). Only the first two are evidence of a
+  preference.
+- `said` holds the person's own words, verbatim.
+- `{"id", "at", "delete": ID}` undoes an answer, or an undo.
+
+A changed item should get a new id. If its content changes under the same id,
+old answers keep and cite the old content, and reports count them.
+
+`import` checks all lines before it writes any, skips ids it has, refuses an
+id that stands for another answer, and registers items it does not know. A copy
+of `comparisons.jsonl` therefore restores a domain. Answers from before
+2026-12-28 do not describe their items and need the item list or
+`export --raw`, which describes them as registered now and marks that with
+`"described": "later"`. `import` says when it cannot tell what an answer was
+about. `export --raw` also adds the items never shown, the settings,
+hypotheses and readings. Another program can
+record answers the same way: pipe lines to `import --from -`.
+
+What answers mean is kept apart. `interpret` adds a reading to
+`readings.jsonl`: the answers it came from, who made it, a text and optionally
+a topic. A reading can replace another, `readings` lists the current ones and
+marks those that rest on an undone answer, and no model uses them. Whether two
+wordings ask the same is such a reading too; `transfer` can measure it.
+
 ## Learning from the choices
 
 `pkgs/sinnix-rank-learn` (`sinnix_rank_learn`) works on any domain. The engine
@@ -91,7 +158,7 @@ sinnix rank serve <domain> --open       # compare, discover, read findings
 sinnix rank explain <domain>            # the findings as text or --json
 sinnix rank discover <domain>           # unjudged items worth a look
 sinnix rank hypothesis <domain> list    # guesses and how their tests stand
-sinnix rank export <domain>             # choices as records, no paths
+sinnix rank export <domain>             # choices by content hash, no paths
 sinnix rank transfer <domain> <domain>  # does the taste in one help in the other
 sinnix rank vectors <domain>            # which embeddings are present
 ```
@@ -265,6 +332,7 @@ way, or opposite ways, in both domains.
 ```
 <domain>/items.jsonl, comparisons.jsonl   recorded, append-only
 <domain>/hypotheses.jsonl                 stated and withdrawn, append-only
+<domain>/readings.jsonl                   what answers were taken to mean
 <domain>/domain.json                      optional: the question and settings
 <domain>/concepts.json, contrasts.json    optional: single and matched phrases
 <domain>/derived/                         can be deleted and rebuilt

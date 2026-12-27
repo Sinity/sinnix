@@ -24,7 +24,7 @@ from .model import (
     moderated,
     slopes,
 )
-from .observed import Choice, choices, cite, digest
+from .observed import Choice, changed_since, choices, cite, digest
 
 #: The parts that decide what a report says about the same inputs.
 METHOD = (
@@ -112,7 +112,9 @@ class Study:
                 (c.provenance or {}).get("unknown", []) if c.kind == "unknown" else []
             )
             for item in c.set:
-                if c.kind != "skip" and (c.kind != "unknown" or item in named):
+                if c.kind in ("skip", "remark"):
+                    continue
+                if c.kind != "unknown" or item in named:
                     last[item] = c.kind
         return {i for i, kind in last.items() if kind == "unknown" and i in self.items}
 
@@ -371,9 +373,14 @@ class Study:
                 for i, row in zip(self.ids, table.round(6).tolist(), strict=True)
             ),
         ]
+        used = {c.id for c in self.data}
+        rest = [c for c in self.comparisons if c.id not in used]
         return {
-            "choices": named({c.id for c in self.data}),
-            "skips": named({c.id for c in self.comparisons if c.kind == "skip"}),
+            "choices": named(used),
+            "skips": named({c.id for c in rest if c.kind == "skip"}),
+            # Wanting neither, remarks, items not known, and answers about
+            # items that are not registered: counted, but not learned from.
+            "others": named({c.id for c in rest if c.kind != "skip"}),
             "items": {
                 "count": len(self.ids),
                 "sha256": digest(map(cite, self.items.values())),
@@ -408,6 +415,14 @@ class Study:
             "kind": "observed",
             "choices": self.answers,
             "skipped": sum(c.kind == "skip" for c in self.comparisons),
+            "neither": sum(c.kind == "neither" for c in self.comparisons),
+            "said": sum(bool(c.said) for c in self.comparisons),
+            # Different wordings may be different questions. An answer that
+            # does not say how it was asked is not counted here.
+            "questions": sorted(
+                {q for c in self.comparisons if (q := c.provenance.get("question"))}
+            ),
+            "changed_since": changed_since(self.items, self.comparisons),
             "not_known": len(self.not_known),
             "sessions": len({c.session for c in self.data if c.session}),
             "items_seen": len({i for c in self.data for i in (c.left, c.right)}),
@@ -725,7 +740,8 @@ class Study:
         then, now = report["inputs"], self.inputs()
 
         def ids(inputs):
-            return {i for kind in ("choices", "skips") for i in inputs[kind]["ids"]}
+            kinds = ("choices", "skips", "others")
+            return {i for kind in kinds for i in inputs.get(kind, {}).get("ids", [])}
 
         gone = ids(then) - live
         items = then["items"] != now["items"]

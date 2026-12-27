@@ -22,6 +22,28 @@ def _observed(o: dict) -> list[dict]:
         + f"about {o['items_seen']} items: "
         f"{o['ties']} tie{'' if o['ties'] == 1 else 's'}, {o['skipped']} skipped."
     ]
+    if n := o.get("neither"):
+        lines.append(
+            f"{n} time{'' if n == 1 else 's'} you wanted neither. That says nothing "
+            "about which of the two is better, and the model does not use it."
+        )
+    if n := o.get("said"):
+        lines.append(
+            f"You added your own words {n} time{'' if n == 1 else 's'}. They are kept "
+            "as they are, and the model does not read them."
+        )
+    if len(o.get("questions", [])) > 1:
+        lines.append(
+            f"The answers are to {len(o['questions'])} different wordings of the "
+            "question and are read as one: "
+            + "; ".join(f'"{q}"' for q in o["questions"][:5])
+            + "."
+        )
+    if n := len(o.get("changed_since", [])):
+        lines.append(
+            f"{n} answer{' is' if n == 1 else 's are'} about an item whose content "
+            "has changed since. The model reads them as if it had not."
+        )
     if o.get("not_known"):
         lines.append(
             f"{o['not_known']} item{' is' if o['not_known'] == 1 else 's are'} set aside "

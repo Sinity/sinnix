@@ -103,7 +103,7 @@ def test_a_report_names_every_record_and_item_it_speaks_of(world):
     study = w.sitting(4, arm="probe", seed=3)
     report = study.report()
     raw = [json.loads(x) for x in study.store.comparisons_path.read_text().splitlines()]
-    records = export("test", study.items, raw, "Which?")
+    records = export("test", study.items, raw)
     assert [r["n"] for r in records] == list(range(1, len(raw) + 1))
     shown = {name for r in records for name in r["shown"]}
     cases = [
@@ -271,7 +271,7 @@ def test_exported_choices_name_content_not_paths(tmp_path):
         __import__("json").loads(x)
         for x in store.comparisons_path.read_text().splitlines()
     ]
-    rows = export("pictures", store.load_items(), raw, "Which would you rather have?")
+    rows = export("pictures", store.load_items(), raw)
     assert [r.get("answer") for r in rows] == ["right", "skip", "tie", None]
     assert rows[0]["shown"] == ["sha256:" + "2" * 64, "sha256:" + "1" * 64]
     assert rows[3] == {
