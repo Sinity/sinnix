@@ -9,8 +9,9 @@ subsequence. Every other entry moves once.
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 
 @dataclass(frozen=True)
@@ -20,10 +21,21 @@ class Move:
     to: int
 
 
-def staying(current: Sequence[str], wanted: Sequence[str]) -> set[str]:
-    """The largest set of entries that need not move."""
+def staying(
+    current: Sequence[str], wanted: Sequence[str], fixed: Collection[str] = ()
+) -> set[str]:
+    """The largest set of entries that need not move, with all of `fixed`."""
     rank = {entry: i for i, entry in enumerate(wanted)}
     row = [entry for entry in current if entry in rank]
+    held = [(i, rank[entry]) for i, entry in enumerate(row) if entry in fixed]
+    if any(a[1] > b[1] for a, b in pairwise(held)):
+        raise ValueError("entries that cannot be moved would change places")
+    # Whoever stays is on the same side of every fixed entry before and after.
+    row = [
+        entry
+        for i, entry in enumerate(row)
+        if all((i < at) == (rank[entry] < to) for at, to in held)
+    ]
     ends: list[int] = []
     last: list[int] = []
     before = [-1] * len(row)
@@ -48,8 +60,30 @@ def apply(order: Sequence[str], move: Move) -> list[str]:
     return out
 
 
-def moves(current: Sequence[str], wanted: Sequence[str]) -> list[Move]:
-    """Moves for the entries in `wanted`; others in `current` are never moved.
+def around(
+    wanted: Sequence[str], current: Sequence[str], fixed: Collection[str]
+) -> list[str]:
+    """`wanted`, with every fixed entry at the place it has in `current`."""
+    out = [entry for entry in wanted if entry not in fixed]
+    for at, entry in enumerate(current):
+        if entry in fixed:
+            out.insert(at, entry)
+    return out
+
+
+def settle(
+    wanted: Sequence[str], current: Sequence[str], fixed: Collection[str]
+) -> list[str]:
+    """`wanted`, with its places for fixed entries filled in today's order, so
+    that no fixed entry has to pass another."""
+    waiting = iter([entry for entry in current if entry in fixed])
+    return [next(waiting) if entry in fixed else entry for entry in wanted]
+
+
+def moves(
+    current: Sequence[str], wanted: Sequence[str], fixed: Collection[str] = ()
+) -> list[Move]:
+    """Moves for the entries in `wanted`; `fixed` and others are never moved.
 
     Each entry goes directly behind the one it should follow, so entries that
     cannot be moved stay where the rest leaves them.
@@ -58,7 +92,7 @@ def moves(current: Sequence[str], wanted: Sequence[str]) -> list[Move]:
         raise ValueError("an order names every entry once")
     if missing := set(wanted) - set(current):
         raise ValueError(f"{len(missing)} wanted entries are not in the current order")
-    kept, order, out = staying(current, wanted), list(current), []
+    kept, order, out = staying(current, wanted, fixed), list(current), []
     previous = None
     for entry in wanted:
         if entry not in kept:

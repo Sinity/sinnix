@@ -22,16 +22,10 @@ from sinnix_lib.ledger import append_jsonl, iter_jsonl, utc_ts
 from sinnix_rank_learn import images
 
 from .moves import staying
-from .youtube import Listed
+from .youtube import GONE, Listed
 
 #: Mean brightness, of 255, up to which a row of pixels counts as a black bar.
 BLACK = 12
-GONE = {
-    "[Private video]": "private",
-    "[Deleted video]": "deleted",
-    "Private video": "private",
-    "Deleted video": "deleted",
-}
 PAGE_COMMAND = ("yt-dlp", "--ignore-config", "--no-warnings")
 THUMBNAILS = ("maxresdefault", "hq720", "sddefault", "hqdefault")
 
@@ -48,17 +42,16 @@ def _numbered(rows: list[dict]) -> list[dict]:
 def from_api(listed: list[Listed]) -> list[dict]:
     rows = []
     for item in listed:
-        state = GONE.get(item.title) if item.channel_id is None else None
         rows.append(
             {
                 "id": item.id,
                 "video": item.video,
-                "title": "" if state else item.title,
+                "title": item.title if item.state == "ok" else "",
                 "channel": item.channel,
                 "channel_id": item.channel_id,
                 "added": item.added,
                 "note": item.note,
-                "state": state or "ok",
+                "state": item.state,
             }
         )
     named = _numbered(rows)

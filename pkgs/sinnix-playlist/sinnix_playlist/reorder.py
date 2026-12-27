@@ -13,8 +13,9 @@ import json
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,16 +24,30 @@ from sinnix_lib.ledger import append_jsonl, iter_jsonl, utc_ts
 from sinnix_lib.lock import LockBusy, flock
 
 from . import moves as steps
+from .login import LoginNeeded
 from .moves import Move
 from .youtube import DAILY, READ, WRITE, Api, ApiError, Listed, Uncertain
 
 #: A list read right after a write can still show the older order.
 WAITS = (0, 3, 10, 30)
+#: Seconds after which no copy of the list is taken to be older than a write.
+SETTLED = 600
 #: The whole list is read again after the first move and then this often.
 CHECK_EVERY = 10
 ATTEMPTS = 5
-QUOTA = {"quotaExceeded", "dailyLimitExceeded"}
-SLOW_DOWN = {"rateLimitExceeded", "userRateLimitExceeded", "conflict"}
+QUOTA = {"quotaExceeded", "dailyLimitExceeded", "dailyLimitExceededUnreg"}
+SLOW_DOWN = {
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "servingLimitExceeded",
+    "conflict",
+}
+
+
+def slow_down(error: ApiError) -> bool:
+    return error.reason in SLOW_DOWN or (
+        error.status == 429 and error.reason not in QUOTA
+    )
 
 
 class Stopped(Exception):
@@ -58,6 +73,24 @@ def order_of(rows: list[Listed]) -> list[str]:
     return out
 
 
+def shown(order: list[str]) -> list[str]:
+    """The part of an order that a reading can show: nothing tells how many
+    hidden entries come after the last visible one."""
+    end = len(order)
+    while end and order[end - 1].startswith("hidden:"):
+        end -= 1
+    return order[:end]
+
+
+def forecast(moves: int, entries: int) -> int:
+    """Quota for that many moves: a look at the entry, a count and a write
+    each, the repeated full reads, and those before the question, at the
+    start, after the first move, at the end and for the closing comparison."""
+    pages = max(1, -(-entries // 50))
+    reads = 5 + moves // CHECK_EVERY
+    return moves * (2 * READ + WRITE) + reads * pages * READ if moves else 0
+
+
 def read(api: Api, playlist: str, sleep=time.sleep) -> list[Listed]:
     """All entries from one consistent pass."""
     problem: Exception | None = None
@@ -70,7 +103,7 @@ def read(api: Api, playlist: str, sleep=time.sleep) -> list[Listed]:
         except (Uncertain, ValueError) as error:
             problem = error
         except ApiError as error:
-            if error.reason not in SLOW_DOWN:
+            if not slow_down(error):
                 raise
             sleep(error.wait)
             problem = error
@@ -98,15 +131,7 @@ class Plan:
         return self.states[-1]
 
     def units(self, done: int = 0) -> int:
-        """Quota for the remaining moves: a look and a write each, the
-        repeated full reads, and those at the start, after the first move, at
-        the end and for the closing comparison."""
-        left = len(self.moves) - done
-        if not left:
-            return 0
-        pages = max(1, -(-len(self.order) // 50))
-        reads = 4 + left // CHECK_EVERY
-        return left * (READ + WRITE) + reads * pages * READ
+        return forecast(len(self.moves) - done, len(self.order))
 
 
 def merge(wanted: list[str], current: list[str]) -> list[str]:
@@ -131,6 +156,9 @@ def make(
 ) -> Plan:
     order = order_of(rows)
     visible = [row.id for row in rows]
+    # YouTube refuses to move an entry whose video is gone.
+    fixed = {row.id for row in rows if row.state != "ok"}
+    target = steps.settle(merge(wanted, visible), visible, fixed)
     return Plan(
         id=datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4],
         at=utc_ts(),
@@ -141,16 +169,25 @@ def make(
             for row in rows
         },
         order=order,
-        moves=steps.moves(order, merge(wanted, visible)),
+        moves=steps.moves(order, target, fixed),
         undoes=undoes,
     )
 
 
 class Book:
-    """Plans, their journals and the count of quota units, on disk."""
+    """Plans, their journals and the count of quota units, on disk.
 
-    def __init__(self, root: Path):
+    The count and the locks are in `shared`: the quota belongs to the Google
+    project and a playlist can be set up under two names.
+    """
+
+    def __init__(self, root: Path, shared: Path | None = None):
         self.root = Path(root)
+        self.shared = Path(shared or root)
+        self.quota = self.shared / "quota.jsonl"
+
+    def lock(self, playlist: str) -> Path:
+        return self.shared / f"{playlist}.lock"
 
     def folder(self, plan: str) -> Path:
         if Path(plan).name != plan or not plan:
@@ -194,9 +231,34 @@ class Book:
         counts = [e["done"] for e in self.events(plan) if "done" in e]
         return counts[-1] if counts else 0
 
+    def unsettled(self, plan: str) -> bool:
+        """Whether the last event is a write without a known outcome."""
+        told = [
+            e["event"]
+            for e in self.events(plan)
+            if e["event"] in ("sending", "moved", "read")
+        ]
+        return bool(told) and told[-1] == "sending"
+
+    def wrote(self, plan: str) -> str:
+        """When this plan last wrote, as a sortable text."""
+        return max(
+            (e["at"] for e in self.events(plan) if e["event"] in WROTE), default=""
+        )
+
+    def settled(self, plan: str) -> bool:
+        """Whether an order from before this plan's moves can be a new one:
+        its last write is long ago, or another plan has written since."""
+        mine = self.wrote(plan)
+        if not mine or any(self.wrote(p) > mine for p in self.plans() if p != plan):
+            return True
+        age = datetime.now(UTC) - datetime.fromisoformat(mine)
+        return age.total_seconds() > SETTLED
+
     def spend(self, units: int, call: str) -> None:
+        self.shared.mkdir(parents=True, exist_ok=True, mode=0o700)
         append_jsonl(
-            self.root / "quota.jsonl",
+            self.quota,
             {"at": utc_ts(), "day": quota_day(), "units": units, "call": call},
             mode=0o600,
         )
@@ -204,12 +266,11 @@ class Book:
     def spent(self) -> int:
         today = quota_day()
         return sum(
-            row["units"]
-            for row in iter_jsonl(self.root / "quota.jsonl")
-            if row["day"] == today
+            row["units"] for row in iter_jsonl(self.quota) if row["day"] == today
         )
 
 
+WROTE = ("sending", "moved")
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 
@@ -240,59 +301,81 @@ class Runner:
         self.plan, self.api, self.book = plan, api, book
         self.budget, self.sleep, self.say = budget, sleep, say
         self.total = len(plan.moves)
+        self.states = [shown(order) for order in plan.states]
         #: Off once the service has refused a tag that a full read proved right.
         self.tags = True
+        self.held = False
+        self.count: int | None = None
+
+    @contextmanager
+    def alone(self):
+        """Hold the playlist, from the first reading to the last write."""
+        if self.held:
+            yield
+            return
+        try:
+            with flock(self.book.lock(self.plan.playlist), blocking=False):
+                self.held = True
+                try:
+                    yield
+                finally:
+                    self.held = False
+        except LockBusy:
+            raise Stopped(
+                "busy", "another run is rearranging this playlist now"
+            ) from None
+
+    @contextmanager
+    def told(self):
+        """Every way to end early is written down and raised as `Stopped`."""
+        try:
+            yield
+        except (Stopped, ApiError, LoginNeeded, Uncertain) as error:
+            if isinstance(error, ApiError):
+                stopped = self.explain(error)
+            elif isinstance(error, LoginNeeded):
+                stopped = Stopped("login", str(error))
+            elif isinstance(error, Uncertain):
+                stopped = Stopped("unsettled", f"{error}. Continue later.")
+            else:
+                stopped = error
+            self.book.note(self.plan.id, "stopped", why=stopped.kind)
+            raise stopped from None
 
     def left(self) -> int:
         """How many moves the playlist itself still lacks. Sends none."""
-        return self.total - self.locate(self.book.done(self.plan.id))
+        with self.alone(), self.told():
+            self.afford()
+            done = self.book.done(self.plan.id)
+            return self.total - self.locate(
+                done,
+                pending=self.book.unsettled(self.plan.id),
+                back=self.book.settled(self.plan.id),
+            )
 
     def run(self, agreed: int | None = None) -> None:
         """Carry the plan out, or raise `Stopped`. Safe to call again.
 
         With `agreed`, no more moves than that: they are what was consented to.
         """
-        try:
-            with flock(self.book.root / "run.lock", blocking=False):
-                self._run(agreed)
-        except LockBusy:
-            raise Stopped(
-                "busy", "another run is rearranging this playlist now"
-            ) from None
-
-    def _run(self, agreed: int | None) -> None:
-        try:
-            done = self.book.done(self.plan.id)
+        with self.alone(), self.told():
+            done = self.total - self.left()
             self.book.note(self.plan.id, "started", done=done)
-            done = self.locate(done)
             if agreed is not None and self.total - done > agreed:
                 raise Stopped(
                     "changed",
                     f"{self.total - done} moves are left now, not the {agreed} "
                     "agreed to. Nothing was sent.",
                 )
-            since = stalled = 0
+            self.count = self.api.count(self.plan.playlist)
+            since = 0
             while done < self.total:
                 before, done = done, self.step(done)
                 since = since + 1 if done == before + 1 else CHECK_EVERY
                 if done in (1, self.total) or since >= CHECK_EVERY:
                     done, since = self.locate(done), 0
-                stalled = stalled + 1 if done <= before else 0
-                if stalled == ATTEMPTS:
-                    raise Stopped(
-                        "unsettled",
-                        f"YouTube accepts move {done + 1} but the playlist does "
-                        "not show it. Continue later.",
-                    )
             self.compare()
-        except ApiError as error:
-            stopped = self.explain(error)
-            self.book.note(self.plan.id, "stopped", why=stopped.kind)
-            raise stopped from None
-        except Stopped as stopped:
-            self.book.note(self.plan.id, "stopped", why=stopped.kind)
-            raise
-        self.book.note(self.plan.id, "finished", done=done)
+            self.book.note(self.plan.id, "finished", done=done)
 
     def explain(self, error: ApiError) -> Stopped:
         if error.reason in QUOTA:
@@ -312,25 +395,35 @@ class Runner:
         return Stopped("refused", str(error))
 
     # Reading.
-    def locate(self, expected: int) -> int:
+    def locate(self, expected: int, pending: bool = False, back: bool = False) -> int:
         """How many moves the playlist shows as done.
 
-        `expected` or one more is taken at once. Anything else may be an old
-        copy of the list, so it is read again before it is believed.
+        A list can be an old copy. `expected` or one more is taken at once,
+        but with a write `pending` whose outcome is unknown, `expected` is
+        what an old copy would show, so it is believed only if it stays. An
+        order from before `expected` is no reason to repeat moves that are
+        known to have landed. It is believed only with `back`, when enough
+        time has passed or another plan has written.
         """
-        entries, seen = set(self.plan.states[0]), []
+        entries = set(self.plan.entries)
         for wait in WAITS:
             self.sleep(wait)
-            rows = read(self.api, self.plan.playlist, self.sleep)
-            seen = order_of(rows)
-            for done in (expected, expected + 1):
-                if done <= self.total and seen == self.plan.states[done]:
-                    return self._found(done, expected)
-            if set(seen) != entries:
+            seen = order_of(read(self.api, self.plan.playlist, self.sleep))
+            at = self.states.index(seen) if seen in self.states else None
+            if at == expected + 1 or (at == expected and not pending):
+                return self._found(at, expected)
+            now = {entry for entry in seen if not entry.startswith("hidden:")}
+            if now != entries:
                 break
-        if seen in self.plan.states:
-            return self._found(self.plan.states.index(seen), expected)
-        gone, new = len(entries - set(seen)), len(set(seen) - entries)
+        if at is not None and (at >= expected or back):
+            return self._found(at, expected)
+        if at is not None:
+            raise Stopped(
+                "unsettled",
+                f"YouTube shows the order after {at} moves, although {expected} "
+                "have arrived. That is probably an old copy. Continue in ten minutes.",
+            )
+        gone, new = len(entries - now), len(now - entries)
         what = (
             f"{gone} entries are gone and {new} are new"
             if gone or new
@@ -350,8 +443,9 @@ class Runner:
 
     # Writing.
     def afford(self) -> None:
-        # Always leave enough for the closing check.
-        need = READ + WRITE + 2 * -(-len(self.plan.order) // 50)
+        # Room for a move that is sent twice, for repeated reads of the whole
+        # list and for the closing check.
+        need = 2 * (2 * READ + WRITE) + 8 * READ * -(-len(self.plan.order) // 50)
         if self.book.spent() + need > self.budget:
             raise Stopped(
                 "budget",
@@ -366,51 +460,51 @@ class Runner:
         for attempt in range(ATTEMPTS):
             self.sleep(0 if attempt == 0 else 2.0**attempt)
             self.afford()
+            sent = False
             try:
+                # Somebody adding or removing an entry shows in the count.
+                count = self.api.count(self.plan.playlist)
+                if count != self.count:
+                    now = self.locate(done, pending=True)
+                    self.count = count
+                    if now != done:
+                        return now
                 seen = self.api.entry(move.entry)
-            except Uncertain:
-                continue
-            except ApiError as error:
-                if error.reason not in SLOW_DOWN:
-                    raise
-                self.sleep(error.wait)
-                continue
-            if seen is None or seen.position != move.origin or seen.video != video:
-                now = self.locate(done)
-                if now != done:
-                    return now
-                continue
-            self.book.note(self.plan.id, "sending", move=done)
-            try:
+                if seen is None or (seen.position, seen.video) != (move.origin, video):
+                    now = self.locate(done)
+                    if now != done:
+                        return now
+                    continue
+                self.book.note(self.plan.id, "sending", move=done)
+                sent = True
+                tag = seen.etag if self.tags else ""
                 reply = self.api.move(
-                    self.plan.playlist,
-                    move.entry,
-                    video,
-                    move.to,
-                    seen.etag if self.tags else "",
+                    self.plan.playlist, move.entry, video, move.to, tag
                 )
             except Uncertain:
-                # It may have landed. Only the playlist knows.
-                now = self.locate(done)
-                if now != done:
+                # A write may have landed. Only the playlist knows.
+                if sent and (now := self.locate(done, pending=True)) != done:
                     return now
                 continue
             except ApiError as error:
                 if error.status == 412:
-                    now = self.locate(done)
+                    now = self.locate(done, pending=True)
                     if now != done:
                         return now
-                    # The whole list was just read and is as expected, so the
+                    # The list was read for a while and is as expected, so the
                     # tag is what the service got wrong, not the order.
                     self.tags = False
                     self.book.note(self.plan.id, "tags refused")
                     continue
-                if error.reason not in SLOW_DOWN:
+                if not slow_down(error):
                     raise
                 self.sleep(error.wait)
                 continue
-            if reply.id != move.entry or reply.position != move.to:
-                return self.locate(done + 1)
+            if (reply.id, reply.position) != (move.entry, move.to):
+                now = self.locate(done, pending=True)
+                if now != done:
+                    return now
+                continue
             self.book.note(self.plan.id, "moved", move=done, done=done + 1)
             title = self.plan.entries[move.entry]["title"]
             self.say(done + 1, self.total, title)

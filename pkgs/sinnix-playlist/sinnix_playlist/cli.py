@@ -260,10 +260,12 @@ def judged(home: Home, question: str):
 def cost_line(cost: dict, entries: int) -> str:
     if not cost["moves"]:
         return "Nothing would move."
-    days = "" if cost["days"] <= 1 else f", over {cost['days']} days"
+    what = f"{some(cost['moves'], 'move')} for {entries} entries, about"
+    if cost["days"] <= 1:
+        return f"{what} {cost['units']:,} of a day's {DAILY:,} quota units."
     return (
-        f"{some(cost['moves'], 'move')} for {entries} entries, about "
-        f"{cost['units']:,} of {DAILY:,} quota units a day{days}."
+        f"{what} {cost['units']:,} quota units. A day has {DAILY:,}, "
+        f"so this takes {cost['days']} days."
     )
 
 
@@ -382,28 +384,30 @@ def cmd_apply(home: Home, args) -> int:
         raise Problem(
             "this changes the playlist, so it must be confirmed in a terminal"
         )
-    about = api.playlist(home.playlist)
-    if not about or about["snippet"]["channelId"] not in api.my_channels():
-        raise Problem("the account that logged in does not own this playlist")
 
     def progress(done, total, text):
         say(f"  {done:4} of {total}  {text}")
 
     runner = reorder.Runner(plan, api, home.book, budget=args.units, say=progress)
     try:
-        # The journal can be behind: the plan may have been undone since.
-        left = runner.left()
-        show_plan(home, plan, False)
-        if not left:
-            say("The playlist is in this order already.")
-            return 0
-        if not confirmed(
-            f"This rearranges your playlist on YouTube: {some(left, 'move')}.",
-            f"move {left}",
-        ):
-            say("Nothing was sent.")
-            return 1
-        runner.run(agreed=left)
+        with runner.alone():
+            runner.afford()
+            about = api.playlist(home.playlist)
+            if not about or about["snippet"]["channelId"] not in api.my_channels():
+                raise Problem("the account that logged in does not own this playlist")
+            # The journal can be behind: the plan may have been undone since.
+            left = runner.left()
+            show_plan(home, plan, False)
+            if not left:
+                say("The playlist is in this order already.")
+                return 0
+            if not confirmed(
+                f"This rearranges your playlist on YouTube: {some(left, 'move')}.",
+                f"move {left}",
+            ):
+                say("Nothing was sent.")
+                return 1
+            runner.run(agreed=left)
     except reorder.Stopped as stopped:
         say(f"Stopped: {stopped}")
         if stopped.kind not in ("changed", "refused"):
@@ -449,7 +453,8 @@ def cmd_login(home: Home, args) -> int:
 
 
 def cmd_logout(home: Home, args) -> int:
-    login_of(home).forget(withdraw=args.withdraw)
+    client = home.config.get("client_file") or ""
+    Login(Path(client), home.token_file).forget(withdraw=args.withdraw)
     say("The saved login is deleted.")
     if not args.withdraw:
         say(

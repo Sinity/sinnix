@@ -7,11 +7,11 @@ import pytest
 from sinnix_playlist import moves
 
 
-def fewest(current, wanted):
+def fewest(current, wanted, fixed=frozenset()):
     """The true minimum, by trying every subset that could stay."""
     for size in range(len(current), -1, -1):
         for rows in itertools.combinations(current, size):
-            if list(rows) == [e for e in wanted if e in rows]:
+            if fixed <= set(rows) and list(rows) == [e for e in wanted if e in rows]:
                 return len(current) - size
     raise AssertionError
 
@@ -49,3 +49,24 @@ def test_entries_nobody_asked_about_are_never_moved():
 def test_an_order_that_repeats_or_invents_entries_is_refused(current, wanted):
     with pytest.raises(ValueError):
         moves.moves(current, wanted)
+
+
+def test_with_fixed_entries_the_order_arrives_with_the_fewest_moves():
+    rng = random.Random(8)
+    for _ in range(300):
+        n = rng.randrange(1, 8)
+        current = [f"e{i}" for i in range(n)]
+        fixed = set(rng.sample(current, rng.randrange(0, min(n, 3) + 1)))
+        wanted = moves.settle(rng.sample(current, n), current, fixed)
+        plan = moves.moves(current, wanted, fixed)
+        assert moves.states(current, plan)[-1] == wanted
+        assert not {m.entry for m in plan} & fixed
+        # A move can turn out unneeded once the others are done.
+        assert len(plan) <= fewest(current, wanted, fixed)
+
+
+def test_fixed_entries_keep_their_place_in_a_new_order():
+    placed = moves.around(["d", "c", "b", "a"], ["a", "b", "c", "d"], {"b"})
+    assert placed == ["d", "b", "c", "a"]
+    with pytest.raises(ValueError, match="change places"):
+        moves.moves(["a", "b"], ["b", "a"], {"a", "b"})

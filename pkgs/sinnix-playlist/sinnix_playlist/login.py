@@ -50,6 +50,8 @@ def _post(url: str, fields: dict) -> dict:
         with urllib.request.urlopen(url, data=data, timeout=30) as reply:
             return json.loads(reply.read() or b"{}")
     except urllib.error.HTTPError as error:
+        if error.code == 429 or error.code >= 500:
+            raise Uncertain(f"Google is not ready to answer ({error.code})") from None
         try:
             reason = str(json.loads(error.read()).get("error", ""))[:60]
         except (ValueError, AttributeError):
@@ -154,6 +156,9 @@ class Login:
                         "code_challenge": challenge.rstrip(b"=").decode(),
                         "code_challenge_method": "S256",
                         "state": state,
+                        # Without these a second login brings no lasting token.
+                        "access_type": "offline",
+                        "prompt": "consent",
                     }
                 )
             )
@@ -189,10 +194,11 @@ class Login:
     def forget(self, withdraw: bool = False) -> None:
         """Delete the saved login. Withdrawing the consent at Google also
         ends the logins of every other tool in the same Google project."""
-        if self.present:
+        if withdraw and self.present:
             row = json.loads(self.token_file.read_text())
             try:
-                if withdraw:
-                    _post(self.revoke_url, {"token": row["refresh_token"]})
-            finally:
-                self.token_file.unlink()
+                # Without an answer the login is kept, to ask again with.
+                _post(self.revoke_url, {"token": row["refresh_token"]})
+            except LoginNeeded:
+                pass  # Google does not know it any more.
+        self.token_file.unlink(missing_ok=True)

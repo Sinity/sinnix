@@ -20,11 +20,12 @@ class FakeGoogle:
         self.scope, self.refuse, self.posts = SCOPE, None, []
         self.challenge = self.redirect = None
         self.gone: list[str] = []
+        self.status = 400
 
     def post(self, path, form):
         self.posts.append(form)
         if self.refuse:
-            return 400, {"error": self.refuse}
+            return self.status, {"error": self.refuse}
         if path == "/revoke":
             self.gone.append(form["token"])
             return 200, {}
@@ -160,6 +161,29 @@ def test_logging_out_leaves_other_tools_alone_unless_asked(google):
     google.login.ask(browser(google, {"code": "one-time"}))
     google.login.forget(withdraw=True)
     assert google.gone == ["lasting"] and not google.login.present
+
+
+def test_a_login_is_kept_until_google_has_withdrawn_it(google):
+    google.login.ask(browser(google, {"code": "one-time"}))
+    revoke, google.login.revoke_url = google.login.revoke_url, "http://127.0.0.1:9/"
+    with pytest.raises(Uncertain):
+        google.login.forget(withdraw=True)
+    assert google.login.present
+    google.login.revoke_url, google.refuse = revoke, "invalid_token"
+    google.login.forget(withdraw=True)
+    assert not google.login.present
+    # A damaged file can still be deleted, also without the client file.
+    google.login.token_file.write_text("{")
+    google.login.client_file = google.login.client_file / "missing"
+    google.login.forget()
+    assert not google.login.present
+
+
+def test_a_busy_google_is_not_a_refusal(google):
+    google.login._save({"refresh_token": "hush-too"})
+    google.refuse, google.status = "unavailable", 503
+    with pytest.raises(Uncertain, match="503"):
+        google.login.access()
 
 
 def test_a_web_client_file_is_refused(google):

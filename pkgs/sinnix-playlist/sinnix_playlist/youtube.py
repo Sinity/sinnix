@@ -20,6 +20,15 @@ READ, WRITE, DAILY = 1, 50, 10_000
 PAGE = 50
 
 
+#: The titles YouTube gives entries whose video cannot be seen any more.
+GONE = {
+    "[Private video]": "private",
+    "[Deleted video]": "deleted",
+    "Private video": "private",
+    "Deleted video": "deleted",
+}
+
+
 class ApiError(Exception):
     """The service refused the request. Nothing was changed."""
 
@@ -47,6 +56,11 @@ class Listed:
     added: str | None = None
     published: str | None = None
     privacy: str | None = None
+
+    @property
+    def state(self) -> str:
+        gone = GONE.get(self.title) if self.channel_id is None else None
+        return gone or "ok"
 
 
 def _listed(raw: dict) -> Listed:
@@ -110,13 +124,18 @@ class Api:
         return self._send("GET", path, params, None, {})
 
     def playlist(self, playlist: str) -> dict | None:
-        rows = self._get(
-            "playlists", part="snippet,contentDetails,status", id=playlist
-        )["items"]
+        rows = _items(
+            self._get("playlists", part="snippet,contentDetails,status", id=playlist)
+        )
         return rows[0] if rows else None
 
+    def count(self, playlist: str) -> int | None:
+        """How many entries it has, for one unit."""
+        rows = _items(self._get("playlists", part="contentDetails", id=playlist))
+        return rows[0]["contentDetails"]["itemCount"] if rows else None
+
     def my_channels(self) -> list[str]:
-        return [r["id"] for r in self._get("channels", part="id", mine="true")["items"]]
+        return [r["id"] for r in _items(self._get("channels", part="id", mine="true"))]
 
     def entries(self, playlist: str) -> list[Listed]:
         """One pass over all pages, in playlist order."""
@@ -129,23 +148,30 @@ class Api:
                 maxResults=PAGE,
                 **page,
             )
-            rows += [_listed(raw) for raw in reply["items"]]
+            rows += [_listed(raw) for raw in _items(reply)]
             if not reply.get("nextPageToken"):
                 return sorted(rows, key=lambda row: row.position)
             page = {"pageToken": reply["nextPageToken"]}
 
     def entry(self, entry: str) -> Listed | None:
-        rows = self._get("playlistItems", part="id,snippet", id=entry)["items"]
+        try:
+            rows = _items(self._get("playlistItems", part="id,snippet", id=entry))
+        except ApiError as error:
+            if error.status != 404:
+                raise
+            rows = []
         return _listed(rows[0]) if rows else None
 
     def videos(self, ids: list[str]) -> list[dict]:
         out = []
         for start in range(0, len(ids), PAGE):
-            out += self._get(
-                "videos",
-                part="snippet,contentDetails,statistics,status",
-                id=",".join(ids[start : start + PAGE]),
-            )["items"]
+            out += _items(
+                self._get(
+                    "videos",
+                    part="snippet,contentDetails,statistics,status",
+                    id=",".join(ids[start : start + PAGE]),
+                )
+            )
         return out
 
     def move(
@@ -172,6 +198,11 @@ class Api:
             return _listed(reply)
         except (KeyError, TypeError):
             raise Uncertain("YouTube's answer to a move was incomplete") from None
+
+
+def _items(reply: dict) -> list[dict]:
+    """Google leaves an empty list out of an answer."""
+    return reply.get("items") or []
 
 
 def _refusal(error: urllib.error.HTTPError) -> ApiError:

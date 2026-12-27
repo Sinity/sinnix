@@ -98,7 +98,7 @@ class Home:
         self.path = domain_path(ranking_root(), name)
         self.config_file = self.path / "playlist.json"
         self.inventory = Inventory(self.path)
-        self.book = Book(self.path / "plans")
+        self.book = Book(self.path / "plans", state_root())
         self.vectors = self.path / "vectors"
         self.windows = self.path / "windows"
         self.exposure_file = self.path / "exposure.json"

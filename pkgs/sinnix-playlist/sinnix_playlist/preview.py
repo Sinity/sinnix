@@ -94,16 +94,16 @@ draw();
 
 def heads(order: Order) -> dict[int, str]:
     """Headings by the place they stand before."""
-    out, at = {}, 0
-    if order.kind != "strict":
-        for n, tier in enumerate(order.tiers, 1):
+    out, passed = {}, 0
+    # Entries that cannot move stand between the others and belong to no tier.
+    at = [i for i, name in enumerate(order.entries) if name not in order.fixed]
+    for n, tier in enumerate(order.tiers, 1):
+        if order.kind != "strict":
             count = f"{len(tier)} video" + ("" if len(tier) == 1 else "s")
-            out[at] = f"Tier {n}, {count}"
-            at += len(tier)
-    else:
-        at = sum(map(len, order.tiers))
+            out[at[passed]] = f"Tier {n}, {count}"
+        passed += len(tier)
     if order.tail:
-        out[at] = "At the end: unavailable entries and further copies"
+        out[at[passed]] = "At the end: further copies"
     return out
 
 
@@ -121,7 +121,7 @@ def write(
     entries = []
     for row in rows:
         file = picture(row["video"])
-        note = row["state"] if row["state"] != "ok" else ""
+        note = f"{row['state']}, cannot be moved" if row["state"] != "ok" else ""
         if not note and row["video"] in seen:
             note = "another copy"
         seen.add(row["video"])
@@ -145,7 +145,7 @@ def write(
                 "cost": cost,
                 "entries": order.entries,
                 "heads": heads(order),
-                "stays": sorted(staying(now, order.entries)),
+                "stays": sorted(staying(now, order.entries, order.fixed)),
             }
             for order, cost in orders
         ],

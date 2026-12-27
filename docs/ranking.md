@@ -269,6 +269,7 @@ way, or opposite ways, in both domains.
 <domain>/concepts.json, contrasts.json    optional: single and matched phrases
 <domain>/derived/                         can be deleted and rebuilt
     vectors/<run>/                        recipe.json, rows.ndjson, vectors.bin
+    strengths.json                        how much each input counted last
     runs/<run>/report.json                inputs, recipe and results
     transfer/<run>/report.json            the same for several domains
 ```
@@ -399,13 +400,21 @@ day. `apply` stops when the quota is used and goes on the next day.
 
 Before the first write the whole list is saved. Every state between two moves
 is known in advance, so after a lost reply or an interruption `apply` reads
-the list, finds which state it is in and continues. If somebody else changed
-the list it stops, and a new plan is needed. At the end it reads the list
-again and compares it. `rollback` makes a plan like any other, from the list
-as it is now to the saved order.
+the list, finds which state it is in and continues. YouTube can show an old
+order for a while after a write. A move that arrived is not repeated because
+of that; if the old order stays, the run stops and asks to be continued later.
 
-The login is kept in `$XDG_STATE_HOME/sinnix/playlist/`, readable by you only.
-`logout --withdraw` also ends the permission at Google.
+If somebody adds or removes an entry, the run stops before the next move. A
+change of the order alone is noticed within ten moves. Then a new plan is
+needed. At the end the list is read again and compared. `rollback` makes a
+plan like any other, from the list as it is now to the saved order.
+
+YouTube does not move entries whose video is private or deleted. They keep
+their place, and the others are ordered around them.
+
+The login, the count of the day's quota and the lock that lets only one run
+touch a playlist are kept in `$XDG_STATE_HOME/sinnix/playlist/`, readable by
+you only. `logout --withdraw` also ends the permission at Google.
 
 ### Its files
 

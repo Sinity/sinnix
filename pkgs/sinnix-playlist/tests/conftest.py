@@ -47,11 +47,15 @@ class FakeYouTube:
         }
         self.notes = {"e3": "keep me"}
         self.unseen: set[str] = set()
+        #: Entries whose video was deleted: still listed, but not to be moved.
+        self.gone: set[str] = set()
         self.page = page
         self.faults: dict[int, object] = {}
         self.reads_fail: list[object] = []
         self.stale = self.stale_left = 0
         self.old: list[str] = list(self.order)
+        #: An order that every reading shows, however long ago it was.
+        self.frozen: list[str] | None = None
         self.writes = self.units = self.revision = 0
         self.quota = 10_000
         self.manual, self.check_tags, self.honest = True, True, True
@@ -62,35 +66,51 @@ class FakeYouTube:
     # What the service holds.
     def resource(self, entry: str, order: list[str]) -> dict:
         at = order.index(entry)
+        gone = entry in self.gone
         return {
             "id": entry,
             "etag": f"tag-{entry}-{at}",
             "snippet": {
                 "playlistId": PLAYLIST,
                 "position": at,
-                "title": f"Song {number(entry)}",
+                "title": "[Deleted video]" if gone else f"Song {number(entry)}",
                 "publishedAt": "2026-01-01T00:00:00Z",
                 "resourceId": {"kind": "youtube#video", "videoId": self.video[entry]},
-                "videoOwnerChannelTitle": f"Channel {number(entry) % 4}",
-                "videoOwnerChannelId": f"UC{number(entry) % 4}",
-            },
+            }
+            | (
+                {}
+                if gone
+                else {
+                    "videoOwnerChannelTitle": f"Channel {number(entry) % 4}",
+                    "videoOwnerChannelId": f"UC{number(entry) % 4}",
+                }
+            ),
             "contentDetails": {"note": self.notes.get(entry, "")},
             "status": {"privacyStatus": "public"},
         }
 
     def shown(self) -> list[str]:
+        if self.frozen:
+            return self.frozen
         if self.stale_left:
             return self.old
         return self.order
 
     def get(self, path, query):
+        answer = self.found(path, query)
+        if answer and answer[0] == 200 and not answer[1]["items"]:
+            del answer[1]["items"]  # as Google does
+        return answer
+
+    def found(self, path, query):
         if self.reads_fail:
             fault = self.reads_fail.pop(0)
             if fault:
                 return fault
         if path == "playlistItems" and "id" in query:
-            found = [query["id"]] if query["id"] in self.order else []
-            return 200, {"items": [self.resource(e, self.order) for e in found]}
+            order = self.shown()
+            found = [query["id"]] if query["id"] in order else []
+            return 200, {"items": [self.resource(e, order) for e in found]}
         if path == "playlistItems":
             start = int(query.get("pageToken", 0))
             order = self.shown()
@@ -108,6 +128,7 @@ class FakeYouTube:
                     {
                         "id": PLAYLIST,
                         "snippet": {"channelId": "UCme", "title": "Synthetic"},
+                        "contentDetails": {"itemCount": len(self.order)},
                     }
                 ]
             }
@@ -128,6 +149,8 @@ class FakeYouTube:
         entry, snippet = body["id"], body["snippet"]
         if entry not in self.order:
             return 404, "playlistItemNotFound"
+        if entry in self.gone:
+            return 404, "videoNotFound"
         at = self.order.index(entry)
         if tag and (not self.check_tags or tag != f"tag-{entry}-{at}"):
             return 412, "conditionNotMet"

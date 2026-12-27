@@ -80,7 +80,7 @@ def test_one_maker_alone_does_not_stop_variety():
 
 
 @pytest.mark.parametrize("kind", orders.KINDS)
-def test_every_entry_stays_and_what_cannot_be_ranked_goes_last(kind):
+def test_every_entry_stays_and_only_copies_go_last(kind):
     entries, videos = rows(5)
     entries.insert(1, entries[4] | {"id": "again"})
     entries[-1]["name"] = "v4#2"
@@ -89,8 +89,11 @@ def test_every_entry_stays_and_what_cannot_be_ranked_goes_last(kind):
     )
     order = orders.arrange(entries, model([0, 1, 2, 3, 4]), kind, videos)
     assert sorted(order.entries) == sorted(r["name"] for r in entries)
-    assert order.entries[-2:] == ["gone#1", "v4#2"]
-    assert order.tail == 2
+    # YouTube does not move an entry whose video is gone, so it stays first.
+    assert order.entries[0] == "gone#1" and order.entries[-1] == "v4#2"
+    assert order.tail == 1 and order.fixed == {"gone#1"}
+    if kind == "tiers":
+        assert list(preview.heads(order))[0] == 1
 
 
 @pytest.fixture()

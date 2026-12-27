@@ -1,148 +1,142 @@
 [
-    {
-        "name": "fast rather than slow",
-        "measured": "tempo",
-        "inputs": ["sound"],
-        "pairs": [
-            ["fast music", "slow music"],
-            ["a quick, driving pace", "a slow, unhurried pace"],
-            ["an uptempo song", "a slow ballad"]
-        ]
-    },
-    {
-        "name": "heavy rather than light bass",
-        "measured": "bass",
-        "inputs": ["sound"],
-        "pairs": [
-            ["music with heavy, deep bass", "music with hardly any bass"],
-            ["a booming low end", "a thin, light sound"]
-        ]
-    },
-    {
-        "name": "sharp rather than soft sound",
-        "measured": "sharpness of the sound",
-        "inputs": ["sound"],
-        "pairs": [
-            ["bright, sharp, trebly sound", "dark, muffled, warm sound"],
-            ["crisp high frequencies", "a soft and dull tone"]
-        ]
-    },
-    {
-        "name": "strong rather than loose beat",
-        "measured": "strength of the beat",
-        "inputs": ["sound"],
-        "pairs": [
-            ["music with a strong steady beat", "music without a clear beat"],
-            ["a pounding dance rhythm", "free, floating sound without rhythm"]
-        ]
-    },
-    {
-        "name": "energetic rather than calm",
-        "inputs": ["sound"],
-        "pairs": [
-            ["energetic, intense music", "calm, relaxed music"],
-            ["powerful and exciting", "quiet and soothing"],
-            ["music for a workout", "music to fall asleep to"]
-        ]
-    },
-    {
-        "name": "sung rather than instrumental",
-        "inputs": ["sound"],
-        "pairs": [
-            ["a song with singing", "an instrumental piece without vocals"],
-            ["a clear lead vocal", "only instruments playing"]
-        ]
-    },
-    {
-        "name": "electronic rather than acoustic",
-        "inputs": ["sound"],
-        "pairs": [
-            [
-                "electronic music made with synthesizers",
-                "acoustic music played by hand"
-            ],
-            [
-                "programmed beats and synth sounds",
-                "acoustic guitar and live drums"
-            ]
-        ]
-    },
-    {
-        "name": "cheerful rather than sad",
-        "inputs": ["sound"],
-        "pairs": [
-            ["happy, cheerful music", "sad, melancholic music"],
-            ["a joyful tune", "a sorrowful tune"]
-        ]
-    },
-    {
-        "name": "dense rather than sparse sound",
-        "inputs": ["sound"],
-        "pairs": [
-            [
-                "a dense wall of sound with many layers",
-                "a sparse arrangement with few sounds"
-            ],
-            ["full and busy production", "minimal and empty production"]
-        ]
-    },
-    {
-        "name": "aggressive rather than gentle",
-        "inputs": ["sound"],
-        "pairs": [
-            [
-                "harsh, aggressive, distorted music",
-                "gentle, tender, smooth music"
-            ],
-            ["angry and rough", "soft and delicate"]
-        ]
-    },
-    {
-        "name": "fast cuts rather than long shots",
-        "measured": "cuts per minute of the video",
-        "inputs": ["motion"],
-        "pairs": [
-            [
-                "a video with rapid cuts between shots",
-                "a video filmed in one long shot"
-            ],
-            ["quick editing", "slow editing with long takes"]
-        ]
-    },
-    {
-        "name": "much rather than little movement",
-        "measured": "motion of the video",
-        "inputs": ["motion"],
-        "pairs": [
-            [
-                "a video full of fast movement",
-                "a video in which almost nothing moves"
-            ],
-            ["people and camera moving quickly", "a still, static scene"]
-        ]
-    },
-    {
-        "name": "drawn or rendered rather than filmed",
-        "inputs": ["frames", "motion"],
-        "pairs": [
-            ["an animated cartoon", "live action footage of real people"],
-            ["computer generated graphics", "a scene filmed with a camera"]
-        ]
-    },
-    {
-        "name": "performance rather than story",
-        "inputs": ["frames", "motion"],
-        "pairs": [
-            ["musicians performing for the camera", "actors in a story scene"],
-            ["a band playing on stage", "a scene from a film"]
-        ]
-    },
-    {
-        "name": "people rather than places",
-        "inputs": ["frames", "motion"],
-        "pairs": [
-            ["a close view of people", "a landscape without people"],
-            ["faces filling the picture", "an empty place"]
-        ]
-    }
+  {
+    "name": "fast rather than slow",
+    "measured": "tempo",
+    "inputs": ["sound"],
+    "pairs": [
+      ["fast music", "slow music"],
+      ["a quick, driving pace", "a slow, unhurried pace"],
+      ["an uptempo song", "a slow ballad"]
+    ]
+  },
+  {
+    "name": "heavy rather than light bass",
+    "measured": "bass",
+    "inputs": ["sound"],
+    "pairs": [
+      ["music with heavy, deep bass", "music with hardly any bass"],
+      ["a booming low end", "a thin, light sound"]
+    ]
+  },
+  {
+    "name": "sharp rather than soft sound",
+    "measured": "sharpness of the sound",
+    "inputs": ["sound"],
+    "pairs": [
+      ["bright, sharp, trebly sound", "dark, muffled, warm sound"],
+      ["crisp high frequencies", "a soft and dull tone"]
+    ]
+  },
+  {
+    "name": "strong rather than loose beat",
+    "measured": "strength of the beat",
+    "inputs": ["sound"],
+    "pairs": [
+      ["music with a strong steady beat", "music without a clear beat"],
+      ["a pounding dance rhythm", "free, floating sound without rhythm"]
+    ]
+  },
+  {
+    "name": "energetic rather than calm",
+    "inputs": ["sound"],
+    "pairs": [
+      ["energetic, intense music", "calm, relaxed music"],
+      ["powerful and exciting", "quiet and soothing"],
+      ["music for a workout", "music to fall asleep to"]
+    ]
+  },
+  {
+    "name": "sung rather than instrumental",
+    "inputs": ["sound"],
+    "pairs": [
+      ["a song with singing", "an instrumental piece without vocals"],
+      ["a clear lead vocal", "only instruments playing"]
+    ]
+  },
+  {
+    "name": "electronic rather than acoustic",
+    "inputs": ["sound"],
+    "pairs": [
+      [
+        "electronic music made with synthesizers",
+        "acoustic music played by hand"
+      ],
+      ["programmed beats and synth sounds", "acoustic guitar and live drums"]
+    ]
+  },
+  {
+    "name": "cheerful rather than sad",
+    "inputs": ["sound"],
+    "pairs": [
+      ["happy, cheerful music", "sad, melancholic music"],
+      ["a joyful tune", "a sorrowful tune"]
+    ]
+  },
+  {
+    "name": "dense rather than sparse sound",
+    "inputs": ["sound"],
+    "pairs": [
+      [
+        "a dense wall of sound with many layers",
+        "a sparse arrangement with few sounds"
+      ],
+      ["full and busy production", "minimal and empty production"]
+    ]
+  },
+  {
+    "name": "aggressive rather than gentle",
+    "inputs": ["sound"],
+    "pairs": [
+      ["harsh, aggressive, distorted music", "gentle, tender, smooth music"],
+      ["angry and rough", "soft and delicate"]
+    ]
+  },
+  {
+    "name": "fast cuts rather than long shots",
+    "measured": "cuts per minute of the video",
+    "inputs": ["motion"],
+    "pairs": [
+      [
+        "a video with rapid cuts between shots",
+        "a video filmed in one long shot"
+      ],
+      ["quick editing", "slow editing with long takes"]
+    ]
+  },
+  {
+    "name": "much rather than little movement",
+    "measured": "motion of the video",
+    "inputs": ["motion"],
+    "pairs": [
+      [
+        "a video full of fast movement",
+        "a video in which almost nothing moves"
+      ],
+      ["people and camera moving quickly", "a still, static scene"]
+    ]
+  },
+  {
+    "name": "drawn or rendered rather than filmed",
+    "inputs": ["frames", "motion"],
+    "pairs": [
+      ["an animated cartoon", "live action footage of real people"],
+      ["computer generated graphics", "a scene filmed with a camera"]
+    ]
+  },
+  {
+    "name": "performance rather than story",
+    "inputs": ["frames", "motion"],
+    "pairs": [
+      ["musicians performing for the camera", "actors in a story scene"],
+      ["a band playing on stage", "a scene from a film"]
+    ]
+  },
+  {
+    "name": "people rather than places",
+    "inputs": ["frames", "motion"],
+    "pairs": [
+      ["a close view of people", "a landscape without people"],
+      ["faces filling the picture", "an empty place"]
+    ]
+  }
 ]

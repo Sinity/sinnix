@@ -25,9 +25,9 @@ from sinnix_rank_learn.model import Fit, fit
 from sinnix_rank_learn.study import MIN_CHOICES, Study
 
 from . import tracks
-from .moves import moves
-from .reorder import CHECK_EVERY
-from .youtube import DAILY, READ, WRITE
+from .moves import around, moves
+from .reorder import forecast
+from .youtube import DAILY
 
 KINDS = ("strict", "tiers", "variety", "novelty")
 #: An item leaves a tier when the tier's best is this surely better.
@@ -52,6 +52,8 @@ class Order:
     #: Videos of each tier, best tier first; one tier each for `strict`.
     tiers: list[list[str]] = field(default_factory=list)
     tail: int = 0
+    #: Entries without a video, which YouTube cannot move. They keep their place.
+    fixed: frozenset[str] = frozenset()
 
 
 def _tiers(ranked: list[str], place: dict[str, int], model: Fit) -> list[list[str]]:
@@ -108,12 +110,11 @@ def arrange(
     """The entries of a reading in the order `kind` gives them."""
     first: dict[str, str] = {}
     tail = []
+    fixed = frozenset(row["name"] for row in rows if row["state"] != "ok")
     for row in rows:
-        if (
-            row["state"] != "ok"
-            or row["video"] in first
-            or row["video"] not in model.index
-        ):
+        if row["name"] in fixed:
+            continue
+        if row["video"] in first or row["video"] not in model.index:
             tail.append(row["name"])
         else:
             first[row["video"]] = row["name"]
@@ -130,18 +131,18 @@ def arrange(
             tiers = _spread(tiers, maker)
         elif kind == "novelty":
             tiers = _fresh(tiers, seen or {})
-    entries = [first[v] for tier in tiers for v in tier]
-    return Order(kind, entries + tail, tiers, len(tail))
+    entries = [first[v] for tier in tiers for v in tier] + tail
+    entries = around(entries, [row["name"] for row in rows], fixed)
+    return Order(kind, entries, tiers, len(tail), fixed)
 
 
 def cost(rows: list[dict], order: Order) -> dict:
     """What bringing the playlist into this order takes."""
-    count = len(moves([r["name"] for r in rows], order.entries))
-    pages = max(1, -(-len(rows) // 50))
-    units = count * (READ + WRITE) + (4 + count // CHECK_EVERY) * pages * READ
+    count = len(moves([r["name"] for r in rows], order.entries, order.fixed))
+    units = forecast(count, len(rows))
     return {
         "moves": count,
-        "units": units if count else 0,
+        "units": units,
         "days": -(-units // DAILY) if count else 0,
     }
 

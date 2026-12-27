@@ -9,8 +9,14 @@ import pytest
 from conftest import PLAYLIST
 from sinnix_lib.lock import flock
 from sinnix_playlist import reorder
+from sinnix_playlist.login import LoginNeeded
+from sinnix_playlist.moves import around, states
 from sinnix_playlist.reorder import Book, Runner, Stopped
 from sinnix_playlist.youtube import Uncertain
+
+
+class Killed(BaseException):
+    """The process ends right after a write was sent."""
 
 
 @pytest.fixture()
@@ -83,7 +89,12 @@ def test_a_lost_reply_is_settled_by_reading_and_not_sent_twice(youtube, book):
 
 @pytest.mark.parametrize(
     "fault",
-    [(503, "backendError"), (403, "rateLimitExceeded"), (409, "conflict")],
+    [
+        (503, "backendError"),
+        (403, "rateLimitExceeded"),
+        (409, "conflict"),
+        (429, "RESOURCE_EXHAUSTED"),
+    ],
 )
 def test_passing_refusals_are_waited_out(youtube, book, fault):
     fake = youtube()
@@ -274,12 +285,20 @@ def test_undoing_half_a_run_works_from_where_it_stopped(youtube, book):
 def test_two_runs_at_once_are_refused(youtube, book):
     fake = youtube()
     plan = plan_for(fake, book, shuffled(fake))
+    # The other run may use the same playlist under another name.
+    other = Book(book.root / "other name", shared=book.shared)
+    before = book.events(plan.id)
     with (
-        flock(book.root / "run.lock"),
+        flock(other.lock(PLAYLIST)),
         pytest.raises(Stopped, match="another run"),
     ):
         go(fake, book, plan)
-    assert fake.writes == 0
+    with (
+        flock(other.lock(PLAYLIST)),
+        pytest.raises(Stopped, match="another run"),
+    ):
+        Runner(plan, fake.api(book), book).left()
+    assert fake.writes == 0 and book.events(plan.id) == before
 
 
 def test_a_refused_login_is_renewed_once_and_then_reported(youtube, book):
@@ -324,21 +343,217 @@ def test_no_more_moves_are_sent_than_were_agreed_to(youtube, book):
     assert runner.left() == 0
 
 
-def test_random_trouble_never_leaves_an_order_outside_the_plan(youtube, tmp_path):
+def test_a_lost_reply_and_an_old_copy_together_repeat_nothing(youtube, book):
+    fake = youtube()
+    wanted = shuffled(fake)
+    plan = plan_for(fake, book, wanted)
+    # Old for longer than one reading, or looking at the entry would tell.
+    fake.stale, fake.faults = 2, {1: "lost", 3: "lost"}
+    go(fake, book, plan)
+    assert fake.order == wanted and fake.writes == len(plan.moves)
+
+
+def test_a_kill_right_after_sending_and_an_old_copy_repeat_nothing(youtube, book):
+    fake = youtube()
+    fake.stale = 2
+    wanted = shuffled(fake)
+    plan, api = plan_for(fake, book, wanted), fake.api(book)
+    send = api.move
+
+    def killed(*args):
+        send(*args)
+        raise Killed
+
+    api.move = killed
+    with pytest.raises(Killed):
+        Runner(plan, api, book, sleep=lambda s: None).run()
+    assert fake.writes == 1 and last(book, plan)["event"] == "sending"
+    go(fake, book, plan)
+    assert fake.order == wanted and fake.writes == len(plan.moves)
+
+
+def test_moves_that_landed_are_not_repeated_because_a_copy_is_old(youtube, book):
+    fake = youtube(count=5)
+    before = list(fake.order)
+    wanted = ["e1", "e3", "e0", "e2", "e4"]
+    plan = plan_for(fake, book, wanted)
+    assert len(plan.moves) == 2
+
+    def lag(count):
+        fake.frozen = before if count == 2 else None
+
+    fake.on_write = lag
+    with pytest.raises(Stopped, match="probably an old copy") as stopped:
+        go(fake, book, plan)
+    assert stopped.value.kind == "unsettled" and fake.order == wanted
+    # Starting again at once does not believe the copy either.
+    with pytest.raises(Stopped, match="probably an old copy"):
+        go(fake, book, plan)
+    fake.frozen = None
+    go(fake, book, plan)
+    assert fake.order == wanted and fake.writes == 2
+
+
+def test_after_a_while_an_earlier_order_is_what_the_owner_wants(
+    youtube, book, monkeypatch
+):
+    fake = youtube(count=6)
+    before, wanted = list(fake.order), fake.order[::-1]
+    plan = plan_for(fake, book, wanted)
+    go(fake, book, plan)
+    fake.order = list(before)
+    monkeypatch.setattr(reorder, "SETTLED", -1)
+    assert Runner(plan, fake.api(book), book, sleep=lambda s: None).left() == 5
+
+
+def test_a_hidden_entry_that_becomes_the_last_one_does_not_end_the_plan(youtube, book):
+    fake = youtube(count=4)
+    fake.unseen = {"e2"}
+    plan = plan_for(fake, book, ["e3", "e0", "e1"])
+    go(fake, book, plan)
+    assert fake.order == ["e3", "e0", "e1", "e2"]
+    go(fake, book, plan_for(fake, book, plan.order, undoes=plan.id))
+    assert [e for e in fake.order if e != "e2"] == ["e0", "e1", "e3"]
+
+
+def test_an_entry_without_its_video_is_never_moved(youtube, book):
+    fake = youtube()
+    fake.gone = {"e0", "e5"}
+    before = list(fake.order)
+    plan = plan_for(fake, book, around(before[::-1], before, fake.gone))
+    go(fake, book, plan)
+    others = [e for e in fake.order if e not in fake.gone]
+    assert others == [e for e in before[::-1] if e not in fake.gone]
+    assert (fake.order[0], fake.order[5]) == ("e0", "e5")
+    # Another video goes while the new order stands; the way back still works.
+    fake.gone.add("e8")
+    assert fake.order.index("e8") < fake.order.index("e5")
+    back = plan_for(fake, book, plan.order, undoes=plan.id)
+    go(fake, book, back)
+    assert not {m.entry for m in plan.moves} & {"e0", "e5"}
+    assert not {m.entry for m in back.moves} & fake.gone
+    # All others are exactly where they were; those two have changed places.
+    swapped = {"e5": "e8", "e8": "e5"}
+    assert fake.order == [swapped.get(e, e) for e in before]
+
+
+def test_an_entry_added_behind_everything_is_noticed_before_the_next_move(
+    youtube, book
+):
+    fake = youtube(count=15)
+    plan = plan_for(fake, book, fake.order[::-1])
+    api, move = fake.api(book), None
+
+    def then_someone_adds(*args):
+        reply = move(*args)
+        if fake.writes == 3:
+            fake.order.append("e99")
+            fake.video["e99"] = "new"
+        return reply
+
+    move, api.move = api.move, then_someone_adds
+    with pytest.raises(Stopped, match="1 are new") as stopped:
+        Runner(plan, api, book, sleep=lambda s: None).run()
+    assert stopped.value.kind == "changed" and fake.writes == 3
+
+
+def test_the_budget_holds_with_old_copies_and_when_started_again(youtube, book):
+    fake = youtube(count=100, page=50)
+    plan = plan_for(fake, book, shuffled(fake))
+    fake.stale = 3
+    for _ in range(4):
+        with pytest.raises(Stopped) as stopped:
+            go(fake, book, plan, budget=400)
+        assert stopped.value.kind == "budget"
+    assert book.spent() == fake.units <= 400
+    # A second playlist of the same Google project has only the rest.
+    assert Book(book.root / "second", shared=book.shared).spent() == fake.units
+
+
+def test_a_login_withdrawn_in_the_middle_is_written_down(youtube, book):
+    fake = youtube(count=9)
+    wanted, asked = fake.order[::-1], []
+    plan, api = plan_for(fake, book, wanted), fake.api(book)
+
+    def token(renew):
+        asked.append(renew)
+        if len(asked) > 9:
+            raise LoginNeeded("The saved login has expired or was withdrawn.")
+        return "good"
+
+    api.token = token
+    with pytest.raises(Stopped, match="withdrawn") as stopped:
+        Runner(plan, api, book, sleep=lambda s: None).run()
+    assert stopped.value.kind == "login"
+    assert last(book, plan) == last(book, plan) | {"event": "stopped", "why": "login"}
+    go(fake, book, plan)
+    assert fake.order == wanted
+
+
+def test_an_entry_taken_out_in_the_middle_is_a_change_and_not_a_refusal(youtube, book):
+    fake = youtube(count=6)
+    plan = plan_for(fake, book, fake.order[::-1])
+    real = fake.found
+
+    def found(path, query):
+        if "id" in query and path == "playlistItems" and fake.writes == 2:
+            fake.order = [e for e in fake.order if e != query["id"]]
+            return 404, "playlistItemNotFound"
+        return real(path, query)
+
+    fake.found = found
+    with pytest.raises(Stopped, match="1 entries are gone") as stopped:
+        go(fake, book, plan)
+    assert stopped.value.kind == "changed" and fake.writes == 2
+
+
+@pytest.mark.parametrize("seed", range(24))
+def test_random_trouble_never_leaves_the_states_of_the_plan(youtube, book, seed):
+    rng = random.Random(seed)
+    fake = youtube(count=20)
+    fake.stale = rng.choice([0, 0, 1, 2])
+    fake.unseen = set(rng.sample(fake.order, rng.choice([0, 0, 2])))
+    fake.gone = set(rng.sample(fake.order, rng.choice([0, 2]))) - fake.unseen
+    visible = [e for e in fake.order if e not in fake.unseen]
+    wanted = around(rng.sample(visible, len(visible)), visible, fake.gone)
+    plan = plan_for(fake, book, wanted)
+    # What the service really holds after every move, hidden entries included.
+    true = states(fake.order, plan.moves)
     kinds = ["lost", "dropped", (503, "backendError"), (403, "rateLimitExceeded")]
-    for seed in range(12):
-        rng = random.Random(seed)
-        fake = youtube(count=20)
-        fake.stale = rng.choice([0, 1])
-        book = Book(tmp_path / str(seed))
-        wanted = shuffled(fake, seed)
-        plan = plan_for(fake, book, wanted)
-        fake.faults = {n: rng.choice(kinds) for n in range(1, 60) if rng.random() < 0.3}
-        for _ in range(10):
-            try:
-                go(fake, book, plan)
-                break
-            except Stopped as stopped:
-                assert stopped.kind == "unsettled"
-                assert fake.order in plan.states
-        assert fake.order == wanted
+    fake.faults = {n: rng.choice(kinds) for n in range(1, 60) if rng.random() < 0.3}
+
+    strayed = []
+
+    def lag(count):
+        # This runs in the service, where a failure would look like a lost reply.
+        if fake.order not in true:
+            strayed.append(count)
+            return
+        at = true.index(fake.order)
+        fake.frozen = true[rng.randrange(at + 1)] if rng.random() < 0.1 else None
+
+    fake.on_write = lag
+    for _ in range(40):
+        api = fake.api(book)
+        if rng.random() < 0.4:
+            send, left = api.move, [rng.randrange(1, 6)]
+
+            def killed(*args, send=send, left=left):
+                reply = send(*args)
+                left[0] -= 1
+                if not left[0]:
+                    raise Killed
+                return reply
+
+            api.move = killed
+        try:
+            Runner(plan, api, book, sleep=lambda s: None).run()
+            break
+        except Killed:
+            assert fake.order in true
+        except Stopped as stopped:
+            assert stopped.kind == "unsettled", stopped
+            assert fake.order in true
+            fake.frozen = None
+    assert not strayed and fake.order == true[-1]
+    assert [e for e in fake.order if e not in fake.unseen] == wanted
