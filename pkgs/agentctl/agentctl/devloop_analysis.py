@@ -103,17 +103,21 @@ def command(*args):
     )
 
 
+class UnknownRun(ValueError):
+    """The index holds no such run, perhaps only not yet."""
+
+
 def resolve(db, args):
     if args.job is not None:
         rows = db.execute(
             "select * from history where source='agent' and job=? order by attempt limit 2",
             (args.job,),
         ).fetchall()
-        if len(rows) != 1:
+        if len(rows) > 1:
             raise ValueError(
                 f"expected a single retained job record. Use history --job {shlex.quote(args.job)}"
             )
-        row = rows[0]
+        row = rows[0] if rows else None
     elif args.task is not None:
         rows = db.execute(
             "select * from history where source='agent' and task=? order by attempt desc limit 2",
@@ -127,7 +131,7 @@ def resolve(db, args):
     else:
         row = db.execute("select * from history where id=?", (args.run,)).fetchone()
     if not row:
-        raise ValueError("unknown run or task. Refresh the index or use history first")
+        raise UnknownRun("unknown run or task. Refresh the index or use history first")
     return row
 
 

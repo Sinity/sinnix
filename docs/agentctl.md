@@ -794,6 +794,9 @@ slow is above p90, 1.5 times the median and the median plus a minute, over
 the newest 60 successes. Fewer than five, or a p90 above four medians, is no
 baseline. A normal success prints nothing more, and JSON output has no hint.
 
+`profile`, `trend` and `eta` import the newest local jobs once when the named
+run is missing or was indexed before it ended, except with an explicit `--db`.
+
 `trend` compares with prior successes and reports diagnostic signatures
 added or absent since the last one. A signature includes package, file,
 severity, code and diagnostic text. Line movement alone is ignored.

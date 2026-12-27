@@ -56,8 +56,7 @@ devloop() { python3 "$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl
 ```
 
 Each answer is one JSON document: `ok`, `rows` or `error`, and the `next`
-commands to run. If it does not know the run, call `devloop refresh` once.
-Read `flags` before drawing a conclusion. [Private timings](../../../../docs/agentctl.md#private-development-timings)
+commands to run. Read `flags` before drawing a conclusion. [Private timings](../../../../docs/agentctl.md#private-development-timings)
 explains the fields.
 
 Rerun only what failed, with the same package and target:

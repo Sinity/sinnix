@@ -1315,6 +1315,24 @@ def current(state):
     yield from sorted((state / "devloop/traces").glob("*/trace.json"))
 
 
+def catch_up(state, path, args):
+    """Import the newest local jobs and runs when the asked one is missing or
+    was indexed before it ended: a hint names a job that just finished."""
+    try:
+        with closing(readonly(path)) as db:
+            if analysis.resolve(db, args)["seconds"] is not None:
+                return
+    except analysis.UnknownRun:
+        pass
+    sources = (state / "devkit/runs.db", state / "agentctl/events.jsonl")
+    try:
+        with closing(sqlite3.connect(path, timeout=10)) as db:
+            refresh(db, [source for source in sources if source.exists()])
+    except sqlite3.OperationalError:
+        # Another import holds the index. The lookup says what is missing.
+        pass
+
+
 def compare(db, a, b):
     rows = [
         dict(db.execute("select * from history where id=?", (i,)).fetchone() or {})
@@ -1392,7 +1410,8 @@ def main():
     p.add_argument(
         "--agent", action="store_true", help="one bounded JSON document, also on errors"
     )
-    p.add_argument("--db", type=Path, default=state / "devloop/history.sqlite")
+    default_db = state / "devloop/history.sqlite"
+    p.add_argument("--db", type=Path, default=default_db)
     p.add_argument("--csv", action="store_true")
     verbs = p.add_subparsers(dest="verb", required=True)
     ci = verbs.add_parser(
@@ -1511,6 +1530,8 @@ def main():
                 )
             )
         return
+    if args.verb in ("profile", "trend", "eta") and args.db == default_db:
+        catch_up(state, args.db, args)
     with closing(readonly(args.db)) as db:
         db.set_authorizer(
             lambda action, *_: (

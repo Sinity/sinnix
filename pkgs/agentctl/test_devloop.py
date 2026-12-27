@@ -658,3 +658,42 @@ def test_readers_see_committed_index_during_refresh(tmp_path, db):
         assert reader.execute("select count(*) from runs").fetchone()[0] == 1
     finally:
         reader.close()
+
+
+def test_profile_imports_a_job_that_just_finished(tmp_path, monkeypatch, capsys):
+    def profile(*options):
+        monkeypatch.setattr(
+            "sys.argv", ["devloop", "--agent", *options, "profile", "--task", "7"]
+        )
+        flow.agent_main()
+        return json.loads(capsys.readouterr().out)
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    index = tmp_path / "devloop/history.sqlite"
+    other = tmp_path / "other.sqlite"
+    index.parent.mkdir()
+    for path in (index, other):
+        with sqlite3.connect(path) as con:
+            con.executescript(flow.SCHEMA)
+    assert profile()["error"]["kind"] == "UnknownRun"
+    events = tmp_path / "agentctl/events.jsonl"
+    start = {
+        "project": "sinex",
+        "operation": "compile",
+        "job_id": "x",
+        "task_id": 7,
+        "kind": "queue-task",
+        "phase": "started",
+        "attempt": 1,
+        "emitted_at": 50,
+        "enqueued_at": 40,
+    }
+    write(events, start)
+    assert profile()["rows"][0]["status"] is None
+    write(
+        events, {**start, "phase": "finished", "outcome": "success", "emitted_at": 54}
+    )
+    # Indexed while it ran, so the row exists but holds no result yet.
+    assert profile()["rows"][0]["status"] == "success"
+    # An index named by the caller is never written to.
+    assert profile("--db", str(other))["error"]["kind"] == "UnknownRun"
