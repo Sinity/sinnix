@@ -43,9 +43,9 @@ real check failure from the receipt instead of sleeping and resubmitting.
 
 | Question | Read |
 | --- | --- |
-| Why did job N fail? | `agentctl job wait N`. On a finished job it returns at once with the first failure, the devkit run ID, and runtime and peak memory against their medians. Then `agentctl job logs N --offset -8192` for the assertion or compiler error. |
+| Why did job N fail? | `agentctl job wait N`. On a finished job it returns at once with the first failure, the devkit run ID, and runtime and peak memory against their medians. If that does not settle it, `cargo xtask why RUN` gives the failed tests or compiler errors with their messages and the command that reruns only those. |
 | Is it queued, held or running? | `agentctl job get N`, and `agentctl job snapshot` for the reason. `queue` is time in the pool, `waited` is admission (a measurement or a verification checkout), `runtime` is the command. Only `runtime` says anything about the change. |
-| Did this test fail before, or is it flaky? | `cargo xtask history first-failing BINARY TEST` and `history intermittent`, with the checkouts below |
+| Did this test fail before, or is it flaky? | `cargo xtask history first-failing BINARY TEST --all-checkouts` and `history intermittent --all-checkouts` |
 | Which stage took the time, and what ran beside it? | `devloop profile --task N`, or `profile devkit:RUN` for the stages of one xtask run |
 | Is it slower than before? | `devloop trend --task N`, or `trend devkit:RUN`. It compares earlier successes with the same arguments. `n: 0` means no comparable run, not no regression, and a duration above p90 is a candidate to check, not a finding. |
 
@@ -59,18 +59,21 @@ Each answer is one JSON document: `ok`, `rows` or `error`, and the `next`
 commands to run. Read `flags` before drawing a conclusion. [Private timings](../../../../docs/agentctl.md#private-development-timings)
 explains the fields.
 
-Rerun only what failed, with the same package and target:
+Rerun only what failed, as a job with the arguments `why` printed after
+`cargo xtask test`, or by name with the same package and target:
 `agentctl job start --project "$PWD" focused --wait -- -p PACKAGE --lib -E 'test(=full::test::name)'`.
 For a failed merge check use the `cargo xtask reproduce TASK/JOB` line from
 the queue comment.
 
 What these outputs do not say:
 
-- Snapshot jobs (`focused`, `compile`) are recorded under the shared
-  verification checkouts. `history` and `status` read the current checkout,
-  so their empty answer there does not mean a test never failed. Add
-  `--checkout /mnt/nvme-1tb/development/worktree/PROJECT-verify-0` and the
-  same for `-1`. An explicit run ID needs neither.
+- Snapshot jobs (`focused`, `compile`) are recorded under shared
+  verification checkouts. Give `why` and `history` the run ID the job
+  printed. Without one they answer for the current checkout's last run,
+  which can be another agent's.
+- `why`, `test --failed RUN` and `--all-checkouts` need a branch that has the
+  current shared crates. On an older one, or in Sinex until its pin moves,
+  use `history failures RUN` and `history diagnostics RUN`.
 - `cargo` exists only in the development shell: `direnv exec . cargo xtask ...`
   from the checkout. A cold worktree builds xtask first, so read the job
   before reaching for `history`.
