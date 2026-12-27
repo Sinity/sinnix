@@ -657,6 +657,7 @@ in
             assert waits['enabled'] is True
             assert waits['min_wait_timeout_ms'] >= 300000
             assert system_config['features']['goals'] is False
+            assert system_config['features']['omit_skill_descriptions'] is False
             assert system_config['features']['hooks'] is True
             assert system_config['log_dir'] == '${agentToolsRuntimeConfig.sinnix.paths.codexStateRoot}/logs'
             assert system_config['sqlite_home'] == '${agentToolsRuntimeConfig.sinnix.paths.codexStateRoot}/sqlite'

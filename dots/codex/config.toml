@@ -61,6 +61,9 @@ multi_agent = true
 goals = false
 prevent_idle_sleep = true
 apps = true
+# Codex 0.180 lists skills by name alone unless this is off. The shared skills
+# are chosen by their descriptions, so every session needs them.
+omit_skill_descriptions = false
 
 # A wait returns as soon as a message arrives, so a long timeout adds no
 # delay; a short one makes the model run again every time it expires (two
