@@ -1334,3 +1334,40 @@ def test_rollout_capacity(tmp_path, monkeypatch, large):
         health.sweep({}, emitter, start + minute * 60)
     assert len(recorder.notifications) == 2
     assert "settled" in recorder.notifications[-1][1]
+
+
+def test_only_the_scheduled_sweep_can_witness_its_completion(tmp_path):
+    unit = "sinnix-health-sweep.service"
+    key = f"service:user:{unit}"
+    inventory = {
+        "observedServices": [{"kind": "service", "manager": "user", "unit": unit}]
+    }
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({key: {"status": "unknown"}}))
+    emitter = health.Emitter(state, tmp_path / "events.jsonl", lambda *_: None)
+    props = {"ActiveState": "activating", "MainPID": "0"}
+
+    def probe(units, user):
+        return {unit: props}
+
+    health.sweep(inventory, emitter, prober=probe)
+    assert health.current_state(state)[key] == {"status": "unknown"}
+    props["MainPID"] = str(os.getpid())
+    health.sweep(inventory, emitter, prober=probe)
+    assert health.current_state(state)[key]["pending"] == "healthy"
+
+
+@pytest.mark.parametrize("variable", ["EXIT_STATUS", "MONITOR_EXIT_STATUS"])
+def test_shutdown_requires_both_sigterm_and_a_stopping_manager(monkeypatch, variable):
+    monkeypatch.delenv("EXIT_STATUS", raising=False)
+    monkeypatch.setenv(variable, "TERM")
+    state = health.subprocess.CompletedProcess([], 1, stdout="stopping\n")
+    monkeypatch.setattr(health.subprocess, "run", lambda *a, **kw: state)
+    assert health.shutdown_stop("signal")
+    assert not health.shutdown_stop("oom-kill")
+    assert not health.shutdown_stop("timeout")
+    state.stdout = "running\n"
+    assert not health.shutdown_stop("signal")
+    state.stdout = "stopping\n"
+    monkeypatch.setenv(variable, "SEGV")
+    assert not health.shutdown_stop("signal")

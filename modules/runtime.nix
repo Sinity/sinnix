@@ -297,6 +297,11 @@ in
         {
           manager = "user";
           execStart = "${scriptPkgs.sinnix-runtime}/bin/sinnix-health sweep";
+          # run_probe invokes bash. The AT-SPI probe also parses busctl output with awk.
+          path = [
+            pkgs.bash
+            pkgs.gawk
+          ];
           serviceConfig.Slice = "background.slice";
           timer = {
             # Leave minute jobs time to publish their systemd result.

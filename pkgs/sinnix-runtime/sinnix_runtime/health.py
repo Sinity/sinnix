@@ -105,6 +105,7 @@ PAYLOAD_MIN_SAMPLES = 5
 SERVICE_PROPERTIES = (
     "Id",
     "ActiveState",
+    "MainPID",
     "Type",
     "Result",
     "WantedBy",
@@ -1325,6 +1326,18 @@ def sweep(
     sweep_rollouts(emitter, now)
     sweep_services(services, properties, emitter)
     emitter.prune(baseline)
+    # This timer always observes itself mid-activation. Only its actual main
+    # process reaching the end of the sweep witnesses a completed pass.
+    unit = "sinnix-health-sweep.service"
+    own = properties.get(("user", unit), {})
+    if own.get("ActiveState") == "activating" and own.get("MainPID") == str(os.getpid()):
+        emitter.emit(
+            f"service:user:{unit}",
+            "service_failure",
+            unit,
+            "healthy",
+            "manager=user;source=completed-sweep",
+        )
     return emitter
 
 
@@ -1406,6 +1419,25 @@ def current_state(state: Path | None = None) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def shutdown_stop(result: str) -> bool:
+    """Only excuse SIGTERM when systemd confirms a shutdown transaction."""
+    status = os.environ.get("EXIT_STATUS") or os.environ.get("MONITOR_EXIT_STATUS")
+    if result != "signal" or status != "TERM":
+        return False
+    try:
+        # Even a normal shutdown has a nonzero exit from is-system-running.
+        state = subprocess.run(
+            ["systemctl", "is-system-running"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return state.stdout.strip() == "stopping"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """`sinnix-health sweep` (the minute timer) and `sinnix-health
     emit-failure` (each notified unit's failure hooks)."""
@@ -1428,6 +1460,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"sinnix-health: {error}", file=sys.stderr)
             return 1
         sweep(inventory, Emitter())
+        return 0
+    if shutdown_stop(args.result):
+        print(f"sinnix-health: {args.unit} stopped by SIGTERM during shutdown")
         return 0
     # The journal line: the hook's own unit logs which unit failed and how.
     print(

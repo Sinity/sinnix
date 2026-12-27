@@ -594,6 +594,7 @@ in
           gateway = services.sinnix-agent-gateway-mcp.Service;
           inherit (host.sinnix.services.agentctl) pools;
           handler = host.systemd.user.services.sinnix-pressure.serviceConfig;
+          sweepPath = host.systemd.user.services.sinnix-health-sweep.environment.PATH;
           cache = host.systemd.user.services.sccache.serviceConfig;
         in
         assert lib.assertMsg (lib.all
@@ -668,6 +669,8 @@ in
           gateway.Slice == "agent-service.slice" && gateway.TimeoutStopSec == "10s"
         ) "The gateway MCP server must run with agent tools and have time to drain";
         pkgs.runCommand "runtime-surface-policy-check" { } ''
+          (export PATH=${lib.escapeShellArg sweepPath}
+           bash -c 'command -v busctl && echo "probe 1" | awk "{print \$2}"' | grep -qx 1)
           cat > "$out" <<'EOF_INVENTORY'
           ${inventoryJson}
           EOF_INVENTORY
