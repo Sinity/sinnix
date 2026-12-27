@@ -131,6 +131,27 @@ emit_jsonl() {
     }' >> "$LOG_FILE"
 }
 
+# Run one `borg check` and record its outcome. The caller names the mode and,
+# for archive data, the archive: a partial repository check records no archive,
+# so it cannot be read as evidence about one.
+run_check() {
+  local mode="$1" repo="$2" archive="$3"
+  shift 3
+  local started_at start_epoch duration exit_code=0 status=ok
+  local stderr_file="$scratch/stderr"
+  started_at="$(date -u -Iseconds)"
+  start_epoch="$(date +%s)"
+  borg check "$@" "$repo${archive:+::$archive}" 2>"$stderr_file" || exit_code=$?
+  duration=$(($(date +%s) - start_epoch))
+  if [ "$exit_code" -ne 0 ]; then
+    status=failed
+    overall_exit=1
+  fi
+  echo "  status=$status exit=$exit_code duration=${duration}s mode=$mode"
+  emit_jsonl "$repo" "$archive" "$started_at" "$(date -u -Iseconds)" "$duration" \
+    "$exit_code" "$status" "$(tail -c 2048 "$stderr_file")" "$mode"
+}
+
 overall_exit=0
 started_at="$(date -u -Iseconds)"
 exec 9>"$LOCK_FILE"
@@ -143,26 +164,7 @@ fi
 for repo in "${REPOS[@]}"; do
   echo "=== check: $repo ==="
   if [ "$VERIFY_DATA" -eq 0 ]; then
-    started_at="$(date -u -Iseconds)"
-    start_epoch="$(date +%s)"
-    stderr_file="$scratch/stderr"
-    set +e
-    borg check --repository-only --max-duration "$MAX_DURATION" "$repo" 2>"$stderr_file"
-    exit_code=$?
-    set -e
-    end_epoch="$(date +%s)"
-    ended_at="$(date -u -Iseconds)"
-    duration=$((end_epoch - start_epoch))
-    stderr_tail="$(tail -c 2048 "$stderr_file" 2>/dev/null || true)"
-
-    if [ "$exit_code" -eq 0 ]; then
-      status="ok"
-    else
-      status="failed"
-      overall_exit=1
-    fi
-    echo "  status=$status exit=$exit_code duration=${duration}s mode=repository_partial"
-    emit_jsonl "$repo" "" "$started_at" "$ended_at" "$duration" "$exit_code" "$status" "$stderr_tail" "repository_partial"
+    run_check repository_partial "$repo" "" --repository-only --max-duration "$MAX_DURATION"
     continue
   fi
 
@@ -197,27 +199,7 @@ for repo in "${REPOS[@]}"; do
   archive_name="$(echo "$archives_json" | jq -r --arg cutoff "$cutoff" \
     '[.archives[] | select(.time > $cutoff)] as $eligible | $eligible[(now * 1000 | tostring | tonumber) % ($eligible | length)].archive // $eligible[0].archive')"
   echo "  selected: $archive_name"
-
-  started_at="$(date -u -Iseconds)"
-  start_epoch="$(date +%s)"
-  stderr_file="$scratch/stderr"
-  set +e
-  borg check --verify-data "$repo::$archive_name" 2>"$stderr_file"
-  exit_code=$?
-  set -e
-  end_epoch="$(date +%s)"
-  ended_at="$(date -u -Iseconds)"
-  duration=$((end_epoch - start_epoch))
-  stderr_tail="$(tail -c 2048 "$stderr_file" 2>/dev/null || true)"
-
-  if [ "$exit_code" -eq 0 ]; then
-    status="ok"
-  else
-    status="failed"
-    overall_exit=1
-  fi
-  echo "  status=$status exit=$exit_code duration=${duration}s"
-  emit_jsonl "$repo" "$archive_name" "$started_at" "$ended_at" "$duration" "$exit_code" "$status" "$stderr_tail" "archive_verify_data"
+  run_check archive_verify_data "$repo" "$archive_name" --verify-data
 done
 
 exit "$overall_exit"

@@ -9,7 +9,10 @@ import pytest
 SCRIPT = Path(__file__).parents[3] / "scripts/sinnix-borg-check"
 
 
-def run_check(tmp_path, response, list_exit=0):
+def run_check(
+    tmp_path, response, list_exit=0, mode=("--verify-data",), check_exit=0, stderr=b""
+):
+    (tmp_path / "check-stderr").write_bytes(stderr)
     mock = tmp_path / "borg"
     mock.write_text(
         f"#!{sys.executable}\n"
@@ -21,6 +24,9 @@ if sys.argv[1] == 'list':
     print(os.environ['RESPONSE'])
     print('synthetic listing diagnostic', file=sys.stderr)
     sys.exit(int(os.environ['LIST_EXIT']))
+with open(os.environ['CHECK_STDERR'], 'rb') as f:
+    sys.stderr.buffer.write(f.read())
+sys.exit(int(os.environ['CHECK_EXIT']))
 """
     )
     mock.chmod(0o755)
@@ -35,9 +41,11 @@ if sys.argv[1] == 'list':
         CALLS=str(tmp_path / "calls"),
         RESPONSE=response,
         LIST_EXIT=str(list_exit),
+        CHECK_EXIT=str(check_exit),
+        CHECK_STDERR=str(tmp_path / "check-stderr"),
     )
     result = subprocess.run(
-        ["bash", str(SCRIPT), "--verify-data", "--repo", "fixture", "--log", str(log)],
+        ["bash", str(SCRIPT), *mode, "--repo", "fixture", "--log", str(log)],
         env=env,
         capture_output=True,
         text=True,
@@ -82,3 +90,65 @@ def test_selected_archive_is_checked_by_exact_address(tmp_path):
     assert result.returncode == 0, result.stderr
     assert calls[-1] == ["check", "--verify-data", "fixture::prefix"]
     assert receipts[0]["archive"] == "prefix"
+
+
+ONE_ARCHIVE = json.dumps(
+    {"archives": [{"archive": "prefix", "time": "2999-01-01T00:00:00"}]}
+)
+FIELDS = {
+    "repo",
+    "archive",
+    "started_at",
+    "ended_at",
+    "duration_s",
+    "exit_code",
+    "status",
+    "stderr_tail",
+    "mode",
+    "within_days",
+    "max_duration_s",
+}
+MODES = pytest.mark.parametrize(
+    "mode,name,archive",
+    [((), "repository_partial", ""), (("--verify-data",), "archive_verify_data", "prefix")],
+    ids=["partial", "archive"],
+)
+
+
+@MODES
+@pytest.mark.parametrize("exit_code,status", [(0, "ok"), (2, "failed")])
+def test_both_modes_record_the_same_fields(
+    tmp_path, mode, name, archive, exit_code, status
+):
+    result, receipts, _ = run_check(
+        tmp_path, ONE_ARCHIVE, mode=mode, check_exit=exit_code, stderr=b"diagnostic\n"
+    )
+    assert (result.returncode == 0) == (exit_code == 0), result.stderr
+    assert len(receipts) == 1
+    assert set(receipts[0]) == FIELDS
+    assert receipts[0]["mode"] == name
+    assert receipts[0]["archive"] == archive
+    assert receipts[0]["exit_code"] == exit_code
+    assert receipts[0]["status"] == status
+    assert receipts[0]["stderr_tail"] == "diagnostic"
+
+
+@MODES
+def test_long_stderr_keeps_its_end(tmp_path, mode, name, archive):
+    # The cut falls inside a two-byte character.
+    stderr = b"start " + "\u00e9".encode() * 2000 + b"x last line\n"
+    result, receipts, _ = run_check(
+        tmp_path, ONE_ARCHIVE, mode=mode, check_exit=1, stderr=stderr
+    )
+    assert result.returncode != 0
+    tail = receipts[0]["stderr_tail"]
+    assert tail.endswith("x last line")
+    assert "start" not in tail
+    assert len(tail) < 2048
+
+
+def test_partial_check_names_no_archive_and_restores_nothing(tmp_path):
+    result, receipts, calls = run_check(tmp_path, ONE_ARCHIVE, mode=())
+    assert result.returncode == 0, result.stderr
+    assert calls == [["check", "--repository-only", "--max-duration", "1800", "fixture"]]
+    assert receipts[0]["archive"] == ""
