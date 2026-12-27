@@ -115,9 +115,7 @@ with the same 640 MiB allowance on every ancestor. The resident pressure
 handler claims 32 MiB within the session. Unused protection leaves RAM
 available for builds. Agent slices carry no protection.
 
-With the [multi-generation LRU](https://github.com/gregkh/linux/blob/v7.3.6/mm/vmscan.c#L4784-L4815),
-global reclaim can defer a group below its low boundary and then revisit
-it. The kernel counts a low event before it tries to evict pages. Use
+The kernel counts a low event before it tries to evict pages. Use
 [`memory.events.local`](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory)
 to distinguish a group's events from those of its descendants. Check actual
 reclaim, anonymous refaults and full stalls in `memory.stat` and
@@ -314,8 +312,15 @@ shows whether the running kernel has the fix.
 zram is the only swap, zstd, sized at all of RAM (31 GiB logical).
 Its compressed contents consume physical RAM. Compare `zramctl`, host PSI,
 per-group anonymous refaults and device reads during load. The kernel's
-reclaim, swappiness, watermarks, multi-generation LRU and block schedulers
-use their defaults. Scratch lives on disk. `/tmp` is a tmpfs.
+swappiness, watermarks and block schedulers use their defaults; the
+multi-generation LRU is off (below). Scratch lives on disk. `/tmp` is a tmpfs.
+
+The multi-generation LRU swapped programs out while there was file cache to
+drop. On 2026-12-27, under agent load with 5 to 11 GiB available, the two
+modes alternated every 45 seconds: it swapped out 57, 103 and 50 MiB/s, the
+classic LRU 37, 2 and 3. Memory stalls did not differ clearly, and the classic
+LRU rereads more file cache. With it, removing every `MemoryLow` left swap-out
+at 0 to 5 MiB/s but about doubled the applications' file rereads.
 
 Other bounds that hold memory or set priority, each with its own reason at
 its declaration: the browser's cache and temporary tmpfs (512 MiB each,
