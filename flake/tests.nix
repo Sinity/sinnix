@@ -41,6 +41,7 @@ in
     ./tests/capture-primary.nix
     ./tests/claude-session.nix
     ./tests/crypt-folder.nix
+    ./tests/quiet.nix
     ./tests/capture-idle-inhibitors.nix
     ./tests/capture-awair.nix
     ./tests/capture-producers.nix

@@ -17,15 +17,29 @@ pass on text only.
 `sinnix media review FILM FOLDER` cuts the final sound into consecutive pieces.
 `--passages` cuts only what changed.
 
+## Never through the speakers
+
+Audio goes into the model and nowhere else. Do not start a player, a browser
+with sound or a desktop app to listen, and do not test whether sound is audible.
+The audio block above plays nothing on this machine.
+
+If a test has to run a player or a browser on media, start it with
+`sinnix-quiet COMMAND`. The program then has no sound device or sound server,
+and does not start if one is still reachable. A muted browser still opens an
+output stream, and a headless browser is not silent. If the wrapper refuses, stop.
+
 ## Two passes
 
-One pass is not enough. In a blind test an Astra listener found a dropout, a
-stray syllable and foreign speech, but missed a removed half second, a buzz
-after the line and a clipped last sound.
+One pass is not enough. In blind tests an Astra listener found a dropout, a
+stray syllable and foreign speech in one pass. Speech cut out of a line was
+missed in one pass and found in two.
 
 1. Hear the piece as a viewer would: sense, tone, pace, person, music.
 2. Hear it again with the spoken text open. Follow each word, then replay the
    last second of every line and the quiet after it.
+3. Clipped last sounds and short buzzes were missed even then, or noted as an
+   "abrupt" or "raspy" ending and passed. Treat any such remark as a defect:
+   compare the ending with another take of the line.
 
 Listen for: missing words, clipped first or last sounds, stray or repeated
 syllables, breath inside an acronym, Polish function words read as English,

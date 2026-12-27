@@ -42,6 +42,13 @@ the same file. Remove your captures after review. Use `--input DIR` only
 on a stable, reviewed tree of ordinary files without secrets or links.
 It mounts read-only at /input and starts as an editable copy in /work.
 No arbitrary host executables, project environment or network are inherited.
+There is no sound device or sound server inside.
+
+A hidden or headless display does not hide sound. Any browser, player or app
+that runs outside this private desktop for a test goes through
+`sinnix-quiet COMMAND`, which removes every route to a sound device and refuses
+to start otherwise. Muting is not enough: a muted browser still opens an output
+stream. Never play sound on the operator's desktop to test something.
 
 For the real bar use `--size 3840x2160`, start `ui-noctalia >/tmp/app 2>&1 &`,
 then `noctalia msg panel-open sinity/sinnix-bar:overview` once IPC is ready.

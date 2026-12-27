@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# @sinnix-package
+# description: Run a program that cannot reach any sound device, or not at all
+# runtimeInputs: bubblewrap coreutils
+# usage: sinnix-quiet COMMAND [ARG...]
+#
+# Hides the PipeWire, PulseAudio and ALSA endpoints from the program and its
+# children. Muting is not enough: a muted player still opens an output stream.
+set -euo pipefail
+
+inside='
+for path in /dev/snd /proc/asound "$1/pulse"; do
+  if [ -n "$(ls -A "$path" 2>/dev/null)" ]; then echo "sinnix-quiet: $path is still reachable" >&2; exit 97; fi
+done
+for path in "$1"/pipewire-* /run/pipewire/* /run/pulse/*; do
+  if [ -S "$path" ]; then echo "sinnix-quiet: $path is still reachable" >&2; exit 97; fi
+done
+shift
+exec "$@"'
+
+[ $# -gt 0 ] || { echo "usage: sinnix-quiet COMMAND [ARG...]" >&2; exit 64; }
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+hide=(--dev-bind / /)
+for path in /dev/snd /proc/asound "$runtime/pulse" /run/pipewire /run/pulse; do
+  if [ -d "$path" ]; then hide+=(--tmpfs "$path"); fi
+done
+for path in "$runtime"/pipewire-*; do
+  if [ -S "$path" ]; then hide+=(--ro-bind /dev/null "$path"); fi
+done
+# A missing name makes clients fail instead of starting a server of their own.
+exec bwrap "${hide[@]}" \
+  --setenv PIPEWIRE_REMOTE sinnix-quiet-none --setenv PULSE_SERVER unix:/nonexistent \
+  --unsetenv DBUS_SESSION_BUS_ADDRESS \
+  -- bash -c "$inside" sinnix-quiet "$runtime" "$@"

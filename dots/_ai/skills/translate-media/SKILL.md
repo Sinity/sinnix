@@ -20,7 +20,8 @@ cannot hear. If you are not that listener:
 
 Whoever listens starts with `sinnix media probe FOLDER`, plays the tones and
 gives the answer. If the answer fails, audio does not reach the session: leave
-the work unreviewed and hand it on. See [listening](references/listening.md).
+the work unreviewed and hand it on. Listening is silent: audio goes into the
+model, never to a player or the speakers. See [listening](references/listening.md).
 
 ## Work
 
