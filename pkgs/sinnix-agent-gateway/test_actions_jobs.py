@@ -799,6 +799,24 @@ def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
     )
     assert escaped["error"]["code"] == "policy_denied"
 
+    # Placement follows argv. A client with an old contract names a pool, and
+    # must hear so before anything is queued.
+    submitted = len(fake.calls)
+    for field in ("pool", "group"):
+        obsolete = call(
+            server,
+            "shell.run",
+            {
+                "checkout": {"project": "fixture"},
+                "argv": ["git", "status"],
+                "idempotency_key": f"sh-{field}",
+                field: "quick",
+            },
+        )
+        assert obsolete["error"]["code"] == "invalid_request"
+        assert field in json.dumps(obsolete["error"])
+    assert len(fake.calls) == submitted
+
 
 QUEUE = {
     "group": "codex",
@@ -1044,7 +1062,12 @@ def test_pages_mask_both_edges_on_a_retained_attempt(
     else:
         page = data["log"] if projection else data
         assert page["content"] == "REDA"
-    assert base64.b64decode(page["base64"]) == b"REDA"
+    assert page.get("base64") is None
+    exact = call(server, action, {**request, "representation": "binary"})["data"]
+    exact = exact["result"]["page"] if projection == "result" else exact
+    exact = exact["log"] if projection == "log" else exact
+    assert base64.b64decode(exact["base64"]) == b"REDA"
+    assert exact.get("content") is None and exact.get("text") is None
     assert page["attempt"] == data["attempt"] == 1
     assert (page["offset"], page["returned_bytes"], page["next_offset"]) == (3, 4, 7)
 
@@ -1091,3 +1114,43 @@ def test_job_read_errors_reach_the_client(tmp_path, monkeypatch, error, code):
     monkeypatch.setattr(job_queries, "get_job", Mock(side_effect=error("read failed")))
     response = call(server, "jobs.get", {"target": {"task_id": 41}})
     assert response["error"]["code"] == code
+
+
+@pytest.mark.parametrize("representation", ["text", "binary"])
+@pytest.mark.parametrize("text", ["plain line\n", "\x1b[1m\x00", "żółw 🦀\n"])
+def test_a_large_log_pages_inside_the_response(
+    tmp_path, monkeypatch, representation, text
+):
+    """Red if a page over the response bound is stored and loses its cursor."""
+    server, runtime, fake = make_server(tmp_path, monkeypatch)
+    monkeypatch.setattr(pueue, "task", lambda _task_id: None)
+    config = fake.config
+    path = config.inputs_dir / "fixture-job.json"
+    path.parent.mkdir(parents=True)
+    document = {
+        "queue_task_id": 41,
+        "working_directory": str(tmp_path),
+        "log_path": str(config.jobs_dir / "fixture-job.log"),
+        "result_path": str(config.jobs_dir / "fixture-job.result"),
+    }
+    path.write_text(json.dumps(document))
+    original = (text * (400_000 // len(text.encode()))).encode()
+    Path(artifacts.begin(document, str(path))["log_path"]).write_bytes(original)
+    request = {
+        "target": {"task_id": 41, "job_id": "fixture-job"},
+        "representation": representation,
+        "max_bytes": 262_144,
+    }
+    restored, offset = b"", 0
+    while offset is not None:
+        page = call(server, "jobs.logs", {**request, "offset": offset})["data"]
+        assert page["offset"] == offset and page["returned_bytes"] > 0
+        assert len(json.dumps(page)) < runtime.config.max_result_bytes * 2
+        if representation == "binary":
+            chunk = base64.b64decode(page["base64"])
+        else:
+            chunk = page["content"].encode()
+        assert len(chunk) == page["returned_bytes"]
+        restored += chunk
+        offset = page["next_offset"]
+    assert restored == original

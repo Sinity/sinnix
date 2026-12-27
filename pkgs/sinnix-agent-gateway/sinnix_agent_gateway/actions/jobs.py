@@ -36,7 +36,7 @@ from ..locators import (
     project_ref,
 )
 from ..redaction import redact
-from ..results import ProtocolError
+from ..results import ProtocolError, canonical_size
 from ..schemas import GatewayModel
 
 if TYPE_CHECKING:
@@ -484,16 +484,25 @@ class GetInput(RequestControls):
         default=0, description="Output byte offset. Negative counts from the end."
     )
     max_bytes: int = Field(default=64_000, ge=1, le=262_144)
+    representation: Literal["text", "binary"] = Field(
+        default="text",
+        description="text decodes the page as UTF-8 and ends it between "
+        "characters; binary returns the exact bytes as base64 instead.",
+    )
 
 
 class JobLog(GatewayModel):
     attempt: int | None = None
     path: str | None = None
     size_bytes: int | None = None
-    base64: str | None = None
     ref: str
     task_id: int
-    content: str
+    content: str | None = Field(
+        default=None, description="Set for the text representation."
+    )
+    base64: str | None = Field(
+        default=None, description="Set for the binary representation."
+    )
     offset: int
     max_bytes: int
     returned_bytes: int
@@ -538,23 +547,39 @@ def _read_log(
     job_id: str | None,
     offset: int,
     max_bytes: int,
+    representation: str = "text",
     **selection: Any,
 ) -> tuple[dict[str, Any], JobLog]:
-    with job_errors():
-        output = job_queries.read_job_artifact(
-            runtime.jobs.config,
-            task_id,
-            job_id,
-            offset=offset,
-            limit=max_bytes,
-            **selection,
+    limit = max_bytes
+    while True:
+        with job_errors():
+            output = job_queries.read_job_artifact(
+                runtime.jobs.config,
+                task_id,
+                job_id,
+                offset=offset,
+                limit=limit,
+                encoding="base64" if representation == "binary" else "text",
+                **selection,
+            )
+        page = output.page
+        _check_identity(
+            output.job, task_id, job_id, selection.get("attempt"), page=page
         )
-    page = output.page
-    _check_identity(output.job, task_id, job_id, selection.get("attempt"), page=page)
+        # Escapes and base64 take more room than the log's bytes. A page over
+        # the response bound would be stored and lose its place in the log, so
+        # read a shorter one. An eighth is left for the job around it.
+        size = canonical_size(page)
+        bound = runtime.config.max_result_bytes * 7 // 8
+        if size <= bound or page["returned_bytes"] <= 4:
+            break
+        offset = page["offset"]
+        limit = max(4, min(limit // 2, page["returned_bytes"] * bound // size))
+        selection["attempt"] = page["attempt"] or selection.get("attempt")
     return output.job, JobLog(
         ref=job_ref(task_id),
         task_id=task_id,
-        content=page["text"],
+        content=page.get("text"),
         offset=page["offset"],
         max_bytes=max_bytes,
         returned_bytes=page["returned_bytes"],
@@ -578,7 +603,13 @@ def _get(runtime: Runtime, inp: GetInput) -> JobDetail:
     log = result = None
     if inp.projection == "log":
         job, log = _read_log(
-            runtime, task_id, job_id, inp.offset, inp.max_bytes, **selection
+            runtime,
+            task_id,
+            job_id,
+            inp.offset,
+            inp.max_bytes,
+            inp.representation,
+            **selection,
         )
     elif inp.projection == "result":
         with job_errors():
@@ -588,6 +619,7 @@ def _get(runtime: Runtime, inp: GetInput) -> JobDetail:
                 job_id,
                 offset=inp.offset,
                 limit=inp.max_bytes,
+                encoding="base64" if inp.representation == "binary" else "text",
                 **selection,
             )
             page = job["page"]
@@ -611,7 +643,8 @@ def _get(runtime: Runtime, inp: GetInput) -> JobDetail:
                     "text",
                     "base64",
                 )
-                if key in page
+                # A complete page's text is the value already.
+                if key in page and not (key == "text" and job["value"] is not None)
             },
         )
     else:
@@ -637,12 +670,23 @@ class LogsInput(RequestControls):
         default=0, description="Log byte offset. Negative counts from the end."
     )
     max_bytes: int = Field(default=64_000, ge=1, le=262_144)
+    representation: Literal["text", "binary"] = Field(
+        default="text",
+        description="text decodes the page as UTF-8 and ends it between "
+        "characters; binary returns the exact bytes as base64 instead.",
+    )
 
 
 def _logs(runtime: Runtime, inp: LogsInput) -> JobLog:
     task_id, _, job_id = inp.target.resolve()
     _, log = _read_log(
-        runtime, task_id, job_id, inp.offset, inp.max_bytes, attempt=inp.attempt
+        runtime,
+        task_id,
+        job_id,
+        inp.offset,
+        inp.max_bytes,
+        inp.representation,
+        attempt=inp.attempt,
     )
     return log
 

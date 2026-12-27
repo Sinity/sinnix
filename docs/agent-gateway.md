@@ -271,7 +271,9 @@ retry is a separate attempt with its own logs and result.
 
 `jobs.get` reads job details and an optional log or result page from one
 AgentCTL observation. AgentCTL selects the attempt and masks output bytes
-before returning text and base64. The gateway checks the requested identities
+before returning them, as text or, with `representation: "binary"`, as base64.
+A page that would not fit a response is shortened and keeps its
+`next_offset`. The gateway checks the requested identities
 and projects only the public fields. A failed queue lookup leaves the job
 visible with `queue_unavailable`. Canonical job resources use the same summary
 reader, and `jobs.logs`, `jobs.wait` and waiting `shell.run` calls share the

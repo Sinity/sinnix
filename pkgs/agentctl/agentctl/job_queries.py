@@ -6,6 +6,7 @@ Reads select attempts and mask secrets. Waiting observes completion.
 from __future__ import annotations
 
 import base64
+import codecs
 import json
 import math
 import os
@@ -15,7 +16,7 @@ import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterator, Literal, Mapping, Sequence
 
 from sinnix_lib.secrets import mask_secret_values, masked_window, secret_values
 
@@ -249,13 +250,18 @@ def _queue_waits(
             reason = (
                 "ready"
                 if position < free
-                else "pool-full" if not free else "priority-order"
+                else "pool-full"
+                if not free
+                else "priority-order"
             )
-            yield number, {
-                "reason": reason,
-                "position": position + 1,
-                "ahead": ahead[:4] if target is None else ahead.copy(),
-            }
+            yield (
+                number,
+                {
+                    "reason": reason,
+                    "position": position + 1,
+                    "ahead": ahead[:4] if target is None else ahead.copy(),
+                },
+            )
         ahead.append(number)
 
 
@@ -727,7 +733,9 @@ def _select_attempt(
             (record for record in records if record["attempt"] == attempt), None
         )
         if selected is None and not (attempt == 0 and not records):
-            known = ", ".join(str(record["attempt"]) for record in records) or "none yet"
+            known = (
+                ", ".join(str(record["attempt"]) for record in records) or "none yet"
+            )
             raise JobError(
                 f"launch {job_id} has no attempt {attempt} (attempts: {known}); "
                 "omit --attempt for the latest"
@@ -939,6 +947,10 @@ def job_detail(
     return view
 
 
+# How a page carries its bytes. Never both: they would be the same bytes twice.
+Encoding = Literal["text", "base64"]
+
+
 @dataclass(frozen=True)
 class ArtifactRead:
     job: dict[str, Any]
@@ -956,19 +968,21 @@ def read_job_artifact(
     artifact: str = "log",
     offset: int = 0,
     limit: int = MAX_RESULT_BYTES,
+    encoding: Encoding = "text",
 ) -> ArtifactRead:
     """The selected job detail and a bounded byte page from that same attempt.
 
     Negative offsets count back from the observed end. Returned offsets are
-    absolute, even for a growing log. Text decodes this page as UTF-8 with
-    replacement. Base64 preserves exact
-    bytes, including characters split across byte offsets. Follow next_offset
+    absolute, even for a growing log. A page carries `text`, decoded as UTF-8
+    with replacement, or `base64` with the exact bytes. A text page leaves a
+    character that its limit would split to the next page, so returned_bytes
+    can be a little below the limit. Follow next_offset
     with the returned attempt number to remain on one invocation during retries.
     """
     task = read_task(config, task_id, job_id)
     view = job_detail(config, task, attempt, attempt_offset, attempt_limit)
     return ArtifactRead(
-        view, _read_artifact(config, task, view, artifact, offset, limit)
+        view, _read_artifact(config, task, view, artifact, offset, limit, encoding)[0]
     )
 
 
@@ -979,9 +993,13 @@ def _read_artifact(
     artifact: str,
     offset: int,
     limit: int,
-) -> dict[str, Any]:
+    encoding: Encoding = "text",
+) -> tuple[dict[str, Any], bytes]:
+    """One page, and the bytes it was made from."""
     if artifact not in {"log", "result", "outcome"}:
         raise JobError(f"unknown artifact {artifact!r}")
+    if encoding not in {"text", "base64"}:
+        raise JobError(f"unknown encoding {encoding!r}")
     if (
         isinstance(offset, bool)
         or not isinstance(offset, int)
@@ -1026,8 +1044,19 @@ def _read_artifact(
             finally:
                 os.close(descriptor)
     offset = max(0, offset)  # An unavailable artifact has no end to seek from.
+    if encoding == "base64":
+        content = base64.b64encode(raw).decode("ascii")
+    else:
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        content = decoder.decode(raw, final=offset + len(raw) >= size)
+        held = len(decoder.getstate()[0])
+        if held == len(raw):
+            # The limit is below one character; the page must still advance.
+            content = raw.decode("utf-8", "replace")
+        else:
+            raw = raw[: len(raw) - held]
     next_offset = offset + len(raw)
-    return {
+    page = {
         "job_id": job_id_of(task),
         "attempt": view["attempt"],
         "artifact": artifact,
@@ -1038,9 +1067,9 @@ def _read_artifact(
         "returned_bytes": len(raw),
         "next_offset": next_offset if next_offset < size else None,
         "complete": available and offset == 0 and len(raw) == size,
-        "text": raw.decode("utf-8", "replace"),
-        "base64": base64.b64encode(raw).decode("ascii"),
+        encoding: content,
     }
+    return page, raw
 
 
 def result(
@@ -1053,10 +1082,13 @@ def result(
     attempt_limit: int = 100,
     offset: int = 0,
     limit: int = MAX_RESULT_BYTES,
+    encoding: Encoding = "text",
 ) -> dict[str, Any]:
     task = read_task(config, task_id, job_id)
     view = job_detail(config, task, attempt, attempt_offset, attempt_limit)
-    return result_view(config, task, view, offset=offset, limit=limit)
+    return result_view(
+        config, task, view, offset=offset, limit=limit, encoding=encoding
+    )
 
 
 def result_view(
@@ -1066,21 +1098,22 @@ def result_view(
     *,
     offset: int = 0,
     limit: int = MAX_RESULT_BYTES,
+    encoding: Encoding = "text",
 ) -> dict[str, Any]:
     """Project one page from the already selected attempt's result artifact."""
-    page = _read_artifact(config, task, view, "result", offset, limit)
+    page, raw = _read_artifact(config, task, view, "result", offset, limit, encoding)
     value: Any = None
     value_format = None
     if page["complete"]:
         try:
             value = json.loads(
-                base64.b64decode(page["base64"]).decode("utf-8"),
+                raw.decode("utf-8"),
                 parse_float=_finite_result_float,
                 parse_constant=_finite_result_float,
             )
             value_format = "json"
         except (ValueError, RecursionError):
-            value = page["text"]
+            value = raw.decode("utf-8", "replace")
             value_format = "text"
     return {
         **view,
@@ -1114,7 +1147,7 @@ def _secret_values(config: Config, task: Task) -> tuple[bytes, ...]:
 
 def task_logs(config: Config, task: Task, *, attempt: int | None = None) -> str:
     view = job_detail(config, task, attempt)
-    page = _read_artifact(config, task, view, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES)
+    page, _ = _read_artifact(config, task, view, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES)
     text = page["text"]
     if attempt is None and not view["attempt_count"]:
         # A direct launch can write to its declared path without allocating an
@@ -1161,9 +1194,10 @@ def failure_excerpt(
     if observed is None:
         text = task_logs(config, task, attempt=attempt)
     else:
-        text = _read_artifact(
+        page, _ = _read_artifact(
             config, task, observed, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES
-        )["text"]
+        )
+        text = page["text"]
     lines = text.splitlines()
     tail = lines[-FAILURE_TAIL_LINES:]
     matched: list[str] = []

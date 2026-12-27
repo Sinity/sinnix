@@ -206,7 +206,18 @@ def test_byte_pages_mask_secrets_crossing_page_boundaries(config, monkeypatch):
     second = job_queries.read_job_artifact(
         config, selected.task_id, offset=first["next_offset"], limit=1000
     ).page
-    joined = base64.b64decode(first["base64"]) + base64.b64decode(second["base64"])
+    joined = b"".join(
+        base64.b64decode(
+            job_queries.read_job_artifact(
+                config,
+                selected.task_id,
+                offset=page["offset"],
+                limit=page["returned_bytes"],
+                encoding="base64",
+            ).page["base64"]
+        )
+        for page in (first, second)
+    )
     assert first["offset"] == 0 and second["offset"] == split
     assert first["returned_bytes"] == split
     assert second["next_offset"] is None
@@ -217,6 +228,42 @@ def test_byte_pages_mask_secrets_crossing_page_boundaries(config, monkeypatch):
         config, selected.task_id, offset=split - len(original)
     ).page
     assert tail == second
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 17, 4096])
+def test_text_pages_join_to_the_whole_text(config, monkeypatch, limit):
+    """Red if a page boundary inside a character damages it."""
+    original = "zażółć gęślą jaźń 🦀\n" * 9
+    selected, _, _ = output(config, monkeypatch, content=original.encode())
+    pages = []
+    offset = 0
+    while offset is not None:
+        page = job_queries.read_job_artifact(
+            config, selected.task_id, offset=offset, limit=limit
+        ).page
+        assert "base64" not in page
+        assert page["offset"] == offset and 0 < page["returned_bytes"] <= limit
+        pages.append(page)
+        offset = page["next_offset"]
+    assert sum(page["returned_bytes"] for page in pages) == len(original.encode())
+    if limit >= 4:  # A smaller page cannot hold every character whole.
+        assert "".join(page["text"] for page in pages) == original
+
+
+def test_binary_output_survives_as_base64_only(config, monkeypatch):
+    original = bytes(range(256)) * 3
+    selected, _, _ = output(config, monkeypatch, content=original)
+    restored, offset = b"", 0
+    while offset is not None:
+        page = job_queries.read_job_artifact(
+            config, selected.task_id, offset=offset, limit=100, encoding="base64"
+        ).page
+        assert "text" not in page
+        restored += base64.b64decode(page["base64"])
+        offset = page["next_offset"]
+    assert restored == original
+    with pytest.raises(job_queries.JobError, match="unknown encoding"):
+        job_queries.read_job_artifact(config, selected.task_id, encoding="hex")
 
 
 def test_tail_uses_one_observed_size_and_resumes_at_absolute_bytes(config, monkeypatch):
@@ -272,13 +319,16 @@ def test_result_pages_pin_the_attempt_and_preserve_all_bytes(config, monkeypatch
             artifact="result",
             offset=offset,
             limit=17,
+            encoding="base64",
         ).page
         restored.extend(base64.b64decode(page["base64"]))
         if page["next_offset"] is None:
             break
         offset = page["next_offset"]
     assert bytes(restored) == original
-    end = job_queries.result(config, selected.task_id, attempt=1, offset=-4)
+    end = job_queries.result(
+        config, selected.task_id, attempt=1, offset=-4, encoding="base64"
+    )
     assert end["value"] is None
     assert base64.b64decode(end["page"]["base64"]) == original[-4:]
     assert job_queries.result(config, selected.task_id, offset=-100)["value"] == {

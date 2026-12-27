@@ -305,7 +305,8 @@ or a command for the next page on stderr. Plain `job result` prints a complete
 value when it fits in one page. If the selected result page is partial, it
 exits with status 1 and prints a command to read the page with `--json` on
 stderr. Use `page.next_offset` with the same `--job-id` and `--attempt` to
-continue. Use `page.base64` to assemble an exact result across byte boundaries.
+continue. A page holds `text` and ends between characters. Add `--base64` to
+get the exact bytes in `base64` instead, for output that is not UTF-8.
 
 For developer verification history, run `cargo xtask history runs` from
 the product checkout. Devkit records the run, and AgentCTL records the

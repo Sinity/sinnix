@@ -523,6 +523,16 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
                 default=DEFAULT_ARTIFACT_PAGE_BYTES,
                 help="maximum bytes in this page",
             )
+            one.add_argument(
+                "--base64",
+                dest="encoding",
+                action="store_const",
+                const="base64",
+                default="text",
+                help="put the page's exact bytes in page.base64, not page.text"
+                if name == "result"
+                else "return the page's exact bytes as base64, not text",
+            )
         _output_arguments(one)
     clean = job_verbs.add_parser(
         "clean", help="remove a terminal queue task, keeping its input and output"
@@ -805,8 +815,7 @@ def _log_step(job: Mapping[str, Any], page: Mapping[str, Any]) -> None:
         reason = "failed tests or errors, and what reruns only those"
         command = f"{pointer[2]} {pointer[1]}"
     elif stopped or not (
-        page["complete"]
-        or devloop_adoption.answered(page["text"].splitlines())[0]
+        page["complete"] or devloop_adoption.answered(page["text"].splitlines())[0]
     ):
         hint = "wait"
         reason = "why it was killed" if stopped else "first failure, time and memory"
@@ -945,9 +954,10 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             attempt=arguments.attempt,
             offset=arguments.offset,
             limit=arguments.limit,
+            encoding=arguments.encoding,
         )
         page = read.page
-        out.read(page, page["text"])
+        out.read(page, page[arguments.encoding])
         if not out.as_json:
             next_offset = page["next_offset"]
             if not page["available"] or next_offset is not None:
@@ -976,6 +986,7 @@ def _job(arguments: argparse.Namespace, config: Config, out: Output) -> int:
             attempt=arguments.attempt,
             offset=arguments.offset,
             limit=arguments.limit,
+            encoding=arguments.encoding,
         )
         page = result["page"]
         if not out.as_json and page["available"] and not page["complete"]:
