@@ -518,7 +518,7 @@ def test_access_is_known_only_from_a_result(db):
 def test_a_report_leaves_out_empty_parts_but_keeps_zero_shares(db):
     job(db, "j1", 0, "failed", tree="t")
     covered(db)
-    found = use.compact(use.period(db, NOW, NOW + 10, "sinex", 3600, NOW + 9000))
+    found = use.compact(use.period(db, NOW, NOW + 11, "sinex", 3600, NOW + 9000))
     row = found["failures"]["sinex"]
     assert (row["read_evidence"]["n"], row["read_evidence"]["of"]) == (0, 1)
     assert "slow" not in found and "early_reads" not in row
