@@ -6,6 +6,9 @@ import sqlite3
 
 import pytest
 from agentctl import devloop as flow
+from agentctl import devloop_ci as ci_import
+from agentctl import devloop_sources as readers
+from agentctl import devloop_store as store
 from compression import zstd
 
 
@@ -13,7 +16,7 @@ from compression import zstd
 def db(tmp_path):
     con = sqlite3.connect(tmp_path / "index.sqlite")
     con.row_factory = sqlite3.Row
-    con.executescript(flow.SCHEMA)
+    con.executescript(store.SCHEMA)
     yield con
     con.close()
 
@@ -43,7 +46,7 @@ def test_tail_retry_and_retention_are_one_attempt_each(tmp_path, db):
     write(events, start)
     with events.open("a") as f:
         f.write(json.dumps(end))
-    flow.refresh(db, [events])
+    readers.refresh(db, [events])
     assert db.execute("select status from runs").fetchone()[0] is None
     with events.open("a") as f:
         f.write("\n")
@@ -52,7 +55,7 @@ def test_tail_retry_and_retention_are_one_attempt_each(tmp_path, db):
         {**start, "attempt": 2, "emitted_at": 60},
         {**end, "attempt": 2, "emitted_at": 66, "outcome": "success"},
     )
-    flow.refresh(db, [events])
+    readers.refresh(db, [events])
     archive = tmp_path / "history/2026-03.jsonl"
     write(
         archive,
@@ -74,8 +77,8 @@ def test_tail_retry_and_retention_are_one_attempt_each(tmp_path, db):
             ],
         },
     )
-    flow.refresh(db, [events, archive])
-    flow.refresh(db, [events, archive])
+    readers.refresh(db, [events, archive])
+    readers.refresh(db, [events, archive])
     rows = db.execute(
         "select attempt,status,session,seconds,admission_s,queue_s from runs order by attempt"
     )
@@ -103,7 +106,7 @@ def test_an_old_wal_is_read_without_touching_the_source(tmp_path, db):
         insert into test_results values(2,'lib','read','failed',0.2,1);
         """)
         before = {p: p.read_bytes() for p in tmp_path.glob("xtask*")}
-        flow.refresh(db, [path])
+        readers.refresh(db, [path])
         assert all(p.read_bytes() == v for p, v in before.items())
         assert tuple(
             db.execute("select revision,status,seconds from runs").fetchone()
@@ -136,7 +139,7 @@ def test_devkit_running_rows_are_revisited_and_filtered_tests_excluded(tmp_path,
         (os.getpid(),),
     )
     src.commit()
-    flow.refresh(db, [path])
+    readers.refresh(db, [path])
     assert db.execute("select status from runs").fetchone()[0] == "running"
     src.execute("update runs set status='failed',duration_ms=450")
     src.execute("insert into stages values(1,1,'test',375)")
@@ -147,14 +150,14 @@ def test_devkit_running_rows_are_revisited_and_filtered_tests_excluded(tmp_path,
     )
     src.commit()
     src.close()
-    flow.refresh(db, [path])
+    readers.refresh(db, [path])
     assert tuple(db.execute("select status,seconds,job from runs").fetchone()) == (
         "failed",
         0.45,
         None,
     )
     assert db.execute("select value from metrics").fetchone()[0] == 0.375
-    assert [(r["name"], r["duration_ms"]) for r in flow.tests(path, 1)] == [
+    assert [(r["name"], r["duration_ms"]) for r in readers.tests(path, 1)] == [
         ("third", 25),
         ("first", 300),
     ]
@@ -168,7 +171,7 @@ def test_gate_bootstrap_and_relative_flight_clocks(tmp_path, db):
         "  Finished `dev` profile [unoptimized] target(s) in 1m 2.5s\n"
         "  Checking app v1 (/fixture)\n"
     )
-    flow.gate(db, "job", log)
+    readers.gate(db, "job", log)
     counts = dict(db.execute("select name,value from metrics"))
     assert counts == {
         "seed registry": 1,
@@ -194,7 +197,7 @@ def test_gate_bootstrap_and_relative_flight_clocks(tmp_path, db):
             }
         )
     )
-    flow.refresh(db, [flight])
+    readers.refresh(db, [flight])
     assert tuple(db.execute("select started,seconds from runs").fetchone()) == (
         None,
         0.0002,
@@ -225,7 +228,7 @@ def test_observations_reject_different_inputs_and_compare_matching_arms(tmp_path
         {**row, "run_id": "b", "value": 20, "timestamp": 3},
         {**row, "input": "32", "timestamp": 4},
     )
-    flow.refresh(db, [path])
+    readers.refresh(db, [path])
     a, b, c = [r[0] for r in db.execute("select id from runs order by started")]
     assert list(flow.compare(db, a, b))[1]["delta"] == -22
     mismatch = list(flow.compare(db, a, c))
@@ -253,9 +256,9 @@ def test_ci_previous_attempts_and_missing_active_time(db, monkeypatch):
             return {**item, "run_attempt": 1, "conclusion": "failure", **next(previous)}
         return {"total_count": 1, "workflow_runs": [item]}
 
-    monkeypatch.setattr(flow, "github", read)
-    flow.fetch_ci(db, "org/pkg")
-    flow.fetch_ci(db, "org/pkg")
+    monkeypatch.setattr(ci_import, "github", read)
+    ci_import.fetch_ci(db, "org/pkg")
+    ci_import.fetch_ci(db, "org/pkg")
     assert list(
         map(
             tuple,
@@ -279,7 +282,7 @@ def test_bad_row_cannot_leave_half_a_run(tmp_path, db):
             "revision": "rev",
         },
     )
-    flow.refresh(db, [path])
+    readers.refresh(db, [path])
     assert db.execute("select count(*) from runs").fetchone()[0] == 0
     assert tuple(db.execute("select position,error from gaps").fetchone()) == (
         0,
@@ -303,14 +306,14 @@ def test_capture_deltas_do_not_cross_process_restarts(tmp_path, db):
         {**first, "timestamp": 12, "uptime": 10, "process": {"read_bytes": 164}},
         {**first, "timestamp": 16, "pid": 2, "uptime": 1},
     )
-    flow.refresh(db, [path])
+    readers.refresh(db, [path])
     a, b, c = [r[0] for r in db.execute("select id from runs order by started")]
     assert list(flow.compare(db, a, b))[1]["delta"] == 60
     assert list(flow.compare(db, a, c))[0]["differences"] == ["process or clock"]
 
 
 def test_ci_job_intervals_are_attempt_specific(db, monkeypatch):
-    flow.put(
+    store.put(
         db,
         "ci:sample:20:2",
         "ci",
@@ -345,8 +348,8 @@ def test_ci_job_intervals_are_attempt_specific(db, monkeypatch):
             ],
         }
 
-    monkeypatch.setattr(flow, "github", fetch)
-    flow.ci_steps(db, "ci:sample:20:2")
+    monkeypatch.setattr(ci_import, "github", fetch)
+    ci_import.ci_steps(db, "ci:sample:20:2")
     assert dict(db.execute("select name,value from metrics")) == {
         "job test [success]": 7,
         "job test / 1 build [success]": 5,
@@ -369,7 +372,7 @@ def test_machine_navigation_and_errors(db, tmp_path, monkeypatch, capsys):
         assert result["ok"] == (status == 0)
         return result
 
-    flow.put(
+    store.put(
         db,
         "job:j:1",
         "agent",
@@ -384,7 +387,7 @@ def test_machine_navigation_and_errors(db, tmp_path, monkeypatch, capsys):
         attempt=1,
         context={"host_stall_usec": {"cpu": 8}},
     )
-    flow.put(
+    store.put(
         db,
         "devkit:1",
         "devkit",
@@ -396,8 +399,8 @@ def test_machine_navigation_and_errors(db, tmp_path, monkeypatch, capsys):
         started=11,
         seconds=7,
     )
-    flow.metric(db, "devkit:1", "test build", 5)
-    flow.metric(db, "job:j:1", "exclusion_seconds", 1)
+    store.metric(db, "devkit:1", "test build", 5)
+    store.metric(db, "job:j:1", "exclusion_seconds", 1)
     db.commit()
     assert request("history", "--task", "7")["rows"][0]["id"] == "job:j:1"
     result = request("profile", "--task", "7")["rows"][0]
@@ -419,7 +422,7 @@ def test_repeats_and_chronological_eta_exclude_concurrent_runs(db):
         [(1, 30), (10, 4), (20, 8), (31, 12), (50, 11), (70, 100)]
     ):
         ident = f"xtask:{i}"
-        flow.put(
+        store.put(
             db,
             ident,
             "xtask",
@@ -435,7 +438,7 @@ def test_repeats_and_chronological_eta_exclude_concurrent_runs(db):
             "insert into eta_samples values(?,?,?,?,?)",
             (ident, i, "compile", duration / 2, start + duration),
         )
-    flow.put(
+    store.put(
         db,
         "xtask:other",
         "xtask",
@@ -485,7 +488,7 @@ def test_unknown_isolation_keeps_earlier_baseline_without_known_mismatches(db):
     from agentctl import devloop_analysis as a
 
     for i, role in enumerate([None, "independent", "yields", "yields"]):
-        flow.put(
+        store.put(
             db,
             f"job:j{i}:1",
             "agent",
@@ -520,7 +523,7 @@ def test_devkit_cargo_and_selection_evidence_is_separate_from_cache(db):
       create table progress(run,stage,started_ms);
       insert into progress values(1,'test listing',1200);
     """)
-    flow.put(
+    store.put(
         db, "devkit:1", "devkit", "demo", "test", "interrupted", "fixture", context={}
     )
     a.devkit_details(db, src, {"builds", "selections", "progress"}, 1, "devkit:1")
@@ -569,11 +572,11 @@ def test_all_checkouts_and_exact_links_hide_paths_and_preserve_missing_evidence(
     src.close()
     original = archive.read_bytes()
     for _ in range(2):
-        flow.refresh(db, [local, durable, events, archive])
+        readers.refresh(db, [local, durable, events, archive])
     assert archive.read_bytes() == original
     assert db.execute("select count(*) from archive_jobs").fetchone()[0] == 1
     for i, project in enumerate(("polylogue", "polylogue", "sinex")):
-        flow.put(
+        store.put(
             db,
             f"devkit:{i}",
             "devkit",
@@ -585,7 +588,7 @@ def test_all_checkouts_and_exact_links_hide_paths_and_preserve_missing_evidence(
             job="retry" if i == 0 else None,
         )
     for n in (1, 2):
-        flow.put(
+        store.put(
             db,
             f"job:retry:{n}",
             "agent",
@@ -641,7 +644,7 @@ def test_all_checkouts_and_exact_links_hide_paths_and_preserve_missing_evidence(
             "operation": "check",
         },
     )
-    flow.refresh(db, [events])
+    readers.refresh(db, [events])
     assert [
         r[0] for r in db.execute("select id from runs where job='j' and source='agent'")
     ] == ["job:j:1"]
@@ -650,8 +653,8 @@ def test_all_checkouts_and_exact_links_hide_paths_and_preserve_missing_evidence(
 def test_readers_see_committed_index_during_refresh(tmp_path, db):
     assert db.execute("pragma journal_mode").fetchone()[0] == "wal"
     db.execute("begin immediate")
-    flow.put(db, "verify:test", "verify", "polylogue", "quick", "passed", "fixture")
-    reader = flow.readonly(tmp_path / "index.sqlite")
+    store.put(db, "verify:test", "verify", "polylogue", "quick", "passed", "fixture")
+    reader = store.readonly(tmp_path / "index.sqlite")
     try:
         assert reader.execute("select count(*) from runs").fetchone()[0] == 0
         db.commit()
@@ -674,7 +677,7 @@ def test_profile_imports_a_job_that_just_finished(tmp_path, monkeypatch, capsys)
     index.parent.mkdir()
     for path in (index, other):
         with sqlite3.connect(path) as con:
-            con.executescript(flow.SCHEMA)
+            con.executescript(store.SCHEMA)
     assert profile()["error"]["kind"] == "UnknownRun"
     events = tmp_path / "agentctl/events.jsonl"
     start = {
@@ -704,12 +707,12 @@ def test_profile_names_the_phases_over_their_usual_time(db):
 
     def run(number, build, test):
         ident = f"devkit:{number}"
-        flow.put(
+        store.put(
             db, ident, "devkit", "sinex", "test", "passed", "", started=number * 1000,
             seconds=build + test, context={"args": "same"},
         )  # fmt: skip
         for name, value in (("test build", build), ("test", test)):
-            flow.metric(db, ident, name, value, "s")
+            store.metric(db, ident, name, value, "s")
         return db.execute("select * from history where id=?", (ident,)).fetchone()
 
     for number in range(1, 5):
@@ -739,8 +742,8 @@ def test_public_command_reads_inline_and_hands_heavy_verbs_to_a_job(
     index = tmp_path / "devloop/history.sqlite"
     index.parent.mkdir()
     with sqlite3.connect(index) as con:
-        con.executescript(flow.SCHEMA)
-        flow.put(
+        con.executescript(store.SCHEMA)
+        store.put(
             con, "devkit:1", "devkit", "sinex", "test", "passed", "",
             started=1, seconds=2,
         )  # fmt: skip

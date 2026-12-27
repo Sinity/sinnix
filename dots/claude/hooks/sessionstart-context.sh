@@ -56,7 +56,10 @@ if [ "$source" = startup ] || [ "$source" = clear ]; then
     } &
   fi
   if [ "${SINEX_SESSIONSTART_RECALL:-1}" != 0 ] && command -v sinexctl >/dev/null 2>&1; then
-    timeout "${SINEX_SESSIONSTART_RECALL_TIMEOUT_SECS:-4}s" sinexctl --json status >"$work/sinex" 2>/dev/null &
+    # The client's own default deadline is shorter than a status read takes.
+    # Ending half a second before the timeout lets it say what it waited for.
+    seconds=${SINEX_SESSIONSTART_RECALL_TIMEOUT_SECS:-4}
+    timeout "${seconds}s" sinexctl --json status --deadline "$((seconds * 1000 - 500))" >"$work/sinex" 2>/dev/null &
   fi
 fi
 
@@ -92,31 +95,43 @@ sinex=$(jq -r --argjson hours "${SINEX_SESSIONSTART_RECALL_HOURS:-2}" --argjson 
   | join("\n")
 ' "$work/sinex" 2>/dev/null || true)
 
-# Follow the descriptor, including from a subdirectory of a worktree.
-root=$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null || true)
-while [[ $root == /* && $root != / && ! -e $root/.git && ! -f $root/.agentctl/project.toml ]]; do
-  root=${root%/*}
-done
-context=""
-if [[ $root == /* && -r $root/.agentctl/project.toml ]]; then
-  while IFS= read -r line; do
-    if [[ $line =~ ^id[[:space:]]*=[[:space:]]*\"(polylogue|sinex|polylogue_sinex_common)\"$ ]]; then
-      project=${BASH_REMATCH[1]}
-      operations=$(<"$root/.agentctl/project.toml")
-      context="Rust on this host: builds, checks and tests need an AgentCTL job for memory limits. Use agentctl project operations \"\$PWD\" and agentctl job start --project \"\$PWD\" focused -- -p PACKAGE -E \"test(NAME)\" from the checkout root. Use compile for type checks. Leave landing queues to their running controllers."
-      if [[ $operations == *'[operations.lint]'* ]]; then
-        context+=' Use lint for the no-test gate and check for the full suite.'
-      fi
-      if [[ -r $root/flake.nix && $(<"$root/flake.nix") == *'default format;'* ]]; then
-        context+=' Format inline with nix develop .#format -c cargo fmt --all.'
-      fi
-      if [[ $project == sinex && $operations == *'[operations.gen]'* ]]; then
-        context+=' Before changing versions, refresh the registry with the gen operation. Rehearse upgrades on a disposable copy of deployed state.'
-      fi
-      break
-    fi
-  done <"$root/.agentctl/project.toml"
-fi
+# What the checkout's own descriptor offers. This is the lookup of `agentctl
+# project get PATH` (config.py, resolve_project_root) without its start-up
+# time, which exceeds this hook's budget on a loaded host.
+context=$(python3 -I -S - "$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)" 2>/dev/null <<'EOF'
+import sys
+import tomllib
+from pathlib import Path
+
+cwd = Path(sys.argv[1])
+if not cwd.is_absolute():
+    sys.exit()
+for root in (cwd, *cwd.parents):
+    descriptor = root / ".agentctl" / "project.toml"
+    if descriptor.is_file():
+        break
+    if (root / ".git").exists():
+        sys.exit()
+else:
+    sys.exit()
+operations = tomllib.loads(descriptor.read_text()).get("operations", {})
+if not {"focused", "compile"} <= operations.keys():
+    sys.exit()
+hints = [
+    "Rust on this host: builds, checks and tests need an AgentCTL job for memory "
+    'limits. Use agentctl project operations "$PWD" and agentctl job start '
+    '--project "$PWD" focused -- -p PACKAGE -E "test(NAME)" from the checkout '
+    "root. Use compile for type checks. Leave landing queues to their running "
+    "controllers."
+]
+if "lint" in operations:
+    hints.append("Use lint for the no-test gate and check for the full suite.")
+flake = root / "flake.nix"
+if flake.is_file() and "default format;" in flake.read_text():
+    hints.append("Format inline with nix develop .#format -c cargo fmt --all.")
+print(" ".join(hints))
+EOF
+) || context=""
 for part in "$brief" "$outages" "$sinex"; do
   [ -n "$part" ] || continue
   if [ -n "$context" ]; then

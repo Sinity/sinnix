@@ -10,6 +10,7 @@ import pytest
 from agentctl import devloop
 from agentctl import devloop_episodes as evidence
 from agentctl import devloop_judge as judge
+from agentctl import devloop_store as store
 from compression import zstd
 
 SESSION = "00000000-0000-4000-8000-000000000001"
@@ -54,7 +55,7 @@ def host(tmp_path):
     (state / "devkit").mkdir()
     (home / ".config/claude/projects/p").mkdir(parents=True)
     index = sqlite3.connect(state / "devloop/history.sqlite")
-    index.executescript(devloop.SCHEMA)
+    index.executescript(store.SCHEMA)
     kit = sqlite3.connect(state / "devkit/runs.db")
     kit.executescript(
         """create table test_binaries(id integer primary key,binary text);
@@ -425,7 +426,7 @@ def test_commands_answer_with_one_document(host, monkeypatch, capsys):
 
 
 def test_judge_has_its_own_grammar_behind_devloop(monkeypatch):
-    from agentctl import devloop, devloop_judge
+    from agentctl import devloop_judge
 
     seen = []
     monkeypatch.setattr(devloop_judge, "main", lambda words: seen.append(words) or 3)

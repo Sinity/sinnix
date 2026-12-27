@@ -14,7 +14,7 @@ trap 'rm -rf "$test_root"' EXIT
 mkdir -p "$test_root/bin" "$test_root/home"
 # A PATH holding only basic tools, taken from wherever this test runs (the
 # build sandbox has no /run/current-system).
-for tool in bash cat date dirname jq mkdir mktemp rm sleep timeout; do
+for tool in bash cat date dirname jq mkdir mktemp python3 rm sleep timeout; do
   ln -s "$(command -v "$tool")" "$test_root/bin/$tool"
 done
 
@@ -256,19 +256,34 @@ jq -e --arg hook 'attention-notify.py codex' '
 # Without Polylogue, Sinnix or Sinex on PATH the session-start block is empty.
 test -z "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}')"
 
-mkdir -p "$test_root/repo/.agentctl" "$test_root/repo/src"
-for project in polylogue sinex polylogue_sinex_common; do
-  printf 'id = "%s"\n' "$project" >"$test_root/repo/.agentctl/project.toml"
-  : >"$test_root/repo/flake.nix"
+# The project part follows the nearest descriptor inside the checkout and
+# offers only what it declares, whatever the project is called.
+project_part() {
   PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" \
-    "{\"source\":\"startup\",\"cwd\":\"$test_root/repo/src\"}" |
-    jq -e '.hookSpecificOutput.additionalContext | contains("agentctl job start") and (test("use lint|gen operation|[.]#format";"i") | not)' >/dev/null
-  printf '[operations.lint]\n[operations.gen]\n' >>"$test_root/repo/.agentctl/project.toml"
-  echo 'devShells = { inherit (shells) default format; };' >"$test_root/repo/flake.nix"
-  PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" \
-    "{\"source\":\"startup\",\"cwd\":\"$test_root/repo/src\"}" |
-    jq -e --arg project "$project" '.hookSpecificOutput.additionalContext | contains("Use lint") and contains(".#format") and (contains("gen operation") == ($project == "sinex"))' >/dev/null
+    "{\"source\":\"startup\",\"cwd\":\"$1\"}" | jq -r '.hookSpecificOutput.additionalContext'
+}
+mkdir -p "$test_root/repo/.agentctl" "$test_root/repo/src/deep" "$test_root/repo/nested/src"
+touch "$test_root/repo/nested/.git"
+descriptor="$test_root/repo/.agentctl/project.toml"
+printf 'id = "renamed"\n[operations.focused]\n[operations.compile]\n' >"$descriptor"
+: >"$test_root/repo/flake.nix"
+for directory in "$test_root/repo" "$test_root/repo/src/deep"; do
+  part=$(project_part "$directory")
+  [[ $part == *'agentctl job start'* && $part != *'Use lint'* && $part != *'.#format'* ]]
 done
+# The same facts in another spelling of TOML.
+printf "id='renamed' # moved\n[operations]\nfocused = {exec = ['x']}\ncompile={}\n  lint = { }\n" >"$descriptor"
+echo 'devShells = { inherit (shells) default format; };' >"$test_root/repo/flake.nix"
+part=$(project_part "$test_root/repo/src")
+[[ $part == *'Use lint'* && $part == *'.#format'* ]]
+# Another checkout inside this one, a project without these operations, a
+# descriptor that does not parse and an unknown directory get no advice.
+test -z "$(project_part "$test_root/repo/nested/src")"
+printf 'id = "other"\n[operations.check]\n' >"$descriptor"
+test -z "$(project_part "$test_root/repo")"
+printf 'id = \n[operations.focused]\n[operations.compile]\n' >"$descriptor"
+test -z "$(project_part "$test_root/repo")"
+test -z "$(project_part "$test_root/absent")"
 
 # A hung Sinex status is cut off by its timeout and drops only its part.
 cat >"$test_root/bin/sinexctl" <<EOF

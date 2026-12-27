@@ -2282,6 +2282,48 @@ def test_lost_startup_ack_retains_already_observed_terminal_result(
     assert outcome_of(tmp_path)["outcome"] == "success"
 
 
+@pytest.mark.parametrize("accepted", (True, False))
+def test_a_startup_error_is_a_refusal_only_when_no_unit_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_systemd: FakeSystemd,
+    fake_pueue: FakePueue,
+    accepted: bool,
+) -> None:
+    """The wrapper fails around startup, before or after systemd took the unit.
+
+    A refusal says the command never ran, so it may be launched again. A unit
+    systemd accepted is observed to its own end instead.
+    """
+    launch = write_launch(tmp_path, pool="normal", argv=["sh", "-c", "echo ran"])
+    original = run_module._start_service
+
+    def broken(*args, **kwargs):
+        if accepted:
+            original(*args, **kwargs)
+            fake_systemd.terminal(ExecMainStatus="7", Result="exit-code")
+        else:
+            fake_systemd.show.write_text("LoadState=not-found\n")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(run_module, "_start_service", broken)
+    expected = (7, "failed") if accepted else (REFUSED_EXIT_CODE, "refused")
+    assert main([str(launch)]) == expected[0]
+    assert ("ran" in log_of(tmp_path).splitlines()) is accepted
+    outcome = outcome_of(tmp_path)
+    assert (outcome["exit_code"], outcome["outcome"]) == expected
+    finished = [e for e in events(tmp_path) if e["phase"] == "finished"]
+    assert [e["outcome"] for e in finished] == [expected[1]]
+
+
+def test_a_line_the_disk_refuses_goes_to_the_job_output(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    with open("/dev/full", "ab", buffering=0) as log:
+        run_module._note(log, "killed: out of memory")
+    assert "killed: out of memory" in capfd.readouterr().err
+
+
 def test_startup_default_status_does_not_prove_execution():
     properties = {
         "LoadState": "loaded",

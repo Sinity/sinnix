@@ -12,7 +12,16 @@ from types import SimpleNamespace
 from typing import Callable
 
 import pytest
-from agentctl import artifacts, cli, job_queries, operator_view, pueue, run
+from agentctl import (
+    artifacts,
+    cli,
+    exits,
+    job_commands,
+    job_queries,
+    operator_view,
+    pueue,
+    run,
+)
 from agentctl.config import Config
 from conftest import (
     FakePueue,
@@ -81,7 +90,7 @@ def test_job_start_get_logs_and_wait_round_trip(
         (b'"\xff"', "text", '"\ufffd"'),
         (b"NaN", "text", "NaN"),
         (None, None, None),
-        (b'"' + b"x" * cli.DEFAULT_ARTIFACT_PAGE_BYTES + b'"', None, None),
+        (b'"' + b"x" * job_commands.DEFAULT_ARTIFACT_PAGE_BYTES + b'"', None, None),
     ],
     ids=["json", "null", "malformed", "encoding", "nonfinite", "missing", "large"],
 )
@@ -100,18 +109,18 @@ def test_wait_result_matches_the_bounded_result_view(
     fake_pueue.succeed(1)
     selection = ["1", "--job-id", job_id, "--attempt", "1", "--json"]
 
-    assert cli.main(["job", "wait", *selection, "--result"]) == cli.EXIT_OK
+    assert cli.main(["job", "wait", *selection, "--result"]) == exits.EXIT_OK
     waited = json.loads(capsys.readouterr().out)
-    assert cli.main(["job", "result", *selection]) == cli.EXIT_OK
+    assert cli.main(["job", "result", *selection]) == exits.EXIT_OK
     assert waited == json.loads(capsys.readouterr().out)
     assert (waited["value_format"], waited["value"]) == (value_format, value)
     page = waited["page"]
     assert page["available"] == (payload is not None)
     assert page["complete"] == (value_format is not None)
-    if payload and len(payload) > cli.DEFAULT_ARTIFACT_PAGE_BYTES:
+    if payload and len(payload) > job_commands.DEFAULT_ARTIFACT_PAGE_BYTES:
         assert page["returned_bytes"] == page["next_offset"]
-        assert page["returned_bytes"] == cli.DEFAULT_ARTIFACT_PAGE_BYTES
-        assert cli.main(["job", "wait", *selection[:-1], "--result"]) == cli.EXIT_OK
+        assert page["returned_bytes"] == job_commands.DEFAULT_ARTIFACT_PAGE_BYTES
+        assert cli.main(["job", "wait", *selection[:-1], "--result"]) == exits.EXIT_OK
         assert f"agentctl job result 1 --job-id {job_id} --attempt 1 --json" in (
             capsys.readouterr().out
         )
@@ -160,7 +169,7 @@ def test_wait_result_keeps_the_attempt_and_failure_log_when_a_retry_finishes(
     command = ["job", "wait", "1", "--job-id", job_id, "--result", "--json"]
     if explicit:
         command += ["--attempt", "1"]
-    assert cli.main(command) == cli.EXIT_JOB_NOT_SUCCEEDED
+    assert cli.main(command) == exits.EXIT_JOB_NOT_SUCCEEDED
     output = capsys.readouterr()
     job = json.loads(output.out)
     assert (job["attempt"], job["phase"], job["exit_code"]) == (1, "failed", 7)
@@ -203,7 +212,7 @@ def test_wait_result_projects_only_terminal_output_at_wait_deadline(
         "--json",
     ]
     assert cli.main(command) == (
-        cli.EXIT_OK if terminal else cli.EXIT_JOB_NOT_SUCCEEDED
+        exits.EXIT_OK if terminal else exits.EXIT_JOB_NOT_SUCCEEDED
     )
     result = json.loads(capsys.readouterr().out)
     assert result["attempt"] == 1
@@ -416,7 +425,7 @@ def test_job_snapshot_bounds_terminal_history_without_hiding_active_jobs(
         "terminal": {"total": 80, "returned": 1},
     }
     assert snapshot["omitted"] == {"total": 79, "active": 0, "terminal": 79}
-    assert cli.main(["job", "snapshot", "--limit", "101"]) == cli.EXIT_REFUSED
+    assert cli.main(["job", "snapshot", "--limit", "101"]) == exits.EXIT_REFUSED
     assert "between 1 and 100" in capsys.readouterr().err
 
 
@@ -442,7 +451,7 @@ def test_job_start_with_wait_reports_a_failure_in_the_exit_status(
     fake_pueue.finish_when_waited(1, lambda fake: fake.fail(1, exit_code=3))
     assert (
         cli.main(["job", "start", "fixture", "check", "--wait"])
-        == cli.EXIT_JOB_NOT_SUCCEEDED
+        == exits.EXIT_JOB_NOT_SUCCEEDED
     )
     captured = capsys.readouterr()
     assert json.loads(captured.out)["phase"] == "failed"
@@ -459,9 +468,9 @@ def test_singleton_operation_refuses_a_second_job(
             'description = "Fixture check"\nsingleton = true\n',
         )
     )
-    assert cli.main(["job", "start", "fixture", "check"]) == cli.EXIT_OK
+    assert cli.main(["job", "start", "fixture", "check"]) == exits.EXIT_OK
     capsys.readouterr()
-    assert cli.main(["job", "start", "fixture", "check"]) == cli.EXIT_REFUSED
+    assert cli.main(["job", "start", "fixture", "check"]) == exits.EXIT_REFUSED
     assert "singleton" in capsys.readouterr().err
     assert len(fake_pueue._tasks) == 1
 
@@ -472,7 +481,7 @@ def test_job_start_if_idle_with_wait_reports_failure(
     fake_pueue.finish_when_waited(1, lambda fake: fake.fail(1, exit_code=3))
     assert (
         cli.main(["job", "start", "--if-idle", "fixture", "check", "--wait"])
-        == cli.EXIT_JOB_NOT_SUCCEEDED
+        == exits.EXIT_JOB_NOT_SUCCEEDED
     )
     captured = capsys.readouterr()
     assert json.loads(captured.out)["phase"] == "failed"
@@ -532,28 +541,28 @@ def test_write_verbs_print_json_and_one_summary_line_on_stderr(
 
 def test_exit_codes_are_the_documented_table() -> None:
     assert (
-        cli.EXIT_OK,
-        cli.EXIT_REFUSED,
-        cli.EXIT_USAGE,
-        cli.EXIT_SUBSTRATE,
-        cli.EXIT_JOB_NOT_SUCCEEDED,
+        exits.EXIT_OK,
+        exits.EXIT_REFUSED,
+        exits.EXIT_USAGE,
+        exits.EXIT_SUBSTRATE,
+        exits.EXIT_JOB_NOT_SUCCEEDED,
     ) == (0, 1, 2, 3, 4)
     with pytest.raises(SystemExit) as usage:
         cli.main(["job", "get"])
-    assert usage.value.code == cli.EXIT_USAGE
+    assert usage.value.code == exits.EXIT_USAGE
 
 
 def test_errors_are_one_line_on_stderr_and_a_nonzero_status(
     fake_pueue: FakePueue, cli_config: Config, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["job", "start", "fixture", "missing"]) == cli.EXIT_REFUSED
+    assert cli.main(["job", "start", "fixture", "missing"]) == exits.EXIT_REFUSED
     assert "unknown project operation" in capsys.readouterr().err
-    assert cli.main(["job", "get", "99"]) == cli.EXIT_REFUSED
+    assert cli.main(["job", "get", "99"]) == exits.EXIT_REFUSED
     assert "no task 99" in capsys.readouterr().err
-    assert cli.main(["project", "get", "nowhere"]) == cli.EXIT_REFUSED
+    assert cli.main(["project", "get", "nowhere"]) == exits.EXIT_REFUSED
     assert "nowhere" in capsys.readouterr().err
     fake_pueue.fail_tasks = True
-    assert cli.main(["job", "list"]) == cli.EXIT_SUBSTRATE
+    assert cli.main(["job", "list"]) == exits.EXIT_SUBSTRATE
     assert "fixture pueue status failed" in capsys.readouterr().err
 
 
@@ -581,11 +590,11 @@ def test_project_selector_keeps_the_selected_checkout(
     (nested / ".git").mkdir()
     monkeypatch.chdir(checkout.parent)
 
-    assert cli.main(["--json", "project", "get", str(subdir)]) == cli.EXIT_OK
+    assert cli.main(["--json", "project", "get", str(subdir)]) == exits.EXIT_OK
     assert json.loads(capsys.readouterr().out)["id"] == "fixture"
-    assert cli.main(["project", "get", str(nested)]) == cli.EXIT_REFUSED
+    assert cli.main(["project", "get", str(nested)]) == exits.EXIT_REFUSED
     assert "agentctl project list" in capsys.readouterr().err
-    assert cli.main(["project", "get", "."]) == cli.EXIT_REFUSED
+    assert cli.main(["project", "get", "."]) == exits.EXIT_REFUSED
     assert "agentctl project list" in capsys.readouterr().err
 
 
@@ -598,7 +607,7 @@ def test_worktree_cleanup_refuses_unknown_positional_owner(
     monkeypatch.setattr(
         cli.worktree_cleanup, "clean", lambda *_: pytest.fail("wrong owner cleanup")
     )
-    assert cli.main(["worktree", "clean", "nowhere", "--all"]) == cli.EXIT_REFUSED
+    assert cli.main(["worktree", "clean", "nowhere", "--all"]) == exits.EXIT_REFUSED
     assert (
         "could not resolve an AgentCTL project for nowhere" in capsys.readouterr().err
     )
@@ -782,7 +791,7 @@ def test_follow_tail_process_rss_stays_bounded_on_large_spool(
             env=child_environment(),
             timeout=5,
         )
-        assert duplicate.returncode == cli.EXIT_REFUSED
+        assert duplicate.returncode == exits.EXIT_REFUSED
         assert b"already running" in duplicate.stderr
     finally:
         child.terminate()
@@ -792,7 +801,7 @@ def test_follow_tail_process_rss_stays_bounded_on_large_spool(
 def test_a_missing_spool_is_reported(
     cli_config: Config, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["events", "tail"]) == cli.EXIT_REFUSED
+    assert cli.main(["events", "tail"]) == exits.EXIT_REFUSED
     assert "no event spool" in capsys.readouterr().err
 
 
@@ -847,7 +856,7 @@ def test_an_unknown_operation_is_a_refusal_and_a_key_error_is_not(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert cli.main(["job", "start", "fixture", "nope"]) == cli.EXIT_REFUSED
+    assert cli.main(["job", "start", "fixture", "nope"]) == exits.EXIT_REFUSED
     assert "unknown project operation: fixture.nope" in capsys.readouterr().err
 
     def broken(
@@ -855,7 +864,7 @@ def test_an_unknown_operation_is_a_refusal_and_a_key_error_is_not(
     ) -> list[dict[str, object]]:
         raise KeyError("phase")
 
-    monkeypatch.setattr(cli.job_queries, "list_jobs", broken)
+    monkeypatch.setattr(job_queries, "list_jobs", broken)
     with pytest.raises(KeyError):
         cli.main(["job", "list"])
 
@@ -890,10 +899,10 @@ def test_wait_reports_elapsed_age_after_blocking(
             },
         )
 
-    monkeypatch.setattr(cli.job_queries, "observe_wait", wait)
+    monkeypatch.setattr(job_queries, "observe_wait", wait)
     assert (
         cli.main(["job", "wait", "1", "--job-id", "fixture-job"])
-        == cli.EXIT_JOB_NOT_SUCCEEDED
+        == exits.EXIT_JOB_NOT_SUCCEEDED
     )
     text = capsys.readouterr().out
     assert "(10m) (wait timed out)" in text
@@ -909,7 +918,7 @@ def test_job_wait_honors_explicit_wait_limit(
     expected = 17
     command = ["job", "start", "fixture", "verify_quick"]
     if existing:
-        assert cli.main(command) == cli.EXIT_OK
+        assert cli.main(command) == exits.EXIT_OK
         started = json.loads(capsys.readouterr().out)
         command = [
             "job",
@@ -924,7 +933,7 @@ def test_job_wait_honors_explicit_wait_limit(
         option = "--wait-seconds"
     command.extend([option, str(expected)])
     before = fake_pueue.clock
-    assert cli.main(command + ["--json"]) == cli.EXIT_JOB_NOT_SUCCEEDED
+    assert cli.main(command + ["--json"]) == exits.EXIT_JOB_NOT_SUCCEEDED
     assert json.loads(capsys.readouterr().out)["wait_timed_out"] is True
     assert fake_pueue.clock - before == expected
 
@@ -949,7 +958,7 @@ def test_job_launch_wait_timeout_is_not_success(
                 "1",
             ]
         )
-        == cli.EXIT_JOB_NOT_SUCCEEDED
+        == exits.EXIT_JOB_NOT_SUCCEEDED
     )
     observed = json.loads(capsys.readouterr().out)
     assert observed["wait_timed_out"] is True
@@ -973,7 +982,7 @@ def test_wait_reports_observation_failure(
     if mode == "start":
         command += ["--wait"]
     else:
-        assert cli.main(command) == cli.EXIT_OK
+        assert cli.main(command) == exits.EXIT_OK
         started = json.loads(capsys.readouterr().out)
         command = ["job", "wait", str(started["task_id"])]
         if mode == "wait-result":
@@ -992,7 +1001,7 @@ def test_wait_reports_observation_failure(
             monkeypatch.setattr(pueue, "task", unavailable)
 
     monkeypatch.setattr(pueue, "wait_for_completion", wait)
-    assert cli.main([*command, "--json"]) == cli.EXIT_SUBSTRATE
+    assert cli.main([*command, "--json"]) == exits.EXIT_SUBSTRATE
     assert json.loads(capsys.readouterr().out) == {"error": message}
     assert fake_pueue.killed == []
 
@@ -1006,7 +1015,8 @@ def test_job_launch_wait_success_is_success(
 ) -> None:
     fake_pueue.finish_when_waited(1, lambda fake: fake.succeed(1))
     assert (
-        cli.main(["job", "start", *flags, "fixture", "check", "--wait"]) == cli.EXIT_OK
+        cli.main(["job", "start", *flags, "fixture", "check", "--wait"])
+        == exits.EXIT_OK
     )
     assert json.loads(capsys.readouterr().out)["phase"] == "succeeded"
 
@@ -1033,7 +1043,7 @@ def test_wait_archived_cancellation_retains_job_failure_exit(
                 own["job_id"],
             ]
         )
-        == cli.EXIT_JOB_NOT_SUCCEEDED
+        == exits.EXIT_JOB_NOT_SUCCEEDED
     )
     output = capsys.readouterr()
     observed = json.loads(output.out)
@@ -1055,7 +1065,7 @@ def test_worktree_cleanup_uses_the_selected_project(
     monkeypatch.setattr(cli.worktree_cleanup, "clean", clean)
     target = tmp_path / "completed"
     paths = ["--path", str(target)] if select_path else ["--all", "--idle-days", "3"]
-    assert cli.main(["worktree", "clean", "fixture", "--json", *paths]) == cli.EXIT_OK
+    assert cli.main(["worktree", "clean", "fixture", "--json", *paths]) == exits.EXIT_OK
     assert selected == [
         ("fixture", [target], False, None)
         if select_path
@@ -1067,7 +1077,7 @@ def test_worktree_cleanup_uses_the_selected_project(
 def test_worktree_checkout_only_requires_explicit_paths(capsys):
     with pytest.raises(SystemExit) as error:
         cli.main(["worktree", "clean", "--checkout-only"])
-    assert error.value.code == cli.EXIT_USAGE
+    assert error.value.code == exits.EXIT_USAGE
     assert "--checkout-only requires at least one --path" in capsys.readouterr().err
 
 
@@ -1080,7 +1090,7 @@ def test_worktree_clean_needs_exactly_one_scope(monkeypatch, capsys, words):
     )
     with pytest.raises(SystemExit) as error:
         cli.main(["worktree", "clean", *words])
-    assert error.value.code == cli.EXIT_USAGE
+    assert error.value.code == exits.EXIT_USAGE
     assert "needs either --path CHECKOUT or --all" in capsys.readouterr().err
 
 
@@ -1267,7 +1277,7 @@ def test_job_wait_reports_host_pressure_per_interval_and_the_job_peak(
     monkeypatch.setattr(
         pressure, "unit_memory", lambda unit: units.append(unit) or 812 * 2**20
     )
-    assert cli.main(["job", "start", "fixture", "check"]) == cli.EXIT_OK
+    assert cli.main(["job", "start", "fixture", "check"]) == exits.EXIT_OK
     started = json.loads(capsys.readouterr().out)
     task_id = started["task_id"]
     fake_pueue.running(task_id)
@@ -1305,7 +1315,7 @@ def test_job_wait_reports_host_pressure_per_interval_and_the_job_peak(
         )
     )
     fake_pueue.succeed(task_id)
-    assert cli.main(["job", "wait", str(task_id)]) == cli.EXIT_OK
+    assert cli.main(["job", "wait", str(task_id)]) == exits.EXIT_OK
     assert "peak 640 MiB" in capsys.readouterr().err
 
 
@@ -1349,7 +1359,12 @@ POINTER = "  recorded as run 12; details: direnv exec . cargo xtask why 12\n"
         ("x\n" + POINTER, [], 1, None),
         ("error: broken\n" + "x\n" * 50, ["--limit", "20"], 1, None),
         ("x\n" * 50, [], 1, None),
-        ("x\n" * 50, ["--limit", "4"], 1, "agentctl job wait 1 --job-id JOB --attempt 1"),
+        (
+            "x\n" * 50,
+            ["--limit", "4"],
+            1,
+            "agentctl job wait 1 --job-id JOB --attempt 1",
+        ),
         ("killed\n", [], 137, "agentctl job wait 1 --job-id JOB --attempt 1"),
         # A log cannot put its own command in the hint.
         (

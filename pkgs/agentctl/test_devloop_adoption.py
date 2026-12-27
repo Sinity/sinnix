@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 import pytest
 from agentctl import devloop as flow
 from agentctl import devloop_adoption as use
+from agentctl import devloop_sources as readers
+from agentctl import devloop_store as store
 from agentctl import pressure
 
 NOW = 1_000_000.0
@@ -28,14 +30,14 @@ def state(tmp_path, monkeypatch):
 def db(tmp_path):
     con = sqlite3.connect(tmp_path / "index.sqlite")
     con.row_factory = sqlite3.Row
-    con.executescript(flow.SCHEMA)
+    con.executescript(store.SCHEMA)
     yield con
     con.close()
 
 
 def job(db, name, started, status, session="s", project="sinex", seconds=10, tree=None):
     task = int(name[1:])
-    flow.put(
+    store.put(
         db,
         f"job:{name}:1",
         "agent",
@@ -51,7 +53,7 @@ def job(db, name, started, status, session="s", project="sinex", seconds=10, tre
         session=session,
     )
     if tree:
-        flow.put(
+        store.put(
             db,
             f"devkit:{task}",
             "devkit",
@@ -381,7 +383,7 @@ def test_inline_reads_leave_typed_receipts(state, db, capsys):
     index = state / "state/devloop/history.sqlite"
     index.parent.mkdir(parents=True)
     with sqlite3.connect(index) as con:
-        con.executescript(flow.SCHEMA)
+        con.executescript(store.SCHEMA)
         job(con, "j7", 0, "failed")
     assert flow.public_main(["profile", "--task", "7"]) == 0
     assert flow.public_main(["profile", "--job", "typed-secret"]) == 2
@@ -400,7 +402,7 @@ def test_inline_reads_leave_typed_receipts(state, db, capsys):
     ]
     assert got[1]["error"] == "UnknownRun"
     assert os.stat(use.receipts_path()).st_mode & 0o77 == 0
-    flow.refresh(db, [use.receipts_path()])
+    readers.refresh(db, [use.receipts_path()])
     assert db.execute("select count(*) from reads where session='s'").fetchone()[0] == 3
 
 

@@ -34,7 +34,7 @@ agentctl start polylogue scout --interactive --harness codex
 ```
 
 Replace the project ID with a checkout path for intentional isolation. One `--brief` alone can specify a
-bounded outcome. `--model` overrides the harness default. Choose capability by
+bounded outcome. `--model` and `--effort` override the harness defaults. Choose capability by
 the judgment required, following the current Model selection section in the
 shared operator instructions. Set the model and supported reasoning effort
 explicitly for substantive dispatches, including audit-only assignments.

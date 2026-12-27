@@ -876,6 +876,92 @@ def _run_bare(
     return (Outcome.SUCCESS, 0) if status == 0 else (Outcome.FAILED, status)
 
 
+def _run_service(
+    command: Sequence[str],
+    unit: str,
+    marker: Path,
+    attempt: int,
+    scratch_owner: _Scratch,
+    log: Any,
+) -> tuple[Outcome, int, dict[str, str]]:
+    """Run the job's unit and say how it ended, releasing it afterwards.
+
+    Raises OSError only when systemd knows no such unit, so the caller can
+    refuse the job: its command never ran.
+    """
+    # Acceptance can precede a lost startup acknowledgement.
+    scratch_owner.unit = unit
+    try:
+        client = _start_service(command, marker, attempt, log)
+        if client is None:
+            return Outcome.CANCELLED, CANCELLED_EXIT_CODE, {}
+        return_code = client.returncode
+    except OSError as error:
+        if _unit_is_absent(_unit_snapshot(unit) or {}):
+            raise
+        return_code = 1
+        _note(log, f"startup of {unit} was not confirmed: {error}")
+    properties = _wait_for_unit(unit) if return_code == 0 else _unit_snapshot(unit)
+    if return_code != 0 and (
+        properties is None
+        or not properties.get("LoadState")
+        or (
+            properties.get("LoadState") == "loaded"
+            and not _unit_is_terminal(properties)
+        )
+    ):
+        # An acknowledgement can be lost after acceptance.
+        # Observe that unit; never resubmit its payload.
+        properties = _wait_for_unit(unit)
+    outcome, status = _classify(_marker_targets(marker, attempt), properties)
+    # Capture terminal status before releasing this unit.
+    # Stop also ends retained verifier descendants.
+    release_error = scratch_owner.release_unit()
+    if release_error is not None:
+        _note(log, f"could not stop {unit}: {release_error}")
+        outcome, status = Outcome.VANISHED, VANISHED_EXIT_CODE
+    elif outcome is Outcome.VANISHED:
+        _note(
+            log,
+            f"unit {unit} vanished (rc {return_code}): systemd no longer "
+            "knows it, as after a stop from outside the job",
+        )
+    elif outcome is Outcome.FAILED and _stopped_from_outside(properties):
+        _note(log, f"failed: unit {unit} was {STOPPED_FROM_OUTSIDE}")
+    return outcome, status, properties or {}
+
+
+def _note(log: Any, message: str) -> None:
+    """Add the wrapper's own line to the log; a full disk must not hide a result."""
+    try:
+        log.write((message + "\n").encode())
+        log.flush()
+    except OSError as error:
+        print(f"agentctl: {message} (log: {error})", file=sys.stderr)
+
+
+def _measurements(properties: Mapping[str, str]) -> dict[str, int]:
+    """What the unit used, from the terminal snapshot taken before its stop.
+
+    The final journal message can count only the stop hook's cgroup.
+    """
+    used = {}
+    for prop, field in (
+        ("CPUUsageNSec", "cpu_usage_nsec"),
+        ("IOReadBytes", "io_read_bytes"),
+        ("IOWriteBytes", "io_write_bytes"),
+    ):
+        value = properties.get(prop, "")
+        if value.isdigit() and int(value) < 2**64 - 1:
+            used[field] = int(value)
+    peak = properties.get("MemoryPeak", "")
+    if peak.isdigit():
+        # Page cache included, as the kernel counts it: what this run's unit
+        # held at most.
+        used["memory_peak_mib"] = int(peak) // (1024 * 1024)
+    return used
+
+
 def _mask_logs(paths: Sequence[Path], values: tuple[bytes, ...]) -> None:
     """Replace secret values a command printed, once nothing writes the logs.
 
@@ -1057,7 +1143,24 @@ def _run(
         if launch.get(key):
             event[key] = launch[key]
 
-    def publish_outcome(record: Mapping[str, Any]) -> None:
+    scratch_dir = Path(launch["scratch"]["path"])
+
+    def finish(record: dict[str, Any], *, error: str | None = None) -> int:
+        """Publish this attempt's one result; every way out of the job ends here.
+
+        `error` is a failure to stop the unit that came before the scratch
+        directory; otherwise the cleanup here says what it could not remove.
+        """
+        error = error or scratch_owner.cleanup()
+        if error is not None:
+            if scratch_owner.created:
+                record["scratch"] = {"path": str(scratch_dir), "cleanup_error": error}
+            else:
+                record["unit_error"] = error
+        record = {"attempt": launch["attempt"], **record}
+        request = artifacts.cancellation(declared_log_path, launch["attempt"])
+        if request:
+            record["cancellation"] = request
         # Inventories stay with the attempt owner. The finish event references
         # the exact published bytes, never the mutable latest-attempt alias.
         payload = json.dumps(record, sort_keys=True).encode()
@@ -1076,30 +1179,17 @@ def _run(
                 },
             },
         )
+        return record["exit_code"]
 
-    def refused(*, scratch_error: str | None = None) -> int:
-        record: dict[str, Any] = {
-            "outcome": "refused",
-            "exit_code": REFUSED_EXIT_CODE,
-            "attempt": launch["attempt"],
-        }
+    def refused(reason: str, *, error: str | None = None) -> int:
+        """End a job whose command never ran."""
+        with open(log_path, "ab") as log:
+            _note(log, reason)
+        record = {"outcome": "refused", "exit_code": REFUSED_EXIT_CODE}
         if scratch_owner.unit is not None:
             record["unit"] = scratch_owner.unit
-        if scratch_error is not None:
-            if not scratch_owner.created:
-                record["unit_error"] = scratch_error
-            else:
-                record["scratch"] = {
-                    "path": str(scratch_dir),
-                    "cleanup_error": scratch_error,
-                }
-        request = artifacts.cancellation(declared_log_path, launch["attempt"])
-        if request:
-            record["cancellation"] = request
-        publish_outcome(record)
-        return REFUSED_EXIT_CODE
+        return finish(record, error=error)
 
-    scratch_dir = Path(launch["scratch"]["path"])
     pool = unit_pool(os.environ.get("PUEUE_GROUP")) or unit_pool(launch.get("pool"))
     unit = unit_for(launch_input, pool) if pool else None
     daemon = pueue.daemon_tag()
@@ -1114,18 +1204,13 @@ def _run(
                 scratch_owner.unit = unit
                 error = scratch_owner.release_unit()
                 if error is not None:
-                    log_path.write_text(f"could not stop previous unit {unit}\n")
-                    return refused(scratch_error=error)
+                    return refused(f"could not stop previous unit {unit}", error=error)
     if launch.get("source_error"):
-        log_path.write_text(
-            f"could not check out the source snapshot: {launch['source_error']}\n"
+        return refused(
+            f"could not check out the source snapshot: {launch['source_error']}"
         )
-        return refused()
     if not Path(launch["working_directory"]).is_dir():
-        log_path.write_text(
-            f"working directory is gone: {launch['working_directory']}\n"
-        )
-        return refused()
+        return refused(f"working directory is gone: {launch['working_directory']}")
     cached = bool(launch.get("source_snapshot")) or (
         launch.get("tree_receipt") is not None
         and launch.get("environment_receipt") is not None
@@ -1140,10 +1225,7 @@ def _run(
         # An earlier attempt of this job made exactly this directory, and that
         # attempt's unit has just been stopped above: the scratch dies with it.
         if (error := remove_scratch(scratch_dir)) is not None:
-            log_path.write_text(
-                f"could not remove the earlier attempt's scratch: {error}\n"
-            )
-            return refused()
+            return refused(f"could not remove the earlier attempt's scratch: {error}")
     try:
         scratch_dir.parent.mkdir(parents=True, exist_ok=True)
         # Existing material has not been created by this attempt. Never
@@ -1163,8 +1245,7 @@ def _run(
             mode=0o600,
         )
     except OSError as error:
-        log_path.write_text(f"could not create the scratch directory: {error}\n")
-        return refused()
+        return refused(f"could not create the scratch directory: {error}")
 
     # Pass the queue identity to the command so nested calls know they are workers.
     environment = dict(launch["environment"])
@@ -1225,8 +1306,7 @@ def _run(
         try:
             assignments.prepare(assignment_dir, launch["assignments"])
         except OSError as error:
-            log_path.write_text(f"could not prepare the assignment record: {error}\n")
-            return refused(scratch_error=scratch_owner.cleanup())
+            return refused(f"could not prepare the assignment record: {error}")
         environment[assignments.ENVIRONMENT_VARIABLE] = str(assignment_dir)
     if launch.get("artifact") and launch.get("source_snapshot"):
         environment["AGENTCTL_BUILD_TREE"] = launch["source_snapshot"]["tree"]
@@ -1248,7 +1328,8 @@ def _run(
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
     with (
-        open(log_path, "ab") as log,
+        # Unbuffered: a line the disk refuses must not fail again at the close.
+        open(log_path, "ab", buffering=0) as log,
         open(stdout_path, "ab") as stdout,
     ):
         admitted = admission.admitted
@@ -1262,10 +1343,7 @@ def _run(
             outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
         else:
             if executable is None:
-                log.write(
-                    f"could not start the command: {argv[0]} not found\n".encode()
-                )
-                return refused(scratch_error=scratch_owner.cleanup())
+                return refused(f"could not start the command: {argv[0]} not found")
             argv[0] = executable
             append_event(spool_path, {**event, "phase": "started"})
             started = time.monotonic()
@@ -1290,74 +1368,20 @@ def _run(
                         stdout=stdout_path,
                         log_path=log_path,
                     )
-                    # Acceptance can precede a lost startup acknowledgement.
-                    scratch_owner.unit = unit
-                    client = _start_service(
-                        command,
-                        marker,
-                        launch["attempt"],
-                        log,
+                    outcome, status, properties = _run_service(
+                        command, unit, marker, launch["attempt"], scratch_owner, log
                     )
-                    if client is None:
-                        outcome, status = Outcome.CANCELLED, CANCELLED_EXIT_CODE
-                    else:
-                        return_code = client.returncode
-                        if return_code == 0:
-                            properties = _wait_for_unit(unit)
-                        else:
-                            properties = _unit_snapshot(unit)
-                            if (
-                                properties is None
-                                or not properties.get("LoadState")
-                                or (
-                                    properties.get("LoadState") == "loaded"
-                                    and not _unit_is_terminal(properties)
-                                )
-                            ):
-                                # An acknowledgement can be lost after acceptance.
-                                # Observe that unit; never resubmit its payload.
-                                properties = _wait_for_unit(unit)
-                        outcome, status = _classify(
-                            _marker_targets(marker, launch["attempt"]),
-                            properties,
-                        )
-                        # Capture terminal status before releasing this unit.
-                        # Stop also ends retained verifier descendants.
-                        release_error = scratch_owner.release_unit()
-                        if release_error is not None:
-                            log.write(
-                                f"could not stop {unit}: {release_error}\n".encode()
-                            )
-                            outcome, status = (
-                                Outcome.VANISHED,
-                                VANISHED_EXIT_CODE,
-                            )
-                        elif outcome is Outcome.VANISHED:
-                            log.write(
-                                f"unit {unit} vanished (rc {return_code}): systemd no "
-                                "longer knows it, as after a stop from outside the job\n".encode()
-                            )
-                        elif (
-                            outcome is Outcome.FAILED
-                            and properties
-                            and _stopped_from_outside(properties)
-                        ):
-                            log.write(
-                                f"failed: unit {unit} was {STOPPED_FROM_OUTSIDE}\n".encode()
-                            )
             except OSError as error:
-                action = "control" if scratch_owner.unit is not None else "start"
-                log.write(f"could not {action} the command: {error}\n".encode())
-                return refused(scratch_error=scratch_owner.cleanup())
+                return refused(f"could not start the command: {error}")
             if outcome is Outcome.OUT_OF_MEMORY:
-                log.write(b"killed: out of memory (docs/resource-control.md)\n")
+                _note(log, "killed: out of memory (docs/resource-control.md)")
             if outcome is Outcome.TIMEOUT:
-                message = (
-                    f"timed out after {launch['timeout_seconds']} seconds\n"
+                _note(
+                    log,
+                    f"timed out after {launch['timeout_seconds']} seconds"
                     if unit is None or pool is None
-                    else "unit runtime deadline expired\n"
+                    else "unit runtime deadline expired",
                 )
-                log.write(message.encode())
     with (_attempt_root_for_marker(marker) / ".allocation.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if _marker_targets(marker, launch["attempt"]):
@@ -1396,12 +1420,11 @@ def _run(
                 )
 
     record: dict[str, Any] = {
-        "attempt": launch["attempt"],
         "outcome": outcome.value,
         "exit_code": status,
         "unit": unit,
         "pool": pool,
-        "systemd_result": properties.get("Result") if properties is not None else None,
+        "systemd_result": properties.get("Result"),
     }
     if started is not None:
         record["duration_seconds"] = round(time.monotonic() - started, 6)
@@ -1418,25 +1441,11 @@ def _run(
         for name, total in _pressure().items()
         if name in pressure and total >= pressure[name]
     }
-    if outcome is Outcome.FAILED and properties and _stopped_from_outside(properties):
+    if outcome is Outcome.FAILED and _stopped_from_outside(properties):
         record["reason"] = STOPPED_FROM_OUTSIDE
     if reconciliation is not None:
         record["assignments"] = reconciliation
-    # Use the terminal snapshot taken before stopping the retained unit.
-    # The final journal message can count only the stop hook's cgroup.
-    for prop, field in (
-        ("CPUUsageNSec", "cpu_usage_nsec"),
-        ("IOReadBytes", "io_read_bytes"),
-        ("IOWriteBytes", "io_write_bytes"),
-    ):
-        value = (properties or {}).get(prop, "")
-        if value.isdigit() and int(value) < 2**64 - 1:
-            record[field] = int(value)
-    peak = (properties or {}).get("MemoryPeak", "")
-    if peak.isdigit():
-        # Page cache included, as the kernel counts it: what this run's unit
-        # held at most.
-        record["memory_peak_mib"] = int(peak) // (1024 * 1024)
+    record.update(_measurements(properties))
     if start_git is not None:
         end_git = git_observation(Path(launch["working_directory"]))
         record["execution_receipt"] = execution_receipt(
@@ -1449,21 +1458,12 @@ def _run(
         }
     if outcome is Outcome.SUCCESS and launch.get("artifact") and result_path:
         if record.get("execution_receipt", {}).get("binding") != "snapshot":
-            status = INCOMPLETE_EXIT_CODE
             record.update(
-                outcome="incomplete", exit_code=status, reason="build tree changed"
+                outcome=Outcome.INCOMPLETE.value,
+                exit_code=INCOMPLETE_EXIT_CODE,
+                reason="build tree changed",
             )
-    request = artifacts.cancellation(declared_log_path, launch["attempt"])
-    if request:
-        record["cancellation"] = request
-    cleanup_error = scratch_owner.cleanup()
-    if cleanup_error is not None:
-        record["scratch"] = {
-            "path": str(scratch_dir),
-            "cleanup_error": cleanup_error,
-        }
-    publish_outcome(record)
-    return status
+    return finish(record)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

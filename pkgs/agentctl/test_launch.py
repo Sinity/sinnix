@@ -2261,6 +2261,45 @@ def test_singleton_keyed_replay_returns_its_job_before_admission(
     assert again["job_id"] == first["job_id"] and again["reused"] is True
 
 
+def test_a_keyed_request_skipped_while_busy_leaves_its_key_unused(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    project = load_project_adapter(project_root)
+    operation = project.operation("check")
+    busy = launch.start_operation(config, project, operation)
+    skipped = launch.start_operation(
+        config, project, operation, idempotency_key="k", if_idle=True
+    )
+    assert skipped["active"] == [busy["task_id"]]
+    started = launch.start_operation(config, project, operation, idempotency_key="k")
+    assert started["task_id"] != busy["task_id"]
+    assert len(fake_pueue._tasks) == 2
+
+
+def test_concurrent_starts_with_one_key_submit_once(
+    fake_pueue: FakePueue, config: Config, project_root: Path
+) -> None:
+    project = load_project_adapter(project_root)
+    operation = project.operation("check")
+    barrier = threading.Barrier(4)
+    results: list[dict[str, object]] = []
+
+    def contender() -> None:
+        barrier.wait(10)
+        results.append(
+            launch.start_operation(config, project, operation, idempotency_key="k")
+        )
+
+    racers = [threading.Thread(target=contender) for _ in range(4)]
+    for racer in racers:
+        racer.start()
+    for racer in racers:
+        racer.join(10)
+    assert len(results) == 4
+    assert len({row["job_id"] for row in results}) == 1
+    assert len(fake_pueue._tasks) == 1
+
+
 def test_concurrent_singleton_starts_admit_one(
     fake_pueue: FakePueue,
     config: Config,

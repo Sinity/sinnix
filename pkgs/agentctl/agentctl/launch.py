@@ -698,7 +698,8 @@ def start_operation(
             raise job_queries.JobError("unknown timing mode")
     if snapshot:
         operation = replace(operation, source="snapshot")
-    if idempotency_key is None:
+
+    def submit(request_digest: str | None = None) -> dict[str, Any]:
         with _admission(config, project, operation, if_idle=if_idle) as skipped:
             if skipped is not None:
                 return skipped
@@ -711,10 +712,15 @@ def start_operation(
                 unit_limits=limits,
                 timing=timing,
                 binding=binding,
+                idempotency_key=idempotency_key,
+                request_digest=request_digest,
                 fresh=fresh,
                 priority=priority,
                 assignments=assignments,
             )
+
+    if idempotency_key is None:
+        return submit()
     job_id = _idempotent_job_id(idempotency_key)
     config.inputs_dir.mkdir(parents=True, exist_ok=True)
     fingerprint = hashlib.sha256(
@@ -748,23 +754,7 @@ def start_operation(
         existing = lookup_operation_request(config, idempotency_key)
         if existing is not None:
             return existing
-        with _admission(config, project, operation, if_idle=if_idle) as skipped:
-            if skipped is not None:
-                return skipped
-            return _start_operation(
-                config,
-                project,
-                operation,
-                workspace=workspace,
-                extra_argv=extra_argv,
-                unit_limits=limits,
-                timing=timing,
-                binding=binding,
-                idempotency_key=idempotency_key,
-                request_digest=fingerprint,
-                priority=priority,
-                assignments=assignments,
-            )
+        return submit(fingerprint)
 
 
 def _label_lock(config: Config, label: str) -> Path:
