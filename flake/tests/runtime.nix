@@ -510,6 +510,10 @@ in
               message = "LiteLLM must not unconditionally start the Ollama GPU backend; model backends activate independently";
             }
             {
+              assertion = config.services.litellm.settings.general_settings.disable_model_info_refresh or false;
+              message = "LiteLLM must not ask its backends for their models by itself; a connection starts a GPU backend";
+            }
+            {
               # LiteLLM refuses to start without a master key. A changed secret
               # name or credential leaves the proxy or Open WebUI without it.
               assertion =

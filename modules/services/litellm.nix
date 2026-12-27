@@ -89,6 +89,10 @@ mkServiceModule {
             # superset of what Ollama accepts).
             drop_params = true;
           };
+          # At start and every five minutes LiteLLM would ask each OpenAI-style
+          # backend for its models. A connection starts a socket-activated one, so
+          # that loads GPU models nobody asked for.
+          general_settings.disable_model_info_refresh = true;
         };
       };
 
