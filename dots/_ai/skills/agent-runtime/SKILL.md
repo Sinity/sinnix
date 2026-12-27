@@ -47,18 +47,17 @@ real check failure from the receipt instead of sleeping and resubmitting.
 | Is it queued, held or running? | `agentctl job get N`, and `agentctl job snapshot` for the reason. `queue` is time in the pool, `waited` is admission (a measurement or a verification checkout), `runtime` is the command. Only `runtime` says anything about the change. |
 | Did this test fail before, or is it flaky? | `cargo xtask history first-failing BINARY TEST` and `history intermittent`, with the checkouts below |
 | Which stage took the time, and what ran beside it? | `devloop profile --task N`, or `profile devkit:RUN` for the stages of one xtask run |
-| Is it slower than before? | `devloop trend devkit:RUN`. It compares earlier successes with the same arguments. `n: 0` means no comparable run, not no regression, and a duration above p90 is a candidate to check, not a finding. |
+| Is it slower than before? | `devloop trend --task N`, or `trend devkit:RUN`. It compares earlier successes with the same arguments. `n: 0` means no comparable run, not no regression, and a duration above p90 is a candidate to check, not a finding. |
 
 `devloop` above is a read of a local index that needs no queue:
 
 ```sh
-devloop() { python3 "$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py" "$@"; }
+devloop() { python3 "$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py" --agent "$@"; }
 ```
 
-If it does not know the run, call `devloop refresh` once. Its output names the
-next commands to run; as queued jobs with `--wait` those print only a verdict,
-and `agentctl job logs` has the answer. Read `flags` before drawing a
-conclusion. [Private timings](../../../../docs/agentctl.md#private-development-timings)
+Each answer is one JSON document: `ok`, `rows` or `error`, and the `next`
+commands to run. If it does not know the run, call `devloop refresh` once.
+Read `flags` before drawing a conclusion. [Private timings](../../../../docs/agentctl.md#private-development-timings)
 explains the fields.
 
 Rerun only what failed, with the same package and target:
