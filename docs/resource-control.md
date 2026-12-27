@@ -8,10 +8,17 @@ An operation can also declare [unit properties](agentctl.md).
 index sizes DuckDB from its operations' declared `MemoryMax`
 ([filesystem index](filesystem-index.md)).
 
+## Who holds the memory
+
+`sinnix resources` prints two tables that add up: what RAM holds, and which
+programs hold the memory, in RAM and in swap, with the change over the last
+24 hours. Each program is counted once. The collector records the same owners
+every ten seconds; `machine_telemetry/ledger.py` names them.
+
 ## Compare resource use since boot
 
-Run `sinnix resources` and then, for example, `sinnix resources --owner user.agent`
-to compare one owner's memory composition. From a checkout before activation use
+Run `sinnix resources --detail` and then, for example,
+`sinnix resources --owner user.agent` to compare one owner's memory composition. From a checkout before activation use
 `PYTHONPATH=pkgs/machine-telemetry:pkgs/sinnix-lib python3 -B -m machine_telemetry.resources`.
 
 The report reads the collector's active and sealed files under its shared

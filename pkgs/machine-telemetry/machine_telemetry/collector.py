@@ -31,7 +31,7 @@ from sinnix_lib.procfs import (
 from sinnix_lib.systemd import show_units, show_units_as_user
 from sinnix_lib.values import float_or_none, int_or_none, read_text
 
-from machine_telemetry import capacity as filesystem_capacity
+from machine_telemetry import capacity as filesystem_capacity, ledger
 
 # Sampling cadence and probe targets. One host runs this collector and nothing
 # ever tuned these per host, so they are constants rather than options.
@@ -2686,7 +2686,8 @@ def collect(args: argparse.Namespace) -> int:
                     conn,
                     cgroup_memory_samples(
                         observed_at, args.host, boot_id, cgroup_specs
-                    ),
+                    )
+                    + ledger.samples(observed_at, args.host, boot_id),
                 )
                 next_service = sample_start + SERVICE_INTERVAL_SEC
             if sample_start >= next_capacity:

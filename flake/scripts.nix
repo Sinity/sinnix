@@ -73,7 +73,7 @@ let
       owner = "pkgs/sinnix-backup";
     };
     sinnix-resources = {
-      description = "Compare settled boot, recent and live memory, work, pressure and OOMs by cgroup";
+      description = "Show who holds this machine's memory and what grew since yesterday; --detail compares load, stalls and reclaim since boot";
       package = externalPackages.machine-telemetry;
       runtimeInputs = [ ];
       owner = "pkgs/machine-telemetry";

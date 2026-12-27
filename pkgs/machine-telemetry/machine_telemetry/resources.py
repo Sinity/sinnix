@@ -1,4 +1,4 @@
-"""Read-only, same-boot resource comparison for the local machine."""
+"""Who holds this machine's memory, and with --detail what each owner is doing."""
 
 import argparse
 import os
@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import median
 
 from sinnix_lib.values import read_text
-from . import collector, segments
+from . import collector, ledger, segments
 
 DATABASE = Path("/realm/state/machine-telemetry/telemetry.sqlite")
 MIB = 1024**2
@@ -239,7 +239,18 @@ def main():
         "--owner",
         help="show memory composition across windows for one owner listed by the summary",
     )
+    parser.add_argument(
+        "--detail",
+        action="store_true",
+        help="compare load, stalls, reclaim and nested owners with this boot's start",
+    )
     args = parser.parse_args()
+    if not (args.detail or args.owner):
+        try:
+            print(ledger.report(DATABASE, time.time()))
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            parser.exit(1, f"Telemetry unavailable: {error}\n")
+        return
     boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     now = time.time()
     boot = now - time.clock_gettime(time.CLOCK_BOOTTIME)

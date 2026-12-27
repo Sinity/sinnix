@@ -171,8 +171,8 @@ state in notes, wrappers or registries.
   Use Polylogue to read sessions and communicate with agents; use native
   transcripts when necessary. Cross-source evidence belongs to Sinex and the
   still-needed Lynchpin sources. Host observations live in native telemetry
-  and `/realm/activity/`. Use `sinnix resources` for boot-relative memory,
-  owner activity, stalls and OOM scope (source invocation in Sinnix's
+  and `/realm/activity/`. Use `sinnix resources` for who holds memory
+  and what grew in a day, `--detail` for load, stalls and OOM scope (source invocation in Sinnix's
   `docs/resource-control.md`). The operator's raw log is
   `/realm/personal/journal/raw-log.md`.
 - For visual or interaction work, consult `desktop-control` and default to
