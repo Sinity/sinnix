@@ -1,10 +1,11 @@
+import errno
 import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from decisions import Queue, keep_default, matches_scope
+from decisions import Queue, identity, keep_default, matches_scope, rename
 
 
 class ReviewTest(unittest.TestCase):
@@ -121,6 +122,35 @@ class ReviewTest(unittest.TestCase):
             self.q.decide(self.r, "Accept")
         self.assertEqual(self.dst.read_bytes(), b"occupied")
         self.assertEqual(self.src.read_bytes(), b"original")
+
+    def test_source_swapped_for_a_symlink(self):
+        real = self.root / "elsewhere"
+        self.src.rename(real)
+        self.src.symlink_to(real)
+        with self.assertRaisesRegex(ValueError, "Not a regular file"):
+            self.q.decide(self.r, "Accept")
+        self.assertEqual(real.read_bytes(), b"original")
+        self.assertFalse(self.dst.exists())
+
+    def test_other_filesystem_is_refused_not_copied(self):
+        shm = Path("/dev/shm")
+        if not shm.is_dir() or shm.stat().st_dev == self.root.stat().st_dev:
+            self.skipTest("needs a second filesystem")
+        away = tempfile.TemporaryDirectory(dir=shm)
+        self.addCleanup(away.cleanup)
+        target = Path(away.name) / "dest"
+        self.file.write_text(
+            json.dumps(self.row | {"revision": "2", "destination": str(target)})
+        )
+        self.q.reload()
+        with self.assertRaisesRegex(ValueError, "source filesystem"):
+            self.q.decide(self.q.rows[0], "Accept")
+        # The move itself also refuses, should a mount change after the preview.
+        with self.assertRaises(OSError) as refused:
+            rename(self.src, target, identity(self.src.lstat()))
+        self.assertEqual(refused.exception.errno, errno.EXDEV)
+        self.assertEqual(self.src.read_bytes(), b"original")
+        self.assertFalse(target.exists())
 
     def test_stale(self):
         self.src.write_bytes(b"changed")

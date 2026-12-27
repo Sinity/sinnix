@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 
 import pytest
 from sinnix_lib.process import Result
@@ -114,6 +115,37 @@ def test_systemd_offline_returns_empty() -> None:
     row = systemd.unit_row("x.service", "system", {"ActiveState": "active"})
     assert row["unit"] == "x.service"
     assert row["active_state"] == "active"
+
+
+@pytest.mark.parametrize("collect", ["units", "slices"])
+def test_an_unanswering_manager_leaves_its_units_unknown(monkeypatch, collect) -> None:
+    def show(units, *, user, properties, timeout):
+        if user:
+            raise subprocess.TimeoutExpired("systemctl", timeout)
+        # The system manager answers for one of its two units.
+        return {units[0]: {"Id": units[0], "LoadState": "loaded"}}
+
+    monkeypatch.setattr(systemd, "show_units", show)
+    names = {"system": ["b.unit", "a.unit"], "user": ["noctalia.service"]}
+    monkeypatch.setattr(systemd, "managed_units", names.get)
+    monkeypatch.setattr(
+        systemd,
+        "observed_slices",
+        lambda: [(manager, unit) for manager, units in names.items() for unit in units],
+    )
+    monkeypatch.setattr(systemd, "collect_noctalia_health", lambda: {"status": "x"})
+    collector = {
+        "units": systemd.collect_systemd_units,
+        "slices": systemd.collect_resource_slices,
+    }[collect]
+    assert [
+        (row["manager"], row["unit"], row["load_state"], row["health"])
+        for row in collector(offline=False)
+    ] == [
+        ("system", "b.unit", "loaded", None),
+        ("system", "a.unit", "unknown", None),
+        ("user", "noctalia.service", "unknown", {"status": "x"}),
+    ]
 
 
 def test_systemd_collectors_batch_each_manager(monkeypatch) -> None:

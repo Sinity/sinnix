@@ -1,5 +1,4 @@
 import json
-import runpy
 import stat
 import subprocess
 import sys
@@ -7,10 +6,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+from sinnix_fs import catalog_page
 
-MODULE = runpy.run_path(
-    str(Path(__import__("sinnix_fs.catalog", fromlist=["__file__"]).__file__))
-)
 TEMPLATE = '<html data-accent=""><head><title>Example</title></head><body><script>/* shared controls */</script></body></html>'
 
 
@@ -47,7 +44,7 @@ def test_descriptions_are_text_and_embedded_data_round_trips(tmp_path):
         "relations": [],
     }
     catalog = {"schema_version": 1, "updated_at": "2026-01-01", "assets": [asset]}
-    page = MODULE["render"](
+    page = catalog_page.render(
         catalog, tmp_path / "catalog.json", TEMPLATE, "render example"
     )
     assert "<img src=x" not in page
@@ -73,7 +70,9 @@ def test_dangling_relationship_is_not_rendered_as_valid(tmp_path):
         "assets": [{"id": "sample", "relations": [{"target_id": "missing"}]}],
     }
     with pytest.raises(ValueError, match="dangling relation"):
-        MODULE["render"](catalog, tmp_path / "catalog.json", TEMPLATE, "render example")
+        catalog_page.render(
+            catalog, tmp_path / "catalog.json", TEMPLATE, "render example"
+        )
 
 
 def test_cli_publishes_private_report(tmp_path):
@@ -139,7 +138,7 @@ def test_collection_facets_coverage_and_proposals_are_visible(tmp_path):
             }
         ],
     }
-    page = MODULE["render"](
+    page = catalog_page.render(
         {"schema_version": 1, "updated_at": "2026-01-01", "assets": [asset]},
         tmp_path / "catalog.json",
         TEMPLATE,
@@ -197,7 +196,7 @@ def enriched_asset(tmp_path):
 
 def test_enrichment_is_readable_outside_the_raw_json(tmp_path):
     asset = enriched_asset(tmp_path)
-    fragment = MODULE["render_enrichment"](asset)
+    fragment = catalog_page.render_enrichment(asset)
     assert "<pre" not in fragment and "<script" not in fragment
     assert "Useful for finding" in fragment
     assert fragment.count("Where is the source argument?") == 1
@@ -224,7 +223,7 @@ def test_enrichment_escapes_every_annotation_including_locators(tmp_path):
         "source_sha256": bad,
     }
     e["limitations"] = [bad]
-    fragment = MODULE["render_enrichment"](asset)
+    fragment = catalog_page.render_enrichment(asset)
     assert "<img " not in fragment and "</script>" not in fragment
     assert 'href="javascript:' not in fragment
     assert "&lt;img" in fragment and "Evidence locator:" in fragment
@@ -239,7 +238,7 @@ def test_rendering_does_not_open_or_stat_evidence_files(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "open", forbidden)
     monkeypatch.setattr(Path, "stat", forbidden)
     monkeypatch.setattr(Path, "exists", forbidden)
-    fragment = MODULE["render_enrichment"](asset)
+    fragment = catalog_page.render_enrichment(asset)
     assert "evidence.json" in fragment and "a" * 64 in fragment
 
 
@@ -255,7 +254,7 @@ def test_unknown_enrichment_shape_survives_roundtrip(tmp_path):
     }
     catalog = {"schema_version": 1, "updated_at": "2026-01-01", "assets": [asset]}
     original = copy.deepcopy(catalog)
-    page = MODULE["render"](catalog, tmp_path / "catalog.json", TEMPLATE, "render")
+    page = catalog_page.render(catalog, tmp_path / "catalog.json", TEMPLATE, "render")
     parser = ScriptCollector()
     parser.feed(page)
     embedded = next(
@@ -270,7 +269,7 @@ def test_unknown_enrichment_shape_survives_roundtrip(tmp_path):
 def test_type_filter_reflects_only_actual_document_types(tmp_path):
     a = enriched_asset(tmp_path)
     b = {**a, "id": "plain", "enrichment": {}}
-    page = MODULE["render"](
+    page = catalog_page.render(
         {"schema_version": 1, "updated_at": "2026-01-01", "assets": [a, b]},
         tmp_path / "catalog.json",
         TEMPLATE,
@@ -285,7 +284,7 @@ def test_type_filter_reflects_only_actual_document_types(tmp_path):
 def test_absent_claim_status_or_locator_is_not_invented(tmp_path):
     a = enriched_asset(tmp_path)
     a["enrichment"]["claims"] = [{"claim": "An unclassified observation"}]
-    page = MODULE["render_enrichment"](a)
+    page = catalog_page.render_enrichment(a)
     assert "status not recorded" in page and "locator not recorded" in page
     assert "source_statement" not in page
 
@@ -296,14 +295,14 @@ def test_same_summary_is_not_repeated_and_complete_extraction_is_not_full_review
     a = enriched_asset(tmp_path)
     a["enrichment"]["summary"] = a["description"]
     a["enrichment"]["extraction"]["truncated"] = False
-    fragment = MODULE["render_enrichment"](a)
+    fragment = catalog_page.render_enrichment(a)
     assert "Catalog summary:" not in fragment
     assert "does not imply full review" in fragment
 
 
 def test_empty_legacy_record_needs_no_enrichment_scaffolding():
-    assert MODULE["render_enrichment"]({"enrichment": None}) == ""
-    assert MODULE["document_type"]({"enrichment": None}) == ""
+    assert catalog_page.render_enrichment({"enrichment": None}) == ""
+    assert catalog_page.document_type({"enrichment": None}) == ""
 
 
 def test_filter_runs_against_one_cached_search_projection(tmp_path):
@@ -342,7 +341,7 @@ assert.equal(reads,2);assert.equal(methodReads,2);
 console.log('cached-search, type-filter, reset and hash navigation passed');
 """
     script = tmp_path / "filter.js"
-    script.write_text(MODULE["SCRIPT"])
+    script.write_text(catalog_page.SCRIPT)
     driver = tmp_path / "driver.js"
     driver.write_text(harness)
     result = subprocess.run(
@@ -371,10 +370,10 @@ def test_known_unavailable_current_addresses_are_text_not_active_links(tmp_path)
             "relations": [],
             "location_status": status,
         }
-        page = MODULE["render_asset"](asset, {"fixture": asset})
+        page = catalog_page.render_asset(asset, {"fixture": asset})
         assert "Location unavailable." in page
-        assert MODULE["esc"](path) in page
-        assert MODULE["path_link"](path) not in page
+        assert catalog_page.esc(path) in page
+        assert catalog_page.path_link(path) not in page
 
 
 def test_available_and_unobserved_current_addresses_keep_their_links(tmp_path):
@@ -390,8 +389,8 @@ def test_available_and_unobserved_current_addresses_keep_their_links(tmp_path):
             "relations": [],
             "location_status": status,
         }
-        page = MODULE["render_asset"](asset, {"fixture": asset})
-        assert MODULE["path_link"](path) in page
+        page = catalog_page.render_asset(asset, {"fixture": asset})
+        assert catalog_page.path_link(path) in page
 
 
 def test_location_review_and_diagnosis_are_preserved_and_escaped(tmp_path):
@@ -412,7 +411,7 @@ def test_location_review_and_diagnosis_are_preserved_and_escaped(tmp_path):
             "basis": "retained <input>",
         },
     }
-    page = MODULE["render_asset"](asset, {"fixture": asset})
+    page = catalog_page.render_asset(asset, {"fixture": asset})
     assert "Location diagnosis: No such file" in page
     assert "&lt;img" in page and "retained &lt;input&gt;" in page
     assert "<img src=x" not in page
@@ -439,7 +438,7 @@ def test_evidence_projection_resolves_history_without_changing_annotations():
         ]
     }
     before = copy.deepcopy((asset, catalog))
-    page = MODULE["render_enrichment"](asset, catalog)
+    page = catalog_page.render_enrichment(asset, catalog)
     assert 'href="file:///current/catalog/evidence/sample.txt"' in page
     assert 'href="file:///old/' not in page
     assert "/old/catalog/evidence/sample.txt</code>" in page
@@ -455,10 +454,10 @@ def test_ambiguous_or_unavailable_evidence_has_no_active_link():
         "previous_paths": ["/old"],
     }
     second = {**owner, "id": "second", "current_path": "/second"}
-    page = MODULE["render_enrichment"](asset, {"assets": [owner, second]})
+    page = catalog_page.render_enrichment(asset, {"assets": [owner, second]})
     assert "ambiguous historical address" in page
     assert "href=" not in page
-    page = MODULE["render_enrichment"](
+    page = catalog_page.render_enrichment(
         asset, {"assets": [{**owner, "location_status": "denied"}]}
     )
     assert "explicitly unavailable" in page

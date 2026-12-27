@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from sinnix_lib.process import run
@@ -115,12 +116,19 @@ def unit_row(unit: str, manager: str, props: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def collect_systemd_units(offline: bool) -> list[dict[str, Any]]:
+def _observe(
+    offline: bool, names: Callable[[str], Sequence[str]]
+) -> list[dict[str, Any]]:
+    """One row per unit `names` gives for each manager, in that order.
+
+    A manager that fails or does not answer in time leaves its units with an
+    unknown load state. A unit the manager does not know has no row.
+    """
     if offline:
         return []
     rows: list[dict[str, Any]] = []
     for manager in ("system", "user"):
-        units = managed_units(manager)
+        units = names(manager)
         try:
             states = show_units(
                 units,
@@ -135,28 +143,19 @@ def collect_systemd_units(offline: bool) -> list[dict[str, Any]]:
             if props.get("LoadState") != "not-found":
                 rows.append(unit_row(unit, manager, props))
     return rows
+
+
+def collect_systemd_units(offline: bool) -> list[dict[str, Any]]:
+    return _observe(offline, managed_units)
 
 
 def collect_resource_slices(offline: bool) -> list[dict[str, Any]]:
-    if offline:
-        return []
-    rows: list[dict[str, Any]] = []
-    for manager in ("system", "user"):
-        units = [unit for candidate, unit in observed_slices() if candidate == manager]
-        try:
-            states = show_units(
-                units,
-                user=manager == "user",
-                properties=UNIT_PROPERTIES,
-                timeout=3,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            states = {}
-        for unit in units:
-            props = states.get(unit, {"Id": unit, "LoadState": "unknown"})
-            if props.get("LoadState") != "not-found":
-                rows.append(unit_row(unit, manager, props))
-    return rows
+    return _observe(
+        offline,
+        lambda manager: [
+            unit for candidate, unit in observed_slices() if candidate == manager
+        ],
+    )
 
 
 def collect_runtime_inventory(offline: bool) -> dict[str, Any]:

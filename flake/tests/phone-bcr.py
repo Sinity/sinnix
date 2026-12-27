@@ -26,8 +26,22 @@ mv() {
     return 1
   fi
   command mv "$@"
+  if [[ "$BCR_MODE" == after-* ]] && [[ "$target" == */debug/* ]]; then BCR_PUBLISHED=1; fi
+}
+# After the last member is published, the next look at the phone meets this.
+interfere() {
+  BCR_PUBLISHED=0
+  case "$BCR_MODE" in
+    after-audio-changed) printf x >> "$BCR_REMOTE_ROOT/neutral call.oga" ;;
+    after-audio-archive-changed) printf x >> "$LAKE_ROOT/calls/neutral call.oga" ;;
+    after-metadata-removed) rm -- "$BCR_REMOTE_ROOT/neutral call.log.txt" ;;
+    after-metadata-archive-corrupt) printf x > "$LAKE_ROOT/calls/debug/neutral call.log.txt" ;;
+    after-offline) BCR_OFFLINE=1 ;;
+  esac
 }
 adb_any() {
+  [ "${BCR_PUBLISHED:-0}" -eq 0 ] || interfere
+  [ "${BCR_OFFLINE:-0}" -eq 0 ] || return 1
   case "$1" in
     pull)
       source="$BCR_REMOTE_ROOT/${2#"$BCR_REMOTE_PREFIX"/}"
@@ -385,6 +399,40 @@ with tempfile.TemporaryDirectory() as scratch:
     assert (
         result.returncode == 0 and len(ledger.read_text().splitlines()) == stable_count
     )
+
+    # Something changes between publication and the receipt. No receipt may
+    # vouch for bytes that differ from the ones checked.
+    current_audio, current_sidecar = audio.read_bytes(), sidecar.read_bytes()
+    for mode, changed in (
+        ("after-audio-changed", "audio on the phone"),
+        ("after-audio-archive-changed", "audio in the archive"),
+        ("after-metadata-removed", "sidecar on the phone"),
+        ("after-metadata-archive-corrupt", "sidecar in the archive"),
+        ("after-offline", "audio on the phone"),
+    ):
+        contested = root / mode
+        result = run("normal", contested)
+        assert result.returncode == 0, result.stderr + result.stdout
+        receipts = (contested / "calls" / "levels.jsonl").read_bytes()
+        audio.write_bytes(third_audio.read_bytes())
+        sidecar.write_bytes(b"neutral synthetic BCR metadata v4\n")
+        for path in (audio, sidecar):
+            os.utime(path, (old, old))
+        result = run(mode, contested)
+        assert result.returncode != 0, (mode, result.stderr + result.stdout)
+        assert f"bcr: {changed} changed or became unreadable" in result.stderr, (
+            mode,
+            result.stderr,
+        )
+        assert "neutral call" not in result.stderr
+        assert (contested / "calls" / "levels.jsonl").read_bytes() == receipts, mode
+        audio.write_bytes(current_audio)
+        sidecar.write_bytes(current_sidecar)
+        for path in (audio, sidecar):
+            os.utime(path, (old, old))
+    result = run("normal", lake)
+    assert result.returncode == 0, result.stderr + result.stdout
+    audio_stat = audio.stat()
 
     # Failure publishing the sidecar after publishing audio rolls audio back.
     before_audio = archive.read_bytes()

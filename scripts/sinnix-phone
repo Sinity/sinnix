@@ -821,6 +821,23 @@ drain_bcr_calls_adb() (
     [ "$BCR_IDENTITY" = "$identity" ] || return 1
   }
 
+  # Compare every member of the call with the identities bcr_prepare_revision
+  # and bcr_publish_revision recorded. On a mismatch BCR_CHANGED names the
+  # member and side. An unreachable phone or an unreadable file is a mismatch.
+  bcr_revisions_unchanged() {
+    local kind
+    for kind in audio sidecar; do
+      [ "$kind" = audio ] || [ "$metadata_missing" -eq 0 ] || continue
+      BCR_CHANGED="$kind on the phone changed or became unreadable"
+      bcr_remote_identity "${revision_source_path[$kind]}" || return 1
+      [ "$BCR_IDENTITY" = "${revision_source_identity[$kind]}" ] || return 1
+      BCR_CHANGED="$kind in the archive changed or became unreadable"
+      bcr_local_identity "$dest/${revision_archive_path[$kind]}" || return 1
+      [ "$BCR_IDENTITY" = "${revision_archive_identity[$kind]}" ] || return 1
+    done
+    BCR_CHANGED=""
+  }
+
   bcr_find_receipt() {
     local key="$1" source_path="$2" archive_path="$3"
     local source_identity="$4" archive_identity="$5"
@@ -1062,23 +1079,10 @@ drain_bcr_calls_adb() (
     # A receipt hit is valid only while both endpoint identities remain the
     # ones checked above. A no-op poll creates no extra ledger row.
     if [ "$row_needed" -eq 0 ]; then
-      bcr_remote_identity "$remote" || { failed=$((failed + 1)); continue; }
-      if [ "$BCR_IDENTITY" != "${revision_source_identity[audio]}" ]; then
-        failed=$((failed + 1)); continue
-      fi
-      bcr_local_identity "$dest/$name" || { failed=$((failed + 1)); continue; }
-      if [ "$BCR_IDENTITY" != "${revision_archive_identity[audio]}" ]; then
-        failed=$((failed + 1)); continue
-      fi
-      if [ "$metadata_missing" -eq 0 ]; then
-        bcr_remote_identity "$log_remote" || { failed=$((failed + 1)); continue; }
-        if [ "$BCR_IDENTITY" != "${revision_source_identity[sidecar]}" ]; then
-          failed=$((failed + 1)); continue
-        fi
-        bcr_local_identity "$dest/$sidecar_target" || { failed=$((failed + 1)); continue; }
-        if [ "$BCR_IDENTITY" != "${revision_archive_identity[sidecar]}" ]; then
-          failed=$((failed + 1)); continue
-        fi
+      if ! bcr_revisions_unchanged; then
+        echo "bcr: $BCR_CHANGED after it was checked; not recorded" >&2
+        failed=$((failed + 1))
+        continue
       fi
       continue
     fi
@@ -1228,23 +1232,10 @@ drain_bcr_calls_adb() (
     # Recheck source identities and archive identities after publication. The
     # digests in the new row now describe the exact audio and sidecar revisions
     # reachable at the ordinary call paths.
-    bcr_remote_identity "$remote" || { failed=$((failed + 1)); continue; }
-    if [ "$BCR_IDENTITY" != "${revision_source_identity[audio]}" ]; then
-      failed=$((failed + 1)); continue
-    fi
-    bcr_local_identity "$dest/$name" || { failed=$((failed + 1)); continue; }
-    if [ "$BCR_IDENTITY" != "${revision_archive_identity[audio]}" ]; then
-      failed=$((failed + 1)); continue
-    fi
-    if [ "$metadata_missing" -eq 0 ]; then
-      bcr_remote_identity "$log_remote" || { failed=$((failed + 1)); continue; }
-      if [ "$BCR_IDENTITY" != "${revision_source_identity[sidecar]}" ]; then
-        failed=$((failed + 1)); continue
-      fi
-      bcr_local_identity "$dest/$sidecar_target" || { failed=$((failed + 1)); continue; }
-      if [ "$BCR_IDENTITY" != "${revision_archive_identity[sidecar]}" ]; then
-        failed=$((failed + 1)); continue
-      fi
+    if ! bcr_revisions_unchanged; then
+      echo "bcr: $BCR_CHANGED after it was checked; not recorded" >&2
+      failed=$((failed + 1))
+      continue
     fi
     export_size=$(adb_shell_args stat -c %s "$export_dir/$name" 2>/dev/null </dev/null | tr -d '\r' || true)
     case "$export_size" in *[!0-9]*) export_size= ;; esac
