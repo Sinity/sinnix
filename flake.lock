@@ -169,11 +169,11 @@
     "common_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1798073328,
-        "narHash": "sha256-+TuLK889Nj9z51jiBtNfMHfgl+xYyQCgx3b4uTlZLEs=",
+        "lastModified": 1798365486,
+        "narHash": "sha256-oQrDEgqvcZ3+MtL1ilMS1ejFJzJ+KhtyaYXir/kbnJw=",
         "owner": "Sinity",
         "repo": "polylogue-sinex-common",
-        "rev": "1956d1c64f9ee11ed62da9a79fae4b818c1aac4d",
+        "rev": "0eb795d286ed7124c9901fddf856a51bec2f85d8",
         "type": "github"
       },
       "original": {
@@ -1548,17 +1548,17 @@
       },
       "locked": {
         "exportIgnore": true,
-        "lastModified": 1798085420,
-        "narHash": "sha256-jAppwygZjuwFtGTSip578LD3y6f2k5vMQ0H8nSCw3rc=",
+        "lastModified": 1798386561,
+        "narHash": "sha256-MIenffODcRL5RFlE2DhM+VH2GqXEz/qhAgaVUwtRQSY=",
         "ref": "refs/heads/master",
-        "rev": "c110a36b326cfe1118096cf208195c1c2157b103",
+        "rev": "c3d12e4fb183ccd3bc1d4e436fffd948a4b71910",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
       },
       "original": {
         "exportIgnore": true,
-        "rev": "c110a36b326cfe1118096cf208195c1c2157b103",
+        "rev": "c3d12e4fb183ccd3bc1d4e436fffd948a4b71910",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
