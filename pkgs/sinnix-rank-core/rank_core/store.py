@@ -73,13 +73,22 @@ def _read_records(path: Path):
 def read_log(path: str | Path) -> LogReplay:
     path = Path(path)
     rows: list[dict] = []
+    undos: list[dict] = []
     replay = LogReplay()
     for rec in _read_records(path):
         if "delete" in rec:
-            replay.tombstoned.add(rec["delete"])
+            undos.append(rec)
         else:
             rows.append(rec)
             replay.seen_ids.add(rec.get("id"))
+    # An undo can itself be undone, which restores the judgment. Only undos are
+    # read newest first: a judgment stays undone wherever its undo sits, since
+    # a retry can append the same judgment again after it.
+    revoked: set[str] = set()
+    for rec in reversed(undos):
+        if rec.get("id") not in revoked:
+            revoked.add(rec["delete"])
+    replay.tombstoned = revoked - {rec.get("id") for rec in undos}
     replay.live = [r for r in rows if r.get("id") not in replay.tombstoned]
     return replay
 
@@ -102,6 +111,10 @@ class Comparison:
     winner: str | None = None
     weight: float = 1.0
     context: str | None = None
+    #: How the question came about: session, surface, question text, why this
+    #: set was chosen, the judgment it repeats. `set` is the order shown, so
+    #: its first member was on the left. The fit never reads this.
+    provenance: dict = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Comparison":
@@ -113,10 +126,11 @@ class Comparison:
             winner=(str(d["winner"]) if d.get("winner") is not None else None),
             weight=float(d.get("weight", 1.0)),
             context=d.get("context"),
+            provenance=d.get("provenance") or {},
         )
 
     def to_dict(self) -> dict:
-        return {
+        record = {
             "id": self.id,
             "at": self.at,
             "kind": self.kind,
@@ -125,6 +139,7 @@ class Comparison:
             "weight": self.weight,
             "context": self.context,
         }
+        return record | ({"provenance": self.provenance} if self.provenance else {})
 
 
 @dataclass
@@ -184,6 +199,7 @@ class Store:
         kind: str = "pair",
         weight: float = 1.0,
         context: str | None = None,
+        provenance: dict | None = None,
     ) -> str:
         if kind not in VALID_KINDS:
             raise ValueError(f"unknown comparison kind: {kind!r}")
@@ -195,7 +211,9 @@ class Store:
                 "weight": weight,
                 "context": context,
             }
+            | ({"provenance": provenance} if provenance else {})
         )
 
-    def undo(self, comparison_id: str) -> None:
-        self._append_raw({"delete": comparison_id})
+    def undo(self, record_id: str) -> str:
+        """Undo a judgment, or an earlier undo; returns the undo's own id."""
+        return self._append_raw({"delete": record_id})

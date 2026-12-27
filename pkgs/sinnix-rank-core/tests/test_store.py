@@ -1,7 +1,7 @@
 import json
 import re
 
-from rank_core.store import Item, Store, append_log
+from rank_core.store import Item, Store, append_log, read_log
 
 
 def test_store_round_trips_items_and_comparisons(tmp_path):
@@ -85,3 +85,35 @@ def test_store_uses_durable_shared_append_for_items_and_comparisons(
     assert [call[1]["id"] for call in calls[:1]] == ["a"]
     assert calls[1][1]["kind"] == "pair"
     assert all(call[2] == {"fsync": True} for call in calls)
+
+
+def test_undoing_an_undo_restores_the_judgment(tmp_path):
+    store = Store(tmp_path)
+    judgment = store.record_comparison(["a", "b"], winner="a")
+    undo = store.undo(judgment)
+    assert store.load_comparisons() == []
+    redo = store.undo(undo)
+    assert [c.id for c in store.load_comparisons()] == [judgment]
+    store.undo(redo)
+    assert store.load_comparisons() == []
+
+
+def test_a_retry_appended_after_its_undo_stays_undone(tmp_path):
+    path = tmp_path / "comparisons.jsonl"
+    record = {"kind": "pair", "id": "retry", "set": ["a", "b"], "winner": "a"}
+    append_log(path, dict(record))
+    append_log(path, {"delete": "retry"})
+    append_log(path, dict(record))
+    replay = read_log(path)
+    assert replay.live == []
+    assert replay.tombstoned == {"retry"}
+
+
+def test_provenance_round_trips_and_is_absent_when_unknown(tmp_path):
+    store = Store(tmp_path)
+    store.record_comparison(["a", "b"], winner="a", provenance={"arm": "random"})
+    store.record_comparison(["a", "c"], winner="c")
+    first, second = store.load_comparisons()
+    assert first.provenance == {"arm": "random"}
+    assert first.to_dict()["provenance"] == {"arm": "random"}
+    assert "provenance" not in second.to_dict()
