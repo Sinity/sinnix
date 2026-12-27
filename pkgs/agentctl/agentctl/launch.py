@@ -395,6 +395,7 @@ def enqueue(
             after=after,
             stashed=stashed,
             priority=priority,
+            path=pueue.queued_path(job_queries.QUEUE_RUN_EXECUTABLE),
         )
     except PueueGroupError:
         if not (idempotency_key is not None and after):

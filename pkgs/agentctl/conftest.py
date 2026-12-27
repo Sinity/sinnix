@@ -134,6 +134,7 @@ class FakePueue:
         after: Sequence[int] = (),
         stashed: bool = False,
         priority: int = 0,
+        path: str | None = None,
     ) -> int:
         if self.fail_add:
             raise PueueError("fixture pueue add failed")
@@ -168,6 +169,7 @@ class FakePueue:
                 "working_directory": working_directory,
                 "after": tuple(after),
                 "stashed": stashed,
+                "path": path,
             }
         )
         return task_id

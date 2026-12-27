@@ -3,6 +3,7 @@
 import json
 import subprocess
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 from agentctl import agents, cli, completion, operator_view
@@ -248,6 +249,70 @@ def test_validate_all_scope_options_before_launch(monkeypatch, tmp_path):
     ):
         with pytest.raises(ValueError):
             agents.start(tmp_path, ["example"], **options)
+
+
+@pytest.mark.parametrize(
+    "harness, effort, passed",
+    [
+        ("claude", "xhigh", ["--effort", "xhigh"]),
+        ("codex", "high", ["-c", 'model_reasoning_effort="high"']),
+        ("claude", None, []),
+        ("codex", None, []),
+    ],
+)
+def test_effort_reaches_the_cli_and_the_launch_result(
+    config, tmp_path, monkeypatch, capsys, harness, effort, passed
+):
+    root = write_project(tmp_path / "repo")
+    config = replace(config, project_roots=(root,))
+    monkeypatch.setattr(cli, "load_config", lambda *_: config)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(agents, "inventory", lambda: iter(()))
+    options = {}
+
+    def run(cmd, **kwargs):
+        assert cmd[0] == "systemd-run"
+        # Each tmux command after the first follows a separate ";" word.
+        tail = cmd[cmd.index("new-session") :]
+        opened = tail[: tail.index(";")]
+        options["argv"] = opened[opened.index(harness) :]
+        words = iter(tail)
+        for word in words:
+            if word == "set-option" and (key := next(words)).startswith("@"):
+                options[key] = next(words)
+        assert not any("EFFORT" in word for word in cmd)
+
+    monkeypatch.setattr(agents.subprocess, "run", run)
+    monkeypatch.setattr(agents, "socket", lambda owner: Mock(is_socket=lambda: True))
+    monkeypatch.setattr(
+        agents,
+        "metadata",
+        lambda owner: _owner_row(
+            harness=options["@harness"], effort=options["@effort"] or None
+        ),
+    )
+    monkeypatch.setattr(agents, "acknowledge", lambda row, **_: row)
+    argv = ["start", "fixture", "fixture", "--harness", harness, "--brief", "Check"]
+    if effort:
+        argv += ["--effort", effort]
+
+    assert cli.main([*argv, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["effort"] == effort
+    cli_options = options["argv"][: options["argv"].index("--")]
+    flags = [n for n, word in enumerate(cli_options) if word in ("--effort", "-c")]
+    assert [word for n in flags for word in cli_options[n : n + 2]] == passed
+    assert cli.main(argv) == 0
+    assert f"effort {effort or 'default'}" in capsys.readouterr().out
+
+
+def test_an_effort_the_cli_does_not_have_is_refused_before_launch(monkeypatch, tmp_path):
+    monkeypatch.setattr(agents, "launch", lambda *a, **k: pytest.fail("launched"))
+    monkeypatch.setattr(agents, "inventory", lambda: iter(()))
+    for harness, effort in (("claude", "ultra"), (None, "hihg"), ("codex", "")):
+        with pytest.raises(ValueError, match="takes effort low, medium, high"):
+            agents.start(
+                tmp_path, ["example"], brief="x", harness=harness, effort=effort
+            )
 
 
 def test_ls_distinguishes_idle_owners_from_working_ones(tmp_path, monkeypatch):

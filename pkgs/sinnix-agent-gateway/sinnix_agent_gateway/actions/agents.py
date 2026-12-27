@@ -24,6 +24,7 @@ class Terminal(GatewayModel):
     session: str | None
     identified: bool
     scope: str
+    effort: str | None = None
     cwd: str
     created: int | None = None
     state: str | None = None
@@ -69,6 +70,14 @@ class StartInput(MutationControls):
     )
     harness: Literal["codex", "claude"] = "claude"
     model: str | None = None
+    effort: str | None = Field(
+        default=None,
+        description="Reasoning effort: "
+        + "; ".join(
+            f"{cli} {', '.join(levels)}" for cli, levels in agents.EFFORTS.items()
+        )
+        + ". Omitted leaves the CLI's own setting.",
+    )
     bead: str | None = Field(default=None, description="Claim one Beads issue.")
     label: str | None = Field(
         default=None, description="Pull ready unassigned issues in this label."
@@ -110,6 +119,7 @@ async def _start(runtime, inp):
             project=inp.project,
             harness=inp.harness,
             model=inp.model,
+            effort=inp.effort,
             bead=inp.bead,
             label=inp.label,
             parent=inp.parent,

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import threading
 from dataclasses import replace
@@ -137,6 +138,33 @@ def test_start_writes_the_launch_input_and_queues_the_wrapper_in_the_pool(
     assert started["project"] == "fixture"
     assert started["operation"] == "verify"
     assert started["kind"] == "declared-operation"
+
+
+def test_the_queue_row_leaves_a_long_path_to_the_launch_input(
+    fake_pueue: FakePueue,
+    config: Config,
+    project_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pueue rewrites every row three times per job, so the row stays short."""
+    provider = tmp_path / "bin"
+    provider.mkdir()
+    (provider / "agentctl-run").write_text("#!/bin/sh\n")
+    (provider / "agentctl-run").chmod(0o755)
+    unrelated = [str(tmp_path / f"unrelated-{n}") for n in range(20)]
+    path = os.pathsep.join([*unrelated, str(provider), os.environ["PATH"]])
+    monkeypatch.setenv("PATH", path)
+    project = load_project_adapter(project_root)
+
+    started = launch.start_operation(config, project, project.operation("check"))
+
+    stored = fake_pueue.added[0]["path"].split(os.pathsep)
+    assert stored[0] == str(provider)
+    assert shutil.which("sh", path=os.pathsep.join(stored))
+    assert not set(stored) & set(unrelated)
+    written = read_launch(config, fake_pueue.task(started["task_id"]))
+    assert set(unrelated) <= set(written["environment"]["PATH"].split(os.pathsep))
 
 
 def test_operation_started_by_an_agent_preserves_its_routing_principal(

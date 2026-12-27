@@ -24,6 +24,12 @@ agentctl watch archive
 agentctl attach archive
 ```
 
+`--model` and `--effort` set the model and reasoning effort for that owner
+only. Without them the CLI uses its own settings, which can be lower than the
+work needs. The levels differ by CLI (`agentctl start --help`), and the CLI
+decides whether the model supports the level. The launch result and
+`agentctl ls --json` report the requested effort.
+
 In Kitty, Shift+Enter inserts a newline in the attached Claude or Codex
 prompt. Enter submits it. The private tmux server negotiates this on attach.
 Detach with Ctrl-b then d. The owner runs in its own user service, so
@@ -369,7 +375,9 @@ resolved environment, working directory, timeout, result kind and artifact
 paths. It then runs `pueue add` with the command `agentctl-run <input>`.
 `pueue add` runs with a scrubbed environment because pueue stores the adding
 client's environment world-readably. The real environment rides in the launch
-input. Launch summaries and `job get` show the retained `descriptor_path`,
+input. The stored `PATH` is cut to the entries that provide `agentctl-run` or
+`sh`, because pueue rewrites its whole state file, with every retained row,
+when a job is added, starts and ends. Status reads do not write it. Launch summaries and `job get` show the retained `descriptor_path`,
 `project_root` (the descriptor root), `working_directory` (the workspace), and
 `timeout_seconds`. Human output labels all four; JSON includes the same fields.
 Historical inputs lacking a field do not reconstruct it from today's descriptor.

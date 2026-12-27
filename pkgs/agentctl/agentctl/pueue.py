@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -167,14 +168,42 @@ def daemon_tag() -> str:
     return hashlib.sha256(config.encode()).hexdigest()[:12]
 
 
-def _run(arguments: Sequence[str], *, timeout: float = CALL_TIMEOUT_SECONDS) -> str:
+def queued_path(executable: str) -> str:
+    """The PATH entries that provide ``executable`` or the shell pueue runs it with.
+
+    Pueue keeps the client's environment on every row and rewrites all rows
+    three times per job, so a devshell's PATH on each row was three quarters
+    of that write. A command that sets up its own PATH needs only these. Every
+    provider is kept: a retry can outlive the first one's store path.
+    """
+    path = os.environ.get("PATH", os.defpath)
+    if shutil.which(executable, path=path) is None:
+        return path
+    return os.pathsep.join(
+        entry
+        for entry in dict.fromkeys(path.split(os.pathsep))
+        if any(shutil.which(name, path=entry) for name in ("sh", executable))
+    )
+
+
+def _run(
+    arguments: Sequence[str],
+    *,
+    timeout: float = CALL_TIMEOUT_SECONDS,
+    path: str | None = None,
+) -> str:
+    environment = _client_environment()
+    # Resolved here because the child's PATH need not hold the client itself.
+    client = shutil.which("pueue", path=environment.get("PATH", os.defpath))
+    if path is not None:
+        environment["PATH"] = path
     try:
         completed = subprocess.run(
-            ["pueue", *arguments],
+            [client or "pueue", *arguments],
             capture_output=True,
             text=True,
             timeout=timeout,
-            env=_client_environment(),
+            env=environment,
         )
     except FileNotFoundError as error:
         raise PueueError("pueue is not installed") from error
@@ -205,12 +234,14 @@ def add(
     after: Sequence[int] = (),
     stashed: bool = False,
     priority: int = 0,
+    path: str | None = None,
 ) -> int:
     """Enqueue one command and return the task id pueue assigned it.
 
     ``after`` lists the tasks this one waits for; ``stashed`` adds it held, to
     be released later by :func:`enqueue`. Within a group pueue starts a
-    higher ``priority`` first.
+    higher ``priority`` first. ``path`` replaces the caller's PATH on the
+    stored row, see :func:`queued_path`.
     """
     if not command:
         raise PueueError("pueue add requires a command")
@@ -238,7 +269,7 @@ def add(
     arguments.append("--")
     arguments.extend(command)
     try:
-        printed = _run(arguments).strip()
+        printed = _run(arguments, path=path).strip()
     except PueueError:
         # A missing group is the one add failure that retrying cannot fix.
         # Ask pueue which groups exist rather than matching its error text.

@@ -107,16 +107,16 @@ def metadata(owner):
             *tmux(owner),
             "display-message",
             "-p",
-            "#{pane_pid}\t#{session_attached}\t#{@harness}\t#{@session_ref}\t#{@reported}\t#{@scope}\t#{session_created}\t#{pane_current_path}",
+            "#{pane_pid}\t#{session_attached}\t#{@harness}\t#{@session_ref}\t#{@reported}\t#{@scope}\t#{@effort}\t#{session_created}\t#{pane_current_path}",
         ],
         capture_output=True,
         text=True,
     )
     if result.returncode or not result.stdout.strip():
         return None
-    pid, attached, harness, ref, reported, scope, created, cwd = result.stdout.rstrip(
-        "\n"
-    ).split("\t", 7)
+    pid, attached, harness, ref, reported, scope, effort, created, cwd = (
+        result.stdout.rstrip("\n").split("\t", 8)
+    )
     return {
         "owner": owner,
         "harness": harness,
@@ -125,6 +125,8 @@ def metadata(owner):
         "session": ref or None,
         "identified": reported == "yes",
         "scope": scope,
+        # What the launch asked for. None leaves the harness its own default.
+        "effort": effort or None,
         "created": int(created) if created.isdigit() else None,
         "cwd": cwd,
     }
@@ -909,7 +911,17 @@ def prompt(owner, selection, brief, project=None):
     )
 
 
-def launch(owner, root, *, selection, brief, harness, model, resume, project):
+# The levels each CLI accepts: `claude --help` and `codex debug models`. Which of
+# them a model supports is the CLI's to decide.
+EFFORTS = {
+    "claude": ("low", "medium", "high", "xhigh", "max"),
+    "codex": ("low", "medium", "high", "xhigh", "max", "ultra", "persistent"),
+}
+
+
+def launch(
+    owner, root, *, selection, brief, harness, model, resume, project, effort=None
+):
     ref = resume or ""
     if resume:
         native = resume.partition(":")[2]
@@ -926,6 +938,11 @@ def launch(owner, root, *, selection, brief, harness, model, resume, project):
         argv.insert(1, "--no-daemon")
     if model:
         argv += ["--model", model]
+    if effort and harness == "claude":
+        argv += ["--effort", effort]
+    elif effort:
+        # Codex has no effort flag. The value is a TOML string.
+        argv += ["-c", f'model_reasoning_effort="{effort}"']
     message = prompt(owner, selection, brief, project)
     if message:
         argv += ["--", message + "\n"]
@@ -977,6 +994,10 @@ def launch(owner, root, *, selection, brief, harness, model, resume, project):
         "set-option",
         "@session_ref",
         ref,
+        ";",
+        "set-option",
+        "@effort",
+        effort or "",
         ";",
         "set-option",
         "@scope",
@@ -1068,6 +1089,7 @@ def start(
     brief=None,
     harness=None,
     model=None,
+    effort=None,
     bead=None,
     label=None,
     parent=None,
@@ -1122,6 +1144,11 @@ def start(
         raise AgentError(
             "specify --brief, --bead, --label, --parent, --resume or --interactive"
         )
+    harness = harness or "claude"
+    if effort is not None and effort not in EFFORTS[harness]:
+        raise AgentError(
+            f"{harness} takes effort {', '.join(EFFORTS[harness])}, not {effort!r}"
+        )
     for row in inventory():
         if row["owner"] in names or (resume and resume == row["session"]):
             raise AgentError("already running, use agentctl attach " + row["owner"])
@@ -1135,8 +1162,9 @@ def start(
                     project=project,
                     selection=selection,
                     brief=brief,
-                    harness=harness or "claude",
+                    harness=harness,
                     model=model,
+                    effort=effort,
                     resume=resume,
                 )
             )
@@ -1326,6 +1354,13 @@ def register(verbs, output):
         "--harness", choices=("claude", "codex"), help="default claude"
     )
     launch_parser.add_argument("--model", help="model accepted by the selected CLI")
+    launch_parser.add_argument(
+        "--effort",
+        metavar="LEVEL",
+        help="reasoning effort for this owner: "
+        + "; ".join(f"{cli} {', '.join(levels)}" for cli, levels in EFFORTS.items())
+        + ". Default: the CLI's own setting",
+    )
     scope = launch_parser.add_mutually_exclusive_group()
     for key, description in (
         ("bead", "claim a single issue"),
@@ -1387,6 +1422,7 @@ def dispatch(args, config, out):
                 brief=args.brief,
                 harness=args.harness,
                 model=args.model,
+                effort=args.effort,
                 bead=args.bead,
                 label=args.label,
                 parent=args.parent,
@@ -1396,7 +1432,8 @@ def dispatch(args, config, out):
             out.read(
                 rows,
                 "\n".join(
-                    f"{style.heading(r['owner'])}  {r['harness']}  {style.state(r.get('state', '-'))}  "
+                    f"{style.heading(r['owner'])}  {r['harness']}  effort {r['effort'] or 'default'}  "
+                    f"{style.state(r.get('state', '-'))}  "
                     f"{style.muted(r['cwd'])}\n"
                     + style.flow(
                         f"  → {style.command('agentctl watch ' + r['owner'])}  "

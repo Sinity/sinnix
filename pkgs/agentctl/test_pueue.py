@@ -328,6 +328,45 @@ def test_a_refusal_is_typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         pueue.tasks()
 
 
+def test_a_job_runs_and_restarts_with_only_its_providers_on_path(
+    live_pueue: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = tmp_path / "bin"
+    provider.mkdir()
+    runner = provider / "agentctl-run"
+    runner.write_text('#!/bin/sh\necho "$1 $PATH"\n')
+    runner.chmod(0o755)
+    unrelated = str(tmp_path / "unrelated")
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join([unrelated, str(provider), os.environ["PATH"]])
+    )
+    path = pueue.queued_path("agentctl-run")
+    assert unrelated not in path.split(os.pathsep)
+
+    task_id = pueue.add(
+        group="default",
+        label="fixture:short-path",
+        command=("agentctl-run", "ran"),
+        working_directory=tmp_path,
+        path=path,
+    )
+    assert pueue.wait(task_id, timeout_seconds=60).succeeded, pueue.log(task_id)
+    pueue.restart(task_id)
+    assert pueue.wait(task_id, timeout_seconds=60).succeeded, pueue.log(task_id)
+
+    assert pueue.log(task_id).strip() == f"ran {path}"
+    state = json.loads((Path(live_pueue).parent / "d" / "state.json").read_text())
+    assert state["tasks"][str(task_id)]["envs"]["PATH"] == path
+
+
+def test_path_is_kept_whole_when_nothing_on_it_provides_the_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
+    monkeypatch.setenv("PATH", path)
+    assert pueue.queued_path("fixture-absent-command") == path
+
+
 def test_the_adapter_drives_a_real_daemon_end_to_end(
     live_pueue: str, tmp_path: Path
 ) -> None:

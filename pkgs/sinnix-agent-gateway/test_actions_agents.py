@@ -25,11 +25,13 @@ def test_owner_roundtrip(tmp_path, monkeypatch):
     sessions = []
     monkeypatch.setattr(agents, "claims", lambda cwd: None)
 
-    def launch(owner, root, selection, brief, harness, model, resume, project):
+    def launch(
+        owner, root, selection, brief, harness, model, effort, resume, project
+    ):
         assert project == "fixture"
         assert root == repo and owner == "archive" and selection == "label=work"
         assert brief == "Consolidate read paths" and harness == "codex"
-        assert model is resume is None
+        assert model is resume is None and effort == "high"
         row = {
             "owner": "archive",
             "harness": "codex",
@@ -38,6 +40,7 @@ def test_owner_roundtrip(tmp_path, monkeypatch):
             "session": None,
             "identified": False,
             "scope": "label=work",
+            "effort": effort,
             "cwd": str(root),
         }
         sessions.append(row)
@@ -59,11 +62,13 @@ def test_owner_roundtrip(tmp_path, monkeypatch):
         "label": "work",
         "brief": "Consolidate read paths",
         "harness": "codex",
+        "effort": "high",
         "idempotency_key": "owner-1",
     }
     first = ok(server, "agents.start", req)
     assert first == ok(server, "agents.start", req)
     assert first["owner"] == "archive" and len(sessions) == 1
+    assert first["effort"] == "high"
     sessions[0].update(
         identified=True, progress_kind="tool_result", last_event="2026-01-01T00:00:00Z"
     )
