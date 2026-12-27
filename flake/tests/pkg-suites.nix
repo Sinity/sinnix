@@ -150,7 +150,7 @@
             pkgs.coreutils
             pkgs.zstd
           ];
-          pytestArgs = "tests/test_collector_process_memory.py tests/test_segments.py tests/test_capacity.py";
+          pytestArgs = "tests/test_collector_process_memory.py tests/test_segments.py tests/test_capacity.py tests/test_fragmentation.py tests/test_ledger.py tests/test_resources.py";
           testEnvironment = ''
             export SINNIX_SQLITE_BACKUP="${sinnixScriptRegistry.packageSet.sinnix-sqlite-backup}/bin/sinnix-sqlite-backup"
           '';
@@ -378,6 +378,9 @@
                 ../../pkgs/machine-telemetry/tests/test_collector_process_memory.py
                 ../../pkgs/machine-telemetry/tests/test_segments.py
                 ../../pkgs/machine-telemetry/tests/test_capacity.py
+                ../../pkgs/machine-telemetry/tests/test_fragmentation.py
+                ../../pkgs/machine-telemetry/tests/test_ledger.py
+                ../../pkgs/machine-telemetry/tests/test_resources.py
               ];
             };
           }

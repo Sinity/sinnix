@@ -15,6 +15,49 @@ programs hold the memory, in RAM and in swap, with the change over the last
 24 hours. Each program is counted once. The collector records the same owners
 every ten seconds; `machine_telemetry/ledger.py` names them.
 
+## Physical fragmentation
+
+Run `sinnix resources --fragmentation` for the last five minutes of this boot.
+The report includes the actual sample interval, the latest count and minimum
+of free buddy blocks at order 3 and above in each zone, empty-poll counts,
+counter changes and the most recent triggered observation. On 4 KiB systems
+an order-3 allocation needs eight physically contiguous, aligned pages.
+A larger free block counts once even if it can be split. Zone watermarks,
+reserves, and the request's allocation flags can still prevent its use.
+Never sum per-zone minima to infer simultaneous exhaustion.
+
+The machine-telemetry collector polls `/proc/buddyinfo` every 250 ms and
+stores five-second summaries with the next heartbeat. Its bounded queue
+keeps slow optional probes and database locks out of the polling loop.
+The existing SQLite segment lifecycle covers `fragmentation_sample`.
+Use `observed_at`, `host`, `boot_id`, `kind` and the JSON column `data`.
+Earlier segments may lack this table.
+
+| Kind | Contents |
+| --- | --- |
+| `sample` | `buddy` counts indexed by order and `window` triples of polls, minimum and empty polls per node and zone. Cumulative VM counters, pressure, THP policy and zram original, compressed and allocated bytes. |
+| `detail` | Once per minute, migration types and free lists, fragmentation indexes where available, largest slab caches and positive allocation growth since the previous observation. |
+| `incident` | One second of allocation, reclaim, migration and compaction event counts, followed by a physical sample of up to 256 aligned 512-page regions in Normal memory. |
+
+An incident starts when a Normal zone has eight or fewer eligible blocks,
+or a sampling interval records 50 compaction stalls, 1,000 THP fault
+fallbacks or an OOM kill. A five-minute cooldown bounds tracing. The private
+tracefs instance uses 64 KiB per CPU. Only aggregates survive. Event counts
+are partial if fewer events were buffered than written. Allocation and
+fallback events cover orders 3 and above, plus lower-order unmovable
+fallbacks. A request can cause multiple compaction attempts. Process names
+are best-effort lookups at drain time with a thread-name fallback.
+The trigger can miss an earlier transient. Page flags measure overlap with
+slab and page tables, without establishing the cause of a failed migration.
+
+The workstation retains opportunistic huge pages with THP defragmentation
+set to `never`. Ordinary advised faults can use base pages immediately when
+large blocks are scarce. Background collapse has a separate policy.
+For a regression check, compare equal-work Nix evaluations and first writes
+to aligned, advised mappings. Record fault fallbacks, direct reclaim and
+wall time, and check order-3 availability independently. Successful huge
+page allocation and whole-system latency depend on the concurrent load.
+
 ## Compare resource use since boot
 
 Run `sinnix resources --detail` and then, for example,

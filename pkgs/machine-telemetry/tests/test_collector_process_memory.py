@@ -436,6 +436,9 @@ def heartbeat(tmp_path, monkeypatch):
     monkeypatch.setattr(
         collector.filesystem_capacity, "insert_samples", lambda *a: None
     )
+    # The simulated clock is shared by all threads. No live probes here.
+    monkeypatch.setattr(collector.ledger, "samples", lambda *args: [])
+    monkeypatch.setattr(collector.fragmentation.Sampler, "run", lambda self: None)
     monkeypatch.setattr(collector, "PROCESS_MEMORY_INTERVAL_SEC", 0)
     monkeypatch.setattr(collector, "GPU_INTERVAL_SEC", 0)
     monkeypatch.setattr(collector, "GPU_SAMPLER_BUSY_TIMEOUT_S", 0.05)

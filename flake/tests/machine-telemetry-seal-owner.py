@@ -40,6 +40,7 @@ elif name=='machine-telemetry-segments':
         if os.environ.get('FAIL_SEAL'):raise SystemExit(1)
     else:
         assert (root/'collector-state').read_text()=='active'
+        if args[0]=='verify' and os.environ.get('FAIL_VERIFY'):raise SystemExit(1)
 else:raise AssertionError(name)
 """
     )
@@ -77,10 +78,21 @@ else:raise AssertionError(name)
     assert (root / "calls").read_text().split() == ["seal"]
 
     (root / "calls").unlink()
+    failed = run(FAIL_VERIFY="1")
+    assert failed.returncode != 0
+    assert state.read_text() == "active"
+    assert (root / "calls").read_text().split() == ["seal", "archive", "verify"]
+
+    (root / "calls").unlink()
     done = run()
     assert done.returncode == 0, done.stderr
     assert state.read_text() == "active"
-    assert (root / "calls").read_text().split() == ["seal", "archive", "verify"]
+    assert (root / "calls").read_text().split() == [
+        "seal",
+        "archive",
+        "verify",
+        "prune-dumps",
+    ]
     assert maintenance.read_bytes() == b"existing owner evidence must not be truncated"
     print(
         "rendered seal unit: lock serialization, writer restoration and once-only checks after sealing"

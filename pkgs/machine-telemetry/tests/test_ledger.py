@@ -38,9 +38,7 @@ def test_growth_is_measured_from_the_first_record_in_the_period(tmp_path):
         collector.init_db(db)
         for at, value in (("2026-01-01T00:00:00", 1), ("2026-01-02T00:00:00", 2)):
             row = dict.fromkeys(
-                collector.cgroup_memory_sample(
-                    at, "test", "boot", label="", scope="", control_group="/"
-                )
+                col[1] for col in db.execute("PRAGMA table_info(cgroup_memory_sample)")
             )
             row |= {
                 "observed_at": at,

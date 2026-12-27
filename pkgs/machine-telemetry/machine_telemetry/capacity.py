@@ -10,7 +10,12 @@ from sinnix_lib.mounts import observe_capacity
 from . import segments
 
 INTERVAL_SECONDS = 300
-VOLUMES = (Path("/realm"), Path("/outer-realm"), Path("/neo-outer-realm"))
+VOLUMES = (
+    Path("/realm"),
+    Path("/outer-realm"),
+    Path("/neo-outer-realm"),
+    Path("/mnt/nvme-1tb"),
+)
 COLUMNS = (
     "observed_at",
     "host",

@@ -31,7 +31,7 @@ from sinnix_lib.procfs import (
 from sinnix_lib.systemd import show_units, show_units_as_user
 from sinnix_lib.values import float_or_none, int_or_none, read_text
 
-from machine_telemetry import capacity as filesystem_capacity, ledger
+from machine_telemetry import capacity as filesystem_capacity, fragmentation, ledger
 
 # Sampling cadence and probe targets. One host runs this collector and nothing
 # ever tuned these per host, so they are constants rather than options.
@@ -1238,6 +1238,7 @@ def ensure_columns(
 
 def init_db(conn: sqlite3.Connection) -> None:
     filesystem_capacity.init_db(conn)
+    fragmentation.init_db(conn)
     conn.executescript(
         """
         PRAGMA journal_mode=WAL;
@@ -2444,6 +2445,10 @@ def collect(args: argparse.Namespace) -> int:
             )
             gpu_thread.start()
 
+        allocator = fragmentation.Sampler()
+        threading.Thread(
+            target=allocator.run, name="fragmentation-sampler", daemon=True
+        ).start()
         prev_process_io = process_io_snapshot()
 
         while True:
@@ -2697,6 +2702,7 @@ def collect(args: argparse.Namespace) -> int:
                 next_capacity = sample_start + filesystem_capacity.INTERVAL_SECONDS
             if network_row is not None:
                 insert_network_sample(conn, network_row)
+            allocator.flush(conn, args.host, boot_id)
             insert_kill_events(conn, kill_rows)
             if new_kill_cursor and new_kill_cursor != kill_event_cursor:
                 save_kill_event_cursor(conn, new_kill_cursor)

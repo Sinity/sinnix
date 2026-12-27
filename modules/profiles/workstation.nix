@@ -123,7 +123,12 @@ in
         # The multi-generation LRU swaps the browser and daemons out while
         # gigabytes of file cache could be dropped. The classic LRU drops the
         # cache first (measured in docs/resource-control.md).
-        systemd.tmpfiles.rules = [ "w /sys/kernel/mm/lru_gen/enabled - - - - 0" ];
+        systemd.tmpfiles.rules = [
+          "w /sys/kernel/mm/lru_gen/enabled - - - - 0"
+          # Keep opportunistic THP. Avoid synchronous reclaim for 2 MiB
+          # faults on fragmented desktops (see docs/resource-control.md).
+          "w /sys/kernel/mm/transparent_hugepage/defrag - - - - never"
+        ];
 
         systemd.settings.Manager.StatusUnitFormat = "name";
 

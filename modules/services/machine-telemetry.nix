@@ -473,6 +473,13 @@ mkServiceModule {
           ];
           serviceConfig = {
             Type = "simple";
+            # Clean up a private trace if a signal interrupted its one-second sample.
+            ExecStopPost = "${pkgs.writeShellScript "cleanup-fragmentation-trace" ''
+              instance=/sys/kernel/tracing/instances/sinnix-fragmentation
+              if [ -d "$instance" ]; then
+                ${pkgs.coreutils}/bin/rmdir "$instance"
+              fi
+            ''}";
             # pynvml dlopen()s libnvidia-ml.so.1; NixOS exposes it at /run/opengl-driver/lib.
             Environment = lib.optionals (config.sinnix.gpu.mode != "igpu") [
               "LD_LIBRARY_PATH=/run/opengl-driver/lib"
