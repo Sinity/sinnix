@@ -289,6 +289,8 @@ def test_reading_is_access_and_only_a_step_on_the_finding_is_reliance():
 
     assert rule(["evidence", "says", "rerun_same"]) == "only_seen"
     assert rule(["cites", "rerun_changed"]) == "relied"
+    assert rule(["command", "edit", "rerun_changed"]) == "relied"
+    assert rule(["edit", "evidence", "rerun"], shown=False) == "only_seen"
     assert rule(["command"], shown=False) == "not_seen"
     assert rule([], shown=None) is None
 

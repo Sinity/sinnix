@@ -30,6 +30,11 @@ Reading a log is access. Reliance needs a step that rests on the finding:
 the agent names it, or changes what it names. The last three truths are
 proxies taken from what happened next, not judgments of whether it was right.
 
+Read an answer as a description, not a finding. On retained sessions the
+rules were not reliably better than always giving the most common answer, and
+no paid model tried was better than a local method. `evaluate` prints the
+current error beside that floor.
+
 A repeat with the same input is a fact, not a question. The input is the
 committed tree, the hash of uncommitted changes, the arguments and the
 toolchain. An equal tree alone often hides changed files. A run whose

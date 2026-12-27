@@ -123,15 +123,23 @@ HISTORY = (
 
 
 def rule_reliance(state):
-    """Access and reliance differ: reading a log is not acting on it."""
+    """Access and reliance differ: reading a log is not acting on it.
+
+    Agents usually repair code without naming the failure, so a change made
+    after the diagnostic was seen counts. Checked on a second set of reviewed
+    cases, that finds most of the reliance which naming alone misses.
+    """
     if state["diagnostic_shown"] is None:
         return None
-    steps = state["steps"] or ()
+    steps, seen = state["steps"] or (), state["diagnostic_shown"]
     if "cites" in steps or "edit_named" in steps:
         return "relied"
-    if state["diagnostic_shown"] or "evidence" in steps:
-        return "only_seen"
-    return "not_seen"
+    for word in steps:
+        if word == "evidence":
+            seen = True
+        elif word == "edit" and seen:
+            return "relied"
+    return "only_seen" if seen else "not_seen"
 
 
 def rule_recurs(state):
