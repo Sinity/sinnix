@@ -642,45 +642,50 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "expected application/json"}, 415)
             return
         try:
-            path = self._routed(urllib.parse.urlsplit(self.path).path)
-            state = self.session_state
-            body = self._read_body()
-            if path == "/criterion":
-                asked = self.sessions.ask(body.get("wording"))
-                self._json({"href": asked.base + "/"})
-            elif path == "/answer":
-                self._json(
-                    state.answer(
-                        body.get("id"),
-                        body.get("set"),
-                        body.get("winner"),
-                        body.get("took_ms"),
-                        body.get("opened"),
-                    )
-                )
-            elif path == "/skip":
-                self._json(state.skip(body.get("id"), body.get("set")))
-            elif path == "/unknown":
-                self._json(
-                    state.not_known(body.get("id"), body.get("set"), body.get("which"))
-                )
-            elif path == "/undo":
-                self._json(state.undo())
-            elif path == "/redo":
-                self._json(state.redo())
-            elif path == "/ask":
-                self._json(state.ask_about(body.get("id")))
-            elif path == "/findings":
-                self._json(state.findings(again=True))
-            elif path == "/quit":
-                self._json(state.finish())
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
-            else:
-                self._json({"error": "not found"}, 404)
+            state = self._post(urllib.parse.urlsplit(self.path).path, self._read_body())
         except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             self._json({"error": str(exc)}, 400)
         else:
-            state.catch_up()
+            if state:
+                state.catch_up()
+
+    def _post(self, path, body):
+        """Answer a request; returns the session that may learn from it."""
+        path = self._routed(path)
+        state = self.session_state
+        if path == "/criterion":
+            asked = self.sessions.ask(body.get("wording"))
+            self._json({"href": asked.base + "/"})
+        elif path == "/answer":
+            self._json(
+                state.answer(
+                    body.get("id"),
+                    body.get("set"),
+                    body.get("winner"),
+                    body.get("took_ms"),
+                    body.get("opened"),
+                )
+            )
+        elif path == "/skip":
+            self._json(state.skip(body.get("id"), body.get("set")))
+        elif path == "/unknown":
+            self._json(
+                state.not_known(body.get("id"), body.get("set"), body.get("which"))
+            )
+        elif path == "/undo":
+            self._json(state.undo())
+        elif path == "/redo":
+            self._json(state.redo())
+        elif path == "/ask":
+            self._json(state.ask_about(body.get("id")))
+        elif path == "/findings":
+            self._json(state.findings(again=True))
+        elif path == "/quit":
+            self._json(state.finish())
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+        else:
+            self._json({"error": "not found"}, 404)
+        return state
 
 
 @functools.lru_cache(maxsize=256)

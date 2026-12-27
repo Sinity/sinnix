@@ -1276,6 +1276,8 @@ in
           {
             nativeBuildInputs = [
               (pkgs.python3.withPackages (ps: [
+                ps.numpy
+                ps.pillow
                 ps.pytest
                 sinnixScriptRegistry.packageSet.sinnix-lib
               ]))
@@ -1290,6 +1292,7 @@ in
             install -m 0755 ${../../scripts/sinnix-rank} "$root/scripts/sinnix-rank"
             patchShebangs "$root/scripts/sinnix-rank"
             cp -r ${../../pkgs/sinnix-rank-core} "$root/pkgs/sinnix-rank-core"
+            cp -r ${../../pkgs/sinnix-rank-learn} "$root/pkgs/sinnix-rank-learn"
             cp -r ${../../dots/_ai/skills/rank-options} "$root/dots/_ai/skills/rank-options"
             chmod -R u+w "$root"
             cd "$root"

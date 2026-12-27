@@ -1,6 +1,6 @@
 ---
 name: rank-options
-description: Order several generated options by real operator preference (brainstorm shortlists, design alternatives, candidate plans) with a few pairwise comparisons, a fitted order, and a resumable domain.
+description: Find out what the operator prefers. Order several generated options (brainstorm shortlists, design alternatives, candidate plans) with a few pairwise comparisons, or ask which UI, layout, wording or default they like with controlled variants (A/B) and a stop when more answers would not change the choice.
 ---
 
 # Rank options
@@ -21,6 +21,11 @@ operator's to make: brainstorm output, design alternatives, portfolio entries,
 candidate names, competing plans. Do not use it to rank work the tracker
 already orders (`bd ready`), or to decide something you can settle from
 evidence.
+
+If the options are combinations of design decisions, such as layouts of one
+page or wordings of one message, do not list them. Describe the decisions once
+and let the tool make and choose the comparisons:
+[preference questions](references/preference-questions.md).
 
 ## The four commands
 

@@ -475,7 +475,11 @@ def cmd_record(args: argparse.Namespace) -> int:
         winner=args.winner if kind in ("pair", "choice-set") else None,
         kind=kind,
         context=args.context,
-        provenance={"question": args.question} if args.question else None,
+        provenance={
+            key: value
+            for key, value in (("question", args.question), ("arm", args.arm))
+            if value
+        },
         said=args.said,
     )
     if args.next:
@@ -726,6 +730,7 @@ def _parsers():
         help="pair/choice-set need a winner (or --tie for a pair); the others do not",
     )
     record.add_argument("--question", help="the exact words the operator was asked")
+    record.add_argument("--arm", help="why this was asked, as `scenario next` said")
     record.add_argument("--said", help="the operator's own words, verbatim")
     record.add_argument("--context", default=None)
     add_next_arguments(record)
@@ -817,6 +822,7 @@ LEARNING = {
     "serve",
     "explain",
     "discover",
+    "scenario",
     "hypothesis",
     "export",
     "transfer",

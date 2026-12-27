@@ -21,7 +21,7 @@ from .store import VALID_KINDS, Item, Store, cite, describe, read_records
 
 #: Other logs of a domain that are recorded and not computed.
 LOGS = ("hypotheses.jsonl", "readings.jsonl")
-SETTINGS = ("domain.json", "concepts.json", "contrasts.json")
+SETTINGS = ("domain.json", "concepts.json", "contrasts.json", "scenario.json")
 
 
 def lines(store: Store) -> Iterator[dict]:

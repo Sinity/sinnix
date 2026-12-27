@@ -186,6 +186,8 @@ shows items that differ from each other.
 | `repeat`   | an earlier question with its sides swapped          | how consistent the answers are |
 | `probe`    | two items alike except in one property              | testing one hypothesis         |
 | `cover`    | several items never shown; the best is picked       | training, a first look at all  |
+| `decide`   | the difference most likely to change a choice       | scenarios, see below           |
+| `explore`  | one difference between variants drawn evenly        | scenarios, see below           |
 
 The arm is stored with the answer (`provenance` in `comparisons.jsonl`) and is
 not shown on the page. Sides are drawn at random and the model allows for a
@@ -328,6 +330,63 @@ into hypotheses. Each records the choices it came from. Only `probe` answers
 given later count for or against it. A hypothesis that holds up is a pattern
 in the choices, not the reason for them.
 
+### Design questions as controlled variants
+
+A design is not one item among many but a combination of decisions. A
+_scenario_ (`scenario.json`) names those dimensions, their levels, a default
+with its reason, and how one combination is made: an address, a command or
+files. How to write one and how to ask is in the `rank-options` skill
+(`references/preference-questions.md`).
+
+```bash
+sinnix rank scenario <domain> make FILE   # keep it, make the first variants
+sinnix rank serve <domain> --open         # compare them
+sinnix rank scenario <domain> next        # one question, for a conversation
+sinnix rank scenario <domain>             # the choice and what it rests on
+```
+
+- **What is shown is kept.** A variant is frozen when it is first needed:
+  `variants/<sha256>.<type>`. Styles, scripts and pictures of a page's own
+  server are written into the file, and what comes from elsewhere is left out
+  and reported. The variant is an ordinary item whose `features` are its
+  levels, so answers have the format above and every other command works. On
+  the page a variant runs in a sandbox without network access.
+- **What an answer says.** The worth of a combination is the sum of what its
+  levels are worth, plus a part for pairs declared `together`, in the model
+  below. An answer about one difference counts for every combination with that
+  difference, so the choice can be one that nobody has seen. The page says so,
+  and offers it for one comparison with the default.
+- **Which question is next.** Two variants differ in one dimension, or in as
+  few as the scenario allows. The question (`decide`) is the one whose answer
+  is expected to add most to the choice made afterwards, per second of
+  attention. An answer that could not change the choice adds nothing.
+  `reuse` adds what later choices would gain. The seconds are the stated ones
+  at first and then those the answers took. One question in seven (`explore`)
+  is a difference between variants drawn evenly from all, which tests whether
+  what was learned near the choice holds elsewhere.
+- **When it stops.** When the best question is worth less than 0.035 of the
+  model's unit per 20 seconds, or after `sitting` questions if the person does
+  not go on. "No difference" closes that pair of levels, and a variant pair is
+  never repeated. Leaving the default for another level has to be worth 0.2
+  units, so a coin's toss does not move it.
+- **What the numbers are based on.** Simulated people with six dimensions and
+  144 combinations, 120 of each kind. What the choice still misses after 8 and
+  12 answers was 1.7 and 1.1 for chosen questions and 3.0 and 2.2 for random
+  single differences, from 7.2 at the default. Asking stopped after 14
+  questions in the median, after 14 for people who guess, and after 9 for those
+  who say that they see no difference. Going on to 26 questions would have
+  brought 0.8 down to 0.4. Real people are not simulated ones:
+  `tests/test_scenario.py` checks the direction, not that the figures hold.
+- **Where it may run.** `make` allows this machine to make the variants, by a
+  hash of how they are made in `derived/`. `import` brings a scenario and its
+  answers, but nothing is run, read or fetched for it until `make` is run on
+  it here, and again after a change. Answers name variants by levels and hash.
+  The variants themselves are not part of an export: to keep or move them,
+  copy the domain's folder with `variants/`.
+- **Without the scenario** the answers alone still give the counts and
+  preferences by level. There is no default then and nothing more to ask.
+  Another wording is another domain, or a criterion with the same variants.
+
 ### Between domains
 
 `sinnix rank transfer wallpaper video/visuals:frames video/song:sound` asks
@@ -361,6 +420,7 @@ way, or opposite ways, in both domains.
 <domain>/domain.json                      optional: the question and settings
 <domain>/asked/<criterion>/               the same again, for other questions
 <domain>/concepts.json, contrasts.json    optional: single and matched phrases
+<domain>/scenario.json, variants/         a design question and what was shown
 <domain>/derived/                         can be deleted and rebuilt
     vectors/<run>/                        recipe.json, rows.ndjson, vectors.bin
     strengths.json                        how much each input counted last
@@ -537,7 +597,7 @@ you only. `logout --withdraw` also ends the permission at Google.
 CLI above: register options with stable semantic ids, run a bounded pass,
 report the fitted order with its uncertainty and the domain needed to resume.
 Agent-generated suggestions may seed the item set; they are never recorded as
-comparisons.
+comparisons. For designs made of several decisions it leads to scenarios.
 
 ### Desktop comparison
 

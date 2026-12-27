@@ -25,6 +25,7 @@ SKILLS_ROOT = SKILL_DIR.parent
 REPO_ROOT = Path(os.environ.get("SINNIX_REPO_ROOT", SKILLS_ROOT.parents[2]))
 RANK = REPO_ROOT / "scripts" / "sinnix-rank"
 RANK_CORE = REPO_ROOT / "pkgs" / "sinnix-rank-core"
+RANK_LEARN = REPO_ROOT / "pkgs" / "sinnix-rank-learn"
 
 FOUR_OPTIONS = [
     ("opt-hub-page", "Render the comparison as a hub page"),
@@ -59,7 +60,12 @@ class Rank:
         self.root = root
         self.env = dict(os.environ)
         self.env["SINNIX_RANK_ROOT"] = str(root)
-        self.env["PYTHONPATH"] = str(RANK_CORE)
+        self.env["PYTHONPATH"] = os.pathsep.join(
+            filter(
+                None,
+                [str(RANK_CORE), str(RANK_LEARN), os.environ.get("PYTHONPATH")],
+            )
+        )
 
     def run(self, *argv: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -478,3 +484,70 @@ def test_nested_domain_stays_inside_custom_capture_root(tmp_path: Path):
     result = rank.add("group/options", FOUR_OPTIONS)
     assert result.returncode == 0, result.stderr
     assert (rank.root / "group/options/items.jsonl").is_file()
+
+
+# -- a design question with controlled variants, as the reference shows it ----
+
+
+def test_every_example_scenario_is_valid() -> None:
+    examples = sorted(SKILL_DIR.glob("fixtures/*/scenario.json"))
+    code = (
+        "import json, sys; from sinnix_rank_learn import scenario\n"
+        "for name in sys.argv[1:]:\n"
+        "    read = scenario.parse(json.load(open(name)))\n"
+        "    assert read.allowed(read.default) and read.because, name\n"
+        "    print(read._filled(read.use, read.default))\n"
+    )
+    path = os.pathsep.join(
+        [str(RANK_CORE), str(RANK_LEARN), os.environ.get("PYTHONPATH", "")]
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, *map(str, examples)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": path},
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert len(done.stdout.splitlines()) == len(examples) >= 2
+    assert "{" not in done.stdout
+
+
+def test_the_example_scenario_runs_from_the_file_to_a_choice(rank: Rank) -> None:
+    example = SKILL_DIR / "fixtures" / "notice" / "scenario.json"
+    question = json.loads(example.read_text())["question"]
+    made = json.loads(
+        rank.ok("scenario", "notices", "make", str(example), "--json").stdout
+    )
+    assert made["question"] == question
+    assert not made["notes"]
+
+    before = json.loads(rank.ok("scenario", "notices", "--json").stdout)
+    assert before["is_default"]
+    assert before["because"]
+
+    # A person who wants to be told what to do, and sees no other difference.
+    for _ in range(30):
+        asked = json.loads(rank.ok("scenario", "notices", "next").stdout)
+        if "stop" in asked:
+            break
+        one, two = asked["set"]
+        assert Path(one["file"]).read_text() != Path(two["file"]).read_text()
+        action = [v["id"] for v in (one, two) if v["levels"]["first"] == "action"]
+        rank.ok(
+            "record",
+            "notices",
+            "--set",
+            f"{one['id']},{two['id']}",
+            *(["--winner", action[0]] if len(action) == 1 else ["--tie"]),
+            "--arm",
+            asked["arm"],
+            "--question",
+            asked["question"],
+        )
+    assert asked["stop"] in ("settled", "nothing left")
+
+    after = json.loads(rank.ok("scenario", "notices", "--json").stdout)
+    assert after["choice"] == before["choice"] | {"first": "action"}
+    assert after["answers_not_used"] == {}
+    assert after["use"].startswith('notices.style = "action short')

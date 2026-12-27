@@ -13,4 +13,4 @@ dependencies = ["sinnix-lib", "sinnix-rank-core", "numpy", "pillow"]
 include = ["sinnix_rank_learn*"]
 
 [tool.setuptools.package-data]
-sinnix_rank_learn = ["*.json", "*.html"]
+sinnix_rank_learn = ["*.json", "*.html", "*.js"]

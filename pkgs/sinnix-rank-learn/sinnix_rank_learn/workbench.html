@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>__DOMAIN__</title>
+<style>
+/* The light table of the comparison page: nothing around the variants has a
+   colour, so they are judged against each other and not against the page. */
+:root {
+  --surround: #565656; --panel: #2e2e2e; --ink: #f4f4f4; --quiet: #d8d8d8;
+  --line: #7a7a7a; --mat: #ffffff;
+  --sans: "Noto Sans", "Segoe UI", sans-serif; --serif: "Noto Serif", Georgia, serif;
+  --mono: "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+}
+* { box-sizing: border-box; }
+html { font-size: clamp(16px, .625vw, 28px); }
+html, body { margin: 0; height: 100%; background: var(--surround); color: var(--ink); }
+body { font: .9375rem/1.45 var(--sans); display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+button, select, textarea { font: inherit; color: var(--ink); }
+button { background: none; border: 1px solid transparent; border-radius: 3px; padding: .375rem .75rem; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--surround); }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 3px solid var(--mat); outline-offset: 2px; }
+kbd { font: inherit; font-size: .8125rem; color: var(--quiet); margin-left: .375rem; }
+main { min-height: 0; overflow: auto; }
+[hidden] { display: none !important; }
+
+/* Compare */
+#compare { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+#head { display: flex; flex-wrap: wrap; align-items: end; gap: .25rem 2rem; padding: .625rem 1rem .5rem; }
+#words { flex: 1 1 24rem; min-width: 0; }
+#context { margin: 0; color: var(--quiet); font-size: .875rem; }
+#ask { margin: 0; font: 400 1.25rem/1.3 var(--serif); }
+#differ { margin: .125rem 0 0; color: var(--quiet); }
+#show { display: flex; gap: .25rem; align-items: center; }
+#show button { border-color: var(--line); min-width: 2.75rem; }
+#show button[aria-pressed=true] { background: var(--mat); color: #000; }
+#show .gap { width: .75rem; }
+#stage { display: grid; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 0 1rem 1rem; }
+#stage.both { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.pane { grid-area: 1 / 1; margin: 0; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); visibility: hidden; }
+.pane.on { visibility: visible; }
+#stage.both .pane { grid-area: auto; visibility: visible; }
+.pane figcaption { font: 1.125rem/1 var(--serif); padding: 0 0 .375rem; }
+#stage:not(.both) .pane { grid-template-rows: minmax(0, 1fr); }
+#stage:not(.both) figcaption { display: none; }
+.hold { min-width: 0; min-height: 0; overflow: hidden; }
+.hold iframe { border: 0; display: block; width: 100%; height: 100%; transform-origin: 0 0; background: #fff; }
+.hold img { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* A short text is seen as an object of its own size, at the same place. */
+.hold .text { max-height: 100%; width: fit-content; max-width: min(100%, 75ch); min-width: min(100%, 30ch); margin: 0 auto; overflow: auto; background: var(--panel); padding: 2.5rem 3rem; white-space: pre-wrap; overflow-wrap: anywhere; font: 1.25rem/1.5 var(--serif); }
+.hold .mono { max-width: 100%; font: 1rem/1.4 var(--mono); }
+
+/* What to do with it */
+#end { overflow: auto; padding: 1.5rem 1.75rem 3rem; }
+#end > * { max-width: 68rem; margin-inline: auto; }
+
+/* The strip */
+footer { background: var(--panel); padding: .375rem .875rem; display: grid; gap: .375rem; }
+#say { display: flex; gap: .5rem; align-items: center; }
+#say textarea { flex: 1; min-width: 0; resize: none; field-sizing: content; min-height: 2.25rem; max-height: 30vh; background: var(--surround); border: 1px solid var(--line); border-radius: 3px; padding: .375rem .625rem; }
+#say textarea::placeholder { color: var(--quiet); opacity: 1; }
+#strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 1.125rem; min-height: 2.375rem; }
+nav { display: flex; }
+nav button[aria-current=page] { border-bottom-color: var(--mat); border-radius: 3px 3px 0 0; }
+#note { flex: 1; min-width: 10rem; color: var(--quiet); }
+#error { background: var(--mat); color: #000; padding: 4px .625rem; }
+#keys { display: flex; flex-wrap: wrap; }
+#keys .pick { border-color: var(--line); margin-right: .375rem; }
+
+/* The choice and what it rests on */
+.page { max-width: 82rem; margin: 0 auto; padding: 2rem 1.75rem 5rem; }
+h1 { font: 400 2rem/1.2 var(--serif); margin: 0 0 .5rem; }
+h2 { font: 400 1.375rem/1.3 var(--serif); margin: 2.5rem 0 .25rem; }
+.lead { max-width: 68ch; margin: 0 0 .5rem; color: var(--quiet); font-size: 1.0625rem; }
+.does { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .75rem 0 1rem; }
+.does button, .tools button { border-color: var(--line); }
+code { font: .9375rem/1.5 var(--mono); background: var(--panel); padding: .375rem .625rem; overflow-wrap: anywhere; }
+.dimension { border-top: 1px solid var(--line); padding: .875rem 0; display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr) auto; gap: .375rem 1.5rem; }
+.dimension h3 { font: 400 1.0625rem/1.35 var(--serif); margin: .3125rem 0 0; }
+.dimension h3 span { display: block; font: .8125rem/1.4 var(--sans); color: var(--quiet); }
+.levels { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; }
+.levels button { text-align: left; border-color: var(--line); max-width: 20rem; }
+.levels button b { font-weight: 400; display: block; }
+.levels button span { display: block; font-size: .8125rem; line-height: 1.35; color: var(--quiet); }
+.levels button[aria-pressed=true] { background: var(--mat); color: #000; }
+.levels button[aria-pressed=true] span { color: #333; }
+.dimension .stands { grid-column: 2 / -1; margin: 0; }
+.dimension .keep { align-self: start; padding: .375rem 0; white-space: nowrap; }
+.dimension details { grid-column: 2 / -1; }
+summary { cursor: pointer; color: var(--quiet); padding: .125rem 0; }
+.answers { list-style: none; margin: .25rem 0 0; padding: 0; }
+.answers li { border-left: 2px solid var(--line); padding: .25rem 0 .25rem .875rem; margin: .5rem 0; }
+.answers q { display: block; font: 1.0625rem/1.5 var(--serif); max-width: 68ch; }
+.answers small { display: block; color: var(--quiet); font-size: .8125rem; }
+.answers .tools { margin: .25rem 0 0; }
+.answers .tools button { padding: .125rem .5rem; margin-right: .375rem; }
+#trial { position: sticky; bottom: 0; background: var(--surround); border-top: 1px solid var(--mat); padding: .625rem 0; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+#trial p { margin: 0; flex: 1 1 16rem; }
+#trial button { border-color: var(--line); }
+@media (max-width: 760px) {
+  #stage { padding: 0 .375rem .375rem; }
+  #head { padding-inline: .625rem; }
+  #show .sides { display: none; }
+  kbd { display: none; }
+  .page { padding: 1.25rem 1rem 3rem; }
+  .dimension { grid-template-columns: minmax(0, 1fr); }
+  .dimension .stands, .dimension details { grid-column: 1; }
+}
+@media (prefers-reduced-motion: no-preference) { .hold { transition: opacity .1s; } }
+</style>
+</head>
+<body>
+<main>
+  <section id="compare" aria-label="Compare">
+    <header id="head">
+      <div id="words"><p id="context"></p><h1 id="ask"></h1><p id="differ"></p></div>
+      <div id="show" role="group" aria-label="Shown">
+        <button data-side="0" aria-pressed="true">1</button><button data-side="1" aria-pressed="false">2</button>
+        <button id="flip">Flip<kbd>F</kbd></button>
+        <span class="gap sides"></span>
+        <button id="both" class="sides" aria-pressed="false">Side by side</button>
+      </div>
+    </header>
+    <div id="stage"></div>
+    <div id="end" hidden></div>
+  </section>
+  <section id="choice" class="page" aria-label="Choice" hidden></section>
+</main>
+<footer>
+  <div id="say">
+    <textarea id="said" rows="1" aria-label="Your own words, optional" placeholder="Say anything about these, or nothing. It is saved with your answer."></textarea>
+    <button id="alone" hidden>Save the words alone</button>
+  </div>
+  <div id="strip">
+    <nav aria-label="Views"><button data-view="compare">Compare</button><button data-view="choice">Choice</button></nav>
+    <span id="note" role="status"></span><span id="error" role="alert" hidden></span>
+    <div id="keys">
+      <button class="pick" data-pick="0">Prefer 1<kbd>1</kbd></button>
+      <button class="pick" data-pick="1">Prefer 2<kbd>2</kbd></button>
+      <button id="same">No difference<kbd>T</kbd></button>
+      <button id="neither">Neither<kbd>N</kbd></button>
+      <button id="skip">Skip<kbd>S</kbd></button>
+    </div>
+    <div><button id="undo">Undo<kbd>U</kbd></button><button id="redo">Redo<kbd>R</kbd></button><button id="back" hidden>Back to the question</button></div>
+  </div>
+</footer>
+<script>
+const $ = id => document.getElementById(id);
+let state = null, view = "compare", side = 0, both = false, busy = false;
+// Variants on the stage that are not the question: an earlier answer, or one
+// combination by itself.
+let looking = null, staged = "", trial = null;
+let scaled = 1, shownAt = 0, sideAt = 0, looked = [0, 0], places = [0, 0], own = [false, false];
+
+function h(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value !== null && value !== undefined && value !== false) node.setAttribute(key, value);
+  }
+  node.append(...children.flat().filter(child => child !== null && child !== undefined));
+  return node;
+}
+function fail(message) { $("error").textContent = message; $("error").hidden = !message; }
+async function call(path, body) {
+  const options = body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const reply = await fetch(path, options);
+  const data = await reply.json();
+  if (!reply.ok) throw new Error(data.error || "HTTP " + reply.status);
+  return data;
+}
+const newId = () => self.crypto?.randomUUID?.() || "c-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+
+// The stage
+function pane(card, i) {
+  const inside = card.kind === "page"
+    ? h("iframe", {src: card.src, sandbox: "allow-scripts", title: "Variant " + (i + 1)})
+    : card.kind === "picture" ? h("img", {src: card.src, alt: "Variant " + (i + 1)})
+    : card.kind === "text" ? h("div", {class: card.mono ? "text mono" : "text", tabindex: "0"}, card.text)
+    : h("div", {class: "text"}, "What was shown here is no longer kept. Its levels were: " + sentence(card.levels) + ".");
+  return h("figure", {class: "pane", "data-width": card.width || null}, h("figcaption", {}, String(i + 1)), h("div", {class: "hold"}, inside));
+}
+// A page meant for a width is laid out at that width and scaled to fit, so
+// putting two beside each other does not change what they are.
+function fit() {
+  for (const figure of $("stage").children) {
+    const frame = figure.querySelector("iframe"), hold = figure.querySelector(".hold");
+    if (!frame) continue;
+    const meant = Number(figure.dataset.width) || (both ? innerWidth : 0);
+    // On a small screen it stays readable and shows its narrow layout instead.
+    const width = Math.max(both ? meant : Math.min(meant, hold.clientWidth / .7), hold.clientWidth);
+    const scale = hold.clientWidth / width;
+    scaled = Math.round(scale * 100) / 100;
+    frame.style.width = width + "px";
+    frame.style.height = hold.clientHeight / scale + "px";
+    frame.style.transform = scale === 1 ? "" : `scale(${scale})`;
+  }
+}
+// Two beside each other cannot be read there, so they are shown in turn.
+const small = matchMedia("(max-width: 760px)");
+function tally() {
+  if (both) { const spent = (performance.now() - sideAt) / 2; looked[0] += spent; looked[1] += spent; }
+  else looked[side] += performance.now() - sideAt;
+  sideAt = performance.now();
+}
+function turn(to, together = both) {
+  const count = $("stage").children.length;
+  if (!count) return;
+  tally();
+  const from = side;
+  side = Math.min(to, count - 1);
+  both = together && count > 1 && !small.matches;
+  $("stage").classList.toggle("both", both);
+  [...$("stage").children].forEach((figure, i) => {
+    figure.classList.toggle("on", i === side);
+    figure.inert = !both && i !== side;
+  });
+  document.querySelectorAll("[data-side]").forEach((button, i) => {
+    button.setAttribute("aria-pressed", String(!both && i === side));
+    button.disabled = i >= count;
+  });
+  $("both").setAttribute("aria-pressed", String(both));
+  $("flip").disabled = both || count < 2;
+  $("both").disabled = count < 2;
+  fit();
+  // The other variant opens where this one was, until it was scrolled itself.
+  if (side !== from && !own[side]) $("stage").children[side].querySelector("iframe")?.contentWindow.postMessage({to: places[from]}, "*");
+}
+function stage(ids) {
+  const key = ids.join(" ");
+  if (key === staged) return;
+  staged = key;
+  $("stage").replaceChildren(...ids.map((id, i) => pane(state.cards[id], i)));
+  looked = [0, 0]; places = [0, 0]; own = [false, false];
+  side = 0;
+  shownAt = sideAt = performance.now();
+  turn(0);
+}
+addEventListener("resize", () => both && small.matches ? turn(side) : fit());
+addEventListener("message", event => {
+  const from = [...$("stage").children].findIndex(figure => figure.querySelector("iframe")?.contentWindow === event.source);
+  if (from < 0 || !event.data?.rank) return;
+  if (typeof event.data.at === "number") { places[from] = event.data.at; own[from] = true; }
+  if (event.data.link) fail("Links lead nowhere in a kept variant.");
+  if (typeof event.data.key === "string") press(event.data.key);
+});
+
+// Compare
+const list = words => words.length < 2 ? words.join("") : words.slice(0, -1).join(", ") + " and " + words.at(-1);
+const sentence = levels => Object.entries(levels || {}).map(([name, level]) => `${name} ${level}`).join(", ") || "none stated";
+function paint() {
+  const s = state, asking = s.ask && !looking;
+  const ids = looking ? looking.set : s.ask ? s.ask.set : [];
+  $("context").textContent = looking ? "" : s.result.context;
+  $("ask").textContent = looking ? looking.title : s.result.question;
+  $("differ").textContent = looking ? looking.note || ""
+    : s.ask ? s.ask.about.length === 1 ? `They differ in one thing: ${s.ask.about[0]}.` : `They differ in ${list(s.ask.about)}.` : "";
+  $("stage").hidden = $("show").hidden = !ids.length;
+  $("head").hidden = $("end").hidden = false;
+  $("end").hidden = ids.length > 0;
+  $("head").hidden = !ids.length;
+  if (ids.length) stage(ids); else { staged = ""; $("stage").replaceChildren(); finish(); }
+  $("keys").hidden = !asking || view !== "compare";
+  $("back").hidden = !looking || view !== "compare";
+  $("say").hidden = view !== "compare" || Boolean(looking);
+  $("undo").disabled = !s.can_undo;
+  $("redo").disabled = !s.can_redo;
+  $("note").textContent = looking ? "" : asking ? `Question ${s.asked + 1} of at most ${s.budget}`
+    : `${s.result.answers_used} answer${s.result.answers_used === 1 ? "" : "s"} counted`;
+  if (s.notes.length) $("note").title = s.notes.join("\n");
+  words();
+  if (view === "choice") choice();
+}
+const WHY = {
+  settled: ["Enough to choose", "Another answer would hardly change the choice."],
+  "nothing left": ["Nothing left to ask", "Every comparison that could matter was made."],
+  imported: ["This scenario came from elsewhere", "Variants that are not kept here would be made by its own command. Read the file, then run `sinnix rank scenario … make FILE` to allow that on this machine."],
+  sitting: ["That is enough for now", "More answers could still change the choice."],
+};
+function chosen() {
+  const r = state.result, changed = r.dimensions.filter(d => d.chosen && d.default && d.chosen !== d.default);
+  if (!r.answers_used) return h("p", {class: "lead"}, `The default: ${r.label ? sentence(r.choice) : "not stated"}. ${r.because}`);
+  if (r.is_default) return h("p", {class: "lead"}, `The default stands after your answers: ${sentence(r.choice)}.`);
+  return h("p", {class: "lead"}, r.default ? "Changed from the default: " + list(changed.map(d => `${d.name} ${d.chosen} instead of ${d.default}`)) + "."
+    : `Preferred so far: ${sentence(r.choice)}.`);
+}
+function use() {
+  const text = state.result.use;
+  return text && h("p", {class: "does"}, h("span", {}, "To use it:"), h("code", {}, text), h("button", {onclick: async event => {
+    try { await navigator.clipboard.writeText(text); event.target.textContent = "Copied"; } catch { fail("The text could not be copied. Select it instead."); }
+  }}, "Copy"));
+}
+function finish() {
+  const [title, why] = WHY[state.stop] || ["Nothing to ask", ""];
+  const open = state.result.dimensions.filter(d => d.standing === "unclear");
+  $("end").replaceChildren(...[
+    h("h1", {}, title), h("p", {class: "lead"}, why), chosen(),
+    open.length ? h("p", {class: "lead"}, `Still unclear: ${list(open.map(d => d.what))}.`) : null,
+    state.result.seen_whole || !state.result.answers_used ? null
+      : h("p", {class: "lead"}, "You have not seen this exact combination yet."),
+    use(),
+    h("p", {class: "does"},
+      h("button", {onclick: () => act("/look", {levels: state.result.choice})}, "Look at it"),
+      h("button", {onclick: () => open_("choice")}, "What it rests on"),
+      state.stop === "sitting" ? h("button", {onclick: () => act("/more", {})}, "Ask me more") : null)].filter(Boolean));
+}
+function words() {
+  const some = Boolean($("said").value.trim());
+  $("alone").hidden = !some || $("say").hidden;
+}
+
+// The choice, its dimensions and the answers behind them
+const when = at => new Date(at).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
+function reply(a) {
+  const told = (row, names) => list(names.map(name => row[name] || "none")), names = a.about.length ? a.about : [];
+  const [one, two] = a.levels;
+  if (a.kind === "remark") return "You said";
+  if (!names.length) return {skip: "Skipped", neither: "You wanted neither"}[a.kind] || "You compared two variants";
+  const pair = `${told(one, names)} and ${told(two, names)}`;
+  if (a.kind === "skip") return `Skipped ${pair}`;
+  if (a.kind === "neither") return `You wanted neither ${told(one, names)} nor ${told(two, names)}`;
+  if (a.winner === null) return `No difference between ${pair}`;
+  const won = a.set.indexOf(a.winner);
+  return `You preferred ${told(a.levels[won], names)} to ${told(a.levels[1 - won], names)}`;
+}
+function entry(a) {
+  return h("li", {}, reply(a) + ".", a.said ? h("q", {}, a.said) : null,
+    h("small", {}, `${when(a.at)}${a.unused && !["skip", "neither", "remark"].includes(a.unused) ? `, not counted: ${a.unused}` : ""}${a.arm === "explore" ? ", asked to look further afield" : ""}`),
+    h("div", {class: "tools"},
+      a.set.length === 2 ? h("button", {onclick: () => { looking = {set: a.set, title: reply(a), note: a.question || "The question was not recorded."}; open_("compare"); }}, "Look at both again") : null,
+      h("button", {onclick: () => act("/undo", {id: a.id})}, "Undo this")));
+}
+function choice() {
+  const r = state.result, open = new Set([...document.querySelectorAll("#choice details[open]")].map(d => d.dataset.name));
+  const base = trial || r.choice || {}, by = new Map(state.answers.map(a => [a.id, a]));
+  const rows = r.dimensions.map(d => {
+    const about = d.answers.map(id => by.get(id)).filter(Boolean).reverse();
+    return h("section", {class: "dimension", "aria-label": d.name},
+      h("h3", {}, d.what, h("span", {}, d.name)),
+      h("div", {class: "levels", role: "group", "aria-label": "Levels of " + d.name}, d.levels.map(level =>
+        h("button", {"aria-pressed": String(base[d.name] === level.name), disabled: !level.offered && base[d.name] !== level.name,
+          onclick: () => { trial = {...base, [d.name]: level.name}; choice(); $("choice").querySelector(`[aria-label="Levels of ${d.name}"] [aria-pressed=true]`)?.focus(); }},
+          h("b", {}, level.name + (d.default === level.name ? " (default)" : "")), level.says ? h("span", {}, level.says) : null))),
+      r.default ? h("label", {class: "keep"}, h("input", {type: "checkbox", checked: d.standing === "kept" ? "" : null, disabled: !d.chosen,
+        onchange: event => act("/pin", {dimension: d.name, level: event.target.checked ? d.chosen : null})}), " Keep it") : null,
+      h("p", {class: "stands"}, d.told[0].toUpperCase() + d.told.slice(1) + "."),
+      about.length ? h("details", {"data-name": d.name, open: open.has(d.name)}, h("summary", {}, `${about.length} answer${about.length === 1 ? "" : "s"} about this`),
+        h("ul", {class: "answers"}, about.map(entry))) : null);
+  });
+  const placed = new Set(r.dimensions.flatMap(d => d.answers));
+  const rest = state.answers.filter(a => !placed.has(a.id));
+  const changed = trial && Object.keys({...trial, ...r.choice}).some(name => trial[name] !== r.choice?.[name]);
+  $("choice").replaceChildren(...[
+    h("h1", {}, r.answers_used ? "The choice so far" : "The default"), chosen(), use(),
+    r.default ? h("p", {class: "lead"}, "Pick levels to build any combination. Nothing here is an answer until you compare it.") : null,
+    ...rows,
+    changed ? h("div", {id: "trial"}, h("p", {}, "This combination: " + sentence(trial) + "."),
+      h("button", {onclick: () => act("/look", {levels: trial})}, "Look at it"),
+      h("button", {onclick: () => { view = "compare"; act("/look", {levels: trial, against: true}, true); }}, "Compare it with the choice"),
+      h("button", {onclick: () => { trial = null; choice(); }}, "Back to the choice")) : null,
+    rest.length ? h("h2", {}, "Other answers and remarks") : null,
+    rest.length ? h("ul", {class: "answers"}, rest.map(entry)) : null,
+    state.readings.length ? h("h2", {}, "What others took your answers to mean") : null,
+    state.readings.length ? h("ul", {class: "answers"}, state.readings.map(told => h("li", {}, told.text,
+      h("small", {}, `${told.by}, ${when(told.at)}${told.topic ? ", about " + told.topic : ""}${told.rests_on_undone.length ? ". An answer it rests on was undone, so it should be made again" : ""}`)))) : null,
+  ].filter(Boolean));
+}
+
+// Acting
+async function act(path, body, ask = false) {
+  if (busy) return;
+  busy = true;
+  document.body.setAttribute("aria-busy", "true");
+  try {
+    const next = await call(path, body);
+    state = next;
+    fail("");
+    if (next.look && !ask) {
+      state.cards[next.look.id] = next.look;
+      looking = {set: [next.look.id], title: "One combination", note: sentence(next.look.levels)};
+      view = "compare";
+    } else if (path !== "/pin") looking = null;
+    if (path !== "/look") trial = null;
+    if (["/answer", "/undo", "/more"].includes(path) || ask) { staged = ""; if (path === "/answer") $("said").value = ""; }
+    open_(view);
+  } catch (error) { fail(error.message + (path === "/answer" ? ". Nothing was saved." : "")); view === "choice" && choice(); }
+  finally { busy = false; document.body.removeAttribute("aria-busy"); }
+}
+function answer(kind, winner = null) {
+  if (!state?.ask || looking || busy) return;
+  tally();
+  const said = $("said").value;
+  return act("/answer", {id: newId(), kind, set: state.ask.set, winner, said, took_ms: Math.round(performance.now() - shownAt),
+    presentation: {shown: both ? "side by side" : "in turn", width: innerWidth, height: innerHeight, scale: scaled, looked_ms: looked.map(Math.round), told: state.ask.about}});
+}
+function open_(name) {
+  view = name;
+  $("compare").hidden = name !== "compare";
+  $("choice").hidden = name !== "choice";
+  document.querySelectorAll("nav button").forEach(b => b.dataset.view === name ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  if (state) paint();
+  if (name === "compare") fit();
+}
+const back = () => { looking = null; staged = ""; open_("compare"); };
+document.querySelectorAll("[data-side]").forEach((b, i) => b.onclick = () => turn(i, false));
+$("flip").onclick = () => !both && turn(1 - side);
+$("both").onclick = () => turn(side, !both);
+document.querySelectorAll("[data-pick]").forEach((b, i) => b.onclick = () => state.ask && answer("pair", state.ask.set[i]));
+$("same").onclick = () => answer("pair");
+$("neither").onclick = () => answer("neither");
+$("skip").onclick = () => answer("skip");
+$("undo").onclick = () => act("/undo", {});
+$("redo").onclick = () => act("/redo", {});
+$("back").onclick = back;
+$("said").oninput = words;
+$("alone").onclick = () => act("/answer", {id: newId(), kind: "remark", set: state.ask?.set || [], said: $("said").value});
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { if (b.dataset.view === "compare" && view === "compare" && looking) back(); else open_(b.dataset.view); });
+function press(key) {
+  if (view !== "compare" || busy) return false;
+  const run = {1: () => state.ask && answer("pair", state.ask.set[0]), 2: () => state.ask && answer("pair", state.ask.set[1]),
+    t: () => answer("pair"), n: () => answer("neither"), s: () => answer("skip"), u: () => $("undo").click(), r: () => $("redo").click(),
+    f: () => $("flip").click(), escape: () => looking && back()}[key];
+  if (run) run();
+  return Boolean(run);
+}
+addEventListener("keydown", event => {
+  if (event.target.closest("textarea, input")) { if (event.key === "Escape") event.target.blur(); return; }
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  const key = event.key === " " && event.target.closest("button, summary") ? "" : event.key === " " ? "f" : event.key.toLowerCase();
+  if (press(key)) event.preventDefault();
+});
+call("/state").then(first => { state = first; open_("compare"); }).catch(error => fail(error.message));
+</script>
+</body>
+</html>

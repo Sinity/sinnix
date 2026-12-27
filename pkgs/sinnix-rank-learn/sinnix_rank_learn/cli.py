@@ -196,8 +196,94 @@ def cmd_vectors(args, domain_dir: Path) -> int:
     return 0
 
 
+def cmd_scenario(args, domain_dir: Path) -> int:
+    """Keep a scenario, say what to ask next, or how the choice stands."""
+    import random
+
+    from . import decide, scenario
+
+    if args.action == "make":
+        if not args.file:
+            print("scenario make needs the scenario's file", file=sys.stderr)
+            return 2
+        kept = scenario.keep(domain_dir, Path(args.file))
+        variants = scenario.Variants(domain_dir)
+        belief = decide.Belief(kept, [], kept.combinations())
+        first = [belief.default, *(c for pair in belief.contrasts() for c in pair)]
+        made = {
+            item.id: item
+            for item in (variants.get(kept, c, again=True) for c in _once(first))
+        }
+        report = {
+            "domain": args.domain,
+            "question": kept.question,
+            "combinations": len(belief.combinations),
+            "made": list(made),
+            "notes": variants.notes,
+        }
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            return 0
+        print(
+            f"{args.domain}: {len(belief.combinations)} combinations, "
+            f"{len(made)} made for the first questions"
+        )
+        for note in variants.notes:
+            print(f"  {note}")
+        print(f"ask on a page: sinnix rank serve {args.domain} --open")
+        return 0
+
+    if not scenario.exists(domain_dir) and args.action == "next":
+        print(f"{args.domain} has no scenario: `scenario make`", file=sys.stderr)
+        return 1
+    kept, variants = scenario.load(domain_dir), scenario.Variants(domain_dir)
+    comparisons = Store(domain_dir).load_comparisons()
+    belief = decide.Belief(
+        kept, decide.read(kept, comparisons, variants.items), kept.combinations()
+    )
+    if args.action == "next":
+        question = belief.next(random.Random())
+        if "set" in question:
+            items = [variants.get(kept, c) for c in question["set"]]
+            question["set"] = [
+                {"id": item.id, "levels": c, "file": str(variants.path(item.id))}
+                for item, c in zip(items, question["set"], strict=True)
+            ]
+        print(
+            json.dumps(
+                {"question": kept.question, "context": kept.context} | question,
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
+    result = belief.result()
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+    if not result["choice"]:
+        print("no answers about levels, and no scenario that states a default")
+        return 0
+    told = ", ".join(f"{k} {v}" for k, v in result["choice"].items())
+    print(f"{'the default' if result['is_default'] else 'the choice'}: {told}")
+    if result["is_default"] and not result["answers_used"]:
+        print(f"no answers yet. {kept.because}".strip())
+    for row in result["dimensions"]:
+        print(f"  {row['name']}: {row['told']}")
+    if result["answers_not_used"]:
+        left = ", ".join(f"{n} {why}" for why, n in result["answers_not_used"].items())
+        print(f"not counted for the choice: {left}")
+    if result["use"]:
+        print(f"to use it: {result['use']}")
+    return 0
+
+
+def _once(rows: list[dict]) -> list[dict]:
+    return [row for i, row in enumerate(rows) if row not in rows[:i]]
+
+
 def cmd_serve(args, domain_dir: Path) -> int:
-    from . import serve
+    from . import scenario, serve, workbench
 
     place = criteria.Place.beside(args.domain, domain_dir)
     if args.question and args.question != settings.load(domain_dir).question:
@@ -232,6 +318,10 @@ def cmd_serve(args, domain_dir: Path) -> int:
             return 2
         also = {place.of.name: (place.domain.rpartition("/")[0], place.of)}
         domain, domain_dir = place.name(folder), folder
+    if scenario.exists(domain_dir):
+        return workbench.run(
+            domain, domain_dir, args.host, args.port, opener if args.open else None
+        )
     return serve.run(
         domain,
         domain_dir,
@@ -271,6 +361,17 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     serve.add_argument(
         "--open", action="store_true", help="open the page with xdg-open"
     )
+
+    design = command(
+        "scenario",
+        cmd_scenario,
+        "a design question as controlled variants: keep it, ask, read the choice",
+    )
+    design.add_argument(
+        "action", nargs="?", choices=["result", "make", "next"], default="result"
+    )
+    design.add_argument("file", nargs="?", help="for `make`: the scenario as JSON")
+    design.add_argument("--json", action="store_true")
 
     explain = command(
         "explain",
@@ -334,6 +435,12 @@ def dispatch(args: argparse.Namespace, root: Callable[[str], Path]) -> int:
     if args.command == "transfer":
         return cmd_transfer(args, root)
     domain_dir = root(args.domain)
+    if args.command == "scenario":
+        try:
+            return args.learn(args, domain_dir)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            print(error, file=sys.stderr)
+            return 1
     if not (domain_dir / "items.jsonl").exists():
         print(
             f"domain {args.domain!r} has no items -- `sinnix rank add {args.domain} --items ...`",

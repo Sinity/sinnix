@@ -1,0 +1,27 @@
+{
+  "question": "In which of these would you rather find out why something was decided?",
+  "context": "The page, its statements and its evidence are the same in both.",
+  "dimensions": [
+    {"name": "arrange", "what": "what the page is organized by", "reuse": 3, "seconds": 40,
+     "levels": {"themes": "its sections", "timeline": "when the evidence was written", "split": "a list, with one statement open beside it"}},
+    {"name": "evidence", "what": "where the cited words stand", "reuse": 3, "seconds": 25,
+     "within": {"arrange": ["themes", "timeline"]},
+     "levels": {"open": "under the statement", "folded": "behind a line that counts them", "beside": "in the margin"}},
+    {"name": "lead", "what": "what is read first", "reuse": 2,
+     "levels": {"statement": "the statement", "evidence": "the cited words"}},
+    {"name": "alternatives", "what": "whether a decision shows what was not chosen", "reuse": 2,
+     "levels": {"shown": "yes", "folded": "behind a line that counts them"}},
+    {"name": "strip", "what": "whether all evidence is drawn on one line of time",
+     "levels": {"shown": "above the page", "hidden": "no"}},
+    {"name": "density", "what": "how much fits on a screen", "reuse": 3,
+     "levels": {"comfortable": "room between statements", "compact": "smaller text and gaps"}},
+    {"name": "order", "what": "where the timeline begins", "within": {"arrange": ["timeline"]},
+     "levels": {"oldest": "with the first evidence", "newest": "with the latest"}}
+  ],
+  "default": {"arrange": "themes", "evidence": "open", "lead": "statement", "alternatives": "shown",
+              "strip": "shown", "density": "comfortable", "order": "oldest"},
+  "because": "Sections are how the author ordered the answer, and nothing is hidden before you know what to look for.",
+  "together": [["arrange", "evidence"]],
+  "variant": {"address": "http://127.0.0.1:8765/page/PAGE?{levels}", "width": 1400},
+  "use": "polylogue set page.look 'arrange={arrange} evidence={evidence} lead={lead} alternatives={alternatives} strip={strip} density={density} order={order}'"
+}
