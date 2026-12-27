@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import io
 import json
@@ -23,6 +22,7 @@ from sinnix_lib.lock import flock
 
 from .config import GatewayConfig, ProjectConfig
 from .owner_execution import ExecutionProfile, OwnerExecution, OwnerRoute
+from .rg_events import decode_line
 
 
 class ProjectError(ValueError):
@@ -1351,24 +1351,10 @@ class ProjectService:
 
     @staticmethod
     def _search_match(row: Any) -> dict[str, Any] | None:
-        if not isinstance(row, dict) or row.get("type") != "match":
+        found = decode_line(row)
+        if found is None or not found.is_match or _is_excluded(Path(found.path)):
             return None
-        data = row["data"]
-        path_data = data["path"]
-        path_value = path_data.get("text")
-        if path_value is None:
-            path_value = os.fsdecode(base64.b64decode(path_data["bytes"]))
-        if _is_excluded(Path(path_value)):
-            return None
-        line_data = data["lines"]
-        text = line_data.get("text")
-        if text is None:
-            text = base64.b64decode(line_data["bytes"]).decode("utf-8", "replace")
-        return {
-            "path": path_value,
-            "line": data.get("line_number"),
-            "text": text.rstrip("\n"),
-        }
+        return {"path": found.path, "line": found.line_number, "text": found.text}
 
     def diff(
         self, project_id: str, ref: str | None = None, checkout_id: str | None = None

@@ -17,10 +17,12 @@ import subprocess
 import threading
 import time
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 from conftest import call, ok
+from sinnix_agent_gateway import beads as beads_module
 from sinnix_agent_gateway import server as server_module
 from sinnix_agent_gateway.actions import beads as actions
 from sinnix_agent_gateway.app import create_server
@@ -377,9 +379,9 @@ def test_read_actions_reach_only_get_endpoints(stock, monkeypatch):
     methods = []
     original = beads._request
 
-    def record(project_id, method, path, query=None, body=None):
+    def record(project_id, method, path, query=None, body=None, **options):
         methods.append(method)
-        return original(project_id, method, path, query, body)
+        return original(project_id, method, path, query, body, **options)
 
     monkeypatch.setattr(beads, "_request", record)
     beads.get("fx", ids["alpha"], includes=["comments", "dependents"])
@@ -481,9 +483,9 @@ def test_write_is_attributed_to_caller_never_store_identity(stock, monkeypatch):
     sent = []
     request = beads._request
 
-    def record(project_id, method, path, query=None, body=None):
+    def record(project_id, method, path, query=None, body=None, **options):
         sent.append(body)
-        return request(project_id, method, path, query, body)
+        return request(project_id, method, path, query, body, **options)
 
     monkeypatch.setattr(beads, "_request", record)
     created = beads.write(
@@ -519,3 +521,111 @@ def test_body_naming_another_actor_is_refused(stock):
         )
     assert refused.value.code == "invalid_request"
     assert not beads.find_by_title("fx", "Theta")
+
+
+@pytest.mark.parametrize("limit", [1, 10, 100])
+def test_a_list_larger_than_a_response_pages_completely(stock, limit):
+    """Red if stock's whole list must fit the gateway's response bound."""
+    beads, _, store = stock
+    label = f"large-{limit}"
+    body = store.root / "large.md"
+    body.write_text("x" * 30_000)
+    for number in range(12):
+        store.bd(
+            "create",
+            f"Large {number}",
+            "--type",
+            "task",
+            "-p",
+            str(1 + number % 2),
+            "--label",
+            label,
+            "--body-file",
+            str(body),
+        )
+    query = {"view": "all", "expression": f"label={label}"}
+    # Priority leaves ties, which must keep stock's order across pages.
+    order = {"field": "priority"}
+    frozen = beads.rows("fx", **query, order=order)
+    assert len(json.dumps(frozen)) > beads.config.max_result_bytes
+    page = beads.query(project_ids=["fx"], **query, order=order, limit=limit)
+    assert page["page"]["total"] == 12
+    seen = page["items"]
+    store.bd("create", "Large late", "--type", "task", "-p", "0", "--label", label)
+    store.bd("update", frozen[-1]["id"], "--title", "Renamed")
+    while cursor := page["page"]["next_cursor"]:
+        page = beads.query(
+            project_ids=["fx"], **query, order=order, limit=limit, cursor=cursor
+        )
+        seen += page["items"]
+    assert [(row["id"], row["title"]) for row in seen] == [
+        (row["id"], row["title"]) for row in frozen
+    ]
+    counted = beads.query(
+        project_ids=["fx"], **query, aggregate={"group_by": ["priority"]}
+    )["aggregate"]
+    assert counted["total"] == 13
+
+
+def test_an_expired_query_cursor_is_refused(stock, monkeypatch):
+    beads, _, _ = stock
+    monkeypatch.setattr(beads.results, "cursor_ttl_seconds", -1)
+    query = {"project_ids": ["fx"], "view": "all", "limit": 1}
+    page = beads.query(**query)
+    with pytest.raises(BeadsError) as stale:
+        beads.query(**query, cursor=page["page"]["next_cursor"])
+    assert stale.value.code == "stale_cursor"
+
+
+@pytest.mark.parametrize("failure", ["short", "chunked", "bound"])
+def test_an_incomplete_owner_list_is_never_a_result(tmp_path, monkeypatch, failure):
+    """Red if a list cut off by the connection or the bound reads as complete."""
+
+    class Owner(BaseHTTPRequestHandler):
+        def do_GET(self):
+            whole = b'{"items": [{"id": "fx-1"}]}'
+            self.send_response(200)
+            if failure == "chunked":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"1b\r\n" + whole[:9])
+            else:
+                extra = 5 if failure == "short" else 0
+                self.send_header("Content-Length", str(len(whole) + extra))
+                self.end_headers()
+                self.wfile.write(whole)
+            self.close_connection = True
+
+        def log_message(self, *_args):
+            pass
+
+    owner = ThreadingHTTPServer(("127.0.0.1", 0), Owner)
+    threading.Thread(target=owner.serve_forever, daemon=True).start()
+    (tmp_path / "fx.token").write_text("fixture")
+    if failure == "bound":
+        monkeypatch.setattr(beads_module, "MAX_LIST_BYTES", 10)
+    config = GatewayConfig(
+        state_dir=tmp_path / "state",
+        projects={
+            "fx": ProjectConfig(
+                project_id="fx",
+                path=tmp_path,
+                task_authority=TaskAuthorityConfig(
+                    owner="beads",
+                    workspace=tmp_path,
+                    database=tmp_path,
+                    serve_port=owner.server_port,
+                ),
+            )
+        },
+    )
+    beads = BeadsService(config, token_dir=tmp_path)
+    try:
+        with pytest.raises(BeadsError) as refused:
+            beads.query(project_ids=["fx"], view="all")
+    finally:
+        owner.shutdown()
+        owner.server_close()
+    expected = "response_bound" if failure == "bound" else "unavailable"
+    assert refused.value.code == expected
+    assert not list(beads.results.snapshots_root.iterdir())

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import binascii
 import os
 import shutil
@@ -35,6 +34,7 @@ from ..owner_execution import (
     OwnerRoute,
 )
 from ..results import ProtocolError
+from ..rg_events import RgEventError, decode_line
 from ..schemas import GatewayModel
 from ..text_paging import decode_utf8_page
 
@@ -734,34 +734,6 @@ def _search(runtime: Runtime, inp: SearchInput) -> SearchResult:
             pending.clear()
             return False
 
-        def rg_text(value: object, *, field: str, path: bool = False) -> str | None:
-            if not isinstance(value, dict):
-                warn_once(f"ripgrep emitted malformed {field} data")
-                return None
-            text = value.get("text")
-            if isinstance(text, str):
-                return text
-            encoded = value.get("bytes")
-            if not isinstance(encoded, str):
-                warn_once(f"ripgrep omitted {field} text")
-                return None
-            try:
-                raw = base64.b64decode(encoded, validate=True)
-            except ValueError:
-                warn_once(f"ripgrep emitted invalid base64 {field} data")
-                return None
-            if path:
-                decoded = os.fsdecode(raw)
-                if any("\udc80" <= character <= "\udcff" for character in decoded):
-                    warn_once("ripgrep emitted a non-UTF-8 path; decoded losslessly")
-                return decoded
-            decoded = raw.decode("utf-8", "replace")
-            if "\ufffd" in decoded:
-                warn_once(
-                    "ripgrep emitted non-UTF-8 line content; replacement characters were used"
-                )
-            return decoded
-
         def consume_record(raw: bytes) -> bool | None:
             nonlocal limit_reached, inband_bytes
             if not raw:
@@ -770,21 +742,16 @@ def _search(runtime: Runtime, inp: SearchInput) -> SearchResult:
                 event = json_module.loads(raw)
             except ValueError:
                 return
-            if not isinstance(event, dict):
-                warn_once("ripgrep emitted a malformed record")
+            try:
+                found = decode_line(event)
+            except RgEventError as exc:
+                warn_once(str(exc))
                 return
-            kind = event.get("type")
-            # begin, end and summary are valid events that carry no line;
-            # only match and context records must name a path.
-            if kind not in {"match", "context"}:
+            if found is None:
                 return
-            data = event.get("data", {})
-            if not isinstance(data, dict):
-                warn_once("ripgrep emitted malformed match data")
-                return
-            path_text = rg_text(data.get("path"), field="path", path=True)
-            if not path_text:
-                return
+            path_text = found.path
+            if found.path_escaped:
+                warn_once("ripgrep emitted a non-UTF-8 path; decoded losslessly")
             candidate = Path(path_text)
             try:
                 runtime.files._resolve(str(candidate), existing=True)
@@ -818,13 +785,14 @@ def _search(runtime: Runtime, inp: SearchInput) -> SearchResult:
                     return
                 entry = FileMatch(**base.model_dump(), match_count=0)
                 by_path[path_text] = entry
-            line = rg_text(data.get("lines"), field="line")
-            if line is None:
-                return
+            if found.text_replaced:
+                warn_once(
+                    "ripgrep emitted non-UTF-8 line content; replacement characters were used"
+                )
             row = MatchLine(
-                line_number=int(data.get("line_number") or 0),
-                text=line.rstrip("\n"),
-                is_match=kind == "match",
+                line_number=found.line_number or 0,
+                text=found.text,
+                is_match=found.is_match,
             )
             row_bytes = len(row.model_dump_json().encode("utf-8"))
             if (
@@ -839,7 +807,7 @@ def _search(runtime: Runtime, inp: SearchInput) -> SearchResult:
                         by_path.pop(path_text, None)
                     return stop_at_bound("overflow", MAX_SEARCH_OVERFLOW_BYTES)
                 entry.overflow_lines += 1
-            if kind == "match":
+            if found.is_match:
                 entry.match_count = (entry.match_count or 0) + 1
 
         def consume(chunk: bytes) -> bool | None:

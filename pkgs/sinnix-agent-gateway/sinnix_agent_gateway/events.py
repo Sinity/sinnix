@@ -7,8 +7,10 @@ import hmac
 import json
 import os
 import time
+from contextlib import closing
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Generator, Iterable, Mapping
 
 from .audit import AuditService
 from .beads import BeadsService
@@ -170,6 +172,49 @@ class OpaqueEventCursor:
         return dict(state)
 
 
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One event of a source, and the cursor position once it is emitted.
+
+    A step without an event only moves the position, past a row that cannot
+    be reported. An ordered source has one position, so nothing behind an
+    event that did not fit may be emitted before it.
+    """
+
+    event: dict[str, Any] | None
+    position: Mapping[str, Any] = field(default_factory=dict)
+    owner_revisions: Mapping[str, str] = field(default_factory=dict)
+    ordered: bool = True
+
+
+Source = Generator[Step, None, None]
+
+
+def merge_events(
+    streams: Iterable[Source],
+    state: Mapping[str, Any],
+    accept: Callable[[dict[str, Any]], bool],
+) -> tuple[dict[str, Any], bool]:
+    """Take events source by source; return the next state and if any remain.
+
+    The state moves past an event only when `accept` took it, so a later page
+    neither loses a refused event nor repeats an emitted one.
+    """
+    reached = {**state, "owner_revisions": dict(state["owner_revisions"])}
+    pending = False
+    for stream in streams:
+        with closing(stream):
+            for step in stream:
+                if step.event is not None and not accept(step.event):
+                    pending = True
+                    if step.ordered:
+                        break
+                    continue
+                reached.update(step.position)
+                reached["owner_revisions"].update(step.owner_revisions)
+    return reached, pending
+
+
 class NormalizedEventService:
     """Normalize owner evidence without creating a second event database."""
 
@@ -285,13 +330,163 @@ class NormalizedEventService:
                     return marker, total, True
                 return b"".join(chunks), total, True
 
+    # ---------------------------------------------------------------- sources
+    # Each reads one owner from the cursor's position and reports how that went
+    # in `sources`. None of them knows about pages or the other sources.
+
+    def _audit_events(
+        self, state: Mapping[str, Any], sources: dict[str, Any], limit: int
+    ) -> Source:
+        sources["gateway.audit"] = {"availability": "available"}
+        for row in self.audit.events_since(state["audit_sequence"], limit):
+            payload = row.get("payload", {})
+            event = self._event(
+                event_id=str(row["event_id"]),
+                kind="gateway_receipt",
+                source="gateway.audit",
+                source_revision=str(row["entry_hash"]),
+                data=row,
+                exact=True,
+                subject_ref=(
+                    payload.get("target_refs", [None])[0]
+                    if isinstance(payload, Mapping) and payload.get("target_refs")
+                    else None
+                ),
+            )
+            event.update(
+                {key: row[key] for key in ("operation", "outcome", "sequence")}
+            )
+            yield Step(event, {"audit_sequence": int(row["sequence"])})
+
+    def _git_events(
+        self, state: Mapping[str, Any], sources: dict[str, Any], projects: list[str]
+    ) -> Source:
+        for project_id in projects:
+            key = f"git:{project_id}"
+            try:
+                summary = self.projects.summary(project_id)
+                revision = _digest(summary)
+            except Exception as exc:
+                sources[key] = {"availability": "unavailable", "reason": str(exc)}
+                continue
+            sources[key] = {"availability": "available", "revision": revision}
+            if state["owner_revisions"].get(key) == revision:
+                continue
+            event = self._event(
+                event_id=f"git:{project_id}:{revision}",
+                kind="git_revision",
+                source="git.project",
+                source_revision=revision,
+                data={
+                    "project_id": project_id,
+                    "latest_commit": summary.get("latest_commit"),
+                    "changes": summary.get("changes"),
+                },
+                exact=False,
+                subject_ref=f"sinnix://projects/{project_id}",
+            )
+            yield Step(event, owner_revisions={key: revision}, ordered=False)
+
+    def _beads_events(
+        self, state: Mapping[str, Any], sources: dict[str, Any], projects: list[str]
+    ) -> Source:
+        for project_id in projects:
+            key = f"beads:{project_id}"
+            try:
+                authority = self.beads.task_authority_status(project_id)
+                revision = str(authority["revision"])
+            except Exception as exc:
+                sources[key] = {"availability": "unavailable", "reason": str(exc)}
+                continue
+            sources[key] = {"availability": "available", "revision": revision}
+            if state["owner_revisions"].get(key) == revision:
+                continue
+            event = self._event(
+                event_id=f"beads:{project_id}:{revision}",
+                kind="owner_revision",
+                source="beads.owner",
+                source_revision=revision,
+                data={
+                    "project_id": project_id,
+                    "revision": revision,
+                    "diff": authority.get("diff"),
+                    "change": "owner revision changed",
+                },
+                exact=False,
+                subject_ref=f"sinnix://projects/{project_id}/task-authority",
+            )
+            yield Step(event, owner_revisions={key: revision}, ordered=False)
+
+    def _job_events(self, state: Mapping[str, Any], sources: dict[str, Any]) -> Source:
+        if self.jobs is None:
+            return
+        try:
+            page = self.jobs(JOB_OBSERVATION_LIMIT, None)
+            observed, source = self._job_observation(page)
+        except Exception as exc:
+            sources["jobs"] = {"availability": "unavailable", "reason": str(exc)}
+            return
+        sources["jobs"] = source
+        revision = source["revision"]
+        if state["job_revision"] == revision:
+            return
+        event = self._event(
+            event_id=f"jobs:{revision}",
+            kind="job_state",
+            source="jobs",
+            source_revision=revision,
+            data={
+                "snapshot": page.get("snapshot"),
+                "jobs": observed,
+                "identity_incomplete": source["identity_incomplete"],
+            },
+            exact=False,
+            subject_ref="sinnix://jobs",
+        )
+        yield Step(event, {"job_revision": revision})
+
+    @staticmethod
+    def _job_observation(
+        page: Mapping[str, Any],
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        jobs = [
+            {key: job.get(key) for key in ("task_id", "job_id", "attempt", "state")}
+            for job in page.get("jobs", [])
+            if isinstance(job, Mapping) and isinstance(job.get("task_id"), str)
+        ]
+        # Owner page order is incidental; queue position remains an
+        # observation, while launch and attempt identify the work.
+        jobs.sort(key=lambda job: (job["task_id"], _digest(job)))
+        omitted = page.get("omitted")
+        source: dict[str, Any] = {
+            "availability": "available",
+            "count": len(jobs),
+            "identity_incomplete": any(
+                not isinstance(job["job_id"], str)
+                or not job["job_id"]
+                or type(job["attempt"]) is not int
+                or job["attempt"] < 1
+                for job in jobs
+            ),
+            "revision": _digest({"jobs": jobs}),
+            "incomplete": bool(
+                page.get("next_cursor")
+                or (
+                    isinstance(omitted, Mapping) and int(omitted.get("active") or 0) > 0
+                )
+            ),
+        }
+        for key in ("coverage", "omitted"):
+            if isinstance(page.get(key), Mapping):
+                source[key] = dict(page[key])
+        if page.get("next_cursor"):
+            source["next_cursor"] = page["next_cursor"]
+        return jobs, source
+
     def _runtime_events(
-        self,
-        offset: int,
-        generation: str | None,
-        limit: int,
-        accept: Callable[[dict[str, Any]], bool],
-    ) -> tuple[int, str | None, dict[str, Any], bool]:
+        self, state: Mapping[str, Any], sources: dict[str, Any]
+    ) -> Source:
+        offset, generation = state["runtime_offset"], state["runtime_generation"]
         try:
             with self.transitions_path.open("rb") as handle:
                 stat = os.fstat(handle.fileno())
@@ -316,60 +511,37 @@ class NormalizedEventService:
                         raise EventCursorError(
                             "runtime event cursor is stale; offset is not at a row boundary"
                         )
-                handle.seek(max(0, offset))
-                next_offset = offset
+                sources["health.transitions"] = {"availability": "available"}
+                yield Step(None, {"runtime_generation": opened_generation})
                 while True:
                     start = handle.tell()
                     raw, _, complete = self._read_runtime_row(handle)
-                    if not complete:
-                        break
-                    if raw is None:
-                        break
+                    if not complete or raw is None:
+                        return
+                    position = {"runtime_offset": handle.tell()}
                     try:
                         row = json.loads(raw)
                     except json.JSONDecodeError:
-                        next_offset = handle.tell()
-                        continue
+                        row = None
                     if not isinstance(row, Mapping):
-                        next_offset = handle.tell()
+                        yield Step(None, position)
                         continue
-                    revision = _digest(row)
                     event = self._event(
                         event_id=str(row.get("event_id") or f"offset:{start}"),
                         kind="runtime_transition",
                         source="health.transitions",
-                        source_revision=revision,
+                        source_revision=_digest(row),
                         data=row,
                         exact=row.get("schema") == "sinnix-health-transition-v1",
                     )
-                    if not accept(event):
-                        return (
-                            next_offset,
-                            opened_generation,
-                            {"availability": "available", "offset": next_offset},
-                            True,
-                        )
-                    next_offset = handle.tell()
-                    if limit <= 0:
-                        break
-                probe = handle.read(1)
-                if probe:
-                    handle.seek(-1, 1)
-                return (
-                    next_offset,
-                    opened_generation,
-                    {"availability": "available", "offset": next_offset},
-                    bool(probe),
-                )
+                    yield Step(event, position)
         except EventCursorError:
             raise
         except OSError as exc:
-            return (
-                offset,
-                generation,
-                {"availability": "unavailable", "reason": str(exc)},
-                False,
-            )
+            sources["health.transitions"] = {
+                "availability": "unavailable",
+                "reason": str(exc),
+            }
 
     def read(
         self,
@@ -396,239 +568,29 @@ class NormalizedEventService:
         state = self.cursor.decode(cursor, selected)
         events: list[dict[str, Any]] = []
         sources: dict[str, dict[str, Any]] = {}
-        audit_sequence = int(state["audit_sequence"])
-        owner_revisions = dict(state["owner_revisions"])
-        job_revision = state["job_revision"]
-        truncated = False
-
-        runtime_offset = int(state["runtime_offset"])
-        runtime_generation = state["runtime_generation"]
-        source_turn = int(state["source_turn"])
-        project_offset = int(state["project_offset"])
-        ordered_projects = selected[project_offset:] + selected[:project_offset]
-
-        def read_audit() -> None:
-            nonlocal audit_sequence, truncated
-            audit_rows = self.audit.events_since(audit_sequence, limit)
-            sources["gateway.audit"] = {
-                "availability": "available",
-                "last_sequence": audit_sequence,
-            }
-            for row in audit_rows:
-                payload = row.get("payload", {})
-                event = self._event(
-                    event_id=str(row["event_id"]),
-                    kind="gateway_receipt",
-                    source="gateway.audit",
-                    source_revision=str(row["entry_hash"]),
-                    data=row,
-                    exact=True,
-                    subject_ref=(
-                        payload.get("target_refs", [None])[0]
-                        if isinstance(payload, Mapping) and payload.get("target_refs")
-                        else None
-                    ),
-                )
-                event.update(
-                    {key: row[key] for key in ("operation", "outcome", "sequence")}
-                )
-                if not self._accept(events, sources, event, limit):
-                    truncated = True
-                    break
-                audit_sequence = max(audit_sequence, int(row["sequence"]))
-                sources["gateway.audit"]["last_sequence"] = audit_sequence
-            if len(audit_rows) >= limit:
-                truncated = True
-
-        def read_git() -> None:
-            nonlocal truncated
-            for project_id in ordered_projects:
-                project_ref = f"sinnix://projects/{project_id}"
-                try:
-                    summary = self.projects.summary(project_id)
-                    git_revision = _digest(summary)
-                    sources[f"git:{project_id}"] = {
-                        "availability": "available",
-                        "revision": git_revision,
-                    }
-                    key = f"git:{project_id}"
-                    if owner_revisions.get(key) != git_revision:
-                        event = self._event(
-                            event_id=f"git:{project_id}:{git_revision}",
-                            kind="git_revision",
-                            source="git.project",
-                            source_revision=git_revision,
-                            data={
-                                "project_id": project_id,
-                                "latest_commit": summary.get("latest_commit"),
-                                "changes": summary.get("changes"),
-                            },
-                            exact=False,
-                            subject_ref=project_ref,
-                        )
-                        if self._accept(events, sources, event, limit):
-                            owner_revisions[key] = git_revision
-                        else:
-                            truncated = True
-                except Exception as exc:
-                    sources[f"git:{project_id}"] = {
-                        "availability": "unavailable",
-                        "reason": str(exc),
-                    }
-
-        def read_beads() -> None:
-            nonlocal truncated
-            for project_id in ordered_projects:
-                project_ref = f"sinnix://projects/{project_id}"
-                try:
-                    authority = self.beads.task_authority_status(project_id)
-                    bead_revision = str(authority["revision"])
-                    sources[f"beads:{project_id}"] = {
-                        "availability": "available",
-                        "revision": bead_revision,
-                    }
-                    key = f"beads:{project_id}"
-                    if owner_revisions.get(key) != bead_revision:
-                        event = self._event(
-                            event_id=f"beads:{project_id}:{bead_revision}",
-                            kind="owner_revision",
-                            source="beads.owner",
-                            source_revision=bead_revision,
-                            data={
-                                "project_id": project_id,
-                                "revision": bead_revision,
-                                "diff": authority.get("diff"),
-                                "change": "owner revision changed",
-                            },
-                            exact=False,
-                            subject_ref=f"{project_ref}/task-authority",
-                        )
-                        if self._accept(events, sources, event, limit):
-                            owner_revisions[key] = bead_revision
-                        else:
-                            truncated = True
-                except Exception as exc:
-                    sources[f"beads:{project_id}"] = {
-                        "availability": "unavailable",
-                        "reason": str(exc),
-                    }
-
-        def read_jobs() -> None:
-            nonlocal job_revision, truncated
-            if self.jobs is not None:
-                try:
-                    page = self.jobs(JOB_OBSERVATION_LIMIT, None)
-                    jobs = page.get("jobs", []) if isinstance(page, Mapping) else []
-                    observation = {
-                        "jobs": [
-                            {
-                                "task_id": job.get("task_id"),
-                                "job_id": job.get("job_id"),
-                                "attempt": job.get("attempt"),
-                                "state": job.get("state"),
-                            }
-                            for job in jobs
-                            if isinstance(job, Mapping)
-                            and isinstance(job.get("task_id"), str)
-                        ]
-                    }
-                    # Owner page order is incidental; queue position remains an
-                    # observation, while launch and attempt identify the work.
-                    observation["jobs"].sort(
-                        key=lambda job: (job["task_id"], _digest(job))
-                    )
-                    identity_incomplete = any(
-                        not isinstance(job["job_id"], str)
-                        or not job["job_id"]
-                        or type(job["attempt"]) is not int
-                        or job["attempt"] < 1
-                        for job in observation["jobs"]
-                    )
-                    observed_revision = _digest(observation)
-                    coverage = (
-                        page.get("coverage") if isinstance(page, Mapping) else None
-                    )
-                    omitted = page.get("omitted") if isinstance(page, Mapping) else None
-                    incomplete = bool(
-                        (isinstance(page, Mapping) and page.get("next_cursor"))
-                        or (
-                            isinstance(omitted, Mapping)
-                            and int(omitted.get("active") or 0) > 0
-                        )
-                    )
-                    sources["jobs"] = {
-                        "availability": "available",
-                        "count": len(observation["jobs"]),
-                        "identity_incomplete": identity_incomplete,
-                        "revision": observed_revision,
-                        "incomplete": incomplete,
-                    }
-                    if isinstance(coverage, Mapping):
-                        sources["jobs"]["coverage"] = dict(coverage)
-                    if isinstance(omitted, Mapping):
-                        sources["jobs"]["omitted"] = dict(omitted)
-                    if isinstance(page, Mapping) and page.get("next_cursor"):
-                        sources["jobs"]["next_cursor"] = page.get("next_cursor")
-                    if job_revision != observed_revision and len(events) < limit:
-                        event = self._event(
-                            event_id=f"jobs:{observed_revision}",
-                            kind="job_state",
-                            source="jobs",
-                            source_revision=observed_revision,
-                            data={
-                                "snapshot": page.get("snapshot")
-                                if isinstance(page, Mapping)
-                                else None,
-                                "jobs": observation["jobs"],
-                                "identity_incomplete": identity_incomplete,
-                            },
-                            exact=False,
-                            subject_ref="sinnix://jobs",
-                        )
-                        if self._accept(events, sources, event, limit):
-                            job_revision = observed_revision
-                        else:
-                            truncated = True
-                except Exception as exc:
-                    sources["jobs"] = {
-                        "availability": "unavailable",
-                        "reason": str(exc),
-                    }
-
-        def read_runtime() -> None:
-            nonlocal runtime_offset, runtime_generation, truncated
-            (
-                runtime_offset,
-                runtime_generation,
-                runtime_source,
-                runtime_more,
-            ) = self._runtime_events(
-                runtime_offset,
-                runtime_generation,
-                limit - len(events),
-                lambda event: self._accept(events, sources, event, limit),
-            )
-            sources["health.transitions"] = runtime_source
-            truncated = truncated or runtime_more
-
+        turn, offset = state["source_turn"], state["project_offset"]
+        projects = selected[offset:] + selected[:offset]
+        streams = (
+            self._audit_events(state, sources, limit),
+            self._git_events(state, sources, projects),
+            self._beads_events(state, sources, projects),
+            self._job_events(state, sources),
+            self._runtime_events(state, sources),
+        )
         # A busy source can fill any page. Start the next page at the next
         # source, while keeping each owner's position until its event emits.
-        stages = (read_audit, read_git, read_beads, read_jobs, read_runtime)
-        for step in range(len(stages)):
-            stages[(source_turn + step) % len(stages)]()
-        if source_turn == 1:
-            project_offset = (project_offset + 1) % len(selected)
-        source_turn = (source_turn + 1) % len(stages)
+        next_state, pending = merge_events(
+            streams[turn:] + streams[:turn],
+            state,
+            lambda event: self._accept(events, sources, event, limit),
+        )
+        next_state["source_turn"] = (turn + 1) % len(streams)
+        if turn == 1:
+            next_state["project_offset"] = (offset + 1) % len(selected)
+        sources["gateway.audit"]["last_sequence"] = next_state["audit_sequence"]
+        if sources["health.transitions"]["availability"] == "available":
+            sources["health.transitions"]["offset"] = next_state["runtime_offset"]
 
-        next_state = {
-            "audit_sequence": audit_sequence,
-            "runtime_offset": runtime_offset,
-            "runtime_generation": runtime_generation,
-            "owner_revisions": owner_revisions,
-            "job_revision": job_revision,
-            "source_turn": source_turn,
-            "project_offset": project_offset,
-        }
         next_cursor = self.cursor.encode(next_state, selected)
         response = {
             "schema": "sinnix.gateway-events.v1",
@@ -636,7 +598,7 @@ class NormalizedEventService:
             "events": events,
             "sources": sources,
             "next_cursor": next_cursor,
-            "truncated": truncated or len(events) >= limit,
+            "truncated": pending or len(events) >= limit,
         }
         if len(_canonical(response)) > self.max_response_bytes:
             raise EventCursorError("event response exceeds its size bound")

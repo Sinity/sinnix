@@ -13,6 +13,8 @@ from sinnix_agent_gateway.events import (
     MAX_EVENT_PROJECTS,
     EventCursorError,
     NormalizedEventService,
+    Step,
+    merge_events,
 )
 
 
@@ -529,3 +531,87 @@ def test_job_observation_labels_missing_owner_identity(tmp_path: Path) -> None:
     recovered = events.read(limit=50, cursor=first["next_cursor"])
     assert recovered["sources"]["jobs"]["identity_incomplete"] is False
     assert [row for row in recovered["events"] if row["kind"] == "job_state"]
+
+
+def _numbered(name: str, count: int, *, ordered: bool = True):
+    """A source whose cursor field is the number of the last emitted event."""
+
+    def stream(state):
+        for number in range(state.get(name, 0) + 1, count + 1):
+            yield Step({"id": f"{name}-{number}", "at": 1}, {name: number}, {}, ordered)
+
+    return stream
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 7])
+def test_merge_neither_skips_nor_repeats_across_pages(size: int) -> None:
+    """Every event has the same timestamp and a page may end inside a source."""
+    counts = {"a": 3, "b": 1, "c": 5}
+    state: dict = {"owner_revisions": {}}
+    seen: list[str] = []
+    turn = 0
+    for _ in range(20):
+        if len(seen) == 9 and counts["b"] == 1:
+            counts["b"] = 2  # a late arrival, after the source was exhausted
+        page: list[str] = []
+
+        def accept(event, page=page) -> bool:
+            if len(page) == size:
+                return False
+            page.append(event["id"])
+            return True
+
+        names = list(counts)[turn:] + list(counts)[:turn]
+        state, pending = merge_events(
+            [_numbered(name, counts[name])(state) for name in names], state, accept
+        )
+        assert len(page) <= size
+        assert pending is (len(seen) + len(page) < sum(counts.values()))
+        seen += page
+        turn = (turn + 1) % 3
+    assert sorted(seen) == sorted(
+        f"{name}-{number}" for name, n in counts.items() for number in range(1, n + 1)
+    )
+    assert seen[-1] == "b-2"
+
+
+def test_merge_moves_past_an_unreportable_row_but_not_a_refused_event() -> None:
+    def ordered():
+        yield Step(None, {"offset": 10})
+        yield Step({"id": "big"}, {"offset": 20})
+        yield Step({"id": "small"}, {"offset": 30})
+
+    def independent():
+        yield Step({"id": "big"}, owner_revisions={"x": "1"}, ordered=False)
+        yield Step({"id": "small"}, owner_revisions={"y": "1"}, ordered=False)
+
+    before = {"offset": 0, "owner_revisions": {"x": "0"}}
+    state, pending = merge_events(
+        [ordered(), independent()], before, lambda event: event["id"] == "small"
+    )
+    assert state == {"offset": 10, "owner_revisions": {"x": "0", "y": "1"}}
+    assert pending is True
+    assert before == {"offset": 0, "owner_revisions": {"x": "0"}}
+
+
+def test_a_failed_owner_neither_hides_others_nor_loses_its_position(
+    tmp_path: Path,
+) -> None:
+    events, projects, beads, _audit = service(tmp_path)
+    first = events.read(limit=20)
+    healthy = beads.task_authority_status
+
+    def failed(_project_id: str):
+        raise RuntimeError("owner is down")
+
+    beads.task_authority_status = failed
+    projects.revision = "git-b"
+    second = events.read(limit=20, cursor=first["next_cursor"])
+    assert second["sources"]["beads:fixture"] == {
+        "availability": "unavailable",
+        "reason": "owner is down",
+    }
+    assert [row["kind"] for row in second["events"]] == ["git_revision"]
+    beads.task_authority_status = healthy
+    third = events.read(limit=20, cursor=second["next_cursor"])
+    assert third["events"] == [] and third["truncated"] is False

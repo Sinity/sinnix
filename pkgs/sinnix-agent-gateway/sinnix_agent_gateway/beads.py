@@ -10,6 +10,7 @@ problem object unchanged under ``details.owner_error``.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -56,6 +57,10 @@ _VIEW_EXPRESSIONS = {
     "deferred": "status=deferred",
     "epic_progress": "type=epic AND status!=closed",
 }
+# A list is read whole, because stock has no way to continue one. The caller
+# gets it in pages of a stored snapshot, so this bounds one owner read and
+# not a response.
+MAX_LIST_BYTES = 64 * 1024 * 1024
 _SUMMARY_DROPS = ("description", "design", "acceptance_criteria", "notes")
 _WRITES = {
     "applyBatch": ("POST", "/v0/beads/issues:batchApply"),
@@ -171,7 +176,10 @@ class BeadsService:
         path: str,
         query: Mapping[str, Any] | None = None,
         body: Any = None,
+        *,
+        max_bytes: int | None = None,
     ) -> Any:
+        max_bytes = max_bytes or self.config.max_result_bytes
         _, authority = self._authority(project_id)
         try:
             token = (self.token_dir / f"{project_id}.token").read_text().strip()
@@ -200,7 +208,10 @@ class BeadsService:
         )
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                raw = response.read(self.config.max_result_bytes + 1)
+                raw = response.read(max_bytes + 1)
+                # A short body is not an error to http.client when a size is given.
+                if len(raw) <= max_bytes and response.length:
+                    raise http.client.IncompleteRead(raw, response.length)
         except urllib.error.HTTPError as exc:
             raw = exc.read(self.config.max_result_bytes)
             try:
@@ -219,14 +230,18 @@ class BeadsService:
                 code,
                 details={"owner_error": problem},
             ) from exc
+        except http.client.HTTPException as exc:
+            raise BeadsError(
+                f"the {project_id} task store's response was interrupted", "unavailable"
+            ) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise BeadsError(
                 f"the {project_id} task store's bd serve is unreachable: {exc}",
                 "unavailable",
             ) from exc
-        if len(raw) > self.config.max_result_bytes:
+        if len(raw) > max_bytes:
             raise BeadsError(
-                "Beads response exceeded configured bound", "response_bound"
+                f"Beads response exceeded its {max_bytes} byte bound", "response_bound"
             )
         try:
             return json.loads(raw) if raw else None
@@ -236,10 +251,15 @@ class BeadsService:
             ) from exc
 
     def _read(
-        self, project_id: str, path: str, query: Mapping[str, Any] | None = None
+        self,
+        project_id: str,
+        path: str,
+        query: Mapping[str, Any] | None = None,
+        *,
+        max_bytes: int | None = None,
     ) -> Any:
         # Reads reach only GET endpoints, so a read action cannot write.
-        return self._request(project_id, "GET", path, query)
+        return self._request(project_id, "GET", path, query, max_bytes=max_bytes)
 
     # ----------------------------------------------------------------- status
 
@@ -337,7 +357,9 @@ class BeadsService:
             if expression or filters:
                 raise BeadsError("the ready view takes no expression or filters")
             query = {"limit": limit, "sort": (order or {}).get("field")}
-            value = self._read(project_id, "/v0/beads/ready", query)
+            value = self._read(
+                project_id, "/v0/beads/ready", query, max_bytes=MAX_LIST_BYTES
+            )
         else:
             if view == "query":
                 if expression and filters:
@@ -371,6 +393,7 @@ class BeadsService:
                     "reverse": bool((order or {}).get("reverse")) or None,
                     "limit": limit,
                 },
+                max_bytes=MAX_LIST_BYTES,
             )
         items = value.get("items") if isinstance(value, Mapping) else None
         if not isinstance(items, list):
