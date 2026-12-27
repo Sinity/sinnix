@@ -3,12 +3,12 @@ import sqlite3
 
 import pytest
 
-from machine_telemetry import collector, resources, segments
+from machine_telemetry import collector, resources, segments, store
 
 
 def sample(path, seconds, value, boot="boot"):
     with collector.writer_guard(path), closing(sqlite3.connect(path)) as db:
-        collector.init_db(db)
+        store.init_db(db)
         args = (resources.stamp(seconds), boot, value)
         db.execute(
             """INSERT INTO metric_sample
@@ -32,7 +32,7 @@ def test_windows_cross_seal_and_ignore_foreign_boot(tmp_path):
     sample(path, 301, 900, "other")
     segments.seal(
         path,
-        collector.init_db,
+        store.init_db,
         stamp="20261020T120000Z",
         immutable=lambda _: None,
         holders=lambda _: [],

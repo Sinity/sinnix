@@ -7,7 +7,7 @@ from pathlib import Path
 
 from sinnix_lib.mounts import observe_capacity
 
-from . import segments
+from . import segments, store
 
 INTERVAL_SECONDS = 300
 VOLUMES = (
@@ -36,21 +36,6 @@ COLUMNS = (
 )
 
 
-def init_db(connection: sqlite3.Connection) -> None:
-    connection.executescript("""
-        CREATE TABLE IF NOT EXISTS filesystem_capacity_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL, host TEXT NOT NULL, boot_id TEXT,
-          path TEXT NOT NULL, status TEXT NOT NULL, reason TEXT,
-          mount_id INTEGER, device INTEGER, mount_root TEXT, filesystem_type TEXT,
-          source TEXT, filesystem_uuid TEXT,
-          f_blocks INTEGER, f_bfree INTEGER, f_bavail INTEGER, f_frsize INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS filesystem_capacity_observed
-          ON filesystem_capacity_sample(observed_at);
-    """)
-
-
 def insert_samples(connection, observed_at, host, boot_id, *, volumes=VOLUMES):
     for path in volumes:
         try:
@@ -58,10 +43,10 @@ def insert_samples(connection, observed_at, host, boot_id, *, volumes=VOLUMES):
         except (OSError, ValueError) as error:
             row = {"path": str(path), "status": "unavailable", "reason": str(error)}
         row.update(observed_at=observed_at, host=host, boot_id=boot_id)
-        connection.execute(
-            f"INSERT INTO filesystem_capacity_sample ({','.join(COLUMNS)})"
-            f" VALUES ({','.join('?' for _ in COLUMNS)})",
-            [row.get(column) for column in COLUMNS],
+        store.insert(
+            connection,
+            "filesystem_capacity_sample",
+            [{column: row.get(column) for column in COLUMNS}],
         )
 
 

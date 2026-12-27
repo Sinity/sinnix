@@ -4,7 +4,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from machine_telemetry import capacity, collector, segments
+from machine_telemetry import capacity, collector, segments, store
 
 
 @pytest.fixture
@@ -12,7 +12,7 @@ def database(tmp_path):
     path = tmp_path / "telemetry.sqlite"
     with collector.writer_guard(path):
         with closing(sqlite3.connect(path)) as connection:
-            collector.init_db(connection)
+            store.init_db(connection)
     return path
 
 
@@ -45,7 +45,7 @@ def insert(database, monkeypatch, value=2**53 + 17):
 def test_additive_schema_and_integer_precision(database, monkeypatch):
     insert(database, monkeypatch)
     with closing(sqlite3.connect(database)) as connection:
-        collector.init_db(connection)
+        store.init_db(connection)
     result = capacity.read_history(database, "2026-10-01")
     assert result["rows"][0]["f_blocks"] == 2**53 + 17
     assert result["rows"][0]["f_bavail"] == 2**53 + 14
@@ -54,7 +54,7 @@ def test_additive_schema_and_integer_precision(database, monkeypatch):
 def seal(database, stamp="20261020T120000Z"):
     return segments.seal(
         database,
-        collector.init_db,
+        store.init_db,
         stamp=stamp,
         immutable=lambda _: None,
         holders=lambda _: [],

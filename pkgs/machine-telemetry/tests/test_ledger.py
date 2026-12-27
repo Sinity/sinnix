@@ -1,7 +1,7 @@
 from contextlib import closing
 import sqlite3
 
-from machine_telemetry import collector, ledger
+from machine_telemetry import collector, ledger, store
 
 GIB = ledger.GIB
 
@@ -35,7 +35,7 @@ def test_each_program_is_counted_once_below_the_groups_that_contain_it(tmp_path)
 def test_growth_is_measured_from_the_first_record_in_the_period(tmp_path):
     path = tmp_path / "telemetry.sqlite"
     with collector.writer_guard(path), closing(sqlite3.connect(path)) as db:
-        collector.init_db(db)
+        store.init_db(db)
         for at, value in (("2026-01-01T00:00:00", 1), ("2026-01-02T00:00:00", 2)):
             row = dict.fromkeys(
                 col[1] for col in db.execute("PRAGMA table_info(cgroup_memory_sample)")
@@ -43,14 +43,14 @@ def test_growth_is_measured_from_the_first_record_in_the_period(tmp_path):
             row |= {
                 "observed_at": at,
                 "host": "test",
-                "schema_version": collector.SCHEMA_VERSION,
+                "schema_version": store.SCHEMA_VERSION,
                 "label": "Chrome",
                 "scope": ledger.SCOPE,
                 "control_group": "",
                 "memory_anon_bytes": value,
                 "memory_swap_current_bytes": 10,
             }
-            collector.insert_cgroup_memory_stats(db, [row])
+            store.insert(db, "cgroup_memory_sample", [row])
         db.commit()
     assert ledger.earlier(path, "2026-01-01T12:00:00") == (
         "2026-01-02T00:00:00",

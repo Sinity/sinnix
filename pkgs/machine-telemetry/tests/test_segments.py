@@ -23,6 +23,7 @@ def _load(name):
 
 
 collector = _load("collector")
+store = _load("store")
 segments = _load("segments")
 
 
@@ -30,7 +31,7 @@ segments = _load("segments")
 def database(tmp_path: Path) -> Path:
     path = tmp_path / "telemetry.sqlite"
     with closing(sqlite3.connect(path)) as connection:
-        collector.init_db(connection)
+        store.init_db(connection)
         connection.execute(
             "INSERT INTO metric_sample(observed_at, host, schema_version, interval_s)"
             " VALUES ('2026-10-18T00:00:00Z', 'host', 1, 10)"
@@ -42,7 +43,7 @@ def database(tmp_path: Path) -> Path:
 def seal(database: Path, stamp: str) -> dict:
     return segments.seal(
         database,
-        collector.init_db,
+        store.init_db,
         stamp=stamp,
         immutable=lambda path: None,
         holders=lambda path: [],
@@ -68,8 +69,14 @@ def test_sealing_continues_row_ids_and_lists_both_files(database: Path) -> None:
 
 
 def test_a_second_seal_appends(database: Path) -> None:
+    first = database.stat()
     seal(database, "20261025T000000Z")
     manifest = seal(database, "20261101T000000Z")
+    assert manifest["origin"] == {
+        "path": str(database),
+        "device": first.st_dev,
+        "inode": first.st_ino,
+    }
     assert [entry["file"] for entry in manifest["sealed"]] == [
         "telemetry.20261025T000000Z.sqlite",
         "telemetry.20261101T000000Z.sqlite",

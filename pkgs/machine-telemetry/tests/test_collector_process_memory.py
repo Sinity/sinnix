@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from machine_telemetry import store
 
 
 def _collector():
@@ -446,7 +447,7 @@ def heartbeat(tmp_path, monkeypatch):
     network_row.update(
         observed_at="2026-01-01T00:00:00+00:00",
         host="fixture",
-        schema_version=collector.SCHEMA_VERSION,
+        schema_version=store.SCHEMA_VERSION,
         interface="fixture0",
         gateway_ip="192.0.2.1",
         **dict.fromkeys(
@@ -471,7 +472,7 @@ def heartbeat(tmp_path, monkeypatch):
             collector.collect(args)
 
     with sqlite3.connect(args.db) as conn:
-        collector.init_db(conn)
+        store.init_db(conn)
         collector.save_kill_event_cursor(conn, "legacy-user-cursor")
     return collector, args, run
 
@@ -559,7 +560,7 @@ def test_heartbeat_rolls_back_kill_rows_and_cursor_together(heartbeat, monkeypat
     row.update(
         observed_at="2026-01-01T00:00:00+00:00",
         host="fixture",
-        schema_version=collector.SCHEMA_VERSION,
+        schema_version=store.SCHEMA_VERSION,
         killer="kernel-oom",
         raw_line="Killed process 42 (worker) anon-rss:2048kB",
         journal_cursor="system-kill-cursor",
@@ -686,7 +687,7 @@ def test_process_memory_rows_insert_into_sqlite(tmp_path) -> None:
             "observed_at": "2026-06-30T00:00:00+00:00",
             "host": "sinnix-prime",
             "boot_id": "boot-id",
-            "schema_version": collector.SCHEMA_VERSION,
+            "schema_version": store.SCHEMA_VERSION,
             "pid": 2,
             "process_start_time_ticks": 200,
             "comm": "codex",
@@ -709,8 +710,8 @@ def test_process_memory_rows_insert_into_sqlite(tmp_path) -> None:
     ]
 
     with collector.sqlite3.connect(db) as conn:
-        collector.init_db(conn)
-        collector.insert_process_memory_rows(conn, rows)
+        store.init_db(conn)
+        store.insert(conn, "process_memory_sample", rows)
         row = conn.execute(
             """
             SELECT comm, pss_kb, pss_anon_kb, private_dirty_kb
@@ -848,7 +849,7 @@ def test_cgroup_memory_rows_insert_into_sqlite(tmp_path) -> None:
             "observed_at": "2026-06-30T00:00:00+00:00",
             "host": "sinnix-prime",
             "boot_id": "boot-id",
-            "schema_version": collector.SCHEMA_VERSION,
+            "schema_version": store.SCHEMA_VERSION,
             "label": "system.nix",
             "scope": "system",
             "control_group": "/nix.slice",
@@ -874,8 +875,8 @@ def test_cgroup_memory_rows_insert_into_sqlite(tmp_path) -> None:
     ]
 
     with collector.sqlite3.connect(db) as conn:
-        collector.init_db(conn)
-        collector.insert_cgroup_memory_stats(conn, rows)
+        store.init_db(conn)
+        store.insert(conn, "cgroup_memory_sample", rows)
         row = conn.execute(
             """
             SELECT label, memory_current_bytes, memory_anon_bytes, memory_max_bytes,
@@ -940,9 +941,8 @@ def test_unwritable_progress_marker_does_not_stop_collection(tmp_path, capsys):
 
 def test_network_samples_can_be_found_by_interface_with_an_index(tmp_path) -> None:
     """Default-interface presence is one indexed seek, not a table scan."""
-    collector = _collector()
     with sqlite3.connect(tmp_path / "telemetry.sqlite") as conn:
-        collector.init_db(conn)
+        store.init_db(conn)
         plan = conn.execute(
             "EXPLAIN QUERY PLAN SELECT 1 FROM network_sample WHERE interface = ? LIMIT 1",
             ("fixture0",),

@@ -31,7 +31,12 @@ from sinnix_lib.procfs import (
 from sinnix_lib.systemd import show_units, show_units_as_user
 from sinnix_lib.values import float_or_none, int_or_none, read_text
 
-from machine_telemetry import capacity as filesystem_capacity, fragmentation, ledger
+from machine_telemetry import (
+    capacity as filesystem_capacity,
+    fragmentation,
+    ledger,
+    store,
+)
 
 # Sampling cadence and probe targets. One host runs this collector and nothing
 # ever tuned these per host, so they are constants rather than options.
@@ -51,7 +56,6 @@ PROCESS_MEMORY_INTERVAL_SEC = 60.0
 # Journald scans for kernel OOM kills.
 KILL_EVENT_INTERVAL_SEC = 30.0
 
-SCHEMA_VERSION = 6
 # Interval between explicit `wal_checkpoint(TRUNCATE)` runs on the main
 # writer connection; see the checkpoint block at the bottom of the heartbeat
 # loop for why the implicit autocheckpoint is not enough here.
@@ -86,6 +90,19 @@ DISKSTAT_FIELDS = (
     "discard_time_ms",
     "flushes_completed",
     "flush_time_ms",
+)
+GPU_FIELDS = (
+    "gpu_power_w",
+    "gpu_power_limit_w",
+    "gpu_temp_c",
+    "gpu_fan_pct",
+    "gpu_util_pct",
+    "gpu_mem_util_pct",
+    "gpu_clock_mhz",
+    "gpu_mem_clock_mhz",
+    "gpu_pstate",
+    "gpu_pcie_gen",
+    "gpu_pcie_width",
 )
 PROC_IO_FIELDS = (
     "read_bytes",
@@ -410,7 +427,7 @@ def process_memory_rows(
                 "observed_at": observed_at,
                 "host": host,
                 "boot_id": boot_id,
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": store.SCHEMA_VERSION,
                 "pid": parsed_pid,
                 "process_start_time_ticks": start_time,
                 "comm": identity.get("comm"),
@@ -439,31 +456,6 @@ def process_memory_rows(
         )
     )
     return rows[:limit]
-
-
-def insert_process_memory_rows(
-    conn: sqlite3.Connection, rows: list[dict[str, object]]
-) -> None:
-    if not rows:
-        return
-    conn.executemany(
-        """
-        INSERT INTO process_memory_sample (
-          observed_at, host, boot_id, schema_version,
-          pid, process_start_time_ticks, comm, exe, cgroup, unit, scope,
-          command_line, rss_kb, pss_kb, pss_anon_kb, pss_file_kb,
-          pss_shmem_kb, private_clean_kb, private_dirty_kb,
-          shared_clean_kb, shared_dirty_kb, swap_kb
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version,
-          :pid, :process_start_time_ticks, :comm, :exe, :cgroup, :unit, :scope,
-          :command_line, :rss_kb, :pss_kb, :pss_anon_kb, :pss_file_kb,
-          :pss_shmem_kb, :private_clean_kb, :private_dirty_kb,
-          :shared_clean_kb, :shared_dirty_kb, :swap_kb
-        )
-        """,
-        rows,
-    )
 
 
 def positive_delta(before: object, after: object) -> int:
@@ -506,7 +498,7 @@ def process_io_delta_rows(
                 "observed_at": observed_at,
                 "host": host,
                 "boot_id": boot_id,
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": store.SCHEMA_VERSION,
                 "interval_s": interval_s,
                 "pid": after_row.get("pid"),
                 "process_start_time_ticks": after_row.get("process_start_time_ticks"),
@@ -535,33 +527,6 @@ def process_io_delta_rows(
         )
     )
     return rows[:limit]
-
-
-def insert_process_io_deltas(
-    conn: sqlite3.Connection, rows: list[dict[str, object]]
-) -> None:
-    if not rows:
-        return
-    conn.executemany(
-        """
-        INSERT INTO process_io_delta_sample (
-          observed_at, host, boot_id, schema_version, interval_s,
-          pid, process_start_time_ticks, comm, exe, cgroup, unit, scope,
-          command_line,
-          read_bytes_delta, write_bytes_delta, cancelled_write_bytes_delta,
-          read_chars_delta, write_chars_delta, read_syscalls_delta,
-          write_syscalls_delta, total_bytes_delta, total_syscalls_delta
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version, :interval_s,
-          :pid, :process_start_time_ticks, :comm, :exe, :cgroup, :unit, :scope,
-          :command_line,
-          :read_bytes_delta, :write_bytes_delta, :cancelled_write_bytes_delta,
-          :read_chars_delta, :write_chars_delta, :read_syscalls_delta,
-          :write_syscalls_delta, :total_bytes_delta, :total_syscalls_delta
-        )
-        """,
-        rows,
-    )
 
 
 def should_capture_block_device(device: str) -> bool:
@@ -594,7 +559,7 @@ def block_device_stats(
             "observed_at": observed_at,
             "host": host,
             "boot_id": boot_id,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": store.SCHEMA_VERSION,
             "major": int_or_none(parts[0]),
             "minor": int_or_none(parts[1]),
             "device": device,
@@ -604,34 +569,6 @@ def block_device_stats(
             row[field] = values[index] if index < len(values) else None
         rows.append(row)
     return rows
-
-
-def insert_block_device_stats(
-    conn: sqlite3.Connection, observed_at: str, host: str, boot_id: str | None
-) -> None:
-    rows = block_device_stats(observed_at, host, boot_id)
-    if not rows:
-        return
-    conn.executemany(
-        """
-        INSERT INTO block_device_sample (
-          observed_at, host, boot_id, schema_version, major, minor, device,
-          reads_completed, reads_merged, sectors_read, read_time_ms,
-          writes_completed, writes_merged, sectors_written, write_time_ms,
-          ios_in_progress, io_time_ms, weighted_io_time_ms,
-          discards_completed, discards_merged, sectors_discarded,
-          discard_time_ms, flushes_completed, flush_time_ms
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version, :major, :minor, :device,
-          :reads_completed, :reads_merged, :sectors_read, :read_time_ms,
-          :writes_completed, :writes_merged, :sectors_written, :write_time_ms,
-          :ios_in_progress, :io_time_ms, :weighted_io_time_ms,
-          :discards_completed, :discards_merged, :sectors_discarded,
-          :discard_time_ms, :flushes_completed, :flush_time_ms
-        )
-        """,
-        rows,
-    )
 
 
 def cgroup_io_stats(
@@ -659,7 +596,7 @@ def cgroup_io_stats(
             "observed_at": observed_at,
             "host": host,
             "boot_id": boot_id,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": store.SCHEMA_VERSION,
             "unit": unit,
             "scope": scope,
             "control_group": control_group,
@@ -703,7 +640,7 @@ def cgroup_pressure_stats(
         "observed_at": observed_at,
         "host": host,
         "boot_id": boot_id,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": store.SCHEMA_VERSION,
         "unit": unit,
         "scope": scope,
         "control_group": control_group,
@@ -731,16 +668,14 @@ def cgroup_pressure_stats(
 
 
 def cgroup_memory_stat(control_group: str | None) -> dict[str, int | None]:
-    if not control_group:
-        return {}
-    path = Path("/sys/fs/cgroup") / control_group.lstrip("/") / "memory.stat"
-    raw = read_text(path)
-    if not raw:
-        return {}
+    raw = None
+    if control_group:
+        root = Path("/sys/fs/cgroup") / control_group.lstrip("/")
+        raw = read_text(root / "memory.stat")
     values = parse_colon_numeric(
         "\n".join(
             f"{parts[0]}: {parts[1]}"
-            for line in raw.splitlines()
+            for line in (raw or "").splitlines()
             if len(parts := line.split()) == 2
         )
     )
@@ -832,7 +767,7 @@ def cgroup_memory_sample(
         "observed_at": observed_at,
         "host": host,
         "boot_id": boot_id,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": store.SCHEMA_VERSION,
         "label": label,
         "scope": scope,
         "control_group": control_group,
@@ -902,104 +837,6 @@ def service_cgroup_memory_sample(
         label=f"unit:{unit}",
         scope=scope,
         control_group=control_group,
-    )
-
-
-def insert_cgroup_memory_stats(
-    conn: sqlite3.Connection, rows: list[dict[str, object]]
-) -> None:
-    if not rows:
-        return
-    normalized_rows = []
-    for row in rows:
-        normalized = dict(row)
-        for column in (
-            "memory_events_high",
-            "memory_events_max",
-            "memory_events_oom",
-            "memory_events_oom_kill",
-        ):
-            normalized.setdefault(column, None)
-        normalized_rows.append(normalized)
-    conn.executemany(
-        """
-        INSERT INTO cgroup_memory_sample (
-          observed_at, host, boot_id, schema_version, label, scope, control_group,
-          memory_current_bytes, memory_peak_bytes, memory_swap_current_bytes,
-          memory_swap_peak_bytes, memory_high_bytes, memory_max_bytes,
-          memory_anon_bytes, memory_file_bytes, memory_kernel_bytes,
-          memory_slab_bytes, memory_sock_bytes, memory_shmem_bytes,
-          memory_swapcached_bytes, memory_zswap_bytes, memory_zswapped_bytes,
-          cgroup_populated, cgroup_frozen, cgroup_freeze,
-          memory_events_high, memory_events_max, memory_events_oom,
-          memory_events_oom_kill
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version, :label, :scope,
-          :control_group, :memory_current_bytes, :memory_peak_bytes,
-          :memory_swap_current_bytes, :memory_swap_peak_bytes,
-          :memory_high_bytes, :memory_max_bytes, :memory_anon_bytes,
-          :memory_file_bytes, :memory_kernel_bytes, :memory_slab_bytes,
-          :memory_sock_bytes, :memory_shmem_bytes, :memory_swapcached_bytes,
-          :memory_zswap_bytes, :memory_zswapped_bytes, :cgroup_populated,
-          :cgroup_frozen, :cgroup_freeze,
-          :memory_events_high, :memory_events_max, :memory_events_oom,
-          :memory_events_oom_kill
-        )
-        """,
-        normalized_rows,
-    )
-
-
-def insert_cgroup_io_stats(
-    conn: sqlite3.Connection, rows: list[dict[str, object]]
-) -> None:
-    if not rows:
-        return
-    conn.executemany(
-        """
-        INSERT INTO service_cgroup_io_sample (
-          observed_at, host, boot_id, schema_version, unit, scope,
-          control_group, major, minor, rbytes, wbytes, rios, wios, dbytes, dios
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version, :unit, :scope,
-          :control_group, :major, :minor, :rbytes, :wbytes, :rios, :wios,
-          :dbytes, :dios
-        )
-        """,
-        rows,
-    )
-
-
-def insert_cgroup_pressure_stats(
-    conn: sqlite3.Connection, rows: list[dict[str, object]]
-) -> None:
-    if not rows:
-        return
-    conn.executemany(
-        """
-        INSERT INTO service_cgroup_pressure_sample (
-          observed_at, host, boot_id, schema_version, unit, scope,
-          control_group,
-          cpu_some_avg10, cpu_some_avg60, cpu_some_avg300, cpu_some_total_us,
-          io_some_avg10, io_some_avg60, io_some_avg300, io_some_total_us,
-          io_full_avg10, io_full_avg60, io_full_avg300, io_full_total_us,
-          memory_some_avg10, memory_some_avg60, memory_some_avg300,
-          memory_some_total_us,
-          memory_full_avg10, memory_full_avg60, memory_full_avg300,
-          memory_full_total_us
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version, :unit, :scope,
-          :control_group,
-          :cpu_some_avg10, :cpu_some_avg60, :cpu_some_avg300, :cpu_some_total_us,
-          :io_some_avg10, :io_some_avg60, :io_some_avg300, :io_some_total_us,
-          :io_full_avg10, :io_full_avg60, :io_full_avg300, :io_full_total_us,
-          :memory_some_avg10, :memory_some_avg60, :memory_some_avg300,
-          :memory_some_total_us,
-          :memory_full_avg10, :memory_full_avg60, :memory_full_avg300,
-          :memory_full_total_us
-        )
-        """,
-        rows,
     )
 
 
@@ -1164,33 +1001,9 @@ def _gpu_sampler_thread(
             try:
                 metrics, _gaps = gpu_metrics()
                 if metrics:
-                    conn.execute(
-                        """
-                        INSERT INTO gpu_sample (
-                          observed_at, host, boot_id,
-                          gpu_power_w, gpu_power_limit_w, gpu_temp_c, gpu_fan_pct,
-                          gpu_util_pct, gpu_mem_util_pct,
-                          gpu_clock_mhz, gpu_mem_clock_mhz,
-                          gpu_pstate, gpu_pcie_gen, gpu_pcie_width
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            now_iso(),
-                            host,
-                            boot_id,
-                            metrics.get("gpu_power_w"),
-                            metrics.get("gpu_power_limit_w"),
-                            metrics.get("gpu_temp_c"),
-                            metrics.get("gpu_fan_pct"),
-                            metrics.get("gpu_util_pct"),
-                            metrics.get("gpu_mem_util_pct"),
-                            metrics.get("gpu_clock_mhz"),
-                            metrics.get("gpu_mem_clock_mhz"),
-                            metrics.get("gpu_pstate"),
-                            metrics.get("gpu_pcie_gen"),
-                            metrics.get("gpu_pcie_width"),
-                        ),
-                    )
+                    row = {"observed_at": now_iso(), "host": host, "boot_id": boot_id}
+                    row |= {name: metrics.get(name) for name in GPU_FIELDS}
+                    store.insert(conn, "gpu_sample", [row])
                     conn.commit()
             except Exception as exc:  # noqa: BLE001 - the sampler must outlive any probe/DB fault
                 # A bare exception here would silently kill the only writer to
@@ -1210,7 +1023,7 @@ def _gpu_sampler_thread(
 def hardware_state(host: str, rapl_zones: list[dict[str, object]]) -> dict[str, object]:
     cpu0 = Path("/sys/devices/system/cpu/cpu0/cpufreq")
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": store.SCHEMA_VERSION,
         "host": host,
         "boot_id": read_text("/proc/sys/kernel/random/boot_id"),
         "captured_at": now_iso(),
@@ -1225,456 +1038,6 @@ def hardware_state(host: str, rapl_zones: list[dict[str, object]]) -> dict[str, 
         ),
         "rapl_zones": rapl_zones,
     }
-
-
-def ensure_columns(
-    conn: sqlite3.Connection, table: str, columns: dict[str, str]
-) -> None:
-    existing = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
-    for name, column_type in columns.items():
-        if name not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}")
-
-
-def init_db(conn: sqlite3.Connection) -> None:
-    filesystem_capacity.init_db(conn)
-    fragmentation.init_db(conn)
-    conn.executescript(
-        """
-        PRAGMA journal_mode=WAL;
-        PRAGMA synchronous=NORMAL;
-        CREATE TABLE IF NOT EXISTS metric_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          interval_s REAL NOT NULL,
-          latency_oversleep_ms REAL,
-          collector_duration_ms REAL,
-          cpu_package_w REAL,
-          cpu_core_w REAL,
-          cpu_pkg_c REAL,
-          cpu_max_core_c REAL,
-          ddr5_1_c REAL,
-          ddr5_2_c REAL,
-          nvme_1_c REAL,
-          nvme_2_c REAL,
-          motherboard_temps_json TEXT NOT NULL DEFAULT '[]',
-          gpu_temp_c REAL,
-          gpu_power_w REAL,
-          gpu_power_limit_w REAL,
-          gpu_fan_pct REAL,
-          gpu_util_pct REAL,
-          gpu_mem_util_pct REAL,
-          gpu_clock_mhz REAL,
-          gpu_mem_clock_mhz REAL,
-          gpu_pstate TEXT,
-          gpu_pcie_gen INTEGER,
-          gpu_pcie_width INTEGER,
-          load_1m REAL,
-          load_5m REAL,
-          mem_total_mb INTEGER,
-          mem_used_mb INTEGER,
-          mem_avail_mb INTEGER,
-          mem_anon_mb INTEGER,
-          mem_file_cache_mb INTEGER,
-          mem_slab_reclaimable_mb INTEGER,
-          mem_slab_unreclaimable_mb INTEGER,
-          mem_dirty_mb INTEGER,
-          mem_writeback_mb INTEGER,
-          mem_shmem_mb INTEGER,
-          swap_used_mb INTEGER,
-          cpu_psi_some_avg10 REAL,
-          cpu_psi_some_avg60 REAL,
-          cpu_psi_some_avg300 REAL,
-          cpu_psi_some_total_us REAL,
-          io_psi_some_avg10 REAL,
-          io_psi_some_avg60 REAL,
-          io_psi_some_avg300 REAL,
-          io_psi_some_total_us REAL,
-          io_psi_full_avg10 REAL,
-          io_psi_full_avg60 REAL,
-          io_psi_full_avg300 REAL,
-          io_psi_full_total_us REAL,
-          memory_psi_some_avg10 REAL,
-          memory_psi_some_avg60 REAL,
-          memory_psi_some_avg300 REAL,
-          memory_psi_some_total_us REAL,
-          memory_psi_full_avg10 REAL,
-          memory_psi_full_avg60 REAL,
-          memory_psi_full_avg300 REAL,
-          memory_psi_full_total_us REAL,
-          dstate_task_count INTEGER,
-          dstate_wchan_summary TEXT,
-          gap_codes_json TEXT NOT NULL DEFAULT '[]',
-          vmstat_workingset_refault_file INTEGER,
-          vmstat_workingset_refault_anon INTEGER,
-          vmstat_workingset_activate_file INTEGER,
-          vmstat_workingset_activate_anon INTEGER,
-          vmstat_pgscan_kswapd INTEGER,
-          vmstat_pgscan_direct INTEGER,
-          vmstat_pgsteal_kswapd INTEGER,
-          vmstat_pgsteal_direct INTEGER,
-          vmstat_pswpin INTEGER,
-          vmstat_pswpout INTEGER,
-          vmstat_allocstall_normal INTEGER,
-          vmstat_allocstall_movable INTEGER,
-          vmstat_oom_kill INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS metric_sample_observed_at ON metric_sample(observed_at);
-        CREATE TABLE IF NOT EXISTS hardware_state (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          captured_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          payload_json TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS hardware_state_captured_at ON hardware_state(captured_at);
-        CREATE TABLE IF NOT EXISTS gpu_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          gpu_power_w REAL,
-          gpu_power_limit_w REAL,
-          gpu_temp_c REAL,
-          gpu_fan_pct REAL,
-          gpu_util_pct REAL,
-          gpu_mem_util_pct REAL,
-          gpu_clock_mhz REAL,
-          gpu_mem_clock_mhz REAL,
-          gpu_pstate TEXT,
-          gpu_pcie_gen INTEGER,
-          gpu_pcie_width INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS gpu_sample_observed_at ON gpu_sample(observed_at);
-        CREATE TABLE IF NOT EXISTS service_state (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          unit TEXT NOT NULL,
-          scope TEXT NOT NULL,
-          active_state TEXT,
-          sub_state TEXT,
-          main_pid INTEGER,
-          control_group TEXT,
-          memory_current_bytes INTEGER,
-          memory_anon_bytes INTEGER,
-          memory_file_bytes INTEGER,
-          memory_kernel_bytes INTEGER,
-          memory_slab_bytes INTEGER,
-          memory_sock_bytes INTEGER,
-          memory_shmem_bytes INTEGER,
-          memory_swapcached_bytes INTEGER,
-          memory_zswap_bytes INTEGER,
-          memory_zswapped_bytes INTEGER,
-          cpu_usage_nsec INTEGER,
-          io_read_bytes INTEGER,
-          io_write_bytes INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS service_state_unit_time ON service_state(unit, observed_at);
-        CREATE TABLE IF NOT EXISTS block_device_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          major INTEGER,
-          minor INTEGER,
-          device TEXT NOT NULL,
-          reads_completed INTEGER,
-          reads_merged INTEGER,
-          sectors_read INTEGER,
-          read_time_ms INTEGER,
-          writes_completed INTEGER,
-          writes_merged INTEGER,
-          sectors_written INTEGER,
-          write_time_ms INTEGER,
-          ios_in_progress INTEGER,
-          io_time_ms INTEGER,
-          weighted_io_time_ms INTEGER,
-          discards_completed INTEGER,
-          discards_merged INTEGER,
-          sectors_discarded INTEGER,
-          discard_time_ms INTEGER,
-          flushes_completed INTEGER,
-          flush_time_ms INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS block_device_sample_device_time ON block_device_sample(device, observed_at);
-        CREATE INDEX IF NOT EXISTS block_device_sample_observed_at ON block_device_sample(observed_at);
-        CREATE TABLE IF NOT EXISTS service_cgroup_io_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          unit TEXT NOT NULL,
-          scope TEXT NOT NULL,
-          control_group TEXT,
-          major INTEGER,
-          minor INTEGER,
-          rbytes INTEGER,
-          wbytes INTEGER,
-          rios INTEGER,
-          wios INTEGER,
-          dbytes INTEGER,
-          dios INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS service_cgroup_io_sample_unit_time ON service_cgroup_io_sample(unit, observed_at);
-        CREATE INDEX IF NOT EXISTS service_cgroup_io_sample_device_time ON service_cgroup_io_sample(major, minor, observed_at);
-        CREATE TABLE IF NOT EXISTS service_cgroup_pressure_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          unit TEXT NOT NULL,
-          scope TEXT NOT NULL,
-          control_group TEXT,
-          cpu_some_avg10 REAL,
-          cpu_some_avg60 REAL,
-          cpu_some_avg300 REAL,
-          cpu_some_total_us REAL,
-          io_some_avg10 REAL,
-          io_some_avg60 REAL,
-          io_some_avg300 REAL,
-          io_some_total_us REAL,
-          io_full_avg10 REAL,
-          io_full_avg60 REAL,
-          io_full_avg300 REAL,
-          io_full_total_us REAL,
-          memory_some_avg10 REAL,
-          memory_some_avg60 REAL,
-          memory_some_avg300 REAL,
-          memory_some_total_us REAL,
-          memory_full_avg10 REAL,
-          memory_full_avg60 REAL,
-          memory_full_avg300 REAL,
-          memory_full_total_us REAL
-        );
-        CREATE INDEX IF NOT EXISTS service_cgroup_pressure_sample_unit_time ON service_cgroup_pressure_sample(unit, observed_at);
-        CREATE TABLE IF NOT EXISTS cgroup_memory_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          label TEXT NOT NULL,
-          scope TEXT NOT NULL,
-          control_group TEXT NOT NULL,
-          memory_current_bytes INTEGER,
-          memory_peak_bytes INTEGER,
-          memory_swap_current_bytes INTEGER,
-          memory_swap_peak_bytes INTEGER,
-          memory_high_bytes INTEGER,
-          memory_max_bytes INTEGER,
-          memory_anon_bytes INTEGER,
-          memory_file_bytes INTEGER,
-          memory_kernel_bytes INTEGER,
-          memory_slab_bytes INTEGER,
-          memory_sock_bytes INTEGER,
-          memory_shmem_bytes INTEGER,
-          memory_swapcached_bytes INTEGER,
-          memory_zswap_bytes INTEGER,
-          memory_zswapped_bytes INTEGER,
-          cgroup_populated INTEGER,
-          cgroup_frozen INTEGER,
-          cgroup_freeze INTEGER,
-          memory_events_high INTEGER,
-          memory_events_max INTEGER,
-          memory_events_oom INTEGER,
-          memory_events_oom_kill INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS cgroup_memory_sample_label_time ON cgroup_memory_sample(label, observed_at);
-        CREATE INDEX IF NOT EXISTS cgroup_memory_sample_scope_time ON cgroup_memory_sample(scope, observed_at);
-        CREATE TABLE IF NOT EXISTS kill_event (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          killer TEXT NOT NULL,
-          victim_comm TEXT,
-          victim_pid INTEGER,
-          victim_rss_mib INTEGER,
-          cgroup_path TEXT,
-          oom_score INTEGER,
-          raw_line TEXT NOT NULL,
-          journal_cursor TEXT
-        );
-        CREATE INDEX IF NOT EXISTS kill_event_observed_at ON kill_event(observed_at);
-        CREATE INDEX IF NOT EXISTS kill_event_killer_time ON kill_event(killer, observed_at);
-        CREATE TABLE IF NOT EXISTS process_io_delta_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          interval_s REAL NOT NULL,
-          pid INTEGER NOT NULL,
-          process_start_time_ticks INTEGER NOT NULL,
-          comm TEXT,
-          exe TEXT,
-          command_line TEXT,
-          cgroup TEXT,
-          unit TEXT,
-          scope TEXT,
-          read_bytes_delta INTEGER NOT NULL,
-          write_bytes_delta INTEGER NOT NULL,
-          cancelled_write_bytes_delta INTEGER NOT NULL,
-          read_chars_delta INTEGER NOT NULL,
-          write_chars_delta INTEGER NOT NULL,
-          read_syscalls_delta INTEGER NOT NULL,
-          write_syscalls_delta INTEGER NOT NULL,
-          total_bytes_delta INTEGER NOT NULL,
-          total_syscalls_delta INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS process_io_delta_sample_observed_at ON process_io_delta_sample(observed_at);
-        CREATE INDEX IF NOT EXISTS process_io_delta_sample_unit_time ON process_io_delta_sample(unit, observed_at);
-        CREATE INDEX IF NOT EXISTS process_io_delta_sample_process_time ON process_io_delta_sample(pid, process_start_time_ticks, observed_at);
-        CREATE TABLE IF NOT EXISTS process_memory_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          pid INTEGER NOT NULL,
-          process_start_time_ticks INTEGER NOT NULL,
-          comm TEXT,
-          exe TEXT,
-          command_line TEXT,
-          cgroup TEXT,
-          unit TEXT,
-          scope TEXT,
-          rss_kb INTEGER NOT NULL,
-          pss_kb INTEGER NOT NULL,
-          pss_anon_kb INTEGER,
-          pss_file_kb INTEGER,
-          pss_shmem_kb INTEGER,
-          private_clean_kb INTEGER NOT NULL,
-          private_dirty_kb INTEGER NOT NULL,
-          shared_clean_kb INTEGER NOT NULL,
-          shared_dirty_kb INTEGER NOT NULL,
-          swap_kb INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS process_memory_sample_observed_at ON process_memory_sample(observed_at);
-        CREATE INDEX IF NOT EXISTS process_memory_sample_unit_time ON process_memory_sample(unit, observed_at);
-        CREATE INDEX IF NOT EXISTS process_memory_sample_process_time ON process_memory_sample(pid, process_start_time_ticks, observed_at);
-        CREATE TABLE IF NOT EXISTS source_status (
-          source TEXT PRIMARY KEY,
-          checked_at TEXT NOT NULL,
-          status TEXT NOT NULL,
-          reason TEXT,
-          payload_json TEXT NOT NULL DEFAULT '{}'
-        );
-        CREATE TABLE IF NOT EXISTS network_sample (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          observed_at TEXT NOT NULL,
-          host TEXT NOT NULL,
-          boot_id TEXT,
-          schema_version INTEGER NOT NULL,
-          interface TEXT NOT NULL,
-          gateway_ip TEXT NOT NULL,
-          ping_json TEXT NOT NULL DEFAULT '{}',
-          bloat_json TEXT,
-          iface_json TEXT NOT NULL DEFAULT '{}',
-          nic_json TEXT NOT NULL DEFAULT '{}',
-          tcp_json TEXT NOT NULL DEFAULT '{}',
-          dns_ms INTEGER,
-          pmtu_1492 INTEGER,
-          conntrack_json TEXT NOT NULL DEFAULT '{}',
-          gap_codes_json TEXT NOT NULL DEFAULT '[]'
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS network_sample_host_observed_at ON network_sample(host, observed_at);
-        CREATE INDEX IF NOT EXISTS network_sample_observed_at ON network_sample(observed_at);
-        -- Readers ask whether the default-route interface has any sample
-        -- with one LIMIT 1 seek; without this they must scan or decline.
-        CREATE INDEX IF NOT EXISTS network_sample_interface_observed_at ON network_sample(interface, observed_at);
-        """
-    )
-    ensure_columns(
-        conn,
-        "metric_sample",
-        {
-            "cpu_psi_some_avg60": "REAL",
-            "cpu_psi_some_avg300": "REAL",
-            "cpu_psi_some_total_us": "REAL",
-            "io_psi_some_avg60": "REAL",
-            "io_psi_some_avg300": "REAL",
-            "io_psi_some_total_us": "REAL",
-            "io_psi_full_avg60": "REAL",
-            "io_psi_full_avg300": "REAL",
-            "io_psi_full_total_us": "REAL",
-            "memory_psi_some_avg60": "REAL",
-            "memory_psi_some_avg300": "REAL",
-            "memory_psi_some_total_us": "REAL",
-            "memory_psi_full_avg60": "REAL",
-            "memory_psi_full_avg300": "REAL",
-            "memory_psi_full_total_us": "REAL",
-            "mem_total_mb": "INTEGER",
-            "mem_anon_mb": "INTEGER",
-            "mem_file_cache_mb": "INTEGER",
-            "mem_slab_reclaimable_mb": "INTEGER",
-            "mem_slab_unreclaimable_mb": "INTEGER",
-            "mem_dirty_mb": "INTEGER",
-            "mem_writeback_mb": "INTEGER",
-            "mem_shmem_mb": "INTEGER",
-            "vmstat_workingset_refault_file": "INTEGER",
-            "vmstat_workingset_refault_anon": "INTEGER",
-            "vmstat_workingset_activate_file": "INTEGER",
-            "vmstat_workingset_activate_anon": "INTEGER",
-            "vmstat_pgscan_kswapd": "INTEGER",
-            "vmstat_pgscan_direct": "INTEGER",
-            "vmstat_pgsteal_kswapd": "INTEGER",
-            "vmstat_pgsteal_direct": "INTEGER",
-            "vmstat_pswpin": "INTEGER",
-            "vmstat_pswpout": "INTEGER",
-            "vmstat_allocstall_normal": "INTEGER",
-            "vmstat_allocstall_movable": "INTEGER",
-            "vmstat_oom_kill": "INTEGER",
-            "zram_orig_mb": "INTEGER",
-            "zram_compr_mb": "INTEGER",
-            "zram_mem_used_mb": "INTEGER",
-            "swaps_json": "TEXT",
-        },
-    )
-    ensure_columns(
-        conn,
-        "cgroup_memory_sample",
-        {
-            "memory_events_high": "INTEGER",
-            "memory_events_max": "INTEGER",
-            "memory_events_oom": "INTEGER",
-            "memory_events_oom_kill": "INTEGER",
-        },
-    )
-    ensure_columns(
-        conn,
-        "service_state",
-        {
-            "memory_swap_current_bytes": "INTEGER",
-            "restart_count": "INTEGER",
-            "memory_anon_bytes": "INTEGER",
-            "memory_file_bytes": "INTEGER",
-            "memory_kernel_bytes": "INTEGER",
-            "memory_slab_bytes": "INTEGER",
-            "memory_sock_bytes": "INTEGER",
-            "memory_shmem_bytes": "INTEGER",
-            "memory_swapcached_bytes": "INTEGER",
-            "memory_zswap_bytes": "INTEGER",
-            "memory_zswapped_bytes": "INTEGER",
-        },
-    )
-    ensure_columns(
-        conn,
-        "process_io_delta_sample",
-        {
-            "command_line": "TEXT",
-        },
-    )
 
 
 def parse_ping(ip: str) -> dict[str, object]:
@@ -1709,7 +1072,9 @@ def ethtool_value(dev: str, pattern: str) -> str | None:
     return match.group(1) if match else None
 
 
-def default_route(route_table: Path = Path("/proc/net/route")) -> tuple[str, str] | None:
+def default_route(
+    route_table: Path = Path("/proc/net/route"),
+) -> tuple[str, str] | None:
     """The interface and gateway of the IPv4 default route, read at probe time.
 
     These were constants, and the NIC's predictable name follows its PCI
@@ -1724,7 +1089,11 @@ def default_route(route_table: Path = Path("/proc/net/route")) -> tuple[str, str
         fields = line.split()
         # Destination 0.0.0.0 with RTF_UP|RTF_GATEWAY; the gateway is a
         # little-endian hex IPv4 address.
-        if len(fields) >= 4 and fields[1] == "00000000" and int(fields[3], 16) & 0x3 == 0x3:
+        if (
+            len(fields) >= 4
+            and fields[1] == "00000000"
+            and int(fields[3], 16) & 0x3 == 0x3
+        ):
             gateway = ".".join(str(byte) for byte in bytes.fromhex(fields[2])[::-1])
             return fields[0], gateway
     return None
@@ -1797,7 +1166,9 @@ def network_probe(
 
     nic = {"speed_mbps": 0, "duplex": "unknown", "link": "unknown"}
     if interface:
-        nic["speed_mbps"] = int_or_none(ethtool_value(interface, r"Speed:\s*([0-9]+)")) or 0
+        nic["speed_mbps"] = (
+            int_or_none(ethtool_value(interface, r"Speed:\s*([0-9]+)")) or 0
+        )
         nic["duplex"] = ethtool_value(interface, r"Duplex:\s*(\w+)") or "unknown"
         nic["link"] = ethtool_value(interface, r"Link detected:\s*(\w+)") or "unknown"
 
@@ -1840,7 +1211,7 @@ def network_probe(
         "observed_at": observed_at,
         "host": host,
         "boot_id": boot_id,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": store.SCHEMA_VERSION,
         "interface": interface,
         "gateway_ip": gateway,
         "ping_json": json.dumps(ping, sort_keys=True),
@@ -1853,24 +1224,6 @@ def network_probe(
         "conntrack_json": json.dumps(conntrack, sort_keys=True),
         "gap_codes_json": json.dumps(sorted(set(gaps))),
     }
-
-
-def insert_network_sample(conn: sqlite3.Connection, row: dict[str, object]) -> int:
-    cur = conn.execute(
-        """
-        INSERT OR IGNORE INTO network_sample (
-          observed_at, host, boot_id, schema_version, interface, gateway_ip,
-          ping_json, bloat_json, iface_json, nic_json, tcp_json, dns_ms,
-          pmtu_1492, conntrack_json, gap_codes_json
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version, :interface, :gateway_ip,
-          :ping_json, :bloat_json, :iface_json, :nic_json, :tcp_json, :dns_ms,
-          :pmtu_1492, :conntrack_json, :gap_codes_json
-        )
-        """,
-        row,
-    )
-    return int(cur.rowcount)
 
 
 def memory_metrics() -> dict[str, int | None]:
@@ -2035,32 +1388,26 @@ def insert_service_states(
         control_group = props.get("ControlGroup")
         memory_stat = cgroup_memory_stat(control_group)
         rows.append(
-            (
-                observed_at,
-                host,
-                boot_id,
-                unit,
-                scope,
-                props.get("ActiveState"),
-                props.get("SubState"),
-                int_or_none(props.get("MainPID")),
-                control_group,
-                int_or_none(props.get("MemoryCurrent")),
-                int_or_none(props.get("MemorySwapCurrent")),
-                int_or_none(props.get("NRestarts")),
-                memory_stat.get("memory_anon_bytes"),
-                memory_stat.get("memory_file_bytes"),
-                memory_stat.get("memory_kernel_bytes"),
-                memory_stat.get("memory_slab_bytes"),
-                memory_stat.get("memory_sock_bytes"),
-                memory_stat.get("memory_shmem_bytes"),
-                memory_stat.get("memory_swapcached_bytes"),
-                memory_stat.get("memory_zswap_bytes"),
-                memory_stat.get("memory_zswapped_bytes"),
-                int_or_none(props.get("CPUUsageNSec")),
-                int_or_none(props.get("IOReadBytes")),
-                int_or_none(props.get("IOWriteBytes")),
-            )
+            {
+                "observed_at": observed_at,
+                "host": host,
+                "boot_id": boot_id,
+                "unit": unit,
+                "scope": scope,
+                "active_state": props.get("ActiveState"),
+                "sub_state": props.get("SubState"),
+                "main_pid": int_or_none(props.get("MainPID")),
+                "control_group": control_group,
+                "memory_current_bytes": int_or_none(props.get("MemoryCurrent")),
+                "memory_swap_current_bytes": int_or_none(
+                    props.get("MemorySwapCurrent")
+                ),
+                "restart_count": int_or_none(props.get("NRestarts")),
+                **memory_stat,
+                "cpu_usage_nsec": int_or_none(props.get("CPUUsageNSec")),
+                "io_read_bytes": int_or_none(props.get("IOReadBytes")),
+                "io_write_bytes": int_or_none(props.get("IOWriteBytes")),
+            }
         )
         io_rows.extend(
             cgroup_io_stats(
@@ -2092,24 +1439,10 @@ def insert_service_states(
         )
         if service_memory is not None:
             cgroup_memory_rows.append(service_memory)
-    if rows:
-        conn.executemany(
-            """
-            INSERT INTO service_state (
-              observed_at, host, boot_id, unit, scope, active_state, sub_state,
-              main_pid, control_group, memory_current_bytes,
-              memory_swap_current_bytes, restart_count,
-              memory_anon_bytes, memory_file_bytes, memory_kernel_bytes,
-              memory_slab_bytes, memory_sock_bytes, memory_shmem_bytes,
-              memory_swapcached_bytes, memory_zswap_bytes, memory_zswapped_bytes,
-              cpu_usage_nsec, io_read_bytes, io_write_bytes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
-    insert_cgroup_io_stats(conn, io_rows)
-    insert_cgroup_pressure_stats(conn, pressure_rows)
-    insert_cgroup_memory_stats(conn, cgroup_memory_rows)
+    store.insert(conn, "service_state", rows)
+    store.insert(conn, "service_cgroup_io_sample", io_rows)
+    store.insert(conn, "service_cgroup_pressure_sample", pressure_rows)
+    store.insert(conn, "cgroup_memory_sample", cgroup_memory_rows)
 
 
 # Kernel OOM kills, read from one system-journal reader the collector holds
@@ -2165,10 +1498,7 @@ def load_kill_event_cursor(conn: sqlite3.Connection) -> str | None:
 
 
 def save_kill_event_cursor(conn: sqlite3.Connection, cursor: str) -> None:
-    conn.execute(
-        "INSERT OR REPLACE INTO source_status (source, checked_at, status, reason, payload_json) VALUES (?, ?, ?, ?, ?)",
-        (KILL_EVENT_SOURCE, now_iso(), "ok", None, json.dumps({"cursor": cursor})),
-    )
+    store.set_status(conn, KILL_EVENT_SOURCE, now_iso(), {"cursor": cursor})
 
 
 def open_system_journal():
@@ -2191,7 +1521,7 @@ def kill_event_row(
         "observed_at": now_iso(),
         "host": host,
         "boot_id": boot_id,
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": store.SCHEMA_VERSION,
         "killer": killer,
         "victim_comm": fields.get("comm"),
         "victim_pid": int_or_none(fields.get("pid")),
@@ -2265,25 +1595,6 @@ class KillEventScanner:
         else:
             self._reader.seek_cursor(cursor)
         self._position = cursor
-
-
-def insert_kill_events(conn: sqlite3.Connection, rows: list[dict[str, object]]) -> None:
-    if not rows:
-        return
-    conn.executemany(
-        """
-        INSERT INTO kill_event (
-          observed_at, host, boot_id, schema_version, killer, victim_comm,
-          victim_pid, victim_rss_mib, cgroup_path, oom_score, raw_line,
-          journal_cursor
-        ) VALUES (
-          :observed_at, :host, :boot_id, :schema_version, :killer, :victim_comm,
-          :victim_pid, :victim_rss_mib, :cgroup_path, :oom_score, :raw_line,
-          :journal_cursor
-        )
-        """,
-        rows,
-    )
 
 
 def mark_progress(marker: Path | None) -> None:
@@ -2365,48 +1676,36 @@ def collect(args: argparse.Namespace) -> int:
     )
 
     with sqlite3.connect(db, timeout=DB_BUSY_TIMEOUT_S) as conn:
-        init_db(conn)
+        store.init_db(conn)
         if args.network_probe_once:
-            inserted = insert_network_sample(
-                conn,
-                network_probe(
-                    args.host,
-                    read_text("/proc/sys/kernel/random/boot_id"),
-                    do_bloat=True,
-                ),
+            row = network_probe(
+                args.host,
+                read_text("/proc/sys/kernel/random/boot_id"),
+                do_bloat=True,
             )
-            conn.execute(
-                "INSERT OR REPLACE INTO source_status (source, checked_at, status, reason, payload_json) VALUES (?, ?, ?, ?, ?)",
-                (
-                    "machine.network",
-                    now_iso(),
-                    "ok",
-                    None,
-                    json.dumps({"inserted": inserted}),
-                ),
-            )
+            inserted = store.insert(conn, "network_sample", [row], existing="IGNORE")
+            store.set_status(conn, "machine.network", now_iso(), {"inserted": inserted})
             conn.commit()
             return 0
 
-        conn.execute(
-            "INSERT INTO hardware_state (captured_at, host, boot_id, schema_version, payload_json) VALUES (?, ?, ?, ?, ?)",
-            (
-                now_iso(),
-                args.host,
-                boot_id,
-                SCHEMA_VERSION,
-                json.dumps(state, sort_keys=True),
-            ),
+        store.insert(
+            conn,
+            "hardware_state",
+            [
+                {
+                    "captured_at": now_iso(),
+                    "host": args.host,
+                    "boot_id": boot_id,
+                    "schema_version": store.SCHEMA_VERSION,
+                    "payload_json": json.dumps(state, sort_keys=True),
+                }
+            ],
         )
-        conn.execute(
-            "INSERT OR REPLACE INTO source_status (source, checked_at, status, reason, payload_json) VALUES (?, ?, ?, ?, ?)",
-            (
-                "machine-telemetry",
-                now_iso(),
-                "ok",
-                None,
-                json.dumps({"schema_version": SCHEMA_VERSION}),
-            ),
+        store.set_status(
+            conn,
+            "machine-telemetry",
+            now_iso(),
+            {"schema_version": store.SCHEMA_VERSION},
         )
         conn.commit()
 
@@ -2545,7 +1844,7 @@ def collect(args: argparse.Namespace) -> int:
                 "observed_at": observed_at,
                 "host": args.host,
                 "boot_id": boot_id,
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": store.SCHEMA_VERSION,
                 "interval_s": elapsed,
                 "latency_oversleep_ms": round(oversleep_ms, 3),
                 "collector_duration_ms": round(collector_duration_ms, 3),
@@ -2610,88 +1909,20 @@ def collect(args: argparse.Namespace) -> int:
                 **vmstat,
                 **swap_tiers,
             }
-            conn.execute(
-                """
-                INSERT INTO metric_sample (
-                  observed_at, host, boot_id, schema_version, interval_s,
-                  latency_oversleep_ms, collector_duration_ms,
-                  cpu_package_w, cpu_core_w, cpu_pkg_c, cpu_max_core_c,
-                  ddr5_1_c, ddr5_2_c, nvme_1_c, nvme_2_c,
-                  motherboard_temps_json, gpu_temp_c, gpu_power_w,
-                  gpu_power_limit_w, gpu_fan_pct, gpu_util_pct,
-                  gpu_mem_util_pct, gpu_clock_mhz, gpu_mem_clock_mhz,
-                  gpu_pstate, gpu_pcie_gen, gpu_pcie_width, load_1m,
-                  load_5m, mem_total_mb, mem_used_mb, mem_avail_mb,
-                  mem_anon_mb, mem_file_cache_mb, mem_slab_reclaimable_mb,
-                  mem_slab_unreclaimable_mb, mem_dirty_mb, mem_writeback_mb,
-                  mem_shmem_mb, swap_used_mb,
-                  cpu_psi_some_avg10, cpu_psi_some_avg60,
-                  cpu_psi_some_avg300, cpu_psi_some_total_us,
-                  io_psi_some_avg10, io_psi_some_avg60,
-                  io_psi_some_avg300, io_psi_some_total_us,
-                  io_psi_full_avg10, io_psi_full_avg60,
-                  io_psi_full_avg300, io_psi_full_total_us,
-                  memory_psi_some_avg10, memory_psi_some_avg60,
-                  memory_psi_some_avg300, memory_psi_some_total_us,
-                  memory_psi_full_avg10, memory_psi_full_avg60,
-                  memory_psi_full_avg300, memory_psi_full_total_us,
-                  dstate_task_count,
-                  dstate_wchan_summary, gap_codes_json,
-                  vmstat_workingset_refault_file, vmstat_workingset_refault_anon,
-                  vmstat_workingset_activate_file, vmstat_workingset_activate_anon,
-                  vmstat_pgscan_kswapd, vmstat_pgscan_direct,
-                  vmstat_pgsteal_kswapd, vmstat_pgsteal_direct,
-                  vmstat_pswpin, vmstat_pswpout,
-                  vmstat_allocstall_normal, vmstat_allocstall_movable,
-                  vmstat_oom_kill,
-                  zram_orig_mb, zram_compr_mb, zram_mem_used_mb, swaps_json
-                ) VALUES (
-                  :observed_at, :host, :boot_id, :schema_version, :interval_s,
-                  :latency_oversleep_ms, :collector_duration_ms,
-                  :cpu_package_w, :cpu_core_w, :cpu_pkg_c, :cpu_max_core_c,
-                  :ddr5_1_c, :ddr5_2_c, :nvme_1_c, :nvme_2_c,
-                  :motherboard_temps_json, :gpu_temp_c, :gpu_power_w,
-                  :gpu_power_limit_w, :gpu_fan_pct, :gpu_util_pct,
-                  :gpu_mem_util_pct, :gpu_clock_mhz, :gpu_mem_clock_mhz,
-                  :gpu_pstate, :gpu_pcie_gen, :gpu_pcie_width, :load_1m,
-                  :load_5m, :mem_total_mb, :mem_used_mb, :mem_avail_mb,
-                  :mem_anon_mb, :mem_file_cache_mb, :mem_slab_reclaimable_mb,
-                  :mem_slab_unreclaimable_mb, :mem_dirty_mb, :mem_writeback_mb,
-                  :mem_shmem_mb, :swap_used_mb,
-                  :cpu_psi_some_avg10, :cpu_psi_some_avg60,
-                  :cpu_psi_some_avg300, :cpu_psi_some_total_us,
-                  :io_psi_some_avg10, :io_psi_some_avg60,
-                  :io_psi_some_avg300, :io_psi_some_total_us,
-                  :io_psi_full_avg10, :io_psi_full_avg60,
-                  :io_psi_full_avg300, :io_psi_full_total_us,
-                  :memory_psi_some_avg10, :memory_psi_some_avg60,
-                  :memory_psi_some_avg300, :memory_psi_some_total_us,
-                  :memory_psi_full_avg10, :memory_psi_full_avg60,
-                  :memory_psi_full_avg300, :memory_psi_full_total_us,
-                  :dstate_task_count,
-                  :dstate_wchan_summary, :gap_codes_json,
-                  :vmstat_workingset_refault_file, :vmstat_workingset_refault_anon,
-                  :vmstat_workingset_activate_file, :vmstat_workingset_activate_anon,
-                  :vmstat_pgscan_kswapd, :vmstat_pgscan_direct,
-                  :vmstat_pgsteal_kswapd, :vmstat_pgsteal_direct,
-                  :vmstat_pswpin, :vmstat_pswpout,
-                  :vmstat_allocstall_normal, :vmstat_allocstall_movable,
-                  :vmstat_oom_kill,
-                  :zram_orig_mb, :zram_compr_mb, :zram_mem_used_mb, :swaps_json
-                )
-                """,
-                row,
+            store.insert(conn, "metric_sample", [row])
+            store.insert(
+                conn,
+                "block_device_sample",
+                block_device_stats(observed_at, args.host, boot_id),
             )
-            insert_block_device_stats(conn, observed_at, args.host, boot_id)
-            insert_process_io_deltas(conn, process_io_rows)
-            insert_process_memory_rows(conn, memory_rows)
+            store.insert(conn, "process_io_delta_sample", process_io_rows)
+            store.insert(conn, "process_memory_sample", memory_rows)
             if sample_start >= next_service:
                 insert_service_states(conn, args.host, boot_id, units, args.user_name)
-                insert_cgroup_memory_stats(
+                store.insert(
                     conn,
-                    cgroup_memory_samples(
-                        observed_at, args.host, boot_id, cgroup_specs
-                    )
+                    "cgroup_memory_sample",
+                    cgroup_memory_samples(observed_at, args.host, boot_id, cgroup_specs)
                     + ledger.samples(observed_at, args.host, boot_id),
                 )
                 next_service = sample_start + SERVICE_INTERVAL_SEC
@@ -2701,9 +1932,9 @@ def collect(args: argparse.Namespace) -> int:
                 )
                 next_capacity = sample_start + filesystem_capacity.INTERVAL_SECONDS
             if network_row is not None:
-                insert_network_sample(conn, network_row)
+                store.insert(conn, "network_sample", [network_row], existing="IGNORE")
             allocator.flush(conn, args.host, boot_id)
-            insert_kill_events(conn, kill_rows)
+            store.insert(conn, "kill_event", kill_rows)
             if new_kill_cursor and new_kill_cursor != kill_event_cursor:
                 save_kill_event_cursor(conn, new_kill_cursor)
             conn.commit()

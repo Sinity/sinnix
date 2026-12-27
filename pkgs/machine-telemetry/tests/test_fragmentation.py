@@ -3,7 +3,7 @@ import sqlite3
 import struct
 from contextlib import closing
 
-from machine_telemetry import collector
+from machine_telemetry import collector, store
 from machine_telemetry import fragmentation as frag
 
 
@@ -66,8 +66,8 @@ def test_collector_batch_report_and_boot_boundary(tmp_path):
     path = tmp_path / "telemetry.sqlite"
     sampler = frag.Sampler()
     with collector.writer_guard(path), closing(sqlite3.connect(path)) as db:
-        collector.init_db(db)
-        collector.init_db(db)
+        store.init_db(db)
+        store.init_db(db)
         for boot, i in [("old", 50), ("new", 1), ("new", 9)]:
             sampler.emit(
                 "sample",

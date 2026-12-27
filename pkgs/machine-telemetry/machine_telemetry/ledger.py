@@ -13,7 +13,7 @@ from pathlib import Path
 
 from sinnix_lib.values import read_text
 
-from . import collector, segments
+from . import collector, segments, store
 
 CGROUPS = Path("/sys/fs/cgroup")
 GIB = 1024**3
@@ -94,7 +94,7 @@ def samples(observed_at: str, host: str, boot_id: str | None) -> list[dict]:
             "observed_at": observed_at,
             "host": host,
             "boot_id": boot_id,
-            "schema_version": collector.SCHEMA_VERSION,
+            "schema_version": store.SCHEMA_VERSION,
             "label": name,
             "scope": SCOPE,
             "control_group": "",
@@ -211,9 +211,7 @@ def render(
         change = f"{(ram + swap - prior) / GIB:+.1f}" if since else "-"
         lines.append(line(name, ram, swap, f"{stalled:.1f}%", change))
     lines.append(
-        line(
-            "Not in any group", mem["AnonPages"] - seen[0], swapped - seen[1], "", ""
-        )
+        line("Not in any group", mem["AnonPages"] - seen[0], swapped - seen[1], "", "")
     )
     change = f"{(sum(seen) - sum(old.values())) / GIB:+.1f}" if since else "-"
     lines.append(line("Total", mem["AnonPages"], swapped, "", change))

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sqlite3
 import struct
 import sys
 import threading
@@ -14,7 +13,7 @@ from collections import Counter, deque
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import segments
+from . import segments, store
 
 TRACE = Path("/sys/kernel/tracing/instances/sinnix-fragmentation")
 THP = Path("/sys/kernel/mm/transparent_hugepage")
@@ -30,18 +29,6 @@ COUNTERS = frozenset(
     oom_kill pgfault pgmajfault
 """.split()
 )
-
-
-def init_db(conn: sqlite3.Connection) -> None:
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS fragmentation_sample (
-          id INTEGER PRIMARY KEY,
-          observed_at TEXT NOT NULL, host TEXT NOT NULL, boot_id TEXT,
-          kind TEXT NOT NULL, data TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS fragmentation_time
-          ON fragmentation_sample(kind, observed_at);
-    """)
 
 
 def buddy(text):
@@ -284,10 +271,9 @@ class Sampler:
     def flush(self, conn, host, boot_id):
         for _ in range(len(self.pending)):
             at, kind, data = self.pending.popleft()
-            conn.execute(
-                "INSERT INTO fragmentation_sample(observed_at,host,boot_id,kind,data) VALUES(?,?,?,?,?)",
-                (at, host, boot_id, kind, data),
-            )
+            row = {"observed_at": at, "host": host, "boot_id": boot_id}
+            row |= {"kind": kind, "data": data}
+            store.insert(conn, "fragmentation_sample", [row])
 
     def incident(self, reason, zones, at):
         result = {

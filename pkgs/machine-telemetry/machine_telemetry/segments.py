@@ -268,17 +268,26 @@ def seal(
     database = database.absolute()
     directory = database.parent
     with _exclusive(database):
-        manifest = read_manifest(database) or {
-            "schema": SCHEMA,
-            "state": "ready",
-            "generation": "unsegmented",
-            "sealed": [],
-            "current": {
-                "id": "active-unsegmented",
-                "file": database.name,
-                "identity": identity(database),
-            },
-        }
+        manifest = read_manifest(database)
+        if manifest is None:
+            first = database.lstat()
+            manifest = {
+                "schema": SCHEMA,
+                "state": "ready",
+                "generation": "unsegmented",
+                # Readers follow the first file's history through later names.
+                "origin": {
+                    "path": str(database),
+                    "device": first.st_dev,
+                    "inode": first.st_ino,
+                },
+                "sealed": [],
+                "current": {
+                    "id": "active-unsegmented",
+                    "file": database.name,
+                    "identity": identity(database),
+                },
+            }
         if manifest.get("state") == "sealing":
             pending = manifest["pending"]
             # Seals recorded before per-invocation names used a fixed ".next".
@@ -482,7 +491,9 @@ def prune_dumps(database: Path, output: Path, records: Path) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("check", "seal", "verify", "archive", "prune-dumps"))
+    parser.add_argument(
+        "command", choices=("check", "seal", "verify", "archive", "prune-dumps")
+    )
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument(
         "--records", type=Path, help="where verify keeps its per-file results"
@@ -491,7 +502,8 @@ def main() -> int:
         "--output", type=Path, help="where archive writes compressed copies"
     )
     args = parser.parse_args()
-    from .collector import init_db, writer_guard
+    from .collector import writer_guard
+    from .store import init_db
 
     if args.command == "check":
         with writer_guard(args.db):
