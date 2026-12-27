@@ -729,14 +729,16 @@ agentctl job start sinnix devloop --wait -- refresh
 agentctl job start sinnix devloop --wait -- history --source agent --limit 5
 ```
 
-For a short answer start with a task or stable run ID.
+For a short answer start with a task or stable run ID. The direct CLI prints
+the result. For a queued call, read the returned task with `agentctl job logs ID`.
 
 ```sh
-agentctl job start sinnix devloop --wait -- profile --task 42
-agentctl job start sinnix devloop --wait -- profile devkit:17
-agentctl job start sinnix devloop --wait -- trend devkit:17
-agentctl job start sinnix devloop --wait -- eta devkit:17
-agentctl job start sinnix devloop --wait -- cost --project sinex
+tool="$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py"
+python3 "$tool" --agent profile --task 42
+python3 "$tool" --agent profile devkit:17
+python3 "$tool" --agent trend devkit:17
+python3 "$tool" --agent eta devkit:17
+python3 "$tool" --agent cost --project sinex
 ```
 
 The declared operation uses `--agent`. Through the gateway, call
@@ -767,7 +769,9 @@ severity, code and diagnostic text. Line movement alone is ignored.
 A duration above the historical 90th percentile is a candidate for
 investigation. Check the flags, overlapping work and input differences.
 `eta` reports medians and empirical quantiles over up to 60 previous
-matching completions, plus mean absolute error against later observations
+matching completions. Known isolation mismatches are excluded. Older receipts
+with an unknown role are counted and flagged. Mean absolute error is scored
+against later observations
 using only runs finished by each prediction point. It needs three earlier
 completions to score a prediction. Historical ETA samples take precedence
 over duplicate stage durations. Counts differ by phase. Never sum them.

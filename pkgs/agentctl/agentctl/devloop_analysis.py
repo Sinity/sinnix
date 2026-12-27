@@ -96,17 +96,10 @@ def context(row):
 
 
 def command(*args):
-    return shlex.join(
-        [
-            "agentctl",
-            "job",
-            "start",
-            "sinnix",
-            "devloop",
-            "--wait",
-            "--",
-            *map(str, args),
-        ]
+    # Resolve at use time so hints survive retirement of a verification checkout.
+    return (
+        'python3 "$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py" --agent '
+        + shlex.join(map(str, args))
     )
 
 
@@ -357,7 +350,6 @@ def scope(row):
             "cache",
             "input",
             "selection",
-            "measurement_role",
             "conditions",
         )
     )
@@ -459,6 +451,8 @@ def cohort(db, row):
             row["started"],
         ),
     ):
+        if row["isolation"] and r["isolation"] and row["isolation"] != r["isolation"]:
+            continue
         if scope(row) == scope(r) and row["pool"] == r["pool"]:
             result.append(r)
             if len(result) == 60:
@@ -505,6 +499,10 @@ def analysis(db, row, verb):
         flags.append("few_samples")
     if row["source"] == "agent":
         flags.append("operation_only_inputs_unverified")
+        if not row["isolation"] or any(not r["isolation"] for r in prior):
+            flags.append("isolation_unknown")
+        if len({r["isolation"] for r in prior if r["isolation"]}) > 1:
+            flags.append("mixed_isolation")
     if row["source"] == "xtask" and not scope(row)[0]:
         flags.append("scope_unknown")
     if row["source"] == "devkit" and any(
@@ -533,6 +531,9 @@ def analysis(db, row, verb):
         "cohort": "Up to 60 prior successes with matching project, source, operation, pool and recorded scope. Only earlier completions enter each median. Phases may overlap.",
         "next": [command("profile", row["id"])],
     }
+    if row["source"] == "agent":
+        out["unknown_isolation_samples"] = sum(not r["isolation"] for r in prior)
+        out["next"].extend(command(verb, r["id"]) for r in children(db, row)[:3])
     if not prior:
         return out
     last = prior[-1]
@@ -571,6 +572,7 @@ def analysis(db, row, verb):
                     "not_successful",
                     "scope_unknown",
                     "stage_boundaries_may_differ",
+                    "mixed_isolation",
                 }.intersection(flags),
             }
         )

@@ -479,3 +479,55 @@ def test_pressure_requires_exact_unit_and_automatic_relief(monkeypatch):
     assert not stops.pressure_stop({"unit": "unit", "exit_code": 137}, 100)
     result.stdout = result.stdout.replace("pressure memory=12", "manual")
     assert not stops.pressure_stop({"unit": "unit.service", "exit_code": 137}, 100)
+
+
+def test_unknown_isolation_keeps_earlier_baseline_without_known_mismatches(db):
+    from agentctl import devloop_analysis as a
+
+    for i, role in enumerate([None, "independent", "yields", "yields"]):
+        flow.put(
+            db,
+            f"job:j{i}:1",
+            "agent",
+            "demo",
+            "gate",
+            "success",
+            "fixture",
+            seconds=3,
+            started=i * 10,
+            pool="gate",
+            context={"measurement_role": role},
+        )
+    row = db.execute("select * from history where id='job:j3:1'").fetchone()
+    for verb in ("trend", "eta"):
+        result = a.analysis(db, row, verb)
+        assert result["n"] == 2
+        assert result["unknown_isolation_samples"] == 1
+        assert "isolation_unknown" in result["flags"]
+        assert result["next"][0].endswith("--agent profile job:j3:1")
+
+
+def test_devkit_cargo_and_selection_evidence_is_separate_from_cache(db):
+    from agentctl import devloop_analysis as a
+
+    src = sqlite3.connect(":memory:")
+    src.row_factory = sqlite3.Row
+    src.executescript("""
+      create table builds(run,position,stage,fresh,rebuilt);
+      insert into builds values(1,0,'test build',8,'[["demo","lib","lib",true]]');
+      create table selections(run,position,plan);
+      insert into selections values(1,0,'{"base":"abc","files":["src/lib.rs"]}');
+      create table progress(run,stage,started_ms);
+      insert into progress values(1,'test listing',1200);
+    """)
+    flow.put(
+        db, "devkit:1", "devkit", "demo", "test", "interrupted", "fixture", context={}
+    )
+    a.devkit_details(db, src, {"builds", "selections", "progress"}, 1, "devkit:1")
+    src.close()
+    profile = a.profile(db, db.execute("select * from history").fetchone())
+    assert profile["builds"][0]["fresh"] == 8
+    assert profile["builds"][0]["rebuilt"] == 1
+    assert profile["selections"][0]["changed_files"] == 1
+    assert profile["progress"][0]["stage"] == "test listing"
+    assert "cargo_freshness_unknown" not in profile["flags"]
