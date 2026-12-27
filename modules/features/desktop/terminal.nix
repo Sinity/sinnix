@@ -74,6 +74,9 @@ mkFeatureModule {
               # memory slope is baselined.
               cursor_trail = 0;
               confirm_os_window_close = 0;
+              # Hyprland sizes windows. Otherwise Kitty saves "maximized" when such
+              # a window closes and opens the next one over its tiled neighbours.
+              remember_window_size = false;
               allow_remote_control = "socket-only";
               listen_on = "unix:$XDG_RUNTIME_DIR/kitty-${user}-{kitty_pid}";
               # Static background alpha; focus/unfocus fading is done natively
