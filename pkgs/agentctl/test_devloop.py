@@ -504,7 +504,7 @@ def test_unknown_isolation_keeps_earlier_baseline_without_known_mismatches(db):
         assert result["n"] == 2
         assert result["unknown_isolation_samples"] == 1
         assert "isolation_unknown" in result["flags"]
-        assert result["next"][0].endswith("--agent profile job:j3:1")
+        assert result["next"][0] == "agentctl devloop profile job:j3:1"
 
 
 def test_devkit_cargo_and_selection_evidence_is_separate_from_cache(db):
@@ -727,3 +727,37 @@ def test_profile_names_the_phases_over_their_usual_time(db):
         found["phases"]
     )
     assert "test" not in {row["phase"] for row in found["phases"]}
+
+
+def test_public_command_reads_inline_and_hands_heavy_verbs_to_a_job(
+    tmp_path, monkeypatch, capsys
+):
+    from agentctl import cli
+
+    # Without an agentctl config: evidence is readable when that is broken.
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    index = tmp_path / "devloop/history.sqlite"
+    index.parent.mkdir()
+    with sqlite3.connect(index) as con:
+        con.executescript(flow.SCHEMA)
+        flow.put(
+            con, "devkit:1", "devkit", "sinex", "test", "passed", "",
+            started=1, seconds=2,
+        )  # fmt: skip
+
+    def call(*words):
+        status = cli.main(["devloop", *words])
+        return status, capsys.readouterr().out
+
+    status, text = call("history", "--limit", "5", "--json")
+    assert status == 0
+    assert [row["id"] for row in json.loads(text)["rows"]] == ["devkit:1"]
+    status, text = call("profile", "devkit:9")
+    assert status == 2
+    assert json.loads(text)["next"] == "agentctl devloop history --limit 5"
+    status, text = call("refresh")
+    assert status == 2
+    assert json.loads(text)["next"].endswith("sinnix devloop --wait -- refresh")
+    for words in ((), ("--help",), ("profile", "--help")):
+        status, text = call(*words)
+        assert status == 0 and text.startswith("usage: agentctl devloop")

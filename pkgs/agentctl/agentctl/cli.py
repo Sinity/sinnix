@@ -232,6 +232,12 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     verbs = root.add_subparsers(dest="verb", required=True, title="commands")
 
     agents.register(verbs, _output_arguments)
+    verbs.add_parser(
+        "devloop",
+        add_help=False,
+        help="why a job or test run was slow, and whether it got slower: "
+        "profile --task N, trend --task N, history --limit 5",
+    )
     gate = verbs.add_parser(
         "gate", help="check a committed revision in a fresh pinned Nix checkout"
     )
@@ -1399,6 +1405,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     words = list(sys.argv[1:] if argv is None else argv)
     if words[:1] == ["__complete"]:
         return completion.complete(parser(), words[1:])
+    if words[:1] == ["devloop"]:
+        # Its own grammar, and no config: evidence stays readable without it.
+        from . import devloop
+
+        return devloop.public_main(words[1:])
     words = completion.expand(words)
     # Job start forwards arguments after a bare `--` to its operation,
     # wherever the options before it ended up. Other verbs reject them.

@@ -148,7 +148,7 @@ def test_only_an_unusually_slow_success_names_the_profile(config, capsys):
     assert hint(config, capsys, 155) == []  # half again, but under a minute over
     assert hint(config, capsys, 900, "failed") == []
     [line] = hint(config, capsys, 200)
-    assert line.endswith("devloop.py\" --agent profile --task 7")
+    assert line.endswith(": agentctl devloop profile --task 7")
 
 
 def test_unrelated_commands_under_one_operation_are_never_slow(config, capsys):

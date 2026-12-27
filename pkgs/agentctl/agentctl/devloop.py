@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -1316,11 +1317,15 @@ def current(state):
 
 
 def catch_up(state, path, args):
-    """Import the newest local jobs and runs when the asked one is missing or
-    was indexed before it ended: a hint names a job that just finished."""
+    """Import the newest local jobs and runs for a list of the newest, or when
+    the asked one is missing or was indexed before it ended: a hint names a job
+    that just finished."""
     try:
         with closing(readonly(path)) as db:
-            if analysis.resolve(db, args)["seconds"] is not None:
+            if (
+                args.verb != "history"
+                and analysis.resolve(db, args)["seconds"] is not None
+            ):
                 return
     except analysis.UnknownRun:
         pass
@@ -1399,11 +1404,33 @@ class Parser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
-def main():
+# Imports and compilations, which the declared operation runs as jobs.
+QUEUED_VERBS = ("refresh", "ci", "ci-steps", "trace")
+
+
+def public_main(words):
+    """`agentctl devloop`: evidence reads inline, always as one document."""
+    words = [word for word in words if word not in ("--agent", "--json")]
+    if not words or {"-h", "--help"} & set(words):
+        try:
+            main(words or ["--help"], prog="agentctl devloop")
+        except SystemExit as exc:
+            return exc.code or 0
+    if words[0] in QUEUED_VERBS:
+        command = shlex.join(
+            ["agentctl", "job", "start", "sinnix", "devloop", "--wait", "--", *words]
+        )
+        message = f"{words[0]} runs as a job, reads run here"
+        print(json.dumps(failure(ValueError(message), command)))
+        return 2
+    return agent_main(["--agent", *words])
+
+
+def main(argv=None, prog="devloop"):
 
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     p = Parser(
-        prog="devloop",
+        prog=prog,
         description="Inspect private development history. Start with profile --task ID or history --limit 5.",
         allow_abbrev=False,
     )
@@ -1489,7 +1516,7 @@ def main():
     verbs.add_parser(
         "cost", help="repeat candidates after a successful matching scope and tree"
     ).add_argument("--project", required=True)
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if args.agent and (args.csv or args.verb == "trace"):
         p.error("Use the local CLI for CSV export or compiler tracing")
     if args.agent and args.verb == "history" and not 1 <= args.limit <= 30:
@@ -1530,7 +1557,11 @@ def main():
                 )
             )
         return
-    if args.verb in ("profile", "trend", "eta") and args.db == default_db:
+    if (
+        args.verb in ("history", "profile", "trend", "eta")
+        and args.db == default_db
+        and args.db.exists()
+    ):
         catch_up(state, args.db, args)
     with closing(readonly(args.db)) as db:
         db.set_authorizer(
@@ -1625,14 +1656,24 @@ def main():
                 print(json.dumps(dict(row), ensure_ascii=False))
 
 
-def agent_main():
+def failure(error, command):
+    return {
+        "schema": "devloop.v1",
+        "ok": False,
+        "truncated": False,
+        "error": {"kind": type(error).__name__, "message": str(error)[:450]},
+        "next": command,
+    }
+
+
+def agent_main(argv=None):
     # Keep one parseable document even if the verb fails after producing rows.
     envelope = {"schema": "devloop.v1", "ok": True, "truncated": False}
     output = StringIO()
     try:
         try:
             with redirect_stdout(output):
-                main()
+                main(argv)
         except SystemExit as exc:
             if exc.code:
                 raise
@@ -1663,11 +1704,7 @@ def agent_main():
         subprocess.SubprocessError,
         OverflowError,
     ) as error:
-        envelope.update(
-            ok=False,
-            error={"kind": type(error).__name__, "message": str(error)[:450]},
-            next=analysis.command("history", "--limit", 5),
-        )
+        envelope = failure(error, analysis.command("history", "--limit", 5))
     print(json.dumps(envelope, allow_nan=False))
     return 0 if envelope["ok"] else 2
 

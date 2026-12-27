@@ -92,9 +92,12 @@ state in notes, wrappers or registries.
   is already inline, continue long work from a text handoff in fresh context
   instead of forking that history or repeatedly compacting it. Preserve
   originals and normal capture.
-- When a job failed, read `agentctl job wait N` before rerunning: on a
-  finished job it returns the first failure at once. The `agent-runtime`
-  skill maps failed, waiting and slow jobs to their evidence.
+- Read the recorded evidence before rerunning anything:
+  - Job failed: `agentctl job wait N`. A finished job answers at once with
+    its first failure, and a `next:` line where a command follows from it.
+  - Rust run failed: `direnv exec . cargo xtask why RUN`, with the run ID the
+    job printed. It ends with the command that reruns only what failed.
+  - Job not starting: `agentctl job get N` gives the reason.
 - For large directories, stream matches with `find` or `rg`. A shell expands
   a glob in full before a downstream `head` or `timeout` can limit it.
 - Write tool commands in plain POSIX/bash syntax, even though the shell is

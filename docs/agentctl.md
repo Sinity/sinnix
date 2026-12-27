@@ -732,21 +732,22 @@ agentctl job start sinnix devloop --wait -- refresh
 agentctl job start sinnix devloop --wait -- history --source agent --limit 5
 ```
 
-For a short answer start with a task or stable run ID. The direct CLI prints
-the result. For a queued call, read the returned task with `agentctl job logs ID`.
+`agentctl devloop` reads the index inline, without a queue or a config, and
+prints one `devloop.v1` JSON document. Start with a task or stable run ID.
+`refresh`, `ci`, `ci-steps` and `trace` do real work, so it names their job
+instead. For a queued call, read the returned task with `agentctl job logs ID`.
 
 ```sh
-tool="$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py"
-python3 "$tool" --agent inventory
-python3 "$tool" --agent inventory --project polylogue --source devkit
-python3 "$tool" --agent history --checkout "$checkout_id"
-python3 "$tool" --agent history --job "$job_id"
-python3 "$tool" --agent profile --job "$job_id"
-python3 "$tool" --agent profile --task 42
-python3 "$tool" --agent profile devkit:17
-python3 "$tool" --agent trend devkit:17
-python3 "$tool" --agent eta devkit:17
-python3 "$tool" --agent cost --project sinex
+agentctl devloop inventory
+agentctl devloop inventory --project polylogue --source devkit
+agentctl devloop history --checkout "$checkout_id"
+agentctl devloop history --job "$job_id"
+agentctl devloop profile --job "$job_id"
+agentctl devloop profile --task 42
+agentctl devloop profile devkit:17
+agentctl devloop trend devkit:17
+agentctl devloop eta devkit:17
+agentctl devloop cost --project sinex
 ```
 
 `inventory` groups all recorded checkouts by product and source. Use
@@ -796,8 +797,9 @@ slow is above p90, 1.5 times the median and the median plus a minute, over
 the newest 60 successes. Fewer than five, or a p90 above four medians, is no
 baseline. A normal success prints nothing more, and JSON output has no hint.
 
-`profile`, `trend` and `eta` import the newest local jobs once when the named
-run is missing or was indexed before it ended, except with an explicit `--db`.
+`history` imports the newest local jobs first. `profile`, `trend` and `eta` do
+so once when the named run is missing or was indexed before it ended. An
+explicit `--db` is never written.
 
 `trend` compares with prior successes and reports diagnostic signatures
 added or absent since the last one. A signature includes package, file,
@@ -817,23 +819,22 @@ completion. That upper bound includes deliberate repeats. It cannot
 establish avoidable wall time. Missing keys and dirty devkit trees are
 excluded.
 
-Agents can pass the same arguments through the declared operation. For
-interactive reads and local export use the same Python 3.14 entry point
-in the checkout. The default database is `$XDG_STATE_HOME/devloop/history.sqlite`
+The declared operation takes the same arguments, for a gateway without a
+shell. CSV export and compiler tracing need the Python 3.14 file in the
+checkout. The default database is `$XDG_STATE_HOME/devloop/history.sqlite`
 (with the usual `~/.local/state` fallback). Use `--db PATH` before the verb
 to select a different index. Keep exports, traces and paths private.
 
 ```sh
-tool="$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py"
-python3 "$tool" coverage
-python3 "$tool" history --project sinex --status failed
-python3 "$tool" history --task 42
-python3 "$tool" show devkit:17
-python3 "$tool" tests 17
-python3 "$tool" metrics devkit:17
-python3 "$tool" overlap devkit:17
-python3 "$tool" compare devkit:17 devkit:18
-python3 "$tool" --csv query "select project,operation,status,utc,seconds from history where source='devkit' order by started desc limit 20"
+agentctl devloop coverage
+agentctl devloop history --project sinex --status failed
+agentctl devloop history --task 42
+agentctl devloop show devkit:17
+agentctl devloop tests 17
+agentctl devloop metrics devkit:17
+agentctl devloop overlap devkit:17
+agentctl devloop compare devkit:17 devkit:18
+python3 pkgs/agentctl/agentctl/devloop.py --csv query "select project,operation,status,utc,seconds from history where source='devkit' order by started desc limit 20"
 ```
 
 `history` returns the latest 30 records by default. Use `--limit -1` for
@@ -885,7 +886,7 @@ For direct Cargo builds, run the tracer in the project's build environment.
 Use the normal queued operation and warm snapshot when applicable.
 
 ```sh
-agentctl job start --snapshot polylogue exec -- python3 "$tool" trace polylogue build --locked -p PACKAGE
+agentctl job start --snapshot polylogue exec -- agentctl devloop trace polylogue build --locked -p PACKAGE
 agentctl job start sinnix devloop --wait -- refresh
 ```
 

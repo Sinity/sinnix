@@ -96,11 +96,7 @@ def context(row):
 
 
 def command(*args):
-    # Resolve at use time so hints survive retirement of a verification checkout.
-    return (
-        'python3 "$(agentctl project path sinnix repo)/pkgs/agentctl/agentctl/devloop.py" --agent '
-        + shlex.join(map(str, args))
-    )
+    return "agentctl devloop " + shlex.join(map(str, args))
 
 
 class UnknownRun(ValueError):
