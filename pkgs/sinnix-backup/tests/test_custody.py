@@ -7,11 +7,12 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import fixture_config_data, write_fixture_config
 from fakes import FakeHost
-from sinnix_backup import cli, custody
+from sinnix_backup import cli, custody, markers
 
 FILES = {
     "journal/raw-log.md": "synthetic journal line\n",
@@ -115,6 +116,50 @@ def test_report_names_each_dataset_without_a_current_copy_or_check(realm, capfd)
     assert out.splitlines()[-1] == (
         f"0 of {len(states)} datasets copied and restore-checked"
     )
+
+
+def test_the_operator_group_can_read_a_sample_record(realm, capfd, monkeypatch):
+    """Red if a root-written record reads as "never" to the operator."""
+    config_path, config, _dataset = realm
+    groups = []
+    publish = markers.publish_marker
+
+    def spy(*args, group=None):
+        groups.append(group)
+        publish(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(markers, "publish_marker", spy)
+        assert cli.main(["custody-sample", "--config", str(config_path), "realm"]) == 0
+    assert groups == ["users"]
+    record = Path(config.custody["directory"]) / "realm.sample-restore.json"
+    assert record.stat().st_mode & 0o777 == 0o640
+    if os.geteuid() != 0:
+        record.chmod(0)
+        capfd.readouterr()
+        cli.main(["custody", "--config", str(config_path)])
+        assert "record not readable by this user" in capfd.readouterr().out
+
+
+def test_root_sets_the_group_before_a_marker_appears(tmp_path, monkeypatch):
+    target = tmp_path / "marker"
+    owners = []
+
+    def fchown(_descriptor, uid, gid):
+        owners.append((uid, gid, target.exists()))
+
+    monkeypatch.setattr(os, "fchown", fchown)
+    monkeypatch.setattr(
+        markers.grp, "getgrnam", lambda name: SimpleNamespace(gr_gid=len(name))
+    )
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    markers.publish_marker(target, "user\n", 0o640, group="users")
+    assert owners == []
+    target.unlink()
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    markers.publish_marker(target, "root\n", 0o640, group="users")
+    assert owners == [(0, 5, False)]
+    assert target.read_text() == "root\n"
 
 
 def test_only_a_matching_restore_record_counts_as_a_sample(realm):

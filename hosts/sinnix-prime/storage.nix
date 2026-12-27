@@ -6,7 +6,8 @@
   ...
 }:
 let
-  # Separate devices can scrub in the same overnight window.
+  # Separate devices can scrub in the same overnight window. /outer-realm
+  # has been left out since 615ff982d; sinnix-g8uf4 holds the open decision.
   scrubTargets = {
     root = {
       mountpoint = "/";

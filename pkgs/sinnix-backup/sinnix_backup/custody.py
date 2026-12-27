@@ -111,9 +111,12 @@ def dataset_state(name: str, dataset: dict[str, Any], now: float) -> dict[str, A
     for entry in dataset["restore_checks"]:
         check = _entry_state(entry, now)
         if entry["name"] == "sampled file restore":
-            result = _sample_record(Path(entry["path"]), name, dataset)
+            path = Path(entry["path"])
+            result = _sample_record(path, name, dataset)
             if result is None:
                 check.update(current=False, age_seconds=None)
+                # Say so when a record exists that this user may not read.
+                check["unreadable"] = path.exists() and not os.access(path, os.R_OK)
             else:
                 sampled, checked = result
                 age = now - checked
@@ -178,9 +181,12 @@ def print_report(states: list[dict[str, Any]], as_json: bool) -> int:
                 for entry in state[kind]:
                     mark = "ok" if entry["current"] else "STALE"
                     label = "copy" if kind == "copies" else "check"
-                    print(
-                        f"  {label} {entry['name']}: {_age_text(entry['age_seconds'])} [{mark}]"
+                    when = (
+                        "record not readable by this user"
+                        if entry.get("unreadable")
+                        else _age_text(entry["age_seconds"])
                     )
+                    print(f"  {label} {entry['name']}: {when} [{mark}]")
         held = sum(state["verdict"] == "held" for state in states)
         print(f"{held} of {len(states)} datasets copied and restore-checked")
     return 0 if all(state["verdict"] == "held" for state in states) else 1
@@ -370,7 +376,10 @@ def sample(config: BackupConfig, only: list[str] | None = None) -> int:
         finally:
             lock.release()
         markers.publish_marker(
-            directory / f"{name}.sample-restore.json", json.dumps(record) + "\n", 0o640
+            directory / f"{name}.sample-restore.json",
+            json.dumps(record) + "\n",
+            0o640,
+            group="users",
         )
         print(
             f"{name}: restored {record['member']} ({record['bytes']} B) from {record['archive']};"

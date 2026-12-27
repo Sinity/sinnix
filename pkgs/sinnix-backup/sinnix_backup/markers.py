@@ -21,9 +21,12 @@ def read_marker(path: Path) -> dict[str, str] | None:
     return dict(line.split("=", 1) for line in text.splitlines())
 
 
-def publish_marker(path: Path, text: str, mode: int = 0o644) -> None:
+def publish_marker(
+    path: Path, text: str, mode: int = 0o644, group: str | None = None
+) -> None:
     """Replace `path` with `text`: temporary file, fsync, rename, directory fsync.
 
+    Root also sets the group, for a marker whose mode keeps others out.
     Only this file and its rename are flushed, not unrelated filesystem writes.
     """
     path = Path(path)
@@ -34,6 +37,8 @@ def publish_marker(path: Path, text: str, mode: int = 0o644) -> None:
         with os.fdopen(descriptor, "w") as stream:
             stream.write(text)
             stream.flush()
+            if group is not None and os.geteuid() == 0:
+                os.fchown(stream.fileno(), 0, grp.getgrnam(group).gr_gid)
             os.fchmod(stream.fileno(), mode)
             os.fsync(stream.fileno())
         os.replace(temporary, path)

@@ -562,10 +562,11 @@ is archived as empty, while unavailable roots and nested subvolumes fail.
 
 The Python-era Polylogue state that this Borg job and its hook cut were built
 for was retired on 15 December 2026 to `/realm/archive/app-state/polylogue/`.
-`polylogueStateRoot` now defaults to `~/.local/share/polylogue`, an ordinary
-persisted directory rather than a Btrfs subvolume, so a manual run of the
-disabled `polylogue-state` job fails at the cut. The live archive is covered by
-its btrbk cuts and restic.
+On sinnix-prime `polylogueStateRoot` names that retired tree, still a Btrfs
+subvolume, and the nightly sequence archives it with the `polylogue-state` job.
+The option's default, `~/.local/share/polylogue`, is an ordinary directory, and
+the job would fail there at the cut. The live archive is covered by its btrbk
+cuts and restic.
 
 ### Telemetry
 
