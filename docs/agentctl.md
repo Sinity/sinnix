@@ -653,10 +653,11 @@ caller set it. The unit enforces any applicable execution deadline.
 Every job gets one directory of its own, `/mnt/nvme-1tb/development/scratch/agentctl/<ref>`
 (mode 0700), exported as `AGENTCTL_SCRATCH`, `DEVKIT_SCRATCH` and `TMPDIR`.
 Build outputs and durable test data stay on disk. For committed merge
-checks, the `check` operations that reproduce them, and the `focused` and
-`test` operations, the service gives devkit a private tmpfs at `/dev/shm` via
-`DEVKIT_SCRATCH`. Transient test databases count against the unit memory
-limit and disappear with the mount namespace. Cargo targets, durable
+checks, the `check` operations that reproduce them, and the test operations
+listed under `test_tmpfs`, the service gives devkit a private tmpfs at
+`/dev/shm` via `DEVKIT_SCRATCH`. It can hold up to half of RAM. Its contents
+count against the job's memory ceiling, cannot be swapped out, and disappear
+with the mount namespace. Cargo targets, durable
 test directories and retained JUnit reports remain on disk.
 The unit removes it when it ends, however it ends: its `ExecStopPost` runs
 after the unit's processes are gone, also after an out-of-memory kill or a
