@@ -190,8 +190,6 @@ mkServiceModule {
             TemporaryFileSystem = [ "/realm:ro" ];
             BindPaths = [ modelsDir ];
           };
-          # Conflicts= against every other GPU-inference backend is computed
-          # centrally in ai-control.nix's gpuInferenceConflicts.
           # Full override (mkForce): the upstream `script` is a plain
           # (non-mkForce) definition, so an un-forced override here would
           # concatenate rather than replace it.

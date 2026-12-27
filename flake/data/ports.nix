@@ -68,6 +68,7 @@
     backend = 8021;
   };
   llamaCpp.public = 8081; # reranker (/v1/rerank)
+  llamaEmbed.public = 8082; # CPU text embeddings (/v1/embeddings)
   museGlimmer.public = 8083; # direct OpenAI-compatible Glimmer endpoint
   qwen38Vram.public = 8085; # direct OpenAI-compatible VRAM-resident Qwen3.8 endpoint
 

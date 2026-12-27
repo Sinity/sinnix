@@ -80,9 +80,7 @@ mkAiService {
           SuccessExitStatus = [ 143 ];
         };
         # Bound to the socket proxy's lifecycle: an idle proxy exit tears
-        # down this container's cgroup. Conflicts= against every other
-        # GPU-inference backend is computed centrally in ai-control.nix's
-        # gpuInferenceConflicts.
+        # down this container's cgroup. ai-control.nix adds its GPU admission.
       };
     };
 } args

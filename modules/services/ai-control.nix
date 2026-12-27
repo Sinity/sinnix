@@ -151,35 +151,51 @@ let
   # Every rendered fragment is gated on its own backend's enable flag alone.
   forEachProxy = render: lib.mkMerge (lib.mapAttrsToList (_: render) enabledProxies);
 
-  # ── Exclusive-resource admission mesh ────────────────────────────────────
-  # Backends whose surface names the same `exclusiveResource` hold it alone:
-  # each one's (service, proxy) pair conflicts with every peer's. Computing the
-  # pairwise matrix from the declared keys keeps a newly admitted backend from
-  # landing asymmetric, and keeps a backend that drops the key from leaving a
-  # one-sided edge behind. CPU-only or CPU-pinned backends (stt, kokoro,
-  # litellm, llama-cpp) declare no key and coexist with a resident model.
+  # ── Exclusive-resource admission ─────────────────────────────────────────
+  # Backends whose surface names the same `exclusiveResource` hold it one at a
+  # time. Each requires its own admission unit, which stops an idle holder and
+  # waits for a busy one, a pinned one or a `sinnix ai batch` job. Conflicts=
+  # is not used: it kills the peer's work before anything can ask about it.
+  # CPU-only backends (stt, kokoro, litellm, llama-cpp, llama-embed) declare no
+  # key and coexist with a resident model.
   meshMembers = lib.filterAttrs (_: proxy: proxy.exclusiveResource != null) enabledProxies;
-  exclusivityConflicts = lib.mkMerge (
+  exclusiveResources = lib.unique (
+    lib.mapAttrsToList (_: proxy: proxy.exclusiveResource) meshMembers
+  );
+  admissionServices = lib.mkMerge (
     lib.mapAttrsToList (
       name: proxy:
       let
-        peerUnits =
-          lib.concatMap
-            (peer: [
-              peer.backendUnit
-              "${peer.proxy}.service"
-            ])
-            (
-              lib.attrValues (
-                lib.filterAttrs (
-                  peerName: peer: peerName != name && peer.exclusiveResource == proxy.exclusiveResource
-                ) meshMembers
-              )
-            );
+        peers = lib.filterAttrs (
+          peerName: peer: peerName != name && peer.exclusiveResource == proxy.exclusiveResource
+        ) meshMembers;
       in
       {
-        ${lib.removeSuffix ".service" proxy.backendUnit}.conflicts = peerUnits;
-        ${proxy.proxy}.conflicts = peerUnits;
+        "${name}-admission" = {
+          description = "Admission of ${proxy.backendUnit} to ${proxy.exclusiveResource}";
+          path = [ config.systemd.package ];
+          unitConfig.StopWhenUnneeded = true;
+          restartIfChanged = false;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            TimeoutStartSec = "infinity";
+            InaccessiblePaths = [ "-/realm" ];
+            ExecStart = lib.escapeShellArgs (
+              [
+                "${pkgs.python3}/bin/python3"
+                ./ai-admission.py
+                proxy.exclusiveResource
+                name
+              ]
+              ++ lib.mapAttrsToList (peerName: peer: "${peerName}=${peer.backendUnit}") peers
+            );
+          };
+        };
+        ${lib.removeSuffix ".service" proxy.backendUnit} = {
+          requires = [ "${name}-admission.service" ];
+          after = [ "${name}-admission.service" ];
+        };
       }
     ) meshMembers
   );
@@ -187,6 +203,16 @@ let
 in
 {
   environment.systemPackages = [ scriptPkgs.sinnix-ai ];
+  # What `sinnix ai resolve`, `verify` and `models` read. Endpoints come from
+  # the enabled units, so a role on a disabled service has none.
+  environment.etc."sinnix/ai-models.json".text = builtins.toJSON {
+    inherit (helpers.data.localModels) artifacts profiles roles;
+    modelsRoot = config.sinnix.paths.modelsRoot;
+    services = lib.mapAttrs (_: surface: {
+      endpoint = "http://${surface.activation.publicEndpoint}";
+      exclusive = surface.activation.exclusiveResource;
+    }) (lib.genAttrs backendNames (name: config.sinnix.runtime.units.${name}));
+  };
   # Keep membership unconditional: conditioning this registry entry on a
   # query of the same registry creates a module fixed-point recursion.
   # Observation follows the actual Caddy enablement instead.
@@ -239,6 +265,10 @@ in
         ))
       ]
     ))
-    exclusivityConflicts
+    admissionServices
   ];
+  # A batch job locks this file for as long as it runs.
+  systemd.tmpfiles.rules = map (
+    resource: "f /run/sinnix-ai/${resource}.batch 0644 ${config.sinnix.user.name} - -"
+  ) exclusiveResources;
 }

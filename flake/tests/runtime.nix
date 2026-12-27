@@ -268,8 +268,8 @@ in
         # leaves its backend alive; a
         # proxy socket's ListenStream drifts from its inventory
         # publicEndpoint; a proxy's socket-proxyd target drifts from its
-        # backendEndpoint; a conflicts edge is added or removed on one side
-        # of the gpu-inference mesh; llama-cpp or STT is admitted into it.
+        # backendEndpoint; a GPU backend skips admission or its
+        # admission misses a peer; a CPU backend needs admission.
         assertions =
           config:
           let
@@ -463,52 +463,36 @@ in
               message = "A proxy advertising a readiness timeout must gate ExecStart on a real backend accept within exactly that start timeout, or a cold request is refused or cut short";
             }
             {
-              # Full symmetry across the GPU-inference backends: every
-              # (service, proxy) pair must conflict with every other
-              # backend's pair in both directions. An asymmetric conflict set
-              # is exactly the bug this check exists to catch.
+              # Every GPU-inference backend starts only after its own admission
+              # unit, which names every other one, and none kills a peer.
               assertion = lib.all (
-                backendA:
-                lib.all (
-                  backendB:
-                  backendA == backendB
-                  ||
-                    lib.all
-                      (
-                        unitA:
-                        lib.all (unitB: lib.elem unitB (conflictsOf unitA) && lib.elem unitA (conflictsOf unitB)) [
-                          gpuInferenceBackends.${backendB}.service
-                          gpuInferenceBackends.${backendB}.proxy
-                        ]
-                      )
-                      [
-                        gpuInferenceBackends.${backendA}.service
-                        gpuInferenceBackends.${backendA}.proxy
-                      ]
+                name:
+                let
+                  backend = gpuInferenceBackends.${name};
+                  service = config.systemd.services.${lib.removeSuffix ".service" backend.service};
+                  admission = config.systemd.services."${name}-admission";
+                in
+                lib.elem "${name}-admission.service" service.requires
+                && lib.elem "${name}-admission.service" service.after
+                && conflictsOf backend.service == [ ]
+                && conflictsOf backend.proxy == [ ]
+                && lib.all (
+                  peer:
+                  peer == name
+                  || lib.hasInfix "${peer}=${gpuInferenceBackends.${peer}.service}" admission.serviceConfig.ExecStart
                 ) (lib.attrNames gpuInferenceBackends)
               ) (lib.attrNames gpuInferenceBackends);
-              message = "Every GPU-inference backend's service and proxy units must conflict symmetrically with every other backend's";
+              message = "Every GPU-inference backend must wait for its own admission unit, which knows every other backend";
             }
             {
-              # The two deliberate exemptions, checked directly rather than
-              # trusted by omission. llama-cpp is the CPU-pinned reranker and
-              # sinnix-stt is CPU-only Parakeet: both must stay available
-              # while a GPU model is resident, in both directions.
-              assertion =
-                let
-                  exempt = [
-                    "llama-cpp.service"
-                    "llama-cpp-proxy.service"
-                    "sinnix-stt.service"
-                    "stt-proxy.service"
-                  ];
-                in
-                lib.all (
-                  unit:
-                  conflictsOf unit == [ ]
-                  && lib.all (meshUnit: !(lib.elem unit (conflictsOf meshUnit))) gpuInferenceUnits
-                ) exempt;
-              message = "The CPU-only reranker and STT hub must stay outside the gpu-inference admission mesh, in both directions";
+              # llama-cpp (reranker), llama-embed and STT are CPU-only: they
+              # stay available while a GPU model or batch job runs.
+              assertion = lib.all (name: !(config.systemd.services ? "${name}-admission")) [
+                "llama-cpp"
+                "llama-embed"
+                "stt"
+              ];
+              message = "The CPU-only reranker, embeddings and STT hub must need no GPU admission";
             }
             {
               # The AI factory generates units; it must not swallow the
@@ -521,7 +505,7 @@ in
             {
               # LiteLLM routes to several independently activated backends.
               # Requiring Ollama here starts its GPU occupant for every
-              # gateway request and evicts direct GPU backends such as Glimmer.
+              # gateway request and displaces direct GPU backends such as Glimmer.
               assertion = !(lib.elem "ollama-proxy.service" (config.systemd.services.litellm.requires or [ ]));
               message = "LiteLLM must not unconditionally start the Ollama GPU backend; model backends activate independently";
             }

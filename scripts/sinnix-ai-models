@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+# @sinnix-package
+# description: Resolve local model roles to exact weights, check the declared files and run GPU batch jobs
+# runtimeInputs: systemd
+"""Reads /etc/sinnix/ai-models.json, rendered from flake/data/local-models.nix.
+
+`resolve` and `models` read only that file and the file system. `verify` hashes
+GGUF files and asks Ollama which digest it holds for a tag, which starts the
+Ollama daemon but loads no model. Nothing here downloads.
+
+`batch` runs one command that has the GPU to itself. It locks out new GPU
+services, waits for the active one to finish and go idle, then becomes the
+command. The kernel releases the lock when the command ends, however it ends.
+"""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+BATCH_LOCK = os.environ.get("SINNIX_AI_BATCH_LOCK", "/run/sinnix-ai/gpu-inference.batch")
+BUSY = 75
+CATALOG = os.environ.get("SINNIX_AI_MODELS_FILE", "/etc/sinnix/ai-models.json")
+
+
+class Unavailable(Exception):
+    pass
+
+
+def resolve(catalog, role, needs=()):
+    if role not in catalog["roles"]:
+        known = ", ".join(sorted(catalog["roles"]))
+        raise Unavailable(f"unknown role {role}. Known roles: {known}")
+    name = catalog["roles"][role]
+    profile = catalog["profiles"][name]
+    missing = sorted(set(needs) - set(profile["inputs"]))
+    if missing:
+        raise Unavailable(f"{role} uses {name}, which does not accept: {', '.join(missing)}")
+    service = catalog["services"].get(profile["service"])
+    if service is None:
+        raise Unavailable(f"{role} needs the {profile['service']} service, which this host does not enable")
+    artifact = catalog["artifacts"][profile["artifact"]]
+    return {
+        "role": role,
+        "profile": name,
+        "service": profile["service"],
+        "endpoint": service["endpoint"],
+        "exclusive": service["exclusive"],
+        "transport": profile["transport"],
+        "inputs": profile["inputs"],
+        "settings": profile["settings"],
+        "model": artifact.get("tag") or profile["service"],
+        "weights": artifact["digest"],
+        "license": artifact["license"],
+    }
+
+
+def path_of(catalog, artifact):
+    return Path(catalog["modelsRoot"]) / artifact["store"] / artifact["file"]
+
+
+def ollama_digests(catalog):
+    with urllib.request.urlopen(catalog["services"]["ollama"]["endpoint"] + "/api/tags", timeout=60) as r:
+        return {row["name"]: row["digest"] for row in json.load(r)["models"]}
+
+
+def check(catalog, artifact, ollama):
+    """One of: intact, missing, altered, unreachable."""
+    if artifact["store"] == "ollama":
+        if ollama is None:
+            return "unreachable"
+        held = ollama.get(artifact["tag"])
+        return "missing" if held is None else "intact" if held == artifact["digest"] else "altered"
+    path = path_of(catalog, artifact)
+    if not path.is_file():
+        return "missing"
+    if path.stat().st_size != artifact["bytes"]:
+        return "altered"
+    with path.open("rb") as f:
+        return "intact" if hashlib.file_digest(f, "sha256").hexdigest() == artifact["digest"] else "altered"
+
+
+def verify(catalog, role):
+    if role:
+        names = [catalog["profiles"][resolve(catalog, role)["profile"]]["artifact"]]
+    else:
+        names = sorted(catalog["artifacts"])
+    ollama = None
+    if any(catalog["artifacts"][n]["store"] == "ollama" for n in names):
+        try:
+            ollama = ollama_digests(catalog)
+        except (OSError, KeyError) as error:
+            print(f"sinnix-ai: cannot ask Ollama for its digests: {error}", file=sys.stderr)
+    states = {n: check(catalog, catalog["artifacts"][n], ollama) for n in names}
+    for name, state in states.items():
+        print(f"{state:12} {name}")
+    return 0 if set(states.values()) == {"intact"} else 1
+
+
+def models(catalog):
+    rows = []
+    for name, artifact in sorted(catalog["artifacts"].items()):
+        users = [p for p, v in catalog["profiles"].items() if v["artifact"] == name]
+        roles = sorted(r for r, p in catalog["roles"].items() if p in users)
+        rows.append({
+            "artifact": name,
+            "bytes": artifact["bytes"],
+            "digest": artifact["digest"],
+            "location": artifact.get("tag") or str(path_of(catalog, artifact)),
+            "recovery": artifact.get("url") or f"ollama pull {artifact['tag']} (compare the digest)",
+            "roles": roles,
+        })
+    return rows
+
+
+def active_holder():
+    """The service on record as holding the GPU, if its lease still stands."""
+    try:
+        name = Path(BATCH_LOCK).with_suffix(".holder").read_text().strip()
+    except FileNotFoundError:
+        return None
+    if not name:
+        return None
+    state = subprocess.run(["systemctl", "is-active", f"{name}-admission.service"],
+                           capture_output=True, text=True).stdout.strip()
+    return name if state in ("active", "activating") else None
+
+
+def batch(wait, command):
+    deadline = time.monotonic() + wait
+    lock = os.open(BATCH_LOCK, os.O_RDONLY)
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held_by = active_holder()
+        except BlockingIOError:
+            held_by = "another batch job"
+        if held_by is None:
+            break
+        if time.monotonic() >= deadline:
+            print(f"sinnix-ai: the GPU is busy: {held_by}", file=sys.stderr)
+            return BUSY
+        time.sleep(1)
+    os.set_inheritable(lock, True)
+    os.execvp(command[0], command)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="sinnix ai")
+    commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("resolve")
+    p.add_argument("role")
+    p.add_argument("--needs", action="append", default=[], metavar="INPUT",
+                   help="refuse a profile that does not accept this input")
+    p.add_argument("--json", action="store_true")
+    commands.add_parser("verify").add_argument("role", nargs="?")
+    commands.add_parser("models").add_argument("--json", action="store_true")
+    p = commands.add_parser("batch")
+    p.add_argument("--wait", type=float, default=1200, metavar="SECONDS",
+                   help="give up with exit status 75 after this long (default 1200)")
+    p.add_argument("argv", nargs="+", metavar="COMMAND")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "batch":
+            return batch(args.wait, args.argv)
+        catalog = json.loads(Path(CATALOG).read_text())
+        if args.command == "verify":
+            return verify(catalog, args.role)
+        if args.command == "resolve":
+            found = resolve(catalog, args.role, args.needs)
+            if args.json:
+                print(json.dumps(found, indent=2))
+            else:
+                for key, value in found.items():
+                    print(f"{key:10} {value}")
+            return 0
+        rows = models(catalog)
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            for row in rows:
+                print(f"{row['artifact']:18} {row['bytes'] / 2**30:6.2f} GiB  {', '.join(row['roles']) or '-'}")
+                print(f"{'':18} {row['location']}\n{'':18} {row['recovery']}")
+        return 0
+    except (Unavailable, OSError) as error:
+        print(f"sinnix-ai: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

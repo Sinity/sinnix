@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: On-demand control plane for local AI services (list/status/start/stop/logs/pin)
-# runtimeInputs: bash coreutils systemd gnugrep gawk gnused jq python3
+# runtimeInputs: bash coreutils systemd gnugrep gawk gnused jq python3 @sinnix-ai-models
 set -euo pipefail
 
 export LC_ALL=C
@@ -51,6 +51,11 @@ commands:
   unpin <name>         Release a pin early (idempotent; ok if not pinned)
   logs <name> [-n N]   Recent journal for a service (default 50 lines)
   gpu                  VRAM snapshot (nvidia-smi)
+  resolve <role>       The one profile a role uses: weights digest, endpoint, inputs
+  verify [role]        Check that the declared weights are present and intact
+  batch [--wait S] -- <command>
+                       Run a finite GPU job; services wait for it, exit 75 if busy
+  models               Every declared artifact, its size, users and recovery source
 
 Services are on-demand by design: start them when needed, stop them to
 reclaim VRAM. The service set and every fact about each one (unit, public
@@ -211,12 +216,12 @@ cmd_status() {
   fi
   # Probing the PUBLIC port is not a read: it connects to the
   # socket-activation proxy, so it STARTS the backend -- and for a
-  # gpu-inference member, starting it evicts whatever else was resident
-  # (Conflicts= SIGKILLs the peer). Only probe a backend already up.
+  # gpu-inference member, starting it stops an idle resident peer. Only
+  # probe a backend already up.
   if [[ "$(unit_state "$REG_UNIT")" == active ]]; then
     echo "endpoint: ${REG_ENDPOINT:-n/a} (responding: $(port_alive "$host" "$port"))"
   elif [[ "$REG_HAS_PROXY" == 1 ]]; then
-    echo "endpoint: ${REG_ENDPOINT:-n/a} (not probed — connecting would start it and evict any resident peer)"
+    echo "endpoint: ${REG_ENDPOINT:-n/a} (not probed — connecting would start it and stop an idle resident peer)"
   else
     echo "endpoint: ${REG_ENDPOINT:-n/a} (not probed — backend is not running)"
   fi
@@ -375,6 +380,7 @@ case "${1:-}" in
   unpin) shift; cmd_unpin "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   gpu) cmd_gpu ;;
+  resolve|verify|models|batch) exec sinnix-ai-models "$@" ;;
   -h|--help|help|"") usage ;;
   *) echo "unknown command: $1" >&2; usage; exit 1 ;;
 esac
