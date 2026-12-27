@@ -1,6 +1,7 @@
 """Interactive CLI affordances using separate temporary project homes."""
 
 import json
+import subprocess
 from dataclasses import replace
 
 import pytest
@@ -32,6 +33,37 @@ def test_location_and_guide(tmp_path, config, monkeypatch, capsys):
     assert "brief" in capsys.readouterr().err
     assert cli.main(["project", "path", "missing"]) != 0
     assert "project list" in capsys.readouterr().err
+
+
+def test_registered_guide_uses_fetched_commit_without_touching_checkout(project_root, config):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", *args],
+            cwd=project_root, text=True,
+        ).strip()
+
+    git("init", "-q")
+    guide = project_root / "CLAUDE.md"
+    guide.write_text("Old")
+    (project_root / "AGENTS.md").symlink_to("CLAUDE.md")
+    git("add", ".")
+    git("commit", "-qm", "old")
+    old = git("rev-parse", "HEAD")
+    assert agents.project_guide(config, "fixture")["content"] == "Old"
+    guide.write_text("Current\n")
+    git("commit", "-qam", "new")
+    new = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/master", new)
+    git("checkout", "-q", "--detach", old)
+    guide.write_text("Unpublished")
+    before = git("status", "--porcelain", "--branch")
+    fetched = agents.project_guide(config, "fixture")
+    assert fetched["revision"] == new and fetched["content"] == "Current\n"
+    assert agents.project_guide(config, str(project_root))["content"] == "Unpublished"
+    assert git("status", "--porcelain", "--branch") == before
+    assert git("rev-parse", "HEAD") == old
+    assert "agentctl project instructions fixture" in agents.prompt("a", "brief", "x", "fixture")
+    assert "explicit checkout" in agents.prompt("a", "brief", "x")
 
 
 def test_complete(config, monkeypatch):

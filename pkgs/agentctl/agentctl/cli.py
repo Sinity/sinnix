@@ -261,7 +261,7 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     path.add_argument("kind", nargs="?", default="repo", choices=agents.PATH_KINDS)
     _output_arguments(path)
     guide = project_verbs.add_parser(
-        "instructions", help="read project AGENTS.md files from anywhere"
+        "instructions", help="read AGENTS.md at fetched origin/master by ID or locally by path"
     )
     guide.add_argument("projects", metavar="PROJECT", nargs="+")
     _output_arguments(guide)
@@ -1167,22 +1167,14 @@ def _project(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         )
         return EXIT_OK
     if arguments.project_verb == "instructions":
-        guides = []
-        for selector in arguments.projects:
-            path = agents.project_root(config, selector) / "AGENTS.md"
-            try:
-                guides.append(
-                    {
-                        "project": selector,
-                        "path": str(path),
-                        "content": path.read_text(),
-                    }
-                )
-            except OSError as exc:
-                raise ConfigError(str(exc)) from exc
-        out.read(
-            guides, "\n".join(f"== {g['path']} ==\n{g['content']}" for g in guides)
-        )
+        guides = [agents.project_guide(config, selector) for selector in arguments.projects]
+        lines = []
+        for guide in guides:
+            source = guide["path"]
+            if "revision" in guide:
+                source += f" @ origin/master ({guide['revision']})"
+            lines.append(f"== {source} ==\n{guide['content']}")
+        out.read(guides, "\n".join(lines))
         return EXIT_OK
     if arguments.project_verb == "list":
         catalog = config.catalog()

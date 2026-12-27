@@ -107,6 +107,7 @@ async def _start(runtime, inp):
             agents.start,
             root,
             [inp.name],
+            project=inp.project,
             harness=inp.harness,
             model=inp.model,
             bead=inp.bead,

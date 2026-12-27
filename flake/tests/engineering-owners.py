@@ -141,7 +141,7 @@ time.sleep(30)
             # append a second copy as a system prompt.
             assert "--append-system-prompt" not in argv
             assert "Follow fixture guidance" not in argv
-            assert "AGENTS.md" in argv[-1]
+            assert "agentctl project instructions fixture" in argv[-1]
             assert "literal $HOME;" in argv[-1]
         run("start", "fixture", "one", "--interactive", fail=True)
         run("start", "fixture", "extra", "--resume", rows[0]["session"], fail=True)

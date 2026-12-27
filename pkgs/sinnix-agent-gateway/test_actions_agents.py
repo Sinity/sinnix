@@ -25,7 +25,8 @@ def test_owner_roundtrip(tmp_path, monkeypatch):
     sessions = []
     monkeypatch.setattr(agents, "claims", lambda cwd: None)
 
-    def launch(owner, root, selection, brief, harness, model, resume):
+    def launch(owner, root, selection, brief, harness, model, resume, project):
+        assert project == "fixture"
         assert root == repo and owner == "archive" and selection == "label=work"
         assert brief == "Consolidate read paths" and harness == "codex"
         assert model is resume is None

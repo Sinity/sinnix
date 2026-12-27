@@ -180,9 +180,21 @@ def checked_out(launch: Mapping[str, Any], worktree_root: Path) -> Iterator[Path
     snapshot = launch["source_snapshot"]
     project_id = str(launch["project_id"])
     repository = Path(str(snapshot["origin"]))
-    # Route successive edits to the same warm target across runner processes.
-    # _slot still takes any free checkout when this one is busy.
-    preferred = int.from_bytes(hashlib.sha256(os.fsencode(repository)).digest(), "big")
+    # Prefer the same tree after a spill to another slot or a worktree
+    # change. Otherwise keep edits together, avoiding an unused cold slot.
+    # This is only a hint. Always prepare and verify under the exclusive lock.
+    preferred = int.from_bytes(hashlib.sha256(os.fsencode(repository)).digest(), "big") % SLOTS
+    warm = []
+    for slot in range(SLOTS):
+        candidate = slot_path(worktree_root, project_id, slot)
+        if (candidate / ".git").exists():
+            try:
+                tree = _git(candidate, "rev-parse", "HEAD^{tree}")
+            except SnapshotError:
+                continue
+            warm.append((tree == snapshot["tree"], slot == preferred, slot))
+    if warm:
+        preferred = max(warm)[2]
     with _slot(project_id, preferred) as slot:
         path = slot_path(worktree_root, project_id, slot)
         _prepare(repository, path, snapshot)

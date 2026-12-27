@@ -51,8 +51,9 @@ state in notes, wrappers or registries.
 
 - Resolve named projects with `agentctl project list`. Read
   `agentctl project instructions ID [ID...]` on entry and when changing
-  projects. In an explicit worktree use its instructions and read nested
-  AGENTS.md before editing. Give project workers the actual checkout cwd.
+  projects. For registered IDs the latest fetched origin/master guide takes
+  precedence over stale startup text. For an explicit checkout use its local
+  guide. Read nested AGENTS.md where you edit. Give workers the actual cwd.
 - Keep decisions and results with the issue or source. Link native jobs and
   sessions instead of exporting logs. Build, unpack and stage under managed
   scratch or in a worktree. Remove failed attempts and retire rollback copies
@@ -102,19 +103,12 @@ state in notes, wrappers or registries.
   `exec` for an already warm local target or required ignored overrides.
   Size any job memory ceiling from comparable peaks. One compiler process
   can exceed several GiB even with a single build thread.
-- Passing every test is not a prerequisite for merging. Before merging,
-  run light checks proportional to the change; after a failure rerun only
-  what failed. Thorough suites run on master on a schedule, and their
-  failures are fixed forward. Do not add gates, required checks, soak or
-  hold periods on your own initiative. Use representative samples for
-  iteration. Run full measurements when needed to answer the question,
-  including multi-hour jobs. Duration alone requires no separate approval.
-  Submit ready changes to the project's landing queue immediately. Let the
-  service handle readiness and Pueue handle capacity. No release-owner
-  clearance, slot reservations or sleeps before submission or retry.
-  Coordinate actual conflicts such as shared edits and live cutovers.
-  Use exclusive measurements only for timing. Run correctness rehearsals
-  as ordinary jobs. Monitor progress and retire temporary data.
+- Follow the project's delivery rules. Submit finished changes directly.
+  Let the landing service handle readiness and Pueue handle capacity.
+  Do not add gates, slot reservations or waiting periods. Coordinate
+  overlapping edits and live cutovers. Run full measurements when needed,
+  including multi-hour jobs. Reserve exclusive runs for timing. Run
+  correctness rehearsals as ordinary jobs and retire temporary data.
 - Before a disruptive restart or relocation, verify its prerequisites,
   recoverability, writer shutdown and continuation; make the interruption
   explicit. Afterwards check the intended live revision and actual behavior.

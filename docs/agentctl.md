@@ -52,8 +52,13 @@ Use `--bead ID` for one claim. With `--label LABEL` or `--parent ID`,
 multiple named owners can claim distinct ready work from the same selection.
 Use `--interactive` for a blank terminal, or `--resume ORIGIN:UUID` to
 reopen a closed session explicitly. There is no dispatcher or restart loop.
-Claude receives the project guide on startup. Codex loads it from its
-checkout. Check nested instructions before editing in either CLI.
+A scoped CLI or gateway launch by ID directs the owner to read
+`agentctl project instructions ID`. This reads AGENTS.md from the latest
+locally fetched `origin/master` and reports its commit. It takes precedence
+over stale startup text. Fetch to refresh the ref. No checkout is moved.
+An explicit checkout path or a project without that ref uses the local file.
+`project path ID instructions` always locates the physical file. Check nested
+guides where you edit.
 
 For a scoped launch, `start` checks the same terminal until it receives
 evidence of startup. Claude must record a dated owner brief after submission
@@ -491,8 +496,10 @@ commit out in a locked, detached worktree `<worktree root>/<project>-verify-<slo
 (two slots per project, each held by one job from admission to its end) and
 runs the command in the same subdirectory there. A job takes a slot only after
 any measurement wait, and that wait counts as admission
-in its verdict. Successive jobs from one checkout prefer the same slot and
-take whichever frees first if both are busy. Ignored files such as build output
+in its verdict. A free checkout with the requested Git tree is preferred,
+then an existing checkout, with ties settled by the writer's path. A busy
+slot never blocks a free one. The runner still checks out and verifies the
+requested commit under lock. Ignored files such as build output
 stay between jobs, so compiler caches keyed by the checkout path are reused.
 An interrupted `link-common` is an exception. Before reusing a verification
 checkout, the runner removes the untracked Cargo patch and its saved locks

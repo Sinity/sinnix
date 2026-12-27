@@ -13,7 +13,7 @@ from datetime import datetime
 from functools import cache
 from pathlib import Path
 
-from . import style
+from . import gitcmd, style
 from .config import resolve_project
 from .lines import reverse_lines
 from .operator_view import DETAIL, TERMINAL, WRAP, table
@@ -49,6 +49,32 @@ def project_root(config, selector):
     if selector and selector.isidentifier():
         return project_path(config, selector, "repo")
     return resolve_project(config, selector).root
+
+
+def project_guide(config, selector):
+    root = project_root(config, selector)
+    path = root / "AGENTS.md"
+    guide = {"project": selector, "path": str(path)}
+    if selector.isidentifier() and (root / ".git").exists():
+        revision = gitcmd.git(
+            root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}",
+            ok_statuses=(0, 1), error=AgentError,
+        )
+        if revision:
+            # Follow an in-tree AGENTS.md -> CLAUDE.md link in the same commit.
+            result = subprocess.run(
+                ["git", "cat-file", "--batch", "--follow-symlinks"],
+                cwd=root, input=f"{revision}:AGENTS.md\n", text=True,
+                capture_output=True, timeout=10,
+            )
+            header, _, body = result.stdout.partition("\n")
+            if result.returncode or " blob " not in header:
+                raise AgentError(f"cannot read {path} at origin/master ({revision})")
+            return dict(guide, revision=revision, content=body.removesuffix("\n"))
+    try:
+        return dict(guide, content=path.read_text())
+    except OSError as exc:
+        raise AgentError(str(exc)) from exc
 
 
 PREFIX = "sinnix-owner-"
@@ -746,10 +772,14 @@ def state(
     return "not identified"
 
 
-def prompt(owner, selection, brief):
+def prompt(owner, selection, brief, project=None):
     kind, _, value = selection.partition("=")
     if not finite_scope(selection):
         return ""
+    guide = (
+        f"run agentctl project instructions {project} and use that guide over any stale checkout AGENTS.md"
+        if project else "read AGENTS.md in this explicit checkout"
+    )
     if kind == "bead":
         scope = (
             f"Own {value}. Check its current scope and prerequisites with bd show. "
@@ -767,7 +797,8 @@ def prompt(owner, selection, brief):
         scope = "Work within the brief below."
     return (
         f"You are independent engineering owner {owner}, actor owner-{owner}. "
-        "Before claiming or editing, read AGENTS.md in this checkout and any applicable nested AGENTS.md. Run agentctl agent identify from your own shell and read the shared orchestrate and beads "
+        f"Before claiming or editing, {guide}. Read applicable nested AGENTS.md. "
+        "Run agentctl agent identify from your own shell and read the shared orchestrate and beads "
         "instructions. If the actor or owner differs, stop before claiming. Reconcile existing claims first. "
         f"{scope} Own integration, verification, publication and closure of the affected beads. "
         "Use agentctl project path ID analysis for retained findings, never guess paths from an old prompt. "
@@ -782,7 +813,7 @@ def prompt(owner, selection, brief):
     )
 
 
-def launch(owner, root, *, selection, brief, harness, model, resume):
+def launch(owner, root, *, selection, brief, harness, model, resume, project):
     ref = resume or ""
     if resume:
         native = resume.partition(":")[2]
@@ -799,7 +830,7 @@ def launch(owner, root, *, selection, brief, harness, model, resume):
         argv.insert(1, "--no-daemon")
     if model:
         argv += ["--model", model]
-    message = prompt(owner, selection, brief)
+    message = prompt(owner, selection, brief, project)
     if message:
         argv += ["--", message + "\n"]
     # The user manager supplies the desktop environment. In particular, never
@@ -929,6 +960,7 @@ def start(
     root,
     names,
     *,
+    project=None,
     brief=None,
     harness=None,
     model=None,
@@ -996,6 +1028,7 @@ def start(
                 launch(
                     owner,
                     root,
+                    project=project,
                     selection=selection,
                     brief=brief,
                     harness=harness or "claude",
@@ -1232,6 +1265,7 @@ def dispatch(args, config, out):
             rows = start(
                 project_root(config, args.project),
                 args.names,
+                project=args.project if args.project.isidentifier() else None,
                 brief=args.brief,
                 harness=args.harness,
                 model=args.model,

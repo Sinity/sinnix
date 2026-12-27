@@ -2679,6 +2679,24 @@ def test_snapshot_edits_prefer_the_same_idle_target(
         assert (cargo / "local.toml").read_text() == "# writer\n"
 
 
+def test_snapshot_retry_prefers_the_slot_that_ran_the_tree(tmp_path, integration_checkout):
+    from agentctl import snapshots
+
+    launch = json.loads(
+        _snapshot_launch(tmp_path, integration_checkout, ["true"]).read_text()
+    )
+    root = tmp_path / "verify"
+    with snapshots.checked_out(launch, root) as first:
+        (integration_checkout / "pkg" / "value").write_text("spilled edit")
+        launch["source_snapshot"] = snapshots.capture(integration_checkout / "pkg")
+        with snapshots.checked_out(launch, root) as spill:
+            assert first != spill
+            (spill / "value").write_text("stale output")
+    with snapshots.checked_out(launch, root) as retry:
+        assert retry == spill
+        assert (retry / "value").read_text() == "spilled edit"
+
+
 def test_snapshot_slots_are_held_exclusively(
     tmp_path: Path, integration_checkout: Path
 ) -> None:
