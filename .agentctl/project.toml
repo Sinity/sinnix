@@ -331,6 +331,6 @@ description = "Exercise inspection, matching and proposal refresh on synthetic f
 exec = ["nix", "develop", ".#skwir-prep", "--command", "python3", "scripts/tests/test_skwir_prepare.py"]
 
 [operations.devloop]
-description = "Refresh or query private development timings and evidence"
+description = "Why a job or xtask run was slow, and whether it got slower: -- profile --task N, -- trend --task N; the answer is in its job log"
 exec = ["python3", "pkgs/agentctl/agentctl/devloop.py", "--agent"]
 arguments = "required"

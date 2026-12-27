@@ -469,7 +469,7 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     snapshot.add_argument("--limit", type=int, default=DEFAULT_JOB_ROWS)
     _output_arguments(snapshot)
     for name, summary in (
-        ("get", "one job's launch, attempts and outcome"),
+        ("get", "one job's state: why it waits, how it ended, what failed"),
         ("logs", "a page of the job's output log"),
         ("result", "a page of the job's result artifact"),
         ("cancel", "stop a queued or running job"),
@@ -549,7 +549,9 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     )
     _output_arguments(clean)
     wait = job_verbs.add_parser(
-        "wait", help="block until a job finishes; exit 4 if it did not succeed"
+        "wait",
+        help="block until a job ends, then its verdict, what failed and what to "
+        "run next; returns at once on a finished job; exit 4 without success",
     )
     wait.add_argument("task_id", type=int)
     _job_id_option(wait)
