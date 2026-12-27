@@ -21,6 +21,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert not completed("VERDICT PASS rehearse-upgrade 1s\ninterrupted")
     assert not completed("VERDICT FAIL rehearse-upgrade first start")
     assert completed("VERDICT PASS rehearse-upgrade 1s\n")
+    # One rehearsal's verdict does not qualify a release for the other.
+    assert not completed("VERDICT PASS rehearse-upgrade 1s\n", "rehearse-store")
+    assert completed("VERDICT PASS rehearse-store 1s\n", "rehearse-store")
 
     def cut(number, waiting=False):
         token = "cut-" + str(number) * 32

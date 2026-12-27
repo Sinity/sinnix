@@ -115,7 +115,8 @@ with tempfile.TemporaryDirectory() as directory:
         patch.object(guard, "rehearsed", lambda *_: True),
     ):
         # An upgrade's receipt does not cover a new store.
-        expect_refusal(first, "rehearsal of its own")
+        with patch.object(guard, "read_receipt", lambda _: None):
+            expect_refusal(first, "rehearsal of its own")
         for activate in (False, True):
             try:
                 guard.check("polylogue", older, activate=activate)
@@ -131,6 +132,53 @@ with tempfile.TemporaryDirectory() as directory:
         guard.check("polylogue", second, activate=True)
     with contextlib.redirect_stdout(output):
         expect_refusal(second, "lab rehearsal")
+
+    # A new store's receipt covers these packages, for a day, and only the
+    # archive that the new system would use.
+    inventory = base / "etc/sinnix/runtime-inventory.json"
+    inventory.parent.mkdir(parents=True)
+
+    def configure(archive):
+        inventory.write_text(json.dumps({"polylogue": {"archiveRoot": archive}}))
+
+    receipts = {
+        "polylogue-store": {
+            "deployed": str(old),
+            "rollback": str(old),
+            "candidate": str(first),
+            "completed": 100,
+            "archive": "/new",
+            "old_archive": "/old",
+        }
+    }
+    guard.CURRENT = guard.ROLLBACK = old
+    configure("/new")
+    with (
+        contextlib.redirect_stdout(output),
+        patch.object(guard, "read_receipt", receipts.get),
+        patch.object(guard.time, "time", lambda: now),
+    ):
+        now = 101
+        guard.check("polylogue", first, activate=True)
+        expect_refusal(second, "rehearsal of its own")
+        for place in ("/old", "/other"):
+            configure(place)
+            expect_refusal(first, f"would use {place}")
+        receipts["polylogue-store"]["archive"] = "/old"
+        configure("/old")
+        expect_refusal(first, "would use /old")
+        receipts["polylogue-store"]["archive"] = "/new"
+        configure("/new")
+        # test-system runs the new store while the profile holds the old one.
+        guard.CURRENT = first
+        guard.check("polylogue", first, activate=True)
+        now = 101 + guard.MAX_AGE
+        expect_refusal(first, "rehearsal of its own")
+        guard.CURRENT, now = old, 101
+        # Neither receipt stands in for the other.
+        receipts["polylogue"] = receipts.pop("polylogue-store")
+        expect_refusal(first, "rehearsal of its own")
+
     for index, wrong in enumerate(("", 1, None, ["fixture-1"])):
         root = stored(f"wrong-{index}", 1)
         path = root / "share/polylogue/formats.json"

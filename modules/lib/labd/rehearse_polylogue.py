@@ -186,6 +186,24 @@ class Release:
         self.cwd = work
         self.seconds = seconds
 
+    def verify(self, stage):
+        """Let the running release check every stored byte."""
+        try:
+            reply = sp.run(
+                [*self.command, "status", "--verify", "--deadline", "none"],
+                cwd=self.cwd,
+                capture_output=True,
+                text=True,
+                timeout=self.seconds,
+            )
+        except sp.TimeoutExpired:
+            raise Refused(f"{stage}: the verification does not end in time") from None
+        if reply.returncode:
+            raise Refused(
+                f"{stage}: the verification ended with {reply.returncode}:"
+                f" {(reply.stderr or reply.stdout).strip()[-300:]}"
+            )
+
     def ask(self, *args):
         """Return why there is no answer, or None when there is one."""
         try:
@@ -216,7 +234,7 @@ class Release:
                 stderr=log,
             )
 
-    def serve(self, stage, work=False):
+    def serve(self, stage, work=False, verify=False):
         """Start as a service, with `work` go on for the whole time, answer, stop."""
         began = time.monotonic()
         deadline = began + self.seconds
@@ -244,6 +262,8 @@ class Release:
                         f"{stage}: the search for {word!r} fails after"
                         f" {time.monotonic() - asked:.1f} s: {problem}"
                     )
+            if verify:
+                self.verify(stage)
             daemon.send_signal(signal.SIGTERM)
             try:
                 code = daemon.wait(timeout=120)
@@ -297,7 +317,9 @@ def rehearse(binary, home, seconds):
             began = time.monotonic()
             usage = resource.getrusage(resource.RUSAGE_SELF)
             lost.extend(losses(file, after))
-            blocks = resource.getrusage(resource.RUSAGE_SELF).ru_inblock - usage.ru_inblock
+            blocks = (
+                resource.getrusage(resource.RUSAGE_SELF).ru_inblock - usage.ru_inblock
+            )
             print(
                 f"{stage}: checked {file.name} in {time.monotonic() - began:.2f} s,"
                 f" {blocks / 2048:.1f} MiB disk reads",

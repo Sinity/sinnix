@@ -1,5 +1,6 @@
 """Transient, offline Btrfs forks of the two declared product stores."""
 
+import hashlib
 import json
 import os
 import pwd
@@ -33,8 +34,8 @@ def subvolume(*args):
     sp.run(["btrfs", "-q", "subvolume", *args], check=True)
 
 
-def cut(dest, product, readonly=False):
-    source = Path(CONFIG[product])
+def cut(dest, product, readonly=False, source=None, prefix=""):
+    source = source or Path(CONFIG[product])
     if product == "sinex":
         pg = source / "postgresql"
         require(not any((pg / "pg_tblspc").iterdir()), "external tablespaces")
@@ -46,9 +47,9 @@ def cut(dest, product, readonly=False):
                 f"external PostgreSQL storage: {part}",
             )
     # Cut the index first. The archive may be ahead of it, never behind.
-    parts = [(product, source)]
+    parts = [(prefix + product, source)]
     if product == "polylogue":
-        parts.append(("archive", source / ARCHIVE))
+        parts.append((prefix + "archive", source / ARCHIVE))
         # The reader empties scratch on open. Only rollback preserves it.
         if readonly:
             parts.append(("scratch", source / SCRATCH))
@@ -64,7 +65,7 @@ def remove(directory):
     if directory.exists():
         for part in directory.iterdir():
             require(
-                part.name in (*PRODUCTS, "archive", "scratch"),
+                part.name.removeprefix("new-") in (*PRODUCTS, "archive", "scratch"),
                 "unexpected lab entry",
             )
             subvolume("delete", "-R", part)
@@ -129,12 +130,27 @@ def mapped(path):
     require(path.stat().st_uid == OWNER.pw_uid, "idmapped mount failed")
 
 
-def serve(dest, product, client_pid, cwd, *command):
+def polylogue_mounts(dest, prefix, lab):
+    state = dest / (prefix + "polylogue")
+    scratch = Path(tempfile.mkdtemp(dir=state))
+    os.chown(scratch, OWNER.pw_uid, OWNER.pw_gid)
+    return [
+        *("--bind", state / "data", lab + "/data"),
+        *("--bind", dest / (prefix + "archive"), f"{lab}/{ARCHIVE}"),
+        *("--bind", scratch, f"{lab}/{SCRATCH}"),
+    ]
+
+
+def serve(dest, product, client_pid, cwd, beside, *command):
     # The client stays in the submitting job's cgroup. Losing it also
     # terminates this unit, including when the whole job gets SIGKILL.
     client = os.pidfd_open(int(client_pid))
     dest.mkdir()
     cut(dest, product)
+    # A second Polylogue state to show under /lab/new, or "-".
+    beside = None if beside == "-" else Path(beside)
+    if beside:
+        cut(dest, product, source=beside, prefix="new-")
     state = dest / product
     # Use the disposable snapshot's lifetime. Creating another subvolume
     # would wait for a filesystem transaction before the client can start.
@@ -177,21 +193,9 @@ def serve(dest, product, client_pid, cwd, *command):
             mapped(state / part)
             mounts.extend(["--bind", state / part, "/lab/" + part])
     else:
-        scratch = Path(tempfile.mkdtemp(dir=state))
-        os.chown(scratch, OWNER.pw_uid, OWNER.pw_gid)
-        mounts.extend(
-            [
-                "--bind",
-                state / "data",
-                "/lab/data",
-                "--bind",
-                dest / "archive",
-                "/lab/" + str(ARCHIVE),
-                "--bind",
-                scratch,
-                "/lab/" + str(SCRATCH),
-            ]
-        )
+        mounts.extend(polylogue_mounts(dest, "", "/lab"))
+        if beside:
+            mounts.extend(polylogue_mounts(dest, "new-", "/lab/new"))
     # Only the checkout, immutable software and fork enter the namespace.
     # Drop privilege before interpreting any caller-supplied command.
     parents = [
@@ -214,6 +218,8 @@ def serve(dest, product, client_pid, cwd, *command):
         )
     if product == "sinex":
         parents.append("/lab/daemon")
+    if beside:
+        parents.append("/lab/new")
     args = [
         "bwrap",
         "--unshare-pid",
@@ -306,7 +312,7 @@ def serve(dest, product, client_pid, cwd, *command):
     sys.exit(child.wait() or 0)
 
 
-def launch(client_pid, product, cwd, command):
+def launch(client_pid, product, cwd, command, beside="-"):
     require(
         product in PRODUCTS and command and command[0].startswith("/"),
         "expected PRODUCT -- /absolute/program ...",
@@ -358,15 +364,17 @@ def launch(client_pid, product, cwd, command):
         product,
         client_pid,
         cwd,
+        beside,
         *command,
     ]
 
 
-def completed(output):
-    return output.rstrip().split("\n")[-1].startswith("VERDICT PASS rehearse-upgrade ")
+def completed(output, rehearsal="rehearse-upgrade"):
+    return output.rstrip().split("\n")[-1].startswith(f"VERDICT PASS {rehearsal} ")
 
 
-def rehearse(client_pid, product, package, *options):
+def releases(product, package):
+    """The running, the displaced and the candidate executable."""
     binary = PRODUCTS[product]
     deployed = (BIN / binary).resolve(strict=True)
     rollback = (Path("/nix/var/nix/profiles/system/sw/bin") / binary).resolve(
@@ -376,6 +384,32 @@ def rehearse(client_pid, product, package, *options):
     require(
         candidate.parent.parent.parent == Path("/nix/store"), "expected a Nix package"
     )
+    return deployed, rollback, candidate
+
+
+def qualify(name, command, rehearsal, binaries, **facts):
+    """Run a rehearsal and write its receipt, only if it passed."""
+    result = sp.run(command, stdout=sp.PIPE, text=True)
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    require(completed(result.stdout, rehearsal), "incomplete rehearsal")
+    receipts = ROOT / "receipts"
+    receipts.mkdir(exist_ok=True)
+    pending = receipts / uuid.uuid4().hex
+    roles = zip(("deployed", "rollback", "candidate"), binaries, strict=True)
+    pending.write_text(
+        json.dumps(
+            {role: str(binary.parent.parent) for role, binary in roles}
+            | {"completed": time.time()}
+            | facts
+        )
+    )
+    pending.replace(receipts / f"{name}.json")
+
+
+def rehearse(client_pid, product, package, *options):
+    binaries = releases(product, package)
+    candidate = binaries[2]
     if product == "sinex":
         require(
             len(options) == 1 and Path(options[0]).name == "xtask",
@@ -386,26 +420,48 @@ def rehearse(client_pid, product, package, *options):
         require(len(options) == 1 and int(options[0]) > 0, "supply the seconds to run")
         script = Path(__file__).resolve().parent / "rehearse_polylogue.py"
         command = [str(BIN / "python3"), str(script), str(candidate), options[0]]
-    result = sp.run(
-        launch(client_pid, product, os.getcwd(), command), stdout=sp.PIPE, text=True
+    qualify(
+        product,
+        launch(client_pid, product, os.getcwd(), command),
+        "rehearse-upgrade",
+        binaries,
     )
-    print(result.stdout, end="", flush=True)
-    result.check_returncode()
-    require(completed(result.stdout), "incomplete rehearsal")
-    receipts = ROOT / "receipts"
-    receipts.mkdir(exist_ok=True)
-    pending = receipts / uuid.uuid4().hex
-    pending.write_text(
-        json.dumps(
-            {
-                "deployed": str(deployed.parent.parent),
-                "rollback": str(rollback.parent.parent),
-                "candidate": str(candidate.parent.parent),
-                "completed": time.time(),
-            }
-        )
+
+
+def new_store(home):
+    """The state directory of a new archive, laid out like the live one."""
+    home = Path(home)
+    require(home.is_absolute() and home.resolve(strict=True) == home, "unsafe path")
+    source = home.parent.parent
+    require(home / "archive" == source / ARCHIVE, f"expected STATE/{ARCHIVE.parent}")
+    require(source != Path(CONFIG["polylogue"]), "that is the old archive")
+    require(
+        source.stat().st_uid == OWNER.pw_uid, "the new archive is not the operator's"
     )
-    pending.replace(receipts / f"{product}.json")
+    return source
+
+
+def rehearse_store(client_pid, package, home, comparison, seconds):
+    binaries = releases("polylogue", package)
+    deployed, _, candidate = binaries
+    source = new_store(home)
+    require(int(seconds) > 0, "supply the longest time for one step in seconds")
+    program = Path(comparison)
+    require(
+        program.is_absolute() and program.is_file(), "expected a comparison program"
+    )
+    script = Path(__file__).resolve().parent / "rehearse_polylogue_store.py"
+    command = [BIN / "python3", script, candidate, deployed, program, seconds]
+    qualify(
+        "polylogue-store",
+        launch(client_pid, "polylogue", os.getcwd(), [*map(str, command)], str(source)),
+        "rehearse-store",
+        binaries,
+        archive=home,
+        old_archive=str(Path(CONFIG["polylogue"]) / ARCHIVE.parent),
+        comparison=str(program),
+        comparison_sha256=hashlib.sha256(program.read_bytes()).hexdigest(),
+    )
 
 
 def main(action, *args):
@@ -414,8 +470,9 @@ def main(action, *args):
         return
     if os.geteuid():
         require(
-            os.getuid() == OWNER.pw_uid and action in ("run", "rehearse"),
-            "expected run or rehearse",
+            os.getuid() == OWNER.pw_uid
+            and action in ("run", "rehearse", "rehearse-store"),
+            "expected run, rehearse or rehearse-store",
         )
         sys.exit(
             sp.call(
@@ -445,6 +502,8 @@ def main(action, *args):
             serve(ROOT / token, *rest)
     elif action == "rehearse":
         rehearse(*args)
+    elif action == "rehearse-store":
+        rehearse_store(*args)
     elif action == "run":
         client_pid, product, separator, *command = args
         require(separator == "--", "expected -- before command")

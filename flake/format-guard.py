@@ -85,18 +85,41 @@ def matches(receipt, deployed, rollback, candidate, now):
     )
 
 
-def rehearsed(name, deployed, rollback, candidate):
+def read_receipt(name):
     root = subprocess.check_output([CURRENT / "bin/labd", "root"], text=True).strip()
     path = Path(root) / "receipts" / f"{name}.json"
     try:
         info = path.lstat()
     except FileNotFoundError:
-        return False
+        return None
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-        return False
-    return matches(
-        json.loads(path.read_text()), deployed, rollback, candidate, time.time()
-    )
+        return None
+    return json.loads(path.read_text())
+
+
+def rehearsed(name, deployed, rollback, candidate):
+    return matches(read_receipt(name), deployed, rollback, candidate, time.time())
+
+
+def require_store_rehearsal(name, toplevel, deployed, rollback, candidate):
+    """A new store needs its own rehearsal, of the archive this system uses.
+
+    The upgrade rehearsal converts a copy of the live archive, which a new
+    store refuses to open, so its receipt proves nothing here.
+    """
+    receipt = read_receipt(f"{name}-store")
+    if not matches(receipt, deployed, rollback, candidate, time.time()):
+        raise ValueError(
+            f"{name} is a new store and needs a rehearsal of its own within 24h"
+            " (labd rehearse-store)"
+        )
+    inventory = json.loads((toplevel / "etc/sinnix/runtime-inventory.json").read_text())
+    configured = inventory[name]["archiveRoot"]
+    if configured != receipt.get("archive") or configured == receipt.get("old_archive"):
+        raise ValueError(
+            f"{name} would use {configured}, but the rehearsed new archive is"
+            f" {receipt.get('archive')}"
+        )
 
 
 def require_start(candidate):
@@ -134,15 +157,17 @@ def check(name, root, *, activate):
     deployed = package(CURRENT, name)
     rollback = package(ROLLBACK, name)
     new = vector(candidate, name)
-    requires_lab = new_store = False
+    upgrade = new_store = False
     for role, previous in (("deployed", deployed), ("rollback", rollback)):
         old = vector(previous, name)
         verdict = "SAFE" if previous == candidate else classify(old, new)
         print(f"{name} {role} {verdict} {previous} -> {candidate}", flush=True)
         if verdict != "SAFE":
             print(f"  {old or 'unknown'} -> {new or 'unknown'}", flush=True)
-            requires_lab = True
-            new_store = new_store or verdict == "NEW STORE"
+            if verdict == "NEW STORE":
+                new_store = True
+            else:
+                upgrade = True
     if candidate != deployed and new is None:
         raise ValueError(f"{name} candidate lacks share/{name}/formats.json")
     # The live data has the running release's formats. Only the generation that
@@ -150,10 +175,8 @@ def check(name, root, *, activate):
     if candidate != rollback and (keys := fallen(vector(deployed, name), new)):
         raise ValueError(f"{name} would go back in format: {', '.join(keys)}")
     if activate and new_store:
-        # The upgrade rehearsal converts a copy of the live archive, which a
-        # new store refuses to open. Its receipt proves nothing here.
-        raise ValueError(f"{name} is a new store and needs a rehearsal of its own")
-    if activate and requires_lab and not rehearsed(name, deployed, rollback, candidate):
+        require_store_rehearsal(name, root.parent, deployed, rollback, candidate)
+    if activate and upgrade and not rehearsed(name, deployed, rollback, candidate):
         raise ValueError(
             f"{name} needs a successful lab rehearsal of this transition within 24h"
         )

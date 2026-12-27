@@ -40,6 +40,7 @@ Direct commands inside the job are
 
     labd rehearse sinex PACKAGE /absolute/path/to/xtask
     labd rehearse polylogue PACKAGE SECONDS
+    labd rehearse-store PACKAGE NEW_HOME COMPARISON SECONDS
 
 Sinex: run it from the product checkout. The helper passes the candidate
 executable to the product's xtask, which must report a successful upgrade
@@ -71,6 +72,23 @@ In `vectors.db` the `filled` cursor counts text IDs in one index. Its count
 can advance or restart in a new index for the same embedding space. The
 archive identity and existing vector bytes must still match.
 
+Polylogue with a new store: such a release refuses the old archive, so it is
+tried with `rehearse-store` instead. NEW_HOME is the finished new archive,
+STATE/data/polylogue, where STATE and its `archive` are subvolumes on the same
+filesystem as the live state. The lab gets copies of both and requires, in
+this order, that the candidate
+
+1. refuses the old archive with exit status 78 and its fixed message, and
+   leaves every entry of the archive and the index as it was,
+2. opens the new archive, answers, checks every stored byte and stops,
+3. leaves nothing missing according to COMPARISON, a program that gets the two
+   homes as arguments and exits 0 when the new one holds what it must,
+
+and that the running release still serves from the old archive. SECONDS bounds
+each step. The live service may go on during the rehearsal. What it records
+after the new archive was filled is for COMPARISON to judge and for the
+cutover to carry over.
+
 Only a successful rehearsal qualifies a release.
 The host trusts the operator's build of xtask. The result expires after 24
 hours and identifies the running package, system profile and candidate.
@@ -87,8 +105,11 @@ to read converted data. Verify recovery before switching and preserve
 writes made after the cut if restoring. See the rollback lifetime below.
 NEW STORE means the numbers count from another store: `formats.json` names it
 in its optional `store` key, and a file without the key is the first store.
-A new store refuses the old archive instead of converting it, so an upgrade
-rehearsal cannot cover it and activation refuses it.
+Activation then requires the receipt of `rehearse-store`, which an upgrade
+rehearsal cannot replace, and requires that the new system's archive path is
+the rehearsed new archive. The receipt expires after 24 hours like the other.
+As long as the system profile still holds the old store, a later activation
+needs a fresh one.
 Inside one store a durable number may not fall below the running release's,
 except when the candidate is the system profile's own package.
 An emergency rollback does not depend on these checks: start an older
