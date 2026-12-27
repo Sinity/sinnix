@@ -14,8 +14,11 @@ root="$(git rev-parse --show-toplevel)"
   exit 64
 }
 
+# The test shell sees only the tools its suite declares, as in the Nix check: a
+# missing stand-in finds nothing instead of the real command on this desktop.
 # shellcheck disable=SC2016 # expanded inside the test shell
-exec nix develop "$root#pkg-test-$package" --command bash -euo pipefail -c '
+exec nix develop --ignore-environment --keep HOME --keep USER --keep LANG --keep TERM \
+  "$root#pkg-test-$package" --command bash -euo pipefail -c '
   root="$1"; package="$2"; shift 2
   paths=""
   for path in $SINNIX_PKG_TEST_LOCAL_PATHS "pkgs/$package"; do
@@ -28,6 +31,7 @@ exec nix develop "$root#pkg-test-$package" --command bash -euo pipefail -c '
   TMPDIR="$(mktemp -d /tmp/pt.XXXXXX)"
   export TMPDIR
   trap '"'"'rm -rf "$TMPDIR"'"'"' EXIT
+  . "$root/flake/tests/no-live-desktop.sh"
   cd "$root/pkgs/$package"
   eval "$SINNIX_PKG_TEST_BEFORE"
   if [ "$#" -eq 0 ]; then

@@ -1,6 +1,7 @@
-# Sourced first by every test that runs a desktop helper. It cuts the way to a
-# live session, then refuses to go on where a real tool could still be found:
-# a stand-in missing from one PATH would otherwise send real input.
+# Sourced first by every test that runs a desktop helper, and by pkg-test.sh
+# before a package suite. It cuts the way to a live session, then refuses to go
+# on where a real tool could still be found: a stand-in missing from one PATH
+# would otherwise send real input.
 unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY HYPRLAND_INSTANCE_SIGNATURE
 unset KITTY_LISTEN_ON KITTY_PID KITTY_WINDOW_ID
 XDG_RUNTIME_DIR=$(mktemp -d)
