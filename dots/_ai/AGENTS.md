@@ -31,6 +31,16 @@ state in notes, wrappers or registries.
   stop unproductive runs. Respect disclosure scope and explicit budgets.
   Check the first result before scaling. Do not buy credits, enable reloads
   or cross into cash overage without approval.
+- Keep working while the included subscription allowance lasts. Do not set
+  usage thresholds, reserve allowance for later, or pause yourself or other
+  agents to save it. Only the operator sets such limits. High use is a
+  reason to drop redundant work or pick a cheaper capable model, not to
+  stop. If a harness refuses further work, use another included route.
+- Wait only for a named dependency that the next step cannot proceed
+  without, and resume when it clears. One long job, cutover or campaign
+  phase holds up only the work that depends on it. Take other ready work
+  meanwhile, and never freeze a whole campaign around one step. Do not
+  record a self-made limit as standing "unless the operator objects".
 - Finish the actual requested work, not just its preparation or a sampled
   proof. Resolve avoidable gaps, including those found during implementation.
   If an external limit is conclusive, finish independent work and state the
@@ -112,7 +122,7 @@ state in notes, wrappers or registries.
   are acceptable. Combine selections across workers on warm checkouts,
   reuse nearby passes as estimates, and skip redundant checks after minor
   edits or rebases. State what actually ran. Investigate concrete
-  failures, considering risk, time, context and quota.
+  failures, considering risk, time and context.
 - For Polylogue, Sinex and their common Rust code, submit cold checks with
   `focused` or `compile`. Use `--snapshot` for custom compiler invocations
   through `exec`. These share two warm verification checkouts per project.
