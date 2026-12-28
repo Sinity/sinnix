@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 from agentctl import cli, cloud_client, cloud_receipts, exits
@@ -36,6 +37,9 @@ elif words == ["login", "status"]:
     pass
 elif words == ["auth", "status"]:
     print('{{"loggedIn": true, "email": "private"}}')
+elif words == ["--forward-home-settings", "false"]:
+    print((state / "settings").read_text())
+    sys.exit(1)
 else:
     with (state / "launches").open("a") as log:
         log.write(repr(words) + chr(10))
@@ -88,6 +92,7 @@ def checkout(tmp_path, project_root, config, monkeypatch):
         binary.write_text(CLIENT.format(python=sys.executable, state=str(tmp_path)))
         binary.chmod(0o755)
     (tmp_path / "help").write_text("--cloud")
+    (tmp_path / "settings").write_text("Error: it says whether; pass --cloud")
     return project_root
 
 
@@ -185,6 +190,7 @@ print("Resume with: claude --teleport session_01AbC")
                 "Repository Test/project. Read its project instructions.\n"
                 "one $(touch leak)",
                 *("--effort", "high", "--environment", "ccpool_1"),
+                *("--forward-home-settings", "false"),
             ]
         )
     ]
@@ -208,6 +214,37 @@ print("Resume with: claude --teleport session_01AbC")
     assert "private title" not in stored and "touch leak" not in stored
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert stat.S_IMODE((directory / f"{row['id']}.json").stat().st_mode) == 0o600
+
+
+def test_claude_sends_personal_data_only_when_this_launch_allows_it(
+    client, capsys, tmp_path, monkeypatch, launches
+):
+    # A choice made earlier in this shell must not decide for a hosted task.
+    monkeypatch.setenv("CLAUDE_CODE_ASK_BEFORE_CLOUD_UPLOAD", "0")
+    client(
+        CREATED + "(state / 'ask').write_text("
+        "os.environ['CLAUDE_CODE_ASK_BEFORE_CLOUD_UPLOAD'])"
+    )
+    code, row = submit(capsys, "claude")
+    assert (code, row["allowed"]) == (0, {"settings": False, "repository": False})
+    assert "'--forward-home-settings', 'false'" in launches()[-1]
+    assert (tmp_path / "ask").read_text() == "1"
+    code, row = submit(capsys, "claude", "--send-settings", "--send-repository")
+    assert (code, row["allowed"]) == (0, {"settings": True, "repository": True})
+    assert "'--forward-home-settings', 'true'" in launches()[-1]
+    assert (tmp_path / "ask").read_text() == "0"
+    # A client that predates the option has nothing to hold back.
+    (tmp_path / "settings").write_text(
+        "error: unknown option '--forward-home-settings'"
+    )
+    assert submit(capsys, "claude")[0] == 0
+    assert "forward-home" not in launches()[-1]
+    before = launches()
+    refused = ("claude", "fixture", "--brief", "check")
+    assert cloud(*refused, "--send-settings") == exits.EXIT_REFUSED
+    (tmp_path / "settings").write_text("something else")
+    assert cloud(*refused) == exits.EXIT_REFUSED
+    assert launches() == before
 
 
 @pytest.mark.parametrize(
@@ -392,6 +429,77 @@ def test_receipts_are_found_by_id_session_url_and_job(client, capsys, monkeypatc
     assert cloud("list", "--repository", "test/other", "--json") == 0
     assert document(capsys)["receipts"] == []
     assert cloud("show", "session_unknown") == exits.EXIT_REFUSED
+
+
+def test_observe_delegates_one_read_and_keeps_nothing(
+    checkout, capsys, monkeypatch, launches, config
+):
+    thread = "01900000-0000-7000-8000-000000000001"
+    name = "agentctl.cloud_observe"
+    # None makes the import fail as it does before the reader is integrated.
+    monkeypatch.setitem(sys.modules, name, None)
+    assert cloud("observe", "codex", thread) == exits.EXIT_REFUSED
+    assert "not observed" in capsys.readouterr().err
+    calls, state = [], "idle"
+
+    def read(provider, session_id, *, cwd, timeout):
+        calls.append((provider, session_id, str(cwd), timeout))
+        if state == "broken":
+            raise RuntimeError("client missing")
+        return {"session_id": session_id, "state": state}
+
+    monkeypatch.setitem(sys.modules, name, SimpleNamespace(observe=read))
+    assert cloud("observe", "codex", thread, "--json") == 0
+    assert document(capsys) == {"session_id": thread, "state": "idle"}
+    assert cloud("observe", "claude", URL + "?from=cli") == 0
+    assert calls == [
+        ("codex", thread, os.getcwd(), 40),
+        ("claude", "session_01AbC", os.getcwd(), 40),
+    ]
+    state = "unavailable"
+    assert cloud("observe", "codex", thread) == exits.EXIT_REFUSED
+    state = "broken"
+    assert cloud("observe", "codex", thread) == exits.EXIT_REFUSED
+    # A name could select another thread.
+    assert cloud("observe", "codex", "latest") == exits.EXIT_REFUSED
+    assert len(calls) == 4
+    assert launches() == [] and not (config.state_dir / "cloud").exists()
+
+
+def test_an_adopted_session_is_not_presented_as_a_launch(
+    checkout, client, capsys, launches
+):
+    thread = "01900000-0000-7000-8000-000000000001"
+    adopt = ("adopt", "codex", thread, "fixture", "--result-branch", "main")
+    assert cloud(*adopt) == 0
+    row = document(capsys)
+    assert (row["kind"], row["submission"]) == ("adopted", "external")
+    assert row["turn"]["state"] == "unobserved"
+    assert [
+        row[name] for name in ("base", "request", "submitted_at", "job_id", "launcher")
+    ] == [None] * 5
+    assert row["client"]["outcome"] is None
+    # The branch counts from its tip at adoption, not from an invented launch.
+    assert cloud("check", thread, "--json") == 0
+    seen = document(capsys)
+    assert seen["live"]["result_branch"]["changed"] is False
+    assert seen["recorded"]["submission"] == "external"
+    assert cloud("show", thread) == 0
+    assert "client" not in capsys.readouterr().out
+    assert cloud(*adopt) == 0
+    assert document(capsys)["reused"] is True
+    assert cloud(*adopt[:-1], "other") == exits.EXIT_REFUSED
+    assert cloud("adopt", "codex", "name", "fixture") == exits.EXIT_REFUSED
+    assert launches() == []
+    # AgentCTL's own submission stays one.
+    client(CREATED)
+    capsys.readouterr()
+    _, own = submit(capsys, "claude")
+    assert cloud("adopt", "claude", URL, "fixture") == 0
+    again = document(capsys)
+    assert (again["id"], again["kind"]) == (own["id"], "submission")
+    assert cloud("list", "--json") == 0
+    assert len(document(capsys)["receipts"]) == 2
 
 
 def test_a_retried_job_does_not_submit_twice(client, capsys, monkeypatch, launches):

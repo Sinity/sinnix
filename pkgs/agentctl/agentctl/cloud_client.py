@@ -26,9 +26,9 @@ import termios
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterator, Sequence
+from typing import Callable, Iterator, Mapping, Sequence
 
-from .cloud_receipts import CLAUDE_URL
+from .cloud_receipts import CLAUDE_SESSION, CLAUDE_URL
 
 # Until the provider names the session. An upload may be part of it.
 SUBMIT_SECONDS = 600.0
@@ -50,7 +50,6 @@ _ESCAPE = re.compile(
     r"|\x1b[ -/]*[0-~]"
 )
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-_CLAUDE_SESSION = re.compile(r"(?:session|cse)_[A-Za-z0-9_-]+")
 _CLAUDE_LINES = (
     re.compile("View: " + CLAUDE_URL.pattern),
     re.compile(r"Resume with: claude --teleport (\S+)"),
@@ -101,7 +100,7 @@ class ClaudeOutput:
         elif self._created:
             for pattern in _CLAUDE_LINES:
                 match = pattern.fullmatch(text)
-                if match and _CLAUDE_SESSION.fullmatch(match[1]):
+                if match and CLAUDE_SESSION.fullmatch(match[1]):
                     self.sessions.add(match[1])
 
 
@@ -168,7 +167,7 @@ def _controlling_terminal() -> None:
 
 
 def _spawn(
-    command: Sequence[str], root: Path, terminal: bool
+    command: Sequence[str], root: Path, terminal: bool, extra: Mapping[str, str]
 ) -> tuple[subprocess.Popen[bytes], int]:
     """The client in a session of its own, and the descriptor with its output."""
     if not terminal:
@@ -177,6 +176,7 @@ def _spawn(
             cwd=root,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
+            env={**os.environ, **extra},
             start_new_session=True,
         )
         assert process.stdout is not None
@@ -190,7 +190,7 @@ def _spawn(
             stdin=slave,
             stdout=slave,
             stderr=slave,
-            env={"TERM": "xterm-256color", **os.environ},
+            env={"TERM": "xterm-256color", **os.environ, **extra},
             start_new_session=True,
             preexec_fn=_controlling_terminal,
         )
@@ -226,6 +226,7 @@ def run(
     root: Path,
     output: ClaudeOutput | CodexOutput,
     changed: Callable[[], None],
+    extra: Mapping[str, str],
 ) -> tuple[str, int | None]:
     """How the client ended, and its exit status.
 
@@ -236,7 +237,7 @@ def run(
     """
     with _signals() as stopped:
         try:
-            process, stream = _spawn(command, root, output.terminal)
+            process, stream = _spawn(command, root, output.terminal, extra)
         except (OSError, subprocess.SubprocessError) as error:
             raise NotStarted(f"cannot start {command[0]}: {error}") from error
         try:

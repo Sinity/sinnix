@@ -10,6 +10,9 @@ The launcher holds ``<id>.lock`` from before the submission until its client has
 ended. The kernel drops that lock with the process, so a free lock under a
 record that still says ``submitting`` or ``running`` means the launcher was
 lost. Readers derive that state; they never guess at the remote one.
+
+``kind`` separates what AgentCTL did from what it was told: a ``submission`` is
+its own launch, an ``adopted`` record names a session that already existed.
 """
 
 from __future__ import annotations
@@ -32,6 +35,8 @@ from .config import Config
 
 SCHEMA_VERSION = 1
 ID = re.compile(r"cloud-[0-9a-f]{32}")
+CLAUDE_SESSION = re.compile(r"(?:session|cse)_[A-Za-z0-9_-]+")
+CODEX_SESSION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CLAUDE_URL = re.compile(r"https://claude\.ai/code/([A-Za-z0-9_-]+)/?(?:\?\S*)?")
 # Readers and `cloud check` hold the lock for one file operation at most.
 LOCK_SECONDS = 2.0
@@ -48,6 +53,19 @@ def digest(*parts: object) -> str:
 def new_id(key: str | None) -> str:
     """The same key always names the same receipt."""
     return "cloud-" + (digest("cloud-key", key)[:32] if key else uuid.uuid4().hex)
+
+
+def session_name(provider: str, text: str) -> str:
+    """An existing session as the provider names it; Claude's URL also works."""
+    if provider == "claude":
+        if match := CLAUDE_URL.fullmatch(text):
+            text = match[1]
+        pattern, wanted = CLAUDE_SESSION, "session_... or its claude.ai/code URL"
+    else:
+        pattern, wanted = CODEX_SESSION, "a lowercase thread UUID"
+    if not pattern.fullmatch(text):
+        raise AgentError(f"not a {provider} session ID: use {wanted}")
+    return text
 
 
 def _path(config: Config, name: str) -> Path:
@@ -116,10 +134,14 @@ def view(record: dict[str, Any], *, live: bool) -> dict[str, Any]:
         **record,
         "client": dict(record["client"]),
         "turn": dict(record["turn"]),
-        "launcher": "running" if live else "ended",
+        "launcher": None
+        if record["kind"] == "adopted"
+        else "running"
+        if live
+        else "ended",
         "native": native(record["provider"], record["session_id"]),
     }
-    if not live:
+    if not live and record["kind"] == "submission":
         if shown["submission"] == "submitting":
             shown["submission"] = "uncertain"
         if shown["turn"]["state"] == "running":
@@ -136,7 +158,10 @@ def native(provider: str, session: str | None) -> dict[str, Any] | None:
         return {
             "url": f"https://claude.ai/code/{session}",
             "open": ["claude", "--teleport", session],
-            "send": ["claude", "-p", "MESSAGE", "--cloud", session],
+            "send": [
+                *("claude", "-p", "MESSAGE", "--cloud", session),
+                *("--output-format", "json"),
+            ],
         }
     return {
         "open": ["codex", "resume", "--cloud", session],

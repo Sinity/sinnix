@@ -599,15 +599,23 @@ agentctl cloud list
 agentctl cloud show session_01AbC           # what was recorded
 agentctl cloud check cloud-…                # look at the result branch now
 agentctl cloud result polylogue codex/parser
+agentctl cloud observe codex THREAD_UUID    # ask the provider's client now
+agentctl cloud adopt codex THREAD_UUID polylogue --result-branch codex/parser
 ```
 
 Project IDs resolve from the project registry. An explicit checkout path
 also works. Use a GitHub origin and push the intended base before launch.
 The prompt names the repository. This does not synchronize a dirty local
 tree or provision a missing GitHub connection. The provider controls
-workspace creation, access and billing. Claude can fall back to bundling
-Git data when its GitHub app cannot clone the repository. Use a checkout
-suitable for the provider. Keep secrets out of job arguments.
+workspace creation, access and billing. Keep secrets out of job arguments.
+
+Claude can also send data of yours with a task. Each launch turns that off
+unless it asks for it, whatever was chosen earlier on this machine.
+`--send-settings` allows your `CLAUDE.md`, rules, output styles, preferences
+and permission rules. `--send-repository` allows an upload of local Git data
+when Claude's GitHub app cannot clone the repository. Without it Claude asks,
+nobody answers and the launch times out. The receipt records both under
+`allowed`. The brief and the options you pass are always sent.
 
 `--model` and `--effort` pass through to the CLI. Codex accepts a saved
 environment ID with `--env`. Claude's CLI accepts a self-hosted pool ID
@@ -658,7 +666,20 @@ is still running. With `--result-branch` the brief requests a push there.
 A launch exits 0 when Claude submitted the task or the Codex turn completed.
 It exits 3 otherwise, and the receipt says what is known. Cancelling the
 job stops only the local client. To continue or steer a session, run a
-command from `native` yourself. AgentCTL never does.
+command from `native` yourself. AgentCTL never does. Claude's JSON answer to
+`send` acknowledges that the message was queued, not that it was handled.
+
+`cloud observe` asks for the state of one session through the provider's own
+client, once, and prints the reader's evidence without keeping it. It exits 1
+when the state is unavailable, and also in an AgentCTL without the
+`cloud_observe` reader.
+
+`cloud adopt` keeps a receipt for a session that was started elsewhere. It has
+`kind: adopted` and `submission: external`, and no base, job or client, because
+AgentCTL saw none of them. The project is your statement, not something the
+provider confirmed. Adoption does not contact the provider. A result branch
+counts as changed from its tip at adoption. A session that already has a
+receipt keeps it. AgentCTL's own launches have `kind: submission`.
 
 #### No second submission
 
