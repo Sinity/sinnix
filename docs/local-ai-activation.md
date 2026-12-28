@@ -196,7 +196,7 @@ sinnix stt lanes
 sinnix stt transcribe recording.wav
 sinnix stt diarize recording.wav
 sinnix stt models
-curl -F file=@recording.wav -F model=parakeet-tdt-0.6b-v3 \
+curl -F file=@recording.wav -F model=parakeet-tdt-0.6b-ultra \
   http://127.0.0.1:8090/v1/audio/transcriptions
 ```
 

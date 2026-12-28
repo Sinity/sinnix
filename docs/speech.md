@@ -1,12 +1,23 @@
 # Speech
 
-Speech-to-text is **Parakeet TDT 0.6B v3** (int8 ONNX) through **sherpa-onnx**,
+Speech-to-text is **Parakeet TDT 0.6B Ultra** (int8 ONNX, CC-BY-4.0) through **sherpa-onnx**,
 with **Silero VAD v6** in front and sherpa's pyannote diarizer beside it, all on
 the CPU. `scripts/sinnix-stt` is the engine and CLI; `modules/services/stt.nix`
 serves it. Whisper was removed (bead `sinnix-mke`): Parakeet handles Polish,
 does not invent text over silence, and is fast enough (an hour of mostly quiet
 audio in about ten seconds) that it needs no GPU and never waits behind the
 local LLMs.
+
+On 46 Polish and English clips with transcripts no recogniser wrote (creator
+captions, FLEURS, dub scripts, speech under music), run through this service's
+own path on 2026-12-28, Ultra got 5.5 % of words wrong. The v3 file pinned
+before it got 7.7 %: that int8 encoder dropped pieces of words. FLEURS is public
+and quoted by both publishers. Spontaneous Polish and overlapping speakers were
+not in the set.
+
+The detector takes singing for silence: on two clips of a song this path lost
+nearly nine words in ten. For lyrics decode whole passages of up to about
+30 s (`--no-vad`) and check them by ear.
 
 ## Using it
 
@@ -21,7 +32,7 @@ sinnix stt models                # fetch or verify the models
 The service speaks the OpenAI audio API on `127.0.0.1:8090`:
 
 ```bash
-curl -F file=@clip.wav -F model=parakeet-tdt-0.6b-v3 \
+curl -F file=@clip.wav -F model=parakeet-tdt-0.6b-ultra \
      http://127.0.0.1:8090/v1/audio/transcriptions
 ```
 
@@ -98,14 +109,14 @@ word timestamps; Voxtral Transcribe 2 does not list Polish.
 
 ## Models
 
-About 690 MB under `/realm/library/model/sherpa`, fetched and verified by
+About 720 MB under `/realm/library/model/sherpa`, fetched and verified by
 `sinnix stt models` and checked at every service start. Each file is pinned to one
 revision and digest, because upstream has replaced the Parakeet weights under the
 same names. A file that differs is refused.
 
 | Model                                        | Size   | Role                 |
 | -------------------------------------------- | ------ | -------------------- |
-| `sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` | 465 MB | recognition          |
+| `sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` | 640 MB | recognition        |
 | `nemo_en_titanet_small.onnx`                 | 38 MB  | speaker embedding    |
 | `sherpa-onnx-pyannote-segmentation-3-0`      | 7 MB   | speaker segmentation |
 | `silero_vad.onnx`                            | 2 MB   | voice activity       |
