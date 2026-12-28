@@ -137,6 +137,16 @@ files, the bytes added, the duration, the number of snapshots and the
 repository size. The units run with `TZ=UTC`, so snapshot times compare as
 strings.
 
+**Second repository.** `sinnix.backup.restic.second` keeps Polylogue's archive
+in a repository on another drive too, for the time its live archive and the
+first repository share one. `polylogue-restic-second-backup` runs daily from
+the same cuts and does not read the first repository, so a fault there cannot
+spread. It fails before writing when less than the declared space could stay
+free. Create the repository once with
+`systemctl start polylogue-restic-second-init`. While it is declared, both
+restore checks restore onto that drive, since each needs room for the whole
+archive.
+
 **Retention.** Nothing runs `restic forget`, so every snapshot is kept;
 nothing deletes a recovery point by age. Unchanged chunks are stored once, so
 the repositories grow by what changed: the bytes appended to segments, the

@@ -332,6 +332,11 @@ assert lib.assertMsg (
             sinnix.backup.enable = true;
             sinnix.backup.archive.enable = false;
             sinnix.backup.restic.enable = true;
+            sinnix.backup.restic.second = {
+              volume = "/mnt/other";
+              root = "/mnt/other/restic";
+              minimumFreeBytes = 500;
+            };
             sinnix.backup.polylogueArchive = {
               volume = "/mnt/kingston";
               subvolume = "state/polylogue/archive";
@@ -563,7 +568,29 @@ assert lib.assertMsg (
               "sinex-backup"
               "polylogue-restic-backup"
               "polylogue-restic-restore-check"
+              "polylogue-restic-second-backup"
+              "polylogue-restic-second-restore-check"
             ]
+            # The second repository reads the same cuts, notifies like the
+            # first, and its missing drive does not stop the first.
+            && (
+              let
+                inherit (config.systemd) services;
+                second = services.polylogue-restic-second-backup;
+                onOther = lib.any (lib.hasPrefix "/mnt/other");
+              in
+              second.environment.RESTIC_REPOSITORY == "/mnt/other/restic/polylogue"
+              && second.environment.MINIMUM_FREE_BYTES == "500"
+              &&
+                second.environment.SNAPSHOT_DIRECTORY
+                == services.polylogue-restic-backup.environment.SNAPSHOT_DIRECTORY
+              && builtins.elem "/mnt/other 150M" second.serviceConfig.IOWriteBandwidthMax
+              && config.sinnix.runtime.units.polylogue-restic-second-backup.notifyOnFailure
+              && onOther second.unitConfig.RequiresMountsFor
+              && !onOther services.polylogue-restic-backup.unitConfig.RequiresMountsFor
+              && !onOther services.restic-layout.unitConfig.RequiresMountsFor
+              && !onOther (map (d: d.path) config.sinnix.backup.restic.repositoryDirectories)
+            )
             &&
               config.systemd.services.polylogue-restic-backup.environment.SNAPSHOT_DIRECTORY
               == "/mnt/kingston/.btrfs/polylogue-archive"
@@ -829,7 +856,7 @@ assert lib.assertMsg (
               "env CREDENTIALS_DIRECTORY=/run/credentials RUNTIME_DIRECTORY=/run/job TZ=UTC "
               "RESTIC_REPOSITORY=/backup/polylogue ARCHIVE_ROOT=/mnt/k/archive "
               "SNAPSHOT_DIRECTORY=/mnt/k/.btrfs/polylogue-archive RECEIPT_DIRECTORY=/backup "
-              "RESTORE_SCRATCH=/scratch MAX_CUT_AGE_SECONDS=46800 "
+              "RESTORE_SCRATCH=/scratch MAX_CUT_AGE_SECONDS=46800 MINIMUM_FREE_BYTES=0 "
           )
           def job(command):
               machine.succeed("rm -rf /run/job && mkdir -m 0700 /run/job")
@@ -868,6 +895,12 @@ assert lib.assertMsg (
           machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/segments/one.seg && sync")
           machine.succeed("rm -rf /run/job && mkdir -m 0700 /run/job")
           machine.fail(env.replace("MAX_CUT_AGE_SECONDS=46800", "MAX_CUT_AGE_SECONDS=0") + "polylogue-restic-backup snapshot")
+
+          # A drive that must keep room for others is not filled up.
+          cut("20260101T090000+0000")
+          full = env.replace("MINIMUM_FREE_BYTES=0", f"MINIMUM_FREE_BYTES={10**15}")
+          assert "must stay free" in machine.fail(full + "polylogue-restic-backup snapshot 2>&1")
+          machine.succeed("btrfs subvolume delete /mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260101T090000+0000")
 
           # Two cuts taken since the last backup are both backed up, oldest first.
           cut("20260101T120000+0000")

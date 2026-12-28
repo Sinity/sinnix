@@ -21,6 +21,7 @@
 #   SNAPSHOT_DIRECTORY  btrbk's read-only cuts of that archive
 #   MAX_CUT_AGE_SECONDS how old the newest cut may be while the archive
 #                       changed after it (snapshot only)
+#   MINIMUM_FREE_BYTES  what must stay free beside the repository (snapshot only)
 #   RECEIPT_DIRECTORY   where each command publishes its JSON receipt
 #   RESTORE_SCRATCH     where restore-check restores (restore-check only)
 #   TZ                  UTC, so snapshot times compare as strings
@@ -110,6 +111,15 @@ snapshot)
   for cut in "${pending[@]}"; do
     name=$(basename -- "$cut")
     pin_cut "$cut"
+    # What restic will share is unknown beforehand, so allow for all of it.
+    if ((MINIMUM_FREE_BYTES > 0)); then
+      size=$(du -sb -- "$cut" | cut -f1)
+      free=$(df --output=avail -B1 -- "$RESTIC_REPOSITORY" | tail -n1)
+      if ((free - size < MINIMUM_FREE_BYTES)); then
+        echo "$name holds $size bytes and $free are free beside $RESTIC_REPOSITORY; $MINIMUM_FREE_BYTES must stay free" >&2
+        exit 1
+      fi
+    fi
     # An unverified snapshot of this cut may lack files; drop it so the one
     # taken now is the cut's only snapshot. Its data stays until a prune.
     mapfile -t stale < <(jq -r --arg cut "$name" ".[] | select(($cut_of) == \$cut) | .id" "$RUNTIME_DIRECTORY/before.json")
