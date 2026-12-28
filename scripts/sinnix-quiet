@@ -2,7 +2,7 @@
 # @sinnix-package
 # description: Run a program that cannot reach any sound device, or not at all
 # runtimeInputs: bubblewrap coreutils
-# usage: sinnix-quiet COMMAND [ARG...]
+# usage: sinnix quiet COMMAND [ARG...]
 #
 # Hides the PipeWire, PulseAudio and ALSA endpoints from the program and its
 # children. Muting is not enough: a muted player still opens an output stream.
@@ -18,7 +18,7 @@ done
 shift
 exec "$@"'
 
-[ $# -gt 0 ] || { echo "usage: sinnix-quiet COMMAND [ARG...]" >&2; exit 64; }
+[ $# -gt 0 ] || { echo "usage: sinnix quiet COMMAND [ARG...]" >&2; exit 64; }
 runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 hide=(--dev-bind / /)
 for path in /dev/snd /proc/asound "$runtime/pulse" /run/pipewire /run/pulse; do

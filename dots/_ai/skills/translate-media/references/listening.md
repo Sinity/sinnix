@@ -28,7 +28,7 @@ with sound or a desktop app to listen, and do not test whether sound is audible.
 The audio block above plays nothing on this machine.
 
 If a test has to run a player or a browser on media, start it with
-`sinnix-quiet COMMAND`. The program then has no sound device or sound server,
+`sinnix quiet COMMAND`. The program then has no sound device or sound server,
 and does not start if one is still reachable. A muted browser still opens an
 output stream, and a headless browser is not silent. If the wrapper refuses, stop.
 
