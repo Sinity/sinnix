@@ -782,6 +782,61 @@ def test_a_text_that_nobody_has_is_a_gap(client, host, capsys, config) -> None:
     assert (session["new"], session["gaps"]) == ({"agentctl-submissions": 1}, [])
 
 
+def spoken(number: int, text: str) -> dict[str, Any]:
+    """A user message as an entry of a typed history."""
+    item = {"type": "user", "id": f"u{number}", "client_id": None}
+    return ENTRIES[0] | {"item": item | {"content": [{"text": text}]}}
+
+
+def test_a_text_that_only_the_typed_history_has_is_not_called_lost(
+    client, host, capsys, config
+) -> None:
+    task = launched(client, capsys, brief="from a script")
+    client(codex(STARTED, COMPLETED, thread=A))
+    sent = []
+    for message in ("- one more", "never read"):
+        assert cloud("send", A, "--message", message, "--json") == 0
+        sent.append(json.loads(capsys.readouterr().out))
+    folder = config.state_dir / "cloud" / "submissions"
+    texts = {
+        one["id"]: json.loads((folder / f"{one['id']}.jsonl").read_text())["text"]
+        for one in (task, *sent)
+    }
+    for path in folder.iterdir():
+        path.unlink()  # as if these receipts were older than the kept texts
+    _, done = capture(capsys, "--limit", "0")
+    assert done["sessions"][0]["gaps"] == ["submission_text_not_kept"]
+    # The history of the thread has the task and one of the two messages.
+    said = [spoken(1, texts[task["id"]]), spoken(2, texts[sent[0]["id"]])]
+    host.thread(A, items=[*said, *ENTRIES[1:]])
+    _, done = capture(capsys)
+    assert done["sessions"][0]["gaps"] == [
+        *("submission_text_not_kept", "submission_text_only_in_history"),
+    ]
+    host.thread(A, items=[*said, *ENTRIES[1:], spoken(3, texts[sent[1]["id"]])])
+    before = host.files()
+    _, done = capture(capsys, A)
+    assert done["sessions"][0]["gaps"] == ["submission_text_only_in_history"]
+    # That says where it is. It makes no submission of it.
+    added = [name for name in host.files() if name not in before]
+    assert len(added) == 2 and all("codex" in name for name in added)
+    assert "agentctl-submissions" not in host.methods("codex", A)
+    capture(capsys)
+    assert capture(capsys)[1]["sessions"][0]["gaps"] == [
+        "submission_text_only_in_history"
+    ]
+
+
+def test_a_thread_that_opens_otherwise_does_not_hold_the_task(
+    client, host, capsys, config
+) -> None:
+    row = launched(client, capsys)
+    (config.state_dir / "cloud" / "submissions" / f"{row['id']}.jsonl").unlink()
+    host.thread(A, items=[spoken(1, "Something else"), *ENTRIES[1:]])
+    _, done = capture(capsys)
+    assert done["sessions"][0]["gaps"] == ["submission_text_not_kept"]
+
+
 OBSERVED = 1767607200000000000
 
 

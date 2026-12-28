@@ -48,10 +48,14 @@ def task(
     repository: str, brief: str | None, branch: str | None, *, alone: bool = True
 ) -> str:
     """The text that starts a session. The first launches had no last sentence."""
-    text = f"Repository {repository}. Read its project instructions.\n{brief or ''}"
+    text = f"{_opening(repository)}{brief or ''}"
     if branch:
         text += f"\nPush the result to {repository} on branch {branch}."
     return f"{text}\n{UNATTENDED}" if alone else text
+
+
+def _opening(repository: str) -> str:
+    return f"Repository {repository}. Read its project instructions.\n"
 
 
 def message(text: str) -> str:
@@ -251,6 +255,22 @@ def _sent(record: Mapping[str, Any], text: str) -> str | None:
     # Receipts have the client's version since the text has its last sentence.
     alone = "client_version" in record
     return task(record["repository"], text, branch, alone=alone)
+
+
+def among(record: Mapping[str, Any], messages: Sequence[str]) -> bool:
+    """Whether the whole user messages of a session hold the text of this record.
+
+    The first one is the task that started the session, if it opens like one of
+    AgentCTL's. A later message is known by the digest in its receipt.
+    """
+    if record["kind"] != "follow_up":
+        opening = _opening(record["repository"])
+        return bool(messages) and messages[0].startswith(opening)
+    return any(
+        _sent(record, text)
+        for one in messages
+        for text in (one, one.removeprefix("\n"), f"{one}\n")
+    )
 
 
 # --- files that something else wrote ---

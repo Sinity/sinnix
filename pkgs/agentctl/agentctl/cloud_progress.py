@@ -22,7 +22,7 @@ from typing import Any
 
 from sinnix_lib.atomic import atomic_publish
 
-from . import cloud_state, codex_files, codex_history, codex_streams
+from . import claude_copies, cloud_state, codex_files, codex_history, codex_streams
 from .cloud_archive import private
 from .config import Config
 from .operator_view import age, parse_stamp
@@ -34,6 +34,7 @@ KINDS = {
     codex_files.METHOD: "export",
     codex_streams.METHOD: "stream",
     codex_streams.FROM_OUTPUT: "stream",
+    claude_copies.METHOD: "copy",
 }
 # The kinds that a reader of `cloud_capture` gives, by provider.
 READ = {"codex": "history", "claude": "copy"}
@@ -43,8 +44,13 @@ REASONS = {
     "went_on": "The session went on since.",
     "rendered": "Only an export as text is kept, which can lack the tool calls.",
     "own_turns": "Only turns that AgentCTL followed are kept.",
+    "copied": "A copy by Claude's client can lack messages without saying so.",
+    "compacted": "Every copy starts at a compaction, without what was summarized.",
+    "messages_missing": "Of the confirmed messages, {absent} are in no copy.",
+    "mid_turn": "The last copy ends within a turn.",
     "followed": "Its client still follows the first turn.",
     "not_read": "It was not read yet.",
+    "not_searched": "The local copies were not all looked at yet.",
     "reader_off": "This machine has no log of it, and no reader for this provider "
     "is turned on.",
     "not_found": "The provider does not know this session.",
@@ -52,7 +58,12 @@ REASONS = {
 }
 
 # What each kind of log lacks from the start, the best kind first.
-LACKS = {"history": [], "export": ["rendered"], "stream": ["own_turns"]}
+LACKS = {
+    "history": [],
+    "export": ["rendered"],
+    "stream": ["own_turns"],
+    "copy": ["copied"],
+}
 
 Session = Mapping[str, Any]
 
@@ -66,6 +77,8 @@ class Progress:
     # By provider and session ID: `logs`, `gaps`, the last `read`, `again_at`, and
     # `passed_at` for one that made its reader stop.
     sessions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # When all local copies of Claude sessions were last looked at.
+    searched_at: str | None = None
 
 
 def name(provider: str, session: str) -> str:
@@ -90,7 +103,9 @@ def save(config: Config, progress: Progress) -> None:
 
 def write(config: Config, file: str, value: Mapping[str, Any]) -> None:
     raw = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
-    atomic_publish(private(folder(config)) / file, raw + b"\n", fsync=True)
+    path = private(folder(config)) / file
+    if not path.exists() or path.read_bytes() != raw + b"\n":
+        atomic_publish(path, raw + b"\n", fsync=True)
 
 
 def kept(descriptions: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -98,11 +113,16 @@ def kept(descriptions: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]
     found: dict[str, dict[str, Any]] = {}
     for about in descriptions:
         if kind := KINDS.get(about.get("method")):
+            before = found.get(kind, {"count": 0, "compacted": True})
+            start = (about.get("completeness") or {}).get("start")
             found[kind] = {
                 "at": about["retrieved_at"],
                 "running": about.get("running") is True,
-                "count": found.get(kind, {"count": 0})["count"] + 1,
+                "count": before["count"] + 1,
             }
+            if kind == "copy":
+                compacted = before["compacted"] and start == "missing"
+                found[kind]["compacted"] = compacted
     return found
 
 
@@ -112,6 +132,7 @@ class Look:
 
     at: datetime
     running: bool
+    last: datetime | None = None  # the newest entry in it, if that is known
 
 
 def looked(provider: str, known: Mapping[str, Any]) -> Look | None:
@@ -123,12 +144,14 @@ def looked(provider: str, known: Mapping[str, Any]) -> Look | None:
     if newest is None:
         return None
     # A description has whole seconds only, so it can be that much newer.
-    look = Look(parse_stamp(newest["at"]) + timedelta(seconds=1), newest["running"])
+    at, running = parse_stamp(newest["at"]) + timedelta(seconds=1), newest["running"]
     if read and not read["reason"]:
-        at = parse_stamp(read["at"])
-        if at + timedelta(seconds=1) >= look.at:
-            return Look(at, read["running"])
-    return look
+        done = parse_stamp(read["at"])
+        if done + timedelta(seconds=1) >= at:
+            at, running = done, read["running"]
+    if provider == "claude":  # only the copy itself can say it
+        running = newest.get("ended") is False
+    return Look(at, running, parse_stamp(newest.get("last")))
 
 
 def stirred(session: Session) -> datetime | None:
@@ -166,17 +189,24 @@ def standing(session: Session, progress: Progress | None) -> dict[str, Any] | No
     logs, read = known.get("logs", {}), known.get("read") or {}
     trouble, look = read.get("reason"), looked(provider, known)
     state, as_of, reasons = "missing", None, []
+    absent = logs.get("copy", {}).get("absent")
     if kind := next((one for one in LACKS if one in logs), None):
+        newest = logs[kind]
         reasons += LACKS[kind]
+        if newest.get("compacted"):
+            reasons.append("compacted")
+        if kind == "copy" and absent:
+            reasons.append("messages_missing")
         if look is None:
-            newest = logs[kind]
             look = Look(parse_stamp(newest["at"]), newest["running"])
         if look.running:
-            reasons.append("was_running")
+            reasons.append("mid_turn" if kind == "copy" else "was_running")
         if (last := stirred(session)) and last > look.at:
             reasons.append("went_on")
         as_of = look.at.isoformat(timespec="milliseconds")
         state = "partial" if reasons else "captured"
+    elif provider == "claude" and not progress.searched_at:
+        reasons.append("not_searched")
     elif trouble:
         reasons.append(trouble)
     elif followed(session):
@@ -189,7 +219,8 @@ def standing(session: Session, progress: Progress | None) -> dict[str, Any] | No
         "state": state,
         "reasons": reasons,
         "as_of": as_of,
-        "text": " ".join(map(said, reasons)) or "Its whole stored history is kept.",
+        "text": " ".join(said(one, absent) for one in reasons)
+        or "Its whole stored history is kept.",
         "gaps": known.get("gaps", []),
         "tried_at": read.get("at"),
         "trouble": trouble,
@@ -197,8 +228,11 @@ def standing(session: Session, progress: Progress | None) -> dict[str, Any] | No
     }
 
 
-def said(reason: str) -> str:
-    return REASONS.get(reason) or f"It could not be read: {reason.replace('_', ' ')}."
+def said(reason: str, absent: int | None = None) -> str:
+    text = REASONS.get(reason)
+    if text is None:
+        return f"It could not be read: {reason.replace('_', ' ')}."
+    return text.replace("{absent}", str(absent))
 
 
 def reader_text(reader: Mapping[str, Any], now: datetime) -> str:

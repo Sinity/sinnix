@@ -43,6 +43,9 @@ class CloudLogs:
     sessions: Path
     snapshots: Path
     claude_projects: Path
+    # Where clones were or are made to copy a Claude session. Only the history of
+    # these is searched, because the whole one is very large.
+    claude_clones: tuple[Path, ...] = ()
     # What the operator collected before: confirmed messages, threads that Codex
     # exported, and typed histories with the undecoded tool records of each.
     submissions: Path | None = None
@@ -57,7 +60,13 @@ class CloudLogs:
 def _cloud_logs() -> CloudLogs:
     shared = _state_home() / "polylogue" / "cloud"
     claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    return CloudLogs(shared / "sessions", shared / "snapshots", claude / "projects")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    return CloudLogs(
+        shared / "sessions",
+        shared / "snapshots",
+        claude / "projects",
+        (Path(runtime),) if runtime else (),
+    )
 
 
 @dataclass(frozen=True)
@@ -262,11 +271,15 @@ def _cloud(value: Any) -> CloudLogs:
     if unknown := set(value) - {one.name for one in fields(CloudLogs)}:
         raise ConfigError(f"cloud: unknown field(s): {', '.join(sorted(unknown))}")
     given = {name: one for name, one in value.items() if one is not None}
-    teleport = given.pop("teleport", False)
-    if not isinstance(teleport, bool):
+    found: dict[str, Any] = {}
+    if "claude_clones" in given:
+        clones = _paths(given.pop("claude_clones"), "cloud.claude_clones")
+        found["claude_clones"] = clones
+    if not isinstance(teleport := given.pop("teleport", False), bool):
         raise ConfigError("cloud.teleport must be a boolean")
-    paths = {name: _path(one, f"cloud.{name}", Path()) for name, one in given.items()}
-    return replace(_cloud_logs(), teleport=teleport, **paths)
+    for name, one in given.items():
+        found[name] = _path(one, f"cloud.{name}", Path())
+    return replace(_cloud_logs(), teleport=teleport, **found)
 
 
 def load_config(path: Path | None = None) -> Config:

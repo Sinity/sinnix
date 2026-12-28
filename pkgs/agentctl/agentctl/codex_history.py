@@ -91,6 +91,16 @@ def typed(raw: bytes) -> History:
         raise ValueError("not a typed history") from error
 
 
+def user_messages(raw: bytes) -> list[str]:
+    """The text of each user message in a typed history, in its order."""
+    items = [one["item"] for one in json.loads(raw)["items"]]
+    return [
+        "\n".join(part["text"] for part in item["content"] if "text" in part)
+        for item in items
+        if item["type"] == "user"
+    ]
+
+
 def _entry(one: dict[str, Any]) -> Entry:
     item, category = one["item"], one.get("unsupported_category")
     kind = _text(item["type"])

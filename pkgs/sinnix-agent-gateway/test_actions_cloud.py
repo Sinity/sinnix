@@ -95,6 +95,7 @@ def test_a_session_says_whether_its_conversation_is_kept_here(server):
             },
         },
         sessions={f"codex/{THREAD}": {"logs": {"history": log}}},
+        searched_at="2026-01-05T10:31:00.000+00:00",
     )
     cloud_progress.save(server.runtime.jobs.config, progress)
     found = ok(server, "cloud.list", {})
