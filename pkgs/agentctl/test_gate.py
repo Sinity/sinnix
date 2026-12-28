@@ -212,6 +212,28 @@ def test_verdict_requires_matching_unit_and_result(
     assert gate.run(config, project, identity, config.state_dir)["outcome"] == expected
 
 
+def test_a_refused_check_is_not_a_result(config, proposal, monkeypatch):
+    """The compile turn never came: the queue may ask again, and nothing says failed."""
+    started = []
+    monkeypatch.setattr(
+        gate.launch,
+        "enqueue",
+        lambda *a, **kw: started.append(1) or {"task_id": 1, "job_id": "fixture"},
+    )
+    job = {"phase": "refused", "outcome": {"outcome": "refused", "exit_code": None}}
+    monkeypatch.setattr(
+        gate.job_queries,
+        "observe_wait",
+        lambda *a, **kw: SimpleNamespace(task=None, job=job),
+    )
+    monkeypatch.setattr(gate.job_queries, "result_view", lambda *a: {"value": None})
+    for _ in range(2):
+        report = gate.check(config, proposal)
+        assert (report["outcome"], report["verified"]) == ("incomplete", False)
+    assert len(started) == 2
+    assert not list((config.state_dir / "gates").rglob("receipt*"))
+
+
 @pytest.mark.parametrize(
     "alone,at_base,code,passed_alone,preexisting",
     [

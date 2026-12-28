@@ -49,6 +49,7 @@ class Config:
     inherited_environment: Mapping[str, str] = field(default_factory=dict)
     # project id -> operation name -> this host's settings for it.
     operations: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    turns: Mapping[tuple[str, str], OperationTurn] = field(default_factory=dict)
 
     @property
     def inputs_dir(self) -> Path:
@@ -124,11 +125,24 @@ def _pools(value: Any) -> tuple[dict[str, int], dict[str, str], frozenset[str]]:
     return parsed, roles, frozenset(k for k, v in value.items() if v.get("disposable"))
 
 
+# When an operation that declares `turn` takes it: always, only on a snapshot,
+# or only when the caller asks. A job can always ask (`job start --turn`).
+TURN_FOR = ("always", "snapshot", "request")
+REQUESTED_TURN = 9.0
+
+
+@dataclass(frozen=True)
+class OperationTurn:
+    memory_gib: float
+    when: str
+
+
 def _operation_settings(
     value: Any, pools: Mapping[str, int]
-) -> dict[str, dict[str, str]]:
+) -> tuple[dict[str, dict[str, str]], dict[tuple[str, str], OperationTurn]]:
+    turns: dict[tuple[str, str], OperationTurn] = {}
     if value is None:
-        return {}
+        return {}, turns
     if not isinstance(value, Mapping):
         raise ConfigError("operations must map project ids to their operations")
     parsed: dict[str, dict[str, str]] = {}
@@ -144,7 +158,7 @@ def _operation_settings(
                 raise ConfigError(f"{where} is not an operation name")
             if not isinstance(settings, Mapping):
                 raise ConfigError(f"{where} must be an object")
-            unknown = set(settings) - {"pool"}
+            unknown = set(settings) - {"pool", "turn", "turnFor"}
             if unknown:
                 raise ConfigError(
                     f"{where} declares unknown field(s): " + ", ".join(sorted(unknown))
@@ -157,12 +171,40 @@ def _operation_settings(
             ):
                 raise ConfigError(f"{where}.pool must name a declared pool")
             rows[name] = pool
+            if (need := settings.get("turn")) is not None:
+                when = settings.get("turnFor", "always")
+                if (
+                    not isinstance(need, (int, float))
+                    or isinstance(need, bool)
+                    or need <= 0
+                    or when not in TURN_FOR
+                ):
+                    raise ConfigError(f"{where}.turn must be GiB, for {TURN_FOR}")
+                # A job waiting for the turn keeps its queue slot. The holder
+                # could then wait for a slot that only opens after it.
+                if pools.get(pool, 0) != 0:
+                    raise ConfigError(f"{where}.turn needs a pool without a limit")
+                turns[project_id, name] = OperationTurn(float(need), when)
         parsed[project_id] = rows
-    return parsed
+    return parsed, turns
 
 
 def operation_pool(config: Config, project_id: str, name: str) -> str:
     return config.operations.get(project_id, {}).get(name, "disposable")
+
+
+def turn_memory(
+    config: Config, project_id: str, name: str, *, snapshot: bool, requested: bool
+) -> float | None:
+    """GiB the job wants free when it takes the compile turn (turn.py), or None."""
+    declared = config.turns.get((project_id, name))
+    if requested:
+        return declared.memory_gib if declared else REQUESTED_TURN
+    if declared and (
+        declared.when == "always" or (declared.when == "snapshot" and snapshot)
+    ):
+        return declared.memory_gib
+    return None
 
 
 def _test_tmpfs(value):
@@ -253,6 +295,7 @@ def load_config(path: Path | None = None) -> Config:
     ):
         raise ConfigError("inherited_environment must map variable names to strings")
     pools, pool_measurement, _disposable = _pools(raw.get("pools"))
+    operations, turns = _operation_settings(raw.get("operations"), pools)
     return replace(
         config,
         config_path=location,
@@ -264,7 +307,8 @@ def load_config(path: Path | None = None) -> Config:
         pools=pools,
         pool_measurement=pool_measurement,
         inherited_environment=dict(inherited_environment),
-        operations=_operation_settings(raw.get("operations"), pools),
+        operations=operations,
+        turns=turns,
     )
 
 

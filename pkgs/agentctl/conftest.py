@@ -53,7 +53,14 @@ CHILD_ENVIRONMENT = frozenset(
         "NIX_SSL_CERT_FILE",
     }
 )
-CHILD_ENVIRONMENT_PREFIXES = ("AGENTCTL_", "SINNIX_", "GIT_", "PUEUE_", "CARGO_")
+CHILD_ENVIRONMENT_PREFIXES = (
+    "AGENTCTL_",
+    "SINNIX_",
+    "GIT_",
+    "PUEUE_",
+    "CARGO_",
+    "MEMORY_DOOR_",
+)
 
 
 def child_environment(**extra: str) -> dict[str, str]:
@@ -86,6 +93,9 @@ def _private_measurement_lock(
     (directory / "fixture.json").write_text("{}")
     monkeypatch.setenv("AGENTCTL_CONFIG", str(directory / "fixture.json"))
     monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(directory))
+    # The compile turn as well: this suite can itself run inside one.
+    monkeypatch.setenv("MEMORY_DOOR_DIR", str(directory / "turn"))
+    monkeypatch.delenv("AGENTCTL_TURN", raising=False)
 
 
 @dataclass

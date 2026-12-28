@@ -42,7 +42,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -52,7 +52,7 @@ from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
-from . import artifacts, assignments, exclusion, pueue, resources, snapshots
+from . import artifacts, assignments, exclusion, pueue, resources, snapshots, turn
 from .config import load_config
 from .launch_input import (
     SWAP_PROPERTY,
@@ -1019,13 +1019,22 @@ class _Admission:
     nested: bool
     admitted: bool
     exclusion_seconds: float
+    turn_seconds: float = 0.0
+    # The mark for the job's command: this job's turn, or the one it is inside.
+    mark: str | None = None
+    refusal: str | None = None
 
 
 @contextmanager
 def _admit(
     launch: Mapping[str, Any], marker: Path, waiting: exclusion.WaitingState
 ) -> Iterator[_Admission]:
-    """Hold this job's side of the measurement lock.
+    """Hold this job's side of the measurement lock, and its compile turn.
+
+    A job with `turn_gib` waits for the turn (turn.py) first and then takes
+    the measurement lock only if it is free. Otherwise it gives the turn back
+    and queues again once the measurement is over: a measurement waits for
+    every share, so nobody may wait for either lock while holding the other.
 
     Everything from the wrapper's start until the command starts counts as
     admission, including the checkout taken afterwards. Memory is not
@@ -1063,18 +1072,72 @@ def _admit(
         # Job views show it as waiting, for this, until the command starts.
         waiting.set(text.removeprefix("agentctl: "))
 
-    lock_start = time.monotonic()
-    with exclusion.held(
-        role,
-        cancelled=lambda: _marker_targets(marker, launch["attempt"]),
-        announce=announce,
-        nested=nested,
-        drain_seconds=lambda: _running_work_drains_in(config),
-        expected_seconds=expected_seconds,
-    ) as admitted:
-        yield _Admission(
-            start, role, nested, bool(admitted), time.monotonic() - lock_start
+    def cancelled() -> bool:
+        return _marker_targets(marker, launch["attempt"])
+
+    def share(**options: Any):
+        return exclusion.held(
+            role,
+            cancelled=cancelled,
+            announce=announce,
+            nested=nested,
+            drain_seconds=lambda: _running_work_drains_in(config),
+            expected_seconds=expected_seconds,
+            **options,
         )
+
+    mark = launch.get("inside_turn")
+    sharing = 0.0
+    if not (need := launch.get("turn_gib")):
+        lock_start = time.monotonic()
+        with share() as admitted:
+            sharing = time.monotonic() - lock_start
+            yield _Admission(start, role, nested, bool(admitted), sharing, mark=mark)
+        return
+    lock_start = time.monotonic()
+
+    def admission(admitted: bool, **options: Any) -> _Admission:
+        spent = time.monotonic() - lock_start - sharing
+        return _Admission(start, role, nested, admitted, sharing, spent, **options)
+
+    label = f"{launch['project_id']}:{launch['operation']}"
+    if (task := os.environ.get("PUEUE_ID", "")).isdecimal():
+        label += f" #{task}"
+    with ExitStack() as stack:
+        while True:
+            attempt = ExitStack()
+            try:
+                held = attempt.enter_context(
+                    turn.held(
+                        need,
+                        label,
+                        parent=mark,
+                        line=turn.workload(
+                            launch["operation"], launch.get("turn_line", "")
+                        ),
+                        cancelled=cancelled,
+                        announce=lambda text: announce(f"agentctl: {text}\n"),
+                        stuck_seconds=turn.STUCK_SECONDS,
+                    )
+                )
+            except turn.Stuck as error:
+                yield admission(False, refusal=f"not started: {error}")
+                return
+            if held is None:
+                attempt.close()
+                yield admission(False)
+                return
+            if attempt.enter_context(share(wait=False)):
+                stack.push(attempt)
+                yield admission(True, mark=held.mark)
+                return
+            attempt.close()
+            share_start = time.monotonic()
+            with share() as admitted:
+                sharing += time.monotonic() - share_start
+            if not admitted:
+                yield admission(False)
+                return
 
 
 @contextmanager
@@ -1207,6 +1270,8 @@ def _run(
                 error = scratch_owner.release_unit()
                 if error is not None:
                     return refused(f"could not stop previous unit {unit}", error=error)
+    if admission.refusal:
+        return refused(admission.refusal)
     if launch.get("source_error"):
         return refused(
             f"could not check out the source snapshot: {launch['source_error']}"
@@ -1329,6 +1394,8 @@ def _run(
     pressure = _pressure()
     if role == exclusion.YIELDS:
         environment[exclusion.SHARE_VARIABLE] = "1"
+    if admission.mark:
+        environment[turn.VARIABLE] = admission.mark
     with (
         # Unbuffered: a line the disk refuses must not fail again at the close.
         open(log_path, "ab", buffering=0) as log,
@@ -1442,8 +1509,9 @@ def _run(
         admission_seconds = time.monotonic() - admission_start
     record["admission_seconds"] = round(admission_seconds, 6)
     record["exclusion_seconds"] = round(admission.exclusion_seconds, 6)
+    record["turn_seconds"] = round(admission.turn_seconds, 6)
     record["preparation_seconds"] = round(
-        admission_seconds - admission.exclusion_seconds, 6
+        admission_seconds - admission.exclusion_seconds - admission.turn_seconds, 6
     )
     record["measurement_role"] = role
     record["host_stall_usec"] = {

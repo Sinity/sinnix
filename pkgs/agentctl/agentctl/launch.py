@@ -25,8 +25,17 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 
 from sinnix_lib.atomic import atomic_publish
 
-from . import artifacts, exclusion, gitcmd, job_queries, pueue, retention, snapshots
-from .config import Config, operation_pool
+from . import (
+    artifacts,
+    exclusion,
+    gitcmd,
+    job_queries,
+    pueue,
+    retention,
+    snapshots,
+    turn,
+)
+from .config import Config, operation_pool, turn_memory
 from .launch_input import (
     QueueInputError,
     invocation_unit_limits,
@@ -303,6 +312,8 @@ def enqueue(
     retry_after_reboot: bool = False,
     singleton: bool = False,
     assignments: Sequence[str] = (),
+    turn_gib: float | None = None,
+    turn_line: str | None = None,
 ) -> dict[str, Any]:
     """Write the launch input, add the pueue task, return the job view.
 
@@ -348,6 +359,15 @@ def enqueue(
     # Started from a job that holds the measurement share (exclusion.py).
     if os.environ.get(exclusion.SHARE_VARIABLE) == "1":
         launch["inside_measure_share"] = True
+    # Recorded now, so a job queued by an older version keeps its behaviour.
+    if turn_gib is not None:
+        launch["turn_gib"] = turn_gib
+        if turn_line is not None:
+            launch["turn_line"] = turn_line
+    # Started from inside a held turn (turn.py), whether or not this job takes
+    # a turn: what it starts in its place must find the mark.
+    if mark := os.environ.get(turn.VARIABLE):
+        launch["inside_turn"] = mark
     if announce:
         launch["announce"] = True
         if (revision := _revision(working_directory)) is not None:
@@ -495,6 +515,21 @@ CALLER_SESSION_VARIABLES = (
     ("claude", "CLAUDE_CODE_SESSION_ID"),
     ("codex", "CODEX_THREAD_ID"),
 )
+
+
+def _checks_landing(operation: str, arguments: Sequence[str]) -> bool:
+    """Whether this is the landing queue's own check of a group's prefixes.
+
+    After `gate_check` the queue starts this second compiling job as an `exec`
+    of its own xtask (devkit, land/prefix.rs). It belongs to the same landing.
+    """
+    return (
+        operation == "exec"
+        and len(arguments) > 3
+        and Path(arguments[0]).is_absolute()
+        and Path(arguments[0]).name == "xtask"
+        and list(arguments[1:3]) == ["land", "--prefixes"]
+    )
 
 
 def caller_from_environment(
@@ -663,6 +698,7 @@ def start_operation(
     unit_limits: Sequence[str] = (),
     if_idle: bool = False,
     snapshot: bool = False,
+    take_turn: bool = False,
 ) -> dict[str, Any]:
     """Launch an operation; an idempotency key makes a repeated launch return the same job.
 
@@ -680,7 +716,8 @@ def start_operation(
     priority: within its pool a higher one starts first.
     `unit_limits` adds or lowers memory ceilings for this invocation.
     `snapshot` runs it on a recorded copy of the working copy (snapshots.py),
-    as `source = "snapshot"` on the operation does.
+    as `source = "snapshot"` on the operation does. `take_turn` makes it take
+    the compile turn (turn.py) even if its declaration does not.
     """
     try:
         limits = invocation_unit_limits(operation.unit_properties, unit_limits)
@@ -694,6 +731,14 @@ def start_operation(
                 raise job_queries.JobError("no exclusive measurement pool configured")
             if os.environ.get("AGENTCTL_MEASURE_SHARE"):
                 raise job_queries.JobError("cannot drain a parent job holding a share")
+            if turn.alive(os.environ.get(turn.VARIABLE)):
+                # Work it waits for can itself be waiting for this turn.
+                raise job_queries.JobError(
+                    "a controlled measurement cannot start inside a held compile "
+                    "turn; start it on its own, it already keeps builds out"
+                )
+            if take_turn:
+                raise job_queries.JobError("a controlled measurement takes no turn")
         elif timing != "explore":
             raise job_queries.JobError("unknown timing mode")
     if snapshot:
@@ -717,6 +762,7 @@ def start_operation(
                 fresh=fresh,
                 priority=priority,
                 assignments=assignments,
+                take_turn=take_turn,
             )
 
     if idempotency_key is None:
@@ -808,6 +854,7 @@ def _start_operation(
     fresh: bool = False,
     priority: int = 0,
     assignments: Sequence[str] = (),
+    take_turn: bool = False,
 ) -> dict[str, Any]:
     working_directory = (workspace or project.root).resolve()
     if operation.arguments == "required" and not any(
@@ -915,6 +962,16 @@ def _start_operation(
         retry_after_reboot=operation.retry_after_reboot,
         singleton=operation.singleton,
         assignments=assignments,
+        turn_gib=None
+        if timing == "controlled"
+        else turn_memory(
+            config,
+            project.project_id,
+            operation.name,
+            snapshot=source_snapshot is not None,
+            requested=take_turn,
+        ),
+        turn_line="landing" if _checks_landing(operation.name, extra_argv) else None,
     )
     if tree_receipt is not None:
         started["tree_receipt"] = tree_receipt

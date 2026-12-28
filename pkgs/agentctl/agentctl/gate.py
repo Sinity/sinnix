@@ -14,6 +14,7 @@ from pathlib import Path
 from sinnix_lib.atomic import atomic_publish
 
 from . import gitcmd, job_queries, launch
+from .config import turn_memory
 
 NAMESPACE = "agentctl-committed-check-v2"
 PROJECTS = {"polylogue", "sinex", "polylogue_sinex_common"}
@@ -205,6 +206,9 @@ def run(config, project, expected, directory):
         environment=env,
         binding={"gate_commit": expected["commit"], "gate_base": expected["base"]},
         unit_properties=[f"InaccessiblePaths={config.state_dir.resolve() / 'signing'}"],
+        turn_gib=turn_memory(
+            config, project.project_id, "gate_check", snapshot=False, requested=False
+        ),
     )
     task = started["task_id"]
     observed = job_queries.observe_wait(task, job_id=started["job_id"], config=config)

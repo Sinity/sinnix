@@ -24,6 +24,9 @@ let
   stateDir = "${config.sinnix.paths.stateRoot}/agentctl";
   devloopDir = "${config.sinnix.paths.stateRoot}/devloop";
   eventSpool = "${stateDir}/events.jsonl";
+  # Free memory before a compiling job starts. Merge checks peaked at 10.5 GiB,
+  # most builds stay below 9.
+  compileGiB = 9;
 in
 mkServiceModule {
   name = "agentctl";
@@ -95,11 +98,12 @@ mkServiceModule {
         parallel = 0;
         disposable = true;
       };
-      # Polylogue and Sinex checks peaked at 7.5 and 8.7 GiB. Together
-      # they can consume half the host before counting the desktop and
-      # other builds. Queue these non-disposable checks across products.
+      # Merge checks and system builds, which pressure relief leaves alone.
+      # They peak at 7.5 to 10.5 GiB and run one at a time through the
+      # compile turn. A width here would let a job that waits for the turn
+      # keep the slot that the turn's holder needs.
       gate = {
-        parallel = 1;
+        parallel = 0;
         disposable = false;
       };
       measurement = {
@@ -119,30 +123,107 @@ mkServiceModule {
     type = lib.types.attrsOf (
       lib.types.attrsOf (
         lib.types.submodule {
-          options.pool = lib.mkOption {
-            type = lib.types.str;
-            description = "Queue role for this operation.";
+          options = {
+            pool = lib.mkOption {
+              type = lib.types.str;
+              default = "disposable";
+              description = "Queue role for this operation.";
+            };
+            turn = lib.mkOption {
+              type = lib.types.nullOr lib.types.ints.positive;
+              default = null;
+              description = ''
+                Take the compile turn (pkgs/agentctl/agentctl/turn.py) for the
+                whole run and start once this many GiB of memory are free.
+                For operations that compile. Their pool must have no width
+                limit, because a job keeps its slot while it waits.
+              '';
+            };
+            turnFor = lib.mkOption {
+              type = lib.types.enum [
+                "always"
+                "snapshot"
+                "request"
+              ];
+              default = "always";
+              description = ''
+                Which jobs of an operation with `turn` take it: every one, only
+                those started with --snapshot, or only those started with
+                --turn. For operations that can be a server or run for hours.
+              '';
+            };
           };
         }
       )
     );
     default =
-      lib.genAttrs [ "polylogue" "sinex" "polylogue_sinex_common" ] (_: {
-        land_queue.pool = "service";
-        codex.pool = "codex";
-      })
+      lib.genAttrs [ "polylogue" "sinex" "polylogue_sinex_common" ] (
+        _:
+        {
+          land_queue.pool = "service";
+          codex.pool = "codex";
+          gate_check = {
+            pool = "gate";
+            turn = compileGiB;
+          };
+          exec = {
+            turn = compileGiB;
+            turnFor = "snapshot";
+          };
+          fuzz = {
+            turn = compileGiB;
+            turnFor = "request";
+          };
+        }
+        //
+          lib.genAttrs
+            [
+              "build"
+              "check"
+              "compile"
+              "coverage"
+              "focused"
+              "gen"
+              "gen_check"
+              "lint"
+              "package"
+              "scenarios"
+              "test"
+              "vm"
+            ]
+            (_: {
+              turn = compileGiB;
+            })
+      )
       // {
         sinnix = {
           switch.pool = "activation";
           boot.pool = "activation";
-          build_system.pool = "activation";
+          # Not in the activation pool: a build that waits for the turn must
+          # not hold up a switch.
+          build_system = {
+            pool = "gate";
+            turn = compileGiB;
+          };
           backup_drain.pool = "service";
           verify_agent_assignments.pool = "codex";
           codex.pool = "codex";
           agy.pool = "codex";
-        };
+        }
+        //
+          lib.genAttrs
+            [
+              "check"
+              "check_all"
+              "check_focused"
+              "check_heavy"
+              "check_master"
+            ]
+            (_: {
+              turn = compileGiB;
+            });
       };
-    description = "Project operations that require a non-default queue role.";
+    description = "Project operations with a non-default queue role or the compile turn.";
   };
 
   # No runtime surface: the queue is pueued (declared by the CLI feature,
@@ -214,6 +295,20 @@ mkServiceModule {
             lib.attrValues cfg.operations
           )
         )
+      );
+      # AgentCTL refuses such a configuration too, but only when it reads it.
+      limitedTurns = lib.concatLists (
+        lib.mapAttrsToList (
+          project: operations:
+          lib.concatLists (
+            lib.mapAttrsToList (
+              name: settings:
+              lib.optional (
+                settings.turn != null && (cfg.pools.${settings.pool}.parallel or 0) != 0
+              ) "${project}.${name}"
+            ) operations
+          )
+        ) cfg.operations
       );
       unknownProjects = lib.filter (project: !(config.sinnix.projects.entries ? ${project})) (
         lib.attrNames cfg.operations
@@ -374,6 +469,10 @@ mkServiceModule {
           {
             assertion = undeclaredPools == [ ];
             message = "sinnix.services.agentctl.operations names undeclared pools: ${lib.concatStringsSep ", " undeclaredPools}";
+          }
+          {
+            assertion = limitedTurns == [ ];
+            message = "sinnix.services.agentctl.operations takes the compile turn in a pool with a width limit: ${lib.concatStringsSep ", " limitedTurns}";
           }
           {
             assertion = unknownProjects == [ ];

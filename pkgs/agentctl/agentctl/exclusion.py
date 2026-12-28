@@ -60,6 +60,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator
 
+from . import turn
+
 MEASUREMENT_WAIT = "waiting for a measurement to finish"
 EXCLUSIVE = "exclusive"
 YIELDS = "yields"
@@ -181,6 +183,8 @@ def waiting_for(launch_input: str | os.PathLike) -> str | None:
             if _try(handle.fileno(), fcntl.LOCK_SH):
                 return None  # its wrapper has exited
             reason = handle.read().strip()
+            if reason.startswith(turn.WAITING):
+                return turn.waiting_text()  # the holder can have changed
             if reason == MEASUREMENT_WAIT:
                 # The gate can also be held during a drain, when no
                 # measurement owns the main lock. Never infer one from a pool.
@@ -206,6 +210,7 @@ def held(
     drain_seconds: Callable[[], float | None] = lambda: 0.0,
     recheck_seconds: float = GATE_RECHECK_SECONDS,
     expected_seconds: Callable[[], float] = lambda: 0,
+    wait: bool = True,
 ) -> Iterator[bool]:
     """Hold the role's side of the measurement lock; yield False if cancelled first.
 
@@ -213,6 +218,7 @@ def held(
     work will drain (None: not within the horizon); until then it takes the main lock only when nothing holds it.
     A waiting job asks `expected_seconds()` (its median runtime, 0 when
     unknown) once, for its ticket; a job admitted at once never does.
+    Without `wait` it also yields False when the lock is not free now.
     """
     if role not in (EXCLUSIVE, YIELDS):
         yield True
@@ -280,6 +286,9 @@ def held(
             if acquired:
                 fcntl.flock(gate, fcntl.LOCK_UN)
                 break
+            if not wait:
+                yield False
+                return
             if not measuring:
                 fcntl.flock(gate, fcntl.LOCK_UN)
                 if mine is None and not nested:

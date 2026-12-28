@@ -297,10 +297,10 @@ so a kernel OOM kills the whole job. A user-requested or pressure-driven
 
 ## Job memory
 
-AgentCTL keeps no memory budget and makes no memory admission decision.
-The Lean and research operations start through `scripts/memory-door`, which
-holds one turn until the foreground command finishes. Call it once at the
-outer boundary of heavy work. Research (Lean and Left to Solve), merge
+AgentCTL keeps no memory budget. Operations that compile share one
+[turn](agentctl.md#compile-turn) with the Lean and research operations, which
+start through `scripts/memory-door`. The holder keeps it until its command
+finishes. Research (Lean and Left to Solve), merge
 checks and other builds take turns in that order, skipping empty lines.
 Only one waiter per line competes for the host lock. A standalone queue
 running a merge check sets `MEMORY_DOOR_CLASS=landing` on that invocation.
@@ -308,7 +308,7 @@ The rotation shares starts, so a long command still runs to completion.
 A compiler can peak minutes after startup,
 so a delay between starts still lets peaks overlap. The next command checks
 available memory and pressure after acquiring the turn. Ordinary shells and
-commands outside this gate remain independent. On 27 December 2026 jobs
+other operations remain independent. On 27 December 2026 jobs
 of 4 to 8 GiB each started together, the host reread about 1 GB/s of evicted
 files and pressure relief stopped 52 groups in six hours.
 Declared pool widths bound how many jobs run at once; the kernel OOM killer

@@ -301,6 +301,7 @@ in
       agentResourcePolicy =
         let
           declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
+          declaredOperations = agentToolsRuntimeConfig.sinnix.services.agentctl.operations;
           host = inputs.self.nixosConfigurations.sinnix-prime.config;
           configFile = host.environment.etc."sinnix/agentctl.json".source;
           queueDaemon = hm.systemd.user.services.pueued;
@@ -321,16 +322,25 @@ in
         assert lib.assertMsg (
           declaredPools.disposable.disposable && !declaredPools.codex.disposable
         ) "the gateway shell.run groups must be declared agentctl pools";
+        # The compile turn serializes them. The pool has no width, because a
+        # job that waits for the turn keeps its slot.
         assert lib.assertMsg (
-          declaredPools.gate.parallel == 1
-          && !declaredPools.gate.disposable
+          lib.all (project: declaredOperations.${project}.gate_check.turn != null) [
+            "polylogue"
+            "sinex"
+            "polylogue_sinex_common"
+          ]
+          && declaredOperations.sinnix.build_system.turn != null
+        ) "merge checks and system builds take the compile turn";
+        assert lib.assertMsg (
+          !declaredPools.gate.disposable
           && declaredPools.gate.measurement == "yields"
           && declaredPools.codex.measurement == "independent"
           && declaredPools.measurement.measurement == "exclusive"
-        ) "serialize merge checks and keep controllers responsive during timing runs";
+        ) "keep merge checks from pressure relief and controllers responsive during timing runs";
         assert lib.assertMsg (
           declaredPools.measurement.parallel == 1 && declaredPools.activation.parallel == 1
-        ) "measurements and system builds each run one at a time";
+        ) "measurements and activations each run one at a time";
         pkgs.runCommand "sinnix-agent-resource-policy-check" { } ''
           # Resolve defaults through the same code as job start and project get.
           export AGENTCTL_CONFIG=${configFile}

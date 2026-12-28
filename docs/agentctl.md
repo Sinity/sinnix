@@ -147,11 +147,12 @@ For Polylogue, Sinex and their common repository, devkit-land calls
 `agentctl gate check --project CHECKOUT --commit FULL_SHA --base TIP --json`.
 Use a registered project ID or a linked checkout. The proposal may be an
 unreferenced commit. Submit ready heads without arranging time slots.
-The landing services can enqueue checks concurrently. Pueue runs one
-`gate_check` across the three repositories at a time. Polylogue and Sinex
-peaked at 7.5 and 8.7 GiB respectively. Together they would use over half
-of the 31 GiB workstation. The pool is not
-disposable, so pressure relief and F9 never fail a queue by killing its check.
+The landing services can enqueue checks concurrently. One `gate_check` runs at
+a time across the three repositories, through the [compile turn](#compile-turn).
+Checks have peaked at 7.5 to 10.5 GiB, so two would use over half of the 31 GiB
+workstation. The queue itself holds no turn while it polls. Whoever sets a pull
+request ready for a queue that someone else runs must not hold the turn while
+waiting for its check. The pool is not disposable, so pressure relief and F9 never fail a queue by killing its check.
 The check clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
 locked xtask check in `nix develop` with lock updates disabled and a fresh
@@ -248,20 +249,20 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 
 ## Verbs
 
-| Verb                                                                                                                   | Does                                                                                                                                                                                                                                                                                                 |
-| ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project list \| get [p] \| operations [p]`                                                                            | the configured descriptors                                                                                                                                                                                                                                                                           |
-| `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--priority N] [--unit-limit NAME=SIZE] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first |
-| `owners [--unowned] [--sizes]`                                                                                         | each entry under `/mnt/nvme-1tb/development/scratch`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                              |
-| `job list [--project p] [--active] [--all]`                                                                            | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
-| `job snapshot [--limit N]`                                                                                             | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
-| `job get \| logs \| result \| cancel \| retry \| wait <id>`                                                            | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
-| `job clean <id> \| --all-terminal`                                                                                     | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; `--archive-records` then archives old records                                                                                                                                                           |
-| `worktree clean [p] (--path P \| --all) [--checkout-only] [--idle-days N]`                                             | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
-| `worktree build-output [--root D] [--expire-idle-days N] [--apply]`                                                    | what each checkout's build output occupies and when it was last used; `--expire-idle-days N` removes it for checkouts that are not live (a dry run without `--apply`)                                                                                                                                |
-| `view [p]`                                                                                                             | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
-| `events tail [--lines N] [--follow] [--project p]`                                                                     | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
-| `pools apply`                                                                                                          | write the declared pool widths into the running pueued                                                                                                                                                                                                                                               |
+| Verb                                                                                                                            | Does                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project list \| get [p] \| operations [p]`                                                                                     | the configured descriptors                                                                                                                                                                                                                                                                           |
+| `job start [p] <op> [--workspace P] [--wait] [--if-idle] [--fresh] [--turn] [--priority N] [--unit-limit NAME=SIZE] [-- args…]` | queue an operation in its pool, label `<p>:<op>`; `--if-idle` skips it while the same label is queued or running; `--fresh` runs a cached operation even when a matching job exists; `--priority` (-100 to 100, default 0) sets this job's pueue priority: within its pool a higher one starts first |
+| `owners [--unowned] [--sizes]`                                                                                                  | each entry under `/mnt/nvme-1tb/development/scratch`, the worktree roots and the compiler cache with the owner that will remove it (job, session, worktree, process, the devshell sweeper), marking those with none; it deletes nothing                                                              |
+| `job list [--project p] [--active] [--all]`                                                                                     | job rows, newest first (40 unless `--all`)                                                                                                                                                                                                                                                           |
+| `job snapshot [--limit N]`                                                                                                      | group state and counts plus bounded job rows, unfinished first                                                                                                                                                                                                                                       |
+| `job get \| logs \| result \| cancel \| retry \| wait <id>`                                                                     | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
+| `job clean <id> \| --all-terminal`                                                                                              | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; `--archive-records` then archives old records                                                                                                                                                           |
+| `worktree clean [p] (--path P \| --all) [--checkout-only] [--idle-days N]`                                                      | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
+| `worktree build-output [--root D] [--expire-idle-days N] [--apply]`                                                             | what each checkout's build output occupies and when it was last used; `--expire-idle-days N` removes it for checkouts that are not live (a dry run without `--apply`)                                                                                                                                |
+| `view [p]`                                                                                                                      | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
+| `events tail [--lines N] [--follow] [--project p]`                                                                              | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
+| `pools apply`                                                                                                                   | write the declared pool widths into the running pueued                                                                                                                                                                                                                                               |
 
 Both wait forms print at most four progress observations, including pressure,
 current memory and elapsed time against this operation's median. The last
@@ -697,8 +698,8 @@ and system builds are excluded. A pueue group the host does not
 declare runs in `agent-ctl-disposable.slice`. pueued and the wrappers are outside `agent.slice`, in
 `pueued.service`.
 
-Each of `gate`, `measurement` and `activation` serializes its own jobs. A width of zero in
-`disposable`, `codex` or `service` lets wrappers start immediately.
+Each of `measurement` and `activation` serializes its own jobs. A width of zero in
+`disposable`, `gate`, `codex` or `service` lets wrappers start immediately.
 AgentCTL does not budget or reserve memory ([job memory](resource-control.md)).
 A job's runtime deadline is only an explicit one: the `timeout_seconds` of
 a caller that sets one (a gateway `shell.run`, an agent run). A declared
@@ -711,6 +712,36 @@ uses the service start time. Until its command starts, a started job shows
 as `waiting` with what it waits for (a measurement or a verification
 checkout). The verdict separates queue and admission
 time from command execution. The deadline starts with the command. An OOM ends the job without a retry.
+
+### Compile turn
+
+One memory-heavy job runs at a time. An operation that declares `turn` in
+`sinnix.services.agentctl.operations` waits for it, whoever started the job, and
+holds it until its command has ended. The value is the free memory in GiB to wait
+for. `scripts/memory-door` uses the same turn for a foreground command
+(`pkgs/agentctl/agentctl/turn.py`). `turnFor` limits it to jobs started with
+`--snapshot` (`exec`) or with `--turn` (`fuzz`), because a live command can be a
+server. `job start --turn` takes it for any operation. `switch` and `boot` never wait
+for it. Commands in a terminal are not covered.
+
+- `job get` shows `waiting for the compile turn` and who holds it. The wait is
+  `turn_seconds` in the outcome. It counts neither towards the runtime nor towards
+  the usual duration.
+- Research, merge checks and other builds wait in separate lines that take
+  turns ([job memory](resource-control.md)). The operation decides the line.
+  The landing queue's own check of a group's prefixes, an `exec`, goes with the
+  merge checks.
+- A job started from inside a held turn recognises it by `AGENTCTL_TURN` and does
+  not queue. Jobs with the same parent still run one after the other. A job that takes no turn, such as a
+  landing queue, passes the mark on.
+- A waiting job keeps its queue slot, so an operation with `turn` must be in a
+  pool without a width limit. The configuration is refused otherwise.
+- A job never waits for the turn while it holds the measurement lock, or the
+  reverse. `--controlled` is refused inside a held turn. It already keeps
+  builds out by itself.
+- A job that one holder has blocked for two hours ends as refused and names it.
+  Such a holder is probably waiting for work that waits for the turn. Lean
+  holders are exempt: they run for hours and start no other jobs.
 
 Each pool declares how it meets a measurement (`measurement`). Every pool
 that uses CPU or the disk `yields`: its wrapper takes a shared lock in

@@ -293,6 +293,12 @@ def _add_start(verbs, output: AddOutput, project_option: AddOutput) -> None:
         "checkout no other writer touches, so editing can continue meanwhile",
     )
     start.add_argument(
+        "--turn",
+        action="store_true",
+        help="wait for the compile turn first, as compiling operations do; "
+        "for a command that needs much memory",
+    )
+    start.add_argument(
         "--if-idle",
         action="store_true",
         help="start nothing while the same operation is queued or running "
@@ -342,6 +348,7 @@ def _start(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         ),
         if_idle=arguments.if_idle,
         snapshot=arguments.snapshot,
+        take_turn=arguments.turn,
     )
     if started.get("skipped"):
         out.write(
