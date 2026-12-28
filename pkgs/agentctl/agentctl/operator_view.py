@@ -154,8 +154,8 @@ FAILED_PHASES = frozenset(
 
 def _time_split(job: Mapping[str, Any]) -> str:
     """Where a finished job's time went: in the queue, waiting in its wrapper
-    for the host (a measurement, a recovery) and running its command. Empty
-    when it only ran."""
+    for the host (the compile turn, a measurement) and running its command,
+    after the wait of the script that started it. Empty when it only ran."""
     outcome = job.get("outcome")
     if not isinstance(outcome, Mapping):
         return ""
@@ -166,9 +166,12 @@ def _time_split(job: Mapping[str, Any]) -> str:
     queued = (started_at - queued_at).total_seconds() if queued_at and started_at else 0
     waited = outcome.get("admission_seconds") or 0
     ran = outcome.get("duration_seconds")
-    if ran is None or (queued < 1 and waited < 1):
+    entry = outcome.get("entry_wait_seconds") or 0
+    if ran is None or max(queued, waited, entry) < 1:
         return ""
-    parts = [f"queued {span(queued)}"] if queued >= 1 else []
+    parts = [f"script waited {span(entry)}"] if entry >= 1 else []
+    if queued >= 1:
+        parts.append(f"queued {span(queued)}")
     if waited >= 1:
         parts.append(f"waited {span(waited)}")
     return ", ".join([*parts, f"ran {span(ran)}"])

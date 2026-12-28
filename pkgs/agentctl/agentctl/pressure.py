@@ -195,6 +195,11 @@ class WaitReport:
         )
         if "admission_seconds" in outcome:
             queue += f", waited {outcome['admission_seconds']:.1f}s"
+            if (turn := outcome.get("turn_seconds") or 0) >= 1:
+                queue += f" (compile turn {turn:.1f}s)"
+        # Before this job existed: the script that started it had to wait.
+        if (entry := outcome.get("entry_wait_seconds") or 0) >= 1:
+            queue += f", its script waited {entry:.1f}s before"
         summary = self.baseline(job).comparison(seconds, outcome.get("memory_peak_mib"))
         state = (
             "wait timed out"

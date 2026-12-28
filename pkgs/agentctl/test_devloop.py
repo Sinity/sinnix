@@ -747,6 +747,7 @@ def test_public_command_reads_inline_and_hands_heavy_verbs_to_a_job(
             con, "devkit:1", "devkit", "sinex", "test", "passed", "",
             started=1, seconds=2,
         )  # fmt: skip
+        store.metric(con, "devkit:1", "entry_wait_seconds", 1636, "s")
 
     def call(*words):
         status = cli.main(["devloop", *words])
@@ -754,7 +755,8 @@ def test_public_command_reads_inline_and_hands_heavy_verbs_to_a_job(
 
     status, text = call("history", "--limit", "5", "--json")
     assert status == 0
-    assert [row["id"] for row in json.loads(text)["rows"]] == ["devkit:1"]
+    rows = json.loads(text)["rows"]
+    assert [(row["id"], row["entry_wait_s"]) for row in rows] == [("devkit:1", 1636)]
     status, text = call("profile", "devkit:9")
     assert status == 2
     assert json.loads(text)["next"] == "agentctl devloop history --limit 5"

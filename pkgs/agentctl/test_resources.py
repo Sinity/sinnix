@@ -121,6 +121,13 @@ def test_wait_separates_admission_from_command(config, monkeypatch, capsys):
         }
     )
     assert "waited 270.0s, runtime 30s (3.0× median" in capsys.readouterr().err
+    waits = {"admission_seconds": 270, "turn_seconds": 265, "entry_wait_seconds": 1636}
+    outcome = {"duration_seconds": 30, **waits}
+    report.finish({**job, "phase": "succeeded", "outcome": outcome})
+    assert (
+        "waited 270.0s (compile turn 265.0s), its script waited 1636.0s before"
+        in " ".join(capsys.readouterr().err.split())
+    )
 
 
 def finished(seconds, phase="succeeded"):

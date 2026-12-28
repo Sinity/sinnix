@@ -75,6 +75,9 @@ def test_job_line_separates_queue_wait_and_run_time() -> None:
         outcome={"admission_seconds": 75.0, "duration_seconds": 45.0},
     )
     assert "after 2m (queued 10m, waited 75s, ran 45s)" in text
+    # Started at once by a script that had waited for the compile turn.
+    text = _finished(outcome={"duration_seconds": 120.0, "entry_wait_seconds": 1636})
+    assert "after 2m (script waited 27m, ran 2m)" in text
     # A job without its wrapper's outcome shows only the total.
     assert "(" not in _finished(outcome=None).partition("after")[2]
 

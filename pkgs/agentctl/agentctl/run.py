@@ -1020,6 +1020,8 @@ class _Admission:
     admitted: bool
     exclusion_seconds: float
     turn_seconds: float = 0.0
+    # How long the work that started this job had waited for its own turn.
+    entry_wait: float | None = None
     # The mark for the job's command: this job's turn, or the one it is inside.
     mark: str | None = None
     refusal: str | None = None
@@ -1087,18 +1089,29 @@ def _admit(
         )
 
     mark = launch.get("inside_turn")
+    entry_wait = turn.entry_wait(mark)
     sharing = 0.0
     if not (need := launch.get("turn_gib")):
         lock_start = time.monotonic()
         with share() as admitted:
             sharing = time.monotonic() - lock_start
-            yield _Admission(start, role, nested, bool(admitted), sharing, mark=mark)
+            yield _Admission(
+                start,
+                role,
+                nested,
+                bool(admitted),
+                sharing,
+                entry_wait=entry_wait,
+                mark=mark,
+            )
         return
     lock_start = time.monotonic()
 
     def admission(admitted: bool, **options: Any) -> _Admission:
         spent = time.monotonic() - lock_start - sharing
-        return _Admission(start, role, nested, admitted, sharing, spent, **options)
+        return _Admission(
+            start, role, nested, admitted, sharing, spent, entry_wait, **options
+        )
 
     label = f"{launch['project_id']}:{launch['operation']}"
     if (task := os.environ.get("PUEUE_ID", "")).isdecimal():
@@ -1510,6 +1523,8 @@ def _run(
     record["admission_seconds"] = round(admission_seconds, 6)
     record["exclusion_seconds"] = round(admission.exclusion_seconds, 6)
     record["turn_seconds"] = round(admission.turn_seconds, 6)
+    if admission.entry_wait is not None:
+        record["entry_wait_seconds"] = admission.entry_wait
     record["preparation_seconds"] = round(
         admission_seconds - admission.exclusion_seconds - admission.turn_seconds, 6
     )

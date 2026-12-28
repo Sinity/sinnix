@@ -202,6 +202,25 @@ def test_the_command_does_not_see_its_class(
     assert (turn.directory() / "last-class").read_text() == "landing"
 
 
+def test_the_wait_counts_from_submission_and_reaches_nested_commands(
+    door, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(Path(turn.__file__).parent))
+    monkeypatch.setenv("PYTHONPATH", str(Path(turn.__file__).parent))
+    monkeypatch.setenv(turn.SUBMITTED_VARIABLE, str(time.time() - 1600))
+    look = (
+        "import os, turn\n"
+        f"assert {turn.SUBMITTED_VARIABLE!r} not in os.environ\n"
+        "assert 1600 <= turn.entry_wait(os.environ[turn.VARIABLE]) < 1660\n"
+    )
+    assert door(look).wait(timeout=10) == 0
+    # A door inside the door: the same wait, not its own of no time.
+    assert door(look, *DOOR).wait(timeout=10) == 0
+    monkeypatch.setenv(turn.SUBMITTED_VARIABLE, "yesterday")
+    fresh = "import os, turn; exit(turn.entry_wait(os.environ[turn.VARIABLE]) > 60)"
+    assert door(fresh).wait(timeout=10) == 0
+
+
 @pytest.mark.parametrize(
     "operation,line",
     [
@@ -364,9 +383,12 @@ def test_a_job_without_a_turn_passes_on_the_one_it_is_inside(
     tmp_path: Path, wrapper
 ) -> None:
     """A landing queue started by the holder: its check must recognise the turn."""
-    with holder() as held:
+    with holder(submitted=time.time() - 1600) as held:
         queue = write_launch(tmp_path, pool="bulk", inside_turn=held.mark)
         assert run.main([str(queue)]) == 0
+        outcome = outcome_of(tmp_path)
+        assert 1600 <= outcome["entry_wait_seconds"] < 1660
+        assert outcome["admission_seconds"] < 60
         assert f"--setenv=AGENTCTL_TURN={held.mark}" in wrapper.run_argv()
         check = compiling(tmp_path, name="check.json", inside_turn=held.mark)
         assert run.main([str(check)]) == 0

@@ -492,7 +492,10 @@ def main(argv=None, prog="devloop"):
             }
             where = " and ".join(f"{k}=?" for k in filters) or "1"
             rows = db.execute(
-                f"""select id,project,operation,status,utc,seconds,queue_s,admission_s,task,revision,job,
+                f"""select id,project,operation,status,utc,seconds,queue_s,admission_s,
+                    (select value from metrics where run=history.id and name='turn_seconds') turn_s,
+                    (select value from metrics where run=history.id and name='entry_wait_seconds') entry_wait_s,
+                    task,revision,job,
                     checkout_id({analysis.CHECKOUT}) as checkout
                 from history where {where} order by started desc,id limit ?""",
                 (*filters.values(), args.limit),

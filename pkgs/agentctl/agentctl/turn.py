@@ -26,7 +26,8 @@ them when their last holder exits, however it exits:
   if its supervisor dies.
 - `turn-ID`: held by each holder. Its ID is the mark that the holder's command
   finds in AGENTCTL_TURN. Work with a mark whose lock is held is inside that
-  turn and does not queue. Without that lock the mark means nothing.
+  turn and does not queue. Without that lock the mark means nothing. The file
+  says how long the outermost holder waited, for the records of the jobs in it.
 - `children-ID`: held by one child of that holder at a time, so two children
   do not compile together.
 - `inside`: shared by all children. The next holder waits for it, so a child
@@ -50,6 +51,9 @@ from typing import Callable, Iterator
 
 VARIABLE = "AGENTCTL_TURN"
 CLASS_VARIABLE = "MEMORY_DOOR_CLASS"
+# When a foreground command was submitted, in seconds since the epoch, if its
+# caller kept it in a queue of its own before it came to this door.
+SUBMITTED_VARIABLE = "MEMORY_DOOR_SUBMITTED"
 LINES = ("research", "landing", "build")
 # A stopped waiter can hold a line without ever going to the door. After this
 # many handoffs, about a second, a head that runs takes the turn anyway.
@@ -159,6 +163,17 @@ def alive(mark: str | None, root: Path | None = None) -> bool:
         return False
 
 
+def entry_wait(mark: str | None, root: Path | None = None) -> float | None:
+    """How long the work that has this turn waited for it, from submission."""
+    root = root or directory()
+    if not alive(mark, root):
+        return None
+    try:
+        return float((root / f"turn-{mark}").read_text())
+    except (OSError, ValueError):
+        return None  # a holder of the version before this record
+
+
 def holder(root: Path | None = None) -> dict | None:
     """Who has the turn now, if that holder records itself."""
     root = root or directory()
@@ -208,9 +223,11 @@ def held(
     cancelled: Callable[[], bool] = lambda: False,
     announce: Callable[[str], None] = lambda _: None,
     stuck_seconds: float | None = None,
+    submitted: float | None = None,
     root: Path | None = None,
 ) -> Iterator[Turn | None]:
     """Hold the turn, or a place inside `parent`'s; None if cancelled first."""
+    submitted = submitted or time.time()
     root = root or directory()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     told = blocker = None
@@ -246,12 +263,15 @@ def held(
             stack.callback(fcntl.flock, handle, fcntl.LOCK_UN)
             return handle
 
-        def ticket(files: list) -> Turn:
+        def ticket(files: list, waited: float | None) -> Turn:
             mark = uuid.uuid4().hex
             mine = file(f"turn-{mark}")
             stack.callback((root / f"turn-{mark}").unlink, missing_ok=True)
             stack.callback((root / f"children-{mark}").unlink, missing_ok=True)
             fcntl.flock(mine, fcntl.LOCK_EX)
+            if waited is not None:
+                mine.write(f"{waited:.3f}")
+                mine.flush()
             return Turn(mark, [*files, mine])
 
         if alive(parent, root):
@@ -264,7 +284,7 @@ def held(
             # followed by one that waits for `inside`.
             if _now(inside, fcntl.LOCK_SH):
                 if alive(parent, root):
-                    yield ticket([turn, inside])
+                    yield ticket([turn, inside], entry_wait(parent, root))
                     return
                 fcntl.flock(inside, fcntl.LOCK_UN)
             fcntl.flock(turn, fcntl.LOCK_UN)
@@ -304,7 +324,7 @@ def held(
                 yield None
                 return
             time.sleep(POLL_SECONDS)
-        mine = ticket([running])
+        mine = ticket([running], max(0.0, time.time() - submitted))
         written = root / "holder.new"
         written.write_text(
             json.dumps(
@@ -336,7 +356,13 @@ def main(args: list[str]) -> int:
     line = workload(
         os.environ.get("AGENTCTL_OPERATION", ""), os.environ.pop(CLASS_VARIABLE, "")
     )
-    with held(need, label, parent=parent, line=line, announce=announce) as turn:
+    try:
+        submitted = float(os.environ.pop(SUBMITTED_VARIABLE, ""))
+    except ValueError:
+        submitted = None
+    with held(
+        need, label, parent=parent, line=line, announce=announce, submitted=submitted
+    ) as turn:
         waited = time.monotonic() - began
         if waited >= 2:
             announce(f"started after {waited:.0f} s ({line})")

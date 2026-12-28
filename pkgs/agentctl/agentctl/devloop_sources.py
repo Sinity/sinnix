@@ -607,6 +607,7 @@ def agent(db, root, row, archive=None):
         for name, unit in [
             ("exclusion_seconds", "s"),
             ("turn_seconds", "s"),
+            ("entry_wait_seconds", "s"),
             ("preparation_seconds", "s"),
             ("cpu_usage_nsec", "ns"),
             ("memory_peak_mib", "MiB"),

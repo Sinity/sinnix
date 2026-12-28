@@ -727,6 +727,12 @@ for it. Commands in a terminal are not covered.
 - `job get` shows `waiting for the compile turn` and who holds it. The wait is
   `turn_seconds` in the outcome. It counts neither towards the runtime nor towards
   the usual duration.
+- A job started by a script that itself waited for the turn records that wait, from
+  submission to the turn, as `entry_wait_seconds`. Every job of the script has the
+  same figure, so do not add them up. The job's summary and `agentctl devloop history`
+  (`entry_wait_s`, beside `queue_s`, `admission_s` and `turn_s`) show it. A queue in
+  front of `memory-door` passes the time of submission in `MEMORY_DOOR_SUBMITTED`
+  (seconds since the epoch).
 - Research, merge checks and other builds wait in separate lines that take
   turns ([job memory](resource-control.md)). The operation decides the line.
   The landing queue's own check of a group's prefixes, an `exec`, goes with the
