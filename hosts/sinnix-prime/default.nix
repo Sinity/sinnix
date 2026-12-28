@@ -200,7 +200,6 @@
         "desktop.clipboard"
         "desktop.hyprland"
         "desktop.notifications"
-        "machine.file-watch"
         "media.mpris"
       ]
       ++ lib.optional config.sinnix.services.sinex.executionCapture "session.integrations";
@@ -267,14 +266,21 @@
         );
         writeClasses = lib.unique (map (source: source.class) sessionDeclarations);
       };
-      exclude = lib.listToAttrs (
-        map (source: {
-          name = source.name;
-          value = {
-            reason = "Outside this host's continuous acquisition.";
-          };
-        }) (builtins.filter (source: !(builtins.elem source.name selected)) catalog.sources)
-      );
+      exclude =
+        lib.listToAttrs (
+          map (source: {
+            name = source.name;
+            value = {
+              reason = "Outside this host's continuous acquisition.";
+            };
+          }) (builtins.filter (source: !(builtins.elem source.name selected)) catalog.sources)
+        )
+        // {
+          # Off by the operator's decision of 29 December 2026.
+          "machine.file-watch".reason =
+            "Recorded every write by agents and builds, two thirds of all events.";
+          "network.netflow".reason = "Connection records without program or content.";
+        };
       derivations = lib.listToAttrs (
         map (derivation: {
           name = derivation.name;
@@ -293,44 +299,6 @@
       # resume from its cursor. Historical windows are staged separately.
       sources."machine.journald".options.since = "-10m";
       sources."knowledge.documents".options.excluded_roots = [ "${realm}/document/career/education" ];
-      sources."machine.file-watch".options = {
-        excluded_roots = [
-          "${realm}/personal/history"
-          "${realm}/personal/photo"
-          "${realm}/project/yt-polisher/result"
-        ]
-        # Campaigns write rehearsals, conversions and logs here in bulk. The
-        # source checkouts beside these folders stay watched.
-        ++ map (project: "${config.sinnix.paths.activeProjectRoot}/${project}/analysis") [
-          "lefttosolve"
-          "polylogue"
-          "polylogue-sinex-common"
-          "sinex"
-          "sinnix"
-        ];
-        skip = [
-          ".cache"
-          ".direnv"
-          ".git"
-          ".gradle"
-          ".mypy_cache"
-          ".next"
-          ".pytest_cache"
-          ".ruff_cache"
-          ".venv"
-          "__pycache__"
-          "node_modules"
-          "target"
-        ];
-      };
-      session.watch = [
-        "${realm}/document"
-        "${realm}/inbox/pile"
-        "${realm}/personal"
-        "${realm}/project"
-        config.sinnix.paths.worktreeRoot
-        config.sinnix.paths.activeProjectRoot
-      ];
       discovery = {
         # The operator's Chrome profile, outside Chromium's default locations.
         inputs.chromium = [ "${config.users.users.${config.sinnix.user.name}.home}/.config/chrome-ws" ];
