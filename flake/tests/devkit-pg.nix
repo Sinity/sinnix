@@ -126,6 +126,8 @@
             DO $$ BEGIN ASSERT vector_dims('[1,2,3]'::vector) = 3; END $$;
             CREATE TABLE sample (value integer);
             INSERT INTO sample VALUES (42);
+            -- Its scheduler reconnects at any time and blocks a copy of the database.
+            SELECT _timescaledb_functions.stop_background_workers();
             \connect postgres
             CREATE DATABASE file_clone TEMPLATE fixture STRATEGY FILE_COPY;
             CREATE DATABASE wal_clone TEMPLATE fixture STRATEGY WAL_LOG;
