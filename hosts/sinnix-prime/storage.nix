@@ -143,15 +143,16 @@ in
     taskStateRoot = "${kingstonMount}/state/tasks";
   };
   sinnix.services.polylogue = {
-    dataHome = "${kingstonMount}/state/polylogue/data";
+    # The index lies in the home, so it needs no place of its own.
+    dataHome = "${realmRoot}/state/polylogue/data";
     volumes = {
       ${kingstonMount} = kingstonFsUuid;
       ${realmRoot} = realmFsUuid;
     };
   };
   sinnix.backup.polylogueArchive = {
-    volume = kingstonMount;
-    subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
+    volume = realmRoot;
+    subvolume = lib.removePrefix "${realmRoot}/" polylogueArchive;
   };
   # /var/lib/sinex-current is the Kingston's `state/sinex` subvolume.
   # The predecessor Polylogue state is a retained subvolume under the Realm
@@ -173,9 +174,17 @@ in
       "archive/windows_install.img"
     ];
   };
-  # restic repositories on this drive back up Sinex and Polylogue, whose live
-  # stores are on the Kingston drive (modules/backup-restic.nix).
-  sinnix.backup.restic.enable = true;
+  # restic repositories on this drive back up Sinex, whose live store is on the
+  # Kingston drive, and Polylogue, whose archive is on this drive as well. The
+  # second repository keeps that archive on another one (modules/backup-restic.nix).
+  sinnix.backup.restic = {
+    enable = true;
+    second = {
+      volume = neoOuterRealm;
+      root = "${neoOuterRealm}/state/restic";
+      minimumFreeBytes = 500 * 1024 * 1024 * 1024;
+    };
+  };
 
   services = {
     # The 14 TB archive HDD is mostly idle; it parks after 10 idle minutes
