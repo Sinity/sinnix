@@ -620,6 +620,7 @@ in
         assert lib.assertMsg (
           handler.Slice == "session.slice"
           && handler.MemoryMin == "32M"
+          && handler.MemorySwapMax == 0
           && host.systemd.user.slices.session.sliceConfig ? MemoryMin
           && host.systemd.slices.user.sliceConfig ? MemoryMin
           && cache.Slice == "agent.slice"

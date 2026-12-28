@@ -381,7 +381,7 @@ mkServiceModule {
         ];
         environment.etc."sinnix/agentctl.json".source = configFile;
         systemd.user.services.sinnix-pressure = {
-          description = "Keep the desktop responsive under build pressure";
+          description = "Keep the desktop responsive under memory pressure";
           wantedBy = [ "default.target" ];
           unitConfig.ConditionUser = userName;
           restartTriggers = [ configFile ];
@@ -389,6 +389,7 @@ mkServiceModule {
             ExecStart = "${scriptPkgs.agentctl}/bin/nuke-builds --watch";
             Slice = "session.slice";
             MemoryMin = "32M";
+            MemorySwapMax = 0;
             Restart = "always";
             RestartSec = "1s";
           };

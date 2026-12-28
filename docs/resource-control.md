@@ -2,7 +2,8 @@
 
 Ordinary builds can use idle CPU, memory and swap. The desktop gets
 priority during contention. Sustained stalls on the host and in applications
-trigger selective termination of disposable work. F9 stops that work on demand.
+trigger selective termination of disposable work. Severe memory stalls can
+also stop a runaway terminal process. F9 remains limited to disposable work.
 An operation can also declare [unit properties](agentctl.md).
 `verify_job_limits` exercises a job's zero swap and explicit I/O limits in a test job. The filesystem
 index sizes DuckDB from its operations' declared `MemoryMax`
@@ -310,8 +311,39 @@ slices (80% memory pressure for 60 seconds). The user service
 `sinnix-pressure.service` also watches for desktop distress when build
 workers retain memory but show very little pressure themselves.
 
-Once a second it reads the kernel's 10-second full PSI averages. It requires
-host memory stalls of at least 10% and either application I/O or application
+The handler has 32 MiB of protected memory and cannot be swapped out. Once
+a second it reads the kernel's full pressure stall information (PSI). Full
+swap alone is neither a failure to allocate nor evidence of current stalls.
+
+**Terminal commands.** There is no per-pane memory or swap limit. The host
+must be stalled on memory for at least 30% of both the kernel's ten-second
+average and the latest interval. A gap over five seconds discards the
+interval. A process must have at least 4 GiB of resident anonymous memory
+plus swap and appear in two successive samples. It must also meet one of
+these conditions.
+
+- It gained at least 128 MiB/s or reached that size in its first ten seconds.
+- It has at least 1 GiB in swap, takes at least 256 major faults/s, and its own
+  scope shows at least 25% full memory stalls on the ten-second average.
+
+Rapid growth takes priority over faults, then the larger process wins.
+The handler looks in application and session scopes, including graphical
+applications. It requires a controlling terminal and a separate job process
+group with its terminal session leader in the same scope. This covers shell
+jobs in the foreground and background. It excludes the session's own group,
+detached processes, and jobs that moved into other services. Shared memory
+and file cache charged to a scope do not count as a process's own allocation.
+Many smaller workers may therefore escape this rule.
+
+The handler pins the PID with a pidfd, rechecks identity, membership and
+size, then sends SIGKILL to that process alone. Unsaved work in the process
+can be lost. It logs the PID, scope and measurements without reading the
+command line. It waits ten seconds before another automatic stop. A previous
+build stop does not delay a terminal decision. The manual key cannot select
+terminal jobs.
+
+**Disposable work.** Automatic intervention requires host memory stalls
+of at least 10% and either application I/O or application
 memory stalls of at least 25%. It checks the same thresholds against
 the change in cumulative stall time over the latest sampling interval.
 This catches rapid growth without waiting another ten seconds and prevents
@@ -321,7 +353,7 @@ at least 512 MiB of anonymous and shared memory, counting what it has in swap: a
 The Nix daemon accounts for all its clients' builders together, so its
 total is recorded with each automatic decision but never attributed to a
 client; a decision with no eligible group is logged and stops nothing.
-Automatic actions are at least
+Automatic stops of disposable groups are at least
 ten seconds apart and require fresh evidence of stalls. A group that was
 signalled but has not emptied (pages faulting back from swap, a process in D
 state) is reported as dying, not as a failure, and is not chosen again for two
@@ -347,6 +379,8 @@ Neither path holds back new work afterwards: another automatic action needs
 fresh stalls, and any group that grows again is a candidate again. The
 published job definitions determine which pools are disposable. Test with `agentctl job start sinnix verify_pressure`
 in a private delegated cgroup with synthetic pressure and real processes.
+The terminal fixture scales down the byte thresholds and checks that a
+larger session leader survives the loss of its job on a real PTY.
 
 ## Swap and kernel settings
 

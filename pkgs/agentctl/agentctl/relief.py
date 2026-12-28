@@ -9,6 +9,7 @@ from pathlib import Path
 
 from sinnix_lib.secrets import mask_secret_values, secret_values
 
+from . import terminal_pressure
 from .config import DEFAULT_CONFIG_PATH, _pools
 
 MIB = 1 << 20
@@ -379,6 +380,7 @@ def run(
     app = user / "app.slice"
     watch = mode == "--watch"
     pressure = Pressure()
+    terminal = terminal_pressure.TerminalPressure()
     dying = Dying()
     marker = request.with_name(request.name + ".last")
     if mode == "--pending":
@@ -395,12 +397,24 @@ def run(
             time.sleep(1)
             try:
                 memory = full(Path("/proc/pressure/memory"))
+            except FileNotFoundError:
+                pressure = Pressure()
+                terminal = terminal_pressure.TerminalPressure()
+                continue
+            now = time.monotonic()
+            # A terminal can be in session.slice, outside app.slice. Neither
+            # the app thresholds nor a previous build kill should hide it.
+            victim = terminal.choose(user, now, memory, full)
+            if victim and terminal_pressure.terminate(victim, memory):
+                terminal.next_action = pressure.next_action = now + REASSESS
+                continue
+            try:
                 app_io = full(app / "io.pressure")
                 app_memory = full(app / "memory.pressure")
             except FileNotFoundError:
                 pressure = Pressure()
                 continue
-            if not pressure.due(time.monotonic(), memory, app_io, app_memory):
+            if not pressure.due(now, memory, app_io, app_memory):
                 continue
             reason = f"pressure memory={memory[0]} app_io={app_io[0]} app_memory={app_memory[0]}"
             # Nix charges every client's builders to its daemon, so the
