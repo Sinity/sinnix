@@ -6,9 +6,7 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
 import termios
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +22,7 @@ def current():
     ).read_text().strip().removeprefix("0::/")
 
 
-def terminal_probe(tree, request):
+def terminal_probe(tree):
     """Use a real controlling terminal and job group inside this test's cgroup."""
     scope = tree / "session.slice"
     scope.mkdir()
@@ -82,17 +80,11 @@ def terminal_probe(tree, request):
         # pressure is applied to the host. app.slice remains healthy.
         tp.LARGE, tp.GROWTH = 32 << 20, 16 << 20
 
-        def sample(path):
-            if path.name == "memory":
-                if sampled.is_set():
-                    assert grew.wait(5)
-                return 60.0, int(time.monotonic() * 600000)
-            # The first app PSI read follows the terminal process sample.
-            sampled.set()
-            return 0.0, 0
-
-        relief.full = sample
-        relief.run(tree, frozenset(), request, "--watch")
+        pressure = relief.Pressure()
+        pressure.tick(tree, frozenset(), 1, (60, 600000))
+        sampled.set()
+        assert grew.wait(5)
+        pressure.tick(tree, frozenset(), 2, (60, 1200000))
 
     monitor = ctx.Process(target=watch)
     try:
@@ -103,7 +95,8 @@ def terminal_probe(tree, request):
         assert parent.poll(5) and parent.recv() == "grew"
         grew.set()
         assert parent.poll(6) and parent.recv() == -signal.SIGKILL
-        assert leader.is_alive() and monitor.is_alive()
+        monitor.join(timeout=3)
+        assert leader.is_alive() and monitor.exitcode == 0
         parent.send("done")
         leader.join(timeout=3)
         assert leader.exitcode == 0
@@ -155,90 +148,39 @@ def probe():
         assert child.stdout.readline().strip() == "ready"
         return child
 
-    with tempfile.TemporaryDirectory() as temp:
-        request = Path(temp) / "request"
-        terminal_probe(tree, request)
-        pools = frozenset({"normal", "shell-long"})
-        try:
-            protected = [
-                spawn("agent-cli.slice/agent.scope"),
-                spawn("agent-service.slice/gateway.service"),
-                spawn(
-                    "agent-ctl.slice/agent-ctl-system.slice/agent-ctl-system-build.slice/switch.service"
-                ),
-            ]
-            cache = spawn("sccache.service", 530)
-            work = [
-                spawn("agent-tool.slice/direct.scope"),
-                spawn("agent-ctl.slice/agent-ctl-normal.slice/build.service/nested"),
-                spawn(
-                    "agent-ctl.slice/agent-ctl-shell.slice/agent-ctl-shell-long.slice/job.service"
-                ),
-            ]
-
-            def watch():
-                # Inject the two PSI readings only. Run the real monitor
-                # and kernel kills without exhausting the host.
-                def sample(path):
-                    pct = 14.0 if path.name == "memory" else 33.0
-                    return pct, int(time.monotonic() * pct * 10000)
-
-                relief.full = sample
-                relief.run(tree, pools, request, "--watch")
-
-            handler = multiprocessing.get_context("fork").Process(target=watch)
-            handler.start()
-            try:
-                start = time.monotonic()
-                assert cache.wait(timeout=8) == -signal.SIGKILL
-                print(
-                    f"monitor start to compiler exit: {time.monotonic() - start:.3f}s",
-                    flush=True,
-                )
-                assert all(p.poll() is None for p in work + protected)
-                # A shell expanding arguments has the same protection and
-                # selection rules as the compiler, even before exec.
-                shell = spawn("agent-tool.slice/expansion.scope", 530)
-                assert shell.wait(timeout=16) == -signal.SIGKILL
-                assert all(p.poll() is None for p in work + protected)
-                # F9 must still reach compiler workers started since.
-                work.extend([spawn("sccache.service"), spawn("sccache.service")])
-                # A first press under continuing stalls stops the groups over
-                # 64 MiB, largest first, and spares agents' small commands.
-                big = spawn("agent-tool.slice/runaway.scope", 200)
-                medium = spawn(
-                    "agent-ctl.slice/agent-ctl-normal.slice/test.service", 100
-                )
-                start = time.monotonic()
-                request.touch()
-                assert big.wait(timeout=5) == -signal.SIGKILL
-                assert medium.wait(timeout=10) == -signal.SIGKILL
-                print(f"first press to second group: {time.monotonic() - start:.3f}s")
-                assert all(p.poll() is None for p in work + protected)
-                # A second press within the window stops everything.
-                time.sleep(relief.SETTLE + 1)
-                start = time.monotonic()
-                request.touch()
-                assert all(p.wait(timeout=8) == -signal.SIGKILL for p in work)
-                assert not request.exists()
-                print(f"second press to last exit: {time.monotonic() - start:.3f}s")
-                assert handler.is_alive()
-            finally:
-                handler.terminate()
-                handler.join()
-            # With no resident service the binding invokes this same fallback.
-            fallback = spawn("agent-tool.slice/direct.scope")
-            request.touch()
-            assert relief.run(tree, pools, request, "--pending") == 0
-            assert fallback.wait(timeout=2) == -signal.SIGKILL
-            assert not request.exists()
-            assert all(p.poll() is None for p in protected)
-            print("pressure and manual recovery passed; CLI, service, switch survived")
-        finally:
-            for child in children:
-                if child.poll() is None:
-                    child.kill()
-                child.wait()
+    terminal_probe(tree)
+    pools = frozenset({"normal", "shell-long"})
+    relief.MIN_BUILD = 32 << 20
+    tp.GROWTH = 16 << 20
+    try:
+        protected = [
+            spawn("agent-cli.slice/agent.scope"),
+            spawn("agent-service.slice/gateway.service"),
+            spawn(
+                "agent-ctl.slice/agent-ctl-system.slice/agent-ctl-system-build.slice/switch.service"
+            ),
+        ]
+        cold = spawn("agent-tool.slice/direct.scope", 96)
+        tiny = spawn("agent-ctl.slice/agent-ctl-normal.slice/build.service/nested")
+        relative = "agent-ctl.slice/agent-ctl-shell.slice/agent-ctl-shell-long.slice/job.service"
+        first = spawn(relative + "/first", 24)
+        pressure = relief.Pressure()
+        pressure.tick(tree, pools, 1, (60, 600000))
+        second = spawn(relative + "/child", 48)
+        pressure.tick(tree, pools, 2, (60, 1200000))
+        assert first.wait(timeout=3) == second.wait(timeout=3) == -signal.SIGKILL
+        assert all(p.poll() is None for p in [cold, tiny, *protected])
+        print("Growing disposable subtree stopped. Larger idle job survived.")
+        assert relief.manual(tree, pools)
+        assert cold.wait(timeout=3) == -signal.SIGKILL
+        assert relief.manual(tree, pools)
+        assert all(p.poll() is None for p in [tiny, *protected])
+        print("Manual stop spared small tools, CLI, services and switch.")
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+            child.wait()
 
 
 if __name__ == "__main__":

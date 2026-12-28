@@ -306,8 +306,7 @@ in
           queueDaemon = hm.systemd.user.services.pueued;
           userSlices = agentToolsRuntimeConfig.sinnix.runtime.inventory.slices.user;
         in
-        # Agent work is what reclaim takes first: no agent slice carries a
-        # memory protection (docs/resource-control.md).
+        # Agent work can yield to the compositor under memory pressure.
         assert lib.assertMsg (lib.all (name: !(userSlices.${name} ? MemoryLow)) (
           lib.filter (lib.hasPrefix "agent") (lib.attrNames userSlices)
         )) "agent slices must carry no memory protection";

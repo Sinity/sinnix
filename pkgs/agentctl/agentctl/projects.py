@@ -385,10 +385,12 @@ def _operation(name: str, definition: Any, descriptor: Path) -> ProjectOperation
         raise ProjectConfigError(
             f"operations.{name}.unit_properties must contain supported task resource or path limits"
         )
-    if any(value.partition("=")[0] == SWAP_PROPERTY for value in properties):
+    if any(
+        value.startswith(f"{SWAP_PROPERTY}=") and value != "MemorySwapMax=0"
+        for value in properties
+    ):
         raise ProjectConfigError(
-            f"operations.{name}.unit_properties: job units never swap; "
-            "MemorySwapMax is always 0"
+            f"operations.{name}.unit_properties supports only MemorySwapMax=0"
         )
     fields["unit_properties"] = properties
     if "cache" in definition:

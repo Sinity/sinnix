@@ -255,7 +255,7 @@ def _add_start(verbs, output: AddOutput, project_option: AddOutput) -> None:
         default=[],
         metavar="NAME=SIZE",
         help="cap this job's MemoryMax at a finite size, at most the "
-        "descriptor's bound (e.g. MemoryMax=2G); jobs never swap",
+        "descriptor's bound (e.g. MemoryMax=2G, which also disables swap)",
     )
     start.add_argument(
         "--priority",

@@ -37,6 +37,16 @@ from agentctl.run import (
 from conftest import FakePueue, read_launch
 
 
+def test_zero_swap_is_a_real_invocation_limit_on_uncapped_jobs():
+    from agentctl.launch_input import invocation_unit_limits
+
+    assert invocation_unit_limits([], ["MemorySwapMax=0"]) == {"MemorySwapMax": 0}
+    assert invocation_unit_limits(["MemoryMax=1G"], ["MemorySwapMax=0"]) == {}
+    assert invocation_unit_limits([], ["MemorySwapMax=0", "MemoryMax=1G"]) == {
+        "MemoryMax": 1 << 30
+    }
+
+
 def test_declared_operation_limits_reach_its_queued_launch(
     fake_pueue: FakePueue, config: Config, project_root: Path
 ) -> None:
@@ -58,7 +68,7 @@ def test_declared_operation_limits_reach_its_queued_launch(
     "limits, error",
     [
         (("MemoryMax=1025M",), "exceeds descriptor MemoryMax=1G"),
-        (("MemorySwapMax=1",), "never swap"),
+        (("MemorySwapMax=1",), "only MemorySwapMax=0"),
         (("MemorySwapMax=infinity",), "finite byte count"),
         (("MemoryMax=",), "finite byte count"),
         (("MemoryMax=infinity",), "finite byte count"),
@@ -287,9 +297,12 @@ def test_cached_operation_reuses_an_active_and_completed_exact_receipt(
 
     operation = project.operation("verify")
     first = launch.start_operation(config, project, operation, unit_limits=unit_limits)
-    # Restating the zero swap every job gets is the same job.
+    # Zero swap is implicit when memory is explicitly capped.
     second = launch.start_operation(
-        config, project, operation, unit_limits=(*unit_limits, "MemorySwapMax=0")
+        config,
+        project,
+        operation,
+        unit_limits=(*unit_limits, "MemorySwapMax=0") if unit_limits else (),
     )
     _write_execution_attempt(
         config, fake_pueue.task(first["task_id"]), "a" * 40, "b" * 40

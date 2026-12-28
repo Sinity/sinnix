@@ -21,8 +21,12 @@ def main():
             "io.max",
         )
     }
-    # No budget: a job unit never swaps and has no derived memory limit.
-    expected_values = {"memory.high": "max", "memory.max": "max", "memory.swap.max": "0"}
+    # A job with only I/O limits inherits both memory and swap policy.
+    expected_values = {
+        "memory.high": "max",
+        "memory.max": "max",
+        "memory.swap.max": "max",
+    }
     for name, value in expected_values.items():
         assert limits[name] == value, (name, value, limits)
     devices = [

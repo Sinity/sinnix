@@ -186,16 +186,10 @@
     stt.enable = true; # speech-to-text :8090 — Parakeet TDT, CPU-only, on-demand
   };
 
-  # The protection keeps the Polylogue daemon's working set (about 4 GiB of
-  # heap and 2 GiB of hot file cache) resident while agent work presses on
-  # memory; it is a claim on app.slice's protection
-  # (flake/data/runtime-defaults.nix). Keep-old means a switch installs this
-  # without a restart, and the reload applies it to the running daemon.
   home-manager.users.${config.sinnix.user.name}.systemd.user.services.polylogue-live.Service = {
     # A host saturated by builds can delay the daemon's heartbeat past 30 s;
     # a watchdog restart then forces a costly catch-up. Allow two minutes.
     WatchdogSec = lib.mkForce 120;
-    MemoryLow = "6G";
   };
 
   # Live sources on this host. Historical exports enter through staging.

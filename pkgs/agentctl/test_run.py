@@ -661,6 +661,25 @@ def test_units_stay_distinct_when_their_launch_inputs_share_a_name() -> None:
     assert all(len(unit) < 256 for unit in units)
 
 
+@pytest.mark.parametrize(
+    ("settings", "swapless"),
+    [
+        ([], False),
+        (["MemoryHigh=1G"], False),
+        (["MemoryMax=infinity"], False),
+        (["MemorySwapMax=0"], True),
+        (["MemoryMax=1G"], True),
+    ],
+)
+def test_only_capped_jobs_or_explicit_requests_exclude_swap(
+    tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue, settings, swapless
+) -> None:
+    launch = write_launch(tmp_path, pool="compile", unit_properties=settings)
+    assert main([str(launch)]) == 0
+    argv = fake_systemd.run_argv()
+    assert argv[: argv.index("--")].count("MemorySwapMax=0") == int(swapless)
+
+
 def test_unit_properties_bound_the_task_unit_itself(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
@@ -709,7 +728,7 @@ def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
 
     assert cli.main(command + limits + child) == cli.EXIT_OK
     started = json.loads(capsys.readouterr().out)
-    # The zero swap every job gets need not be restated.
+    # Explicitly capped jobs already have zero swap.
     equivalent = ["--unit-limit=MemoryMax=2048M"]
     assert cli.main(command + equivalent + child) == cli.EXIT_OK
     replay = json.loads(capsys.readouterr().out)
@@ -726,7 +745,7 @@ def test_job_start_and_retry_apply_invocation_limits_to_the_command_unit(
         assert f"--slice={run_module.pool_slice('disposable')}" in argv
         boundary = argv.index("--")
         assert [value for value in argv[:boundary] if value.startswith("Memory")] == [
-            # No swap on any job; only the caller's declared limit.
+            # No swap beyond the explicit memory limit.
             "MemorySwapMax=0",
             "MemoryMax=2147483648",
         ]
@@ -2525,7 +2544,7 @@ def test_only_declared_limits_and_cargo_parallelism(
     settings = [a for a in fake_systemd.run_argv() if a.startswith("--setenv=CARGO")]
     assert settings == expected
     argv = fake_systemd.run_argv()
-    assert "MemorySwapMax=0" in argv
+    assert "MemorySwapMax=0" not in argv
     assert not any(a.startswith("MemoryMax=") for a in argv)
 
 
@@ -2835,7 +2854,7 @@ def test_an_oom_is_final_and_units_never_swap(
     assert "io_write_bytes" not in receipt
     argv = fake_systemd.run_argv()
     # A 10 s history does not shorten the caller's 30 s deadline.
-    assert "RuntimeMaxSec=30" in argv and "MemorySwapMax=0" in argv
+    assert "RuntimeMaxSec=30" in argv and "MemorySwapMax=0" not in argv
     assert not any(a.startswith(("MemoryMax=", "MemoryHigh=")) for a in argv)
 
 

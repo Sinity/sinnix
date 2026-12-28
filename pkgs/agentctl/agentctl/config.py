@@ -38,7 +38,7 @@ class Config:
     test_tmpfs: frozenset[tuple[str, str]] = frozenset()
     pools: Mapping[str, int] = field(default_factory=dict)
     # Every declared pool has its own agent-ctl-<pool>.slice; the host's
-    # declaration also decides which of those slices oomd watches.
+    # declaration also decides which pools are disposable.
     # How each declared pool meets a measurement (exclusion.py).
     pool_measurement: Mapping[str, str] = field(default_factory=dict)
     # The file this configuration was read from. Every task agentctl queues

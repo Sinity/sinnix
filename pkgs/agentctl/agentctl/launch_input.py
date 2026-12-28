@@ -51,9 +51,7 @@ UNIT_PROPERTIES = frozenset(
     }
 )
 UNIT_PROPERTY_VALUE = re.compile(r"(?:infinity|([0-9]+)([KMGTPE]?))\Z")
-# Job units never swap: the runner always sets MemorySwapMax=0. A stored
-# launch input may still name it, so it stays a valid unit property; new
-# requests may only restate that zero, which changes nothing.
+# An explicit finite memory ceiling also bounds total job memory.
 SWAP_PROPERTY = "MemorySwapMax"
 # Path settings: one absolute path per property, optionally `-`-prefixed so
 # a missing path is ignored. `ReadWritePaths` only re-opens what a
@@ -165,13 +163,18 @@ def _memory_limit_bytes(size: str) -> int:
     )
 
 
+def excludes_swap(settings: Sequence[str]) -> bool:
+    return "MemorySwapMax=0" in settings or any(
+        p.startswith("MemoryMax=") and p != "MemoryMax=infinity" for p in settings
+    )
+
+
 def invocation_unit_limits(
     declared: Sequence[str], requested: Sequence[str]
 ) -> dict[str, int]:
     """Validate a caller's memory restrictions and normalize them to bytes.
 
-    A redundant MemorySwapMax=0 is dropped, so it cannot give an identical
-    job another cache identity.
+    An explicit zero swap restriction matters only on an otherwise uncapped job.
     """
     limits: dict[str, int] = {}
     for setting in requested:
@@ -182,7 +185,8 @@ def invocation_unit_limits(
             except QueueInputError as error:
                 raise QueueInputError(f"--unit-limit {name}: {error}") from error
             if swap:
-                raise QueueInputError("job units never swap; MemorySwapMax is always 0")
+                raise QueueInputError("only MemorySwapMax=0 can disable swap")
+            limits[name] = 0
             continue
         if name != "MemoryMax":
             raise QueueInputError("--unit-limit accepts MemoryMax")
@@ -207,6 +211,8 @@ def invocation_unit_limits(
                 raise QueueInputError(
                     f"--unit-limit {name} exceeds descriptor {setting}"
                 )
+    if "MemoryMax" in limits or excludes_swap(declared):
+        limits.pop(SWAP_PROPERTY, None)
     return limits
 
 

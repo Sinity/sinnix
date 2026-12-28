@@ -1,29 +1,17 @@
-"""Desktop pressure relief. The decision and the kill need no service IPC."""
+"""One pressure decision per interval. F9 stops one disposable group."""
 
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-from sinnix_lib.secrets import mask_secret_values, secret_values
-
-from . import terminal_pressure
-from .config import DEFAULT_CONFIG_PATH, _pools
+from . import terminal_pressure as terminal
 
 MIB = 1 << 20
+SEVERE = 30  # host full memory PSI, both avg10 and the latest interval
 REASSESS = 10
-# A first F9 never stops a group this small: an agent's shell command, an
-# idle tool. A second press within the window stops everything.
-SMALL = 64 * MIB
-SECOND_PRESS = 30
-# Between escalation steps of a first press, how long the stalls are measured.
-SETTLE = 3
-# How long a signalled group may stay populated (pages in swap, a process in
-# D state) before it is a candidate again.
-DYING_GRACE = 120
-COMMAND_LIMIT = 200
+MIN_BUILD = terminal.LARGE // 8
 
 
 def full(path: Path) -> tuple[float, int]:
@@ -33,36 +21,6 @@ def full(path: Path) -> tuple[float, int]:
             fields = dict(item.split("=") for item in line.split()[1:])
             return float(fields["avg10"]), int(fields["total"])
     raise ValueError(f"no full pressure in {path}")
-
-
-def distressed(memory: float, app_io: float, app_memory: float) -> bool:
-    return memory >= 10 and (app_io >= 25 or app_memory >= 25)
-
-
-class Pressure:
-    def __init__(self):
-        self.previous = None
-        self.next_action = 0
-
-    def due(self, now: float, memory, app_io, app_memory) -> bool:
-        averages, totals = zip(memory, app_io, app_memory, strict=False)
-        previous = self.previous
-        self.previous = now, totals
-        if previous is None or now < self.next_action or not distressed(*averages):
-            return False
-        then, old = previous
-        elapsed = now - then
-        if not 0 < elapsed <= 5:
-            return False
-        # avg10 already smooths bursts. Require matching stalls in the
-        # latest interval so a fading average cannot kill new work.
-        recent = [
-            (a - b) / (elapsed * 10_000) for a, b in zip(totals, old, strict=False)
-        ]
-        if not distressed(*recent):
-            return False
-        self.next_action = now + REASSESS
-        return True
 
 
 def pool_path(agent: Path, pool: str) -> Path:
@@ -89,13 +47,8 @@ def candidates(agent: Path, pools: frozenset[str]):
     yield agent / "sccache.service"
 
 
-def footprint(path: Path) -> int:
-    """Resident anonymous and shared memory plus what the group has in swap.
-
-    A runaway that has already been pushed into swap is still the cause of
-    the stalls: counting only resident pages would hide the group that is
-    thrashing behind the ones that are not.
-    """
+def sample_build(path: Path) -> terminal.Sample:
+    # Shared memory is already in file. Count it once, excluding ordinary cache.
     stats = dict(
         line.split() for line in (path / "memory.stat").read_text().splitlines()
     )
@@ -103,357 +56,141 @@ def footprint(path: Path) -> int:
         swapped = int((path / "memory.swap.current").read_text())
     except (OSError, ValueError):
         swapped = 0
-    return int(stats["anon"]) + int(stats["shmem"]) + swapped
+    return terminal.Sample(
+        int(stats["anon"]) + int(stats["shmem"]) + swapped,
+        int(stats.get("pgmajfault", 0)),
+        swapped,
+        int(stats.get("workingset_refault_anon", 0)),
+    )
 
 
-def subtree_pids(path: Path) -> list[str]:
-    pids = []
-    for directory in [path, *(p for p in path.rglob("*") if p.is_dir())]:
-        try:
-            pids.extend((directory / "cgroup.procs").read_text().split())
-        except OSError:
-            continue
-    return pids
-
-
-def command(path: Path, proc: Path = Path("/proc")) -> str:
-    """The command line of the group's largest process, with secrets masked.
-
-    A unit name (run-p…-i….scope) says nothing about what was stopped. Values
-    of the process's secret-named environment entries are masked, and the
-    line is cut short.
-    """
-    best: tuple[int, str] | None = None
-    for pid in subtree_pids(path):
-        try:
-            fields = dict(
-                line.split(":", 1)
-                for line in (proc / pid / "status").read_text().splitlines()
-                if ":" in line
-            )
-            size = sum(
-                int(fields.get(key, "0 kB").split()[0]) for key in ("VmRSS", "VmSwap")
-            )
-        except (OSError, ValueError):
-            continue
-        if best is None or size > best[0]:
-            best = (size, pid)
-    if best is None:
-        return "?"
-    pid = best[1]
-    try:
-        with (proc / pid / "cmdline").open("rb") as handle:
-            raw = handle.read(4096)
-    except OSError:
-        return "?"
-    try:
-        with (proc / pid / "environ").open("rb") as handle:
-            environ = dict(
-                entry.decode(errors="replace").split("=", 1)
-                for entry in handle.read(65536).split(b"\0")
-                if b"=" in entry
-            )
-        raw = mask_secret_values(raw, secret_values(environ))
-    except OSError:
-        pass
-    text = raw.rstrip(b"\0").replace(b"\0", b" ").decode(errors="replace")
-    if len(text) > COMMAND_LIMIT:
-        text = text[: COMMAND_LIMIT - 1] + "…"
-    return text or "?"
-
-
-class Dying:
-    """Groups already signalled that have not emptied yet.
-
-    cgroup.kill reaches every process at once, but one stuck in D state or
-    faulting its pages back from swap can take tens of seconds to exit.
-    Signalling it again achieves nothing and hides the next real target.
-    """
-
-    def __init__(self):
-        self.groups: dict[Path, tuple[int, float]] = {}
-
-    def add(self, path: Path, identity: int, now: float):
-        self.groups[path] = (identity, now)
-
-    def __contains__(self, path: Path) -> bool:
-        entry = self.groups.get(path)
-        if entry is None:
-            return False
-        identity, since = entry
-        try:
-            same = path.stat().st_ino == identity
-            populated = "populated 1" in (path / "cgroup.events").read_text()
-        except OSError:
-            same = populated = False
-        if same and populated and time.monotonic() - since < DYING_GRACE:
-            return True
-        del self.groups[path]
-        return False
-
-
-def targets(
-    agent: Path,
-    pools: frozenset[str],
-    manual: bool,
-    *,
-    dying: Dying | None = None,
-):
-    active = []
+def builds(agent: Path, pools: frozenset[str]):
     for path in candidates(agent, pools):
-        if dying is not None and path in dying:
-            continue
-        try:
-            if "populated 1" not in (path / "cgroup.events").read_text():
-                continue
-            size = footprint(path)
-            # An idle cache server is no help. Misses fork compilers here.
-            if path.name == "sccache.service" and size < 512 * MIB:
-                if len((path / "cgroup.procs").read_text().splitlines()) <= 1:
-                    continue
-            active.append((size, path))
-        except FileNotFoundError:
-            continue
-    active.sort(reverse=True)
-    if manual or not active:
-        return active
-    # Do not pick off small tools for unrelated desktop pressure.
-    return active[:1] if active[0][0] >= 512 * MIB else []
-
-
-def shed(victims, reason: str, dying: Dying | None = None) -> bool:
-    """Issue every kill before waiting. A new instance is not a survivor.
-
-    A group still populated after the wait was signalled and is dying; only
-    a kill that could not be issued is a failure.
-    """
-    pending = {}
-    errors = []
-    described = []
-    for size, path in victims:
-        # Read before the kill: afterwards the processes are gone.
-        described.append(f"{path.name} {size // MIB} MiB: {command(path)}")
         try:
             identity = path.stat().st_ino
-            (path / "cgroup.kill").write_text("1")
-            pending[path] = identity
-        except FileNotFoundError:
-            continue
-        except OSError as error:
-            errors.append(str(error))
-    count = len(pending)
-    deadline = time.monotonic() + 2
-    while pending:
-        for path, identity in list(pending.items()):
-            try:
-                if (
-                    path.stat().st_ino == identity
-                    and "populated 1" in (path / "cgroup.events").read_text()
-                ):
-                    continue
-            except FileNotFoundError:
-                pass
-            except OSError as error:
-                errors.append(str(error))
-            del pending[path]
-        if not pending or time.monotonic() >= deadline:
-            break
-        time.sleep(0.05)
-    if dying is not None:
-        now = time.monotonic()
-        for path, identity in pending.items():
-            dying.add(path, identity, now)
-    print(
-        f"{reason} requested={count} dying={[p.name for p in pending]} errors={errors}",
-        flush=True,
-    )
-    for line in described:
-        print(f"  stopped {line}", flush=True)
-    return not errors
+            if "populated 1" not in (path / "cgroup.events").read_text():
+                continue
+            if (
+                path.name == "sccache.service"
+                and len((path / "cgroup.procs").read_text().split()) <= 1
+            ):
+                continue
+            yield (path, identity), sample_build(path)
+        except (OSError, KeyError, ValueError):
+            continue  # transient units can disappear mid-sample
 
 
-def press(marker: Path, now: float) -> bool:
-    """Record a manual request; True when it follows another within the window."""
+def stop(group, size, reason):
+    path, inode = group
     try:
-        previous = float(marker.read_text())
-    except (OSError, ValueError):
-        previous = None
-    try:
-        marker.write_text(repr(now))
-    except OSError:
-        pass
-    return previous is not None and 0 <= now - previous <= SECOND_PRESS
-
-
-def stall_sample(user: Path):
-    """Cumulative full stalls (µs) for the machine's memory and the apps."""
-    app = user / "app.slice"
-    try:
-        return time.monotonic(), (
-            full(Path("/proc/pressure/memory"))[1],
-            full(app / "io.pressure")[1],
-            full(app / "memory.pressure")[1],
-        )
-    except (OSError, ValueError):
-        return None
-
-
-def still_stalled(before, after) -> bool:
-    if before is None or after is None:
+        # Open the kill file first. A replacement unit cannot inherit this fd.
+        with (path / "cgroup.kill").open("w") as kill:
+            if path.stat().st_ino != inode or sample_build(path).size < MIN_BUILD:
+                return False
+            kill.write("1")
+    except (OSError, ValueError, KeyError) as error:
+        print(f"{reason} could not stop {path.name}: {error}", flush=True)
         return False
-    elapsed = after[0] - before[0]
-    if elapsed <= 0:
-        return False
-    recent = [
-        (b - a) / (elapsed * 10_000) for a, b in zip(before[1], after[1], strict=False)
-    ]
-    return distressed(*recent)
+    # Keep stop_evidence's exact-unit journal contract without logging argv.
+    print(f"{reason}\n  stopped {path.name} {size // MIB} MiB", flush=True)
+    return True
 
 
-def escalate(
-    victims, reason: str, dying: Dying, sample, *, settle=None, sleep=None
-) -> tuple[bool, int]:
-    """A first F9: stop the largest group, then the next while stalls go on.
-
-    Groups under SMALL are left alone; the second press takes them too.
-    """
-    settle = SETTLE if settle is None else settle
-    sleep = time.sleep if sleep is None else sleep
-    ok = True
-    stopped = 0
-    for size, path in victims:
-        if size < SMALL:
-            break
-        before = sample()
-        ok = shed([(size, path)], reason, dying) and ok
-        stopped += 1
-        sleep(settle)
-        if not still_stalled(before, sample()):
-            break
-    return ok, stopped
-
-
-def consume(request: Path) -> bool:
-    try:
-        request.unlink()
+def manual(user, pools):
+    # No escalation or kill-all. A fresh key press makes a fresh selection.
+    current = {g: s.size for g, s in builds(user / "agent.slice", pools)}
+    group = max(current, key=current.get, default=None)
+    if group is None or current[group] < MIN_BUILD:
+        print("No large disposable work")
         return True
-    except FileNotFoundError:
-        return False
+    return stop(group, current[group], "manual")
 
 
-def notify(ok: bool, count: int, *, everything: bool = True):
-    if not ok:
-        message = "Some work could not be stopped. Check the sinnix-pressure journal."
-    elif count and everything:
-        message = f"Stopped {count} work groups."
-    elif count:
-        message = (
-            f"Stopped the {count} largest work group(s). "
-            f"Press F9 again within {SECOND_PRESS}s to stop everything."
-        )
-    else:
-        message = (
-            f"No work group over {SMALL // MIB} MiB. "
-            f"Press F9 again within {SECOND_PRESS}s to stop everything."
-            if not everything
-            else "No active builds or tools found."
-        )
-    # Never depend on the session bus in order to release memory.
-    try:
-        subprocess.run(
-            ["notify-send", "Emergency recovery", message], timeout=2, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-
-
-def run(
-    user: Path,
-    pools: frozenset[str],
-    request: Path,
-    mode: str,
-    *,
-    report=None,
-    daemon: Path | None = None,
-) -> int:
-    agent = user / "agent.slice"
-    app = user / "app.slice"
-    watch = mode == "--watch"
-    pressure = Pressure()
-    terminal = terminal_pressure.TerminalPressure()
-    dying = Dying()
-    marker = request.with_name(request.name + ".last")
-    if mode == "--pending":
-        # Give the resident handler the first chance to take the request.
-        time.sleep(1.5)
-    while True:
-        manual = mode == "manual" or consume(request)
-        if manual:
-            reason = "manual"
-            pressure = Pressure()
-        elif not watch:
-            return 0
-        else:
-            time.sleep(1)
-            try:
-                memory = full(Path("/proc/pressure/memory"))
-            except FileNotFoundError:
-                pressure = Pressure()
-                terminal = terminal_pressure.TerminalPressure()
-                continue
-            now = time.monotonic()
-            # A terminal can be in session.slice, outside app.slice. Neither
-            # the app thresholds nor a previous build kill should hide it.
-            victim = terminal.choose(user, now, memory, full)
-            if victim and terminal_pressure.terminate(victim, memory):
-                terminal.next_action = pressure.next_action = now + REASSESS
-                continue
-            try:
-                app_io = full(app / "io.pressure")
-                app_memory = full(app / "memory.pressure")
-            except FileNotFoundError:
-                pressure = Pressure()
-                continue
-            if not pressure.due(now, memory, app_io, app_memory):
-                continue
-            reason = f"pressure memory={memory[0]} app_io={app_io[0]} app_memory={app_memory[0]}"
-            # Nix charges every client's builders to its daemon, so the
-            # total is recorded beside the decision but never attributed.
-            if daemon is not None:
-                try:
-                    reason += f" nix_daemon={footprint(daemon) // MIB}MiB"
-                except (OSError, KeyError, ValueError):
-                    pass
-        everything = manual and press(marker, time.time())
-        if manual:
-            reason += " second press" if everything else " first press"
-        victims = targets(agent, pools, manual, dying=None if everything else dying)
-        if not victims and not manual:
-            print(f"{reason} no eligible group of 512 MiB", flush=True)
+def choose(current, old, dt):
+    best = None
+    rank = (False, 0, 0)
+    for job, sample in current.items():
+        prior = old.get(job)
+        interactive = isinstance(job, terminal.Job)
+        if (
+            sample.size < (terminal.LARGE if interactive else MIN_BUILD)
+            or prior is None
+        ):
             continue
-        if manual and not everything:
-            ok, count = escalate(victims, reason, dying, lambda: stall_sample(user))
+        growth = (sample.size - prior.size) / dt
+        faults = (sample.faults - prior.faults) / dt
+        # A build under severe pressure can make only a few MiB/s of
+        # progress. Do not require runaway terminal speed from disposable work.
+        growing = growth >= (terminal.GROWTH if interactive else MIB)
+        # A job can churn through its swapped heap without growing any
+        # more. File reads alone also cause major faults. Require evidence
+        # of anonymous refaults in this same scope over the same interval.
+        if not growing and (
+            sample.swapped < terminal.SWAPPED
+            or faults < terminal.FAULTS
+            or (sample.refaults - prior.refaults) / dt < terminal.FAULTS
+        ):
+            continue
+        score = (growing, growth if growing else faults, sample.size)
+        if score > rank:
+            rank = score
+            best = job, sample, growth, faults
+    return best
+
+
+class Pressure:
+    def __init__(self):
+        self.previous = None
+        self.next_action = 0.0
+
+    def tick(self, user, pools, now, memory):
+        avg, total = memory
+        if avg < 10:
+            self.previous = None
+            return
+        current = dict(terminal.samples(user))
+        current.update(builds(user / "agent.slice", pools))
+        previous = self.previous
+        self.previous = now, total, current
+        if not previous or now < self.next_action or avg < SEVERE:
+            return
+        then, before, old = previous
+        dt = now - then
+        if not 0 < dt <= 5 or total - before < SEVERE * dt * 10_000:
+            return
+
+        victim = choose(current, old, dt)
+        if not victim:
+            return
+        group, sample, growth, faults = victim
+        if isinstance(group, terminal.Job):
+            terminal.terminate(victim, memory)
         else:
-            ok, count = shed(victims, reason, dying), len(victims)
-        if report and (manual or not ok):
-            report(ok, count, everything=everything or not manual)
-        if not watch:
-            return 0 if ok else 1
+            stop(
+                group,
+                sample.size,
+                f"pressure memory={avg} growth={growth / MIB:.1f}MiB/s major_faults={faults:.1f}/s",
+            )
+        self.next_action = now + REASSESS
+
+
+def watch(user, pools):
+    pressure = Pressure()
+    while True:
+        time.sleep(1)
+        pressure.tick(
+            user, pools, time.monotonic(), full(Path("/proc/pressure/memory"))
+        )
+
 
 def main():
-    if sys.argv[1:] not in ([], ["--watch"], ["--pending"]):
-        sys.exit("usage: nuke-builds [--watch | --pending]")
-    mode = sys.argv[1] if len(sys.argv) > 1 else "manual"
+    from .config import DEFAULT_CONFIG_PATH, _pools
+
+    if sys.argv[1:] not in ([], ["--watch"]):
+        sys.exit("usage: nuke-builds [--watch]")
     uid = os.getuid()
     user = Path(f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service")
-    request = Path(f"/run/user/{uid}/sinnix-shed")
-    # Do not require the project catalog, Pueue, D-Bus or root to respond.
     _, _, pools = _pools(json.loads(DEFAULT_CONFIG_PATH.read_text())["pools"])
-    return run(
-        user,
-        pools,
-        request,
-        mode,
-        report=notify,
-        daemon=Path("/sys/fs/cgroup/system.slice/nix-daemon.service"),
-    )
+    if sys.argv[1:]:
+        watch(user, pools)
+    return 0 if manual(user, pools) else 1

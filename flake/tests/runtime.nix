@@ -616,36 +616,34 @@ in
         assert lib.assertMsg (
           host.systemd.user.services.sinnix-health-sweep.serviceConfig.Slice == "background.slice"
           && host.systemd.user.services.sinnix-desktop-snapshot.serviceConfig.Slice == "background.slice"
-        ) "Minute health and snapshot jobs must run outside the protected application slice";
+        ) "Minute health and snapshot jobs must run outside the application slice";
         assert lib.assertMsg (
           handler.Slice == "session.slice"
-          && handler.MemoryMin == "32M"
           && handler.MemorySwapMax == 0
-          && host.systemd.user.slices.session.sliceConfig ? MemoryMin
-          && host.systemd.slices.user.sliceConfig ? MemoryMin
+          && !(host.systemd.oomd.enable)
+          &&
+            host.systemd.user.slices.session.sliceConfig.MemoryLow
+            == host.systemd.slices.user.sliceConfig.MemoryLow
+          &&
+            host.systemd.user.slices.desktop.sliceConfig.MemoryLow
+            == host.systemd.slices.user.sliceConfig.MemoryLow
+          && (host.systemd.user.slices.app.sliceConfig.MemoryMax or "infinity") == "infinity"
           && cache.Slice == "agent.slice"
           && cache.OOMScoreAdjust == 800
           && cache.OOMPolicy == "kill"
-          && tools.ManagedOOMMemoryPressure == "kill"
-        ) "Protect recovery and treat cache misses as compiler work";
-        assert lib.assertMsg (lib.all
-          (
-            pool:
-            let
-              slice = host.systemd.user.slices."agent-ctl-${pool}" or null;
-              watched = slice != null && (slice.sliceConfig.ManagedOOMMemoryPressure or null) == "kill";
-            in
-            slice != null && watched == pools.${pool}.disposable
-          )
-          (lib.attrNames pools)
-        ) "Every agentctl pool has its own slice, and oomd watches it exactly when the pool is disposable";
-        assert lib.assertMsg (lib.all (pool: !pools.${pool}.disposable) [
-          "codex"
-          "service"
-          "gate"
-          "measurement"
-          "activation"
-        ]) "Agent CLIs, services, merge checks, measurements and system builds are never oomd's candidates";
+        ) "Give the desktop a shared preference and use one userspace pressure handler";
+        assert lib.assertMsg (lib.all (pool: host.systemd.user.slices ? "agent-ctl-${pool}") (
+          lib.attrNames pools
+        )) "Every pool needs its own accounting slice";
+        assert lib.assertMsg
+          (lib.all (pool: !pools.${pool}.disposable) [
+            "codex"
+            "service"
+            "gate"
+            "measurement"
+            "activation"
+          ])
+          "Agent CLIs, services, merge checks, measurements and system builds are never pressure relief candidates";
         assert lib.assertMsg (
           pools.disposable.disposable && pools.disposable.parallel == 0
         ) "The disposable pool has no fixed concurrency limit";

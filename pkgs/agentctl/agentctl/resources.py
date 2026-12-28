@@ -5,8 +5,8 @@ caller or operation states explicitly: one operation name covers commands
 whose runtimes differ by orders of magnitude (every gateway shell command,
 every package's tests), so no past run can bound the next one. Memory is not
 budgeted or reserved either. A job's peak is recorded as information; its
-unit gets no swap and only a memory limit its caller declares, and the kernel
-OOM killer and systemd-oomd remain the backstop.
+unit gets only the memory ceiling its caller declares, and the kernel
+OOM killer and desktop pressure handler remain the backstop.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ from pathlib import Path
 
 from . import retention
 from .lines import reverse_lines
-
 
 # Runs a report compares with, newest first, as `devloop trend` does. A longer
 # window keeps calling a job fast after its operation was made faster.
@@ -121,9 +120,9 @@ def histories(config, project, operations, *, exclude=None):
                 if seconds is None and elapsed is not None:
                     seconds = elapsed
                 if seconds is None:
-                    started = json.loads(
-                        path.with_name("attempt.json").read_bytes()
-                    )["started_at"]
+                    started = json.loads(path.with_name("attempt.json").read_bytes())[
+                        "started_at"
+                    ]
                     seconds = (
                         path.stat().st_mtime
                         - datetime.fromisoformat(started).timestamp()

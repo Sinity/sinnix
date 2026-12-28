@@ -11,8 +11,10 @@ M = tp.MIB
 
 
 @pytest.fixture(autouse=True)
-def stable_uptime(monkeypatch):
-    monkeypatch.setattr(tp.time, "clock_gettime", lambda clock: 1000)
+def stable_ram(monkeypatch):
+    monkeypatch.setattr(tp, "LARGE", 4096 * M)
+    monkeypatch.setattr(tp, "GROWTH", 128 * M)
+    monkeypatch.setattr(tp, "SWAPPED", 1024 * M)
 
 
 def process(
@@ -42,21 +44,20 @@ def setup_tree(tmp_path, name="app.slice/app-graphical.slice/kitty-123-0.scope")
     (scope / "cgroup.procs").write_text("100\n101\n102\n")
     (scope / "memory.current").write_text(str(2048 * M))
     (scope / "memory.swap.current").write_text(str(5100 * M))
-    (scope / "memory.pressure").write_text("full avg10=36 avg60=10 total=0")
+    (scope / "memory.stat").write_text("workingset_refault_anon 5")
     process(proc, 100, group=100, mib=5000)  # session leader
     process(proc, 101, group=100, mib=5000)  # recorder
     process(proc, 102, group=102, mib=1200, swap=3000)
     return proc, scope
 
 
-def choose(monitor, tmp_path, sec=2, avg=45, total=800000):
-    return monitor.choose(tmp_path, sec, (avg, total), relief.full, tmp_path / "proc")
+def choose(old, tmp_path):
+    current = dict(tp.samples(tmp_path, tmp_path / "proc"))
+    return relief.choose(current, old, 1)
 
 
 def first(tmp_path):
-    monitor = tp.TerminalPressure()
-    assert choose(monitor, tmp_path, 1, total=400000) is None
-    return monitor
+    return dict(tp.samples(tmp_path, tmp_path / "proc"))
 
 
 @pytest.mark.parametrize(
@@ -69,36 +70,18 @@ def test_swap_and_anonymous_growth_in_desktop_scopes(tmp_path, parent):
     job, sample, growth, _ = choose(monitor, tmp_path)
     assert job.pid == 102 and job.scope == scope
     assert sample.size == 4450 * M and growth == 250 * M
-    monitor.next_action = 12
-    process(proc, 102, group=102, mib=2100, swap=3300)
-    assert choose(monitor, tmp_path, 3, total=1200000) is None
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"avg": 29},
-        {"total": 690000},
-        {"sec": 9, "total": 4000000},
-    ],
-)
-def test_severe_rolling_and_current_stalls_are_both_required(tmp_path, kwargs):
-    proc, _ = setup_tree(tmp_path)
-    monitor = first(tmp_path)
-    process(proc, 102, group=102, mib=8400)
-    assert choose(monitor, tmp_path, **kwargs) is None
-
-
-def test_idle_size_or_faults_without_local_stalls_do_not_select_a_job(tmp_path):
+def test_idle_size_or_faults_without_anon_refaults_do_not_select_a_job(tmp_path):
     proc, scope = setup_tree(tmp_path)
     monitor = first(tmp_path)
     assert choose(monitor, tmp_path) is None
     process(proc, 102, group=102, mib=1200, swap=3000, faults=3000)
-    (scope / "memory.pressure").write_text("full avg10=3 total=1")
-    assert choose(monitor, tmp_path, 3, total=1200000) is None
+    (scope / "memory.stat").write_text("workingset_refault_anon 120")
+    assert choose(monitor, tmp_path) is None
     process(proc, 102, group=102, mib=1200, swap=3000, faults=6000)
-    (scope / "memory.pressure").write_text("full avg10=50 total=2")
-    assert choose(monitor, tmp_path, 4, total=1600000)[0].pid == 102
+    (scope / "memory.stat").write_text("workingset_refault_anon 2000")
+    assert choose(monitor, tmp_path)[0].pid == 102
 
 
 @pytest.mark.parametrize(
@@ -187,10 +170,10 @@ def test_signal_pins_identity_and_rechecks(tmp_path, monkeypatch, race):
         os.fstat(opened[0])
 
 
-def test_burst_before_psi_catches_up(tmp_path):
+def test_age_and_size_alone_do_not_indict_a_new_job(tmp_path):
     proc, _ = setup_tree(tmp_path)
-    process(proc, 102, group=102, start=995 * tp.TICKS, mib=6000)
-    assert choose(first(tmp_path), tmp_path)[0].pid == 102
+    process(proc, 102, group=102, start=99500, mib=6000)
+    assert choose(first(tmp_path), tmp_path) is None
 
 
 def test_a_large_file_reader_is_not_swap_thrashing(tmp_path):
@@ -205,6 +188,7 @@ def test_direct_growth_outranks_a_larger_job_refaulting(tmp_path):
     (scope / "cgroup.procs").write_text("100\n101\n102\n103\n")
     process(proc, 103, group=103, mib=6000, swap=2000)
     monitor = first(tmp_path)
+    (scope / "memory.stat").write_text("workingset_refault_anon 5000")
     process(proc, 103, group=103, mib=6000, swap=2000, faults=5000)
     process(proc, 102, group=102, mib=4700)
     assert choose(monitor, tmp_path)[0].pid == 102

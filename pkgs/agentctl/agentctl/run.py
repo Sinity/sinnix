@@ -57,6 +57,7 @@ from .config import load_config
 from .launch_input import (
     SWAP_PROPERTY,
     QueueInputError,
+    excludes_swap,
     read_input,
     secret_environment,
 )
@@ -723,14 +724,11 @@ def _service_command(
     stdout: Path,
     log_path: Path,
 ) -> list[str]:
-    # No job may swap: swap headroom is how one job fills the host's swap.
-    # New requests cannot ask for any; an input stored earlier still may.
-    # A memory limit applies only when the caller declares one.
-    unit_properties = tuple(
-        v
-        for v in launch.get("unit_properties") or ()
-        if v.partition("=")[0] != SWAP_PROPERTY
-    )
+    # Uncapped work can yield cold pages just like any other process.
+    # A finite ceiling, or a request for no swap, must not grow via swap.
+    requested = launch.get("unit_properties") or ()
+    no_swap = excludes_swap(requested)
+    unit_properties = [v for v in requested if not v.startswith(f"{SWAP_PROPERTY}=")]
     properties = [
         f"RuntimeMaxSec={launch['timeout_seconds'] or 'infinity'}",
         "Type=exec",
@@ -751,7 +749,7 @@ def _service_command(
         f"WorkingDirectory={launch['working_directory']}",
         f"StandardOutput={'append' if stdout == log_path else 'file'}:{stdout}",
         f"StandardError=append:{log_path}",
-        "MemorySwapMax=0",
+        *(["MemorySwapMax=0"] if no_swap else []),
         *unit_properties,
     ]
     if environment.get("DEVKIT_SCRATCH") == "/dev/shm":

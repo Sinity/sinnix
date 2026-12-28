@@ -28,8 +28,6 @@ from conftest import write_project
         "IOReadBandwidthMax=relative 20M",
         "IOWriteBandwidthMax=/realm 0",
         "IOReadBandwidthMax=/realm 20M\nUser=root",
-        # Job units never swap; a declared allowance would be silently ignored.
-        "MemorySwapMax=0",
         "MemorySwapMax=8G",
     ],
 )
@@ -268,10 +266,7 @@ def test_a_project_named_from_inside_its_worktree_is_that_worktree(
     tmp_path: Path, project_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     location = tmp_path / "agentctl.json"
-    location.write_text(
-        '{"project_roots": ["%s"]}'
-        % project_root
-    )
+    location.write_text('{"project_roots": ["%s"]}' % project_root)
     monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
     config = load_config()
     worktree = tmp_path / "worktree"
@@ -435,9 +430,7 @@ def test_host_environment_rejects_malformed_values(
     import json
 
     location = tmp_path / "agentctl.json"
-    location.write_text(
-        json.dumps({"inherited_environment": value})
-    )
+    location.write_text(json.dumps({"inherited_environment": value}))
     with pytest.raises(ConfigError, match="inherited_environment"):
         load_config(location)
 

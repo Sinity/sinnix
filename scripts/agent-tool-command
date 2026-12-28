@@ -83,11 +83,7 @@ case "$agent_unit" in
   *.scope | *.service) ;;
   *) printf 'Cannot find the agent unit in %s\n' "$own" >&2; exit 1 ;;
 esac
-# No memory limit and no swap. The kernel and systemd-oomd stop a command
-# that exhausts memory; without swap it cannot stall in it instead (a shell
-# glob over 250K entries sat 80 minutes at 86% memory stall under the old
-# MemoryHigh and swap allowance on 2026-12-20).
+# Let the kernel reclaim cold tool pages alongside other idle memory.
 exec systemd-run --user --scope --quiet --collect --expand-environment=no \
   --description="Agent tool command" --slice=agent-tool.slice \
-  -p "MemorySwapMax=0" \
   -p "BindsTo=$agent_unit" -p "After=$agent_unit" -- "${cmd[@]}"

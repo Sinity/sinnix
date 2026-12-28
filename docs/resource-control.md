@@ -1,11 +1,11 @@
 # Resource control
 
-Ordinary builds can use idle CPU, memory and swap. The desktop gets
-priority during contention. Sustained stalls on the host and in applications
-trigger selective termination of disposable work. Severe memory stalls can
-also stop a runaway terminal process. F9 remains limited to disposable work.
+Builds can take idle RAM and CPU. During contention the scheduler favors
+interactive work. One user service watches for severe host memory stalls and
+can stop a growing or thrashing disposable job or runaway terminal command.
+No memory or swap ceiling is applied to a terminal.
 An operation can also declare [unit properties](agentctl.md).
-`verify_job_limits` exercises a job's zero swap and explicit I/O limits in a test job. The filesystem
+`verify_job_limits` checks inherited memory policy and explicit I/O limits in a test job. The filesystem
 index sizes DuckDB from its operations' declared `MemoryMax`
 ([filesystem index](filesystem-index.md)).
 
@@ -198,66 +198,24 @@ its builders run in `nix-daemon.service` with Nix's default parallelism.
 
 ## Memory protection
 
-A cgroup's `memory.low` gives its working set a preference during reclaim.
-The effective protection depends on the allowance along the whole path.
-With `memory_recursiveprot`, children share the part of their parent's
-protection they do not claim explicitly, in proportion to their use.
-The declarations in `flake/data/runtime-defaults.nix`,
-`modules/profiles/workstation.nix` and `hosts/sinnix-prime/default.nix`
-cover the whole path for each group.
+The compositor and desktop shell share one best-effort preference under
+reclaim. The user hierarchy carries the same `MemoryLow=2%` at each level
+down to `session.slice` and `desktop.slice`. On this machine that preserves
+the scale of the former combined 640 MiB desktop minimum, without a hard
+minimum. Ancestor allowances overlap. Under contention Linux divides the
+parent allowance between children according to protected usage. Unused
+capacity is available to other work.
 
-| cgroup                                               | `MemoryLow`                      | what it covers                                                                                                        | measurement                                                                                                                                                                                                              |
-| ---------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `user.slice`, `user-1000.slice`, `user@1000.service` | 11.5 GiB                         | the sum of the three user slices below, so none is left over for agent work                                           |                                                                                                                                                                                                                          |
-| `app.slice`                                          | 10 GiB                           | the Polylogue daemon's claim plus the share left to applications                                                      | browsers held about 1.7 GiB resident and 2.1 GiB swapped, terminals under 0.5 GiB                                                                                                                                        |
-| `polylogue-live.service`                             | 6 GiB (claim within `app.slice`) | the daemon's working set                                                                                              | idle heap about 3.9 GiB plus about 2 GiB of hot file cache; peak 6.3 GiB after a restart; anon 0.6 to 7.0 GiB over three days. Unprotected, it refaulted about 22 GiB of swapped heap in its first hour under agent load |
-| `session.slice`                                      | 1 GiB                            | compositor, Xwayland, PipeWire                                                                                        | peak 0.9 GiB                                                                                                                                                                                                             |
-| `desktop.slice`                                      | 512 MiB                          | desktop shell                                                                                                         | peak 0.41 GiB                                                                                                                                                                                                            |
-| `system.slice`                                       | 2.5 GiB, shared by use           | PostgreSQL (1 GiB of shared buffers; 1.2 GiB resident and 0.6 GiB swapped at the time) and the Sinex daemon (0.4 GiB) | system swap 0.2 to 1.2 GiB over three days; the nightly backup and telemetry reach 9.8 GiB, mostly file cache, and stay unprotected                                                                                      |
-
-The preferred working sets total 14 GiB. `MemoryMin` additionally protects
-up to 512 MiB already in use by the session and 128 MiB by the desktop,
-with the same 640 MiB allowance on every ancestor. The resident pressure
-handler claims 32 MiB within the session. Unused protection leaves RAM
-available for builds. Agent slices carry no protection.
-
-The kernel counts a low event before it tries to evict pages. Use
-[`memory.events.local`](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory)
-to distinguish a group's events from those of its descendants. Check actual
-reclaim, anonymous refaults and full stalls in `memory.stat` and
-`memory.pressure` over the same interval. The event count alone cannot
-tell how many pages were lost or how long an application waited.
-
-Explicit claims inside a parent that add up to more than the parent's
-protection are scaled down together, so an approved exception gets no
-protection of its own. To protect one while it runs, raise its parent chain
-by its claim at runtime and remove that afterwards. `systemctl set-property`
-writes a drop-in named `50-<Property>.conf`, which overrides a value declared
-in a unit file (`user-1000.slice`, Home Manager's services) but loses to the
-`overrides.conf` drop-ins in which NixOS declares the settings of
-`user.slice`, `user@1000.service` and the user slices, because drop-ins apply
-in file-name order. A raise therefore goes in a drop-in that sorts after
-`overrides.conf`:
-
-```
-printf '[Slice]\nMemoryLow=<sum>\n'   | sudo tee /run/systemd/system.control/user.slice.d/zz-<reason>.conf
-printf '[Slice]\nMemoryLow=<sum>\n'   | sudo tee /run/systemd/system.control/user-1000.slice.d/zz-<reason>.conf
-printf '[Service]\nMemoryLow=<sum>\n' | sudo tee /run/systemd/system.control/user@1000.service.d/zz-<reason>.conf
-printf '[Slice]\nMemoryLow=<app + claim>\n' > /run/user/1000/systemd/user.control/app.slice.d/zz-<reason>.conf
-systemctl --user set-property --runtime <unit> MemoryLow=<claim>
-sudo systemctl daemon-reload; systemctl --user daemon-reload
-```
-
-(create a missing `.d` directory first). These files live under `/run` and
-end at reboot; a switch does not remove them. Remove them by deleting each
-file and running `daemon-reload` in its manager, then compare `memory.low`
-in the cgroup files with the declared values. Never use `systemctl revert`:
-on NixOS it also deletes the generated drop-ins under `/etc/systemd`.
+Applications (including terminal commands), Polylogue and system services
+have no individual working-set claims. A group can use idle RAM regardless
+of its preference. Look at refaults, direct reclaim efficiency and desktop
+response in [incidents](#pressure-incidents) before changing this. A high
+`memory.events:low` count alone says little about application latency.
 
 ## Build memory and parallelism
 
 The shared agent tree has no blanket memory or swap ceiling. AgentCTL jobs
-get no swap and a memory limit only when their caller declares one
+get a memory limit only when their caller declares one
 ([job memory](#job-memory)). Cargo selects its own worker count unless a caller
 or project specifies one. Tighter invocation limits still apply. Direct agent shell
 commands use the same pressure policy as builds. Their scopes cover argument
@@ -345,12 +303,14 @@ admits one at a time and waits for available memory: on 27 December 2026 jobs
 of 4 to 8 GiB each started together, the host reread about 1 GB/s of evicted
 files and pressure relief stopped 52 groups in six hours.
 Declared pool widths bound how many jobs run at once; the kernel OOM killer
-and systemd-oomd (below) are the backstop. Every job unit gets
-`MemorySwapMax=0`, so one job cannot fill the host's swap: on 2026-12-21 a
-check with 15.6 GiB of swap allowance did, and the kernel reaped agent
-shells. A job gets a memory limit only when its caller declares one
-(`unit_properties` or `--unit-limit`). An OOM ends the job; it is not
-retried at a higher limit. Each outcome still records the measured peak
+and desktop pressure relief (below) are the backstop. A job with a finite `MemoryMax` gets
+`MemorySwapMax=0` so it cannot consume swap in addition to the stated
+limit. Callers may also explicitly disable swap. Otherwise the kernel
+can reclaim cold job pages. Preventing this even for idle jobs displaces
+applications into swap while the job stays resident. A single runaway
+can still fill swap. The pressure service counts swapped pages and checks
+for active churn. An OOM ends the job without a retry at a higher limit.
+Each outcome still records the measured peak
 and timings as information and estimates, never as limits.
 
 A unit's RuntimeMaxSec is only an explicit caller deadline; a declared
@@ -360,87 +320,50 @@ two-second limit after 0.62 s runs, nine-second limits after 4.22 s). Older
 observations use attempt start and receipt publication. New ones measure the
 command separately from admission and queueing.
 
-Tool scopes get no memory limit and no swap: the kernel and systemd-oomd
-stop a command that exhausts memory, and without swap it cannot stall in it.
+Tool scopes inherit memory and swap policy.
 Agent CLIs and service controllers remain independent of finite jobs.
 
 ## Automatic and manual recovery
 
-`systemd-oomd` handles severe local stalls in tool and disposable pool
-slices (80% memory pressure for 60 seconds). The user service
-`sinnix-pressure.service` also watches for desktop distress when build
-workers retain memory but show very little pressure themselves.
+One service, `sinnix-pressure`, makes at most one automatic intervention
+per ten seconds. The kernel still handles allocation failure. There is no
+second userspace killer. Swap occupancy alone triggers nothing.
 
-The handler has 32 MiB of protected memory and cannot be swapped out. Once
-a second it reads the kernel's full pressure stall information (PSI). Full
-swap alone is neither a failure to allocate nor evidence of current stalls.
+The service reads full host memory PSI every second. At 10% avg10 it begins
+collecting evidence. At 30% or higher in both avg10 and the latest interval
+it compares consecutive observations. Gaps over five seconds invalidate
+the comparison. A group or process needs a stable identity across both.
+The size tests below are evidence thresholds during a stall. They have no
+effect on how much memory a command can allocate.
 
-**Terminal commands.** There is no per-pane memory or swap limit. The host
-must be stalled on memory for at least 30% of both the kernel's ten-second
-average and the latest interval. A gap over five seconds discards the
-interval. A process must have at least 4 GiB of resident anonymous memory
-plus swap and appear in two successive samples. It must also meet one of
-these conditions.
+- A disposable job, an agent tool or a busy compiler cache must hold at
+  least 1/64 of RAM in anonymous pages, shared memory and swap combined.
+  It must grow by at least 1 MiB/s or show swap churn as below. Even a
+  large build may grow slowly while stalled. An idle compiler
+  does not explain an unrelated stall. The service checks the cgroup
+  identity again before writing `cgroup.kill`.
+- A terminal command must have its own process group, belong to the user,
+  and share a controlling terminal and scope with its session leader.
+  The shell's own group, detached services and GUI processes without a
+  controlling terminal are excluded. A candidate needs at least 1/8 of
+  RAM in anonymous memory plus swap and growth of at least 1/256 of RAM
+  per second or ongoing swap churn. Churn requires 1/32 of RAM in swap,
+  at least 256 major faults per second in the process and 256 anonymous
+  refaults per second in its scope. For a build, both counters come from
+  the unit. File reads alone are insufficient.
+  The service pins the PID and rechecks start time, membership and size
+  before sending SIGKILL to that process. Unsaved work in it can be lost.
+- Faster growth wins. A growing build takes precedence over a terminal
+  process refaulting under that build's allocations. If neither qualifies,
+  the service takes no action. Small processes acting together, detached
+  workloads and allocations held only in shared memory can escape detection.
 
-- It gained at least 128 MiB/s or reached that size in its first ten seconds.
-- It has at least 1 GiB in swap, takes at least 256 major faults/s, and its own
-  scope shows at least 25% full memory stalls on the ten-second average.
-
-Rapid growth takes priority over faults, then the larger process wins.
-The handler looks in application and session scopes, including graphical
-applications. It requires a controlling terminal and a separate job process
-group with its terminal session leader in the same scope. This covers shell
-jobs in the foreground and background. It excludes the session's own group,
-detached processes, and jobs that moved into other services. Shared memory
-and file cache charged to a scope do not count as a process's own allocation.
-Many smaller workers may therefore escape this rule.
-
-The handler pins the PID with a pidfd, rechecks identity, membership and
-size, then sends SIGKILL to that process alone. Unsaved work in the process
-can be lost. It logs the PID, scope and measurements without reading the
-command line. It waits ten seconds before another automatic stop. A previous
-build stop does not delay a terminal decision. The manual key cannot select
-terminal jobs.
-
-**Disposable work.** Automatic intervention requires host memory stalls
-of at least 10% and either application I/O or application
-memory stalls of at least 25%. It checks the same thresholds against
-the change in cumulative stall time over the latest sampling interval.
-This catches rapid growth without waiting another ten seconds and prevents
-a stale average from stopping fresh work. Gaps over five seconds invalidate
-the interval. It stops the largest eligible group with
-at least 512 MiB of anonymous and shared memory, counting what it has in swap: a runaway already pushed into swap is still the cause of the stalls.
-The Nix daemon accounts for all its clients' builders together, so its
-total is recorded with each automatic decision but never attributed to a
-client; a decision with no eligible group is logged and stops nothing.
-Automatic stops of disposable groups are at least
-ten seconds apart and require fresh evidence of stalls. A group that was
-signalled but has not emptied (pages faulting back from swap, a process in D
-state) is reported as dying, not as a failure, and is not chosen again for two
-minutes. Read `journalctl --user -u sinnix-pressure` for the measurements and
-each stopped group with its size and the command line of its largest process
-(secret-named environment values masked).
-
-**F9** requests immediate relief through a file in the user's runtime
-directory. The binding also starts `nuke-builds --pending` as a fallback
-if the resident handler has not taken the request after 1.5 seconds.
-`nuke-builds` by itself requests the same action from a terminal.
-It targets active units in disposable pools, direct tools (including stdio
-MCP servers), and the busy compiler cache. A first press escalates: it stops
-the largest group, measures the stalls for three seconds, and continues with
-the next largest only while they go on. It never stops a group under 64 MiB,
-such as an agent's running shell command. A second press within 30 seconds
-stops every group. Each stop writes the kernel's `cgroup.kill` file and
-waits up to two seconds for the group to empty. The notification says how
-many groups were stopped and whether a second press would stop more. The agent CLI, service, merge check (`gate`),
-measurement and activation pools and backup units are outside the target set.
-
-Neither path holds back new work afterwards: another automatic action needs
-fresh stalls, and any group that grows again is a candidate again. The
-published job definitions determine which pools are disposable. Test with `agentctl job start sinnix verify_pressure`
-in a private delegated cgroup with synthetic pressure and real processes.
-The terminal fixture scales down the byte thresholds and checks that a
-larger session leader survives the loss of its job on a real PTY.
+F9 invokes `nuke-builds` directly. One press requests one stop of the
+largest eligible disposable group over the size floor. It cannot select
+terminal jobs. The automatic path works independently. Read
+`journalctl --user -u sinnix-pressure` for automatic decisions. Run
+`agentctl job start sinnix verify_pressure` to exercise a private PTY
+and delegated cgroups with synthetic pressure and real process termination.
 
 ## Image previews
 

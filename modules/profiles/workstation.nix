@@ -195,18 +195,8 @@ in
         # and a drop_caches timer manufactures the pressure it claims to relieve
         # since MemAvailable already counts reclaimable cache.
 
-        # systemd-oomd watches disposable agent work only: agent-tool.slice
-        # and the slices of pools declared disposable in
-        # sinnix.services.agentctl.pools carry ManagedOOMMemoryPressure
-        # (runtime-defaults; agent CLIs, services and measurements do not).
-        # This detects stalls inside the affected pool. The pressure
-        # handler separately observes the host and desktop (agentctl.nix).
-        systemd.oomd = {
-          enable = true;
-          enableRootSlice = false;
-          enableSystemSlice = false;
-          enableUserSlices = false;
-        };
+        # One userspace decision across terminal jobs and disposable work.
+        systemd.oomd.enable = false;
 
         # Devshell/agent scratch belongs on /realm NVMe, not the RAM-backed /tmp
         # tmpfs: `nix develop` uses `nix-shell.*` and `nix-develop-*` scratch
@@ -237,8 +227,7 @@ in
           text = ''
             [Service]
             UMask=${config.systemd.services."user@".serviceConfig.UMask}
-            MemoryLow=${toString runtimeDefaults.userTreeMemoryLowMiB}M
-            MemoryMin=${toString runtimeDefaults.userTreeMemoryMinMiB}M
+            MemoryLow=${runtimeDefaults.desktopProtection.MemoryLow}
             X-RestartIfChanged=false
             X-StopIfChanged=false
           '';
@@ -252,10 +241,7 @@ in
             inherit sliceConfig;
           }) runtimeInventory.slices.system
           // {
-            "user-${primaryUserUid}".sliceConfig = {
-              MemoryMin = "${toString runtimeDefaults.userTreeMemoryMinMiB}M";
-              MemoryLow = "${toString runtimeDefaults.userTreeMemoryLowMiB}M";
-            };
+            "user-${primaryUserUid}".sliceConfig = runtimeDefaults.desktopProtection;
           };
         systemd.user.slices = lib.mapAttrs (_: sliceConfig: {
           inherit sliceConfig;

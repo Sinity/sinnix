@@ -69,34 +69,10 @@ let
     }) (lib.filterAttrs (_: surface: surface.notifyOnFailure) surfaces);
 in
 rec {
-  # Memory protection and priority (docs/resource-control.md gives each
-  # number's measurement). Under memory pressure the kernel reclaims first
-  # from what is unprotected: agent work (agent.slice) and file cache. A
-  # protection counts only if every ancestor carries one; with
-  # memory_recursiveprot a parent's protection that its children do not
-  # claim explicitly is shared among them by use. The user tree's protection
-  # is therefore the sum of the user slices' own, declared on user.slice
-  # here and on user-<uid>.slice and user@<uid>.service in
-  # modules/profiles/workstation.nix.
-  userSliceMemoryLowMiB = {
-    # The operator's applications and the Polylogue daemon, which claims
-    # 6 GiB of this on its own unit (hosts/sinnix-prime/default.nix).
-    app = 10240;
-    # Compositor, Xwayland, PipeWire.
-    session = 1024;
-    # Desktop shell.
-    desktop = 512;
-  };
-  # Protect the resident handler, compositor and desktop shell even when
-  # best-effort reclaim protection proves insufficient. Only used pages count.
-  userSliceMemoryMinMiB = {
-    session = 512;
-    desktop = 128;
-  };
-  userTreeMemoryMinMiB = lib.foldl' (sum: mib: sum + mib) 0 (lib.attrValues userSliceMemoryMinMiB);
-  userTreeMemoryLowMiB = lib.foldl' (sum: mib: sum + mib) 0 (lib.attrValues userSliceMemoryLowMiB);
-  # PostgreSQL (1 GiB of shared buffers) and the Sinex daemon, shared by use.
-  systemSliceMemoryLowMiB = 2560;
+  # One best-effort claim for the compositor and desktop shell together.
+  # The same claim on each ancestor is shared, never added across levels.
+  desktopProtection.MemoryLow = "2%";
+
   # Who the kernel kills first when the whole machine runs out: agent jobs,
   # tool commands and units agents start, then agent CLIs, then everything
   # else (the user manager's default, 200). scripts/agent-tool-command,
@@ -106,35 +82,15 @@ rec {
     work = 800;
   };
 
-  # systemd-oomd kills the cgroup under one of these slices with the most
-  # reclaim once the slice has stalled on memory for 80% of 60 s. Only
-  # disposable agent work is watched: tool commands and disposable pools.
-  # Agent CLIs, agent-run services (agent-service.slice), measurements,
-  # system builds and the desktop are never candidates
-  # (modules/profiles/workstation.nix). At 60% of 30 s it killed the agent
-  # gateway, the devkit database and a measurement within minutes.
-  agentOomKill = {
-    ManagedOOMMemoryPressure = "kill";
-    ManagedOOMMemoryPressureLimit = "80%";
-    ManagedOOMMemoryPressureDurationSec = "60s";
-  };
-  # Each agentctl pool's slice, from sinnix.services.agentctl.pools: oomd
-  # watches the pools declared disposable. A measurement must not die from
-  # its neighbours' pressure, and agent CLIs, services and system builds are
-  # not disposable.
-  poolSlices = lib.mapAttrs' (
-    pool: declaration:
-    lib.nameValuePair "agent-ctl-${pool}" (lib.optionalAttrs declaration.disposable agentOomKill)
-  );
+  poolSlices = lib.mapAttrs' (pool: _: lib.nameValuePair "agent-ctl-${pool}" { });
 
   # Removing an active slice stops everything inside it. The activation
   # guard refuses that switch. Retire active slices with boot and a reboot.
   # A retired, inactive slice has no processes to stop.
   slices = {
     system = {
-      system.MemoryLow = "${toString systemSliceMemoryLowMiB}M";
-      user.MemoryMin = "${toString userTreeMemoryMinMiB}M";
-      user.MemoryLow = "${toString userTreeMemoryLowMiB}M";
+      system = { };
+      user = desktopProtection;
       nix-build = { };
     };
     user =
@@ -146,25 +102,18 @@ rec {
         # definition until a boot without that pool (activation guard).
         "agent-ctl-normal"
         # Long-lived services agents use (the gateway's MCP server, the
-        # devkit database): inside agent.slice, never oomd's victims.
+        # devkit database): inside agent.slice, excluded from pressure relief.
         "agent-service"
         "desktop-shell"
         "background"
         "nix-build"
       ] (_: { })
-      // lib.mapAttrs (
-        name: mib:
-        {
-          MemoryLow = "${toString mib}M";
-        }
-        // lib.optionalAttrs (userSliceMemoryMinMiB ? ${name}) {
-          MemoryMin = "${toString userSliceMemoryMinMiB.${name}}M";
-        }
-      ) userSliceMemoryLowMiB
       // {
-        # Contended CPU yields to the desktop.
+        app = { };
+        session = desktopProtection;
+        desktop = desktopProtection;
+        # Yield to other runnable work only under contention.
         agent.CPUWeight = 20;
-        agent-tool = agentOomKill;
       };
   };
 

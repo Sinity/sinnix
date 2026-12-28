@@ -149,8 +149,8 @@ Use a registered project ID or a linked checkout. The proposal may be an
 unreferenced commit. Submit ready heads without arranging time slots.
 The landing services can enqueue checks concurrently. Pueue runs one
 `gate_check` across the three repositories at a time. Polylogue and Sinex
-peaked at 7.5 and 8.7 GiB respectively, leaving less than 1 GiB alongside
-14 GiB of protected memory on the 31 GiB workstation. The pool is not
+peaked at 7.5 and 8.7 GiB respectively. Together they would use over half
+of the 31 GiB workstation. The pool is not
 disposable, so pressure relief and F9 never fail a queue by killing its check.
 The check clones into fresh job scratch,
 checks out that commit detached, verifies its tree and lock, and runs the
@@ -467,7 +467,7 @@ exited 0 on the stop, and the record's `reason` says so.
 An `out-of-memory` job records a kernel kill; the log ends with `killed: out of memory (docs/resource-control.md)`.
 The kernel log (`journalctl -k`) names a cgroup limit in `oom_memcg=`
 when one applies. Job units carry `OOMPolicy=kill` and `OOMScoreAdjust=800`.
-F9 and the pressure service send SIGKILL to eligible cgroups. These
+F9 and the pressure service can each stop one eligible cgroup per decision. These
 terminations appear as signal failures. Check the user journal for
 `sinnix-pressure.service` ([resource control](resource-control.md)).
 
@@ -534,15 +534,15 @@ are locked; `git worktree remove --force` twice retires one.
 Launch inputs may set `unit_properties`, limited to resource limits
 (`MemoryMax`, `MemoryHigh`, `MemoryZSwapMax`, `TasksMax`, `CPUWeight`,
 `IOWeight`, `IOReadBandwidthMax`, `IOWriteBandwidthMax`) and path access
-(`ReadOnlyPaths`, `ReadWritePaths`, `InaccessiblePaths`). Job units never
-swap: the runner always sets `MemorySwapMax=0`, and a descriptor that
-declares `MemorySwapMax` is refused.
+(`ReadOnlyPaths`, `ReadWritePaths`, `InaccessiblePaths`). By default the kernel
+can swap cold pages of idle jobs. A finite `MemoryMax` always implies
+`MemorySwapMax=0`, keeping the whole job within its stated limit.
+An operation or invocation may also request `MemorySwapMax=0` on its own.
 
 Use `job start --unit-limit` to add or tighten `MemoryMax` for one
-invocation. Pass it once, before `--`. Sizes are finite integer bytes with an
-optional binary suffix (`K`, `M`, `G`, `T`, `P`, `E`). `MemoryMax` must be
-positive. `--unit-limit MemorySwapMax=0` restates the invariant and is
-dropped; any other swap allowance is refused.
+invocation. Pass each setting once, before `--`. Sizes are finite integer
+bytes with an optional binary suffix (`K`, `M`, `G`, `T`, `P`, `E`).
+`MemoryMax` must be positive. Only zero is accepted for `MemorySwapMax`.
 AgentCTL rejects values above a descriptor ceiling. Put the workload and its
 children in the job's service by launching them normally from the declared
 command. A nested `systemd-run --scope` moves work out of that service.
@@ -657,8 +657,8 @@ Build outputs and durable test data stay on disk. For committed merge
 checks, the `check` operations that reproduce them, and the test operations
 listed under `test_tmpfs`, the service gives devkit a private tmpfs at
 `/dev/shm` via `DEVKIT_SCRATCH`. It can hold up to half of RAM. Its contents
-count against the job's memory ceiling, cannot be swapped out, and disappear
-with the mount namespace. Cargo targets, durable
+are charged to the job and disappear with the mount namespace.
+Like anonymous memory they can swap on uncapped jobs. Cargo targets, durable
 test directories and retained JUnit reports remain on disk.
 The unit removes it when it ends, however it ends: its `ExecStopPost` runs
 after the unit's processes are gone, also after an out-of-memory kill or a
@@ -685,8 +685,8 @@ would mark running tasks killed. Each pool's units run in a slice
 `agent-ctl-<pool>.slice` under `agent-ctl.slice`, inside `agent.slice`, whose
 priority it shares with interactive agents and their tools
 ([resource control](resource-control.md)). A pool declared `disposable`
-has its slice watched by systemd-oomd; the others (agent CLIs, services,
-measurements, system builds) never are. A pueue group the host does not
+can be selected for pressure relief. Agent CLIs, services, measurements
+and system builds are excluded. A pueue group the host does not
 declare runs in `agent-ctl-disposable.slice`. pueued and the wrappers are outside `agent.slice`, in
 `pueued.service`.
 

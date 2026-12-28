@@ -54,11 +54,6 @@
           : "/etc/fixture/dots/claude/hooks/probe"
           cat /proc/self/cgroup > zsh-tool
         '
-        # Exceed one command's limit inside the 1 GiB VM. The same agent
-        # must be able to launch the next command with its siblings intact.
-        $run -- dd if=/dev/zero of=/dev/null bs=384M count=1 status=none
-        echo $? > overrun-status
-        $run 'cat /proc/self/cgroup > recovered'
         touch ready
         exec sleep infinity
       '';
@@ -82,9 +77,6 @@
         nodes.machine = {
           virtualisation.memorySize = 1024;
           virtualisation.cores = 2;
-          # Keep a guest-wide OOM fatal, but let the kernel enforce
-          # the individual scope's limit. Test VMs normally panic on both.
-          boot.kernel.sysctl."vm.panic_on_oom" = 1;
           users.users.fixture = {
             isNormalUser = true;
             uid = 1000;
@@ -139,20 +131,14 @@
               launch("fixture-agent", "${agent}")
               machine.wait_until_succeeds(f"test -e {out}/ready", timeout=timedelta(seconds=60))
               names = ("race1", "race2", "seq1", "seq2", "seq3", "argv",
-                       "argv-hook", "compound", "zsh-login", "zsh-tool", "recovered")
+                       "argv-hook", "compound", "zsh-login", "zsh-tool")
               scopes = {read(f"{out}/{name}") for name in names}
               assert len(scopes) == len(names), scopes
               for scope in scopes:
                   assert leaf.match(scope), scope
 
-          with subtest("a runaway command hits its own limit without throttling or swapping"):
-              high, maximum, swap = read(f"{out}/limits").splitlines()
-              physical = int(read("/proc/meminfo").split()[1]) * 1024
-              assert high == "max" and swap == "0", (high, maximum, swap)
-              assert 0 < int(maximum) < physical
-              assert read(f"{out}/overrun-status") == "137"
-              events = dict(line.split() for line in read(f"{tool_slice}/memory.events").splitlines())
-              assert int(events["oom_kill"]) == 1, events
+          with subtest("tool scopes inherit memory and swap policy"):
+              assert read(f"{out}/limits").splitlines() == ["max", "max", "max"]
 
           with subtest("a command keeps its PID, status, OOM rank and mark"):
               assert read(f"{out}/pid.outer") == read(f"{out}/pid.inner")

@@ -96,8 +96,8 @@ mkServiceModule {
         disposable = true;
       };
       # Polylogue and Sinex checks peaked at 7.5 and 8.7 GiB. Together
-      # with 14 GiB protected on this 31 GiB host that leaves under 1 GiB
-      # for agents, other builds and the kernel. Queue across products.
+      # they can consume half the host before counting the desktop and
+      # other builds. Queue these non-disposable checks across products.
       gate = {
         parallel = 1;
         disposable = false;
@@ -388,7 +388,6 @@ mkServiceModule {
           serviceConfig = {
             ExecStart = "${scriptPkgs.agentctl}/bin/nuke-builds --watch";
             Slice = "session.slice";
-            MemoryMin = "32M";
             MemorySwapMax = 0;
             Restart = "always";
             RestartSec = "1s";
