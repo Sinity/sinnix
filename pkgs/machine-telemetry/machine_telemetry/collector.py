@@ -33,6 +33,8 @@ from sinnix_lib.values import float_or_none, int_or_none, read_text
 
 from machine_telemetry import (
     capacity as filesystem_capacity,
+)
+from machine_telemetry import (
     flight,
     fragmentation,
     ledger,
@@ -1255,16 +1257,12 @@ def memory_metrics() -> dict[str, int | None]:
     }
 
 
-def swap_tier_metrics() -> dict[str, object]:
-    """Sample the tiered swap posture: zram compression economics + per-device
-    occupancy. zram mm_stat answers "how much RAM is the compressed tier
-    actually costing vs holding"; /proc/swaps shows how pressure distributes
-    across the zram (prio 100) and NVMe-file (prio 10) tiers."""
-    out: dict[str, object] = {
+def zram_metrics() -> dict[str, int | None]:
+    """Original, compressed and allocated MiB, from one mm_stat snapshot."""
+    out: dict[str, int | None] = {
         "zram_orig_mb": None,
         "zram_compr_mb": None,
         "zram_mem_used_mb": None,
-        "swaps_json": None,
     }
     try:
         fields = Path("/sys/block/zram0/mm_stat").read_text(encoding="utf-8").split()
@@ -1275,6 +1273,12 @@ def swap_tier_metrics() -> dict[str, object]:
         out["zram_mem_used_mb"] = int(int(fields[2]) / 1048576)
     except (OSError, ValueError, IndexError):
         pass
+    return out
+
+
+def swap_tier_metrics() -> dict[str, object]:
+    """Compare the RAM charge of zram with per-device swap occupancy."""
+    out: dict[str, object] = {**zram_metrics(), "swaps_json": None}
     try:
         swaps = []
         for line in Path("/proc/swaps").read_text(encoding="utf-8").splitlines()[1:]:

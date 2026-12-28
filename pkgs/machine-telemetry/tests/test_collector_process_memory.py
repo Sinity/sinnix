@@ -1006,7 +1006,16 @@ def machine(tick, *, full_us=0, oom=0, scanned=0, taken=0, avail=16000):
             "pgscan_direct": scanned,
             "pgsteal_direct": taken,
         },
-        "gauges": {"avail_mib": avail, "swap_free_mib": 100, "dev_shm_mib": 6},
+        "gauges": {
+            "avail_mib": avail,
+            "swap_free_mib": 100,
+            "dev_shm_mib": 6,
+            "free_mib": 512,
+            "active_file_mib": 10000,
+            "inactive_file_mib": 300,
+            "zram_orig_mb": 8192,
+            "zram_mem_used_mb": 2300,
+        },
         "total_mib": 32000,
         "swap_total_mib": 32000,
     }
@@ -1188,7 +1197,18 @@ def test_the_report_lists_an_incident_and_one_cut_off_by_a_reboot(flown):
     assert "cut off by a reboot" in listing and incident in listing
     text = flight.report(flown.database, "next-boot", now, incident)
     assert "100 runaway.scope" in text and "/dev/shm at most 6 of 64" in text
+    assert "free 512, active file 10000" in text
+    assert "zram held 8192 MiB in 2300 MiB of RAM" in text
     assert "No incident" in flight.report(flown.database, "boot", now, "other")
+
+
+def test_swap_traffic_is_a_rate_and_unknown_is_not_zero():
+    old, new = machine(1), machine(3)
+    old["vm"].update(pswpin=16, pswpout=25)
+    new["vm"].update(pswpin=16 + 2 * MIB // os.sysconf("SC_PAGE_SIZE"), pswpout=25)
+    row = flight.host_change(old, new, 2)
+    assert row["in_mib_s"] == 1 and row["out_mib_s"] == 0
+    assert "in_mib_s" not in flight.host_change(new, old, 2)
 
 
 def test_segments_without_the_table_read_as_no_incidents(tmp_path):
@@ -1202,6 +1222,7 @@ def test_shared_memory_names_kind_and_holder_but_no_object(tmp_path, monkeypatch
     shm, proc = tmp_path / "shm", tmp_path / "proc"
     (proc / "7/fd").mkdir(parents=True)
     shm.mkdir()
+    (shm / "icat-1").write_bytes(b"x" * 4096)
     (shm / "PostgreSQL.12").write_bytes(b"x" * 8192)
     (shm / "private-title").write_bytes(b"x" * 16384)
     with (shm / "private-title").open() as held:
@@ -1211,7 +1232,11 @@ def test_shared_memory_names_kind_and_holder_but_no_object(tmp_path, monkeypatch
         )
         data = flight.shared_memory(shm, proc)
         os.fstat(held.fileno())
-    assert {entry["kind"] for entry in data["largest"]} == {"postgresql", "other"}
+    assert {entry["kind"] for entry in data["largest"]} == {
+        "postgresql",
+        "other",
+        "kitty-icat",
+    }
     held = next(entry for entry in data["largest"] if entry["kind"] == "other")
     assert held["units"] == ["holder.service"] and held["linked"]
     assert "private-title" not in json.dumps(data)

@@ -69,6 +69,8 @@ VMSTAT = (
 MEMINFO = {
     "MemAvailable": "avail_mib",
     "MemFree": "free_mib",
+    "Active(file)": "active_file_mib",
+    "Inactive(file)": "inactive_file_mib",
     "AnonPages": "anon_mib",
     "Cached": "cached_mib",
     "Shmem": "shmem_mib",
@@ -117,7 +119,8 @@ def host_state() -> dict:
         "gauges": {
             name: memory[key] // 1024 for key, name in MEMINFO.items() if key in memory
         }
-        | {"dev_shm_mib": shm_mib},
+        | {"dev_shm_mib": shm_mib}
+        | collector.zram_metrics(),
         "total_mib": memory.get("MemTotal", 0) // 1024,
         "swap_total_mib": memory.get("SwapTotal", 0) // 1024,
     }
@@ -148,6 +151,11 @@ def host_change(before: dict, after: dict, seconds: float) -> dict:
         },
         "vm": {key: value for key, value in vm.items() if value},
         "direct_efficiency": efficiency(vm),
+        **{
+            name: round(vm[key] * os.sysconf("SC_PAGE_SIZE") / MIB / seconds, 1)
+            for key, name in (("pswpin", "in_mib_s"), ("pswpout", "out_mib_s"))
+            if key in vm
+        },
         **after["gauges"],
     }
 
@@ -307,6 +315,7 @@ class Attribution:
 
 
 SHM_KINDS = (
+    ("icat-", "kitty-icat"),
     ("PostgreSQL.", "postgresql"),
     (".org.chromium.", "chromium"),
     (".com.google.Chrome.", "chromium"),
@@ -342,26 +351,33 @@ def shared_memory(root: Path = SHM, proc: Path = Path("/proc")) -> dict:
             },
         )
 
-    for directory, _, files in os.walk(root):
-        for name in files:
+    # POSIX shared memory names are flat. Bound the walk itself, even
+    # when the directory has far more entries than the sample can hold.
+    with os.scandir(root) as files:
+        for entry in files:
             if len(objects) >= 1024 or time.monotonic() > deadline:
                 partial = True
                 break
             try:
-                info = os.lstat(os.path.join(directory, name))
+                if entry.is_file(follow_symlinks=False):
+                    add(entry.stat(follow_symlinks=False), entry.name, True)
+                else:
+                    partial = True
             except OSError:
                 continue
-            add(info, name, True)
     prefix = f"{root}/"
     for process in proc.iterdir():
         if not process.name.isdigit():
             continue
-        if time.monotonic() > deadline:
+        if len(objects) >= 1024 or time.monotonic() > deadline:
             partial = True
             break
         try:
             with os.scandir(process / "fd") as descriptors:
                 for descriptor in descriptors:
+                    if len(objects) >= 1024 or time.monotonic() > deadline:
+                        partial = True
+                        break
                     target = os.readlink(descriptor.path)
                     if not target.startswith(prefix):
                         continue
@@ -790,7 +806,7 @@ def report(database: Path, boot_id: str | None, now: float, only: str | None) ->
     ((incident, rows),) = found.items()
     lines.append(f"{incident}  {outcome(rows, boot_id, moment)}")
     lines.append(
-        f"{'UTC':12} {'full%':>6} {'avail':>7} {'swapfree':>8} {'shm':>6}"
+        f"{'UTC':12} {'full%':>6} {'avail':>7} {'swapfree':>8} {'shm':>6} {'zRAM':>6} {'in/s':>7} {'out/s':>7}"
         f" {'direct':>7} {'desktop':>8} {'late':>7}  largest growth, MiB"
     )
     for at, _, kind, data in rows:
@@ -805,7 +821,8 @@ def report(database: Path, boot_id: str | None, now: float, only: str | None) ->
         lines.append(
             f"{at[11:23]} {shown(data['stall_pct'].get('memory_full')):>6}"
             f" {shown(data.get('avail_mib')):>7} {shown(data.get('swap_free_mib')):>8}"
-            f" {shown(data.get('dev_shm_mib')):>6}"
+            f" {shown(data.get('dev_shm_mib')):>6} {shown(data.get('zram_mem_used_mb')):>6}"
+            f" {shown(data.get('in_mib_s')):>7} {shown(data.get('out_mib_s')):>7}"
             f" {shown(data['direct_efficiency']):>7} {shown(data['desktop_ms']):>8}"
             f" {data['late_ms']:>7}  {'(before) ' if kind == 'before' else ''}{note}"
         )
@@ -820,6 +837,16 @@ def report(database: Path, boot_id: str | None, now: float, only: str | None) ->
     scans = [data for _, _, kind, data in rows if data.get("leaves")]
     if scans:
         worst = max(scans, key=lambda d: d["stall_pct"].get("memory_full", 0))
+        lines.append(
+            f"At the worst host stall with a group sample, MiB available {shown(worst.get('avail_mib'))},"
+            f" free {shown(worst.get('free_mib'))}, active file {shown(worst.get('active_file_mib'))},"
+            f" inactive file {shown(worst.get('inactive_file_mib'))}."
+        )
+        lines.append(
+            f"zram held {shown(worst.get('zram_orig_mb'))} MiB in"
+            f" {shown(worst.get('zram_mem_used_mb'))} MiB of RAM."
+            " Timeline in/s and out/s measure swap traffic in MiB/s."
+        )
         lines.append("Groups at the worst stall, MiB")
         lines.append(
             f"{'ram':>7} {'swap':>7} {'anon':>7} {'file':>7} {'shmem':>7} {'full%':>6}"

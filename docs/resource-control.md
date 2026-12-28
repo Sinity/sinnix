@@ -40,6 +40,9 @@ it changes no limit and stops nothing.
 | Field | Meaning |
 | --- | --- |
 | `stall_pct` | Share of this sample's time spent stalled, from the PSI totals |
+| `avail_mib`, `free_mib`, `active_file_mib`, `inactive_file_mib` | Available memory estimates what could be reclaimed as well as what is free. Active files may have to be read again |
+| `zram_orig_mb`, `zram_mem_used_mb` | Logical MiB stored and physical MiB allocated, including overhead. The timeline shows the latter as zRAM |
+| `in_mib_s`, `out_mib_s` | Swap traffic in MiB/s over the actual interval. A large quiet swap differs from a hot working set being reread |
 | `vm`, `direct_efficiency` | Counter changes. Efficiency is pages reclaimed per page scanned by stalled allocations; null means no such scan |
 | `leaves` | The eight largest cgroups without children and up to six fast-growing ones: RAM, swap, `anon`, `file`, `shmem`, growth over `growth_s`, stalls over `over_s` |
 | `oom`, `gone` | Groups with new OOM events, and groups of 256 MiB or more that ended |
