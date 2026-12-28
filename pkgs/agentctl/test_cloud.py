@@ -281,6 +281,30 @@ def test_claude_without_one_clear_session_is_uncertain_and_not_repeated(
     assert len(launches()) == 2
 
 
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_a_last_line_without_its_end_is_shown(client, capsys, provider):
+    client(
+        """
+print("Not started")
+sys.stdout.write("Error: last words")
+sys.stdout.flush()
+sys.exit(3)
+"""
+    )
+    cloud(provider, "fixture", "--brief", "check")
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["client"]["exit_code"] == 3
+    assert "Not started\nError: last words\n" in captured.err
+
+
+def test_a_process_left_on_the_terminal_does_not_hold_the_launch(client, capsys):
+    client(CREATED + "subprocess.Popen(['sleep', '30'], start_new_session=True)")
+    began = time.monotonic()
+    code, row = submit(capsys, "claude")
+    assert (code, row["client"]["exit_code"]) == (0, 0)
+    assert time.monotonic() - began < 15
+
+
 def test_a_claude_dialog_is_never_answered(
     client, capsys, tmp_path, monkeypatch, launches
 ):

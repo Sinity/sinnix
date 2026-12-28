@@ -86,14 +86,22 @@ class ClaudeOutput:
         # Two different names are a contradiction, not a choice.
         return next(iter(self.sessions)) if len(self.sessions) == 1 else None
 
-    def line(self, raw: bytes) -> None:
+    def rest(self, raw: bytes) -> None:
+        """Show a last line without its end; it is no evidence of a session."""
+        self._screen(raw)
+
+    def _screen(self, raw: bytes) -> str:
         text = _CURSOR_FORWARD.sub(" ", raw.decode(errors="replace"))
         text = _CONTROL.sub("", _ESCAPE.sub("", text)).strip()
-        if not text:
-            return
-        if text != self._last and self._shown < MAX_SCREEN_CHARACTERS:
+        if text and text != self._last and self._shown < MAX_SCREEN_CHARACTERS:
             self._shown += len(text)
             _show(text)
+        return text
+
+    def line(self, raw: bytes) -> None:
+        text = self._screen(raw)
+        if not text:
+            return
         self._last = text
         if text.startswith("Created cloud session:"):
             self._created = True
@@ -112,6 +120,11 @@ class CodexOutput:
     def __init__(self) -> None:
         self.session_id: str | None = None
         self.turn = "unobserved"
+
+    def rest(self, raw: bytes) -> None:
+        """Show a last line without its end; a cut event is not read."""
+        if raw:
+            _show(raw.decode(errors="replace"))
 
     def line(self, raw: bytes) -> None:
         _show(raw.decode(errors="replace").rstrip("\r"))
@@ -277,6 +290,7 @@ def _follow(
                     raise
                 chunk = b""
             if not chunk:
+                output.rest(pending)
                 return outcome
             # Only a terminated line is read: a cut one could cut a name short.
             # A terminal client also redraws a line after a bare return.
@@ -296,6 +310,7 @@ def _follow(
             exited = exited or moment
             # A descendant may hold the stream open after the client's exit.
             if not readable or moment - exited >= STOP_SECONDS:
+                output.rest(pending)
                 return outcome
             continue
         if output.session_id is not None:
