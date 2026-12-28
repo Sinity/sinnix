@@ -32,7 +32,7 @@ def checkout(tmp_path, project_root, config, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     for name in ("claude", "codex"):
         binary = tmp_path / name
-        binary.write_text("""#!/usr/bin/env bash
+        binary.write_text("""#!/bin/sh
 set -eu
 case "$*" in
   *--help) echo --cloud; exit 0 ;;
@@ -105,7 +105,7 @@ def test_lost_stream_checks_exact_remote_and_never_resubmits(
 ):
     # Use the fixture as its own read-only remote for ls-remote.
     ssh = checkout / "fake-ssh"
-    ssh.write_text("#!/usr/bin/env bash\nexec git-upload-pack .\n")
+    ssh.write_text("#!/bin/sh\nexec git upload-pack .\n")
     ssh.chmod(0o755)
     monkeypatch.setenv("GIT_SSH", str(ssh))
     monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
