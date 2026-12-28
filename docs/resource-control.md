@@ -442,6 +442,14 @@ in a private delegated cgroup with synthetic pressure and real processes.
 The terminal fixture scales down the byte thresholds and checks that a
 larger session leader survives the loss of its job on a real PTY.
 
+## Image previews
+
+For batches, the Kitty overlay pipelines one decoder with the sender.
+The default transport streams through the terminal so slow consumers
+apply backpressure. Single-image transport detection and explicit transport
+choices are unchanged. This trades parallel batch decoding for bounded
+in-flight images. A single huge image or animation can still be expensive.
+
 ## Swap and kernel settings
 
 The kernel is the 7.3 series (`hosts/sinnix-prime/boot.nix`). On a kernel

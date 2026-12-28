@@ -1,0 +1,48 @@
+--- a/kittens/icat/main.go
++++ b/kittens/icat/main.go
+@@ -9,2 +8,0 @@
+-	"runtime"
+-	"slices"
+@@ -21 +18,0 @@
+-	"github.com/kovidgoyal/kitty/tools/utils"
+@@ -269,4 +266,3 @@
+-		num_workers := utils.Max(1, utils.Min(num_of_items, runtime.NumCPU()))
+-		for range num_workers {
+-			go run_worker()
+-		}
++		// Pipeline one decoder with the sender. Out-of-order completions
++		// otherwise retain decoded frames behind a missing or slow image.
++		go run_worker()
+@@ -325,5 +321,7 @@
+-	expecting_input_sequence_number := 0
+-	pending := make([]*image_data, 0, num_of_items)
+-
+-	do_one := func(imgd *image_data) {
+-		expecting_input_sequence_number++
++	// The terminal owns shared objects until it consumes the command.
++	// Use the tty's backpressure for batches. Respect explicit transports.
++	if num_of_items > 1 && opts.TransferMode == "detect" {
++		transfer_by_memory, transfer_by_file = unsupported, unsupported
++	}
++	for range num_of_items {
++		imgd := <-output_channel
+@@ -349,19 +346,0 @@
+-	for num_of_items > 0 {
+-		imgd := <-output_channel
+-		num_of_items--
+-		if imgd.input_sequence_number == expecting_input_sequence_number {
+-			do_one(imgd)
+-		} else {
+-			index, _ := slices.BinarySearchFunc(pending, imgd.input_sequence_number, func(x *image_data, n int) int {
+-				return x.input_sequence_number - n
+-			})
+-			pending = slices.Insert(pending, index, imgd)
+-		}
+-		for len(pending) > 0 && pending[0].input_sequence_number == expecting_input_sequence_number {
+-			do_one(pending[0])
+-			pending = pending[1:]
+-		}
+-	}
+-	for _, x := range pending {
+-		do_one(x)
+-	}

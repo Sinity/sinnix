@@ -66,7 +66,7 @@
           {
             nativeBuildInputs = [
               (pythonWith [ pkgs.python3Packages.pytest ])
-              pkgs.kitty
+              inputs.self.nixosConfigurations.sinnix-prime.pkgs.kitty
               pkgs.bash
             ];
           }
@@ -80,6 +80,7 @@
                 export HOME="$TMPDIR/home"
                 mkdir -m 700 "$HOME"
                 python3 -m pytest -q pkgs/sinnix-desktop-session/tests
+                python3 ${./icat_batch.py}
             ${dispatcher}/bin/sinnix reboot --help
                 touch "$out"
           '';
