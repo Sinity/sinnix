@@ -471,7 +471,10 @@ def alive(pid):
     return True
 
 
-def test_a_stop_ends_the_client_and_keeps_the_session(client, capsys, tmp_path):
+@pytest.mark.parametrize("whole_unit", [False, True])
+def test_a_stop_ends_the_client_and_keeps_the_session(
+    client, capsys, tmp_path, whole_unit
+):
     client(STREAMING + "time.sleep(60)")
     launcher = start("codex", "fixture", "--key", "k", "--result-branch", "result")
     row = until(lambda: next((r for r in recorded(capsys) if r["session_id"]), None))
@@ -482,6 +485,8 @@ def test_a_stop_ends_the_client_and_keeps_the_session(client, capsys, tmp_path):
     )
     assert (code, joined["reused"], joined["launcher"]) == (0, True, "running")
     launcher.send_signal(signal.SIGTERM)
+    if whole_unit:
+        os.kill(int((tmp_path / "client-pid").read_text()), signal.SIGTERM)
     out, _ = launcher.communicate(timeout=30)
     assert launcher.returncode == exits.EXIT_SUBSTRATE
     row = json.loads(out)

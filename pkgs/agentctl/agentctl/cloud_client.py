@@ -241,7 +241,10 @@ def run(
             raise NotStarted(f"cannot start {command[0]}: {error}") from error
         try:
             outcome = _follow(process, stream, output, changed, stopped)
-            return outcome, _end(process)
+            code = _end(process)
+            # Stopping a job signals its whole unit, so the client can be gone
+            # before the loop sees the request that ended it.
+            return "cancelled" if stopped and code else outcome, code
         finally:
             # Also on an unexpected error: no client outlives its launcher.
             _signal(process, signal.SIGKILL)

@@ -251,12 +251,12 @@ def delivered(row):
 
 
 def detail(row):
-    lines = [summary(row), f"submitted {row['created_at']}, job {row['job_id'] or '-'}"]
+    lines = [summary(row), f"recorded {row['created_at']}, job {row['job_id'] or '-'}"]
     base = row["base"]
     lines.append(f"base {base['branch'] or 'detached'} {base['commit']}")
     if row["native"]:
         lines.extend(
-            value if name == "url" else shlex.join(value)
+            f"{name}: {value if name == 'url' else shlex.join(value)}"
             for name, value in row["native"].items()
         )
     return "\n".join(lines)
@@ -446,7 +446,7 @@ def check(args, config, out):
         "observed_at": cloud_receipts.now(),
         "launcher": row["launcher"],
         "result_branch": None,
-        # Neither client reports a session's state without opening it.
+        # This reads Git only. A branch says nothing of a session that still runs.
         "session": "not observed",
     }
     if row["result_branch"]:
@@ -474,7 +474,7 @@ def listing(args, config, out):
     ]
     shown = rows[: max(args.limit, 0)]
     text = table(
-        ("receipt", "submitted", "provider", "repository", "submission", "turn")
+        ("receipt", "recorded", "provider", "repository", "submission", "turn")
         + ("result", "session"),
         [
             (
