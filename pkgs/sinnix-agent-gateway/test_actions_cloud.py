@@ -5,7 +5,7 @@ from typing import get_args
 
 import pytest
 import test_actions_jobs
-from agentctl import cloud_receipts, cloud_state
+from agentctl import cloud_progress, cloud_receipts, cloud_state
 from conftest import error, ok
 from sinnix_agent_gateway.actions import cloud
 
@@ -62,6 +62,7 @@ def test_the_list_puts_first_what_needs_the_user(server):
         "sessions": [],
         "total": 2,
         "counts": dict.fromkeys(cloud_state.LEVELS, 0) | {"unknown": 2},
+        "logs": None,
         "unreadable": [],
     }
     assert error(server, "cloud.list", {"provider": "other"}) == "invalid_request"
@@ -75,6 +76,37 @@ def test_one_session_is_found_by_any_of_its_names(server):
         assert row["attention"]["level"] == "act"
         assert set(row["evidence"]) == {"client", "turn", "work", "checks"}
     assert error(server, "cloud.get", {"session": "session_none"}) == "not_found"
+
+
+def test_a_session_says_whether_its_conversation_is_kept_here(server):
+    """This also comes from this machine. Null means that no capture ever ran."""
+    found = ok(server, "cloud.list", {})
+    assert (found["logs"], {row["log"] for row in found["sessions"]}) == (None, {None})
+    log = {"at": "2026-01-05T10:30:00Z", "running": False, "count": 1}
+    progress = cloud_progress.Progress(
+        as_of="2026-01-05T10:31:00.000+00:00",
+        readers={
+            "claude": {"off": True},
+            "codex": {
+                "off": False,
+                "reason": "managed_settings",
+                "failing_since": "2026-01-05T10:31:00.000+00:00",
+                "told": True,
+            },
+        },
+        sessions={f"codex/{THREAD}": {"logs": {"history": log}}},
+    )
+    cloud_progress.save(server.runtime.jobs.config, progress)
+    found = ok(server, "cloud.list", {})
+    logs = {row["session_id"]: row["log"] for row in found["sessions"]}
+    assert logs[THREAD]["state"] == "captured"
+    assert (logs[SESSION]["state"], logs["other"]["state"]) == ("missing", "missing")
+    assert "no reader for this provider" in logs[SESSION]["text"]
+    assert found["logs"]["captured"] == 1
+    assert found["logs"]["readers"]["codex"]["reason"] == "managed_settings"
+    # One session alone also has the reasons and the gaps in its sources.
+    row = ok(server, "cloud.get", {"session": SESSION})["session"]
+    assert (row["log"]["reasons"], row["log"]["gaps"]) == (["reader_off"], [])
 
 
 def test_unreadable_receipts_are_named_and_never_read_as_absent(server):

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -26,6 +26,38 @@ DEFAULT_CONFIG_PATH = Path("/etc/sinnix/agentctl.json")
 
 class ConfigError(ValueError):
     """The configuration file exists but cannot be read as this contract."""
+
+
+def _state_home() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+
+
+@dataclass(frozen=True)
+class CloudLogs:
+    """Where the logs of hosted sessions go, and where they come from.
+
+    A source without a path is not used. The two that ask a provider,
+    `codex_history` and `teleport`, are off until the host sets them.
+    """
+
+    sessions: Path
+    snapshots: Path
+    claude_projects: Path
+    # What the operator collected before: confirmed messages, threads that Codex
+    # exported, and typed histories with the undecoded tool records of each.
+    submissions: Path | None = None
+    codex_exports: Path | None = None
+    codex_manifest: Path | None = None
+    codex_tools: Path | None = None
+    # The program of pkgs/codex-cloud-history.
+    codex_history: Path | None = None
+    teleport: bool = False
+
+
+def _cloud_logs() -> CloudLogs:
+    shared = _state_home() / "polylogue" / "cloud"
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return CloudLogs(shared / "sessions", shared / "snapshots", claude / "projects")
 
 
 @dataclass(frozen=True)
@@ -50,6 +82,7 @@ class Config:
     # project id -> operation name -> this host's settings for it.
     operations: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     turns: Mapping[tuple[str, str], OperationTurn] = field(default_factory=dict)
+    cloud: CloudLogs = field(default_factory=_cloud_logs)
 
     @property
     def inputs_dir(self) -> Path:
@@ -64,10 +97,7 @@ class Config:
 
 
 def default_state_dir() -> Path:
-    base = Path(
-        os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    )
-    return base / "agentctl"
+    return _state_home() / "agentctl"
 
 
 def _default(state_dir: Path | None = None) -> Config:
@@ -226,6 +256,19 @@ def _path(value: Any, field: str, fallback: Path) -> Path:
     return Path(value)
 
 
+def _cloud(value: Any) -> CloudLogs:
+    if not isinstance(value, Mapping):
+        raise ConfigError("cloud must be an object")
+    if unknown := set(value) - {one.name for one in fields(CloudLogs)}:
+        raise ConfigError(f"cloud: unknown field(s): {', '.join(sorted(unknown))}")
+    given = {name: one for name, one in value.items() if one is not None}
+    teleport = given.pop("teleport", False)
+    if not isinstance(teleport, bool):
+        raise ConfigError("cloud.teleport must be a boolean")
+    paths = {name: _path(one, f"cloud.{name}", Path()) for name, one in given.items()}
+    return replace(_cloud_logs(), teleport=teleport, **paths)
+
+
 def load_config(path: Path | None = None) -> Config:
     """The file's settings over the defaults; the state directory is only
     resolved (and moved) when the file does not name one."""
@@ -309,6 +352,7 @@ def load_config(path: Path | None = None) -> Config:
         inherited_environment=dict(inherited_environment),
         operations=operations,
         turns=turns,
+        cloud=_cloud(raw.get("cloud", {})),
     )
 
 

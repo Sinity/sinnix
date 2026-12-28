@@ -48,6 +48,10 @@ class Damaged(OSError):
     """A file does not hold the bytes that its name or its reader promised."""
 
 
+class Changed(Damaged):
+    """A source is gone, or it is not what it was when it was described."""
+
+
 class Unread(Exception):
     """There is no log of this session now, for a fixed and printable reason.
 
@@ -83,11 +87,14 @@ class _Exactly(io.RawIOBase):
 
     def read(self, size: int = -1) -> bytes:
         wanted = self._left if size < 0 else min(size, self._left)
-        data = self._stream.read(wanted) if wanted else b""
+        try:
+            data = self._stream.read(wanted) if wanted else b""
+        except OSError as error:
+            raise Changed("the source cannot be read any more") from error
         self._left -= len(data)
         self._seen.update(data)
         if not data and (self._left or self._seen.hexdigest() != self._digest):
-            raise Damaged("the source changed while it was copied")
+            raise Changed("the source changed while it was copied")
         return data
 
     def close(self) -> None:
@@ -119,11 +126,14 @@ class Content:
                 seen.update(data)
                 count, left = count + len(data), left - len(data)
         if left:
-            raise Damaged(f"{path} is shorter than it was")
+            raise Changed(f"{path} is shorter than it was")
         return cls(count, seen.hexdigest(), lambda: path.open("rb"))
 
     def open(self) -> _Exactly:
-        return _Exactly(self._open(), self.size, self.digest)
+        try:
+            return _Exactly(self._open(), self.size, self.digest)
+        except OSError as error:
+            raise Changed("the source is gone") from error
 
     def bytes(self) -> bytes:
         with self.open() as stream:
@@ -164,6 +174,16 @@ class Log:
                 if self.about.get(name) is not None
             },
         }
+
+
+def json_files(folder: Path) -> list[Path]:
+    """The JSON files below a folder of sources, which has to be there."""
+    os.scandir(folder).close()
+    return [
+        path
+        for path in sorted(folder.rglob("*.json*"))
+        if path.suffix in (".json", ".jsonl") and path.is_file()
+    ]
 
 
 def private(folder: Path) -> Path:

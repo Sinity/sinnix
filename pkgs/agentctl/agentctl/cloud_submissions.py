@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +32,7 @@ from .limits import MAX_LAUNCH_INPUT_BYTES
 from .operator_view import parse_stamp
 
 SCHEMA = "agentctl-confirmed-submission/1"
+METHOD = "agentctl-submissions"
 # What a receipt's kind is called in these files. The third name there is
 # `external_launch`, for a session that something else started and recorded.
 KINDS = {"submission": "launch", "follow_up": "followup"}
@@ -79,7 +80,7 @@ class Submission:
             ".jsonl",
             Content.of_bytes(self.raw),
             {
-                "method": "agentctl-submissions",
+                "method": METHOD,
                 "evidence": f"The provider confirmed that it {what}. This is no "
                 "evidence that the session has read it.",
             },
@@ -133,15 +134,27 @@ def read(raw: bytes) -> Submission | None:
 # --- AgentCTL's own files ---
 
 
+def folder(config: Config) -> Path:
+    return config.state_dir / "cloud" / "submissions"
+
+
 def _path(config: Config, receipt: str) -> Path:
-    return config.state_dir / "cloud" / "submissions" / f"{receipt}.jsonl"
+    return folder(config) / f"{receipt}.jsonl"
 
 
 def keep(config: Config, record: Mapping[str, Any], text: str) -> None:
     """Write the file of this confirmed record once. The receipt is saved."""
     path = _path(config, record["id"])
-    if path.exists():
-        return
+    if not path.exists():
+        _write(path, _file(config, record, text))
+
+
+def _write(path: Path, raw: bytes) -> None:
+    private(path.parent)
+    atomic_publish(path, raw, fsync=True, exclusive=True)
+
+
+def _file(config: Config, record: Mapping[str, Any], text: str) -> bytes:
     stored = cloud_receipts.directory(config) / f"{record['id']}.json"
     queued = moment(record["submitted_at"]).isoformat(timespec="milliseconds")
     one = {
@@ -156,9 +169,7 @@ def keep(config: Config, record: Mapping[str, Any], text: str) -> None:
         "receipt_sha256": hashlib.sha256(stored.read_bytes()).hexdigest(),
         "turn_id": record["id"],
     }
-    private(path.parent)
-    raw = json.dumps(one, ensure_ascii=False).encode() + b"\n"
-    atomic_publish(path, raw, fsync=True, exclusive=True)
+    return json.dumps(one, ensure_ascii=False).encode() + b"\n"
 
 
 def withdraw(config: Config, receipt: str) -> None:
@@ -168,29 +179,36 @@ def withdraw(config: Config, receipt: str) -> None:
 
 def own(config: Config, receipt: str) -> Submission | None:
     """The submission of this receipt, if its text is kept."""
+    path = _path(config, receipt)
     try:
-        return read(_path(config, receipt).read_bytes())
+        return read(path.read_bytes())
     except FileNotFoundError:
         return None
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
 
 
 # --- receipts from before these files ---
 
 
-def catch_up(config: Config, record: Mapping[str, Any]) -> bool:
-    """Whether the text of this confirmed receipt is kept, now that it was sought.
+def catch_up(
+    config: Config, record: Mapping[str, Any], *, write: bool = True
+) -> Submission | None:
+    """The submission of this confirmed receipt, sought if it was not kept.
 
-    It is one of the arguments of the job that sent it, and only the one that
-    gives the digest in the receipt.
+    Its text is one of the arguments of the job that sent it, and only the one
+    that gives the digest in the receipt.
     """
-    if own(config, record["id"]):
-        return True
+    if known := own(config, record["id"]):
+        return known
     for argument in _arguments(config, record.get("job_id")):
         for text in (argument, argument.partition("=")[2]):
             if exact := _sent(record, text):
-                keep(config, record, exact)
-                return True
-    return False
+                raw = _file(config, record, exact)
+                if write:
+                    _write(_path(config, record["id"]), raw)
+                return read(raw)
+    return None
 
 
 def _arguments(config: Config, job: str | None) -> list[str]:
@@ -238,19 +256,71 @@ def _sent(record: Mapping[str, Any], text: str) -> str | None:
 # --- files that something else wrote ---
 
 
-def found(folder: Path) -> Iterator[tuple[Path, Submission | None]]:
-    """The submissions in a folder. None stands for one that cannot be used.
+def found(paths: Iterable[Path]) -> Iterator[tuple[Path, Submission | None]]:
+    """The submissions among these files. None stands for one that cannot be used.
 
-    Other kinds of file lie there too and are passed over.
+    Files of another kind are passed over.
     """
-    for path in sorted(folder.rglob("*.json*")):
-        if path.suffix not in (".json", ".jsonl") or not path.is_file():
-            continue
+    for path in paths:
         try:
             if one := read(path.read_bytes()):
                 yield path, one
         except (OSError, ValueError):
             yield path, None
+
+
+def remaining(
+    config: Config,
+    records: Iterable[Mapping[str, Any]],
+    others: Iterable[Submission],
+    *,
+    lost: Collection[str] = (),
+    write: bool = True,
+) -> tuple[list[Submission], list[Mapping[str, Any]]]:
+    """What AgentCTL adds to the submissions that something else collected.
+
+    These are its own files for the confirmed receipts that none of the others
+    stands for, and the receipts whose text nobody has. One file stands for one
+    receipt, because the same text can be sent twice. The text of a ``lost``
+    receipt was sought before.
+    """
+    left = list(others)
+
+    def taken(record: Mapping[str, Any], **facts: Any) -> bool:
+        """Whether one of the files that are left is that of this record."""
+        follows = record["kind"] == "follow_up"
+        facts |= {name: record[name] for name in ("provider", "session_id")}
+        for one in left:
+            if (one.kind == "followup") == follows and all(
+                _agrees(getattr(one, name), value) for name, value in facts.items()
+            ):
+                left.remove(one)
+                return True
+        return False
+
+    found, without = [], []
+    rest = [
+        one for one in records if not taken(one, queued=moment(one["submitted_at"]))
+    ]
+    for record in rest:
+        known = None
+        if record["id"] not in lost:
+            known = catch_up(config, record, write=write)
+        if known:
+            if not taken(record, text=known.text):
+                found.append(known)
+        # Without a text of its own only the job, and then the kind, can tell.
+        elif not (
+            taken(record, job_id=record.get("job_id") or "none") or taken(record)
+        ):
+            without.append(record)
+    return found, without
+
+
+def _agrees(one: Any, other: Any) -> bool:
+    if isinstance(one, datetime):
+        return abs((one - other).total_seconds()) <= 1
+    return one == other
 
 
 # --- the comparison with a copy ---

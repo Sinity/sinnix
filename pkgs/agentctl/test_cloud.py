@@ -569,7 +569,7 @@ TRACKING = {
 
 def stored(row):
     """What the receipt itself holds, without what a reader adds to it."""
-    added = ("reused", "follow_ups", "evidence", "attention", "mark")
+    added = ("reused", "follow_ups", "evidence", "attention", "mark", "log")
     return {name: value for name, value in row.items() if name not in added}
 
 

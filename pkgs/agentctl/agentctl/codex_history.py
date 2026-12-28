@@ -40,6 +40,7 @@ VERSION = "rust-v0.180.0"
 HISTORY = "codex-typed-history/1"
 TOOLS = "codex-cloud-opaque-tools/1"
 CALLS = "codex-mcp-observed/1"
+METHOD = "codex-typed-history"
 KINDS = frozenset(
     {"command", "file_change", "user", "assistant", "not_exported", "unsupported"}
 )
@@ -452,7 +453,7 @@ def history_log(
         content,
         {
             "client": _client(history.version),
-            "method": "codex-typed-history",
+            "method": METHOD,
             "evidence": ". ".join([*said, *evidence]) + ".",
             "running": True if running or history.running else None,
         },
@@ -460,15 +461,18 @@ def history_log(
 
 
 def opaque_log(
-    base: Log, moment: datetime, content: Content, tools: Sequence[dict[str, Any]]
+    base: Log,
+    moment: datetime,
+    content: Content,
+    tools: Sequence[dict[str, Any]],
+    more: str = "",
 ) -> Log:
     names = _counted(str(tool.get("category")) for tool in tools)
+    said = (
+        f"The provider's own records of tool calls in that history, undecoded: {names}."
+    )
     return _tool_log(
-        base,
-        moment,
-        content,
-        "codex-cloud-opaque-tools",
-        f"The provider's own records of tool calls in that history, undecoded: {names}.",
+        base, moment, content, "codex-cloud-opaque-tools", f"{said} {more}".strip()
     )
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 import anyio
-from agentctl import cloud_receipts, cloud_state
+from agentctl import cloud_progress, cloud_receipts, cloud_state
 from pydantic import Field
 
 from ..action import Action, Example, RequestControls
@@ -19,6 +19,12 @@ from ..results import ProtocolError
 from ..schemas import GatewayModel
 
 Level = Literal["act", "review", "unknown", "working", "settled"]
+
+
+class HostedLog(GatewayModel):
+    state: Literal["captured", "partial", "missing"]
+    as_of: str | None
+    text: str = Field(description="What is missing and why, as far as it is known.")
 
 
 class HostedSession(GatewayModel):
@@ -51,6 +57,9 @@ class HostedSession(GatewayModel):
     checks: str = Field(description="Of exactly the commit in head.")
     created_at: str
     follow_ups: int
+    log: HostedLog | None = Field(
+        description="Whether this machine keeps the conversation. Null if no capture ever ran."
+    )
     open: str | None = Field(
         description="With this the user opens the session itself, for example to answer an approval."
     )
@@ -61,6 +70,9 @@ class HostedSessions(GatewayModel):
     sessions: list[HostedSession]
     total: int
     counts: dict[str, int]
+    logs: dict[str, Any] | None = Field(
+        description="How many of all sessions have their conversation kept here, why others have none, and since when a provider could not be read."
+    )
     unreadable: list[str]
 
 
@@ -90,9 +102,11 @@ def listing(
 ) -> dict[str, Any]:
     """Sessions from receipts, those that need somebody first."""
     try:
-        rows, unreadable = cloud_receipts.sessions(runtime.jobs.config)
+        config = runtime.jobs.config
+        rows, unreadable = cloud_receipts.sessions(config)
     except (ValueError, OSError) as exc:
         raise ProtocolError("owner_failed", str(exc)) from exc
+    logs = cloud_progress.annotate(rows, cloud_progress.load(config))
     found = cloud_state.overview(
         (
             row
@@ -103,7 +117,7 @@ def listing(
         limit,
     )
     sessions = [cloud_state.brief(row) for row in found.pop("receipts")]
-    return {"sessions": sessions, **found, "unreadable": unreadable}
+    return {"sessions": sessions, **found, "logs": logs, "unreadable": unreadable}
 
 
 async def _list(runtime, inp):
@@ -116,11 +130,13 @@ async def _list(runtime, inp):
 
 def _find(runtime, selector: str) -> dict[str, Any]:
     try:
-        row = cloud_receipts.find(runtime.jobs.config, selector)
+        config = runtime.jobs.config
+        row = cloud_receipts.find(config, selector)
     except ValueError as exc:
         raise ProtocolError("not_found", str(exc)) from exc
     except OSError as exc:
         raise ProtocolError("owner_failed", str(exc)) from exc
+    cloud_progress.annotate([row], cloud_progress.load(config))
     return cloud_state.present(row)
 
 

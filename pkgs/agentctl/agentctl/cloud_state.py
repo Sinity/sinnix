@@ -435,6 +435,8 @@ def brief(row: dict[str, Any]) -> dict[str, Any]:
         "checks": facts["checks"]["state"],
         "created_at": row["created_at"],
         "follow_ups": len(row["follow_ups"]),
+        "log": row.get("log")
+        and {name: row["log"][name] for name in ("state", "as_of", "text")},
         "open": opening(native),
         "mark": row["mark"],
     }

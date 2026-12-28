@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import test_cloud
 from agentctl import cloud_receipts, cloud_submissions, exits, retention
-from agentctl.cloud_archive import deliver, finished
+from agentctl.cloud_archive import deliver, finished, json_files
 from agentctl.cloud_submissions import UNATTENDED, Submission, matches
 from test_cloud import CREATED, cloud, document, submit
 from test_cloud_follow import COMPLETED, QUEUED, SESSION, STARTED, THREAD, codex
@@ -326,7 +326,7 @@ def test_existing_files_are_delivered_as_they_are(tmp_path) -> None:
     (source / "visible.json").write_text(json.dumps(other))
     (source / "manifest.json").write_text("[]")
     (source / "notes.txt").write_text("notes")
-    ((path, one),) = cloud_submissions.found(source)
+    ((path, one),) = cloud_submissions.found(json_files(source))
     assert (path.name, one.kind, one.turn_id) == ("one.json", "external_launch", None)
 
     (name,) = deliver(root, [one.log()])
@@ -338,9 +338,7 @@ def test_existing_files_are_delivered_as_they_are(tmp_path) -> None:
     # The text is in the file alone, and nothing says that it was read.
     assert "parser" not in json.dumps(about)
     assert "no evidence that the session has read it" in about["evidence"]
-    assert (
-        deliver(root, [one.log() for _, one in cloud_submissions.found(source)]) == []
-    )
+    assert deliver(root, [one.log()]) == []
     assert (source / "deeper" / "one.json").read_bytes() == raw
 
 
@@ -360,7 +358,8 @@ def test_existing_files_are_delivered_as_they_are(tmp_path) -> None:
 def test_a_damaged_file_is_told_from_another_kind(tmp_path, changes) -> None:
     one = foreign() | changes
     (tmp_path / "one.jsonl").write_text(json.dumps(one))
-    assert list(cloud_submissions.found(tmp_path)) == [(tmp_path / "one.jsonl", None)]
+    path = tmp_path / "one.jsonl"
+    assert list(cloud_submissions.found([path])) == [(path, None)]
 
 
 @pytest.mark.parametrize("unit", [1, 1_000, 1_000_000, 1_000_000_000])

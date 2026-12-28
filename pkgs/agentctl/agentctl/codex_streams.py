@@ -35,6 +35,7 @@ EVENTS = frozenset(
         *("item.started", "item.updated", "item.completed", "error"),
     }
 )
+METHOD, FROM_OUTPUT = "codex exec --cloud --json", "agentctl-job-output"
 # The client says this of itself when it was too slow for its own events.
 DROPPED = "event stream lagged; dropped"
 
@@ -208,7 +209,7 @@ def kept(config: Config, record: Record, now: datetime) -> Log | None:
         turn,
         Content.of_file(target, size),
         now if running else parse_stamp(record["client"]["ended_at"]) or ended,
-        "codex exec --cloud --json",
+        METHOD,
         said,
     )
 
@@ -283,7 +284,7 @@ def from_output(config: Config, record: Record, siblings: Sequence[Record]) -> L
         turn,
         Content.of_bytes(raw),
         parse_stamp(ended or record["created_at"]),
-        "agentctl-job-output",
+        FROM_OUTPUT,
         said,
         torn=torn,
     )

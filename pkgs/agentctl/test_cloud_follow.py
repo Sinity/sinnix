@@ -780,7 +780,7 @@ def test_the_list_starts_with_what_needs_somebody(claude, client, capsys, monkey
         **{"level": "unknown", "reason": "not_reported", "as_of": "", "text": ""},
         **{"client": "ended", "turn": "unknown", "work": "unknown"},
         **{"checks": "unknown", "pull_request": None},
-        **{"branch": None, "head": None, "follow_ups": 1},
+        **{"branch": None, "head": None, "follow_ups": 1, "log": None},
         "created_at": claude["created_at"],
         "open": URL,
         "mark": "",

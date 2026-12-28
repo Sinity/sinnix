@@ -22,10 +22,12 @@ from sinnix_lib.lock import LockBusy
 
 from . import (
     agents,
+    cloud_capture,
     cloud_client,
     cloud_export,
     cloud_github,
     cloud_observe,
+    cloud_progress,
     cloud_receipts,
     cloud_refresh,
     cloud_state,
@@ -151,6 +153,7 @@ def register(verbs, output_arguments):
         help="needed once after a snapshot of the file system was put back, "
         "because the receipts cannot show that",
     )
+    cloud_capture.register(verb, SELECTOR)
     for provider in ("codex", "claude"):
         run = verb(provider, f"start a {provider} cloud task")
         run.add_argument("project", help="project ID or Git checkout path")
@@ -478,6 +481,8 @@ def detail(row, out):
         reason = f" ({words(fact['reason'])})" if fact.get("reason") else ""
         when = f", {out.clock(fact['as_of'])}" if fact["as_of"] else ""
         lines.append(f"{name}: {words(fact['state'])}{reason}{when}")
+    if log := row.get("log"):
+        lines += log_lines(log, out)
     lines.append(f"recorded {row['created_at']}, job {row['job_id'] or '-'}")
     if base := row["base"]:
         lines.append(f"base {base['branch'] or 'detached'} {base['commit']}")
@@ -498,6 +503,20 @@ def detail(row, out):
         lines.append(f"open: {cloud_state.opening(native)}")
         lines.append(f"answer: agentctl cloud send {row['session_id']} --message TEXT")
     return "\n".join(lines)
+
+
+def log_lines(log, out):
+    """Whether the conversation is kept here, what it lacks and the next attempt."""
+    when = f", as of {out.clock(log['as_of'])}" if log["as_of"] else ""
+    lines = [f"log: {log['state']}{when}. {log['text']}"]
+    if log["gaps"]:
+        lines.append(f"  gaps: {', '.join(map(words, log['gaps']))}")
+    if log["tried_at"]:
+        ended = f"failed, {words(log['trouble'])}" if log["trouble"] else "done"
+        lines.append(f"  last read {out.clock(log['tried_at'])}: {ended}")
+    if log["again_at"]:
+        lines.append(f"  next read after {out.clock(log['again_at'])}")
+    return lines
 
 
 def advice(row):
@@ -1061,6 +1080,7 @@ def overview_text(document, out):
 
 def listing(args, config, out):
     rows, unreadable = cloud_receipts.sessions(config)
+    logs = cloud_progress.annotate(rows, cloud_progress.load(config))
     document = cloud_state.overview(
         (
             row
@@ -1076,10 +1096,13 @@ def listing(args, config, out):
         args.limit or None,
     )
     text = overview_text(document, out)
+    if logs:
+        text += f"\n{cloud_progress.totals_text(logs, out.now)}"
     if args.brief:
         shown = map(cloud_state.brief, document.pop("receipts"))
         document = {"sessions": list(shown), **document}
-    out.read({**document, "unreadable": unreadable}, "\n".join([text, *unreadable]))
+    document |= {"logs": logs, "unreadable": unreadable}
+    out.read(document, "\n".join([text, *unreadable]))
     return EXIT_REFUSED if unreadable else EXIT_OK
 
 
@@ -1201,6 +1224,7 @@ def export(args, config, out):
 
 def show(args, config, out):
     row = cloud_receipts.find(config, args.receipt)
+    cloud_progress.annotate([row], cloud_progress.load(config))
     out.read(cloud_state.present(row), detail(row, out))
     return EXIT_OK
 
@@ -1236,6 +1260,7 @@ VERBS = {
     "check": check,
     "track": track,
     "export": export,
+    "capture": cloud_capture.command,
 }
 
 
