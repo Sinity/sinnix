@@ -105,6 +105,12 @@ class Output:
     def line(self, raw: bytes) -> None:
         raise NotImplementedError
 
+    def rest(self, raw: bytes) -> None:
+        """Show a last line without its end. A cut one could name the wrong
+        session, so it is no evidence."""
+        if raw:
+            _show(raw.decode(errors="replace"))
+
 
 class ClaudeOutput(Output):
     """The session named after `Created cloud session:`, and only there.
@@ -127,14 +133,21 @@ class ClaudeOutput(Output):
         # Two different names are a contradiction, not a choice.
         return next(iter(self.sessions)) if len(self.sessions) == 1 else None
 
-    def line(self, raw: bytes) -> None:
+    def rest(self, raw: bytes) -> None:
+        self._screen(raw)
+
+    def _screen(self, raw: bytes) -> str:
         text = _CURSOR_FORWARD.sub(" ", raw.decode(errors="replace"))
         text = _CONTROL.sub("", _ESCAPE.sub("", text)).strip()
-        if not text:
-            return
-        if text != self._last and self._shown < MAX_SCREEN_CHARACTERS:
+        if text and text != self._last and self._shown < MAX_SCREEN_CHARACTERS:
             self._shown += len(text)
             _show(text)
+        return text
+
+    def line(self, raw: bytes) -> None:
+        text = self._screen(raw)
+        if not text:
+            return
         self._last = text
         if text.startswith("Created cloud session:"):
             self._created = True
@@ -172,7 +185,8 @@ class ClaudeReply(Output):
             return
         self._text = (self._text + text)[:MAX_LINE_BYTES]
         try:
-            reply = json.loads(self._text)
+            # A warning can follow on the same line.
+            reply, _ = json.JSONDecoder().raw_decode(self._text)
         except (ValueError, RecursionError):
             return
         self._text = ""
@@ -183,6 +197,11 @@ class ClaudeReply(Output):
             self._queued = True
         else:
             self._refuse(str(reply.get("error")))
+
+    def rest(self, raw: bytes) -> None:
+        # An object that is complete needs no line end, and no part of one is
+        # complete. The words of a refusal are looked for whole.
+        self.line(raw)
 
     def _refuse(self, text: str) -> None:
         self.refusal = next(
@@ -445,7 +464,7 @@ def _follow(
                     raise
                 chunk = b""
             if not chunk:
-                return outcome
+                break
             # Only a terminated line is read: a cut one could cut a name short.
             # A terminal client also redraws a line after a bare return.
             lines = re.split(rb"[\r\n]" if output.terminal else b"\n", pending + chunk)
@@ -468,7 +487,7 @@ def _follow(
             exited = exited or moment
             # A descendant may hold the stream open after the client's exit.
             if not readable or moment - exited >= STOP_SECONDS:
-                return outcome
+                break
             continue
         if output.accepted:
             accepted = accepted or moment
@@ -486,3 +505,8 @@ def _follow(
             continue
         _signal(process, signal.SIGTERM)
         kill_at = moment + STOP_SECONDS
+    if not oversized:
+        output.rest(pending)
+        if output.facts != known:
+            changed()
+    return outcome

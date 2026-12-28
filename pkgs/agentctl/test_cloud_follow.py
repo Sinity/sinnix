@@ -8,6 +8,7 @@ import sys
 import pytest
 import test_cloud
 from agentctl import (
+    cloud_client,
     cloud_github,
     cloud_observe,
     cloud_receipts,
@@ -166,6 +167,44 @@ def test_only_a_message_that_certainly_never_left_is_sent_again(
     )
     assert again["revision"] > sent["revision"] or not refused
     assert len(launches()) == (3 if refused else 2)
+
+
+ANSWER = json.dumps({"ok": True, "session_id": SESSION, "url": URL})
+UNKNOWN = f"Error: Session not found: {SESSION}"
+
+
+@pytest.mark.parametrize(
+    ("said", "submission"),
+    [
+        (ANSWER + "\n", "submitted"),
+        # What is complete needs no line end, on one line or on several.
+        (ANSWER, "submitted"),
+        (json.dumps(json.loads(ANSWER), indent=2), "submitted"),
+        (ANSWER + "(node:7) Warning: old setting\n", "submitted"),
+        (ANSWER[:-1], "uncertain"),
+        (UNKNOWN + "\n", "rejected"),
+        (UNKNOWN, "rejected"),
+        (UNKNOWN[:20], "uncertain"),
+    ],
+)
+def test_an_answer_counts_when_it_is_complete_whatever_ends_it(
+    claude, client, capsys, said, submission
+):
+    client(f"sys.stdout.write({said!r})")
+    _, sent = send(capsys, SESSION, "go on")
+    assert sent["submission"] == submission
+    assert bool(sent["submitted_at"]) is (submission == "submitted")
+    shown = show(capsys, SESSION)["follow_ups"][0]
+    assert (shown["submission"], shown["client"]["exit_code"]) == (submission, 0)
+
+
+def test_the_end_of_a_dropped_line_is_no_answer(claude, client, capsys, monkeypatch):
+    monkeypatch.setattr(cloud_client, "MAX_LINE_BYTES", 200)
+    client(
+        "sys.stdout.write('x' * 300); sys.stdout.flush(); time.sleep(0.5)\n"
+        f"sys.stdout.write({ANSWER!r})"
+    )
+    assert send(capsys, SESSION, "go on")[1]["submission"] == "uncertain"
 
 
 @pytest.mark.parametrize("version", ["2.1.354 (Claude Code)", "unreadable"])
