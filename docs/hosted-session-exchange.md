@@ -3,7 +3,9 @@
 This is the file format in which AgentCTL hands the history of hosted coding
 sessions to another tool, such as Polylogue. The format is `hosted-session/1`.
 [examples/hosted-session.jsonl](examples/hosted-session.jsonl) is a complete
-synthetic file.
+synthetic file, and
+[examples/hosted-session-accounting.jsonl](examples/hosted-session-accounting.jsonl)
+holds the harder cases for [counting](#counting-once).
 
 AgentCTL keeps the live state. The importer keeps the history. A file is
 written when the operator asks for one, and it stays on the operator's
@@ -60,6 +62,13 @@ provider's client refused never reached the session and is not listed.
 | `amounts`     | [Money and allowances](#amounts)                                                                                          |
 | `gaps`        | Why a field has no value                                                                                                  |
 
+`provider_ref` is a link to the provider's own record of the work:
+`{"kind", "id"}` with the kind `turn`, `message` or `request`. The ID counts
+within the provider and session. Null means that no link is known, and so does
+a missing key in a line from before this key existed. The link is never derived
+from the local `id` or from a time. No client reports one today, so AgentCTL
+writes null with the reason `not_reported`.
+
 ## Times
 
 A time is `{"at", "source"}` in RFC 3339 UTC. `local` is the clock of the
@@ -75,10 +84,13 @@ subtracted or renamed, and a counter that was not reported is absent.
 `scope` says what the counters cover:
 
 - `turn`: this turn alone.
-- `session_total`: the whole session up to the end of this turn. Never add two
-  of these. The latest one is the total. The difference from the previous turn
-  is the turn's own use, unless a turn between them has no usage or a counter
-  went down.
+- `session_total`: everything the session had used when this turn ended, also in
+  turns that this store never saw. It is one measurement of the whole session.
+  Keep the last one as the total and do not divide it: how it falls on the turns
+  is unknown. Never book the difference between two totals to a turn, because a
+  turn from the web or another store can lie between them. A counter that goes
+  down, different scopes or an unclear order make a conflict, never a negative
+  amount.
 - `unknown`: keep them and do not add them to anything.
 
 `included_in` relates every counter that is not a total to the others. A
@@ -157,15 +169,45 @@ field, with a dot for a nested one, to the reason:
 
 1. Skip and report a line that is not JSON or has another `schema`.
 2. For each `provider`, `session_id` and `store` keep the line with the highest
-   `revision`. Two lines with the same revision are the same line.
+   `revision`. The same line twice is one line. Two different lines with the
+   same revision are a conflict: keep both as evidence, mark the session and let
+   neither win silently.
 3. Join the stores of one session. Neither replaces the other. A turn `id`
-   counts once.
+   counts once. Where one store has a value and the other a gap, take the value.
+   Two different values for one turn are a conflict.
 4. Read unknown words as unknown, never as success. Ignore unknown keys.
-5. A native transcript of the same session holds the same tokens. Count one of
-   the two sources, never both.
 
 New keys and new words can appear in `hosted-session/1`. A changed meaning gets
 a new number.
+
+### Counting once
+
+A native transcript of the same session holds the same work, so an importer that
+has both can count it twice.
+
+- If `provider_ref` links a turn to a native record and both cover exactly the
+  same work, count the native counters, after removing their own duplicates.
+  Report a difference between the two.
+- The link alone does not show that they cover the same work. One native message
+  can be a part of a turn.
+- Without a link, or if the extent differs or is unclear, the two may overlap.
+  Keep both, do not add them and mark the coverage as incomplete.
+- A measured total stays beside its breakdown. The known turns can add up to
+  less, because turns can be missing here.
+
+### Restored and copied stores
+
+`revision` orders the lines of one store only. A state directory that was copied
+or restored from a backup would go on with numbers that are already used.
+AgentCTL gives such a directory a new `store` at its next export. It recognizes
+one by the change time of a file that no copy can keep. A program cannot notice
+that the whole filesystem went back to a snapshot. After that, start a new store
+with `agentctl cloud export --new-store`. Turn IDs stay the same, so a turn that
+both stores hold still counts once, and lines from before the restore keep what
+the restored directory has lost.
+
+The revision also grows when a newer AgentCTL writes the same receipts in
+another way. Equal numbers with different content therefore point to a fault.
 
 ### Local copies of a Claude session
 
@@ -195,14 +237,24 @@ session whose details matter.
 
 After importing the file, in any order and any number of times:
 
-| Session                      | Turns | Tokens                                                                                                                                                                        |
-| ---------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex `…000000000001`        | 2     | Total 30000 input with 24000 of it cached, 2000 output with 700 of it reasoning, and 1500 cache write in an unknown relation. The follow-up alone: 18000, 15000, 1200 and 400 |
-| Codex `…000000000002`        | 1     | Unknown                                                                                                                                                                       |
-| Codex `…000000000003`        | 1     | Unknown                                                                                                                                                                       |
-| Codex `…000000000004`        | 0     | Unknown                                                                                                                                                                       |
-| Claude `session_example0001` | 4     | 500 input, 4000 cache read and 600 cache write beside it, and 250 output, for one of the four turns                                                                           |
-| Claude `session_example0002` | 0     | Unknown                                                                                                                                                                       |
+| Session                      | Turns | Tokens                                                                                                                                                                             |
+| ---------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex `…000000000001`        | 2     | A measured total: 30000 input with 24000 of it cached, 2000 output with 700 of it reasoning, and 1500 cache write in an unknown relation. How it falls on the two turns is unknown |
+| Codex `…000000000002`        | 1     | Unknown                                                                                                                                                                            |
+| Codex `…000000000003`        | 1     | Unknown                                                                                                                                                                            |
+| Codex `…000000000004`        | 0     | Unknown                                                                                                                                                                            |
+| Claude `session_example0001` | 4     | 500 input, 4000 cache read and 600 cache write beside it, and 250 output, for one of the four turns                                                                                |
+| Claude `session_example0002` | 0     | Unknown                                                                                                                                                                            |
+
+The second file has five more sessions. Each of them ends in its number:
+
+| Session | Shows                                                                                                    | Result                                                                                 |
+| ------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 11      | Two turns, one with a `provider_ref`, and a third that only another store saw                            | 3 turns with 1000, 2000 and 4000 input. Their sum is a breakdown and may be incomplete |
+| 12      | A session total that goes down                                                                           | 2 turns and a conflict. No total                                                       |
+| 13      | Totals of 10000 and 26000 input, with a turn between them that reported nothing                          | 3 turns and a total of 26000. The 16000 between the totals belong to no turn           |
+| 14      | Two different lines with the same revision                                                               | 1 turn and a conflict about its outcome                                                |
+| 15      | A store and its restored copy. The turn `…110` is in both, `…111` only in the old, `…112` in the new one | 3 turns. 500 input for `…110` count once, together with 700 and 900                    |
 
 ## Privacy
 
