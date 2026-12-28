@@ -1,7 +1,14 @@
 """Migration failures must not partially publish identity metadata."""
 
 import json
+import os
+import shutil
+import signal
+import tempfile
+from pathlib import Path
 
+import pytest
+from sinnix_fs import catalog as catalog_module
 from test_catalog import assets, import_rows, invoke, observation
 
 
@@ -487,3 +494,107 @@ def test_uncatalogued_directory_move_resolves_descendant(tmp_path):
     assert invoke(catalog, "relocate-batch", str(receipt)).returncode == 0
     result = invoke(catalog, "resolve", str(old / "child"))
     assert result.returncode == 0 and result.stdout.strip() == str(new / "child")
+
+
+def test_replaying_an_applied_receipt_changes_nothing(tmp_path):
+    old, new, catalog, moves = fixture(tmp_path)
+    result, receipt = prepare(tmp_path, catalog, moves)
+    assert result.returncode == 0, result.stderr
+    old.rename(new)
+    assert invoke(catalog, "relocate-batch", str(receipt)).returncode == 0
+    applied = catalog.read_bytes()
+    result = invoke(catalog, "relocate-batch", str(receipt))
+    assert result.returncode != 0 and "stale catalog digest" in result.stderr
+    assert catalog.read_bytes() == applied
+
+
+@pytest.mark.parametrize("occupant", ["another file", "link to another file"])
+def test_destination_that_is_another_object_is_refused(tmp_path, occupant):
+    old = tmp_path / "entry"
+    old.write_text("original")
+    catalog = tmp_path / "catalog.json"
+    assert import_rows(catalog, [observation(old)]).returncode == 0
+    new = tmp_path / "new"
+    result, receipt = prepare(
+        tmp_path, catalog, [{"source": str(old), "destination": str(new)}]
+    )
+    assert result.returncode == 0, result.stderr
+    old.rename(tmp_path / "elsewhere")
+    impostor = new if occupant == "another file" else tmp_path / "impostor"
+    impostor.write_text("original")
+    if impostor != new:
+        new.symlink_to(impostor)
+    before = catalog.read_bytes()
+    result = invoke(catalog, "relocate-batch", str(receipt))
+    assert result.returncode != 0 and "identity mismatch" in result.stderr
+    assert catalog.read_bytes() == before
+
+
+def test_destination_linking_to_the_same_object_is_recorded(tmp_path):
+    # The catalog records an address that reaches the object. Skwir's move
+    # refuses a link, because it would rename the link and not the file.
+    old, new, catalog, moves = fixture(tmp_path)
+    result, receipt = prepare(tmp_path, catalog, moves)
+    assert result.returncode == 0, result.stderr
+    old.rename(tmp_path / "elsewhere")
+    new.symlink_to(tmp_path / "elsewhere")
+    assert invoke(catalog, "relocate-batch", str(receipt)).returncode == 0
+    assert assets(catalog)[1]["current_path"] == str(new / "entry")
+
+
+def test_copy_on_another_filesystem_is_not_the_same_object(tmp_path):
+    shm = Path("/dev/shm")
+    if not shm.is_dir() or shm.stat().st_dev == tmp_path.stat().st_dev:
+        pytest.skip("needs a second filesystem")
+    old = tmp_path / "entry"
+    old.write_text("original")
+    catalog = tmp_path / "catalog.json"
+    assert import_rows(catalog, [observation(old)]).returncode == 0
+    with tempfile.TemporaryDirectory(dir=shm) as away:
+        new = Path(away) / "entry"
+        result, receipt = prepare(
+            tmp_path, catalog, [{"source": str(old), "destination": str(new)}]
+        )
+        assert result.returncode == 0, result.stderr
+        shutil.copy2(old, new)
+        old.unlink()
+        before = catalog.read_bytes()
+        result = invoke(catalog, "relocate-batch", str(receipt))
+        assert result.returncode != 0 and "identity mismatch" in result.stderr
+        assert catalog.read_bytes() == before
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_killed_while_the_catalog_is_written(tmp_path, published):
+    old, new, catalog, moves = fixture(tmp_path)
+    result, receipt = prepare(tmp_path, catalog, moves)
+    assert result.returncode == 0, result.stderr
+    old.rename(new)
+    before = catalog.read_bytes()
+    child = os.fork()
+    if child == 0:
+        try:
+            replace = os.replace
+
+            def die(*args, **kwargs):
+                if published:
+                    replace(*args, **kwargs)
+                os.kill(os.getpid(), signal.SIGKILL)
+
+            os.replace = die
+            catalog_module.main(
+                ["--catalog", str(catalog), "relocate-batch", str(receipt)]
+            )
+        finally:
+            os._exit(1)
+    assert os.WTERMSIG(os.waitpid(child, 0)[1]) == signal.SIGKILL
+    result = invoke(catalog, "relocate-batch", str(receipt))
+    if published:
+        assert result.returncode != 0 and "stale catalog digest" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert catalog.read_bytes() != before
+    moved = assets(catalog)[1]
+    assert moved["current_path"] == str(new / "entry")
+    assert moved["previous_paths"] == [str(old / "entry")]
+    assert len(moved["relocations"]) == 1
