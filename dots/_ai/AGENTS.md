@@ -36,6 +36,14 @@ state in notes, wrappers or registries.
   If an external limit is conclusive, finish independent work and state the
   specific residual obligation and evidence. Do not manufacture a later
   acceptance exercise when the actual behavior is already established.
+- Tell what the operator, the data or the system requires apart from the
+  procedure the team chose for itself. Recoverable deployments and migrations
+  run unattended as soon as the evidence permits. Do not plan them around the
+  operator's availability, a date or a clock window, and do not give the
+  operator a manual step that nobody but the team asked for. When a team
+  procedure creates such a step or wait, remove its cause. Keep the protection
+  against real data loss, new spending and changes of scope, and avoid actual
+  technical conflicts such as two writers on one repository.
 - Beads records substantial remaining outcomes and actual decisions, not each
   observation, edit, check or PR. Consolidate overlapping obligations and close
   superseded records as superseded, not as implemented. A campaign may finish
