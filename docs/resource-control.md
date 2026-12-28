@@ -299,7 +299,11 @@ so a kernel OOM kills the whole job. A user-requested or pressure-driven
 
 AgentCTL keeps no memory budget and makes no memory admission decision.
 The Lean and research operations start through `scripts/memory-door`, which
-admits one at a time and waits for available memory: on 27 December 2026 jobs
+holds one turn until the foreground command finishes. Call it once at the
+outer boundary of heavy work. A compiler can peak minutes after startup,
+so a delay between starts still lets peaks overlap. The next command checks
+available memory and pressure after acquiring the turn. Ordinary shells and
+commands outside this gate remain independent. On 27 December 2026 jobs
 of 4 to 8 GiB each started together, the host reread about 1 GB/s of evicted
 files and pressure relief stopped 52 groups in six hours.
 Declared pool widths bound how many jobs run at once; the kernel OOM killer
