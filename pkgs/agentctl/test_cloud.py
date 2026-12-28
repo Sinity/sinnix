@@ -502,6 +502,124 @@ def test_an_adopted_session_is_not_presented_as_a_launch(
     assert len(document(capsys)["receipts"]) == 2
 
 
+def commit(checkout, name):
+    """Point a branch at a commit of its own and return the commit."""
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
+
+    def git(*argv):
+        return subprocess.check_output(
+            ["git", "-C", str(checkout), *identity, *argv], text=True
+        ).strip()
+
+    made = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", name)
+    git("update-ref", f"refs/heads/{BRANCH}", made)
+    return made
+
+
+BRANCH = "claude/named-later"
+TRACKING = {"result_branch", "result_before", "result_tracked_at", "updated_at"}
+
+
+def test_track_attaches_a_branch_named_after_the_submission(
+    checkout, client, capsys, launches
+):
+    client(CREATED)
+    _, first = submit(capsys, "claude", "--key", "k")
+    head = commit(checkout, "one")
+    assert cloud("track", URL, BRANCH, "--head", head) == 0
+    row = document(capsys)
+    assert (row["result_branch"], row["result_before"]) == (BRANCH, head)
+    assert row["result_tracked_at"] and row["reused"] is False
+    # What the launch recorded is not touched.
+    assert {k: v for k, v in row.items() if k not in TRACKING} == {
+        k: v for k, v in first.items() if k not in TRACKING
+    }
+    assert cloud("check", first["id"], "--json") == 0
+    assert document(capsys)["live"]["result_branch"]["changed"] is False
+    later = commit(checkout, "two")
+    assert cloud("check", first["id"], "--json") == 0
+    assert document(capsys)["recorded"]["delivered"]["head"] == later
+    # A repeat keeps the first starting point although the branch moved on.
+    for again in ((), ("--head", head)):
+        assert cloud("track", first["id"], BRANCH, *again) == 0
+        repeat = document(capsys)
+        assert (repeat["reused"], repeat["result_before"]) == (True, head)
+    for other in ((BRANCH, "--head", later), ("main", "--head", head), ("main",)):
+        assert cloud("track", first["id"], *other) == exits.EXIT_REFUSED
+    capsys.readouterr()
+    # The request is still the one that was submitted without a branch.
+    code, replay = submit(capsys, "claude", "--key", "k")
+    assert (code, replay["reused"], replay["result_branch"]) == (0, True, BRANCH)
+    assert len(launches()) == 1
+
+
+def test_track_refuses_what_it_cannot_confirm(
+    checkout, client, capsys, monkeypatch, launches
+):
+    client(CREATED)
+    _, row = submit(capsys, "claude")
+    head = commit(checkout, "one")
+    main = subprocess.check_output(
+        ["git", "-C", str(checkout), "rev-parse", "main"], text=True
+    ).strip()
+
+    def refused(*argv):
+        assert cloud("track", *argv) == exits.EXIT_REFUSED
+        return capsys.readouterr().err
+
+    assert "--head" in refused(row["id"], BRANCH)
+    assert "--head" in refused(row["id"], BRANCH, "--head", head[:12])
+    assert "--head" in refused(row["id"], BRANCH, "--head", "")
+    assert "nothing was attached" in refused(row["id"], BRANCH, "--head", main)
+    assert "absent" in refused(row["id"], "missing", "--head", head)
+    for name in ("", "bad*", "a..b", f"refs/heads/{BRANCH}"):
+        refused(row["id"], name, "--head", head)
+    refused("session_unknown", BRANCH, "--head", head)
+
+    # The branch moves, or another operator binds, while this one takes the lock.
+    lock, moved = cloud_receipts.exclusive, []
+
+    def before_lock(change):
+        def raced(config, receipt):
+            monkeypatch.setattr(cloud_receipts, "exclusive", lock)
+            change()
+            return lock(config, receipt)
+
+        monkeypatch.setattr(cloud_receipts, "exclusive", raced)
+
+    before_lock(lambda: moved.append(commit(checkout, "two")))
+    assert "nothing was attached" in refused(row["id"], BRANCH, "--head", head)
+    assert cloud("show", row["id"], "--json") == 0
+    assert document(capsys) == {k: v for k, v in row.items() if k != "reused"}
+    before_lock(lambda: cloud("track", row["id"], "main", "--head", main))
+    assert "already tracks main" in refused(row["id"], BRANCH, "--head", moved[0])
+    assert cloud("show", row["id"], "--json") == 0
+    assert document(capsys)["result_branch"] == "main"
+
+    # A submission that named no session has nothing a branch could belong to.
+    client("sys.exit(1)")
+    _, lost = submit(capsys, "claude")
+    assert "names no session" in refused(lost["id"], BRANCH, "--head", moved[0])
+    assert len(launches()) == 2
+
+
+def test_track_waits_for_the_launcher_to_end(checkout, client, capsys):
+    client(STREAMING + "time.sleep(60)")
+    head = commit(checkout, "one")
+    launcher = start("codex", "fixture")
+    until(lambda: next((r for r in recorded(capsys) if r["session_id"]), None))
+    argv = ("track", "019a-thread", BRANCH, "--head", head)
+    assert cloud(*argv) == exits.EXIT_REFUSED
+    assert "running launcher" in capsys.readouterr().err
+    launcher.send_signal(signal.SIGTERM)
+    ended = json.loads(launcher.communicate(timeout=30)[0])
+    assert ended["result_branch"] is None
+    assert cloud(*argv) == 0
+    row = document(capsys)
+    assert row["result_branch"] == BRANCH
+    assert (row["turn"], row["client"]) == (ended["turn"], ended["client"])
+
+
 def test_a_retried_job_does_not_submit_twice(client, capsys, monkeypatch, launches):
     client(CREATED)
     monkeypatch.setenv("AGENTCTL_JOB_ID", "job-1")
