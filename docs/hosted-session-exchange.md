@@ -43,7 +43,8 @@ the provider is a live question that stays with AgentCTL.
 
 A turn is one task or message. Its `id` is unique in every store and stays the
 same when an interrupted submission is taken up again. A message that the
-operator sends a second time on purpose is a new turn.
+operator sends a second time on purpose is a new turn. A message that the
+provider's client refused never reached the session and is not listed.
 
 | Field         | Meaning                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -68,7 +69,8 @@ stated. `session_id` was read from a version 7 UUID.
 ## Usage
 
 `counters` holds the provider's own counters under their own names. Nothing is
-added, subtracted or renamed. A counter that was not reported is absent.
+subtracted or renamed, and a counter that was not reported is absent.
+`reported_by` names the client output that they come from.
 
 `scope` says what the counters cover:
 
@@ -88,6 +90,23 @@ To split the input, subtract from `input_tokens` the counters that are part of
 it. While one of them is `unknown`, that remainder is not known either. Keep
 `input_tokens` as a total that includes the cache.
 
+What AgentCTL writes for each client:
+
+| Client                                       | `scope`   | `included_in`                                                                                           |
+| -------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------- |
+| `codex exec --cloud --json` 0.180.0 or later | `turn`    | Cached and cache write input are separate parts of `input_tokens`. Reasoning is part of `output_tokens` |
+| The same, older or of unknown version        | `unknown` | The same                                                                                                |
+| `claude`                                     | No usage  | Its cloud commands report no counters                                                                   |
+
+Codex adds up the tokens of one turn, starts again at zero for the next, and
+reports zeros if it received no count ([SDK types][codex-sdk]). The parts of
+the input follow [OpenAI's own calculation][openai-cache]. If one message led
+to several turns, their counters are added up. If only some of them had
+counters, the last ones are kept with the scope `unknown`.
+
+[codex-sdk]: https://www.npmjs.com/package/@openai/codex-sdk
+[openai-cache]: https://developers.openai.com/api/docs/guides/prompt-caching
+
 ## Amounts
 
 `amounts` separates three things that must never be added together or used in
@@ -101,17 +120,17 @@ AgentCTL computes no prices. That is the importer's work.
 
 ## Deliveries
 
-| Field          | Meaning                                                                                               |
-| -------------- | ----------------------------------------------------------------------------------------------------- |
-| `branch`       | Branch in `repository`                                                                                |
-| `claimed_by`   | Who tied it to the session. `request`: the task asked for it. `operator`: a person named it later     |
-| `before`       | Its commit when watching began. Null if it did not exist                                              |
-| `head`         | Its commit at the last look. Null if it did not exist then                                            |
-| `changed`      | Whether `head` exists and differs from `before`                                                       |
-| `observed`     | Time of the last look. Null if nobody has looked, and then `head` and `changed` say nothing           |
-| `last_change`  | The last look that found a changed branch. It outlives a branch that is deleted after its merge       |
-| `pull_request` | `number` and `state` (`open`, `closed` or `merged`), or null                                          |
-| `checks`       | `state` (`passing`, `failing`, `pending` or `none`) of exactly `commit`, and when that was `observed` |
+| Field          | Meaning                                                                                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `branch`       | Branch in `repository`                                                                                                                                 |
+| `claimed_by`   | Who tied it to the session. `request`: the task asked for it. `operator`: a person named it later. `commit_trailer`: its last commit names the session |
+| `before`       | Its commit when watching began. Null if it did not exist                                                                                               |
+| `head`         | Its commit at the last look. Null if it did not exist then                                                                                             |
+| `changed`      | Whether `head` exists and differs from `before`                                                                                                        |
+| `observed`     | Time of the last look. Null if nobody has looked, and then `head` and `changed` say nothing                                                            |
+| `last_change`  | The last look that found a changed branch. It outlives a branch that is deleted after its merge                                                        |
+| `pull_request` | `number` and `state` (`open`, `closed` or `merged`), or null                                                                                           |
+| `checks`       | `state` (`passing`, `failing`, `pending` or `none`) of exactly `commit`, and when that was `observed`                                                  |
 
 A pushed branch does not end a turn, and passing checks do not either. The end
 of a turn, the state of the session, a push and the checks are separate facts
@@ -142,24 +161,37 @@ field, with a dot for a nested one, to the reason:
 3. Join the stores of one session. Neither replaces the other. A turn `id`
    counts once.
 4. Read unknown words as unknown, never as success. Ignore unknown keys.
+5. A native transcript of the same session holds the same tokens. Count one of
+   the two sources, never both.
 
 New keys and new words can appear in `hosted-session/1`. A changed meaning gets
 a new number.
 
+### Local copies of a Claude session
+
+`claude --teleport` copies a hosted session into the local history. The copy is
+a transcript with an ID of its own. Its records name the hosted session in
+`remote_session_change.url`, are marked `remoteSourced: true` and hold the model
+and effort that were used. Join it to the hosted session by the ID in that URL.
+
+AgentCTL never makes such a copy. It moves a conversation to this machine and
+changes a checkout, so it stays a separate decision of the operator, for one
+session whose details matter.
+
 ## The example
 
-| Line | Shows                                                                                                                              |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| 1    | A Codex session while its first turn runs                                                                                          |
-| 2    | The same session after the turn                                                                                                    |
-| 3    | The same session after a follow-up. Its usage is a running total. The branch, pull request and checks have their own times         |
-| 4    | Line 2 again, arriving late                                                                                                        |
-| 5    | A lost connection. The session reads `idle`, and the outcome is still unknown                                                      |
-| 6    | A completed turn with a zero placeholder, a session that waits for a person, and a branch deleted after its merge                  |
-| 7    | Claude: an accepted task, a queued message and an uncertain one. The branch was named later by the operator                        |
-| 8    | An adopted Codex session that is running                                                                                           |
-| 9    | An adopted Claude session with no times of its own                                                                                 |
-| 10   | The session of line 7 in a second store, with separate cache counters and all three kinds of amounts. No client reports this today |
+| Line | Shows                                                                                                                                                                                   |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | A Codex session while its first turn runs                                                                                                                                               |
+| 2    | The same session after the turn                                                                                                                                                         |
+| 3    | The same session after a follow-up. Its counters are a synthetic session total, to test that an importer does not add them up. The branch, pull request and checks have their own times |
+| 4    | Line 2 again, arriving late                                                                                                                                                             |
+| 5    | A lost connection. The session reads `idle`, and the outcome is still unknown                                                                                                           |
+| 6    | A completed turn with a zero placeholder, a session that waits for a person, and a branch deleted after its merge                                                                       |
+| 7    | Claude: an accepted task, a queued message and an uncertain one. The branch was named later by the operator                                                                             |
+| 8    | An adopted Codex session that is running                                                                                                                                                |
+| 9    | An adopted Claude session with no times of its own                                                                                                                                      |
+| 10   | The session of line 7 in a second store, with separate cache counters and all three kinds of amounts. No client reports this today                                                      |
 
 After importing the file, in any order and any number of times:
 
