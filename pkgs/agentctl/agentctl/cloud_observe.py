@@ -172,13 +172,49 @@ def classify(signals: Signals, notice: bool) -> tuple[str, str | None]:
     return "not_loaded", "unsettled"
 
 
-class Terminal:
-    """One client in its own tmux server, with its raw output on a FIFO."""
+@dataclass(frozen=True)
+class Screen:
+    """What the terminal shows at one moment."""
 
-    def __init__(self, argv: list[str], cwd: Path, lifetime: float):
+    dead: bool
+    status: int | None
+    column: int
+    line: int
+    rows: list[str]
+
+    def typed(self, prompt: str) -> str | None:
+        """The text in the client's input line, or None if there is no such line.
+
+        That is the line of the cursor, if it stands between two rules and begins
+        with the prompt. Behind the cursor there may only be the hint that an empty
+        line shows.
+        """
+        above, row, below = (self.rows[self.line - 1 : self.line + 2] + [""] * 3)[:3]
+        start = len(prompt) + 1
+        if (
+            self.line < 1
+            or self.column < start
+            or not row.startswith(prompt)
+            or not (above.startswith("──") and below.startswith("──"))
+        ):
+            return None
+        text, rest = row.ljust(self.column)[start : self.column], row[self.column :]
+        return None if text and rest.strip() else text
+
+
+class Terminal:
+    """One client in its own tmux server, with its raw output on a FIFO.
+
+    The client does not get the variables of its caller, nor those ``without``.
+    """
+
+    def __init__(
+        self, argv: list[str], cwd: Path, lifetime: float, without: tuple[str, ...] = ()
+    ):
         self.argv = argv
         self.cwd = cwd
         self.lifetime = math.ceil(lifetime) + WATCHDOG_SECONDS
+        self.without = frozenset({*CALLER_VARIABLES, *without})
         self.stream = -1
 
     def __enter__(self) -> Terminal:
@@ -195,7 +231,7 @@ class Terminal:
             environment = {
                 name: value
                 for name, value in os.environ.items()
-                if name not in CALLER_VARIABLES
+                if name not in self.without
             }
             # One command list: tmux runs it all before it reads any output.
             # The directory is inherited because tmux expands formats in -c.
@@ -230,6 +266,12 @@ class Terminal:
             return b""
         return os.read(self.stream, READ_BYTES)
 
+    def wait(self, seconds: float) -> None:
+        """Let this time pass. The raw output in it is not looked at."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            self.read(left)
+
     def pane(self) -> tuple[bool, int | None, list[str]]:
         """Whether the client exited, its status, and the visible lines."""
         head, *lines = self._tmux(
@@ -238,6 +280,32 @@ class Terminal:
         ).split("\n")
         dead, _, status = head.partition(",")
         return dead == "1", int(status) if status.isdigit() else None, lines
+
+    def screen(self) -> Screen:
+        """The visible rows as they are, so that the cursor's line is one of them."""
+        fields = ("pane_dead", "pane_dead_status", "cursor_x", "cursor_y")
+        head, *rows = self._tmux(
+            *("display-message", "-p", ",".join(f"#{{{name}}}" for name in fields)),
+            *(";", "capture-pane", "-p"),
+        ).split("\n")
+        dead, status, column, line = head.split(",")
+        return Screen(
+            dead == "1",
+            int(status) if status.isdigit() else None,
+            *(int(column), int(line)),
+            [row.replace("\u00a0", " ").rstrip() for row in rows],
+        )
+
+    def said(self) -> list[str]:
+        """The visible rows and as many above them. A client's last words can be
+        there, because tmux moves them up for its own note that it ended."""
+        return self._tmux("capture-pane", "-p", "-J", "-S", str(-ROWS)).split("\n")
+
+    def type(self, text: str) -> None:
+        self._tmux("send-keys", "-l", "--", text)
+
+    def press(self, key: str) -> None:
+        self._tmux("send-keys", key)
 
     def __exit__(self, *_exc) -> None:
         # A client that is asked to exit may stop its task. SIGKILL leaves it

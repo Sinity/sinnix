@@ -51,6 +51,28 @@ def project_root(config, selector):
     return resolve_project(config, selector).root
 
 
+def github_checkout(config, selector):
+    """The checkout of this project or path, its OWNER/NAME on GitHub and its origin."""
+    root = (
+        project_path(config, selector, "repo")
+        if selector.isidentifier()
+        else Path(selector).resolve()
+    )
+    if not (root / ".git").exists():
+        raise AgentError("select the root of a Git checkout")
+    origin = gitcmd.git(root, "remote", "get-url", "origin", error=AgentError)
+    match = re.fullmatch(
+        r"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?",
+        origin,
+        re.ASCII | re.I,
+    )
+    if not match:
+        raise AgentError(
+            "cloud needs a GitHub origin; local-only repositories are not staged for upload"
+        )
+    return root, match[1], origin
+
+
 def project_guide(config, selector):
     root = project_root(config, selector)
     path = root / "AGENTS.md"

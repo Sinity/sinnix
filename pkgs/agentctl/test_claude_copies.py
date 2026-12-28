@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -435,18 +436,24 @@ def test_only_the_history_of_the_clones_is_looked_at(
     claude.add(*TALK, bound(), checkout=claude.clones)
     claude.add(*TALK, bound(OTHER), checkout=claude.clones / "two" / "deep")
     assert capture(capsys)[1]["new"] == {METHOD: 2}
-    # The default is the directory in which the reader makes its own clones.
-    host.uses(claude_clones=None)
+    # The directory in which the reader makes its own clones is always one.
     monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
-    assert load_config().cloud.claude_clones == (Path("/run/user/1000"),)
+    runtime = Path("/run/user/1000")
+    assert load_config().cloud.claude_clones == (runtime, claude.clones)
+    host.uses(claude_clones=None)
+    assert load_config().cloud.claude_clones == (runtime,)
 
 
 def test_a_history_that_is_gone_is_a_visible_problem(host, claude, capsys) -> None:
-    code, done = capture(capsys)
-    assert (code, [one["source"] for one in done["problems"]]) == (0, ["copies"])
-    # Without a directory of clones there is nothing to search for.
-    host.uses(claude_clones=[])
+    # Where no client ever ran, nothing is missing.
     assert capture(capsys)[1]["problems"] == []
+    claude.add(*TALK, bound())
+    assert capture(capsys)[1]["new"] == {METHOD: 1}
+    shutil.rmtree(claude.root)
+    for _ in range(2):  # and again, as long as it is gone
+        code, done = capture(capsys)
+        assert (code, [one["source"] for one in done["problems"]]) == (0, ["copies"])
+    assert host.methods("claude", SESSION) == [METHOD]
 
 
 def test_an_unfinished_search_is_not_the_absence_of_a_copy(

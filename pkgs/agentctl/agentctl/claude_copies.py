@@ -46,6 +46,8 @@ COMPACTED = "Loaded from the session's last compaction"
 # The same kind of record also holds notices of the harness, which nobody wrote.
 QUEUED, WRITTEN, NOTICE = "queued_command", "prompt", "task-notification"
 BOUND = "remote_session_change"
+# The client's own count for a session, in a record of the type "cost-state".
+SPENT = ("totalCostUSD", "totalAPIDuration", "modelUsage")
 # What a record says, apart from the names and times that a client adds to it.
 SAID = (
     *("message", "content", "attachment", "toolUseResult"),
@@ -64,6 +66,7 @@ class Copy:
     local: int
     damaged: int
     answered_here: bool  # a model answered in the local session
+    spent: bool  # the client counted a use of a model for the local session
     history: str  # the same for two copies with the same hosted records
     first: datetime | None
     last: datetime | None
@@ -106,6 +109,7 @@ def read(records: Iterable[bytes]) -> Copy:
         if record.get("remoteSourced") is not True:
             counts["local"] += 1
             counts["answers"] += kind == "assistant"
+            counts["spent"] += any(record.get(one) for one in SPENT)
             here += [at] if at else []
             version = version or record.get("version")
             continue
@@ -148,6 +152,7 @@ def read(records: Iterable[bytes]) -> Copy:
         local=counts["local"],
         damaged=counts["damaged"],
         answered_here=counts["answers"] > 0,
+        spent=counts["spent"] > 0,
         history=history.hexdigest(),
         first=min(times, default=None),
         last=last,
@@ -231,9 +236,17 @@ def messages(copies: Iterable[Copy]) -> list[str]:
     return [text for _, text in sorted([*said.values(), *alone])]
 
 
-def absent(submissions: Sequence[Submission], copies: Sequence[Copy]) -> int:
-    """How many messages from before the last copy are in none of them."""
+def absent(
+    submissions: Sequence[Submission],
+    copies: Sequence[Copy],
+    seen: datetime | None = None,
+) -> int:
+    """How many messages from before the last copy are in none of them.
+
+    ``seen`` is when one more copy had only what one of these has.
+    """
     ends = [end for copy in copies if (end := copy.made or copy.last)]
+    ends += [seen] if seen else []
     before = [one for one in submissions if ends and one.queued <= max(ends)]
     return matches(before, messages(copies)).count(None)
 
@@ -352,7 +365,9 @@ class History:
         """These conversations, those first that changed last."""
         below = tuple(f"{project(one)}-" for one in self.clones)
         found = []
-        for folder in self.root.iterdir() if below else ():
+        # If it was never there, no client ran here. If it is gone, that is an error.
+        there = below and (self.places or self.root.exists())
+        for folder in self.root.iterdir() if there else ():
             if not f"{folder.name}-".startswith(below):
                 continue
             for path in folder.glob("*.jsonl"):

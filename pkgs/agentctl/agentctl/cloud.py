@@ -299,27 +299,6 @@ def claude_consent(allowed):
     return [flag, "true" if allowed["settings"] else "false"], environment
 
 
-def checkout(config, project):
-    root = (
-        agents.project_path(config, project, "repo")
-        if project.isidentifier()
-        else Path(project).resolve()
-    )
-    if not (root / ".git").exists():
-        raise AgentError("select the root of a Git checkout")
-    origin = gitcmd.git(root, "remote", "get-url", "origin", error=AgentError)
-    match = re.fullmatch(
-        r"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?",
-        origin,
-        re.ASCII | re.I,
-    )
-    if not match:
-        raise AgentError(
-            "cloud needs a GitHub origin; local-only repositories are not staged for upload"
-        )
-    return root, match[1], origin
-
-
 def tip(root, branch, remote="origin", timeout=gitcmd.CALL_TIMEOUT_SECONDS):
     ref = "refs/heads/" + branch
     gitcmd.git(root, "check-ref-format", ref, error=AgentError)
@@ -917,7 +896,7 @@ def observe(args, config, out):
 def adopt(args, config, out):
     """Record a session that exists already. This contacts only GitHub."""
     session = cloud_receipts.session_name(args.client, args.session)
-    root, repo, remote = checkout(config, args.project)
+    root, repo, remote = agents.github_checkout(config, args.project)
     branch = args.result_branch
     receipt = cloud_receipts.new_id(f"adopted:{args.client}:{session}")
     known = [
@@ -1134,7 +1113,7 @@ def refresh(args, config, out):
 
 def discover(args, config, out):
     """Claude sessions that a project's branches name; nothing is adopted."""
-    _, repo, _ = checkout(config, args.project)
+    _, repo, _ = agents.github_checkout(config, args.project)
     try:
         found = cloud_github.authors(repo)
     except GithubError as exc:
@@ -1267,7 +1246,7 @@ VERBS = {
 def dispatch(args, config, out):
     if verb := VERBS.get(args.provider):
         return verb(args, config, out)
-    root, repo, remote = checkout(config, args.project)
+    root, repo, remote = agents.github_checkout(config, args.project)
     if args.provider == "result":
         sha = tip(root, args.branch)
         out.read(

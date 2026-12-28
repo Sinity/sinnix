@@ -44,7 +44,8 @@ class CloudLogs:
     snapshots: Path
     claude_projects: Path
     # Where clones were or are made to copy a Claude session. Only the history of
-    # these is searched, because the whole one is very large.
+    # these is searched, because the whole one is very large. The runtime directory,
+    # where `claude_teleport` makes them, is always one of these places.
     claude_clones: tuple[Path, ...] = ()
     # What the operator collected before: confirmed messages, threads that Codex
     # exported, and typed histories with the undecoded tool records of each.
@@ -274,7 +275,7 @@ def _cloud(value: Any) -> CloudLogs:
     found: dict[str, Any] = {}
     if "claude_clones" in given:
         clones = _paths(given.pop("claude_clones"), "cloud.claude_clones")
-        found["claude_clones"] = clones
+        found["claude_clones"] = (*_cloud_logs().claude_clones, *clones)
     if not isinstance(teleport := given.pop("teleport", False), bool):
         raise ConfigError("cloud.teleport must be a boolean")
     for name, one in given.items():

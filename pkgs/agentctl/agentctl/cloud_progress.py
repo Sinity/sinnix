@@ -55,6 +55,17 @@ REASONS = {
     "is turned on.",
     "not_found": "The provider does not know this session.",
     "no_history": "The provider has no entry for this session.",
+    "no_local_checkout": "This machine has no checkout of its repository, in which "
+    "Claude's client could copy it.",
+    "names_another_session": "The copy that Claude's client made names another one.",
+}
+# What stands in the way of a whole reader, where its name does not say enough.
+OBSTACLES = {
+    "clients_held_back": "a cutover holds agent clients back",
+    "client_asks_something": "the client asks something first, which nobody answers "
+    "for you. Start it once yourself",
+    "model_was_used": "the last copy shows the use of a model, so no other is made "
+    "until you name a session to capture",
 }
 
 # What each kind of log lacks from the start, the best kind first.
@@ -149,8 +160,9 @@ def looked(provider: str, known: Mapping[str, Any]) -> Look | None:
         done = parse_stamp(read["at"])
         if done + timedelta(seconds=1) >= at:
             at, running = done, read["running"]
-    if provider == "claude":  # only the copy itself can say it
+    if provider == "claude":  # only the copies themselves can say it
         running = newest.get("ended") is False
+        at = max(filter(None, (at, parse_stamp(newest.get("seen")))))
     return Look(at, running, parse_stamp(newest.get("last")))
 
 
@@ -241,7 +253,7 @@ def reader_text(reader: Mapping[str, Any], now: datetime) -> str:
         return "no reader is turned on"
     if reason := reader.get("reason"):
         text = f"nothing could be read for {age(reader['failing_since'], now)}"
-        text += f": {reason.replace('_', ' ')}"
+        text += f": {OBSTACLES.get(reason, reason.replace('_', ' '))}"
         if reader.get("read_at"):
             text += f"; the last read was {age(reader['read_at'], now)} ago"
         return text

@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import json
+import os
 import signal
 import time
 from collections import Counter, defaultdict
@@ -33,6 +34,7 @@ from sinnix_lib.lock import LockBusy, flock
 
 from . import (
     claude_copies,
+    claude_teleport,
     cloud_archive,
     cloud_export,
     cloud_progress,
@@ -69,7 +71,7 @@ SAVE_SECONDS = 5.0
 PASSING = frozenset(
     {
         *("login_expired", "rate_limited", "unavailable", "timeout"),
-        *("no_connection", "provider_error"),
+        *("no_connection", "provider_error", "clients_held_back"),
     }
 )
 LASTING = timedelta(hours=6)
@@ -78,9 +80,15 @@ LOCAL = frozenset(
     {
         *("login_expired", "no_login", "unsupported_login", "managed_settings"),
         *("no_configuration", "other_backend", "other_version"),
-        *("reader_not_started", "reader_failed"),
+        *("reader_not_started", "reader_failed", "clients_held_back"),
+        *("client_missing", "terminal_missing", "no_runtime_directory"),
     }
 )
+# After these the reader reads nothing until a person asks it for a session. It
+# must not cost anything, not even once a day.
+FINAL = frozenset({"model_was_used"})
+# With more time these might not have happened.
+SLOW = frozenset({"too_slow", "timeout", "no_copy_written"})
 
 NOT_KEPT = "submission_text_not_kept"
 ONLY_IN_HISTORY = "submission_text_only_in_history"
@@ -108,23 +116,22 @@ class Reader:
     read: Callable[[Session, float], list[Log]] | None  # None if it is off
 
 
-def _readers(config: Config) -> list[Reader]:
-    program = config.cloud.codex_history
-    return [
+def _readers(capture: Capture) -> dict[str, Reader]:
+    def thread(session: Session, seconds: float) -> list[Log]:
+        return codex_history.read(str(program), session["session_id"], seconds)
+
+    program, teleport = capture.paths.codex_history, capture.paths.teleport
+    readers = (
+        Reader("codex", 6, 300.0, _thread_due, thread if program else None),
         Reader(
-            "codex",
-            6,
-            300.0,
-            _thread_due,
-            program
-            and (
-                lambda session, seconds: codex_history.read(
-                    str(program), session["session_id"], seconds
-                )
-            ),
+            "claude",
+            3,
+            claude_teleport.SECONDS,
+            _copy_due,
+            capture.teleported if teleport else None,
         ),
-        Reader("claude", 0, 0.0, _copy_due, None),
-    ]
+    )
+    return {reader.provider: reader for reader in readers}
 
 
 def _thread_due(session: Session, look: Look, now: datetime) -> datetime | None:
@@ -188,6 +195,10 @@ class Capture:
         self.progress = cloud_progress.load(config) or cloud_progress.Progress()
         self.items = self._items()
         self.copied = self._copied()
+        self.history = claude_copies.History(
+            self.paths.claude_projects, self.paths.claude_clones, self.copied["files"]
+        )
+        self.readers = _readers(self)
         self.seen: set[str] = set()
         self.there: dict[Name, dict[str, dict[str, Any]]] = {}
         self.damaged: set[Name] = set()
@@ -220,18 +231,19 @@ class Capture:
         """What is known of Claude's local history and of the copies from there.
 
         That is how far each file was examined, by the digest of each delivered
-        copy what tells it from others, and for each session what its copies lack.
+        copy what tells it from others and when a later copy had no more than it,
+        and for each session what its copies lack.
         """
         root = str(self.paths.claude_projects)
         try:
             path = cloud_progress.folder(self.config) / "claude.json"
             found = json.loads(path.read_bytes())
             if found["root"] == root:
-                return found
+                return {"seen": {}, **found}
         except (OSError, ValueError, KeyError, TypeError):
             pass
         self.progress.searched_at = None
-        return {"root": root, "files": {}, "copies": {}, "sessions": {}}
+        return {"root": root, "files": {}, "copies": {}, "seen": {}, "sessions": {}}
 
     def in_time(self) -> None:
         if self.end is not None and time.monotonic() > self.end:
@@ -507,36 +519,52 @@ class Capture:
 
     def copies(self) -> None:
         """Copies of hosted sessions in Claude's own local history."""
-        history = claude_copies.History(
-            self.paths.claude_projects, self.paths.claude_clones, self.copied["files"]
-        )
-        for name, state in history.files():
+        for name, state in self.history.files():
             self.in_time()
-            # Only hosted records count. A copy can go on as a local conversation.
-            if end := history.hosted(name, state):
-                self.take(
-                    f"copy:{name}",
-                    None,
-                    (),
-                    functools.partial(self.copy, history.root / name),
-                    [state.st_ino, end],
-                )
+            self.copy(name, state)
             self.save_at_times()
         self.progress.searched_at = _stamp(self.now)
         self.forget("copy:")
 
-    def copy(self, path: Path) -> tuple[list[Log], list[str]]:
-        """This copy, or the delivered one with exactly the same hosted records."""
-        try:
-            log, copy = claude_copies.log(
-                path, lambda name: self.sent(("claude", name))
-            )
-        except Unread:
-            return [], []  # an ordinary conversation, though it knows the word
-        for other in self.stored((log.provider, log.session_id), log.about["method"]):
-            if self.hosted(other) == copy.history:
-                return [other], []
-        return [log], []
+    def copy(
+        self, name: str, state: os.stat_result, asked: str | None = None
+    ) -> Sequence[str]:
+        """Deliver this file of the history if it is a copy, and give its gaps.
+
+        ``asked`` is the session that somebody wanted a copy of.
+        """
+
+        def read() -> tuple[list[Log], list[str]]:
+            try:
+                log, copy = claude_copies.log(
+                    self.history.root / name, lambda of: self.sent(("claude", of))
+                )
+            except Unread:
+                return [], []  # an ordinary conversation, though it knows the word
+            if asked not in (None, log.session_id):
+                raise Unbound("names_another_session", log)
+            for other in self.stored(("claude", log.session_id), claude_copies.METHOD):
+                if self.hosted(other) == copy.history:
+                    # Delivered before, but now known to be all for longer.
+                    seen, made = self.copied["seen"], _stamp(log.retrieved_at)
+                    seen[other.digest] = max(seen.get(other.digest, ""), made)
+                    return [other], []
+            return [log], []
+
+        # Only hosted records count. A copy can go on as a local conversation.
+        if not (end := self.history.hosted(name, state)):
+            return ()
+        key = f"copy:{name}"
+        self.take(key, None, (), read, [state.st_ino, end])
+        return self.items[key]["gaps"]
+
+    def teleported(self, session: Session, seconds: float) -> list[Log]:
+        """Have Claude's client make a copy, and deliver it like any other."""
+        for path in claude_teleport.read(self.config, session, seconds):
+            name = f"{path.parent.name}/{path.name}"
+            for gap in self.copy(name, path.stat(), session["session_id"]):
+                raise Unread(gap)
+        return []
 
     def sent(self, session: Name) -> list[cloud_submissions.Submission]:
         """The delivered confirmed messages to this session."""
@@ -554,7 +582,8 @@ class Capture:
         """How far the copies of this session reach, and what is in none of them."""
         logs = list(self.stored(session, claude_copies.METHOD))
         sent = list(self.stored(session, cloud_submissions.METHOD))
-        mark = cloud_receipts.digest(*(one.digest for one in (*logs, *sent)))
+        again = [self.copied["seen"].get(one.digest, "") for one in logs]
+        mark = cloud_receipts.digest(*(one.digest for one in (*logs, *sent)), again)
         known = self.copied["sessions"].get(named(*session))
         if known is None or known["mark"] != mark:
             copies = [claude_copies.of(one) for one in logs]
@@ -563,10 +592,13 @@ class Capture:
                 "mark": mark,
                 "last": last and _stamp(last),
                 "ended": copies[-1].ended,
-                "absent": claude_copies.absent(self.sent(session), copies),
+                "seen": (seen := max(again)) or None,
+                "absent": claude_copies.absent(
+                    self.sent(session), copies, parse_stamp(seen or None)
+                ),
             }
             self.copied["sessions"][named(*session)] = known
-        return {name: known[name] for name in ("last", "ended", "absent")}
+        return {name: one for name, one in known.items() if name != "mark"}
 
     def sources(self) -> None:
         """Everything on this machine. A source that fails does not stop another."""
@@ -621,12 +653,16 @@ class Capture:
         """
         state = self.progress.readers.setdefault(reader.provider, {})
         state["off"] = reader.read is None
-        if reader.read is None:
-            return []
-        if asked:
+        if asked and reader.read:
             return [name for name in asked if name[0] == reader.provider]
-        rests = parse_stamp(state.get("again_at"))
-        return [] if rests and rests > self.now else self.waiting(reader)
+        return [] if self.rests(reader) else self.waiting(reader)
+
+    def rests(self, reader: Reader) -> bool:
+        """Whether this reader reads nothing by itself now."""
+        state = self.progress.readers.get(reader.provider, {})
+        until = parse_stamp(state.get("again_at"))
+        held = state.get("reason") in FINAL or bool(until and until > self.now)
+        return held or reader.read is None
 
     def ask(self, reader: Reader, names: Iterable[Name]) -> None:
         """Read these sessions from their provider, one after the other."""
@@ -634,9 +670,9 @@ class Capture:
         for name in names:
             seconds = reader.seconds
             if self.end is not None:
-                seconds = min(seconds, self.end - time.monotonic())
-                if seconds < SHORTEST_READ:
+                if (left := self.end - time.monotonic()) < SHORTEST_READ:
                     raise TimeOver
+                seconds = min(seconds, left)
             went_on = self.ask_one(reader, name, seconds, state)
             self.save()
             if not went_on:
@@ -652,12 +688,13 @@ class Capture:
             for log in logs:
                 self.deliver(log)
         except Unread as error:
-            if error.reason == "too_slow" and seconds < reader.seconds:
+            if error.reason in SLOW and seconds < reader.seconds:
                 raise TimeOver from None  # the time was short, not the reader slow
             passed, read_at = known.get("passed_at"), state.get("read_at")
             alone = passed and read_at and read_at > passed
-            if error.stops and not alone:
-                known["passed_at"] = _stamp(began)
+            if error.stops and (not alone or error.reason in LOCAL | FINAL):
+                if error.reason not in LOCAL:
+                    known["passed_at"] = _stamp(began)
                 self.rest(reader, state, error.reason, began)
                 return False
             # A provider that answers for others has something against this one.
@@ -724,7 +761,6 @@ class Capture:
         for item in self.items.values():
             if item["gaps"] and item["session"]:
                 gaps[tuple(item["session"])].update(item["gaps"])
-        readers = {reader.provider: reader for reader in _readers(self.config)}
         logs = {name for name, found in self.there.items() if found}
         names = {*self.sessions, *gaps, *logs}
         for gone in self.progress.sessions.keys() - {named(*name) for name in names}:
@@ -741,7 +777,7 @@ class Capture:
                 gaps[name] -= {"no_output_kept", "output_unclear"}
             known["gaps"] = sorted(gaps[name])
             due = None
-            if name in self.sessions and (reader := readers[name[0]]).read:
+            if name in self.sessions and (reader := self.readers[name[0]]).read:
                 due = self.due(reader, name)
             known["again_at"] = due and _stamp(max(due, self.now))
 
@@ -828,7 +864,7 @@ def run(
 
         def providers() -> None:
             capture.sum_up()
-            for reader in _readers(config):
+            for reader in capture.readers.values():
                 most = reader.most if limit is None else limit
                 names = capture.wanted(reader, chosen)
                 names = names if asked or unlimited else names[:most]
@@ -866,8 +902,8 @@ def _report(
         news[log.provider, log.session_id][log.about["method"]] += 1
     left = [
         name
-        for reader in _readers(capture.config)
-        if reader.read
+        for reader in capture.readers.values()
+        if not capture.rests(reader)
         for name in capture.waiting(reader)
     ]
 
