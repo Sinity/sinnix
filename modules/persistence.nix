@@ -132,6 +132,10 @@ in
       } # GCloud auth + credentials
       ".config/cachix" # cachix auth token
       {
+        directory = ".config/bd";
+        mode = "0700";
+      } # Beads user settings; without them every store's server recreates the file at once at boot
+      {
         directory = ".config/kdeconnect";
         mode = "0700";
       } # KDE Connect device identity (private key, certificate)
