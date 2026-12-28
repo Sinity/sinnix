@@ -25,9 +25,7 @@ def test_owner_roundtrip(tmp_path, monkeypatch):
     sessions = []
     monkeypatch.setattr(agents, "claims", lambda cwd: None)
 
-    def launch(
-        owner, root, selection, brief, harness, model, effort, resume, project
-    ):
+    def launch(owner, root, selection, brief, harness, model, effort, resume, project):
         assert project == "fixture"
         assert root == repo and owner == "archive" and selection == "label=work"
         assert brief == "Consolidate read paths" and harness == "codex"
@@ -104,9 +102,12 @@ def test_unconfirmed_launch_cannot_be_replayed(tmp_path, monkeypatch):
 
     monkeypatch.setattr(agents, "inventory", lambda: iter(()))
     monkeypatch.setattr(agents, "launch", interrupted)
-    request = dict(
-        project="fixture", name="archive", brief="Review", idempotency_key="uncertain"
-    )
+    request = {
+        "project": "fixture",
+        "name": "archive",
+        "brief": "Review",
+        "idempotency_key": "uncertain",
+    }
     first = call(server, "agents.start", request)["error"]
     assert first["code"] == "owner_failed"
     assert "trust prompt" in first["message"]

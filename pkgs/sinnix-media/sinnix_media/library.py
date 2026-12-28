@@ -5,18 +5,19 @@ each. The viewer and the playlists are written from it. Media files never
 change after publication: a new rendition gets a new name, so restoring an
 earlier manifest restores an earlier library.
 """
+
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 import fcntl
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
 import shutil
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -35,8 +36,14 @@ PREFERENCE = {"dub": 0, "song": 1, "original": 2}
 
 def inside(root: Path, name: Any) -> Path:
     """Resolve a manifest path, refusing anything that leaves the library."""
-    if (not isinstance(name, str) or not name or name != name.strip() or "\\" in name
-            or "\0" in name or ":" in name):
+    if (
+        not isinstance(name, str)
+        or not name
+        or name != name.strip()
+        or "\\" in name
+        or "\0" in name
+        or ":" in name
+    ):
         raise MediaError(f"Not a library path: {name!r}")
     path = PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts:
@@ -66,7 +73,9 @@ def _assets(title: dict[str, Any]) -> Iterator[str]:
             yield edition["captions"]
 
 
-def check(root: Path, manifest: dict[str, Any] | None = None, *, digests: bool = False) -> list[str]:
+def check(
+    root: Path, manifest: dict[str, Any] | None = None, *, digests: bool = False
+) -> list[str]:
     """Every reason this library would not play from a copy of its own directory."""
     manifest = manifest or load(root)
     problems: list[str] = []
@@ -96,11 +105,17 @@ def check(root: Path, manifest: dict[str, Any] | None = None, *, digests: bool =
         if title["kind"] not in {"film", "teledysk"}:
             problems.append(f"{name}: unknown kind {title['kind']!r}")
         source = title.get("source")
-        if source and (urlsplit(source).scheme != "https" or urlsplit(source).hostname not in SOURCES):
+        if source and (
+            urlsplit(source).scheme != "https"
+            or urlsplit(source).hostname not in SOURCES
+        ):
             problems.append(f"{name}: source link is not an accepted address")
         if not title["editions"]:
             problems.append(f"{name}: no editions")
-        if any(len({e[k] for e in title["editions"]}) != len(title["editions"]) for k in ("id", "key")):
+        if any(
+            len({e[k] for e in title["editions"]}) != len(title["editions"])
+            for k in ("id", "key")
+        ):
             problems.append(f"{name}: repeated edition id or key")
         for asset in _assets(title):
             exists(asset)
@@ -135,7 +150,9 @@ def _clock(seconds: float) -> str:
 def _rate(text: str) -> str:
     top, _, bottom = (text or "").partition("/")
     try:
-        return f"{float(top) / float(bottom or 1):.2f}".rstrip("0").rstrip(".") + " kl./s"
+        return (
+            f"{float(top) / float(bottom or 1):.2f}".rstrip("0").rstrip(".") + " kl./s"
+        )
     except (ValueError, ZeroDivisionError):
         return ""
 
@@ -145,42 +162,78 @@ def default_edition(title: dict[str, Any]) -> dict[str, Any]:
 
 
 def _unheard(edition: dict[str, Any]) -> str:
-    return " · nieodsłuchane" if edition.get("listening", {}).get("status") == "unreviewed" else ""
+    return (
+        " · nieodsłuchane"
+        if edition.get("listening", {}).get("status") == "unreviewed"
+        else ""
+    )
 
 
 def viewer_rows(root: Path, manifest: dict[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for title in manifest["titles"]:
         first = title["editions"][0]
-        versions = [{
-            "key": e["key"], "kind": e["kind"], "src": quote(e["file"]), "duration": e["duration"],
-            "label": e["label"] + _unheard(e), "resolution": e["resolution"], "size": f"{e['bytes'] / 1e9:.2f} GB",
-            "captions": (inside(root, e["captions"]).read_text(encoding="utf-8-sig")
-                         if e.get("captions") else None),
-        } for e in title["editions"]]
-        rows.append({
-            "id": title["id"], "title": title["title"], "author": title["author"],
-            "original": title.get("original", ""), "kind": title["kind"],
-            "duration": first["duration"], "durationText": _clock(first["duration"]),
-            "resolution": first["resolution"], "fps": _rate(first.get("frame_rate", "")),
-            "size": versions[0]["size"], "src": versions[0]["src"], "poster": quote(title["poster"]),
-            "subtitles": {k: quote(v) for k, v in title.get("subtitles", {}).items()},
-            "report": quote(title["report"]) if title.get("report") else None,
-            "note": title.get("note", ""), "updated": title.get("updated", 0),
-            "revised": bool(title.get("revised")), "source": title.get("source"),
-            "archive": bool(title.get("archive")), "versions": versions,
-            "files": {k: quote(v) for k, v in title.get("files", {}).items()},
-            "polish": next((e["kind"] for e in title["editions"] if e["kind"] != "original"), None),
-        })
+        versions = [
+            {
+                "key": e["key"],
+                "kind": e["kind"],
+                "src": quote(e["file"]),
+                "duration": e["duration"],
+                "label": e["label"] + _unheard(e),
+                "resolution": e["resolution"],
+                "size": f"{e['bytes'] / 1e9:.2f} GB",
+                "captions": (
+                    inside(root, e["captions"]).read_text(encoding="utf-8-sig")
+                    if e.get("captions")
+                    else None
+                ),
+            }
+            for e in title["editions"]
+        ]
+        rows.append(
+            {
+                "id": title["id"],
+                "title": title["title"],
+                "author": title["author"],
+                "original": title.get("original", ""),
+                "kind": title["kind"],
+                "duration": first["duration"],
+                "durationText": _clock(first["duration"]),
+                "resolution": first["resolution"],
+                "fps": _rate(first.get("frame_rate", "")),
+                "size": versions[0]["size"],
+                "src": versions[0]["src"],
+                "poster": quote(title["poster"]),
+                "subtitles": {
+                    k: quote(v) for k, v in title.get("subtitles", {}).items()
+                },
+                "report": quote(title["report"]) if title.get("report") else None,
+                "note": title.get("note", ""),
+                "updated": title.get("updated", 0),
+                "revised": bool(title.get("revised")),
+                "source": title.get("source"),
+                "archive": bool(title.get("archive")),
+                "versions": versions,
+                "files": {k: quote(v) for k, v in title.get("files", {}).items()},
+                "polish": next(
+                    (e["kind"] for e in title["editions"] if e["kind"] != "original"),
+                    None,
+                ),
+            }
+        )
     return rows
 
 
 def render_viewer(rows: list[dict[str, Any]]) -> str:
     parts = {"ROOT": "./", "ART": {}, "DATA": rows}
     template = Path(__file__).with_name("view.html").read_text(encoding="utf-8")
-    return re.sub(r"%%(DATA|ROOT|ART)%%", lambda m: json.dumps(
-        parts[m[1]], ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ).replace("<", r"\u003c"), template)
+    return re.sub(
+        r"%%(DATA|ROOT|ART)%%",
+        lambda m: json.dumps(
+            parts[m[1]], ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).replace("<", r"\u003c"),
+        template,
+    )
 
 
 def playlist_text(manifest: dict[str, Any], items: list[list[str]]) -> str:
@@ -198,7 +251,9 @@ def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file() and path.read_text(encoding="utf-8") == text:
         return
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as out:
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, delete=False
+    ) as out:
         out.write(text)
         out.flush()
         os.fsync(out.fileno())
@@ -217,16 +272,26 @@ def _commit(root: Path, manifest: dict[str, Any]) -> None:
     """Write everything a manifest produces. The viewer changes last."""
     problems = check(root, manifest)
     if problems:
-        raise MediaError("The library would be incomplete:\n  " + "\n  ".join(problems[:20]))
+        raise MediaError(
+            "The library would be incomplete:\n  " + "\n  ".join(problems[:20])
+        )
     page = render_viewer(viewer_rows(root, manifest))
     everything = [[t["id"], default_edition(t)["id"]] for t in manifest["titles"]]
     playlists = {**manifest.get("playlists", {}), "Wszystkie": everything}
-    texts = {inside(root, f"playlisty/{name}.m3u8"): playlist_text(manifest, items).replace(
-        "\nmedia/", "\n../media/") for name, items in playlists.items()}
+    texts = {
+        inside(root, f"playlisty/{name}.m3u8"): playlist_text(manifest, items).replace(
+            "\nmedia/", "\n../media/"
+        )
+        for name, items in playlists.items()
+    }
     current = root / MANIFEST
     text = json.dumps(manifest, ensure_ascii=False, indent=1) + "\n"
     if current.is_file() and current.read_text(encoding="utf-8") != text:
-        keep = root / PREVIOUS / f"{time.strftime('%Y%m%dT%H%M%S')}-{sha256(current)[:12]}.json"
+        keep = (
+            root
+            / PREVIOUS
+            / f"{time.strftime('%Y%m%dT%H%M%S')}-{sha256(current)[:12]}.json"
+        )
         keep.parent.mkdir(exist_ok=True)
         shutil.copyfile(current, keep)
     for path, body in texts.items():
@@ -238,11 +303,16 @@ def _commit(root: Path, manifest: dict[str, Any]) -> None:
 def build(root: Path, manifest_file: Path | None = None) -> dict[str, Any]:
     """Regenerate the viewer and playlists, optionally from an earlier manifest."""
     with _locked(root):
-        manifest = load(root) if manifest_file is None else json.loads(
-            manifest_file.read_text(encoding="utf-8"))
+        manifest = (
+            load(root)
+            if manifest_file is None
+            else json.loads(manifest_file.read_text(encoding="utf-8"))
+        )
         _commit(root, manifest)
-    return {"titles": len(manifest["titles"]),
-            "editions": sum(len(t["editions"]) for t in manifest["titles"])}
+    return {
+        "titles": len(manifest["titles"]),
+        "editions": sum(len(t["editions"]) for t in manifest["titles"]),
+    }
 
 
 def clone(source: Path, target: Path) -> str:
@@ -269,11 +339,26 @@ def clone(source: Path, target: Path) -> str:
     return digest
 
 
-def publish(root: Path, title_id: str, film: Path, *, edition_id: str, kind: str, label: str,
-            languages: list[str], digest: str, captions: Path | None = None,
-            details: dict[str, Any] | None = None, listening: Path | None = None) -> dict[str, Any]:
+def publish(
+    root: Path,
+    title_id: str,
+    film: Path,
+    *,
+    edition_id: str,
+    kind: str,
+    label: str,
+    languages: list[str],
+    digest: str,
+    captions: Path | None = None,
+    details: dict[str, Any] | None = None,
+    listening: Path | None = None,
+) -> dict[str, Any]:
     """Add a reviewed file as an edition, or as the new rendition of one."""
-    if kind not in PREFERENCE or not IDENTITY.fullmatch(edition_id) or not IDENTITY.fullmatch(title_id):
+    if (
+        kind not in PREFERENCE
+        or not IDENTITY.fullmatch(edition_id)
+        or not IDENTITY.fullmatch(title_id)
+    ):
         raise MediaError("Invalid title id, edition id or kind.")
     facts = verify(film, languages=languages, digest=digest)
     picture = next(s for s in facts["streams"] if s["type"] == "video")
@@ -283,7 +368,9 @@ def publish(root: Path, title_id: str, film: Path, *, edition_id: str, kind: str
         if title is None:
             needed = {"title", "author", "kind", "poster"}
             if not details or not needed <= set(details):
-                raise MediaError(f"{title_id} is new. Give its {', '.join(sorted(needed))}.")
+                raise MediaError(
+                    f"{title_id} is new. Give its {', '.join(sorted(needed))}."
+                )
             title = {"id": title_id, **details, "editions": []}
             manifest["titles"].insert(0, title)
         elif details:
@@ -292,10 +379,21 @@ def publish(root: Path, title_id: str, film: Path, *, edition_id: str, kind: str
         name = f"{folder}/{picture['height']}p-{digest[:12]}.mp4"
         if not inside(root, name).is_file():
             clone(film, inside(root, name))
-        row = {"id": edition_id, "key": edition_id, "kind": kind, "label": label, "file": name,
-               "sha256": digest, "bytes": facts["bytes"], "duration": facts["duration"],
-               "resolution": "4K" if picture["height"] >= 2160 else f"{picture['height']}p",
-               "frame_rate": picture["frame_rate"], "languages": languages}
+        row = {
+            "id": edition_id,
+            "key": edition_id,
+            "kind": kind,
+            "label": label,
+            "file": name,
+            "sha256": digest,
+            "bytes": facts["bytes"],
+            "duration": facts["duration"],
+            "resolution": "4K"
+            if picture["height"] >= 2160
+            else f"{picture['height']}p",
+            "frame_rate": picture["frame_rate"],
+            "languages": languages,
+        }
         if kind != "original":
             row["listening"] = listening_state(film, listening)
         if captions:
@@ -322,27 +420,39 @@ def _fits_1080p(label: str) -> bool:
     return height is not None and int(height[1] or height[2]) <= 1080
 
 
-def export(root: Path, title_id: str, edition_id: str, target: Path, *,
-           full_size: bool = False) -> dict[str, Any]:
+def export(
+    root: Path, title_id: str, edition_id: str, target: Path, *, full_size: bool = False
+) -> dict[str, Any]:
     """Copy one edition out, for example to a drive, and read the copy back."""
     title = next((t for t in load(root)["titles"] if t["id"] == title_id), None)
-    edition = next((e for e in (title or {"editions": []})["editions"] if e["id"] == edition_id), None)
+    edition = next(
+        (e for e in (title or {"editions": []})["editions"] if e["id"] == edition_id),
+        None,
+    )
     if edition is None:
         raise MediaError(f"The library has no {title_id}/{edition_id}.")
     if not full_size and not _fits_1080p(edition["resolution"]):
-        raise MediaError(f"{title_id}/{edition_id} is {edition['resolution']}. Drive copies are 1080p. "
-                         "Publish a rendition made with pack --tv, or ask for --full-size.")
+        raise MediaError(
+            f"{title_id}/{edition_id} is {edition['resolution']}. Drive copies are 1080p. "
+            "Publish a rendition made with pack --tv, or ask for --full-size."
+        )
     if not target.is_dir():
         raise MediaError(f"{target} is not a directory. Is the drive mounted?")
     if shutil.disk_usage(target).free < edition["bytes"] + (64 << 20):
         raise MediaError(f"{target} has too little free space.")
     # exFAT and NTFS refuse these characters.
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", f"{title['author']} – {title['title']} [{edition['label']}]")
+    name = re.sub(
+        r'[<>:"/\\|?*\x00-\x1f]',
+        "",
+        f"{title['author']} – {title['title']} [{edition['label']}]",
+    )
     final = target / f"{name.strip(' .')}.mp4"
     if any(p.name.casefold() == final.name.casefold() for p in target.iterdir()):
         if final.is_file() and sha256(final) == edition["sha256"]:
             return {"file": str(final), "sha256": edition["sha256"], "copied": False}
-        raise MediaError(f"{final} exists and is a different file. Nothing was changed.")
+        raise MediaError(
+            f"{final} exists and is a different file. Nothing was changed."
+        )
     if clone(inside(root, edition["file"]), final) != edition["sha256"]:
         final.unlink()
         raise MediaError("The library's own file no longer matches its manifest.")

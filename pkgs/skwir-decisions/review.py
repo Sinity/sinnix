@@ -119,7 +119,14 @@ class Review(QWidget):
         bar.addWidget(self.search, 1)
         self.combine = QComboBox()
         self.combine.addItems(
-            ["Collection", "Review reason", "Topic", "Same instruction", "Folder", "Across collections"]
+            [
+                "Collection",
+                "Review reason",
+                "Topic",
+                "Same instruction",
+                "Folder",
+                "Across collections",
+            ]
         )
         if any(r.get("context") for r in q.rows):
             self.combine.setCurrentText("Review reason")
@@ -170,7 +177,16 @@ class Review(QWidget):
         button(controls, "Edit path", self.edit, "F2")
         self.kind = QComboBox()
         self.kind.addItems(
-            ["All actions", "Moves", "Review only", "Keep defaults", "Catalog", "Comparisons", "Exceptions", "Hash matches"]
+            [
+                "All actions",
+                "Moves",
+                "Review only",
+                "Keep defaults",
+                "Catalog",
+                "Comparisons",
+                "Exceptions",
+                "Hash matches",
+            ]
         )
         self.kind.currentTextChanged.connect(self.populate)
         controls.addWidget(self.kind)
@@ -203,7 +219,10 @@ class Review(QWidget):
         super().resizeEvent(event)
 
     def change_status(self, status):
-        if self.kind.currentText() == "Keep defaults" and status not in ("Pending", "Deferred"):
+        if self.kind.currentText() == "Keep defaults" and status not in (
+            "Pending",
+            "Deferred",
+        ):
             self.kind.setCurrentIndex(0)
         else:
             self.populate()
@@ -312,7 +331,10 @@ class Review(QWidget):
                 it.setToolTip(0, r["source"])
                 it.setToolTip(1, r["target"])
         self.items.setCurrentItem(self.items.topLevelItem(0))
-        if self.kind.currentText() == "Keep defaults" and self.status.currentText() != "All":
+        if (
+            self.kind.currentText() == "Keep defaults"
+            and self.status.currentText() != "All"
+        ):
             self.items.selectAll()
         self.items.blockSignals(False)
         self.details()
@@ -346,7 +368,9 @@ class Review(QWidget):
                 break
             action = self.ancestors.addAction(str(folder).replace("&", "&&"))
             action.triggered.connect(
-                lambda checked=False, folder=folder: subprocess.Popen(["skwir", str(folder)])
+                lambda checked=False, folder=folder: subprocess.Popen(
+                    ["skwir", str(folder)]
+                )
             )
         context = r.get("context", {})
         comparisons = dict.fromkeys([*r.get("related", []), *context.get("peers", [])])
@@ -501,9 +525,13 @@ class Review(QWidget):
                 + current(r)
                 + "\n    → "
                 + (dst or "Decision only")
-                + "\n    " + r["evidence"]
-                + ("\n    " + r["context"]["reason"] + " · " + r["context"]["detail"]
-                   if r.get("context", {}).get("reason") else "")
+                + "\n    "
+                + r["evidence"]
+                + (
+                    "\n    " + r["context"]["reason"] + " · " + r["context"]["detail"]
+                    if r.get("context", {}).get("reason")
+                    else ""
+                )
                 + ("\n    Check: " + r["exceptions"] if r["exceptions"] else "")
             )
         omitted = self.items.topLevelItemCount() - len(rows) - len(errors)

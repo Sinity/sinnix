@@ -3,10 +3,10 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import sys
+from pathlib import Path
 
 _, bwrap, manifest, config, *args = sys.argv
 p = argparse.ArgumentParser(

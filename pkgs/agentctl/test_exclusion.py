@@ -304,7 +304,6 @@ def test_job_views_show_a_wrapper_waiting_before_its_command(
     assert job_queries.phase_of(task) == "running"
 
 
-
 def test_short_jobs_pass_a_measurement_still_waiting_for_the_drain(
     tmp_path: Path,
 ) -> None:

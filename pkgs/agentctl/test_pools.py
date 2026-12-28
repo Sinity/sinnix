@@ -142,11 +142,7 @@ def test_the_cli_applies_the_configured_pools(
     fake_pueue.groups.clear()
     fake_pueue.groups.update({"pytest": 3})
     configuration = tmp_path / "agentctl.json"
-    configuration.write_text(
-        json.dumps(
-            {"pools": {"pytest": {"parallel": 1}}}
-        )
-    )
+    configuration.write_text(json.dumps({"pools": {"pytest": {"parallel": 1}}}))
     monkeypatch.setenv("AGENTCTL_CONFIG", str(configuration))
 
     assert cli.main(["pools", "apply", "--json"]) == 0
@@ -159,11 +155,7 @@ def test_a_zero_width_is_applied_as_pueues_unlimited(
     fake_pueue.groups.clear()
     fake_pueue.groups.update({"pytest": 2})
     configuration = tmp_path / "agentctl.json"
-    configuration.write_text(
-        json.dumps(
-            {"pools": {"pytest": {"parallel": 0}}}
-        )
-    )
+    configuration.write_text(json.dumps({"pools": {"pytest": {"parallel": 0}}}))
     monkeypatch.setenv("AGENTCTL_CONFIG", str(configuration))
 
     assert cli.main(["pools", "apply", "--json"]) == 0
@@ -197,9 +189,7 @@ def test_an_invalid_declaration_is_refused(
     declaration: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     configuration = tmp_path / "agentctl.json"
-    configuration.write_text(
-        json.dumps({"pools": declaration})
-    )
+    configuration.write_text(json.dumps({"pools": declaration}))
     monkeypatch.setenv("AGENTCTL_CONFIG", str(configuration))
 
     assert cli.main(["pools", "apply"]) == cli.EXIT_REFUSED

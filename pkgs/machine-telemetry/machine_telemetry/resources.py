@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import median
 
 from sinnix_lib.values import read_text
+
 from . import collector, flight, fragmentation, ledger, segments
 
 DATABASE = Path("/realm/state/machine-telemetry/telemetry.sqlite")
@@ -123,7 +124,7 @@ def cpu_ticks():
 
 
 def cpu_split(start, end):
-    delta = [b - a for a, b in zip(start, end)]
+    delta = [b - a for a, b in zip(start, end, strict=False)]
     total = sum(delta)
     if total <= 0 or min(delta) < 0:
         return "unavailable"
@@ -132,7 +133,7 @@ def cpu_split(start, end):
     return "  ".join(
         f"{name} {100 * ticks / total:.1f}%"
         for name, ticks in zip(
-            ("busy", "idle", "iowait", "steal"), (busy, idle, wait, steal)
+            ("busy", "idle", "iowait", "steal"), (busy, idle, wait, steal), strict=False
         )
     )
 
@@ -300,7 +301,7 @@ def main():
         "Boot excludes startup minutes 0–5. Check load and pressure before treating a window as idle."
     )
     print(f"CPU over {elapsed:.2f}s ({os.cpu_count()} logical)  {split}")
-    for title, group in zip(("Boot +5–10m", "Last 5m"), metrics):
+    for title, group in zip(("Boot +5–10m", "Last 5m"), metrics, strict=False):
         span = (
             f"{group[0]['observed_at']} to {group[-1]['observed_at']}"
             if group
@@ -335,14 +336,17 @@ def main():
         print(" ".join(f"{v:>6}" for v in fields), name)
         if args.owner:
             print(key[2])
-            for title, group in zip(("boot", "recent"), owners[key]):
+            for title, group in zip(("boot", "recent"), owners[key], strict=False):
                 parts = [
                     fmt(middle(group, "memory_" + field + "_bytes"), MIB)
                     for field in PARTS
                 ]
                 print(
                     f"{title} n={len(group)}",
-                    " ".join(f"{field}={value}" for field, value in zip(PARTS, parts)),
+                    " ".join(
+                        f"{field}={value}"
+                        for field, value in zip(PARTS, parts, strict=False)
+                    ),
                 )
     if not rows:
         print("No monitored owners in either window.")

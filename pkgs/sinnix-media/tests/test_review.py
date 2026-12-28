@@ -6,10 +6,9 @@ import subprocess
 import wave
 
 import pytest
-
 from sinnix_media import cli
-from sinnix_media.review import review_audio, review_clip
 from sinnix_media.errors import MediaError
+from sinnix_media.review import review_audio, review_clip
 
 
 def test_review_requires_a_valid_window_and_new_output(tmp_path):
@@ -27,24 +26,54 @@ def test_review_clip_actual_media(tmp_path):
     if not all(shutil.which(t) for t in ("ffmpeg", "ffprobe")):
         pytest.skip("requires FFmpeg and FFprobe")
     media = tmp_path / "source.mp4"
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=24:d=3",
-        "-f", "lavfi", "-i", "sine=frequency=330:duration=3", "-c:v", "libx264",
-        "-c:a", "aac", str(media),
-    ], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=160x90:r=24:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=330:duration=3",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(media),
+        ],
+        check=True,
+    )
     for suffix in ("mp4", "wav"):
         clip = tmp_path / f"sample.{suffix}"
-        cli.run(cli.parser().parse_args(["review", str(media), str(clip), "--passage", "1.25-2.25"]))
+        cli.run(
+            cli.parser().parse_args(
+                ["review", str(media), str(clip), "--passage", "1.25-2.25"]
+            )
+        )
         if suffix == "wav":
             with wave.open(str(clip)) as wav:
                 assert wav.getnframes() == wav.getframerate() == 24000
         else:
-            streams = json.loads(subprocess.check_output([
-                "ffprobe", "-v", "error", "-show_streams", "-of", "json", str(clip),
-            ]))["streams"]
+            streams = json.loads(
+                subprocess.check_output(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-show_streams",
+                        "-of",
+                        "json",
+                        str(clip),
+                    ]
+                )
+            )["streams"]
             assert [s["codec_type"] for s in streams] == ["video", "audio"]
             assert int(streams[0]["nb_frames"]) == 24
-            assert float(streams[1]["duration"]) == pytest.approx(1., abs=.01)
+            assert float(streams[1]["duration"]) == pytest.approx(1.0, abs=0.01)
     missing = tmp_path / "missing.mp4"
     with pytest.raises(MediaError):
         review_clip(media, missing, 10, 2)
@@ -82,20 +111,52 @@ def test_complete_review_recovers_every_sample_including_tail(tmp_path, extra):
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires FFmpeg")
 def test_review_selects_track_and_does_not_publish_failed_decodes(tmp_path):
     media = tmp_path / "multi.mka"
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:d=1",
-        "-f", "lavfi", "-i", "sine=frequency=720:sample_rate=44100:duration=2.5",
-        "-map", "0:a", "-map", "1:a", "-c:a", "flac", str(media),
-    ], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=720:sample_rate=44100:duration=2.5",
+            "-map",
+            "0:a",
+            "-map",
+            "1:a",
+            "-c:a",
+            "flac",
+            str(media),
+        ],
+        check=True,
+    )
     out = tmp_path / "windows"
     with pytest.raises(MediaError, match="decode"):
         review_audio(media, out, track=2)
     assert not out.exists()
     assert review_audio(media, out, track=1, seconds=1) == 60000
-    decoded = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-i", str(media), "-map", "0:a:1", "-ar", "24000",
-        "-ac", "1", "-f", "s16le", "-",
-    ])
+    decoded = subprocess.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(media),
+            "-map",
+            "0:a:1",
+            "-ar",
+            "24000",
+            "-ac",
+            "1",
+            "-f",
+            "s16le",
+            "-",
+        ]
+    )
     samples = bytearray()
     for path in sorted(out.iterdir()):
         with wave.open(str(path)) as w:
@@ -108,22 +169,44 @@ def test_review_selects_track_and_does_not_publish_failed_decodes(tmp_path):
 def test_opus_review_windows_decode_independently_with_exact_lengths(tmp_path, tail):
     media = tmp_path / "recording.wav"
     count = 2 * (2 * 24000 + tail)
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=720:sample_rate=48000",
-        "-af", f"atrim=end_sample={count}", str(media),
-    ], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=720:sample_rate=48000",
+            "-af",
+            f"atrim=end_sample={count}",
+            str(media),
+        ],
+        check=True,
+    )
     folder = tmp_path / "listen"
     assert review_audio(media, folder, seconds=1, codec="opus") == count // 2
     paths = sorted(folder.iterdir())
     expected = [24000, 24000] + ([tail] if tail else [])
-    assert [path.name for path in paths] == [f"{i:09d}.ogg" for i in range(len(expected))]
+    assert [path.name for path in paths] == [
+        f"{i:09d}.ogg" for i in range(len(expected))
+    ]
     for path, samples in zip(paths, expected, strict=True):
         assert b"OpusHead" in path.read_bytes()[:64]
         # The Opus clock is 48 kHz. Count samples before another resampler,
         # which might buffer input shorter than its filter.
-        decoded = subprocess.check_output([
-            "ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-",
-        ])
+        decoded = subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-f",
+                "s16le",
+                "-",
+            ]
+        )
         assert len(decoded) == 2 * samples * 2
         if samples == 24000:
             assert path.stat().st_size < 12000

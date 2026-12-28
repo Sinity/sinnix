@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import shutil
 import sys
 import tomllib
+from pathlib import Path
 
 c = json.loads(Path(sys.argv[1]).read_text())
 cfg = Path.home() / ".config/noctalia"
@@ -40,19 +40,44 @@ states = ["Blocked by #41", "waiting for job 42", "idle", "working, no progress 
 for i in range(24):
     state = states[i] if i < len(states) else "working"
     name = ["release", "metrics", "review", "design"][i] if i < 4 else f"worker-{i}"
-    task = ["Publish after verification", "Measure cold start", "Review results", "Check small displays"][i % 4]
-    progress = f"Atlas · codex · tool result {i + 1}m ago" if i < 3 else "Atlas · last event unknown" if i == 3 else "Atlas · claude · message 8s ago"
-    owners.append(dict(
-        id=f"owner:{name}:{40 + i}", title="metrics · #42 · atlas:test" if i == 1 else f"{name} · {state}",
-        assignment=f"atlas-{i}  {task}", progress=progress,
-        subtitle=f"{progress} · {task}", alert=i == 0, state=state,
-        job="job:42:atlas-42:1" if i == 1 else None,
-        waiting="measurement #44 · 3m wait" if i == 1 else None,
-    ))
+    task = [
+        "Publish after verification",
+        "Measure cold start",
+        "Review results",
+        "Check small displays",
+    ][i % 4]
+    progress = (
+        f"Atlas · codex · tool result {i + 1}m ago"
+        if i < 3
+        else "Atlas · last event unknown"
+        if i == 3
+        else "Atlas · claude · message 8s ago"
+    )
+    owners.append(
+        {
+            "id": f"owner:{name}:{40 + i}",
+            "title": "metrics · #42 · atlas:test" if i == 1 else f"{name} · {state}",
+            "assignment": f"atlas-{i}  {task}",
+            "progress": progress,
+            "subtitle": f"{progress} · {task}",
+            "alert": i == 0,
+            "state": state,
+            "job": "job:42:atlas-42:1" if i == 1 else None,
+            "waiting": "measurement #44 · 3m wait" if i == 1 else None,
+        }
+    )
 jobs = [
-    dict(id=f"job:{i}:atlas-{i}:1", title=f"#{i} · atlas:{op} · {phase}",
-         operation=f"#{i} · atlas:{op}", phase=phase, terminal=i < 42, alert=i == 41, recent_failure=i == 41,
-         progress=detail, subtitle=f"attempt 1 · {detail}")
+    {
+        "id": f"job:{i}:atlas-{i}:1",
+        "title": f"#{i} · atlas:{op} · {phase}",
+        "operation": f"#{i} · atlas:{op}",
+        "phase": phase,
+        "terminal": i < 42,
+        "alert": i == 41,
+        "recent_failure": i == 41,
+        "progress": detail,
+        "subtitle": f"attempt 1 · {detail}",
+    }
     for i, op, phase, detail in [
         (43, "publish", "queued", "waiting for capacity · 1m ago"),
         (42, "test", "waiting", "measurement #44 · 3m wait"),
@@ -65,28 +90,70 @@ fixture = Path("/work/overview.json")
 if not fixture.exists():
     fixture.write_text(
         json.dumps(
-            dict(
-                time="12:34",
-                resources="1.8 GiB available   ·   stalled (10s)   CPU 12%   MEMORY 18.4%   IO 6%",
-                metrics=dict(MemAvailable="1.8 GiB", MemTotal="64 GiB", fast="9.5 GiB",
-                               realm="436 GiB", root="85 GiB", cpu=12, memory=18.4, io=6),
-                runs=dict(running=1, rows=[
-                    dict(title="sample-build", subtitle="active/running · 52s elapsed · 830 MiB",
-                         invocation="a" * 32, running=True),
-                    dict(title="sample-frozen", subtitle="active/exited · success · status 0",
-                         invocation="b" * 32, running=False),
-                ]),
-                work=dict(
-                    owners=owners, working=20, attention=1, jobs=jobs, running=1, queued=2, failures=1, omitted=0
-                ),
-                usage={
-                    k: dict(windows=[dict(remaining=n)], detail=f"7d · {n}% remaining\nObserved 12:30")
+            {
+                "time": "12:34",
+                "resources": "1.8 GiB available   ·   stalled (10s)   CPU 12%   MEMORY 18.4%   IO 6%",
+                "metrics": {
+                    "MemAvailable": "1.8 GiB",
+                    "MemTotal": "64 GiB",
+                    "fast": "9.5 GiB",
+                    "realm": "436 GiB",
+                    "root": "85 GiB",
+                    "cpu": 12,
+                    "memory": 18.4,
+                    "io": 6,
+                },
+                "runs": {
+                    "running": 1,
+                    "rows": [
+                        {
+                            "title": "sample-build",
+                            "subtitle": "active/running · 52s elapsed · 830 MiB",
+                            "invocation": "a" * 32,
+                            "running": True,
+                        },
+                        {
+                            "title": "sample-frozen",
+                            "subtitle": "active/exited · success · status 0",
+                            "invocation": "b" * 32,
+                            "running": False,
+                        },
+                    ],
+                },
+                "work": {
+                    "owners": owners,
+                    "working": 20,
+                    "attention": 1,
+                    "jobs": jobs,
+                    "running": 1,
+                    "queued": 2,
+                    "failures": 1,
+                    "omitted": 0,
+                },
+                "usage": {
+                    k: {
+                        "windows": [{"remaining": n}],
+                        "detail": f"7d · {n}% remaining\nObserved 12:30",
+                    }
                     for k, n in [("codex", 4), ("claude", 83)]
                 },
-                host=dict(summary="1 failed unit", detail="Synthetic dependency", alert=True, lines=["user   example.service"]),
-                archive=dict(summary="Caught up", detail="0 awaiting search", alert=False),
-                capture=dict(summary="Capturing", detail="0 pending", alert=False),
-            )
+                "host": {
+                    "summary": "1 failed unit",
+                    "detail": "Synthetic dependency",
+                    "alert": True,
+                    "lines": ["user   example.service"],
+                },
+                "archive": {
+                    "summary": "Caught up",
+                    "detail": "0 awaiting search",
+                    "alert": False,
+                },
+                "capture": {
+                    "summary": "Capturing",
+                    "detail": "0 pending",
+                    "alert": False,
+                },
+            }
         )
     )
 for name, body in {

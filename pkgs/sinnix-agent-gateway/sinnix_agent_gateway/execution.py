@@ -90,7 +90,9 @@ def _require_int(arguments: Mapping[str, Any], name: str) -> int:
     raise JobOwnerError("invalid_request", f"{name} must be an integer")
 
 
-def _require_str(arguments: Mapping[str, Any], name: str, limit: int | None = None) -> str:
+def _require_str(
+    arguments: Mapping[str, Any], name: str, limit: int | None = None
+) -> str:
     value = arguments.get(name)
     if not isinstance(value, str) or not value:
         raise JobOwnerError("invalid_request", f"{name} must be a non-empty string")
@@ -434,14 +436,18 @@ class LocalJobs:
         project = self._project(_require_str(arguments, "project_id", 128))
         checkout = (
             _require_str(arguments, "checkout_id", 128)
-            if "checkout_id" in arguments else None
+            if "checkout_id" in arguments
+            else None
         )
         worktree = self._worktree(project, checkout)
         argv = arguments.get("argv")
         if (
             not isinstance(argv, list)
             or not 1 <= len(argv) <= 128
-            or any(not isinstance(item, str) or not 1 <= len(item) <= 32_768 for item in argv)
+            or any(
+                not isinstance(item, str) or not 1 <= len(item) <= 32_768
+                for item in argv
+            )
         ):
             raise JobOwnerError("invalid_request", "argv is malformed")
         relative = _require_str(arguments, "cwd", 4096) if "cwd" in arguments else "."
@@ -457,7 +463,10 @@ class LocalJobs:
         timeout_seconds = arguments.get("timeout_seconds")
         if timeout_seconds is None:
             timeout_seconds = MAX_AGENT_TIMEOUT_SECONDS
-        elif type(timeout_seconds) is not int or not 1 <= timeout_seconds <= MAX_AGENT_TIMEOUT_SECONDS:
+        elif (
+            type(timeout_seconds) is not int
+            or not 1 <= timeout_seconds <= MAX_AGENT_TIMEOUT_SECONDS
+        ):
             raise JobOwnerError(
                 "invalid_request",
                 f"run timeout_seconds must be between 1 and {MAX_AGENT_TIMEOUT_SECONDS}",

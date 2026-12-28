@@ -340,4 +340,3 @@ def _deferred(path: Path) -> set[str]:
         return set(path.read_text().split())
     except OSError:
         return set()
-

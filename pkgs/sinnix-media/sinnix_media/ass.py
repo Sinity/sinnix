@@ -14,12 +14,13 @@ Layers:
   1 — audio events (top, smaller italic, dim)
   2 — on-screen text translation (top, italic; slides and terminals)
 """
+
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
-import re
-import math
 from typing import Any
 
 from .cues import CueProfile
@@ -115,7 +116,9 @@ def _wrap(text: str, max_chars: int = 48) -> list[str]:
 
 
 def _split_segments_for_lines(
-    seg: dict[str, Any], max_chars: int, max_lines: int,
+    seg: dict[str, Any],
+    max_chars: int,
+    max_lines: int,
 ) -> list[dict[str, Any]]:
     """If a segment renders to > max_lines, split it in token-time."""
     lines = _wrap(seg["pl_text"], max_chars)
@@ -145,16 +148,18 @@ def _split_segments_for_lines(
         text = " ".join(t["t"] for t in chunk)
         speech_start = chunk[0]["s"]
         speech_end = chunk[-1]["e"]
-        sub_segs.append({
-            **seg,
-            "pl_text": text,
-            "tokens": chunk,
-            "start": speech_start,
-            "end": speech_end,
-            # display window is reproportioned within the original window
-            "display_start": max(seg["display_start"], speech_start - 0.35),
-            "display_end": min(seg["display_end"], speech_end + 1.5),
-        })
+        sub_segs.append(
+            {
+                **seg,
+                "pl_text": text,
+                "tokens": chunk,
+                "start": speech_start,
+                "end": speech_end,
+                # display window is reproportioned within the original window
+                "display_start": max(seg["display_start"], speech_start - 0.35),
+                "display_end": min(seg["display_end"], speech_end + 1.5),
+            }
+        )
     return sub_segs
 
 
@@ -171,12 +176,17 @@ def _karaoke_text(seg: dict[str, Any], max_chars: int, max_lines: int) -> str:
     if not tokens:
         return _ass_escape(seg["pl_text"])
     display_start = float(seg.get("display_start", tokens[0]["s"]))
-    starts = [max(0, int(round((float(t["s"]) - display_start) * 100)))
-              for t in tokens]
+    starts = [max(0, int(round((float(t["s"]) - display_start) * 100))) for t in tokens]
     for i in range(1, len(starts)):
         starts[i] = max(starts[i], starts[i - 1])
-    finish = max(starts[-1], int(round(
-        (float(seg.get("display_end", tokens[-1]["e"])) - display_start) * 100)))
+    finish = max(
+        starts[-1],
+        int(
+            round(
+                (float(seg.get("display_end", tokens[-1]["e"])) - display_start) * 100
+            )
+        ),
+    )
     pieces: list[str] = []
     if starts[0]:
         pieces.append(rf"{{\alpha&HFF&}}{{\k{starts[0]}}}\h{{\alpha&H00&}}")
@@ -185,8 +195,7 @@ def _karaoke_text(seg: dict[str, Any], max_chars: int, max_lines: int) -> str:
     for i, tok in enumerate(tokens):
         word = str(tok["t"])
         separator = "" if i == 0 else " "
-        if (i and line_count < max_lines
-                and line_width + 1 + len(word) > max_chars):
+        if i and line_count < max_lines and line_width + 1 + len(word) > max_chars:
             separator = r"\N"
             line_width = 0
             line_count += 1
@@ -242,14 +251,13 @@ ROLLUP_TEXT_ALPHA = ("&H00&", "&H20&", "&H40&")  # current, one back, two back
 # \q2 pins one visual line per stack line. Left to wrap, libass splits a long
 # line in two and the tail reads exactly like the stranded stub the balanced
 # chunker exists to prevent.
-ROLLUP_BOX = (
-    rf"\q2\3a&H00&\4a&H00&\fs{ROLLUP_FONT_SIZE}\bord{ROLLUP_BORDER}"
-)
+ROLLUP_BOX = rf"\q2\3a&H00&\4a&H00&\fs{ROLLUP_FONT_SIZE}\bord{ROLLUP_BORDER}"
 
 
 @dataclass
 class _Line:
     """One rendered line: the roll-up unit, where the cue is the block unit."""
+
     start: float
     end: float
     text: str
@@ -258,31 +266,42 @@ class _Line:
 
 
 def _lines_from_cue(
-    seg: dict[str, Any], style: str, max_chars: int,
+    seg: dict[str, Any],
+    style: str,
+    max_chars: int,
 ) -> list[_Line]:
     from .cues import _token_chunks
 
     tokens = list(seg.get("tokens") or [])
     if not tokens:
-        return [_Line(
-            start=float(seg.get("display_start", seg["start"])),
-            end=float(seg.get("display_end", seg["end"])),
-            text=str(seg["pl_text"]).replace("\n", " "),
-            tokens=[], style=style,
-        )]
+        return [
+            _Line(
+                start=float(seg.get("display_start", seg["start"])),
+                end=float(seg.get("display_end", seg["end"])),
+                text=str(seg["pl_text"]).replace("\n", " "),
+                tokens=[],
+                style=style,
+            )
+        ]
     lines: list[_Line] = []
     for idx, chunk in enumerate(_token_chunks(tokens, max_chars)):
         if not chunk:
             continue
-        lines.append(_Line(
-            # The first line keeps the cue's lead-in; later lines start on
-            # their own first word.
-            start=(float(seg.get("display_start", seg["start"]))
-                   if idx == 0 else float(chunk[0]["s"])),
-            end=float(chunk[-1]["e"]),
-            text=" ".join(str(t["t"]) for t in chunk),
-            tokens=list(chunk), style=style,
-        ))
+        lines.append(
+            _Line(
+                # The first line keeps the cue's lead-in; later lines start on
+                # their own first word.
+                start=(
+                    float(seg.get("display_start", seg["start"]))
+                    if idx == 0
+                    else float(chunk[0]["s"])
+                ),
+                end=float(chunk[-1]["e"]),
+                text=" ".join(str(t["t"]) for t in chunk),
+                tokens=list(chunk),
+                style=style,
+            )
+        )
     return lines
 
 
@@ -294,22 +313,31 @@ ROLLUP_JOIN_GAP_S = 0.8
 
 
 def _rollup_lines(
-    cues: list[dict[str, Any]], expanded: list[dict[str, Any]],
+    cues: list[dict[str, Any]],
+    expanded: list[dict[str, Any]],
     line_chars: int = ROLLUP_LINE_CHARS,
 ) -> list[_Line]:
-    from .cues import _token_chunks
     from .caption_layout import has_line_plan, planned_lines
+    from .cues import _token_chunks
 
     speech = sorted(
-        (c for c in cues if c["kind"] == "speech"), key=lambda c: c["start"],
+        (c for c in cues if c["kind"] == "speech"),
+        key=lambda c: c["start"],
     )
     if has_line_plan(speech):
         # The translator's phrase boundaries are authoritative. Repacking
         # them by width undoes the editorial work and joins unrelated clauses.
         return [
-            _Line(line.start, line.end, line.text, line.tokens,
-                  _caption_style({"speaker": line.speaker,
-                                  "caption_speaker": line.caption_speaker}, expanded))
+            _Line(
+                line.start,
+                line.end,
+                line.text,
+                line.tokens,
+                _caption_style(
+                    {"speaker": line.speaker, "caption_speaker": line.caption_speaker},
+                    expanded,
+                ),
+            )
             for line in planned_lines(speech)
         ]
     runs: list[list[dict[str, Any]]] = []
@@ -328,23 +356,29 @@ def _rollup_lines(
         tokens = [t for cue in run for t in (cue.get("tokens") or [])]
         style = _caption_style(run[0], expanded)
         if not tokens:
-            lines.append(_Line(
-                start=float(run[0].get("display_start", run[0]["start"])),
-                end=float(run[-1].get("display_end", run[-1]["end"])),
-                text=" ".join(str(c["pl_text"]).replace("\n", " ") for c in run),
-                tokens=[], style=style,
-            ))
+            lines.append(
+                _Line(
+                    start=float(run[0].get("display_start", run[0]["start"])),
+                    end=float(run[-1].get("display_end", run[-1]["end"])),
+                    text=" ".join(str(c["pl_text"]).replace("\n", " ") for c in run),
+                    tokens=[],
+                    style=style,
+                )
+            )
             continue
         lead_in = float(run[0].get("display_start", run[0]["start"]))
         for idx, chunk in enumerate(_token_chunks(tokens, line_chars)):
             if not chunk:
                 continue
-            lines.append(_Line(
-                start=lead_in if idx == 0 else float(chunk[0]["s"]),
-                end=float(chunk[-1]["e"]),
-                text=" ".join(str(t["t"]) for t in chunk),
-                tokens=list(chunk), style=style,
-            ))
+            lines.append(
+                _Line(
+                    start=lead_in if idx == 0 else float(chunk[0]["s"]),
+                    end=float(chunk[-1]["e"]),
+                    text=" ".join(str(t["t"]) for t in chunk),
+                    tokens=list(chunk),
+                    style=style,
+                )
+            )
     return sorted(lines, key=lambda line: line.start)
 
 
@@ -358,29 +392,34 @@ def _paragraphs(lines: list[_Line]) -> list[list[_Line]]:
     return groups
 
 
-def reading_rates(lines: list[_Line], profile: CueProfile, slots: int,
-                  lead_in_s: float) -> list[tuple[float, _Line]]:
+def reading_rates(
+    lines: list[_Line], profile: CueProfile, slots: int, lead_in_s: float
+) -> list[tuple[float, _Line]]:
     """Characters per second over the time each rolling line stays readable."""
     rates = []
     for para in _paragraphs(lines):
-        arrivals = [max(0., line.start - lead_in_s) for line in para]
+        arrivals = [max(0.0, line.start - lead_in_s) for line in para]
         tail = para[-1].end + profile.lead_out_s
         for i, line in enumerate(para):
             leaves = arrivals[i + slots] if i + slots < len(para) else tail
-            rates.append((len(line.text) / max(leaves - arrivals[i], .01), line))
+            rates.append((len(line.text) / max(leaves - arrivals[i], 0.01), line))
     return rates
 
 
-def _slot_y(slot: int, margin_v: int = ROLLUP_MARGIN_V,
-            font_size: int = ROLLUP_FONT_SIZE) -> int:
+def _slot_y(
+    slot: int, margin_v: int = ROLLUP_MARGIN_V, font_size: int = ROLLUP_FONT_SIZE
+) -> int:
     # Tight enough that the boxes behind consecutive lines abut into one slab.
     line_height = int(round(font_size * 1.34))
     return PLAY_RES_Y - margin_v - slot * line_height
 
 
 def _rollup_events(
-    lines: list[_Line], profile: CueProfile, slots: int = ROLLUP_SLOTS,
-    karaoke: bool = True, lead_in_s: float = ROLLUP_LEAD_IN_S,
+    lines: list[_Line],
+    profile: CueProfile,
+    slots: int = ROLLUP_SLOTS,
+    karaoke: bool = True,
+    lead_in_s: float = ROLLUP_LEAD_IN_S,
     margin_v: int = ROLLUP_MARGIN_V,
     font_size: int = ROLLUP_FONT_SIZE,
     width: int = PLAY_RES_X,
@@ -393,28 +432,47 @@ def _rollup_events(
     as spoken when the next line starts moving.
     """
     if not math.isfinite(lead_in_s) or not 0 <= lead_in_s <= 1:
-        raise ValueError('rollup_lead_in_s must be finite and within 0..1 seconds')
+        raise ValueError("rollup_lead_in_s must be finite and within 0..1 seconds")
     if not 0 <= margin_v <= PLAY_RES_Y // 2:
-        raise ValueError('rollup_margin_v is outside the supported frame area')
-    if not isinstance(font_size, int) or isinstance(font_size, bool) or not 36 <= font_size <= 80:
-        raise ValueError('rollup_font_size must be an integer within 36..80')
-    box = ROLLUP_BOX.replace(rf'\fs{ROLLUP_FONT_SIZE}', rf'\fs{font_size}')
+        raise ValueError("rollup_margin_v is outside the supported frame area")
+    if (
+        not isinstance(font_size, int)
+        or isinstance(font_size, bool)
+        or not 36 <= font_size <= 80
+    ):
+        raise ValueError("rollup_font_size must be an integer within 36..80")
+    box = ROLLUP_BOX.replace(rf"\fs{ROLLUP_FONT_SIZE}", rf"\fs{font_size}")
     rows: list[str] = []
     x = width // 2
     for para in _paragraphs(lines):
         tail = para[-1].end + profile.lead_out_s
-        arrivals = [max(0., line.start - lead_in_s) for line in para]
-        slides = [min(ROLLUP_TRANSITION_S,
-                      max(0., line.start - arrivals[i]),
-                      ((arrivals[i + 1] if i + 1 < len(para) else tail) - arrivals[i]) / 2)
-                  for i, line in enumerate(para)]
+        arrivals = [max(0.0, line.start - lead_in_s) for line in para]
+        slides = [
+            min(
+                ROLLUP_TRANSITION_S,
+                max(0.0, line.start - arrivals[i]),
+                ((arrivals[i + 1] if i + 1 < len(para) else tail) - arrivals[i]) / 2,
+            )
+            for i, line in enumerate(para)
+        ]
         for i, line in enumerate(para):
-            def body_at(start: float, end: float) -> str:
-                return _karaoke_text(
-                    {**line.__dict__, 'pl_text': line.text,
-                     'display_start': start, 'display_end': end},
-                    ROLLUP_LINE_CHARS, 1,
-                ) if karaoke else _ass_escape(line.text)
+
+            def body_at(start: float, end: float, line=line) -> str:
+                return (
+                    _karaoke_text(
+                        {
+                            **line.__dict__,
+                            "pl_text": line.text,
+                            "display_start": start,
+                            "display_end": end,
+                        },
+                        ROLLUP_LINE_CHARS,
+                        1,
+                    )
+                    if karaoke
+                    else _ass_escape(line.text)
+                )
+
             for slot in range(slots):
                 j = i + slot
                 if j >= len(para):
@@ -427,32 +485,37 @@ def _rollup_events(
                 slide = slides[j]
                 if slot == 0:
                     rows.append(
-                        f'Dialogue: 0,{_ass_time(enters)},{_ass_time(leaves)},'
-                        f'{line.style},,0,0,0,,'
-                        f'{{\\an2{box}\\fad({round(slide * 1000)},0)'
-                        f'\\move({x},{_slot_y(-1, margin_v, font_size)},{x},{_slot_y(0, margin_v, font_size)},0,'
-                        f'{round(slide * 1000)})}}{body_at(enters, leaves)}'
+                        f"Dialogue: 0,{_ass_time(enters)},{_ass_time(leaves)},"
+                        f"{line.style},,0,0,0,,"
+                        f"{{\\an2{box}\\fad({round(slide * 1000)},0)"
+                        f"\\move({x},{_slot_y(-1, margin_v, font_size)},{x},{_slot_y(0, margin_v, font_size)},0,"
+                        f"{round(slide * 1000)})}}{body_at(enters, leaves)}"
                     )
                     continue
-                y_from, y_to = _slot_y(slot - 1, margin_v, font_size), _slot_y(slot, margin_v, font_size)
+                y_from, y_to = (
+                    _slot_y(slot - 1, margin_v, font_size),
+                    _slot_y(slot, margin_v, font_size),
+                )
                 settled = enters + slide
-                if slide > .005:
+                if slide > 0.005:
                     rows.append(
-                        f'Dialogue: 0,{_ass_time(enters)},{_ass_time(settled)},'
-                        f'{line.style},,0,0,0,,'
-                        f'{{\\an2{box}\\1a{alpha}\\move({x},{y_from},{x},{y_to},0,'
-                        f'{round(slide * 1000)})}}{body_at(enters, settled)}'
+                        f"Dialogue: 0,{_ass_time(enters)},{_ass_time(settled)},"
+                        f"{line.style},,0,0,0,,"
+                        f"{{\\an2{box}\\1a{alpha}\\move({x},{y_from},{x},{y_to},0,"
+                        f"{round(slide * 1000)})}}{body_at(enters, settled)}"
                     )
                 if leaves > settled:
                     rows.append(
-                        f'Dialogue: 0,{_ass_time(settled)},{_ass_time(leaves)},'
-                        f'{line.style},,0,0,0,,'
-                        f'{{\\an2{box}\\1a{alpha}\\pos({x},{y_to})}}{body_at(settled, leaves)}'
+                        f"Dialogue: 0,{_ass_time(settled)},{_ass_time(leaves)},"
+                        f"{line.style},,0,0,0,,"
+                        f"{{\\an2{box}\\1a{alpha}\\pos({x},{y_to})}}{body_at(settled, leaves)}"
                     )
     return rows
 
 
-def _caption_mask_events(masks: list[dict[str, Any]], width: int = PLAY_RES_X) -> list[str]:
+def _caption_mask_events(
+    masks: list[dict[str, Any]], width: int = PLAY_RES_X
+) -> list[str]:
     """Manually specified opaque backing panels; no OCR or image inference.
 
     Coordinates are in the ASS canvas, 1080 high. Negative layer places the
@@ -461,44 +524,57 @@ def _caption_mask_events(masks: list[dict[str, Any]], width: int = PLAY_RES_X) -
     """
     rows = []
     for mask in masks:
-        box = mask.get('box', [])
-        if len(box) != 4 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in box):
-            raise ValueError('caption mask needs four finite box coordinates')
+        box = mask.get("box", [])
+        if len(box) != 4 or not all(
+            isinstance(v, (int, float)) and math.isfinite(v) for v in box
+        ):
+            raise ValueError("caption mask needs four finite box coordinates")
         x, y, w, h = map(int, box)
         if min(x, y) < 0 or min(w, h) <= 0 or x + w > width or y + h > PLAY_RES_Y:
-            raise ValueError('caption mask lies outside the video canvas')
-        start, end = float(mask['start']), float(mask['end'])
+            raise ValueError("caption mask lies outside the video canvas")
+        start, end = float(mask["start"]), float(mask["end"])
         if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
-            raise ValueError('caption mask has an invalid time range')
-        colour = _ass_color(mask.get('color', '#10151C'))
-        radius = int(mask.get('radius', 12))
+            raise ValueError("caption mask has an invalid time range")
+        colour = _ass_color(mask.get("color", "#10151C"))
+        radius = int(mask.get("radius", 12))
         if not 0 <= radius <= min(w, h) // 2:
-            raise ValueError('caption mask corner radius is invalid')
-        feather = mask.get('feather_top', 0)
-        if (not isinstance(feather, int) or isinstance(feather, bool)
-                or not 0 <= feather <= min(h // 2, 64)):
-            raise ValueError('caption mask feather_top must be an integer within 0..min(height/2,64)')
+            raise ValueError("caption mask corner radius is invalid")
+        feather = mask.get("feather_top", 0)
+        if (
+            not isinstance(feather, int)
+            or isinstance(feather, bool)
+            or not 0 <= feather <= min(h // 2, 64)
+        ):
+            raise ValueError(
+                "caption mask feather_top must be an integer within 0..min(height/2,64)"
+            )
         if feather:
             if radius:
-                raise ValueError('Feathered edge masks must have square corners')
+                raise ValueError("Feathered edge masks must have square corners")
             # Opacity is confined to the specified rectangle; its uppermost
             # pixels blend into the existing image, never exposing core text.
             for dy in range(feather):
                 alpha = 255 - round(255 * (dy + 1) / feather)
-                shape = f'm 0 0 l {w} 0 l {w} 1 l 0 1'
-                rows.append(f'Dialogue: -1,{_ass_time(start)},{_ass_time(end)},Speech,,0,0,0,,'
-                            f'{{\\an7\\pos({x},{y+dy})\\bord0\\shad0\\1a&H{alpha:02X}&'
-                            f'\\3a&HFF&\\4a&HFF&\\1c{colour}\\p1}}{shape}{{\\p0}}')
+                shape = f"m 0 0 l {w} 0 l {w} 1 l 0 1"
+                rows.append(
+                    f"Dialogue: -1,{_ass_time(start)},{_ass_time(end)},Speech,,0,0,0,,"
+                    f"{{\\an7\\pos({x},{y + dy})\\bord0\\shad0\\1a&H{alpha:02X}&"
+                    f"\\3a&HFF&\\4a&HFF&\\1c{colour}\\p1}}{shape}{{\\p0}}"
+                )
             y += feather
             h -= feather
         r = radius
-        shape = (f'm {r} 0 l {w-r} 0 b {w} 0 {w} 0 {w} {r} '
-                 f'l {w} {h-r} b {w} {h} {w} {h} {w-r} {h} '
-                 f'l {r} {h} b 0 {h} 0 {h} 0 {h-r} '
-                 f'l 0 {r} b 0 0 0 0 {r} 0')
-        rows.append(f'Dialogue: -1,{_ass_time(start)},{_ass_time(end)},Speech,,0,0,0,,'
-                    f'{{\\an7\\pos({x},{y})\\bord0\\shad0\\1a&H00&\\3a&HFF&\\4a&HFF&'
-                    f'\\1c{colour}\\p1}}{shape}{{\\p0}}')
+        shape = (
+            f"m {r} 0 l {w - r} 0 b {w} 0 {w} 0 {w} {r} "
+            f"l {w} {h - r} b {w} {h} {w} {h} {w - r} {h} "
+            f"l {r} {h} b 0 {h} 0 {h} 0 {h - r} "
+            f"l 0 {r} b 0 0 0 0 {r} 0"
+        )
+        rows.append(
+            f"Dialogue: -1,{_ass_time(start)},{_ass_time(end)},Speech,,0,0,0,,"
+            f"{{\\an7\\pos({x},{y})\\bord0\\shad0\\1a&H00&\\3a&HFF&\\4a&HFF&"
+            f"\\1c{colour}\\p1}}{shape}{{\\p0}}"
+        )
     return rows
 
 
@@ -533,13 +609,16 @@ def render_ass(
     max_chars, max_lines = profile.max_line_chars, profile.max_lines
     color = _ass_color(highlight_color)
     header = HEADER_TEMPLATE.replace(_ass_color(DEFAULT_HIGHLIGHT_COLOR), color, 1)
-    selected_header = (header if karaoke else STATIC_HEADER_TEMPLATE).replace(
-        f"PlayResX: {PLAY_RES_X}", f"PlayResX: {width}").replace("Atkinson Hyperlegible", font)
+    selected_header = (
+        (header if karaoke else STATIC_HEADER_TEMPLATE)
+        .replace(f"PlayResX: {PLAY_RES_X}", f"PlayResX: {width}")
+        .replace("Atkinson Hyperlegible", font)
+    )
     if caption_masks:
         # Match individual text boxes to the opaque panel, so the panel reads
         # as one calm surface rather than stacked black bars.
-        panel_color = _ass_color(caption_masks[0].get('color', '#10151C'))
-        selected_header = selected_header.replace('&H48000000', panel_color)
+        panel_color = _ass_color(caption_masks[0].get("color", "#10151C"))
+        selected_header = selected_header.replace("&H48000000", panel_color)
     rows = [selected_header]
     rows.extend(_caption_mask_events(caption_masks or [], width))
     expanded: list[dict[str, Any]] = []
@@ -550,9 +629,18 @@ def render_ass(
             expanded.append(seg)
 
     if style == "rollup":
-        rows.extend(_rollup_events(
-            _rollup_lines(translated, expanded, max_chars), profile, slots, karaoke,
-            rollup_lead_in_s, rollup_margin_v, rollup_font_size, width))
+        rows.extend(
+            _rollup_events(
+                _rollup_lines(translated, expanded, max_chars),
+                profile,
+                slots,
+                karaoke,
+                rollup_lead_in_s,
+                rollup_margin_v,
+                rollup_font_size,
+                width,
+            )
+        )
 
     for seg in expanded:
         if style == "rollup" and seg["kind"] == "speech":
@@ -563,8 +651,11 @@ def render_ass(
             text = f"[{_ass_escape(seg['pl_text'])}]"
             rows.append(f"Dialogue: 1,{start},{end},AudioEvent,,0,0,0,,{text}")
         else:
-            text = (_karaoke_text(seg, max_chars, max_lines) if karaoke
-                    else _static_text(seg, max_chars))
+            text = (
+                _karaoke_text(seg, max_chars, max_lines)
+                if karaoke
+                else _static_text(seg, max_chars)
+            )
             speech_style = _caption_style(seg, expanded)
             rows.append(f"Dialogue: 0,{start},{end},{speech_style},,0,0,0,,{text}")
 
@@ -574,7 +665,9 @@ def render_ass(
     out_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
-def _onscreen_events(rec: dict[str, Any], max_chars: int, font: str = CAPTION_FONT) -> list[str]:
+def _onscreen_events(
+    rec: dict[str, Any], max_chars: int, font: str = CAPTION_FONT
+) -> list[str]:
     """A top banner, or the Polish drawn in place over the English."""
     start, end = _ass_time(rec["start"]), _ass_time(rec["end"])
     if not rec.get("box"):
@@ -593,14 +686,17 @@ def _onscreen_events(rec: dict[str, Any], max_chars: int, font: str = CAPTION_FO
     w, h = rec["box"][2] + 2 * pad, rec["box"][3] + 2 * pad
     rows = max(int(rec.get("rows") or 1), 1)
     size, lines = fit_box_text(
-        str(rec["pl_text"]), rec["box"], font,
+        str(rec["pl_text"]),
+        rec["box"],
+        font,
         max_size=int(rec["box"][3] / rows / ONSCREEN_LINE_SPACING),
     )
     body = r"\N".join(_ass_escape(line) for line in lines)
     align = {"left": 7, "center": 8, "right": 9}.get(rec.get("align", "left"), 7)
     text_x, text_y = rec["box"][0], rec["box"][1]
-    anchor_x = {7: text_x, 8: text_x + rec["box"][2] // 2,
-                9: text_x + rec["box"][2]}[align]
+    anchor_x = {7: text_x, 8: text_x + rec["box"][2] // 2, 9: text_x + rec["box"][2]}[
+        align
+    ]
     return [
         # The patch of slide colour goes underneath: Polish printed straight
         # over English is unreadable no matter how it is styled.
@@ -620,11 +716,13 @@ def _caption_style(seg: dict[str, Any], expanded: list[dict[str, Any]]) -> str:
     precedence when present; otherwise the audio `speaker` field drives the
     coloring, with the most-talkative speaker treated as the narrator.
     """
-    semantic = sorted({
-        str(s.get("caption_speaker"))
-        for s in expanded
-        if s.get("kind") == "speech" and s.get("caption_speaker")
-    })
+    semantic = sorted(
+        {
+            str(s.get("caption_speaker"))
+            for s in expanded
+            if s.get("kind") == "speech" and s.get("caption_speaker")
+        }
+    )
     if len(semantic) >= 2:
         speaker = seg.get("caption_speaker")
         if not speaker:

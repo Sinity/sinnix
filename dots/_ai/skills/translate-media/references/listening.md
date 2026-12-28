@@ -5,8 +5,12 @@
 In Codex a clip is audible only as a native audio block:
 
 ```js
-const r = await tools.exec_command({cmd: "base64 -w0 FILE", max_output_tokens: 1500000});
-text("NAME"); audio({type: "audio", mimeType: "audio/wav", data: r.output});
+const r = await tools.exec_command({
+  cmd: "base64 -w0 FILE",
+  max_output_tokens: 1500000,
+});
+text("NAME");
+audio({ type: "audio", mimeType: "audio/wav", data: r.output });
 ```
 
 Print the name before each clip and never print the base64. Use 24 kHz mono WAV
@@ -56,9 +60,13 @@ Note line, time and fault while listening. After the retakes hear each
 correction in the final encoded film, then write the record beside it:
 
 ```json
-{"sha256": "...", "listener": {"model": "...", "session": "..."},
- "probe": "probe/probe.json", "heard": [[0, 812.4]],
- "findings": [{"start": 41.2, "note": "...", "resolution": "..."}]}
+{
+  "sha256": "...",
+  "listener": { "model": "...", "session": "..." },
+  "probe": "probe/probe.json",
+  "heard": [[0, 812.4]],
+  "findings": [{ "start": 41.2, "note": "...", "resolution": "..." }]
+}
 ```
 
 `heard` holds only times that really played, in this exact file. A finding

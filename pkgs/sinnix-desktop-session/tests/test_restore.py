@@ -525,8 +525,15 @@ def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
     browser = {"webSocketDebuggerUrl": "ws://localhost/devtools/browser/one"}
     page = {"id": "ABC", "url": "https://chatgpt.com/c/first", "title": "Example"}
     focused = []
-    window = {"class": "google-chrome", "title": "Example - Google Chrome", "address": "0xa1"}
-    clients = [window, {"class": "google-chrome", "title": "Other - Google Chrome", "address": "0xb2"}]
+    window = {
+        "class": "google-chrome",
+        "title": "Example - Google Chrome",
+        "address": "0xa1",
+    }
+    clients = [
+        window,
+        {"class": "google-chrome", "title": "Other - Google Chrome", "address": "0xb2"},
+    ]
     hyprland = []
     monkeypatch.setattr(session.time, "sleep", lambda _: None)
 
@@ -553,7 +560,10 @@ def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
     # CDP activation alone leaves the compositor where it was; the Work row
     # focuses the one Chrome client showing the activated page.
     session.open_work(tmp_path, row["id"])
-    assert ("eval", 'hl.dispatch(hl.dsp.focus({ window = "address:0xa1" }))') in hyprland
+    assert (
+        "eval",
+        'hl.dispatch(hl.dsp.focus({ window = "address:0xa1" }))',
+    ) in hyprland
     # A second window showing the same title is ambiguous: nothing is focused.
     clients.append(dict(window, address="0xc3"))
     hyprland.clear()
@@ -576,9 +586,16 @@ def test_work_pins_browser_page_and_exact_conversation(monkeypatch, tmp_path):
 
 
 def test_delegated_is_private_and_pins_process(tmp_path, monkeypatch):
-    item = dict(owner="reader", pid=40, project="fixture", harness="claude",
-                claims=["demo-1"], state="weekly quota", cwd="/sensitive",
-                progress_age_seconds=61)
+    item = {
+        "owner": "reader",
+        "pid": 40,
+        "project": "fixture",
+        "harness": "claude",
+        "claims": ["demo-1"],
+        "state": "weekly quota",
+        "cwd": "/sensitive",
+        "progress_age_seconds": 61,
+    }
     monkeypatch.setattr(session, "call", lambda *args: json.dumps([item]))
     view = session.delegated()
     assert view["attention"] == 1 and view["working"] == 0
@@ -588,9 +605,11 @@ def test_delegated_is_private_and_pins_process(tmp_path, monkeypatch):
     item.update(pid=41, state="working", progress_age_seconds=305)
     assert session.owner_row(item)["state"] == "working, no progress 5m"
     commands = []
+
     def launch(*args):
         commands.append(args)
         raise SystemExit
+
     monkeypatch.setattr(session.os, "execlp", launch)
     with pytest.raises(SystemExit):
         session.open_work(tmp_path, ref)
@@ -598,8 +617,14 @@ def test_delegated_is_private_and_pins_process(tmp_path, monkeypatch):
 
 
 def test_network_wait_and_recovery(monkeypatch):
-    owner = dict(owner="reader", pid=40, harness="codex", claims=[],
-                 state="reconnecting", progress_age_seconds=1200)
+    owner = {
+        "owner": "reader",
+        "pid": 40,
+        "harness": "codex",
+        "claims": [],
+        "state": "reconnecting",
+        "progress_age_seconds": 1200,
+    }
     monkeypatch.setattr(session, "call", lambda *args: json.dumps([owner]))
     view = session.delegated()
     assert view["attention"] == 1 and view["working"] == 0
@@ -610,15 +635,35 @@ def test_network_wait_and_recovery(monkeypatch):
 
 
 def test_owner_wait_and_attempt(monkeypatch, tmp_path):
-    owner = dict(owner="reader", pid=40, project="fixture", harness="codex",
-                 claims=["demo-1"], claim_titles=["Measure ingestion"],
-                 state="waiting for job 7 (running)", progress_age_seconds=302,
-                 progress_kind="function_call_output")
-    job = dict(task_id=7, job_id="demo-a", attempt=2, group="desktop",
-               phase="running", project="fixture", operation="measure", terminal=False)
+    owner = {
+        "owner": "reader",
+        "pid": 40,
+        "project": "fixture",
+        "harness": "codex",
+        "claims": ["demo-1"],
+        "claim_titles": ["Measure ingestion"],
+        "state": "waiting for job 7 (running)",
+        "progress_age_seconds": 302,
+        "progress_kind": "function_call_output",
+    }
+    job = {
+        "task_id": 7,
+        "job_id": "demo-a",
+        "attempt": 2,
+        "group": "desktop",
+        "phase": "running",
+        "project": "fixture",
+        "operation": "measure",
+        "terminal": False,
+    }
+
     def read(*args):
-        return json.dumps([owner] if args[1] == "ls" else
-                          dict(jobs=[job], omitted=dict(total=0, active=0)))
+        return json.dumps(
+            [owner]
+            if args[1] == "ls"
+            else {"jobs": [job], "omitted": {"total": 0, "active": 0}}
+        )
+
     monkeypatch.setattr(session, "call", read)
     view = session.delegated()
     row = view["owners"][0]
@@ -627,8 +672,11 @@ def test_owner_wait_and_attempt(monkeypatch, tmp_path):
     assert row["progress"].endswith("tool result 5m ago")
     assert view["working"] == view["attention"] == 0
     monkeypatch.setattr(session.time, "time", lambda: 180)
-    job.update(phase="waiting", waiting_for="waiting for measurement #44",
-               started_at="1970-01-01T00:00:00+00:00")
+    job.update(
+        phase="waiting",
+        waiting_for="waiting for measurement #44",
+        started_at="1970-01-01T00:00:00+00:00",
+    )
     waiting = session.delegated()
     assert waiting["owners"][0]["waiting"] == "measurement #44 · 3m wait"
     assert waiting["owners"][0]["title"] == "reader · #7 · fixture:measure"
@@ -649,6 +697,7 @@ def test_owner_wait_and_attempt(monkeypatch, tmp_path):
 
 def test_transient_runs_are_not_queue_jobs():
     import runpy
+
     runs = runpy.run_path(str(SCRIPTS / "sinnix-overview"))["runs"]
     unit = """Id={name}.service
 Transient=yes
@@ -658,31 +707,63 @@ Result=success
 ExecMainStatus=0
 FreezerState={freezer}
 InvocationID=0123456789abcdef0123456789abcdef"""
-    data = runs("\n\n".join(unit.format(name=n, state=s, freezer=f) for n, s, f in [
-        ("export-frozen", "exited", "running"), ("measure", "running", "running"),
-        ("agentctl-example", "running", "running"), ("paused", "running", "frozen-by-parent"),
-    ]))
+    data = runs(
+        "\n\n".join(
+            unit.format(name=n, state=s, freezer=f)
+            for n, s, f in [
+                ("export-frozen", "exited", "running"),
+                ("measure", "running", "running"),
+                ("agentctl-example", "running", "running"),
+                ("paused", "running", "frozen-by-parent"),
+            ]
+        )
+    )
     assert data["running"] == 1
     paused, running, done = data["rows"]
     assert paused["alert"] and "frozen" in paused["subtitle"]
     assert running["running"] and running["title"] == "measure"
-    assert not done["running"] and "active/exited · success · status 0" == done["subtitle"]
+    assert (
+        not done["running"] and "active/exited · success · status 0" == done["subtitle"]
+    )
 
 
 def test_blocked_release_progress_and_recovery(monkeypatch, tmp_path):
-    owner = dict(owner="release", pid=42, harness="codex", claims=[],
-                 state="waiting for job 8 (queued)")
-    job = dict(task_id=8, job_id="sample", attempt=1, group="check", phase="queued",
-               wait=dict(reason="dependencies", waiting_for=[6]), terminal=False)
-    monkeypatch.setattr(session, "call", lambda *args: json.dumps(
-        [owner] if args[1] == "ls" else dict(jobs=[job], omitted=dict(total=0, active=0))))
+    owner = {
+        "owner": "release",
+        "pid": 42,
+        "harness": "codex",
+        "claims": [],
+        "state": "waiting for job 8 (queued)",
+    }
+    job = {
+        "task_id": 8,
+        "job_id": "sample",
+        "attempt": 1,
+        "group": "check",
+        "phase": "queued",
+        "wait": {"reason": "dependencies", "waiting_for": [6]},
+        "terminal": False,
+    }
+    monkeypatch.setattr(
+        session,
+        "call",
+        lambda *args: json.dumps(
+            [owner]
+            if args[1] == "ls"
+            else {"jobs": [job], "omitted": {"total": 0, "active": 0}}
+        ),
+    )
     view = session.delegated()
     assert view["attention"] == 1 and view["owners"][0]["waiting"] == "dependencies #6"
     assert view["owners"][0]["job"] == "job:8:sample:1"
     log = tmp_path / "log"
     log.write_text("private")
     job.pop("wait")
-    job.update(phase="running", started_at=session.datetime.now().isoformat(), log_path=str(log))
+    job.update(
+        phase="running",
+        started_at=session.datetime.now().isoformat(),
+        log_path=str(log),
+    )
     owner.update(state="waiting for job 8 (running)")
     view = session.delegated()
     assert view["attention"] == 0 and "log updated" in view["jobs"][0]["progress"]

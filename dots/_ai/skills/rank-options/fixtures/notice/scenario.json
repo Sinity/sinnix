@@ -2,18 +2,43 @@
   "question": "Which of these would you rather get at night?",
   "context": "A backup failed. It will be tried again at 02:00.",
   "dimensions": [
-    {"name": "first", "what": "what the notice begins with",
-     "levels": {"fact": "what happened", "action": "what you can do"}},
-    {"name": "detail", "what": "how much it tells",
-     "levels": {"none": "one sentence", "short": "the fact and the action", "full": "also what the program wrote"}},
-    {"name": "log", "what": "how the program's own words are given", "within": {"detail": ["full"]},
-     "levels": {"tail": "its last lines", "link": "a link"}},
-    {"name": "sign", "what": "whether it says that it needs you", "reuse": 2,
-     "levels": {"plain": "no", "marked": "a mark in front"}}
+    {
+      "name": "first",
+      "what": "what the notice begins with",
+      "levels": { "fact": "what happened", "action": "what you can do" }
+    },
+    {
+      "name": "detail",
+      "what": "how much it tells",
+      "levels": {
+        "none": "one sentence",
+        "short": "the fact and the action",
+        "full": "also what the program wrote"
+      }
+    },
+    {
+      "name": "log",
+      "what": "how the program's own words are given",
+      "within": { "detail": ["full"] },
+      "levels": { "tail": "its last lines", "link": "a link" }
+    },
+    {
+      "name": "sign",
+      "what": "whether it says that it needs you",
+      "reuse": 2,
+      "levels": { "plain": "no", "marked": "a mark in front" }
+    }
   ],
-  "default": {"first": "fact", "detail": "short", "log": "tail", "sign": "plain"},
+  "default": {
+    "first": "fact",
+    "detail": "short",
+    "log": "tail",
+    "sign": "plain"
+  },
   "because": "It is the order in which things happened, and it fits on a phone.",
-  "excluded": [{"detail": "none", "sign": "marked"}],
-  "variant": {"command": ["sh", "notice.sh", "{first}", "{detail}", "{log}", "{sign}"]},
+  "excluded": [{ "detail": "none", "sign": "marked" }],
+  "variant": {
+    "command": ["sh", "notice.sh", "{first}", "{detail}", "{log}", "{sign}"]
+  },
   "use": "notices.style = \"{first} {detail} {log} {sign}\""
 }

@@ -414,11 +414,7 @@ def test_a_private_pueue_task_places_its_child_in_the_declared_pool_scope(
     log_path = tmp_path / "queue.log"
     job_id = "private-job"
     private_config = tmp_path / "agentctl.json"
-    private_config.write_text(
-        json.dumps(
-            {"pools": {"normal": {"parallel": 1}}}
-        )
-    )
+    private_config.write_text(json.dumps({"pools": {"normal": {"parallel": 1}}}))
     subprocess.run(["pueue", "group", "add", "normal"], check=True)
     subprocess.run(["pueue", "parallel", "-g", "normal", "1"], check=True)
     launch_path.write_text(

@@ -323,14 +323,20 @@ sinex_part() {
 }
 case $(sinex_part '{"verdict":{"state":"degraded","reason":"a"},"reasons":["a","b"]}') in
 *"Sinex is degraded: a; b"*) ;;
-*) echo 'session start lost the Sinex verdict' >&2; exit 1 ;;
+*)
+  echo 'session start lost the Sinex verdict' >&2; exit 1
+  ;;
 esac
 case $(sinex_part '{"daemon":{"unavailable":"token denied"}}') in
 *"Sinex status unavailable: token denied"*) ;;
-*) echo 'session start hid an unreadable Sinex status' >&2; exit 1 ;;
+*)
+  echo 'session start hid an unreadable Sinex status' >&2; exit 1
+  ;;
 esac
 case $(sinex_part '{"verdict":{"state":"healthy"},"reasons":[]}') in
-*Sinex*) echo 'session start reported a healthy Sinex' >&2; exit 1 ;;
+*Sinex*)
+  echo 'session start reported a healthy Sinex' >&2; exit 1
+  ;;
 esac
 
 # After compaction only the brief comes back.
@@ -428,9 +434,13 @@ g worktree add -q --detach "$ctx/behind" HEAD
 shown() { context_hook "$1" "$(read_payload "$2" "$ctx/home" "$3/f")" | jq -r '.hookSpecificOutput.additionalContext'; }
 for client in claude-code codex; do
   case $(shown $client "behind-$client" "$shared") in
-  *"OLD GUIDE"*) echo "$client got a superseded guide" >&2; exit 1 ;;
+  *"OLD GUIDE"*)
+    echo "$client got a superseded guide" >&2; exit 1
+    ;;
   *"at origin/master"*"NEW GUIDE"*) ;;
-  *) echo "$client got no guide from a shared checkout" >&2; exit 1 ;;
+  *)
+    echo "$client got no guide from a shared checkout" >&2; exit 1
+    ;;
   esac
 done
 case $(shown codex linked-behind "$ctx/behind") in *"OLD GUIDE"*) ;; *) exit 1 ;; esac

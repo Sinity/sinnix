@@ -71,7 +71,9 @@ For Python packages, `agentctl job start sinnix test_package -- <package>
 checks the actual runtime imports. For a module verify the evaluated
 option, generated file or unit, not merely source text. Run the narrowest
 checks that establish the changed contract; use one combined check for
-coupled changes. Test the replacement's behavior and evaluation, not the
+coupled changes. Run `nix fmt` before a commit and include
+`checks.x86_64-linux.treefmt` in the checks before a push: it covers format
+and lint of every file. Test the replacement's behavior and evaluation, not the
 absence of obsolete spellings. Commits explain why; pure lock bumps use
 `chore(inputs): ...`.
 

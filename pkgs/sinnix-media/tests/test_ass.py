@@ -1,23 +1,24 @@
 """Tests for sinnix_media.ass — time formatting, text wrapping, ASS escaping."""
+
 from __future__ import annotations
 
 import pytest
 from sinnix_media.ass import (
+    HEADER_TEMPLATE,
+    STATIC_HEADER_TEMPLATE,
     _ass_escape,
     _ass_time,
     _split_segments_for_lines,
-    _wrap,
     _static_text,
-    HEADER_TEMPLATE,
-    STATIC_HEADER_TEMPLATE,
+    _wrap,
     render_ass,
 )
 from sinnix_media.cues import CueProfile
 
 # Wrapping is now profile-driven (was hardcoded 48). Tests exercise the default
 # profile's line geometry.
-MAX_LINE_CHARS = CueProfile().max_line_chars   # 52
-MAX_LINES_PER_EVENT = CueProfile().max_lines   # 2
+MAX_LINE_CHARS = CueProfile().max_line_chars  # 52
+MAX_LINES_PER_EVENT = CueProfile().max_lines  # 2
 
 
 # ── _ass_time ──────────────────────────────────────────────────────────────
@@ -126,7 +127,11 @@ def test_static_ass_preserves_composed_line_break():
 
 
 def test_static_style_uses_large_wide_translucent_readability_box():
-    speech = next(line for line in STATIC_HEADER_TEMPLATE.splitlines() if line.startswith("Style: Speech,"))
+    speech = next(
+        line
+        for line in STATIC_HEADER_TEMPLATE.splitlines()
+        if line.startswith("Style: Speech,")
+    )
     fields = speech.split(",")
     assert fields[1:4] == ["Atkinson Hyperlegible", "66", "&H00FFFFFF"]
     assert fields[5] == "&H48000000"
@@ -141,7 +146,11 @@ def test_static_header_defines_every_diarized_speaker_style():
 
 
 def test_karaoke_style_uses_visible_highlight_and_dim_base_text():
-    speech = next(line for line in HEADER_TEMPLATE.splitlines() if line.startswith("Style: Speech,"))
+    speech = next(
+        line
+        for line in HEADER_TEMPLATE.splitlines()
+        if line.startswith("Style: Speech,")
+    )
     fields = speech.split(",")
     assert fields[3] == "&H00FAA560"
     assert fields[4] == "&H00D8D8D8"
@@ -156,11 +165,15 @@ def _seg_with_tokens(text: str, n_tokens: int | None = None) -> dict:
     n = n_tokens if n_tokens is not None else len(words)
     tokens = [{"t": w, "s": float(i), "e": float(i + 0.9)} for i, w in enumerate(words)]
     return {
-        "id": 0, "kind": "speech",
-        "start": 0.0, "end": float(len(words)),
+        "id": 0,
+        "kind": "speech",
+        "start": 0.0,
+        "end": float(len(words)),
         "speaker": "speaker_0",
-        "pl_text": text, "tokens": tokens[:n],
-        "display_start": 0.0, "display_end": float(len(words) + 2),
+        "pl_text": text,
+        "tokens": tokens[:n],
+        "display_start": 0.0,
+        "display_end": float(len(words) + 2),
     }
 
 
@@ -194,9 +207,15 @@ def test_split_no_tokens_returns_single():
     """Without tokens, can't meaningfully split — return original."""
     text = " ".join(["x"] * 30)
     seg = {
-        "id": 0, "kind": "speech", "start": 0.0, "end": 30.0,
-        "speaker": "speaker_0", "pl_text": text, "tokens": [],
-        "display_start": 0.0, "display_end": 32.0,
+        "id": 0,
+        "kind": "speech",
+        "start": 0.0,
+        "end": 30.0,
+        "speaker": "speaker_0",
+        "pl_text": text,
+        "tokens": [],
+        "display_start": 0.0,
+        "display_end": 32.0,
     }
     result = _split_segments_for_lines(seg, MAX_LINE_CHARS, MAX_LINES_PER_EVENT)
     assert len(result) == 1
@@ -213,20 +232,36 @@ def test_split_subsegments_within_parent_display_window():
 
 def test_render_ass_uses_caption_speaker_styles(tmp_path):
     out = tmp_path / "subs.ass"
-    render_ass([
-        {
-            "id": 0, "kind": "speech", "start": 0.0, "end": 1.0,
-            "display_start": 0.0, "display_end": 1.0,
-            "speaker": "speaker_0", "caption_speaker": "semantic_A",
-            "pl_text": "Pierwsza.", "tokens": [],
-        },
-        {
-            "id": 1, "kind": "speech", "start": 1.0, "end": 2.0,
-            "display_start": 1.0, "display_end": 2.0,
-            "speaker": "speaker_0", "caption_speaker": "semantic_B",
-            "pl_text": "Druga.", "tokens": [],
-        },
-    ], out, karaoke=False)
+    render_ass(
+        [
+            {
+                "id": 0,
+                "kind": "speech",
+                "start": 0.0,
+                "end": 1.0,
+                "display_start": 0.0,
+                "display_end": 1.0,
+                "speaker": "speaker_0",
+                "caption_speaker": "semantic_A",
+                "pl_text": "Pierwsza.",
+                "tokens": [],
+            },
+            {
+                "id": 1,
+                "kind": "speech",
+                "start": 1.0,
+                "end": 2.0,
+                "display_start": 1.0,
+                "display_end": 2.0,
+                "speaker": "speaker_0",
+                "caption_speaker": "semantic_B",
+                "pl_text": "Druga.",
+                "tokens": [],
+            },
+        ],
+        out,
+        karaoke=False,
+    )
     text = out.read_text(encoding="utf-8")
     assert "Style: Speech0" in text
     assert "Dialogue: 0,0:00:00.00,0:00:01.00,Speech0" in text
@@ -234,8 +269,6 @@ def test_render_ass_uses_caption_speaker_styles(tmp_path):
 
 
 # ── F: VTT-fits ⇒ ASS-fits (the 48-vs-56 wrap bug must not recur) ───────────
-
-from sinnix_media.cues import _wrap_text
 
 
 @pytest.mark.parametrize("level", ["standard", "easy", "very-easy"])
@@ -258,17 +291,41 @@ def test_audio_speaker_coloring_narrator_neutral_guests_tinted(tmp_path):
     """Multi-speaker jobs color by audio speaker: most-talkative = white
     narrator style, each guest a distinct tinted style."""
     from sinnix_media.ass import render_ass
+
     translated = [
-        {"id": 0, "kind": "speech", "start": 0.0, "end": 1.0, "speaker": "speaker_1",
-         "pl_text": "Raz.", "tokens": [{"t": "Raz.", "s": 0.0, "e": 1.0}]},
-        {"id": 1, "kind": "speech", "start": 1.0, "end": 2.0, "speaker": "speaker_1",
-         "pl_text": "Dwa.", "tokens": [{"t": "Dwa.", "s": 1.0, "e": 2.0}]},
-        {"id": 2, "kind": "speech", "start": 2.0, "end": 3.0, "speaker": "speaker_5",
-         "pl_text": "Trzy.", "tokens": [{"t": "Trzy.", "s": 2.0, "e": 3.0}]},
+        {
+            "id": 0,
+            "kind": "speech",
+            "start": 0.0,
+            "end": 1.0,
+            "speaker": "speaker_1",
+            "pl_text": "Raz.",
+            "tokens": [{"t": "Raz.", "s": 0.0, "e": 1.0}],
+        },
+        {
+            "id": 1,
+            "kind": "speech",
+            "start": 1.0,
+            "end": 2.0,
+            "speaker": "speaker_1",
+            "pl_text": "Dwa.",
+            "tokens": [{"t": "Dwa.", "s": 1.0, "e": 2.0}],
+        },
+        {
+            "id": 2,
+            "kind": "speech",
+            "start": 2.0,
+            "end": 3.0,
+            "speaker": "speaker_5",
+            "pl_text": "Trzy.",
+            "tokens": [{"t": "Trzy.", "s": 2.0, "e": 3.0}],
+        },
     ]
     out = tmp_path / "t.ass"
     render_ass(translated, out)
-    lines = [l for l in out.read_text().splitlines() if l.startswith("Dialogue: 0")]
+    lines = [
+        row for row in out.read_text().splitlines() if row.startswith("Dialogue: 0")
+    ]
     assert ",Speech," in lines[0] and ",Speech," in lines[1]  # narrator neutral
     assert ",Speech0," in lines[2]  # guest tinted
 
@@ -276,16 +333,23 @@ def test_audio_speaker_coloring_narrator_neutral_guests_tinted(tmp_path):
 def test_karaoke_uses_discrete_word_flip(tmp_path):
     """Operator preference: discrete \\k whole-word flips, not \\kf sweep."""
     from sinnix_media.ass import _karaoke_text
-    seg = {"pl_text": "Ala ma", "display_start": 0.0,
-           "tokens": [{"t": "Ala", "s": 0.0, "e": 0.5}, {"t": "ma", "s": 0.5, "e": 1.0}]}
+
+    seg = {
+        "pl_text": "Ala ma",
+        "display_start": 0.0,
+        "tokens": [{"t": "Ala", "s": 0.0, "e": 0.5}, {"t": "ma", "s": 0.5, "e": 1.0}],
+    }
     body = _karaoke_text(seg, 40, 2)
     assert "\\k" in body and "\\kf" not in body
 
 
 def test_karaoke_aligns_lead_in_and_inter_word_pauses():
     from sinnix_media.ass import _karaoke_text
+
     seg = {
-        "pl_text": "Ala ma", "display_start": 0.0, "display_end": 1.2,
+        "pl_text": "Ala ma",
+        "display_start": 0.0,
+        "display_end": 1.2,
         "tokens": [
             {"t": "Ala", "s": 0.25, "e": 0.5},
             {"t": "ma", "s": 0.75, "e": 1.0},
@@ -303,10 +367,15 @@ def test_karaoke_aligns_lead_in_and_inter_word_pauses():
 def _roll_cue(start: float, end: float, words: list[str], speaker: str = "s0") -> dict:
     step = (end - start) / max(len(words), 1)
     return {
-        "kind": "speech", "start": start, "end": end,
-        "display_start": start, "display_end": end,
-        "speaker": speaker, "caption_speaker": None,
-        "pl_text": " ".join(words), "segment_ids": [0],
+        "kind": "speech",
+        "start": start,
+        "end": end,
+        "display_start": start,
+        "display_end": end,
+        "speaker": speaker,
+        "caption_speaker": None,
+        "pl_text": " ".join(words),
+        "segment_ids": [0],
         "tokens": [
             {"t": w, "s": start + i * step, "e": start + (i + 1) * step}
             for i, w in enumerate(words)
@@ -330,7 +399,8 @@ def test_rollup_keeps_a_line_on_screen_while_later_lines_arrive(tmp_path):
     render_ass(cues, out, style="rollup")
     body = out.read_text(encoding="utf-8")
     first_line_events = [
-        row for row in body.splitlines()
+        row
+        for row in body.splitlines()
         if row.startswith("Dialogue") and "pierwsza" in row
     ]
     # One karaoke event in the bottom slot plus a slide + settle for each slot
@@ -361,8 +431,11 @@ def test_rollup_flushes_the_stack_after_a_long_pause(tmp_path):
     ]  # a 18s gap: neither joined into one line nor kept in the stack
     out = tmp_path / "roll.ass"
     render_ass(cues, out, style="rollup")
-    rows = [r for r in out.read_text(encoding="utf-8").splitlines()
-            if r.startswith("Dialogue") and "przerwą" in r]
+    rows = [
+        r
+        for r in out.read_text(encoding="utf-8").splitlines()
+        if r.startswith("Dialogue") and "przerwą" in r
+    ]
     latest = max(_secs(r.split(",", 9)[2]) for r in rows)
     assert latest < 20.0
 
@@ -386,19 +459,25 @@ def test_rollup_cuts_lines_across_cue_boundaries():
     from sinnix_media.ass import _rollup_lines
 
     cues = [
-        _roll_cue(0.0, 4.0, "wziął jakąś podatność pamięci i wyciągnął z niej "
-                            "dowolny odczyt lub zapis".split()),
+        _roll_cue(
+            0.0,
+            4.0,
+            "wziął jakąś podatność pamięci i wyciągnął z niej "
+            "dowolny odczyt lub zapis".split(),
+        ),
         _roll_cue(4.0, 4.6, ["jakiegoś", "pliku."]),
     ]
     lines = _rollup_lines(cues, cues)
-    assert all(len(line.text) > 20 for line in lines), [l.text for l in lines]
+    assert all(len(line.text) > 20 for line in lines), [row.text for row in lines]
 
 
 def test_rollup_does_not_join_across_a_pause():
     from sinnix_media.ass import _rollup_lines
 
-    cues = [_roll_cue(0.0, 2.0, ["pierwsze", "zdanie."]),
-            _roll_cue(9.0, 11.0, ["drugie", "zdanie."])]
+    cues = [
+        _roll_cue(0.0, 2.0, ["pierwsze", "zdanie."]),
+        _roll_cue(9.0, 11.0, ["drugie", "zdanie."]),
+    ]
     lines = _rollup_lines(cues, cues)
     assert len(lines) == 2
 
@@ -406,7 +485,9 @@ def test_rollup_does_not_join_across_a_pause():
 def test_rollup_does_not_join_across_speakers():
     from sinnix_media.ass import _rollup_lines
 
-    cues = [_roll_cue(0.0, 2.0, ["mówi", "pierwszy."], speaker="s0"),
-            _roll_cue(2.1, 4.0, ["mówi", "drugi."], speaker="s1")]
+    cues = [
+        _roll_cue(0.0, 2.0, ["mówi", "pierwszy."], speaker="s0"),
+        _roll_cue(2.1, 4.0, ["mówi", "drugi."], speaker="s1"),
+    ]
     lines = _rollup_lines(cues, cues)
     assert len(lines) == 2

@@ -20,8 +20,12 @@ CONNECTED = "03"
 
 
 def state(unit):
-    return subprocess.run(["systemctl", "show", "--property=ActiveState", "--value", unit],
-                          check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(
+        ["systemctl", "show", "--property=ActiveState", "--value", unit],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
 
 
 def connections(name, table="/proc/net/unix"):
@@ -42,11 +46,17 @@ def admit(resource, name, peers):
         # starts afterwards sees this unit and waits for it.
         record = RUN / f"{resource}.holder"
         holder = record.read_text().strip() if record.exists() else ""
-        if holder in peers and state(f"{holder}-admission.service") in ("active", "activating"):
+        if holder in peers and state(f"{holder}-admission.service") in (
+            "active",
+            "activating",
+        ):
             if connections(holder):
                 return holder
             print(f"stopping idle {holder}", flush=True)
-            subprocess.run(["systemctl", "stop", f"{holder}-proxy.service", peers[holder]], check=True)
+            subprocess.run(
+                ["systemctl", "stop", f"{holder}-proxy.service", peers[holder]],
+                check=True,
+            )
         record.write_text(name)
         return None
 

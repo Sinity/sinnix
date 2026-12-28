@@ -120,7 +120,9 @@ def guide_text(file, root):
     if not (root / ".git").is_dir() or file.is_symlink():
         return text, None
     try:
-        tip = git(root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master")
+        tip = git(
+            root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master"
+        )
         revision = tip.stdout.strip()
         name = file.relative_to(root).as_posix()
         if (

@@ -364,9 +364,7 @@ def test_run_completes_from_sentinel_when_not_at_prompt(tmp_path, monkeypatch) -
     assert run_vector[-1].startswith("{ printf hello\n}; printf")
 
 
-def test_run_at_a_prompt_without_its_sentinel_is_unknown(
-    tmp_path, monkeypatch
-) -> None:
+def test_run_at_a_prompt_without_its_sentinel_is_unknown(tmp_path, monkeypatch) -> None:
     """Red if a prompt that may predate the command counts as its completion."""
     server, _ = fake_terminals(tmp_path, monkeypatch)
     ran = structured(

@@ -412,9 +412,7 @@ def _run(runtime: Runtime, inp: RunInput) -> RunResult:
     marker_id = uuid.uuid4().hex[:12] if inject_sentinel else None
     line = command
     if marker_id is not None:
-        line = (
-            f"{{ {command}\n}}; printf '\\n{_DONE_MARKER}{marker_id}:%s__\\n' \"$?\""
-        )
+        line = f"{{ {command}\n}}; printf '\\n{_DONE_MARKER}{marker_id}:%s__\\n' \"$?\""
     started = time.monotonic()
     deadline = started + inp.timeout_seconds
     _owner_call(

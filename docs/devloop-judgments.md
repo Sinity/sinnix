@@ -19,12 +19,12 @@ evidence at all use `devloop adoption`.
 
 ## Questions
 
-| Question | Asked when | Truth it is scored against |
-| --- | --- | --- |
-| `reliance` | after the next attempt began | an agent's reading of transcript excerpts |
-| `recurs` | the next attempt has begun | whether one of the same tests or errors failed again |
-| `more_evidence` | the failed result arrived | whether evidence was read before any change or check |
-| `still_open` | the conversation is summarized | whether the session came back to that failure |
+| Question        | Asked when                     | Truth it is scored against                           |
+| --------------- | ------------------------------ | ---------------------------------------------------- |
+| `reliance`      | after the next attempt began   | an agent's reading of transcript excerpts            |
+| `recurs`        | the next attempt has begun     | whether one of the same tests or errors failed again |
+| `more_evidence` | the failed result arrived      | whether evidence was read before any change or check |
+| `still_open`    | the conversation is summarized | whether the session came back to that failure        |
 
 Reading a log is access. Reliance needs a step that rests on the finding:
 the agent names it, or changes what it names. The last three truths are

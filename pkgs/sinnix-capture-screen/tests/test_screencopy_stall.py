@@ -10,7 +10,7 @@ from sinnix_capture_screen import capture, daemon, hypr
 def test_timed_out_grim_reports_its_wait_state_and_is_killed(tmp_path: Path) -> None:
     fake_grim = tmp_path / "grim"
     pid_file = tmp_path / "pid"
-    fake_grim.write_text(f'#!/bin/sh\necho $$ > {pid_file}\nexec sleep 30\n')
+    fake_grim.write_text(f"#!/bin/sh\necho $$ > {pid_file}\nexec sleep 30\n")
     fake_grim.chmod(0o755)
 
     started = time.monotonic()

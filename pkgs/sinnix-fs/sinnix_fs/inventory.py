@@ -28,11 +28,11 @@ import tempfile
 import time
 import uuid
 from collections import Counter, deque
-from compression import zstd
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
+from compression import zstd
 from sinnix_lib.atomic import atomic_text_writer
 from sinnix_lib.files import open_regular
 from sinnix_lib.judgments import (
@@ -863,7 +863,11 @@ def content_extract(payload: bytes, ext: str) -> dict:
 
 
 def content_fingerprint(
-    path: Path, size: int, expected: os.stat_result | None = None, *, ext: str | None = None
+    path: Path,
+    size: int,
+    expected: os.stat_result | None = None,
+    *,
+    ext: str | None = None,
 ) -> dict:
     """Read a bounded fingerprint of one stable regular file, never a stream.
 
@@ -949,9 +953,7 @@ def content_fingerprint(
         return {**empty, "error": f"fingerprint failed: {exc.__class__.__name__}"}
 
 
-def content_walk(
-    roots: list[str], out_path: Path | TextIO, progress_every: int
-) -> int:
+def content_walk(roots: list[str], out_path: Path | TextIO, progress_every: int) -> int:
     if isinstance(out_path, Path):
         out_path.parent.mkdir(parents=True, exist_ok=True)
     written = 0
@@ -1741,9 +1743,9 @@ CREATE OR REPLACE VIEW population AS SELECT CASE WHEN document_like THEN 'docume
             manifest = {
                 "schema": "sinnix.fs-generation.v1",
                 "generation": name,
-                "operation": "scan" if roots is not None else (
-                    "restore" if retained_inputs is not None else "refresh"
-                ),
+                "operation": "scan"
+                if roots is not None
+                else ("restore" if retained_inputs is not None else "refresh"),
                 "published_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                 "scan": scan,
                 "ledger_sha256": ledger["sha256"],

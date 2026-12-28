@@ -73,8 +73,10 @@ def keep_default(r):
 
 def matches_scope(r, current, paths, folders):
     candidates = (r["source"], current, *r.get("related", []))
-    return not paths or bool(paths.intersection(candidates)) or any(
-        folders.intersection(Path(p).parents) for p in candidates
+    return (
+        not paths
+        or bool(paths.intersection(candidates))
+        or any(folders.intersection(Path(p).parents) for p in candidates)
     )
 
 

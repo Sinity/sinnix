@@ -110,7 +110,10 @@ FIELDS = {
 }
 MODES = pytest.mark.parametrize(
     "mode,name,archive",
-    [((), "repository_partial", ""), (("--verify-data",), "archive_verify_data", "prefix")],
+    [
+        ((), "repository_partial", ""),
+        (("--verify-data",), "archive_verify_data", "prefix"),
+    ],
     ids=["partial", "archive"],
 )
 
@@ -150,5 +153,7 @@ def test_long_stderr_keeps_its_end(tmp_path, mode, name, archive):
 def test_partial_check_names_no_archive_and_restores_nothing(tmp_path):
     result, receipts, calls = run_check(tmp_path, ONE_ARCHIVE, mode=())
     assert result.returncode == 0, result.stderr
-    assert calls == [["check", "--repository-only", "--max-duration", "1800", "fixture"]]
+    assert calls == [
+        ["check", "--repository-only", "--max-duration", "1800", "fixture"]
+    ]
     assert receipts[0]["archive"] == ""

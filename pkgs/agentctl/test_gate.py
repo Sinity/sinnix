@@ -343,14 +343,14 @@ def test_registry_seed_requires_coordinated_pin(proposal, tmp_path, monkeypatch)
     git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=t@example.org"]
 
     def commit(rev, cargo_rev, checksum="same", toolchain="stable"):
-        pin = dict(
-            type="github",
-            owner="example",
-            repo="dep",
-            rev=rev,
-            narHash=rev,
-            lastModified=1,
-        )
+        pin = {
+            "type": "github",
+            "owner": "example",
+            "repo": "dep",
+            "rev": rev,
+            "narHash": rev,
+            "lastModified": 1,
+        }
         nodes = {"dep": {"flake": False, "locked": pin}, "rust": {"rev": toolchain}}
         (root / "flake.lock").write_text(json.dumps({"nodes": nodes}))
         (root / "Cargo.lock").write_text(

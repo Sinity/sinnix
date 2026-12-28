@@ -57,15 +57,23 @@ def project_guide(config, selector):
     guide = {"project": selector, "path": str(path)}
     if selector.isidentifier() and (root / ".git").exists():
         revision = gitcmd.git(
-            root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/master^{commit}",
-            ok_statuses=(0, 1), error=AgentError,
+            root,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/remotes/origin/master^{commit}",
+            ok_statuses=(0, 1),
+            error=AgentError,
         )
         if revision:
             # Follow an in-tree AGENTS.md -> CLAUDE.md link in the same commit.
             result = subprocess.run(
                 ["git", "cat-file", "--batch", "--follow-symlinks"],
-                cwd=root, input=f"{revision}:AGENTS.md\n", text=True,
-                capture_output=True, timeout=10,
+                cwd=root,
+                input=f"{revision}:AGENTS.md\n",
+                text=True,
+                capture_output=True,
+                timeout=10,
             )
             header, _, body = result.stdout.partition("\n")
             if result.returncode or " blob " not in header:
@@ -148,7 +156,9 @@ def codex_transcript(ref: str | None) -> Path | None:
         for shift in (-86400, 0, 86400)
     }
     for day in sorted(days):
-        if found := next(iter(sorted((sessions / day).glob(f"*-{native}.jsonl"))), None):
+        if found := next(
+            iter(sorted((sessions / day).glob(f"*-{native}.jsonl"))), None
+        ):
             return found
     return None
 
@@ -201,7 +211,11 @@ def _claude_turn(record) -> str | None:
     kind = record.get("type")
     # Compaction (also while idle) writes a boundary and a summary as a user
     # message; neither starts or ends a turn, so the record before decides.
-    if record.get("isSidechain") or record.get("isMeta") or record.get("isCompactSummary"):
+    if (
+        record.get("isSidechain")
+        or record.get("isMeta")
+        or record.get("isCompactSummary")
+    ):
         return None
     if kind == "system":
         # The CLI writes the turn's duration once the turn, hooks included,
@@ -311,7 +325,11 @@ def turn(item) -> str | None:
                     return "API error"
                 if ended and record["type"] == "assistant":
                     parts = (record.get("message") or {}).get("content")
-                    if isinstance(parts, list) and parts and isinstance(parts[-1], dict):
+                    if (
+                        isinstance(parts, list)
+                        and parts
+                        and isinstance(parts[-1], dict)
+                    ):
                         answer = parts[-1].get("text")
             elif record["payload"]["type"] == "task_complete":
                 answer = record["payload"].get("last_agent_message")
@@ -342,11 +360,15 @@ def _process_tree() -> dict[int, list[tuple[int, int]]]:
         # The command name in parentheses may itself contain spaces; the
         # fields after it start at the state (field 3).
         fields = stat.rpartition(")")[2].split()
-        children.setdefault(int(fields[1]), []).append((int(fields[19]), int(entry.name)))
+        children.setdefault(int(fields[1]), []).append(
+            (int(fields[19]), int(entry.name))
+        )
     return children
 
 
-def _descendants(pid: int, children: dict[int, list[tuple[int, int]]]) -> list[tuple[int, int]]:
+def _descendants(
+    pid: int, children: dict[int, list[tuple[int, int]]]
+) -> list[tuple[int, int]]:
     found, pending = [], list(children.get(pid, []))
     while pending:
         child = pending.pop()
@@ -492,7 +514,8 @@ def listing(within=None, *, rows=None, quick=False, config=None):
         rows = inventory()
     if roots is not None:
         rows = (
-            row for row in rows
+            row
+            for row in rows
             if any(Path(row["cwd"]).is_relative_to(root) for root in roots)
         )
     rows = observed(rows)
@@ -505,7 +528,11 @@ def listing(within=None, *, rows=None, quick=False, config=None):
             if quick:
                 remaining = deadline - time.monotonic()
                 titles[cwd] = {}
-                projects[cwd] = claims(cwd, remaining, titles=titles[cwd]) if remaining > 0 else None
+                projects[cwd] = (
+                    claims(cwd, remaining, titles=titles[cwd])
+                    if remaining > 0
+                    else None
+                )
             else:
                 projects[cwd] = claims(cwd)
         people = projects[cwd]
@@ -522,8 +549,12 @@ def listing(within=None, *, rows=None, quick=False, config=None):
             if reason:
                 row["state"] += ", not closed: " + reason
         if quick:
-            row["claim_titles"] = [titles[cwd].get(key, "") for key in row["claims"] or []]
-        row["progress_age_seconds"] = progress_age(row.pop("last_event", None), time.time())
+            row["claim_titles"] = [
+                titles[cwd].get(key, "") for key in row["claims"] or []
+            ]
+        row["progress_age_seconds"] = progress_age(
+            row.pop("last_event", None), time.time()
+        )
         row["activity_age_seconds"] = activity_age(row)
         yield row
 
@@ -554,7 +585,8 @@ def pending_jobs(config, item) -> bool:
 
 RULE = re.compile(r"^─{20,}.*$", re.M)
 BACKGROUND = re.compile(
-    r"\b[1-9]\d* (?:shells?|monitors?|background (?:tasks?|terminals?)|(?:local )?agents?)\b", re.I
+    r"\b[1-9]\d* (?:shells?|monitors?|background (?:tasks?|terminals?)|(?:local )?agents?)\b",
+    re.I,
 )
 SGR = re.compile(r"\x1b\[([0-9;:]*)m")
 
@@ -747,7 +779,9 @@ PROMPTS = (
 )
 # A list of choices, such as Codex's model or safety dialogs, replaces the
 # input box: its key hint is the last line on screen.
-CHOICE_HINT = re.compile(r"\s*(?:press )?enter (?:to )?(?:select|confirm|continue)\b", re.I)
+CHOICE_HINT = re.compile(
+    r"\s*(?:press )?enter (?:to )?(?:select|confirm|continue)\b", re.I
+)
 CHOICE = re.compile(r"\s*[›❯] \d+\. ")
 # How long a briefed owner may take before its brief counts as not received.
 BRIEF_GRACE = 120
@@ -876,7 +910,8 @@ def prompt(owner, selection, brief, project=None):
         return ""
     guide = (
         f"run agentctl project instructions {project} and use that guide over any stale checkout AGENTS.md"
-        if project else "read AGENTS.md in this explicit checkout"
+        if project
+        else "read AGENTS.md in this explicit checkout"
     )
     if kind == "bead":
         scope = (
@@ -1005,11 +1040,28 @@ def launch(
         # Private servers ignore tmux.conf. Kitty needs its own keyboard
         # protocol, not xterm modifyOtherKeys. Push/pop it on client
         # attach/detach and preserve Shift+Enter even in a legacy pane.
-        ";", "set-option", "-s", "extended-keys", "on",
-        ";", "set-option", "-as", "terminal-features", ",xterm-kitty:extkeys",
-        ";", "set-option", "-as", "terminal-overrides",
+        ";",
+        "set-option",
+        "-s",
+        "extended-keys",
+        "on",
+        ";",
+        "set-option",
+        "-as",
+        "terminal-features",
+        ",xterm-kitty:extkeys",
+        ";",
+        "set-option",
+        "-as",
+        "terminal-overrides",
         r",xterm-kitty:Eneks=\E[>1u:Dseks=\E[<u",
-        ";", "bind-key", "-n", "S-Enter", "send-keys", "-l", "\x1b[13;2u",
+        ";",
+        "bind-key",
+        "-n",
+        "S-Enter",
+        "send-keys",
+        "-l",
+        "\x1b[13;2u",
     ]
     submitted = time.time()
     subprocess.run(cmd, check=True)
@@ -1228,7 +1280,9 @@ def acknowledge(
 def screen(owner, *, styled=False):
     name(owner)
     result = subprocess.run(
-        [*tmux(owner), "capture-pane", "-ep" if styled else "-p"], capture_output=True, text=True
+        [*tmux(owner), "capture-pane", "-ep" if styled else "-p"],
+        capture_output=True,
+        text=True,
     )
     if result.returncode:
         if not metadata(owner):
@@ -1335,9 +1389,12 @@ def register(verbs, output):
     actions.add_parser(
         "idle", help="report a stopped owner turn with open claims"
     ).add_argument("session")
-    output(actions.add_parser(
-        "close-finished", help="ask signed-off owners with nothing left open to exit"
-    ))
+    output(
+        actions.add_parser(
+            "close-finished",
+            help="ask signed-off owners with nothing left open to exit",
+        )
+    )
     launch_parser = actions.add_parser(
         "start",
         help="open a scoped Claude or Codex terminal",
@@ -1384,7 +1441,9 @@ def register(verbs, output):
     listing_parser = actions.add_parser(
         "list", aliases=["ls"], help="show live terminals and their sessions"
     )
-    listing_parser.add_argument("--quick", action="store_true", help="allow one second total for claims")
+    listing_parser.add_argument(
+        "--quick", action="store_true", help="allow one second total for claims"
+    )
     output(listing_parser)
     for verb, description in [
         ("peek", "print the current screen"),

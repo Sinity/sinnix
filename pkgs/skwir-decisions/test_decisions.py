@@ -52,14 +52,14 @@ class ReviewTest(unittest.TestCase):
         )
         self.assertTrue(keep_default(row))
         for change in (
-            dict(context={"reason": "History match"}),
-            dict(status="Excluded"),
-            dict(status="Reviewed"),
-            dict(target="/edited"),
-            dict(action="move"),
-            dict(exceptions="Check"),
-            dict(related=["/comparison"]),
-            dict(evidence="No recommendation"),
+            {"context": {"reason": "History match"}},
+            {"status": "Excluded"},
+            {"status": "Reviewed"},
+            {"target": "/edited"},
+            {"action": "move"},
+            {"exceptions": "Check"},
+            {"related": ["/comparison"]},
+            {"evidence": "No recommendation"},
         ):
             self.assertFalse(keep_default(row | change))
         row["related"] = ["/other/sub/reference"]
@@ -71,17 +71,17 @@ class ReviewTest(unittest.TestCase):
     def test_context_is_transient_and_hash_matches_are_checked(self):
         peer = self.root / "peer"
         peer.write_bytes(self.src.read_bytes())
-        entry = dict(
-            revision="1",
-            sha256=self.row["sha256"],
-            peers=[str(peer)],
-            reason="Different topics",
-            basis="Full hash",
-            detail="History",
-        )
+        entry = {
+            "revision": "1",
+            "sha256": self.row["sha256"],
+            "peers": [str(peer)],
+            "reason": "Different topics",
+            "basis": "Full hash",
+            "detail": "History",
+        }
         report = self.root / "context.json"
         report.write_text(
-            json.dumps(dict(generation="test", entries={str(self.src): entry}))
+            json.dumps({"generation": "test", "entries": {str(self.src): entry}})
         )
         self.q.reload()
         (row,) = self.q.rows
@@ -98,7 +98,9 @@ class ReviewTest(unittest.TestCase):
             self.q.decide(row, "Accept", stamp)
         self.assertTrue(self.src.exists())
         entry["revision"] = "2"
-        report.write_text(json.dumps(dict(generation="test", entries={str(self.src): entry})))
+        report.write_text(
+            json.dumps({"generation": "test", "entries": {str(self.src): entry}})
+        )
         with self.assertRaisesRegex(ValueError, "feed changed"):
             self.q.preview(row, "Accept")
         self.q.reload()

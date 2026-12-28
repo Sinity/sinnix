@@ -9,12 +9,13 @@ A listening record belongs to one exact file:
 Measurements and speech recognition have no place in it. `listen_first` only
 points at places in a take where the sound has the shape of a known defect.
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 import secrets
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -41,12 +42,21 @@ def make_probe(output: Path) -> dict[str, Any]:
     ramp = np.minimum(1, np.minimum(clock, clock[::-1]) / 0.02)
     parts = [np.zeros(RATE // 2)]
     for name in answer:
-        parts += [0.3 * np.sin(2 * np.pi * TONES[name] * clock) * ramp, np.zeros(round(0.25 * RATE))]
+        parts += [
+            0.3 * np.sin(2 * np.pi * TONES[name] * clock) * ramp,
+            np.zeros(round(0.25 * RATE)),
+        ]
     salt = secrets.token_hex(8)
     with new_directory(output) as folder:
         sf.write(folder / "probe.wav", np.concatenate(parts), RATE, subtype="PCM_16")
-        write_json(folder / "probe.json", {"salt": salt, "expected": _digest(salt, answer), "passed": False})
-    return {"play": str(output / "probe.wav"), "question": f"{LENGTH} tones, each low (L) or high (H)"}
+        write_json(
+            folder / "probe.json",
+            {"salt": salt, "expected": _digest(salt, answer), "passed": False},
+        )
+    return {
+        "play": str(output / "probe.wav"),
+        "question": f"{LENGTH} tones, each low (L) or high (H)",
+    }
 
 
 def answer_probe(folder: Path, answer: str) -> dict[str, Any]:
@@ -55,11 +65,15 @@ def answer_probe(folder: Path, answer: str) -> dict[str, Any]:
     if probe.get("answered"):
         raise MediaError("This probe was already answered. Make a new one.")
     answer = answer.strip().upper()
-    probe.update(answered=answer, passed=_digest(probe["salt"], answer) == probe["expected"])
+    probe.update(
+        answered=answer, passed=_digest(probe["salt"], answer) == probe["expected"]
+    )
     write_json(path, probe)
     if not probe["passed"]:
-        raise MediaError("That is not what was played. Audio does not reach this session: "
-                         "leave the film unreviewed and hand it to a listener.")
+        raise MediaError(
+            "That is not what was played. Audio does not reach this session: "
+            "leave the film unreviewed and hand it to a listener."
+        )
     return {"audio": "works"}
 
 
@@ -82,14 +96,32 @@ def listen_first(wav: Path) -> list[dict[str, Any]]:
     level = 20 * np.log10(power / np.percentile(power, 95))
     loud = np.flatnonzero(level > -38)
     places = []
-    if len(level) - loud[-1] <= 3 and level[max(0, loud[-1] - 5) : loud[-1] + 1].max() > -24:
-        places.append({"at": round(loud[-1] / 100, 2), "why": "the file ends while the voice is still loud"})
+    if (
+        len(level) - loud[-1] <= 3
+        and level[max(0, loud[-1] - 5) : loud[-1] + 1].max() > -24
+    ):
+        places.append(
+            {
+                "at": round(loud[-1] / 100, 2),
+                "why": "the file ends while the voice is still loud",
+            }
+        )
     pieces = np.split(loud, np.flatnonzero(np.diff(loud) > 10) + 1)
     if len(pieces) > 1:
         if len(pieces[-1]) <= 16 and pieces[-1][0] - pieces[-2][-1] > 12:
-            places.append({"at": round(pieces[-1][0] / 100, 2), "why": "a short separate sound after the words"})
+            places.append(
+                {
+                    "at": round(pieces[-1][0] / 100, 2),
+                    "why": "a short separate sound after the words",
+                }
+            )
         if len(pieces[0]) <= 16 and pieces[1][0] - pieces[0][-1] > 12:
-            places.append({"at": round(pieces[0][0] / 100, 2), "why": "a short separate sound before the words"})
+            places.append(
+                {
+                    "at": round(pieces[0][0] / 100, 2),
+                    "why": "a short separate sound before the words",
+                }
+            )
     return places
 
 
@@ -106,7 +138,9 @@ def listening_state(film: Path, record_file: Path | None) -> dict[str, Any]:
     if not listener.get("model") or not listener.get("session"):
         missing.append("the listener's model and session are not named")
     probe_file = record_file.parent / str(record.get("probe") or "")
-    if not probe_file.is_file() or not json.loads(probe_file.read_text(encoding="utf-8")).get("passed"):
+    if not probe_file.is_file() or not json.loads(
+        probe_file.read_text(encoding="utf-8")
+    ).get("passed"):
         missing.append("no passed audio probe")
     position = 0.0
     for start, end in sorted(map(tuple, record.get("heard", []))):
@@ -115,8 +149,11 @@ def listening_state(film: Path, record_file: Path | None) -> dict[str, Any]:
         position = max(position, end)
     if position < facts["duration"] - TOLERANCE:
         missing.append(f"{position:.1f}-{facts['duration']:.1f} s was not heard")
-    missing += [f"open finding at {row.get('start')} s: {row.get('note')}"
-                for row in record.get("findings", []) if not row.get("resolution")]
+    missing += [
+        f"open finding at {row.get('start')} s: {row.get('note')}"
+        for row in record.get("findings", [])
+        if not row.get("resolution")
+    ]
     state: dict[str, Any] = {"status": "unreviewed" if missing else "heard"}
     if missing:
         state["missing"] = missing

@@ -62,7 +62,6 @@ verification when in scope.
 Run `agentctl job start --wait sinnix verify_ui -- installed` for batch checks
 (or `source` for checkout changes). Append `--out NEW_DIRECTORY` to retain PNGs.
 
-
 Use the installed `sinnix-*` helpers below; each command's `--help` lists its
 syntax. `sinnix-chrome-control` is the Sinnix package
 `pkgs/sinnix-chrome-control`; the other helpers' sources live in `scripts/`

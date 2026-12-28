@@ -355,7 +355,7 @@ def article_facts(data):
     heading = re.match(r"\s*<h1>([^<]+)</h1>", page, re.I)
     if not heading or not (title := html.unescape(heading[1]).strip()):
         return facts | {"problem": "Missing article heading"}
-    body = page[heading.end():]
+    body = page[heading.end() :]
     paragraphs = re.findall(r"<p(?:\s[^>]*)?>(.*?)</p>", body, re.I | re.S)
     text = html.unescape(" ".join(re.sub("<[^>]*>", " ", x) for x in paragraphs))
     words = len(re.findall(r"\b\w+\b", text))
@@ -851,7 +851,7 @@ def index_rows(db, feed):
             labels = prefixes.setdefault(item["via_prefix"], {})
         else:
             labels = paths.setdefault(
-                name, dict(indexed=item["indexed"], sha256=item["sha256"])
+                name, {"indexed": item["indexed"], "sha256": item["sha256"]}
             )
         if item["field"]:
             labels[item["field"]] = (
@@ -1000,15 +1000,15 @@ def context_rows(rows, paths, cache, catalog):
         except (OSError, ValueError) as error:
             reason = "Recheck source"
             notes.insert(0, str(error))
-        result[name] = dict(
-            revision=row["revision"],
-            sha256=digest,
-            reason=reason,
-            basis=basis,
-            shelf=shelf,
-            detail="\n".join(notes),
-            peers=peers,
-        )
+        result[name] = {
+            "revision": row["revision"],
+            "sha256": digest,
+            "reason": reason,
+            "basis": basis,
+            "shelf": shelf,
+            "detail": "\n".join(notes),
+            "peers": peers,
+        }
     return result
 
 
@@ -1031,7 +1031,7 @@ def build_context(config, folder, feed, publish_context):
     entries = context_rows(rows, paths, cache, catalog)
     if len(entries) != len(rows):
         raise ValueError("Duplicate proposal source")
-    data = json.dumps(dict(generation=generation.name, entries=entries))
+    data = json.dumps({"generation": generation.name, "entries": entries})
     out = (feed.parent if publish_context else folder) / "context.json"
     with (feed.parent / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

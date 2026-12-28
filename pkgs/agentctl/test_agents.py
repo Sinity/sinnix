@@ -36,11 +36,14 @@ def test_location_and_guide(tmp_path, config, monkeypatch, capsys):
     assert "project list" in capsys.readouterr().err
 
 
-def test_registered_guide_uses_fetched_commit_without_touching_checkout(project_root, config):
+def test_registered_guide_uses_fetched_commit_without_touching_checkout(
+    project_root, config
+):
     def git(*args):
         return subprocess.check_output(
             ["git", "-c", "user.name=test", "-c", "user.email=test@example.org", *args],
-            cwd=project_root, text=True,
+            cwd=project_root,
+            text=True,
         ).strip()
 
     git("init", "-q")
@@ -63,14 +66,18 @@ def test_registered_guide_uses_fetched_commit_without_touching_checkout(project_
     assert agents.project_guide(config, str(project_root))["content"] == "Unpublished"
     assert git("status", "--porcelain", "--branch") == before
     assert git("rev-parse", "HEAD") == old
-    assert "agentctl project instructions fixture" in agents.prompt("a", "brief", "x", "fixture")
+    assert "agentctl project instructions fixture" in agents.prompt(
+        "a", "brief", "x", "fixture"
+    )
     assert "explicit checkout" in agents.prompt("a", "brief", "x")
 
 
 def test_complete(config, monkeypatch):
     monkeypatch.setattr(agents, "screen", lambda name: "")
     monkeypatch.setattr(completion, "load_config", lambda *_: config)
-    monkeypatch.setattr(agents, "inventory", lambda: iter([_owner_row(owner="archive")]))
+    monkeypatch.setattr(
+        agents, "inventory", lambda: iter([_owner_row(owner="archive")])
+    )
 
     def options(*args):
         return completion.candidates(cli.parser(), [*args, ""])
@@ -240,12 +247,12 @@ def test_validate_all_scope_options_before_launch(monkeypatch, tmp_path):
         agents, "inventory", lambda: pytest.fail("unexpected inventory")
     )
     for options in (
-        dict(label="work", parent="other"),
-        dict(bead="bad name"),
-        dict(interactive=True, brief="task"),
-        dict(brief=" ", label="work"),
-        dict(resume="codex:invalid", harness="claude"),
-        dict(resume="codex:invalid"),
+        {"label": "work", "parent": "other"},
+        {"bead": "bad name"},
+        {"interactive": True, "brief": "task"},
+        {"brief": " ", "label": "work"},
+        {"resume": "codex:invalid", "harness": "claude"},
+        {"resume": "codex:invalid"},
     ):
         with pytest.raises(ValueError):
             agents.start(tmp_path, ["example"], **options)
@@ -305,7 +312,9 @@ def test_effort_reaches_the_cli_and_the_launch_result(
     assert f"effort {effort or 'default'}" in capsys.readouterr().out
 
 
-def test_an_effort_the_cli_does_not_have_is_refused_before_launch(monkeypatch, tmp_path):
+def test_an_effort_the_cli_does_not_have_is_refused_before_launch(
+    monkeypatch, tmp_path
+):
     monkeypatch.setattr(agents, "launch", lambda *a, **k: pytest.fail("launched"))
     monkeypatch.setattr(agents, "inventory", lambda: iter(()))
     for harness, effort in (("claude", "ultra"), (None, "hihg"), ("codex", "")):
@@ -358,8 +367,14 @@ def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeyp
     tool = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}
     _append(
         path,
-        {"type": "assistant", "message": {"stop_reason": "tool_use", "content": [tool]}},
-        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]}},
+        {
+            "type": "assistant",
+            "message": {"stop_reason": "tool_use", "content": [tool]},
+        },
+        {
+            "type": "user",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "t1"}]},
+        },
         {"type": "assistant", "message": {"stop_reason": "end_turn", "content": []}},
     )
     # The answer is written; stop hooks may still continue the turn.
@@ -371,7 +386,11 @@ def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeyp
         # Bookkeeping after the turn changes nothing.
         {"type": "system", "subtype": "away_summary"},
         {"type": "attachment", "attachment": {"type": "output_style"}},
-        {"type": "user", "isMeta": True, "message": {"content": "<local-command-caveat>"}},
+        {
+            "type": "user",
+            "isMeta": True,
+            "message": {"content": "<local-command-caveat>"},
+        },
         {"type": "assistant", "isSidechain": True, "message": {"content": []}},
         {"type": "last-prompt"},
     )
@@ -380,7 +399,11 @@ def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeyp
     _append(
         path,
         {"type": "system", "subtype": "compact_boundary"},
-        {"type": "user", "isCompactSummary": True, "message": {"content": "This session is being continued"}},
+        {
+            "type": "user",
+            "isCompactSummary": True,
+            "message": {"content": "This session is being continued"},
+        },
         {"type": "system", "subtype": "informational"},
     )
     assert agents.state(owner, text="> ") == "idle"
@@ -389,7 +412,17 @@ def test_an_identified_claude_owner_is_idle_once_its_turn_ends(tmp_path, monkeyp
     assert agents.state(owner, text="> ") == "working"
     _append(
         path,
-        {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}},
+        {
+            "type": "user",
+            "message": {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "[Request interrupted by user for tool use]",
+                    }
+                ]
+            },
+        },
     )
     assert agents.state(owner, text="> ") == "idle"
     # A prompt on screen outranks the transcript.
@@ -410,15 +443,18 @@ def test_long_codex_turn_keeps_progress_past_the_start_record(tmp_path, monkeypa
         {"type": "event_msg", "payload": {"type": "token_count"}},
     )
     assert agents.state(owner, text="") == "unknown"
-    _append(path, {
-        "timestamp": "2026-12-20T14:12:21Z",
-        "type": "event_msg",
-        "payload": {
-            "type": "item_completed",
-            "turn_id": "turn",
-            "item": {"type": "CommandExecution"},
+    _append(
+        path,
+        {
+            "timestamp": "2026-12-20T14:12:21Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "item_completed",
+                "turn_id": "turn",
+                "item": {"type": "CommandExecution"},
+            },
         },
-    })
+    )
     assert agents.state(owner, text="") == "working"
     assert owner["last_event"] == "2026-12-20T14:12:21Z"
     _append(path, {"type": "event_msg", "payload": {"type": "turn_aborted"}})
@@ -445,11 +481,14 @@ def test_an_identified_codex_owner_reads_its_rollout(tmp_path, monkeypatch):
         {"type": "response_item", "payload": {"type": "function_call"}},
     )
     assert agents.state(owner, text="> ") == "working"
-    _append(path, {
-        "timestamp": "2026-12-20T14:12:21Z",
-        "type": "response_item",
-        "payload": {"type": "function_call_output"},
-    })
+    _append(
+        path,
+        {
+            "timestamp": "2026-12-20T14:12:21Z",
+            "type": "response_item",
+            "payload": {"type": "function_call_output"},
+        },
+    )
     now = 1797775941 + 300
     wait = "• Reconnecting... waiting for network (20m 3s • esc to interrupt)"
     assert agents.state(owner, now=now - 1, text=wait) == "working"
@@ -478,15 +517,38 @@ def test_an_identified_codex_owner_reads_its_rollout(tmp_path, monkeypatch):
     "argv, awaited",
     [
         (["agentctl", "job", "wait", "22795"], "job 22795"),
-        (["agentctl", "job", "wait", "--attempt", "3", "--job-id", "demo", "9"], "job 9"),
+        (
+            ["agentctl", "job", "wait", "--attempt", "3", "--job-id", "demo", "9"],
+            "job 9",
+        ),
         (["agentctl", "--json", "job", "wait", "--timeout-seconds", "6", "8"], "job 8"),
         (["agentctl", "job", "start", "probe", "--", "--wait"], None),
         (
-            ["/nix/store/x-python3/bin/python3.14", "/nix/store/y-agentctl/bin/.agentctl-wrapped", "job", "wait", "--json", "7"],
+            [
+                "/nix/store/x-python3/bin/python3.14",
+                "/nix/store/y-agentctl/bin/.agentctl-wrapped",
+                "job",
+                "wait",
+                "--json",
+                "7",
+            ],
             "job 7",
         ),
         (
-            ["agentctl", "job", "start", "--project", "/work/tree", "--wait", "sinnix", "test_package", "--", "agentctl", "-k", "x"],
+            [
+                "agentctl",
+                "job",
+                "start",
+                "--project",
+                "/work/tree",
+                "--wait",
+                "sinnix",
+                "test_package",
+                "--",
+                "agentctl",
+                "-k",
+                "x",
+            ],
             "sinnix test_package",
         ),
         (["agentctl", "job", "start", "sinnix", "check"], None),
@@ -547,12 +609,16 @@ def test_an_owner_waiting_for_a_job_names_it(tmp_path, monkeypatch):
 
     def read(ids):
         requests.append(ids)
-        return {9: pueue.Task(9, "fixture:test", "normal", "Queued", None, None, "/", ())}
+        return {
+            9: pueue.Task(9, "fixture:test", "normal", "Queued", None, None, "/", ())
+        }
 
     monkeypatch.setattr(pueue, "tasks_by_ids", read)
     owners = [_owner_row(identified=True, pid=pid) for pid in (1, 2, 1)]
     assert [row["state"] for row in agents.observed(owners)] == [
-        "waiting for job 9 (queued)", "waiting for job 5", "waiting for job 9 (queued)"
+        "waiting for job 9 (queued)",
+        "waiting for job 5",
+        "waiting for job 9 (queued)",
     ]
     assert scans == [1] and requests == [[9, 5]]
     children[1] = [(100, 11)]
@@ -689,7 +755,7 @@ def test_retire_rechecks_live_owner_and_work(monkeypatch, tmp_path):
         ("screen", lambda owner, **_: "Do you want to proceed?"),
         ("screen", lambda owner, **_: "\x1b[1m›\x1b[0m A draft"),
         ("turn", lambda item: "idle"),
-        ("turn", lambda item, states=iter(["finished", "active"]): next(states)),
+        ("turn", lambda item, states=iter(["finished", "active"]): next(states)),  # noqa: B008
     ):
         with monkeypatch.context() as patch:
             patch.setattr(agents, key, value)
@@ -740,15 +806,18 @@ def test_identify_peers_follow_project_across_checkouts(monkeypatch):
 
 def test_owner_jobs_checked_across_projects(monkeypatch):
     from types import SimpleNamespace
+
     from agentctl import job_queries, pueue
 
     item = _owner_row()
     session = item["session"].split(":")[1]
     task = SimpleNamespace(terminal=False, group="service", status="Running")
-    queue = dict(
-        kind="declared-operation", operation="land_queue", pool="service",
-        caller={"session": session},
-    )
+    queue = {
+        "kind": "declared-operation",
+        "operation": "land_queue",
+        "pool": "service",
+        "caller": {"session": session},
+    }
     monkeypatch.setattr(pueue, "tasks", lambda: {1: task})
     for launch, held in (
         (queue, False),
@@ -759,7 +828,9 @@ def test_owner_jobs_checked_across_projects(monkeypatch):
         ({"caller": {"session": session}}, True),
         ({"caller": {"session": "another"}}, False),
     ):
-        monkeypatch.setattr(job_queries, "read_launch_input", lambda cfg, job: launch)
+        monkeypatch.setattr(
+            job_queries, "read_launch_input", lambda cfg, job, launch=launch: launch
+        )
         assert agents.pending_jobs(None, item) is held
     monkeypatch.setattr(job_queries, "read_launch_input", lambda *_: queue)
     for task.status in ("Queued", "Paused", "Stashed"):
@@ -795,11 +866,24 @@ def test_weekly_refusal_survives_duration_and_task_notifications(tmp_path, monke
 def test_quick_listing_pairs_titles_without_another_read(monkeypatch):
     monkeypatch.setattr(agents, "screen", lambda name: "")
     calls = []
+
     def read(*args, **kwargs):
         calls.append(args)
-        return type("Result", (), {"stdout": '[{"assignee":"owner-fixture","id":"test-1","title":"Measure"}]'})
+        return type(
+            "Result",
+            (),
+            {
+                "stdout": '[{"assignee":"owner-fixture","id":"test-1","title":"Measure"}]'
+            },
+        )
+
     monkeypatch.setattr(agents.subprocess, "run", read)
-    rows = list(agents.listing(rows=[_owner_row(session=None), _owner_row(session=None, owner="other")], quick=True))
+    rows = list(
+        agents.listing(
+            rows=[_owner_row(session=None), _owner_row(session=None, owner="other")],
+            quick=True,
+        )
+    )
     assert rows[0]["claim_titles"] == ["Measure"]
     assert rows[1]["claim_titles"] == []
     assert len(calls) == 1
@@ -835,9 +919,14 @@ def test_idle_turn_with_background_work_is_waiting(monkeypatch):
     owner = _owner_row(identified=True)
     past = f"✻ Worked for 2m · done · 1 shell still running\n{RULE}\n❯ \n{RULE}\n  bypass permissions on"
     assert agents.state(owner, text=past) == "idle"
-    assert agents.state(owner, text=past + " · 1 shell · ↓ to manage") == "waiting: background work"
+    assert (
+        agents.state(owner, text=past + " · 1 shell · ↓ to manage")
+        == "waiting: background work"
+    )
     monkeypatch.setattr(agents, "_process_tree", lambda: {owner["pid"]: [(1, 12)]})
-    monkeypatch.setattr(agents, "_cmdline", lambda pid: ["agentctl", "job", "wait", "7"])
+    monkeypatch.setattr(
+        agents, "_cmdline", lambda pid: ["agentctl", "job", "wait", "7"]
+    )
     assert agents.state(owner, text=past) == "waiting for job 7"
 
 
@@ -845,6 +934,7 @@ def test_claims_distinguish_no_database_from_failure(monkeypatch):
     def fail(message):
         def run(*args, **kwargs):
             raise subprocess.CalledProcessError(1, "bd", output="", stderr=message)
+
         monkeypatch.setattr(agents.subprocess, "run", run)
         return agents.claims("/work")
 
@@ -858,16 +948,18 @@ def test_listing_names_what_holds_a_finished_owner(monkeypatch):
     monkeypatch.setattr(agents, "claims", lambda cwd: {})
     shown = {"text": "› draft"}
     monkeypatch.setattr(agents, "screen", lambda owner, **_: shown["text"])
-    row, = agents.listing(rows=[_owner_row(identified=True)])
+    (row,) = agents.listing(rows=[_owner_row(identified=True)])
     assert row["state"] == "finished, not closed: unsent input"
     shown["text"] = "› "
-    row, = agents.listing(rows=[_owner_row(identified=True)])
+    (row,) = agents.listing(rows=[_owner_row(identified=True)])
     assert row["state"] == "finished"
 
 
 def test_close_finished_only_retries_signed_off_owners(monkeypatch):
     rows = [_owner_row(owner="done"), _owner_row(owner="busy")]
     monkeypatch.setattr(agents, "inventory", lambda: iter(rows))
-    monkeypatch.setattr(agents, "turn", lambda item: "finished" if item["owner"] == "done" else "idle")
+    monkeypatch.setattr(
+        agents, "turn", lambda item: "finished" if item["owner"] == "done" else "idle"
+    )
     monkeypatch.setattr(agents, "retire", lambda config, item: True)
     assert agents.close_finished(None) == ["done"]

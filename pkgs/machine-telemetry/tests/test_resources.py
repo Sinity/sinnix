@@ -1,8 +1,7 @@
-from contextlib import closing
 import sqlite3
+from contextlib import closing
 
 import pytest
-
 from machine_telemetry import collector, resources, segments, store
 
 

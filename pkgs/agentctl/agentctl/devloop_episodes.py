@@ -466,7 +466,7 @@ def trace(timeline, run, runs, until=None):
         # Nothing past the next attempt is read.
         stop = min(stop, bisect_left(timeline, checks[0][0], key=lambda e: e[0]))
     checks = [c for c in checks if until is None or c[0] <= until]
-    for at, kind, text in sorted([*timeline[begin:stop], *checks], key=lambda e: e[0]):
+    for _, kind, text in sorted([*timeline[begin:stop], *checks], key=lambda e: e[0]):
         if kind == "check":
             if shown is None:
                 # A later check began before this result was read.
@@ -529,7 +529,7 @@ def shown_in(timelines, runs):
                     break
         if seen:
             owned[min(seen)[1]].append(run)
-    return list(zip(timelines, owned))
+    return list(zip(timelines, owned, strict=False))
 
 
 def by_session(runs):

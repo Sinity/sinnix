@@ -20,13 +20,22 @@ class MemoryDoor(unittest.TestCase):
         self.psi.write_text("full avg10=0 avg60=0\n")
         mem = self.root / "mem"
         mem.write_text(f"MemAvailable: {24 << 20} kB\n")
-        self.env = dict(os.environ, XDG_RUNTIME_DIR=tmp.name, MEMORY_DOOR_DIR=tmp.name,
-                        MEMORY_DOOR_PSI=str(self.psi), MEMORY_DOOR_MEMINFO=str(mem),
-                        MEMORY_DOOR_SETTLE="0.01")
+        self.env = dict(
+            os.environ,
+            XDG_RUNTIME_DIR=tmp.name,
+            MEMORY_DOOR_DIR=tmp.name,
+            MEMORY_DOOR_PSI=str(self.psi),
+            MEMORY_DOOR_MEMINFO=str(mem),
+            MEMORY_DOOR_SETTLE="0.01",
+        )
 
     def start(self, code, **kwargs):
-        p = subprocess.Popen([sys.executable, DOOR, "9", sys.executable, "-c", code],
-                             cwd=self.root, env=self.env, **kwargs)
+        p = subprocess.Popen(
+            [sys.executable, DOOR, "9", sys.executable, "-c", code],
+            cwd=self.root,
+            env=self.env,
+            **kwargs,
+        )
         self.addCleanup(self.stop, p)
         return p
 
@@ -38,18 +47,21 @@ class MemoryDoor(unittest.TestCase):
 
     def test_foreground_exclusion_and_exit(self):
         with open(self.root / "outer", "w") as outer:
-            first = self.start(f"import os; os.fstat({outer.fileno()}); "
-                               "open('ready','w').close(); input(); exit(19)",
-                               stdin=subprocess.PIPE, pass_fds=(outer.fileno(),))
+            first = self.start(
+                f"import os; os.fstat({outer.fileno()}); "
+                "open('ready','w').close(); input(); exit(19)",
+                stdin=subprocess.PIPE,
+                pass_fds=(outer.fileno(),),
+            )
             try:
                 for _ in range(200):
                     if (self.root / "ready").exists():
                         break
-                    time.sleep(.01)
+                    time.sleep(0.01)
                 self.assertTrue((self.root / "ready").exists())
                 second = self.start("exit(7)")
                 with self.assertRaises(subprocess.TimeoutExpired):
-                    second.wait(timeout=.35)
+                    second.wait(timeout=0.35)
                 first.stdin.write(b"done\n")
                 first.stdin.flush()
                 self.assertEqual(first.wait(timeout=5), 19)
@@ -62,23 +74,26 @@ class MemoryDoor(unittest.TestCase):
             fcntl.flock(old, fcntl.LOCK_SH)
             job = self.start("exit(0)")
             with self.assertRaises(subprocess.TimeoutExpired):
-                job.wait(timeout=.35)
+                job.wait(timeout=0.35)
             self.psi.write_text("full avg10=30 avg60=30\n")
         with self.assertRaises(subprocess.TimeoutExpired):
-            job.wait(timeout=.35)
+            job.wait(timeout=0.35)
         self.psi.write_text("full avg10=0 avg60=0\n")
         self.assertEqual(job.wait(timeout=5), 0)
 
     def test_child_keeps_turn_after_supervisor_dies(self):
-        first = self.start("print('ready', flush=True); input()", stdin=subprocess.PIPE,
-                           stdout=subprocess.PIPE)
+        first = self.start(
+            "print('ready', flush=True); input()",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
         try:
             self.assertEqual(first.stdout.readline(), b"ready\n")
             first.kill()
             first.wait(timeout=5)
             second = self.start("exit(0)")
             with self.assertRaises(subprocess.TimeoutExpired):
-                second.wait(timeout=.35)
+                second.wait(timeout=0.35)
             first.stdin.write(b"done\n")
             first.stdin.flush()
             self.assertEqual(second.wait(timeout=5), 0)

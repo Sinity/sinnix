@@ -11,10 +11,11 @@ A script is one JSON object. Only `segments` is required:
 voice; captions never use it. `words` is the source-language word clock and
 `anchors` splits a segment into clauses when the translation reorders them.
 """
+
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -44,9 +45,11 @@ def _time_at_fraction(words, frac: float, edge: str = "end") -> float:
     total = sum(weights)
     want = min(max(frac, 0.0), 1.0) * total
     seen = 0.0
-    for i, (w, weight) in enumerate(zip(words, weights)):
+    for i, (w, weight) in enumerate(zip(words, weights, strict=False)):
         last = i == len(words) - 1
-        inside_word = want < seen + weight or (want <= seen + weight and (edge == "end" or last))
+        inside_word = want < seen + weight or (
+            want <= seen + weight and (edge == "end" or last)
+        )
         if inside_word:
             return w.start + (w.end - w.start) * ((want - seen) / weight)
         seen += weight
@@ -64,7 +67,7 @@ def _redistribute(words_en, polish_text: str) -> list[tuple[str, float, float]]:
     total_w = sum(weights)
     out: list[tuple[str, float, float]] = []
     seen = 0
-    for tok, w in zip(pl_tokens, weights):
+    for tok, w in zip(pl_tokens, weights, strict=False):
         start = _time_at_fraction(words_en, seen / total_w, edge="start")
         seen += w
         end = _time_at_fraction(words_en, seen / total_w)
@@ -85,7 +88,7 @@ def _redistribute_in_window(
     total_w = sum(weights)
     out = []
     cursor = start
-    for tok, w in zip(pl_tokens, weights):
+    for tok, w in zip(pl_tokens, weights, strict=False):
         dur = total_dur * (w / total_w)
         out.append((tok, cursor, cursor + dur))
         cursor += dur
@@ -95,20 +98,26 @@ def _redistribute_in_window(
     return out
 
 
-def _anchored(segment: dict[str, Any], words: list[Word]) -> list[tuple[str, float, float]]:
+def _anchored(
+    segment: dict[str, Any], words: list[Word]
+) -> list[tuple[str, float, float]]:
     """Place each translated clause on the source words it translates.
 
     Both languages must be complete, ordered partitions, and a source part
     cannot end inside a timed word. Nothing is dropped, added or guessed.
     """
+
     def key(text: str) -> str:
         return "".join(c.casefold() for c in text if c.isalnum())
 
     name = segment["id"]
     parts = segment["anchors"]
-    if not words or any(not p.get("source", "").strip() or not p.get("text", "").strip()
-                        for p in parts):
-        raise MediaError(f"Segment {name!r}: anchors need timed words and nonempty clauses.")
+    if not words or any(
+        not p.get("source", "").strip() or not p.get("text", "").strip() for p in parts
+    ):
+        raise MediaError(
+            f"Segment {name!r}: anchors need timed words and nonempty clauses."
+        )
     if " ".join(p["text"] for p in parts).split() != segment["text"].split():
         raise MediaError(f"Segment {name!r}: anchors change or omit translated words.")
     if "".join(key(p["source"]) for p in parts) != "".join(key(w.text) for w in words):
@@ -135,7 +144,10 @@ def _record(segment: dict[str, Any]) -> dict[str, Any]:
     try:
         start, end = float(segment["start"]), float(segment["end"])
         text = " ".join(str(segment["text"]).split())
-        words = [Word(str(w["t"]), float(w["s"]), float(w["e"])) for w in segment.get("words", [])]
+        words = [
+            Word(str(w["t"]), float(w["s"]), float(w["e"]))
+            for w in segment.get("words", [])
+        ]
     except (KeyError, TypeError, ValueError) as exc:
         raise MediaError(f"Segment {name!r}: missing or invalid {exc}.") from exc
     if not text:
@@ -154,7 +166,11 @@ def _record(segment: dict[str, Any]) -> dict[str, Any]:
         else:
             tokens = _redistribute_in_window(text, start, end)
     return {
-        "id": name, "kind": kind, "start": start, "end": end, "pl_text": text,
+        "id": name,
+        "kind": kind,
+        "start": start,
+        "end": end,
+        "pl_text": text,
         "speaker": str(segment.get("speaker", "speaker_0")),
         "caption_speaker": segment.get("caption_speaker"),
         "tokens": [{"t": t, "s": s, "e": e} for t, s, e in tokens],
@@ -168,7 +184,9 @@ def load_script(path: Path) -> dict[str, Any]:
     return script
 
 
-def caption_records(script: dict[str, Any], *, max_line_chars: int = 67) -> list[dict[str, Any]]:
+def caption_records(
+    script: dict[str, Any], *, max_line_chars: int = 67
+) -> list[dict[str, Any]]:
     """Validate a script and give every translated word a time."""
     records = [_record(segment) for segment in script["segments"]]
     seen = set()
@@ -179,7 +197,9 @@ def caption_records(script: dict[str, Any], *, max_line_chars: int = 67) -> list
     records.sort(key=lambda r: r["start"])
     if script.get("lines"):
         try:
-            records = apply_line_plan(records, script["lines"], max_chars=max_line_chars)
+            records = apply_line_plan(
+                records, script["lines"], max_chars=max_line_chars
+            )
         except ValueError as exc:
             raise MediaError(str(exc)) from exc
     return records

@@ -182,11 +182,18 @@ the selected roots. Use real directories on noatime mounts.
   "exclude_dirs": ["partial", "managed"],
   "roots": {
     "/data/incoming": [
-      {"match": "draft/.*", "skip": true},
-      {"match": "prints/.*[.]png", "label": "File prints",
-       "destination": "/data/art", "caution": "Check attribution first."},
-      {"match": "manuals/.*[.]pdf", "label": "Compare manuals",
-       "compare_only": true}
+      { "match": "draft/.*", "skip": true },
+      {
+        "match": "prints/.*[.]png",
+        "label": "File prints",
+        "destination": "/data/art",
+        "caution": "Check attribution first."
+      },
+      {
+        "match": "manuals/.*[.]pdf",
+        "label": "Compare manuals",
+        "compare_only": true
+      }
     ]
   }
 }

@@ -326,7 +326,9 @@ def test_directory_link_target_edits_invalidate_the_environment(workdir):
     assert devenv.cache_key(tree, INPUTS, "fixture") != before
 
 
-@pytest.mark.parametrize("operation, expected", [("land_queue", "new"), ("exec", "old")])
+@pytest.mark.parametrize(
+    "operation, expected", [("land_queue", "new"), ("exec", "old")]
+)
 def test_queue_resolves_new_gates_after_a_switch(
     tmp_path, monkeypatch, capfd, operation, expected
 ):

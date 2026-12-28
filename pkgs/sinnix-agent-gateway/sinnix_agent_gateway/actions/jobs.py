@@ -406,7 +406,9 @@ def _launch(
     try:
         result = fn(**kwargs)
         if not isinstance(result.get("task_id"), str) or not result["task_id"]:
-            raise ProtocolError("owner_failed", "job owner start response omitted the task ID")
+            raise ProtocolError(
+                "owner_failed", "job owner start response omitted the task ID"
+            )
         return result
     except ProtocolError as exc:
         raise _refusal(exc, identities) from exc

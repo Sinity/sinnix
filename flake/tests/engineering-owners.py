@@ -28,9 +28,7 @@ kind="plain"
 command=["env"]
 inherit=["PATH"]
 """)
-    (root / "config").write_text(
-        json.dumps({"project_roots": [str(checkout)]})
-    )
+    (root / "config").write_text(json.dumps({"project_roots": [str(checkout)]}))
     env = dict(
         os.environ,
         HOME=scratch,

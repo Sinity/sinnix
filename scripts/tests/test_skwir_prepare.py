@@ -31,37 +31,41 @@ class Preparation(unittest.TestCase):
             copy.write_bytes(b"abc")
             name = str(src)
             digest = prep["hashlib"].sha256(b"abc").hexdigest()
-            row = dict(
-                source=name,
-                revision="a",
-                sha256=digest,
-                exceptions="",
-                evidence="",
-                destination="",
-            )
+            row = {
+                "source": name,
+                "revision": "a",
+                "sha256": digest,
+                "exceptions": "",
+                "evidence": "",
+                "destination": "",
+            }
             cache = {
-                name: dict(signature=prep["signature"](src), facts=dict(sha256=digest))
+                name: {"signature": prep["signature"](src), "facts": {"sha256": digest}}
             }
             paths = {
-                name: dict(
-                    indexed=False,
-                    sha256=None,
-                    topic=("news", tmp, "known"),
-                    preservation=("empty at survey time", tmp, "known"),
-                )
+                name: {
+                    "indexed": False,
+                    "sha256": None,
+                    "topic": ("news", tmp, "known"),
+                    "preservation": ("empty at survey time", tmp, "known"),
+                }
             }
             context = prep["context_rows"]
             item = context([row], paths, cache, {})[name]
             self.assertEqual(item["basis"], "Folder rules only")
             self.assertIn("empty folder", item["reason"])
-            paths[str(copy)] = dict(
-                indexed=True, sha256=digest, topic=("history", tmp, "known")
-            )
+            paths[str(copy)] = {
+                "indexed": True,
+                "sha256": digest,
+                "topic": ("history", tmp, "known"),
+            }
             item = context([row], paths, cache, {})[name]
             self.assertEqual(item["reason"], "Different topics")
             self.assertEqual(item["peers"], [str(copy)])
             src.unlink()
-            self.assertEqual(context([row], paths, cache, {})[name]["reason"], "Recheck source")
+            self.assertEqual(
+                context([row], paths, cache, {})[name]["reason"], "Recheck source"
+            )
 
     def test_article_defaults(self):
         parse = prep["article_facts"]
@@ -80,13 +84,19 @@ class Preparation(unittest.TestCase):
                 p = folder / "story.html"
                 p.write_bytes(page)
                 os.utime(p, (1, 1))
-            rule = dict(label="Stories", match=".*[.]html", article=True)
-            plan = dict(roots={tmp: [rule]}, top_level_only=True,
-                        exclude_dirs=[], catalog=str(catalog))
+            rule = {"label": "Stories", "match": ".*[.]html", "article": True}
+            plan = {
+                "roots": {tmp: [rule]},
+                "top_level_only": True,
+                "exclude_dirs": [],
+                "catalog": str(catalog),
+            }
             files, counts, _ = prep["scan"](plan, {}, None)
             (row,) = prep["proposals"](files, counts)
             self.assertEqual(row["action"], "review")
-            self.assertTrue(row["evidence"].startswith("Keep local article in place · "))
+            self.assertTrue(
+                row["evidence"].startswith("Keep local article in place · ")
+            )
             self.assertEqual(row["exceptions"], "")
             rule["caution"] = "Inspect the edition."
             (held,) = prep["proposals"](files, counts)
@@ -151,7 +161,12 @@ class Preparation(unittest.TestCase):
                 p = src / name
                 p.write_text("sample words for private comparison")
                 os.utime(p, (1, 1))
-            rule = dict(bundle="manual", members=2, label="Keep", revisions="manual")
+            rule = {
+                "bundle": "manual",
+                "members": 2,
+                "label": "Keep",
+                "revisions": "manual",
+            }
             config = {
                 "roots": {
                     str(src): [
@@ -182,23 +197,23 @@ class Preparation(unittest.TestCase):
             (root / "hydrus-manifest.json").write_text("not part of this selection")
             alias = root / "old"
             alias.symlink_to(p)
-            asset = dict(
-                id="report",
-                title="Historical report",
-                description="The scope differs from the current edition.",
-                uncertainties=["Check publication date."],
-                location_status="available",
-                current_path=str(p),
-                identity=dict(inode=p.stat().st_ino, size=12, mtime_ns=10**9),
-            )
+            asset = {
+                "id": "report",
+                "title": "Historical report",
+                "description": "The scope differs from the current edition.",
+                "uncertainties": ["Check publication date."],
+                "location_status": "available",
+                "current_path": str(p),
+                "identity": {"inode": p.stat().st_ino, "size": 12, "mtime_ns": 10**9},
+            }
             catalog = root / "catalog.json"
-            rule = dict(match=".*", label="Dated reports")
-            config = dict(
-                catalog=str(catalog),
-                roots={tmp: [rule]},
-                catalog_ids={tmp: ["report"]},
-                exclude_dirs=[],
-            )
+            rule = {"match": ".*", "label": "Dated reports"}
+            config = {
+                "catalog": str(catalog),
+                "roots": {tmp: [rule]},
+                "catalog_ids": {tmp: ["report"]},
+                "exclude_dirs": [],
+            }
 
             def prepare():
                 catalog.write_text(json.dumps({"assets": [asset]}))

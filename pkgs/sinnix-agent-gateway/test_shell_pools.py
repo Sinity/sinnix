@@ -1,7 +1,6 @@
 """Where shell.run places a command: direct sessions and host controls are independent."""
 
 import pytest
-
 from sinnix_agent_gateway import shell_pools
 
 

@@ -936,17 +936,21 @@ slice-and-dice layout, then paste the fragment into the report's `<svg>`:
 
 ```python
 # rows: big items get the top band sized by their share; the tail shares the bottom band.
-data=[(name, value, files), ...]           # sorted desc, measured
-W,H=960,300; total=sum(v for _,v,_ in data)
-row1, row2 = data[:7], data[7:]            # split so top row labels stay readable
-s1=sum(v for _,v,_ in row1); h1=H*s1/total
-x=0
-for name,v,f in row1:
-    w=W*v/s1
-    emit(f'<g><rect x="{x:.1f}" y="0" width="{w:.1f}" height="{h1:.1f}" '
-         f'fill="var(--e2)" opacity=".28" stroke="var(--panel)" stroke-width="2"/>'
-         f'<text ...>{name}</text><title>{name}: {v:,} lines, {f} files</title></g>')
-    x+=w
+data = [(name, value, files), ...]  # sorted desc, measured
+W, H = 960, 300
+total = sum(v for _, v, _ in data)
+row1, row2 = data[:7], data[7:]  # split so top row labels stay readable
+s1 = sum(v for _, v, _ in row1)
+h1 = H * s1 / total
+x = 0
+for name, v, f in row1:
+    w = W * v / s1
+    emit(
+        f'<g><rect x="{x:.1f}" y="0" width="{w:.1f}" height="{h1:.1f}" '
+        f'fill="var(--e2)" opacity=".28" stroke="var(--panel)" stroke-width="2"/>'
+        f"<text ...>{name}</text><title>{name}: {v:,} lines, {f} files</title></g>"
+    )
+    x += w
 # same loop for row2 at y=h1, height H-h1; label only when w>52, abbreviate when w>34
 ```
 

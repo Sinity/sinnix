@@ -246,9 +246,7 @@ def run(config, project, expected, directory):
 
 def check(config, args):
     try:
-        project, expected = identity(
-            config, args.project, args.commit, args.base
-        )
+        project, expected = identity(config, args.project, args.commit, args.base)
         directory = config.state_dir / "gates" / project.project_id / args.commit
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         key = signing_key(config.state_dir / "signing")

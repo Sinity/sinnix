@@ -127,7 +127,9 @@ with tempfile.TemporaryDirectory() as directory:
     with sqlite3.connect(after) as db:
         db.execute("CREATE TABLE query(hash TEXT PRIMARY KEY, text TEXT)")
         db.execute("INSERT INTO query VALUES ('a', 'first'), ('b', 'second')")
-        db.execute("CREATE TABLE query_before_text(hash TEXT PRIMARY KEY, definition BLOB)")
+        db.execute(
+            "CREATE TABLE query_before_text(hash TEXT PRIMARY KEY, definition BLOB)"
+        )
         db.execute("INSERT INTO query_before_text VALUES ('a', x'01'), ('b', x'02')")
     assert not losses(before, after)
     with sqlite3.connect(after) as db:
@@ -153,8 +155,12 @@ with tempfile.TemporaryDirectory() as directory:
         db.execute("""UPDATE meta SET value='{"index_instance":"new","space":"s","text":1}'
                       WHERE key='filled'""")
     assert not losses(before, after)
-    for value in ('{"index_instance":"old","space":"s","text":1}',
-                  '{"index_instance":"new","space":"other","text":1}', '{}', 'bad'):
+    for value in (
+        '{"index_instance":"old","space":"s","text":1}',
+        '{"index_instance":"new","space":"other","text":1}',
+        "{}",
+        "bad",
+    ):
         with sqlite3.connect(after) as db:
             db.execute("UPDATE meta SET value=? WHERE key='filled'", (value,))
         assert losses(before, after) == ["vectors.db: 1 changed values of meta.value"]

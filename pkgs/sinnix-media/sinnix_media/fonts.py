@@ -1,8 +1,9 @@
 """Fit translated text into a box on the frame, measured in the caption font."""
+
 from __future__ import annotations
 
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 from .errors import MediaError
 
@@ -13,8 +14,12 @@ MIN_BOX_FONT_SIZE = 16
 
 def _font_file(family: str) -> str | None:
     try:
-        proc = subprocess.run(["fc-match", "-f", "%{file}", family],
-                              check=True, capture_output=True, text=True)
+        proc = subprocess.run(
+            ["fc-match", "-f", "%{file}", family],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     except (OSError, subprocess.CalledProcessError):
         return None
     return proc.stdout.strip() or None
@@ -23,14 +28,20 @@ def _font_file(family: str) -> str | None:
 def require_font(family: str) -> Path:
     """The file for a family. A silent substitute would change every width."""
     try:
-        found = subprocess.run(["fc-match", "-f", "%{family}\n%{file}", f"{family}:bold"],
-                               check=True, capture_output=True, text=True).stdout.splitlines()
+        found = subprocess.run(
+            ["fc-match", "-f", "%{family}\n%{file}", f"{family}:bold"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
     except (OSError, subprocess.CalledProcessError) as exc:
         raise MediaError(f"Cannot look up the font {family}.") from exc
     names = [n.strip().casefold() for n in found[0].split(",")] if found else []
     if family.casefold() not in names or len(found) < 2:
-        raise MediaError(f"The font {family} is not installed. The system would use "
-                         f"{found[0] if found else 'another one'} instead.")
+        raise MediaError(
+            f"The font {family} is not installed. The system would use "
+            f"{found[0] if found else 'another one'} instead."
+        )
     return Path(found[1])
 
 
@@ -40,8 +51,12 @@ def text_width(text: str, font: Path, size: int) -> float:
 
     face = ImageFont.truetype(str(font), 200)
     try:
-        face.set_variation_by_axes([700 if axis["name"] in (b"Weight", "Weight") else axis["default"]
-                                    for axis in face.get_variation_axes()])
+        face.set_variation_by_axes(
+            [
+                700 if axis["name"] in (b"Weight", "Weight") else axis["default"]
+                for axis in face.get_variation_axes()
+            ]
+        )
     except OSError:
         pass  # A static bold file already has its final widths.
     return face.getlength(text) * size / sum(face.getmetrics())
@@ -72,8 +87,7 @@ def fit_box_text(
         return MIN_BOX_FONT_SIZE, [""]
 
     def wrap(size: int) -> list[str] | None:
-        font = (ImageFont.truetype(path, size) if path
-                else ImageFont.load_default(size))
+        font = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
         lines: list[str] = []
         for words in paragraphs:
             current = ""

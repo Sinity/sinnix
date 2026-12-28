@@ -71,10 +71,13 @@ def _screencopy_stall_context(read_json, compositor: int | None) -> str:
     if monitors is None:
         outputs = f"query failed after {elapsed:.1f}s"
     else:
-        outputs = " ".join(
-            f"{m.get('name')}:dpms={m.get('dpmsStatus')},disabled={m.get('disabled')}"
-            for m in monitors
-        ) or "none"
+        outputs = (
+            " ".join(
+                f"{m.get('name')}:dpms={m.get('dpmsStatus')},disabled={m.get('disabled')}"
+                for m in monitors
+            )
+            or "none"
+        )
     return f"compositor {compositor_wait}; outputs {outputs}"
 
 
@@ -220,10 +223,12 @@ def run(args: argparse.Namespace) -> int:
         )
         if png_bytes is None:
             if grim_error and grim_error.startswith(capture.TIMEOUT_REASON):
-                grim_error += f"; {_screencopy_stall_context(
-                    read_json,
-                    hypr.compositor_pid(args.runtime_dir, args.instance_signature),
-                )}"
+                grim_error += f"; {
+                    _screencopy_stall_context(
+                        read_json,
+                        hypr.compositor_pid(args.runtime_dir, args.instance_signature),
+                    )
+                }"
             print(
                 f"sinnix-capture-screen: grim capture failed (trigger={trigger} "
                 f"monitor={monitor_name} geometry={grim_geometry}): {grim_error}",

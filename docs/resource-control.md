@@ -26,29 +26,29 @@ An incident without an end row was cut off by a reboot or a collector restart.
 last 30 seconds in memory. It writes them, and starts detailed samples, when
 one of these holds:
 
-| Reason | Condition |
-| --- | --- |
+| Reason         | Condition                                                          |
+| -------------- | ------------------------------------------------------------------ |
 | `memory_stall` | All tasks were stalled on memory for 30 % of the last five samples |
-| `exhausted` | Under 5 % of RAM available and under 5 % of swap free |
-| `oom_kill` | The kernel killed a process, in any cgroup |
-| `desktop` | The compositor took a second or longer to answer |
+| `exhausted`    | Under 5 % of RAM available and under 5 % of swap free              |
+| `oom_kill`     | The kernel killed a process, in any cgroup                         |
+| `desktop`      | The compositor took a second or longer to answer                   |
 
 Samples come every second for a minute after each new reason, then every five
 seconds, until 30 seconds pass without a reason. The recorder only observes:
 it changes no limit and stops nothing.
 
-| Field | Meaning |
-| --- | --- |
-| `stall_pct` | Share of this sample's time spent stalled, from the PSI totals |
-| `avail_mib`, `free_mib`, `active_file_mib`, `inactive_file_mib` | Available memory estimates what could be reclaimed as well as what is free. Active files may have to be read again |
-| `zram_orig_mb`, `zram_mem_used_mb` | Logical MiB stored and physical MiB allocated, including overhead. The timeline shows the latter as zRAM |
-| `in_mib_s`, `out_mib_s` | Swap traffic in MiB/s over the actual interval. A large quiet swap differs from a hot working set being reread |
-| `vm`, `direct_efficiency` | Counter changes. Efficiency is pages reclaimed per page scanned by stalled allocations; null means no such scan |
-| `leaves` | The eight largest cgroups without children and up to six fast-growing ones: RAM, swap, `anon`, `file`, `shmem`, growth over `growth_s`, stalls over `over_s` |
-| `oom`, `gone` | Groups with new OOM events, and groups of 256 MiB or more that ended |
-| `dev_shm` | Every 30 seconds: occupancy and the largest objects by kind, user and unit |
-| `desktop_ms` | Longest wait for the compositor since the last sample; null means it was not asked or not reachable |
-| `late_ms` | How late the recorder itself ran, which can also explain a slow answer |
+| Field                                                           | Meaning                                                                                                                                                      |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `stall_pct`                                                     | Share of this sample's time spent stalled, from the PSI totals                                                                                               |
+| `avail_mib`, `free_mib`, `active_file_mib`, `inactive_file_mib` | Available memory estimates what could be reclaimed as well as what is free. Active files may have to be read again                                           |
+| `zram_orig_mb`, `zram_mem_used_mb`                              | Logical MiB stored and physical MiB allocated, including overhead. The timeline shows the latter as zRAM                                                     |
+| `in_mib_s`, `out_mib_s`                                         | Swap traffic in MiB/s over the actual interval. A large quiet swap differs from a hot working set being reread                                               |
+| `vm`, `direct_efficiency`                                       | Counter changes. Efficiency is pages reclaimed per page scanned by stalled allocations; null means no such scan                                              |
+| `leaves`                                                        | The eight largest cgroups without children and up to six fast-growing ones: RAM, swap, `anon`, `file`, `shmem`, growth over `growth_s`, stalls over `over_s` |
+| `oom`, `gone`                                                   | Groups with new OOM events, and groups of 256 MiB or more that ended                                                                                         |
+| `dev_shm`                                                       | Every 30 seconds: occupancy and the largest objects by kind, user and unit                                                                                   |
+| `desktop_ms`                                                    | Longest wait for the compositor since the last sample; null means it was not asked or not reachable                                                          |
+| `late_ms`                                                       | How late the recorder itself ran, which can also explain a slow answer                                                                                       |
 
 A null growth or stall means that there was no earlier reading. A group that
 starts and ends between two scans leaves only its kill, reported at its parent
@@ -94,10 +94,10 @@ The existing SQLite segment lifecycle covers `fragmentation_sample`.
 Use `observed_at`, `host`, `boot_id`, `kind` and the JSON column `data`.
 Earlier segments may lack this table.
 
-| Kind | Contents |
-| --- | --- |
-| `sample` | `buddy` counts indexed by order and `window` triples of polls, minimum and empty polls per node and zone. Cumulative VM counters, pressure, THP policy and zram original, compressed and allocated bytes. |
-| `detail` | Once per minute, migration types and free lists, fragmentation indexes where available, largest slab caches and positive allocation growth since the previous observation. |
+| Kind       | Contents                                                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sample`   | `buddy` counts indexed by order and `window` triples of polls, minimum and empty polls per node and zone. Cumulative VM counters, pressure, THP policy and zram original, compressed and allocated bytes.     |
+| `detail`   | Once per minute, migration types and free lists, fragmentation indexes where available, largest slab caches and positive allocation growth since the previous observation.                                    |
 | `incident` | Simultaneous zone counts at the trigger and one second of allocation, reclaim, wakeup, migration and compaction events, followed by a physical sample of up to 256 aligned 512-page regions in Normal memory. |
 
 An incident starts when a Normal zone has eight or fewer eligible blocks,

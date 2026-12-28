@@ -2,12 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess as sp
 import sys
 import time
 import uuid
+from pathlib import Path
 
 _, config, size, *command = sys.argv
 c = json.loads(Path(config).read_text())
@@ -22,9 +22,12 @@ if "DBUS_SESSION_BUS_ADDRESS" not in os.environ:
         f"lab:x:{os.getuid()}:{os.getgid()}::{home}:/bin/bash\n"
     )
     Path("/etc/group").write_text(f"lab:x:{os.getgid()}:\n")
-    for key, sub in dict(
-        CONFIG=".config", DATA=".local/share", CACHE=".cache", STATE=".local/state"
-    ).items():
+    for key, sub in {
+        "CONFIG": ".config",
+        "DATA": ".local/share",
+        "CACHE": ".cache",
+        "STATE": ".local/state",
+    }.items():
         (home / sub).mkdir(parents=True)
         os.environ[f"XDG_{key}_HOME"] = str(home / sub)
     os.environ.update(

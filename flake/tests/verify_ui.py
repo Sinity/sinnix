@@ -2,13 +2,13 @@
 
 import argparse
 import concurrent.futures
-from pathlib import Path
 import select
 import signal
 import subprocess as sp
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("target", choices=["source", "installed", "decisions"])
@@ -131,7 +131,11 @@ until noctalia msg panel-open sinity/sinnix-bar:overview >/dev/null 2>&1; do kil
 """,
             )
             for page, point, words in [
-                ("overview", None, ["Blocked", "measurement", "Watch", "NVMe", "elapsed"]),
+                (
+                    "overview",
+                    None,
+                    ["Blocked", "measurement", "Watch", "NVMe", "elapsed"],
+                ),
                 ("owners", (1700, 1380), ["24 owners", "Blocked", "Watch"]),
                 ("last", (2330, 1451), ["worker-23", "Watch"]),
                 ("runs", (1855, 1380), ["active/running", "active/exited", "Journal"]),

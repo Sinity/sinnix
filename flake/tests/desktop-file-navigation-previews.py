@@ -77,19 +77,34 @@ for mime, name, duration in [
         output = pathlib.Path(tmp, "thumbnail.png")
         subprocess.run(
             [
-                "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-                f"testsrc2=size=320x180:duration={duration}", "-c:v", "mpeg4", str(source),
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"testsrc2=size=320x180:duration={duration}",
+                "-c:v",
+                "mpeg4",
+                str(source),
             ],
             check=True,
         )
-        entry = next(fields for _, fields in entries if mime in fields["MimeType"].split(";"))
+        entry = next(
+            fields for _, fields in entries if mime in fields["MimeType"].split(";")
+        )
         argv = [
-            token.replace("%i", str(source)).replace("%o", str(output)).replace("%s", "256")
+            token.replace("%i", str(source))
+            .replace("%o", str(output))
+            .replace("%s", "256")
             for token in entry["Exec"].split()
         ]
         subprocess.run(argv, check=True, timeout=10)
         png = output.read_bytes()
-        if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (256, 144):
+        if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (
+            256,
+            144,
+        ):
             failures.append(f"{name}: expected a 256×144 PNG from {mime}")
         else:
             print(f"ok {name} -> 256×144 PNG")

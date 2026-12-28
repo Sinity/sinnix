@@ -253,7 +253,7 @@ functions. Waiting never cancels a job; queue cleanup keeps its input and output
 | `job get \| logs \| result \| cancel \| retry \| wait <id>`                                                            | one job by pueue task ID, with optional `--job-id` checked against that row; `--attempt` selects a retry; `logs`/`result` page with `--offset`/`--limit`                                                                                                                                             |
 | `job clean <id> \| --all-terminal`                                                                                     | remove terminal entries; `--all-terminal` removes only jobs finished more than 24 hours ago; `--archive-records` then archives old records                                                                                                                                                           |
 | `worktree clean [p] (--path P \| --all) [--checkout-only] [--idle-days N]`                                             | retire published worktrees, or release explicit checkouts and their caches while keeping their branches                                                                                                                                                                                              |
-| `worktree build-output [--root D] [--expire-idle-days N] [--apply]`                                                    | what each checkout's build output occupies and when it was last used; `--expire-idle-days N` removes it for checkouts that are not live (a dry run without `--apply`)                                                                                                                |
+| `worktree build-output [--root D] [--expire-idle-days N] [--apply]`                                                    | what each checkout's build output occupies and when it was last used; `--expire-idle-days N` removes it for checkouts that are not live (a dry run without `--apply`)                                                                                                                                |
 | `view [p]`                                                                                                             | queue groups, recent failures, active jobs and ready tasks                                                                                                                                                                                                                                           |
 | `events tail [--lines N] [--follow] [--project p]`                                                                     | the event log (`/realm/state/agentctl/events.jsonl`)                                                                                                                                                                                                                                                 |
 | `pools apply`                                                                                                          | write the declared pool widths into the running pueued                                                                                                                                                                                                                                               |
@@ -872,15 +872,15 @@ An answer that already gave the cause needs no second read, so compare
 `cause_returned_inline` with `neither_returned_nor_read`, not only
 `read_evidence`. `use` has these values:
 
-| Value | Meaning |
-| --- | --- |
-| `read` | the job's own session named that run in `devloop`, `why` or `history` within the horizon |
-| `read_failed` | it tried, and every attempt is known to have failed |
-| `log_only` | it read only the job log |
-| `untargeted` | it read evidence without a literal run, job or task |
-| `none` | its transcript was read past the horizon and shows nothing |
-| `open` | the horizon has not passed |
-| `unknown` | no session is recorded, or its transcript is not imported that far |
+| Value         | Meaning                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------- |
+| `read`        | the job's own session named that run in `devloop`, `why` or `history` within the horizon |
+| `read_failed` | it tried, and every attempt is known to have failed                                      |
+| `log_only`    | it read only the job log                                                                 |
+| `untargeted`  | it read evidence without a literal run, job or task                                      |
+| `none`        | its transcript was read past the horizon and shows nothing                               |
+| `open`        | the horizon has not passed                                                               |
+| `unknown`     | no session is recorded, or its transcript is not imported that far                       |
 
 Shares cover only jobs whose `window` is `complete`: the horizon has passed and
 the transcript reaches its end. A read shows at once but its absence only after

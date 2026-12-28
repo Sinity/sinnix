@@ -85,7 +85,11 @@ def processes() -> list[tuple[bytes | None, Path | None]]:
                 continue
             environ = (entry / "environ").read_bytes().split(b"\0")
             session = next(
-                (v[len(SESSION_VARIABLE):] for v in environ if v.startswith(SESSION_VARIABLE)),
+                (
+                    v[len(SESSION_VARIABLE) :]
+                    for v in environ
+                    if v.startswith(SESSION_VARIABLE)
+                ),
                 None,
             )
             cwd = Path(os.readlink(entry / "cwd"))

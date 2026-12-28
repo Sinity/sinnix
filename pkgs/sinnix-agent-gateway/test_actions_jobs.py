@@ -878,19 +878,31 @@ def test_admission_wait_reaches_shell_and_queue_views(tmp_path, monkeypatch):
     monkeypatch.setenv("PUEUE_ID", "44")
     path = runtime.jobs.config.inputs_dir / "fixture-shell-42.json"
     task = pueue.Task(
-        task_id=42, label="fixture:shell", group="disposable", status="Running",
-        result=None, exit_code=None, path=str(tmp_path), dependencies=(),
-        command=f"agentctl-run {path}", started_at="2026-01-01T00:00:00+00:00",
+        task_id=42,
+        label="fixture:shell",
+        group="disposable",
+        status="Running",
+        result=None,
+        exit_code=None,
+        path=str(tmp_path),
+        dependencies=(),
+        command=f"agentctl-run {path}",
+        started_at="2026-01-01T00:00:00+00:00",
     )
     monkeypatch.setattr(pueue, "task", lambda _: task)
-    monkeypatch.setattr(pueue, "live", lambda: pueue.Status({42: task}, {"disposable": {}}))
+    monkeypatch.setattr(
+        pueue, "live", lambda: pueue.Status({42: task}, {"disposable": {}})
+    )
     request = jobs.GetInput(target={"task_id": 42})
-    with exclusion.waiting_state(path) as waiting, exclusion.held(
-        "exclusive", cancelled=lambda: False, announce=lambda _: None
+    with (
+        exclusion.waiting_state(path) as waiting,
+        exclusion.held("exclusive", cancelled=lambda: False, announce=lambda _: None),
     ):
         waiting.set(exclusion.MEASUREMENT_WAIT)
         row = job_queries.job_view(task)
-        result = jobs._shell_result({**job_payload(row), **queue_fields(runtime.jobs.config, row)})
+        result = jobs._shell_result(
+            {**job_payload(row), **queue_fields(runtime.jobs.config, row)}
+        )
         assert result.outcome == "queued" and result.continuation.task_id == 42
         assert result.state.waiting_for == "waiting for measurement #44"
         assert result.queue.reason == "waiting"

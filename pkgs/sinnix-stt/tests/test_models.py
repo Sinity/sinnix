@@ -13,7 +13,9 @@ import pytest
 def stt(tmp_path, monkeypatch):
     path = Path(__file__).resolve().parents[3] / "scripts" / "sinnix-stt"
     loader = importlib.machinery.SourceFileLoader("sinnix_stt_models_test", str(path))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    module = importlib.util.module_from_spec(
+        importlib.util.spec_from_loader(loader.name, loader)
+    )
     loader.exec_module(module)
     source = tmp_path / "upstream"
     source.write_bytes(b"pinned weights")

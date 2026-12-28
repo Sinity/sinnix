@@ -140,7 +140,15 @@ def span(value: float) -> str:
 
 # Phases whose output says what went wrong.
 FAILED_PHASES = frozenset(
-    {"failed", "timeout", "out-of-memory", "vanished", "refused", "launch-failed", "incomplete"}
+    {
+        "failed",
+        "timeout",
+        "out-of-memory",
+        "vanished",
+        "refused",
+        "launch-failed",
+        "incomplete",
+    }
 )
 
 
@@ -151,7 +159,10 @@ def _time_split(job: Mapping[str, Any]) -> str:
     outcome = job.get("outcome")
     if not isinstance(outcome, Mapping):
         return ""
-    queued_at, started_at = parse_stamp(job.get("enqueued_at")), parse_stamp(job.get("started_at"))
+    queued_at, started_at = (
+        parse_stamp(job.get("enqueued_at")),
+        parse_stamp(job.get("started_at")),
+    )
     queued = (started_at - queued_at).total_seconds() if queued_at and started_at else 0
     waited = outcome.get("admission_seconds") or 0
     ran = outcome.get("duration_seconds")

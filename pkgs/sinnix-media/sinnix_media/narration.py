@@ -1,11 +1,12 @@
 """Place independently synthesized speech phrases on the source clock."""
+
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from math import ceil, inf, isfinite
 from pathlib import Path
-import subprocess
 
 import numpy as np
 
@@ -59,7 +60,9 @@ class _Window:
 def _trim_edges(take: NarrationTake, sample_rate: int) -> np.ndarray:
     audio = np.asarray(take.audio, dtype=np.float32)
     if audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
-        raise ValueError(f"Narration take {take.id!r} requires finite, nonempty mono audio")
+        raise ValueError(
+            f"Narration take {take.id!r} requires finite, nonempty mono audio"
+        )
     block = max(1, round(sample_rate * 0.010))
     padded = np.pad(audio.astype(np.float64), (0, -audio.size % block))
     rms = np.sqrt(np.mean(padded.reshape(-1, block) ** 2, axis=1))
@@ -84,7 +87,7 @@ def spoken_end(audio: np.ndarray, sample_rate: int) -> int | None:
     count = len(audio) // block
     if count < 50:
         return None
-    level = np.abs(audio[:count * block]).reshape(count, block).max(axis=1)
+    level = np.abs(audio[: count * block]).reshape(count, block).max(axis=1)
     active = np.flatnonzero(level > max(float(level.max()) * 0.045, 0.015))
     gaps = np.flatnonzero(np.diff(active) >= 25)
     if not len(gaps):
@@ -144,7 +147,7 @@ def _congested_spans(group: Sequence[_Window], speed: float) -> list[Sequence[_W
         if available > window.latest_start or end > window.deadline:
             # A long line can block several later ones. Emit the first
             # conflict then continue from the affected line's right edge.
-            spans.append(group[blocking_start:index + 1])
+            spans.append(group[blocking_start : index + 1])
             available = 0
             continue
         available = end + window.pause_after
@@ -167,9 +170,15 @@ def plan_narration(
     accelerating. If a group cannot fit, its problematic phrase IDs are
     reported for rewriting or resynthesis and the plan cannot be rendered.
     """
-    if (not all(isfinite(v) for v in (duration_s, max_speed, max_shift_s, min_pause_s))
-            or duration_s <= 0 or max_speed < 1 or max_shift_s < 0 or min_pause_s < 0
-            or not isinstance(sample_rate, int) or sample_rate <= 0):
+    if (
+        not all(isfinite(v) for v in (duration_s, max_speed, max_shift_s, min_pause_s))
+        or duration_s <= 0
+        or max_speed < 1
+        or max_shift_s < 0
+        or min_pause_s < 0
+        or not isinstance(sample_rate, int)
+        or sample_rate <= 0
+    ):
         raise ValueError("Invalid narration timing parameters")
     duration = round(duration_s * sample_rate)
     if duration <= 0:
@@ -181,11 +190,19 @@ def plan_narration(
     groups: list[list[_Window]] = [windows]
     ids: set[int | str] = set()
     previous_start = -1.0
-    starts = [round(take.start * sample_rate) if isfinite(take.start) else 0 for take in takes]
+    starts = [
+        round(take.start * sample_rate) if isfinite(take.start) else 0 for take in takes
+    ]
     for index, take in enumerate(takes):
-        if (not isfinite(take.start) or not isfinite(take.end)
-                or not 0 <= take.start < take.end <= duration_s or take.start < previous_start):
-            raise ValueError(f"Narration take {take.id!r} has invalid or unordered anchors")
+        if (
+            not isfinite(take.start)
+            or not isfinite(take.end)
+            or not 0 <= take.start < take.end <= duration_s
+            or take.start < previous_start
+        ):
+            raise ValueError(
+                f"Narration take {take.id!r} has invalid or unordered anchors"
+            )
         if take.id in ids:
             raise ValueError(f"Duplicate narration take ID {take.id!r}")
         ids.add(take.id)
@@ -193,11 +210,17 @@ def plan_narration(
         start = starts[index]
         end = round(take.end * sample_rate)
         gap = starts[index + 1] - end if index + 1 < len(takes) else 0
-        windows.append(_Window(
-            take.id, start, max(0, start - shift), min(duration, start + shift),
-            min(duration, end + shift), max(pause, gap - 2 * shift),
-            _trim_edges(take, sample_rate),
-        ))
+        windows.append(
+            _Window(
+                take.id,
+                start,
+                max(0, start - shift),
+                min(duration, start + shift),
+                min(duration, end + shift),
+                max(pause, gap - 2 * shift),
+                _trim_edges(take, sample_rate),
+            )
+        )
         if gap >= pause + 2 * shift:
             windows = []
             groups.append(windows)
@@ -210,9 +233,12 @@ def plan_narration(
             continue
         if _latest_starts(group, max_speed) is None:
             for span in _congested_spans(group, max_speed):
-                problems.append(NarrationProblem(
-                    tuple(window.id for window in span), _required_speed(span, max_speed),
-                ))
+                problems.append(
+                    NarrationProblem(
+                        tuple(window.id for window in span),
+                        _required_speed(span, max_speed),
+                    )
+                )
             continue
 
         speed = _required_speed(group, max_speed)
@@ -220,30 +246,58 @@ def plan_narration(
         assert latest is not None
         available = 0
         for index, window in enumerate(group):
-            start = max(window.earliest_start, available, min(window.anchor, latest[index]))
+            start = max(
+                window.earliest_start, available, min(window.anchor, latest[index])
+            )
             deadline = window.deadline
             if index + 1 < len(group):
                 deadline = min(deadline, latest[index + 1] - window.pause_after)
             length = min(len(window.audio), deadline - start)
-            placements.append(NarrationPlacement(
-                window.id, start / sample_rate, (start + length) / sample_rate,
-                len(window.audio) / length, len(window.audio) / sample_rate,
-            ))
+            placements.append(
+                NarrationPlacement(
+                    window.id,
+                    start / sample_rate,
+                    (start + length) / sample_rate,
+                    len(window.audio) / length,
+                    len(window.audio) / sample_rate,
+                )
+            )
             audio.append(window.audio)
             available = start + length + window.pause_after
 
-    return NarrationPlan(sample_rate, duration_s, tuple(placements), tuple(problems), tuple(audio))
+    return NarrationPlan(
+        sample_rate, duration_s, tuple(placements), tuple(problems), tuple(audio)
+    )
 
 
 def _speed_up(audio: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
     # Rubber Band's tempo option changes duration while preserving pitch. The
     # raw float pipe keeps headroom and leaves no per-phrase temporary files.
     result = subprocess.run(
-        ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-         "-f", "f32le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0",
-         "-af", f"rubberband=tempo={speed:.10f}", "-f", "f32le", "pipe:1"],
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "f32le",
+            "-ar",
+            str(sample_rate),
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-af",
+            f"rubberband=tempo={speed:.10f}",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ],
         input=audio.astype("<f4", copy=False).tobytes(),
-        capture_output=True, check=True, timeout=30,
+        capture_output=True,
+        check=True,
+        timeout=30,
     )
     return np.frombuffer(result.stdout, dtype="<f4")
 
@@ -251,8 +305,9 @@ def _speed_up(audio: np.ndarray, sample_rate: int, speed: float) -> np.ndarray:
 def render_narration(plan: NarrationPlan) -> np.ndarray:
     """Render a complete mono narration track, failing before mixing an infeasible plan."""
     if plan.problems:
-        details = ", ".join(f"{item.ids!r} needs {item.required_speed:.2f}x"
-                            for item in plan.problems)
+        details = ", ".join(
+            f"{item.ids!r} needs {item.required_speed:.2f}x" for item in plan.problems
+        )
         raise ValueError(f"Narration does not fit: {details}")
 
     sample_rate = plan.sample_rate
@@ -269,18 +324,22 @@ def render_narration(plan: NarrationPlan) -> np.ndarray:
                     f"Cannot shorten narration take {placement.id!r} with FFmpeg rubberband"
                 ) from exc
             if not audio.size or not np.isfinite(audio).all():
-                raise RuntimeError(f"Tempo filter returned invalid audio for {placement.id!r}")
+                raise RuntimeError(
+                    f"Tempo filter returned invalid audio for {placement.id!r}"
+                )
             if len(audio) > size:
                 # The filter can differ by a few samples after flushing. Cut
                 # inaudible rounding residue only, never an audible word tail.
                 residue = np.abs(audio[size:]).max()
                 if residue > np.abs(audio).max() * 0.005:
-                    raise RuntimeError(f"Tempo filter exceeded the slot for {placement.id!r}")
+                    raise RuntimeError(
+                        f"Tempo filter exceeded the slot for {placement.id!r}"
+                    )
                 audio = audio[:size]
         else:
             audio = source
 
-        copied = output[start:start + len(audio)]
+        copied = output[start : start + len(audio)]
         copied[:] = audio
         fade = min(round(sample_rate * 0.003), len(copied) // 2)
         if fade:
@@ -308,6 +367,7 @@ def plan_recordings(
     Apply one gain per take from its active speech, never from soundtrack peaks.
     """
     import json
+
     import soundfile as sf
 
     rows = json.loads(script.read_text(encoding="utf-8"))
@@ -334,9 +394,11 @@ def plan_recordings(
             length = len(mono) / sample_rate
             first, last = float(row.get("from", 0)), float(row.get("to", length))
             if not 0 <= first < last <= length + 0.01:
-                raise ValueError(f"The kept part {first}-{last} s is outside the {length:.2f} s take")
+                raise ValueError(
+                    f"The kept part {first}-{last} s is outside the {length:.2f} s take"
+                )
             whole = len(mono)
-            mono = mono[round(first * sample_rate):round(last * sample_rate)]
+            mono = mono[round(first * sample_rate) : round(last * sample_rate)]
             if not mono.size or not np.isfinite(mono).all() or not mono.any():
                 raise ValueError("Empty, invalid or silent recording")
             ending = spoken_end(mono, sample_rate) if row.get("trim", True) else None
@@ -362,6 +424,12 @@ def plan_recordings(
         except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
             raise ValueError(f"Recording {index} in {script}: {exc}") from exc
     assert sample_rate is not None
-    plan = plan_narration(takes, duration_s, sample_rate=sample_rate, max_speed=max_speed,
-                          max_shift_s=max_shift_s, min_pause_s=min_pause_s)
+    plan = plan_narration(
+        takes,
+        duration_s,
+        sample_rate=sample_rate,
+        max_speed=max_speed,
+        max_shift_s=max_shift_s,
+        min_pause_s=min_pause_s,
+    )
     return replace(plan, trimmed=tuple(trimmed))

@@ -447,9 +447,7 @@ class Runtime:
         load = shown.get("LoadState")
         active = shown.get("ActiveState")
         if not load or not active:
-            raise ProtocolError(
-                "unavailable", "systemctl show returned no unit state"
-            )
+            raise ProtocolError("unavailable", "systemctl show returned no unit state")
         return {
             "unit": unit,
             "manager": manager,

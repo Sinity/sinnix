@@ -4,19 +4,19 @@ Most local AI backends use on-demand socket activation. Caddy checks Host and br
 
 ## Service map
 
-| Capability             | Proxy             | Main command or model                                                                                                                     | Lifecycle                        | Resource notes                                       |
-| ---------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
-| Ollama text and vision | `127.0.0.1:11434` | `local-chat`, `local-qwen3-vl-abliterated-8b`                                                                                             | on demand                        | CUDA, one GPU inference occupant                     |
-| LiteLLM gateway        | `127.0.0.1:4000`  | OpenAI `/v1/chat/completions` and Anthropic `/v1/messages`                                                                                | on demand                        | translates agent clients to local backends           |
-| Muse Glimmer           | `127.0.0.1:8083`  | direct llama.cpp model `muse-glimmer` (abliterated Q4_K_M)                                                                                | on demand, 15 minute idle window | CUDA plus CPU/RAM hybrid, one GPU inference occupant |
-| Qwen VRAM profile      | `127.0.0.1:8085`  | direct llama.cpp fully resident Qwen profile                                                                                              | on demand, 15 minute idle window | CUDA, one GPU inference occupant                     |
-| Open WebUI             | `127.0.0.1:8080`  | browser chat over Ollama and LiteLLM                                                                                                      | on demand, 10 min idle           | an open tab keeps it running                         |
-| llama.cpp reranker     | `127.0.0.1:8081`  | `sinnix ai rerank`                                                                                                                        | on demand                        | CPU resident by policy, outside GPU admission        |
-| llama.cpp embeddings   | `127.0.0.1:8082`  | `/v1/embeddings`, the Ollama embedding model's weights                                                                                    | on demand                        | CPU, outside GPU admission                           |
-| Speech to text         | `127.0.0.1:8090`  | `/v1/audio/transcriptions` or `sinnix stt`                                                                                                | on demand                        | Parakeet CPU service                                 |
-| Kokoro TTS             | `127.0.0.1:8890`  | `/v1/audio/speech`                                                                                                                        | on demand                        | CPU service                                          |
-| OpenedAI Speech        | `127.0.0.1:8000`  | `/v1/audio/speech`                                                                                                                        | on demand                        | container, GPU admission                             |
-| ComfyUI                | `127.0.0.1:8188`  | browser and ComfyUI API                                                                                                                   | on demand                        | container, GPU admission                             |
+| Capability             | Proxy             | Main command or model                                      | Lifecycle                        | Resource notes                                       |
+| ---------------------- | ----------------- | ---------------------------------------------------------- | -------------------------------- | ---------------------------------------------------- |
+| Ollama text and vision | `127.0.0.1:11434` | `local-chat`, `local-qwen3-vl-abliterated-8b`              | on demand                        | CUDA, one GPU inference occupant                     |
+| LiteLLM gateway        | `127.0.0.1:4000`  | OpenAI `/v1/chat/completions` and Anthropic `/v1/messages` | on demand                        | translates agent clients to local backends           |
+| Muse Glimmer           | `127.0.0.1:8083`  | direct llama.cpp model `muse-glimmer` (abliterated Q4_K_M) | on demand, 15 minute idle window | CUDA plus CPU/RAM hybrid, one GPU inference occupant |
+| Qwen VRAM profile      | `127.0.0.1:8085`  | direct llama.cpp fully resident Qwen profile               | on demand, 15 minute idle window | CUDA, one GPU inference occupant                     |
+| Open WebUI             | `127.0.0.1:8080`  | browser chat over Ollama and LiteLLM                       | on demand, 10 min idle           | an open tab keeps it running                         |
+| llama.cpp reranker     | `127.0.0.1:8081`  | `sinnix ai rerank`                                         | on demand                        | CPU resident by policy, outside GPU admission        |
+| llama.cpp embeddings   | `127.0.0.1:8082`  | `/v1/embeddings`, the Ollama embedding model's weights     | on demand                        | CPU, outside GPU admission                           |
+| Speech to text         | `127.0.0.1:8090`  | `/v1/audio/transcriptions` or `sinnix stt`                 | on demand                        | Parakeet CPU service                                 |
+| Kokoro TTS             | `127.0.0.1:8890`  | `/v1/audio/speech`                                         | on demand                        | CPU service                                          |
+| OpenedAI Speech        | `127.0.0.1:8000`  | `/v1/audio/speech`                                         | on demand                        | container, GPU admission                             |
+| ComfyUI                | `127.0.0.1:8188`  | browser and ComfyUI API                                    | on demand                        | container, GPU admission                             |
 
 OpenedAI Speech and ComfyUI are part of the optional
 `sinnix.profiles.ai-media` aggregate and are absent by default. Model weights

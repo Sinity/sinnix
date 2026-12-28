@@ -1330,7 +1330,9 @@ def sweep(
     # process reaching the end of the sweep witnesses a completed pass.
     unit = "sinnix-health-sweep.service"
     own = properties.get(("user", unit), {})
-    if own.get("ActiveState") == "activating" and own.get("MainPID") == str(os.getpid()):
+    if own.get("ActiveState") == "activating" and own.get("MainPID") == str(
+        os.getpid()
+    ):
         emitter.emit(
             f"service:user:{unit}",
             "service_failure",

@@ -30,8 +30,23 @@ import sys
 REDIRECTION = re.compile(r"<<<|<<-|<<|<>|<&|>>|>&|>\||&>>|&>|<|>")
 METACHARACTERS = " \t\r\n;&|()<>"
 RESERVED = {
-    "!", "{", "}", "if", "then", "else", "elif", "fi", "do", "done",
-    "while", "until", "for", "case", "esac", "select", "function",
+    "!",
+    "{",
+    "}",
+    "if",
+    "then",
+    "else",
+    "elif",
+    "fi",
+    "do",
+    "done",
+    "while",
+    "until",
+    "for",
+    "case",
+    "esac",
+    "select",
+    "function",
 }
 SHELLS = {"sh", "bash", "dash", "zsh"}
 
@@ -201,7 +216,9 @@ def unwrap(words):
         name = os.path.basename(word)
         index += 1
         while index < len(words) and (
-            words[index].startswith("-") or name == "env" and ASSIGNMENT.match(words[index])
+            words[index].startswith("-")
+            or name == "env"
+            and ASSIGNMENT.match(words[index])
         ):
             if words[index] == "--":
                 index += 1
@@ -270,10 +287,17 @@ def install_guard(commands, **_):
     for argv in commands:
         name, rest = os.path.basename(argv[0]), argv[1:]
         if (
-            name == "nix" and rest[:1] == ["profile"] and rest[1:2] and rest[1] in {"install", "add", "remove"}
-            or name == "cargo" and rest[:1] == ["install"]
-            or name in {"pip", "pip3"} and rest[:1] == ["install"]
-            or name == "npm" and rest[:1] in (["install"], ["i"]) and {"-g", "--global"} & set(rest)
+            name == "nix"
+            and rest[:1] == ["profile"]
+            and rest[1:2]
+            and rest[1] in {"install", "add", "remove"}
+            or name == "cargo"
+            and rest[:1] == ["install"]
+            or name in {"pip", "pip3"}
+            and rest[:1] == ["install"]
+            or name == "npm"
+            and rest[:1] in (["install"], ["i"])
+            and {"-g", "--global"} & set(rest)
         ):
             return "Use declarative config instead of imperative install"
     return None
@@ -391,8 +415,12 @@ def bootloader_lock_guard(commands, **_):
     for argv in commands:
         if os.path.basename(argv[0]) != "fastboot":
             continue
-        pairs = set(zip(argv[1:], argv[2:]))
-        if pairs & {("flashing", "lock"), ("flashing", "lock_critical"), ("oem", "lock")}:
+        pairs = set(zip(argv[1:], argv[2:], strict=False))
+        if pairs & {
+            ("flashing", "lock"),
+            ("flashing", "lock_critical"),
+            ("oem", "lock"),
+        }:
             return "Bootloader relock blocked: this device runs a custom ROM on an unlocked bootloader, so locking makes it demand Xiaomi-signed boot images it does not have -- it will neither boot nor accept flashes, which is a hard brick needing EDL 9008 + an authorized Mi account. Relock is only safe after restoring the full stock HyperOS fastboot ROM and confirming it boots green. If that is genuinely what you are doing, run the lock command outside an agent session."
     return None
 
@@ -410,7 +438,8 @@ def pool_control_guard(commands, command, **_):
         if action in {"pause", "start", "parallel", "clean", "reset"} or (
             action == "kill"
             and any(
-                option in {"-g", "--group", "-a", "--all"} or option.startswith("--group=")
+                option in {"-g", "--group", "-a", "--all"}
+                or option.startswith("--group=")
                 for option in rest
             )
         ):

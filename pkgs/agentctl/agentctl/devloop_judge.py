@@ -23,8 +23,8 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
-from contextlib import closing
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,15 +87,15 @@ def encode(state, fields):
             continue
         # The value itself is not repeated: it may be the text to keep out.
         ok = {
-            Flag: lambda: type(value) is bool,
-            Count: lambda: type(value) is int and 0 <= value <= kind.most,
-            Word: lambda: type(value) is str and value in kind.of,
-            Words: lambda: (
+            Flag: lambda value, kind: type(value) is bool,
+            Count: lambda value, kind: type(value) is int and 0 <= value <= kind.most,
+            Word: lambda value, kind: type(value) is str and value in kind.of,
+            Words: lambda value, kind: (
                 type(value) in (list, tuple)
                 and len(value) <= kind.most
                 and all(type(w) is str and w in kind.of for w in value)
             ),
-        }[type(kind)]()
+        }[type(kind)](value, kind)
         if not ok:
             raise Refused(f"field {name} holds an undeclared value")
         encoded[name] = list(value) if isinstance(kind, Words) else value
@@ -496,7 +496,8 @@ def ask_all(name, cases, budget, least):
         )
     seconds = sorted(s for _, s, _ in replies if s is not None)
     pairs = [
-        (truth, said["answer"]) for (_, truth), (said, _, _) in zip(cases, replies)
+        (truth, said["answer"])
+        for (_, truth), (said, _, _) in zip(cases, replies, strict=False)
     ]
     return score(pairs, QUESTIONS[name].answers) | {
         "median_seconds": round(seconds[len(seconds) // 2], 2) if seconds else None,

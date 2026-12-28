@@ -70,9 +70,7 @@ assert trend(growing + resumed + first, second[0])["net_bytes_per_day"] == 2 * g
 # One night archives 500 GiB, then ordinary weeks follow. Enough is left for
 # an ordinary week, so it never alerts and does not change either pace.
 surge = rows + [
-    row
-    for n in range(3, 6)
-    for row in week(7 * n, 160 * gib, 10 * gib, 7 * n * day)
+    row for n in range(3, 6) for row in week(7 * n, 160 * gib, 10 * gib, 7 * n * day)
 ]
 for end in range(len(rows), len(surge)):
     assert not alert(trend(surge[:end], surge[end]))
@@ -88,7 +86,9 @@ assert not alert(trend(rows + tight[:-1], tight[-1]))
 assert not alert(trend(rows, dict(tight[0], available_bytes=100 * gib)))
 
 # Without a finished week the current one gives the pace.
-early = trend(week(0, 100 * gib, 10 * gib, 0)[:-1], dict(growing[6], available_bytes=10 * gib))
+early = trend(
+    week(0, 100 * gib, 10 * gib, 0)[:-1], dict(growing[6], available_bytes=10 * gib)
+)
 assert early["status"] == "insufficient_history"
 assert early["weekly_drop_bytes"] == 90 * gib
 assert alert(early)

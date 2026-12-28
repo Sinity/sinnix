@@ -2,20 +2,23 @@ import shutil
 
 import numpy as np
 import pytest
-
 from sinnix_media.narration import NarrationTake, plan_narration, render_narration
 
 
 def tone(duration, sr=24000):
-    return (0.3 * np.sin(2 * np.pi * 220 * np.arange(round(duration * sr)) / sr)).astype(
+    return (
+        0.3 * np.sin(2 * np.pi * 220 * np.arange(round(duration * sr)) / sr)
+    ).astype(
         np.float32,
     )
 
 
 def test_trims_exterior_padding_and_keeps_internal_pause():
-    audio = np.r_[np.zeros(12000), tone(0.2), np.zeros(2400), tone(0.2), np.zeros(12000)]
+    audio = np.r_[
+        np.zeros(12000), tone(0.2), np.zeros(2400), tone(0.2), np.zeros(12000)
+    ]
     plan = plan_narration([NarrationTake(1, 1.0, 2.0, audio)], 4.0)
-    placement, = plan.placements
+    (placement,) = plan.placements
     assert not plan.problems
     assert placement.start == 1.0
     assert placement.natural_duration == pytest.approx(0.62)
@@ -58,17 +61,21 @@ def test_impossible_fit_identifies_blocking_phrases_and_prevents_render():
 
 
 def test_required_speed_includes_the_pause_between_dense_phrases():
-    takes = [NarrationTake(1, 0.1, 1.05, tone(0.95)),
-             NarrationTake(2, 1.05, 2.0, tone(0.95))]
+    takes = [
+        NarrationTake(1, 0.1, 1.05, tone(0.95)),
+        NarrationTake(2, 1.05, 2.0, tone(0.95)),
+    ]
     plan = plan_narration(takes, 2.0, max_speed=1.02, max_shift_s=0.0)
-    problem, = plan.problems
+    (problem,) = plan.problems
     assert problem.ids == (1, 2)
     assert problem.required_speed == pytest.approx(0.95 / 0.84, rel=1e-4)
 
 
 def test_feasible_crowding_has_minimum_shared_speed_ceiling():
-    takes = [NarrationTake(1, 0.0, 1.0, tone(0.95)),
-             NarrationTake(2, 1.0, 2.0, tone(1.0))]
+    takes = [
+        NarrationTake(1, 0.0, 1.0, tone(0.95)),
+        NarrationTake(2, 1.0, 2.0, tone(1.0)),
+    ]
     plan = plan_narration(takes, 2.0, max_shift_s=0.10, min_pause_s=0.2)
     first, second = plan.placements
     assert first.start == 0
@@ -81,7 +88,7 @@ def test_feasible_crowding_has_minimum_shared_speed_ceiling():
 def test_compresses_speech_with_pitch_preserved_and_no_overrun():
     take = NarrationTake(1, 0.1, 1.0, tone(1.08))
     plan = plan_narration([take], 2.0, max_shift_s=0.0)
-    placement, = plan.placements
+    (placement,) = plan.placements
     assert placement.speed == pytest.approx(1.2)
     assert placement.end <= 1.0
     audio = render_narration(plan)
@@ -102,6 +109,7 @@ def test_invalid_takes_are_explicit_errors():
 
 def test_fit_levels_mixed_rates_and_refuses_replacement(tmp_path):
     import json
+
     import soundfile as sf
     from sinnix_media.audio import fit
     from sinnix_media.errors import MediaError
@@ -111,23 +119,33 @@ def test_fit_levels_mixed_rates_and_refuses_replacement(tmp_path):
     sf.write(tmp_path / "a.wav", tone(0.4) * 0.1, 24000)
     sf.write(tmp_path / "b.wav", tone(0.4, sr=22050), 22050)
     script = tmp_path / "takes.json"
-    script.write_text(json.dumps([
-        {"id": "a", "start": 0.1, "end": 0.6, "wav": "a.wav"},
-        {"id": 2, "start": 0.8, "end": 1.3, "wav": "b.wav"},
-    ]))
+    script.write_text(
+        json.dumps(
+            [
+                {"id": "a", "start": 0.1, "end": 0.6, "wav": "a.wav"},
+                {"id": 2, "start": 0.8, "end": 1.3, "wav": "b.wav"},
+            ]
+        )
+    )
     output = tmp_path / "dub"
     fit(script, output, 2.0)
     audio, sr = sf.read(output / "speech.wav")
     assert len(audio) == sr * 2 and sr == 24000
-    assert not audio[round(sr * 1.3):].any()
-    assert np.std(audio[3000:10000]) == pytest.approx(np.std(audio[20000:26000]), abs=0.001)
-    assert [r["id"] for r in json.loads((output / "timing.json").read_text())] == ["a", 2]
+    assert not audio[round(sr * 1.3) :].any()
+    assert np.std(audio[3000:10000]) == pytest.approx(
+        np.std(audio[20000:26000]), abs=0.001
+    )
+    assert [r["id"] for r in json.loads((output / "timing.json").read_text())] == [
+        "a",
+        2,
+    ]
     with pytest.raises(MediaError, match="already exists"):
         fit(script, output, 2.0)
 
 
 def test_unusable_recordings_do_not_publish_a_partial_dub(tmp_path):
     import json
+
     import soundfile as sf
     from sinnix_media.audio import fit
     from sinnix_media.errors import MediaError

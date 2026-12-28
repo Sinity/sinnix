@@ -17,6 +17,7 @@ SAME speaker can fuse, only when the gap is short, only when the
 combined text fits the line/duration/CPS budget. This prevents the
 "two speakers in one cue" footgun the original captions.py merge had.
 """
+
 from __future__ import annotations
 
 import html
@@ -24,7 +25,6 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
-
 
 # ── data ──────────────────────────────────────────────────────────────────
 
@@ -41,7 +41,7 @@ class CueProfile:
     lead_in_s: float = 0.25
     lead_out_s: float = 1.2
     max_merge_gap_s: float = 0.7
-    event_lead_in_s: float = 0.1   # pre-pad for audio_event cues
+    event_lead_in_s: float = 0.1  # pre-pad for audio_event cues
     event_lead_out_s: float = 0.5  # post-pad for audio_event cues
     event_min_duration_s: float = 1.2  # minimum display for audio_event cues
     vtt_settings: str = "line:90% position:50% size:90% align:center"
@@ -54,12 +54,20 @@ class CueProfile:
 READING_LEVEL_PROFILES: dict[str, CueProfile] = {
     "standard": CueProfile(),
     "easy": CueProfile(
-        target_cps=10.0, warn_cps=12.5, hard_warn_cps=15.0,
-        max_line_chars=48, min_duration_s=2.7, lead_out_s=1.4,
+        target_cps=10.0,
+        warn_cps=12.5,
+        hard_warn_cps=15.0,
+        max_line_chars=48,
+        min_duration_s=2.7,
+        lead_out_s=1.4,
     ),
     "very-easy": CueProfile(
-        target_cps=8.5, warn_cps=10.5, hard_warn_cps=13.0,
-        max_line_chars=44, min_duration_s=3.0, lead_out_s=1.7,
+        target_cps=8.5,
+        warn_cps=10.5,
+        hard_warn_cps=13.0,
+        max_line_chars=44,
+        min_duration_s=3.0,
+        lead_out_s=1.7,
         max_merge_gap_s=1.0,
     ),
 }
@@ -130,10 +138,12 @@ def compose_cues(
     [music], …) — the default for the CLI, which keeps captions to spoken words.
     """
     profile = profile or CueProfile()
-    from .caption_layout import has_line_plan, compose_planned_cues
+    from .caption_layout import compose_planned_cues, has_line_plan
+
     if has_line_plan(translated):
-        return compose_planned_cues(translated, profile,
-                                    include_audio_events=include_audio_events)
+        return compose_planned_cues(
+            translated, profile, include_audio_events=include_audio_events
+        )
     if not include_audio_events:
         translated = [s for s in translated if s.get("kind", "speech") != "audio_event"]
     atomic = _atomic_cues(sorted(translated, key=lambda s: s["start"]), profile)
@@ -142,7 +152,9 @@ def compose_cues(
     # Validate the *input* timings before pacing can paper over them: a
     # start>=end segment otherwise surfaces only as a meaningless 10000-CPS
     # readability warning, hiding the real (upstream) cause.
-    warnings = _input_timing_warnings(translated) + _readability_warnings(paced, profile)
+    warnings = _input_timing_warnings(translated) + _readability_warnings(
+        paced, profile
+    )
     return paced, warnings
 
 
@@ -158,7 +170,9 @@ def _input_timing_warnings(translated: list[dict[str, Any]]) -> list[str]:
             )
         toks = seg.get("tokens") or []
         if any(float(t["e"]) < float(t["s"]) for t in toks):
-            out.append(f"warn: segment {sid} has a token with end < start (karaoke timing suspect)")
+            out.append(
+                f"warn: segment {sid} has a token with end < start (karaoke timing suspect)"
+            )
     return out
 
 
@@ -167,17 +181,22 @@ def _atomic_cues(segs: Iterable[dict[str, Any]], profile: CueProfile) -> list[Cu
     for seg in segs:
         if seg["kind"] == "audio_event":
             start = max(float(seg["start"]) - profile.event_lead_in_s, 0.0)
-            end = max(float(seg["end"]) + profile.event_lead_out_s,
-                      start + profile.event_min_duration_s)
-            cues.append(Cue(
-                start=start, end=end,
-                text=f"[{str(seg['pl_text']).strip()}]",
-                segment_ids=[seg["id"]],
-                kind="audio_event",
-                speaker=str(seg.get("speaker", "speaker_0")),
-                caption_speaker=seg.get("caption_speaker"),
-                tokens=[],
-            ))
+            end = max(
+                float(seg["end"]) + profile.event_lead_out_s,
+                start + profile.event_min_duration_s,
+            )
+            cues.append(
+                Cue(
+                    start=start,
+                    end=end,
+                    text=f"[{str(seg['pl_text']).strip()}]",
+                    segment_ids=[seg["id"]],
+                    kind="audio_event",
+                    speaker=str(seg.get("speaker", "speaker_0")),
+                    caption_speaker=seg.get("caption_speaker"),
+                    tokens=[],
+                )
+            )
             continue
         cues.extend(_split_speech(seg, profile))
     return cues
@@ -191,16 +210,18 @@ def _split_speech(seg: dict[str, Any], profile: CueProfile) -> list[Cue]:
     sid = seg["id"]
 
     if _visible_len(text) <= profile.max_cue_chars or not tokens:
-        return [Cue(
-            start=max(float(seg["start"]) - profile.lead_in_s, 0.0),
-            end=float(seg["end"]) + profile.lead_out_s,
-            text=_wrap_text(text, profile),
-            segment_ids=[sid],
-            kind="speech",
-            speaker=speaker,
-            caption_speaker=caption_speaker,
-            tokens=tokens,
-        )]
+        return [
+            Cue(
+                start=max(float(seg["start"]) - profile.lead_in_s, 0.0),
+                end=float(seg["end"]) + profile.lead_out_s,
+                text=_wrap_text(text, profile),
+                segment_ids=[sid],
+                kind="speech",
+                speaker=speaker,
+                caption_speaker=caption_speaker,
+                tokens=tokens,
+            )
+        ]
 
     chunks = _token_chunks(tokens, profile.max_cue_chars)
 
@@ -215,15 +236,18 @@ def _split_speech(seg: dict[str, Any], profile: CueProfile) -> list[Cue]:
             start = max(start - profile.lead_in_s, 0.0)
         if idx == len(chunks) - 1:
             end += profile.lead_out_s
-        cues.append(Cue(
-            start=start, end=end,
-            text=_wrap_text(chunk_text, profile),
-            segment_ids=[sid],
-            kind="speech",
-            speaker=speaker,
-            caption_speaker=caption_speaker,
-            tokens=list(chunk),
-        ))
+        cues.append(
+            Cue(
+                start=start,
+                end=end,
+                text=_wrap_text(chunk_text, profile),
+                segment_ids=[sid],
+                kind="speech",
+                speaker=speaker,
+                caption_speaker=caption_speaker,
+                tokens=list(chunk),
+            )
+        )
     return cues
 
 
@@ -237,7 +261,8 @@ CHUNK_STRETCH = 1.12
 
 
 def _token_chunks(
-    tokens: list[dict[str, Any]], max_chars: int,
+    tokens: list[dict[str, Any]],
+    max_chars: int,
 ) -> list[list[dict[str, Any]]]:
     """Split tokens into balanced cue-sized chunks at phrase boundaries.
 
@@ -291,8 +316,7 @@ def _token_chunks(
                 if width < floor and not (i == 0 and j == n):
                     continue
                 over = max(width - max_chars, 0)
-                cost = (best[i] + (width - target) ** 2 + break_penalty(j)
-                        + over ** 2)
+                cost = best[i] + (width - target) ** 2 + break_penalty(j) + over**2
                 if cost < best[j]:
                     best[j] = cost
                     prev[j] = i
@@ -306,7 +330,7 @@ def _token_chunks(
 
     floor = target * MIN_CHUNK_SHARE if n_chunks > 1 else 0.0
     cuts = solve(floor) or solve(0.0) or [0, n]
-    return [tokens[i:j] for i, j in zip(cuts, cuts[1:]) if j > i]
+    return [tokens[i:j] for i, j in zip(cuts, cuts[1:], strict=False) if j > i]
 
 
 def _merge_cues(cues: list[Cue], profile: CueProfile) -> list[Cue]:
@@ -328,7 +352,9 @@ def _merge_cues(cues: list[Cue], profile: CueProfile) -> list[Cue]:
             # Display padding hides a real pause. Joining over it would show
             # the next sentence before anyone says it.
             gap = float(cue.tokens[0]["s"]) - float(prev.tokens[-1]["e"])
-        combined_text = f"{prev.text.replace(chr(10), ' ')} {cue.text.replace(chr(10), ' ')}"
+        combined_text = (
+            f"{prev.text.replace(chr(10), ' ')} {cue.text.replace(chr(10), ' ')}"
+        )
         combined_duration = cue.end - prev.start
         combined_cps = _visible_len(combined_text) / max(combined_duration, 0.001)
         if (
@@ -351,11 +377,19 @@ def _pace_without_overlap(cues: list[Cue], profile: CueProfile) -> list[Cue]:
     # Re-sort by start: the asymmetric lead-in in _atomic_cues (events vs speech)
     # can reorder cues, and the next-cue cap below assumes start order.
     paced = sorted(
-        (Cue(
-            c.start, c.end, c.text, list(c.segment_ids), c.kind, c.speaker,
-            c.caption_speaker, list(c.tokens),
-        )
-         for c in cues),
+        (
+            Cue(
+                c.start,
+                c.end,
+                c.text,
+                list(c.segment_ids),
+                c.kind,
+                c.speaker,
+                c.caption_speaker,
+                list(c.tokens),
+            )
+            for c in cues
+        ),
         key=lambda c: c.start,
     )
     for i in range(1, len(paced)):
@@ -363,15 +397,14 @@ def _pace_without_overlap(cues: list[Cue], profile: CueProfile) -> list[Cue]:
         if not cue.tokens or cue.start >= float(cue.tokens[0]["s"]):
             continue
         prev = paced[i - 1]
-        prev_speech_end = (
-            float(prev.tokens[-1]["e"]) if prev.tokens else prev.start
-        )
+        prev_speech_end = float(prev.tokens[-1]["e"]) if prev.tokens else prev.start
         speech_start = float(cue.tokens[0]["s"])
         cue.start = max(cue.start, min(speech_start, prev_speech_end + 0.05))
     for i, cue in enumerate(paced):
         wanted_end = max(
             cue.start + profile.min_duration_s,
-            cue.start + min(_visible_len(cue.text) / profile.target_cps, profile.max_duration_s),
+            cue.start
+            + min(_visible_len(cue.text) / profile.target_cps, profile.max_duration_s),
             cue.end,
         )
         next_start = paced[i + 1].start if i + 1 < len(paced) else None
@@ -392,8 +425,10 @@ def _readability_warnings(cues: list[Cue], profile: CueProfile) -> list[str]:
         if cue.kind != "speech":
             continue
         severity = (
-            "hard" if cue.cps > profile.hard_warn_cps
-            else "warn" if cue.cps > profile.warn_cps
+            "hard"
+            if cue.cps > profile.hard_warn_cps
+            else "warn"
+            if cue.cps > profile.warn_cps
             else None
         )
         if severity:
@@ -427,14 +462,16 @@ def write_vtt(
     rows = ["WEBVTT", ""]
     speaker_classes = _speaker_classes(cues) if color_speakers else {}
     if speaker_classes:
-        rows.extend([
-            "STYLE",
-            "::cue(.spk0) { color: #7dd3fc; }",
-            "::cue(.spk1) { color: #fda4af; }",
-            "::cue(.spk2) { color: #86efac; }",
-            "::cue(.spk3) { color: #fde68a; }",
-            "",
-        ])
+        rows.extend(
+            [
+                "STYLE",
+                "::cue(.spk0) { color: #7dd3fc; }",
+                "::cue(.spk1) { color: #fda4af; }",
+                "::cue(.spk2) { color: #86efac; }",
+                "::cue(.spk3) { color: #fde68a; }",
+                "",
+            ]
+        )
     blocks: list[tuple[float, float, str, str]] = []
     for cue in cues:
         settings = "" if cue.kind == "audio_event" else f" {profile.vtt_settings}"
@@ -444,11 +481,14 @@ def write_vtt(
             text = f"<c.{cls}>{text}</c>"
         blocks.append((cue.start, cue.end, settings, text))
     for rec in onscreen or []:
-        blocks.append((
-            float(rec["start"]), float(rec["end"]),
-            f" {ONSCREEN_VTT_SETTINGS}",
-            f"<i>{_vtt_escape(str(rec['pl_text']))}</i>",
-        ))
+        blocks.append(
+            (
+                float(rec["start"]),
+                float(rec["end"]),
+                f" {ONSCREEN_VTT_SETTINGS}",
+                f"<i>{_vtt_escape(str(rec['pl_text']))}</i>",
+            )
+        )
     for start, end, settings, text in sorted(blocks, key=lambda b: b[0]):
         rows.append(f"{_vtt_time(start)} --> {_vtt_time(end)}{settings}")
         rows.append(text)
@@ -471,10 +511,13 @@ def write_srt(
             text = f"[{text}]"
         blocks.append((cue.start, cue.end, text))
     for rec in onscreen or []:
-        blocks.append((
-            float(rec["start"]), float(rec["end"]),
-            f"<i>{str(rec['pl_text'])}</i>",
-        ))
+        blocks.append(
+            (
+                float(rec["start"]),
+                float(rec["end"]),
+                f"<i>{str(rec['pl_text'])}</i>",
+            )
+        )
     rows: list[str] = []
     for i, (start, end, text) in enumerate(sorted(blocks, key=lambda b: b[0]), start=1):
         rows.append(str(i))
@@ -510,11 +553,17 @@ def parse_vtt(path: Path) -> list[Cue]:
         if times is not None and block_text:
             text = "\n".join(block_text).strip()
             if text:
-                cues.append(Cue(
-                    start=times[0], end=times[1], text=text,
-                    segment_ids=[next_id], kind="speech",
-                    speaker="speaker_0", tokens=[],
-                ))
+                cues.append(
+                    Cue(
+                        start=times[0],
+                        end=times[1],
+                        text=text,
+                        segment_ids=[next_id],
+                        kind="speech",
+                        speaker="speaker_0",
+                        tokens=[],
+                    )
+                )
                 next_id += 1
         block_text = []
         times = None
@@ -561,10 +610,16 @@ def _wrap_text(text: str, profile: CueProfile) -> str:
         for split in range(1, len(words)):
             left = " ".join(words[:split])
             right = " ".join(words[split:])
-            if (_visible_len(left) <= profile.max_line_chars
-                    and _visible_len(right) <= profile.max_line_chars):
-                punctuation_bonus = 6.0 if left.endswith((".", "?", "!", ",", ":", ";", "…")) else 0.0
-                score = abs(_visible_len(left) - _visible_len(right)) - punctuation_bonus
+            if (
+                _visible_len(left) <= profile.max_line_chars
+                and _visible_len(right) <= profile.max_line_chars
+            ):
+                punctuation_bonus = (
+                    6.0 if left.endswith((".", "?", "!", ",", ":", ";", "…")) else 0.0
+                )
+                score = (
+                    abs(_visible_len(left) - _visible_len(right)) - punctuation_bonus
+                )
                 candidates.append((score, left, right))
         if candidates:
             _, left, right = min(candidates, key=lambda item: item[0])
@@ -607,11 +662,13 @@ def _vtt_escape(text: str) -> str:
 
 
 def _speaker_classes(cues: list[Cue]) -> dict[str, str]:
-    speakers = sorted({
-        str(c.caption_speaker)
-        for c in cues
-        if c.kind == "speech" and c.caption_speaker
-    })
+    speakers = sorted(
+        {
+            str(c.caption_speaker)
+            for c in cues
+            if c.kind == "speech" and c.caption_speaker
+        }
+    )
     if len(speakers) < 2:
         return {}
     return {speaker: f"spk{i % 4}" for i, speaker in enumerate(speakers)}
