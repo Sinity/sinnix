@@ -120,6 +120,7 @@ in
             '';
         polylogue-live =
           assert liveService.Unit.X-SwitchMethod == "keep-old";
+          assert liveService.Unit.ConditionPathExists == "!%S/polylogue/start-held";
           assert liveService.Install.WantedBy == [ "default.target" ];
           assert liveService.Service.Type == "notify" && liveService.Service.NotifyAccess == "main";
           assert liveService.Service.WatchdogSec == 30;

@@ -24,6 +24,8 @@ _: {
           environment.systemPackages = [ pkgs.btrfs-progs ];
           systemd.services.stand-in = {
             unitConfig.StartLimitIntervalSec = 0;
+            unitConfig.ConditionPathExists = "!/var/lib/polylogue/start-held";
+            wantedBy = [ "multi-user.target" ];
             path = [ pkgs.coreutils ];
             serviceConfig = {
               ExecStartPre = "${lib.getExe check} $HOME_DIR $INDEX_DIR /fast=\${FAST} /big=\${BIG}";
@@ -64,6 +66,14 @@ _: {
           with subtest("everything in place"):
               configure("-")
               machine.succeed("systemctl start stand-in")
+              runs()
+
+          with subtest("a held start survives what an activation does"):
+              machine.succeed("mkdir -p /var/lib/polylogue && touch /var/lib/polylogue/start-held")
+              machine.succeed("systemctl daemon-reload", "systemctl start multi-user.target", "systemctl start stand-in")
+              machine.fail("systemctl is-active stand-in")
+              machine.fail("test -e /big/home/started")
+              machine.succeed("rm /var/lib/polylogue/start-held", "systemctl start multi-user.target")
               runs()
 
           with subtest("the disk is missing and appears later"):

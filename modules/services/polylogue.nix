@@ -101,6 +101,11 @@ mkServiceModule {
           systemd.user.services.polylogue-live = {
             # A switch must leave a running rebuild alone.
             Unit.X-SwitchMethod = "keep-old";
+            # An activation starts what default.target wants. While this file
+            # exists nothing starts the daemon, a reboot included, so a
+            # cutover can install a version and check its home first. It lies
+            # in the state folder because both versions share that one.
+            Unit.ConditionPathExists = "!%S/polylogue/start-held";
             Service = {
               IOSchedulingClass = lib.mkForce "none";
               # The Sinnix failure drop-in already routes desktop and phone notices.
