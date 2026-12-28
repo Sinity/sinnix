@@ -1046,6 +1046,23 @@ class CargoCache(unittest.TestCase):
             ),
         )
 
+    def test_a_locked_checkout_keeps_fewer_incremental_directories(self):
+        worktree, _ = self.lanes()
+        slot = worktree("slot")
+        subprocess.run(["git", "-C", slot, "worktree", "lock", slot], check=True)
+        target = self.make_target(slot.resolve()) / "target"
+        incremental = target / "debug" / "incremental"
+        now = time.time()
+        for age in range(8):
+            unit = incremental / f"store-{age:013d}"
+            (unit / "s-session").mkdir(parents=True)
+            os.utime(unit, (now - age * 60, now - age * 60))
+        self.select("--prune", str(target))
+        self.assertEqual(
+            sorted(p.name for p in incremental.iterdir()),
+            [f"store-{age:013d}" for age in range(3)],
+        )
+
     def test_old_builds_are_pruned_per_crate_except_registry_crates(self):
         self.provision()
         entry = self.make_target(self.checkout.resolve())

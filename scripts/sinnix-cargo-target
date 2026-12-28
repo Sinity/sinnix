@@ -180,8 +180,16 @@ release_orphans() {
 # that variant. A profile whose build lock is held is left for the next
 # selection.
 incremental_keep=6
+# A locked checkout is shared by jobs of many branches, so it always fills the
+# limit: up to 2 GiB for each variant of a large crate.
+shared_incremental_keep=3
 prune_incremental() {
-  local target="$1" dir
+  local target="$1" dir keep="$incremental_keep" checkout git_dir
+  if checkout="$(entry_checkout "$(dirname "$target")")" &&
+    git_dir="$(git -C "$checkout" rev-parse --absolute-git-dir 2>/dev/null)" &&
+    [ -e "$git_dir/locked" ]; then
+    keep="$shared_incremental_keep"
+  fi
   for dir in "$target"/*/incremental "$target"/*/*/incremental; do
     [ -d "$dir" ] && [ ! -L "$dir" ] || continue
     [ -f "$(dirname "$dir")/.cargo-lock" ] || continue
@@ -192,7 +200,7 @@ prune_incremental() {
           crate = $0; sub(/-[0-9a-z]+$/, "", crate)
           if (++seen[crate] > keep) print
         }'\'' | while IFS= read -r stale; do rm -rf -- "$stale"; done
-    ' bash "$dir" "$incremental_keep" || true
+    ' bash "$dir" "$keep" || true
   done
 }
 

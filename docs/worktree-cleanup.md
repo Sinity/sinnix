@@ -122,8 +122,9 @@ and moving the pin of a shared repository renames the builds of every crate
 above it. Each preparation of an existing target starts
 `sinnix-cargo-target --prune` in the background. In each profile it keeps the
 six most recently used incremental directories and the twelve most recent
-builds per crate and removes the rest. It leaves builds of registry crates
-alone and skips a profile whose build lock is held.
+builds per crate and removes the rest. In a locked checkout, which jobs of many
+branches share, it keeps three incremental directories. It leaves builds of
+registry crates alone and skips a profile whose build lock is held.
 
 ## Build output of idle checkouts
 
