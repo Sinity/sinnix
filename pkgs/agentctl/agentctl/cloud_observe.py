@@ -37,6 +37,7 @@ COMMAND_SECONDS = 5.0
 MAXIMUM_SECONDS = 3600.0
 # A backstop for an observer that was itself killed: its tmux server exits.
 WATCHDOG_SECONDS = 30
+RUNTIME_BYTES = 64
 READ_BYTES = 65536
 SEQUENCE_BYTES = 4096
 STREAM_BYTES = 64 * 1024 * 1024
@@ -107,6 +108,11 @@ class Signals:
             and self.session.startswith(title[:-3])
         )
 
+    @property
+    def working(self) -> bool:
+        """Both sources report a running turn, not only one of them."""
+        return self.program == "working" and self.run not in (None, "Ready", "Starting")
+
     def feed(self, chunk: bytes) -> None:
         self.size += len(chunk)
         data = self._tail + chunk
@@ -127,14 +133,16 @@ class Signals:
             name, self.run = title.groups() if title else (None, None)
             if name != self.title:
                 self.title, self.worked = name, False
-        if self.program == "working" and self.matches:
+        if self.working and self.matches:
             self.worked = True
 
     def screen(self, lines: list[str]) -> bool:
         """Look for the footer; return whether a connection notice is shown."""
         rows = [line.rstrip() for line in lines if line.strip()]
-        if any(row.split(" · ")[0] == "  " + self.session for row in rows[-2:]):
-            self.footer = True
+        # The ID is one item of the status line, whose other items may vary.
+        for row in rows[-2:]:
+            if row.startswith("  ") and self.session in row[2:].split(" · "):
+                self.footer = True
         return any(NOTICE.match(row) for row in rows)
 
 
@@ -152,7 +160,7 @@ def classify(signals: Signals, notice: bool) -> tuple[str, str | None]:
         return "unavailable", "identity_unconfirmed"
     if signals.program == "blocked":
         return "blocked", None
-    if signals.program == "working" and signals.run not in (None, "Ready", "Starting"):
+    if signals.working:
         return "active", None
     if signals.run == "Ready":
         if signals.program in ("done", "error") and signals.worked:
@@ -174,10 +182,11 @@ class Terminal:
         self.stream = -1
 
     def __enter__(self) -> Terminal:
-        # A Unix socket path is short, and managed scratch paths can be long.
-        self.root = tempfile.mkdtemp(
-            prefix="agentctl-observe-", dir=os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-        )
+        # A Unix socket path holds 107 bytes, and a job's TMPDIR can be longer.
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+        if len(os.fsencode(runtime)) > RUNTIME_BYTES or not os.path.isdir(runtime):
+            runtime = "/tmp"
+        self.root = tempfile.mkdtemp(prefix="agentctl-observe-", dir=runtime)
         try:
             fifo = os.path.join(self.root, "stream")
             os.mkfifo(fifo, 0o600)
