@@ -193,9 +193,15 @@ def test_a_client_that_writes_by_itself_gets_no_key(
     code, done = capture(capsys)
     assert (code, done["new"]) == (0, {"agentctl-submissions": 1, "claude-teleport": 1})
     (began,) = teleport.seen("start")
+    # No tool server, no way in from elsewhere, no hook, and nothing it may change.
     assert began["argv"] == [
-        *("--strict-mcp-config", "--permission-mode", "plan", "--teleport", SESSION),
+        *("--strict-mcp-config", "--settings", claude_teleport.SETTINGS),
+        *("--permission-mode", "plan", "--teleport", SESSION),
     ]
+    assert json.loads(claude_teleport.SETTINGS) == {
+        "remoteControlAtStartup": False,
+        "disableAllHooks": True,
+    }
     assert began["environment"] == ["CLAUDE_CONFIG_DIR"]
     # The clone has nothing of the checkout but its commit, and it is private.
     assert (began["names"], began["branch"], began["mode"]) == (

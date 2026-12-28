@@ -234,7 +234,8 @@ class Capture:
         copy what tells it from others and when a later copy had no more than it,
         and for each session what its copies lack.
         """
-        root = str(self.paths.claude_projects)
+        # A shell and a timer can come to it by different links.
+        root = os.path.realpath(self.paths.claude_projects)
         try:
             path = cloud_progress.folder(self.config) / "claude.json"
             found = json.loads(path.read_bytes())

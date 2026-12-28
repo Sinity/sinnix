@@ -692,7 +692,7 @@ in
               export STATE="$TMPDIR/state" CLAUDE_CODE_TMPDIR="$TMPDIR"
               exec() { printf '%s\n' "$@"; exit 0; }
               export -f exec
-              for command in remote-control --cloud; do
+              for command in remote-control --cloud --strict-mcp-config; do
                 bash ./claude-launch "$command" "two words" > args
                 printf '%s\n' "$STATE/npm/bin/claude" "$command" "two words" > expected
                 cmp expected args

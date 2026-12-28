@@ -275,7 +275,8 @@ def _cloud(value: Any) -> CloudLogs:
     found: dict[str, Any] = {}
     if "claude_clones" in given:
         clones = _paths(given.pop("claude_clones"), "cloud.claude_clones")
-        found["claude_clones"] = (*_cloud_logs().claude_clones, *clones)
+        every = (*_cloud_logs().claude_clones, *clones)
+        found["claude_clones"] = tuple(dict.fromkeys(every))
     if not isinstance(teleport := given.pop("teleport", False), bool):
         raise ConfigError("cloud.teleport must be a boolean")
     for name, one in given.items():

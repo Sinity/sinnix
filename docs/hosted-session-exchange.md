@@ -8,8 +8,9 @@ synthetic file, and
 holds the harder cases for [counting](#counting-once).
 
 AgentCTL keeps the live state. The importer keeps the history. A file is
-written when the operator asks for one, and it stays on the operator's
-machine. Nothing uploads it.
+written when the operator asks for one or has turned on the
+[capture](hosted-work.md#logs), and it stays on the operator's machine. Nothing
+uploads it. The capture also delivers the conversations, as [logs](#logs).
 
 ## Lines
 
@@ -233,16 +234,97 @@ The revision also grows when a newer AgentCTL writes the same receipts in
 another way. Equal numbers with different content therefore point to a fault or
 to a rollback without this step.
 
-### Local copies of a Claude session
+## Logs
 
-`claude --teleport` copies a hosted session into the local history. The copy is
-a transcript with an ID of its own. Its records name the hosted session in
-`remote_session_change.url`, are marked `remoteSourced: true` and hold the model
-and effort that were used. Join it to the hosted session by the ID in that URL.
+A line says what was submitted and what became of it. The conversation itself is a
+log: a file in a second private directory, with the bytes that its source gave.
+[`agentctl cloud capture`](hosted-work.md#logs) fills both directories. The host
+chooses [where they are](hosted-work.md#settings).
 
-AgentCTL never makes such a copy. It moves a conversation to this machine and
-changes a checkout, so it stays a separate decision of the operator, for one
-session whose details matter.
+```
+sessions/PROVIDER/SESSION_ID/STORE.jsonl
+snapshots/PROVIDER/SESSION_ID/RETRIEVED_AT-DIGEST12.jsonl       a log, or .md
+snapshots/PROVIDER/SESSION_ID/RETRIEVED_AT-DIGEST12.jsonl.json  its description
+```
+
+- A file in `sessions` holds the newest [line](#lines) of one session from one
+  store. A newer line replaces it.
+- A log in `snapshots` never changes and is never removed. Each retrieval with other
+  content is a file of its own, so a session can have many, of several kinds.
+- `RETRIEVED_AT` is in UTC, as `20260105T100000Z`. `DIGEST12` is the start of the
+  SHA-256 of the log.
+- The description is written last. A log without one is unfinished: leave it alone. A
+  file under a temporary name never ends in `.jsonl`, `.md` or `.json`.
+- Directories have the mode 0700 and files 0600. A run creates both roots.
+
+The description is one JSON object, `hosted-snapshot/1`. What is not known is left
+out.
+
+| Field                              | Meaning                                                                      |
+| ---------------------------------- | ---------------------------------------------------------------------------- |
+| `schema`, `provider`, `session_id` | As in a line. `schema` is `hosted-snapshot/1`                                |
+| `retrieved_at`                     | When the content was as it is here, in UTC                                   |
+| `digest`                           | `sha256:` and 64 hexadecimal digits                                          |
+| `client`                           | `name` and `version` of the client that gave it                              |
+| `method`                           | How it was retrieved, see below                                              |
+| `completeness`                     | `start`, `middle` and `end`, each `complete`, `missing` or `unknown`         |
+| `evidence`                         | In words: what is known to be missing, and how that is known                 |
+| `running`                          | `true` if the session still worked at that time                              |
+| `disconnected`                     | `true` if the client lost its connection before the end                      |
+| `turn_id`                          | For the events of one Codex turn: the `id` of the turn in a line             |
+| `base_digest`                      | For a tool file: the `digest` of the one history to which its ordinals refer |
+
+Tell the kinds apart by the `schema` in the log where there is one. `method` is a
+hint.
+
+| `method`                                           | `schema` in the log               | The log                                                                                                          |
+| -------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `agentctl-submissions`                             | `agentctl-confirmed-submission/1` | One [confirmed message](#confirmed-messages) to a session of either provider                                     |
+| `codex exec --cloud --json`, `agentctl-job-output` | None                              | The events of one Codex turn, one per line, as the client printed them                                           |
+| `codex-typed-history`                              | `codex-typed-history/1`           | All turns and entries of a Codex thread, in one object on one line                                               |
+| `codex-cloud-opaque-tools`                         | `codex-cloud-opaque-tools/1`      | The provider's own undecoded records of the tool calls in that history                                           |
+| `codex-mcp-observed`                               | `codex-mcp-observed/1`            | MCP calls read from these records. The provider does not document their fields, so `status` is `inferred_fields` |
+| `codex-export`                                     | None, `.md`                       | A Codex thread that its client wrote as Markdown                                                                 |
+| `claude-teleport`                                  | None                              | Claude's own file of a [local copy](#copies-of-a-claude-session)                                                 |
+
+Several logs of one session overlap, so join them by the provider's IDs and never by
+position. In Codex the thread, turn and item ID name an entry. In Claude the `uuid`
+of a record does, and copies of one session complement each other. An early log can
+hold what a later one lost.
+
+### Confirmed messages
+
+One JSON object: `schema`, `provider`, `session_id`, `job_id`, `kind`, `queued`,
+`text`, `sha256`, `receipt_sha256` and, if it is known, `turn_id`.
+
+- The provider confirmed that it started the session or queued the message. That is no
+  evidence that the session received or read it.
+- `kind` is `launch`, `followup` or `external_launch`, a session that was started
+  outside AgentCTL and has a receipt of its launch.
+- `queued` is the time of that confirmation. `sha256` is the digest of `text`,
+  `receipt_sha256` that of the receipt when this file was made. `job_id` is null for a
+  launch without a job.
+- `turn_id` is the `id` of the turn in a line and in the description of that turn's
+  events. The events do not hold the message, so this file has it.
+- More keys than these can be present. Files that end without a newline are complete if
+  their description has the matching digest.
+
+### Copies of a Claude session
+
+`claude --teleport` copies a hosted session into the local history, under an ID of its
+own. Records of the hosted session are marked `remoteSourced: true` and hold the model
+and effort that were used. All others are local work or notes of the client.
+
+- One record has both that mark and an attachment `remote_session_change` with the
+  session's address. Only this binds a copy. Ordinary local conversations can hold such
+  an attachment without the mark.
+- A message that arrived during a turn can stand only in an attachment
+  `queued_command`. It is a message if `commandMode` is `prompt`, and a notice of the
+  client if it is `task-notification`. The same text as an ordinary user record is the
+  same message.
+- A `compact_boundary` replaces what came before it, and the summary after it is no
+  message of anybody.
+- A copy never proves that it is complete, so no `completeness` here says so.
 
 ## The example
 
@@ -286,3 +368,6 @@ A line never holds a prompt, message, title, URL, credential, account, host
 name or local path. It does hold session IDs, repository and branch names,
 commits, times and model names, so treat an exported file as private. The
 example uses invented values only.
+
+A log is the conversation itself, with everything that was said, read and written in
+it. Its description holds no text from it.

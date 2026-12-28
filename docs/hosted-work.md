@@ -37,13 +37,14 @@ what your installed versions can do.
 | Pull request and checks    | From GitHub                                                                                                  | From GitHub                                                                        |
 | Sessions started elsewhere | No usable list. `codex agents --cloud` leaves out threads without an interactive client. Adopt one by its ID | `cloud discover` finds those that pushed. `claude agents` lists local ones only    |
 | Tokens of a turn           | If the client reports them. Zeros mean that it got no count                                                  | No                                                                                 |
+| Its conversation           | The events of a turn that AgentCTL follows. All of it with a [reader](#readers)                              | Only through a local copy, which a [reader](#readers) can make                     |
 | Model and effort that ran  | No, only what you asked for                                                                                  | No, only what you asked for                                                        |
 | Cost and allowance         | No                                                                                                           | No                                                                                 |
 
-Nothing here reads a browser, a provider's internal interface or a session's
-conversation. To stop a session or to answer an approval, open it with the
-address or command that `cloud show` prints. Cancelling an AgentCTL job stops
-only the local client.
+Nothing here reads a browser. Only `cloud capture` reads conversations, for the
+[logs](#logs). To stop a session or to answer an approval, open it with the address
+or command that `cloud show` prints. Cancelling an AgentCTL job stops only the local
+client.
 
 ## Start a task
 
@@ -172,8 +173,9 @@ and push the branch, and `--dry-run` shows this without sending.
 
 The same message to the same session goes out once. A repeat returns the first
 receipt with `reused: true` and a note, so an agent can try again after a lost
-answer. To send the same words on purpose, name them with `--key`. A message is
-kept as a digest and never as text.
+answer. To send the same words on purpose, name them with `--key`. A receipt has
+only a digest of its message. The text of a confirmed one is kept for the
+[logs](#logs).
 
 | `submission` | Meaning                                                                                               |
 | ------------ | ----------------------------------------------------------------------------------------------------- |
@@ -218,6 +220,138 @@ After you put back a snapshot of the whole file system, add `--new-store` to the
 next export, once. The receipts cannot show such a rollback, and numbers that are
 in use would come back with other content. Copies, ordinary restores and receipts
 that you remove are [recognized](hosted-session-exchange.md#when-a-store-gets-a-new-name).
+
+## Logs
+
+`agentctl cloud capture` collects the conversations of hosted sessions, with their
+tool calls and results, in a private directory from which another tool such as
+Polylogue reads them. It delivers each log byte for byte as its source gave it and
+never changes or removes one, so an early log stays beside a later one that lost
+its start. The [format](hosted-session-exchange.md#logs) of the directory is
+described there. Each run also brings the lines of `cloud export` up to date.
+
+```sh
+agentctl cloud capture --dry-run      # what is there and what would be read; writes nothing, asks nobody
+agentctl cloud capture                # one run, as the timer does it
+agentctl cloud capture session_01AbC  # the same, and read this session from its provider now
+agentctl cloud show session_01AbC     # says among other things whether its log is kept
+```
+
+A session's log is `captured`, `partial` or `missing`, and `cloud show` and
+`cloud list` say why. An unavailable, compacted or unfinished log has a reason of
+its own and is never shown as captured. Showing this contacts nobody.
+
+| Source                                                                         | Provider | What it lacks                                                                                                                         |
+| ------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| The text of each task and message, once the provider confirmed it              | Both     | Whether the session read it                                                                                                           |
+| The events of a turn that AgentCTL followed                                    | Codex    | The message that started the turn, and all other turns                                                                                |
+| The stored history of a thread, from the [reader](#readers) or an earlier read | Codex    | The text of the reasoning. An entry that the client library does not know keeps its place, and its category if the provider names one |
+| Threads that the client exported as Markdown                                   | Codex    | Tool calls, if the export has no such section, and all IDs, times and token counts                                                    |
+| Copies that `claude --teleport` made, from Claude's local history              | Claude   | What was compacted before the copy. A copy can lack more without saying so, so a session with copies is always `partial`              |
+
+The first run also looks for what older sessions left: the text of a task in the
+input of the job that sent it, and the events of a turn in the job's output. A text
+counts only if it gives the digest in the receipt.
+
+A copy belongs to a session only if one of its records is marked `remoteSourced`
+and holds that session's address. A copy that names none or two is kept in
+`~/.local/state/agentctl/cloud/unbound` and listed. Each message that was confirmed
+before a copy was made is looked for in it, and `cloud show` says how many are in no
+copy of the session.
+
+### Readers
+
+Without a reader a run uses only what is on this machine. Two readers can ask a
+provider. Both are off, because each goes further than the rest of `agentctl
+cloud`, and to turn one on is your own decision.
+
+- **Codex** reads every turn and entry of a thread. OpenAI documents no way to read
+  a hosted thread. The app server's `thread/read` and `thread/items/list` are
+  documented for stored threads, without a way to name a hosted one. The reader is a
+  small program around the client library of the released Codex 0.180.0, which the
+  client itself uses for hosted threads and which its source calls internal. It calls
+  the two functions that list turns and entries. It uses the login that the client
+  saved and never renews it, so nothing is read with an expired login until you use
+  the client again. It refuses accounts of business, enterprise, education and unknown
+  plans, because it cannot load the settings that an organization can set for them.
+- **Claude** lets Claude's own client copy a session with `claude --teleport`, the
+  only documented way to get its conversation. That starts a signed-in client. It
+  runs in a clone made for this one copy, in plan mode, without tool servers, your
+  own hooks or Remote Control. The hosted session gets no message. If the client does
+  not write its copy by itself, the reader types the local command `/branch` into the
+  empty input line, which asks no model. It answers no question and ends the client
+  and the clone in every case. The copy stays in Claude's local history. If it ever
+  shows that a model was used, the reader stops until you name a session to capture.
+
+A run reads six Codex threads and three Claude sessions at most, one after the
+other, and ends after 20 minutes. `--limit` and `--minutes` change this and `--all`
+lifts it. The next run goes on with what is left.
+
+| A session is read again         | Codex                                                                                                  | Claude                                                         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| Something new was recorded      | In the next run                                                                                        | An hour after the last copy at the earliest                    |
+| Its last log ends within a turn | After an hour, later after up to 8 hours                                                               | After an hour or as long as it was quiet, up to two quiet days |
+| It was quiet                    | After a day, then each time after as long as it has been quiet. A turn may have been started elsewhere | Not at all                                                     |
+| It could not be read            | After an hour, doubling up to a week                                                                   | The same                                                       |
+
+If a provider refuses, for example because of a rate limit, its reader rests for
+half an hour, doubling up to a day. `cloud list` says since when nothing could be
+read, and why.
+
+A run exits 0 if it did its work, whatever single sessions lack. It exits 3 if the
+directory cannot be written, or once if a reader needs somebody. A cause that can
+pass by itself, such as an expired login, counts after six hours. On the timer this
+gives the usual failure notice.
+
+### Settings
+
+The host's configuration sets all of this under
+`sinnix.services.agentctl.cloud`:
+
+| Option                                          | Default                                | Meaning                                                                                  |
+| ----------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `sessions`, `snapshots`                         | Below `~/.local/state/polylogue/cloud` | The two directories. Nothing else names them                                             |
+| `sources.submissions`                           | None                                   | Folder of confirmed messages that were collected before                                  |
+| `sources.codexExports`                          | None                                   | Folder of Markdown exports, `UUID/NANOSECONDS.md` with `.meta.json`                      |
+| `sources.codexManifest`, `sources.codexTools`   | None                                   | Manifest that names one stored history per thread, and the folder of their tool records  |
+| `sources.claudeClones`                          | The runtime and the job scratch folder | Only copies made in clones below these are found. Claude's whole history is not searched |
+| `readers.codex.enable`, `readers.claude.enable` | Off                                    | [Ask the provider](#readers)                                                             |
+| `capture.enable`                                | Off                                    | The timer `agentctl-cloud-capture`, every half hour                                      |
+
+`sinnix.services.polylogue.cloud.enable` lets Polylogue read the two directories. It
+is off as well and needs a Polylogue that knows the settings `cloud.sessions` and
+`cloud.snapshots`.
+
+### First use on a machine
+
+Set the sources, and leave both readers and the timer off. The settings can be
+tried before a switch. In the checkout with the new configuration:
+
+```sh
+export AGENTCTL_CONFIG=$(nix build --no-link --print-out-paths '.#nixosConfigurations.sinnix-prime.config.environment.etc."sinnix/agentctl.json".source')
+agentctl() { nix run .#agentctl -- "$@"; }
+```
+
+After the switch these two lines are not needed. The three steps:
+
+```sh
+agentctl cloud capture --all --dry-run   # 1. the inventory
+agentctl cloud capture --all             # 2. the backfill
+agentctl cloud capture --all             # 3. again: "new: nothing"
+```
+
+1. The inventory lists each session with the logs that are there, what it would then
+   lack and why. It writes nothing and contacts nobody, also with a reader on.
+2. The backfill delivers all of it. It can be stopped and started again.
+3. The second pass must change no file. This prints the same before and after it:
+
+   ```sh
+   find ~/.local/state/polylogue/cloud -type f -printf '%P %s %T@\n' | sort | sha256sum
+   ```
+
+Then turn on one reader at a time and try it with one session, `agentctl cloud
+capture SESSION`, before the timer. With a reader on, a session that went on in the
+meantime gives a new log, which is no fault of the second pass.
 
 ## Receipts
 

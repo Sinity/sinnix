@@ -71,6 +71,7 @@ in
     ./tests/realm-discard.nix
     ./tests/devkit-pg.nix
     ./tests/host-config.nix
+    ./tests/hosted-logs.nix
     ./tests/hyprland-rules.nix
     ./tests/hyprland-lua-tools.nix
     ./tests/machine-telemetry-cgroups.nix

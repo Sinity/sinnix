@@ -90,7 +90,8 @@ and `unsupported_client` apart from `client_exited`.
 
 - Claude always gives `unavailable` with `unsupported_provider`, and `claude`
   is not run. Attaching with `--cloud ID` can be disabled, and `--teleport ID`
-  moves the session to this machine.
+  copies the session to this machine. Only the [capture](hosted-work.md#readers)
+  does that, if the host turns it on.
 - The sequences were checked with codex-cli 0.180.0. A version without them
   gives `not_loaded`, never a guess.
 - Codex refuses to disable hooks for a cloud session. The owner variables that

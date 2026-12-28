@@ -408,6 +408,12 @@ def test_only_what_is_new_in_the_history_is_read(
         stream.write(raw(answer(5, "Local work", here=True)))
     capture(capsys)
     assert opened == ["copy"]
+    # By another link it is still the same history.
+    link = host.root / "link"
+    link.symlink_to(claude.root)
+    host.uses(claude_projects=str(link), claude_clones=[str(claude.clones)])
+    capture(capsys)
+    assert opened == ["copy"]
     # Another folder is another history.
     other = Claude(host.root / "other")
     other.add(*TALK, bound(OTHER))

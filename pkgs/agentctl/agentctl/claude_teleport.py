@@ -20,6 +20,7 @@ What depends on the version of the client is all here. If it shows anything else
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -46,6 +47,9 @@ SETTLE_SECONDS = 2.0
 ECHO_SECONDS = 5.0
 STAY_SECONDS = 0.5
 
+# Over the operator's own settings: nobody can reach this session from elsewhere,
+# and it runs none of their hooks. Those of the machine's administrator still run.
+SETTINGS = json.dumps({"remoteControlAtStartup": False, "disableAllHooks": True})
 PROMPT, COMMAND = "❯", "/branch"
 LOADED = ("Session resumed", "Loaded from the session's last compaction")
 # Above the input line the client offers commands. Enter takes the marked one.
@@ -88,8 +92,8 @@ def read(config: Config, session: Mapping[str, Any], seconds: float) -> list[Pat
     source = _source(config, session)
     # The managed client adds the operator's tools and directories, unless this
     # option comes first.
-    argv = [os.path.abspath(claude), "--strict-mcp-config", "--permission-mode", "plan"]
-    argv += ["--teleport", session["session_id"]]
+    argv = [os.path.abspath(claude), "--strict-mcp-config", "--settings", SETTINGS]
+    argv += ["--permission-mode", "plan", "--teleport", session["session_id"]]
     with _clone(source, session["repository"]) as clone:
         folder = config.cloud.claude_projects / claude_copies.project(clone)
         try:
