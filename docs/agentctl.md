@@ -585,26 +585,37 @@ AgentCTL retains the streamed JSON output and diagnostics with the job.
 
 ### Hosted work
 
-Use `agentctl cloud status` for local sign-in and CLI capability checks.
-Run a task directly with `agentctl cloud codex PROJECT --brief TEXT`, or
-use the declared Sinnix operation to keep the stream and job ID after
-disconnecting. The gateway can use the same operation with `operations.run`.
-For example, check routing before submitting a brief.
+`agentctl cloud` submits a task to the signed-in Codex or Claude CLI and
+keeps a private receipt of it. Start it as the declared Sinnix operation, so
+that the stream stays in the job log after you disconnect. The gateway can
+use the same operation with `operations.run`.
 
 ```sh
-agentctl cloud codex polylogue --dry-run
+agentctl cloud status                       # installed CLIs and logins
+agentctl cloud codex polylogue --dry-run    # routing; contacts no provider
 agentctl job start sinnix cloud -- codex polylogue --effort high --brief 'Check the parser and push the focused fix' --result-branch codex/parser
 agentctl job start sinnix cloud -- claude sinex --brief 'Review the latest changes'
+agentctl cloud list
+agentctl cloud show session_01AbC           # what was recorded
+agentctl cloud check cloud-…                # look at the result branch now
 agentctl cloud result polylogue codex/parser
+agentctl cloud observe codex THREAD_UUID    # ask the provider's client now
+agentctl cloud adopt codex THREAD_UUID polylogue --result-branch codex/parser
 ```
 
 Project IDs resolve from the project registry. An explicit checkout path
 also works. Use a GitHub origin and push the intended base before launch.
 The prompt names the repository. This does not synchronize a dirty local
 tree or provision a missing GitHub connection. The provider controls
-workspace creation, access and billing. Claude can fall back to bundling
-Git data when its GitHub app cannot clone the repository. Use a checkout
-suitable for the provider. Keep secrets out of job arguments.
+workspace creation, access and billing. Keep secrets out of job arguments.
+
+Claude can also send data of yours with a task. Each launch turns that off
+unless it asks for it, whatever was chosen earlier on this machine.
+`--send-settings` allows your `CLAUDE.md`, rules, output styles, preferences
+and permission rules. `--send-repository` allows an upload of local Git data
+when Claude's GitHub app cannot clone the repository. Without it Claude asks,
+nobody answers and the launch times out. The receipt records both under
+`allowed`. The brief and the options you pass are always sent.
 
 `--model` and `--effort` pass through to the CLI. Codex accepts a saved
 environment ID with `--env`. Claude's CLI accepts a self-hosted pool ID
@@ -612,14 +623,77 @@ environment ID with `--env`. Claude's CLI accepts a self-hosted pool ID
 Without an ID the provider chooses. Polylogue and Sinex share the
 `polylogue-sinex-common` checkout and its `dev/cloud` setup.
 
-Claude normally returns on submission. Codex streams the turn. Either
-client can disconnect while the remote task continues. With
-`--result-branch`, the brief requests a push, and the job records the
-starting tip and checks again when the stream ends or submission fails.
-`cloud result` reads the exact remote ref later without fetching objects.
-A changed tip needs review. An unchanged or missing tip can mean work is
-still running. Check the hosted session before another submission. The
-non-disposable agent pool keeps these clients outside the compile turn.
+The two clients differ in what they let AgentCTL observe:
+
+- `claude --cloud TASK` creates a session only from an interactive terminal
+  and returns once it exists. AgentCTL gives it a pseudo-terminal and reads
+  the session from its `View:` and `Resume with:` lines. It types nothing, so
+  a question from the client (a login, an upload consent) waits until the
+  client is stopped after ten minutes. The question is in the job log. Answer
+  it once in your own terminal. The later turn is never observed.
+- `codex exec --cloud --json` streams the thread ID and turn events until the
+  turn ends. Its connection can drop while the remote turn continues. The
+  flag needs a recent CLI: 0.180.0 has it and 0.162.1 does not. A launch
+  through a CLI without `--cloud` is refused before anything is sent.
+
+#### Receipts
+
+A launch prints its receipt as JSON on stdout. The client's own output goes to
+stderr. Receipts are files in `~/.local/state/agentctl/cloud`, readable only by
+you. They hold identities, states and times, and a digest of the request. They
+never hold the brief, the client's output or the session title. `list`
+and `show` read them without network access, and `show` finds one by receipt
+ID, session ID, session URL or job ID. With `--json` the fields are:
+
+| Field                   | Values                                                                                                                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `submission`            | `submitting`; `submitted`: the client named a session; `rejected`: the client did not start or refused its command line; `uncertain`: the provider may or may not have the task |
+| `turn.state`            | `running`, `completed` or `failed` from a Codex turn event; `disconnected`: the stream ended before one; `unobserved`: no turn event was seen, as always with Claude            |
+| `client.outcome`        | `exited`, `released` (stopped after it had submitted), `timeout`, `cancelled`, `failed` (its output could not be read), `lost` (the launcher died)                              |
+| `launcher`              | whether a local launcher follows the submission right now                                                                                                                       |
+| `base`                  | branch and commit of the checkout, and GitHub's tip of that branch, at launch                                                                                                   |
+| `delivery`, `delivered` | the last look at the result branch, and the last one that found a new tip                                                                                                       |
+| `native`                | the provider's own commands to open the session or send it a message                                                                                                            |
+
+Everything here is what the local client reported at that time. The current
+state of the remote session is not part of it. `check` returns the receipt
+under `recorded` and what it finds now under `live`. It reads the result branch
+from GitHub, also after the checkout is gone, and saves that look in the
+receipt. A new tip needs review. An unchanged or missing tip can mean that work
+is still running. With `--result-branch` the brief requests a push there.
+`cloud result` reads any exact remote ref without a receipt or fetching objects.
+
+A launch exits 0 when Claude submitted the task or the Codex turn completed.
+It exits 3 otherwise, and the receipt says what is known. Cancelling the
+job stops only the local client. To continue or steer a session, run a
+command from `native` yourself. AgentCTL never does. Claude's JSON answer to
+`send` acknowledges that the message was queued, not that it was handled.
+
+`cloud observe` asks for the state of one session through the provider's own
+client, once, and prints the reader's evidence without keeping it. It exits 1
+when the state is unavailable, and also in an AgentCTL without the
+`cloud_observe` reader.
+
+`cloud adopt` keeps a receipt for a session that was started elsewhere. It has
+`kind: adopted` and `submission: external`, and no base, job or client, because
+AgentCTL saw none of them. The project is your statement, not something the
+provider confirmed. Adoption does not contact the provider. A result branch
+counts as changed from its tip at adoption. A session that already has a
+receipt keeps it. AgentCTL's own launches have `kind: submission`.
+
+#### No second submission
+
+The receipt is on disk before the client starts, and an uncertain submission is
+never repeated. A retry of the same job finds the receipt of the first attempt
+and returns it with `reused: true`. `--key KEY` gives the same protection to
+separate launches: a repeat with that key returns the receipt, or joins it while
+the first launcher still runs, and a different task under the key is refused.
+A direct launch with no key is always a new submission.
+Only a `rejected` submission runs again. For an `uncertain` one, look for the
+session at the provider first. To submit it again anyway, start a new job or use
+another key. `job start --idempotency-key` is the earlier guard against queueing
+the job twice. The non-disposable agent pool keeps these clients outside the
+compile turn.
 
 ### Remote control
 
