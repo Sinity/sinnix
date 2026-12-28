@@ -244,6 +244,13 @@ source cannot be read again (clipboard, notifications, window focus, journal
 entries already rotated away) is gone. Restoring the newest of the four daily
 pairs bounds that loss to about six hours.
 
+With Sinex d99496f5dead or older, a restored producer reads the spool file that
+was open at the backup again from its start, because Sinex knows such a file by
+its inode and a restored copy has a new one. Some kinds are then stored twice,
+up to about an hour per source. `sxnext-oyz` lists them and says how to find
+and archive the second set; Sinex #3521 fixes it. A state cut is not affected:
+a Btrfs snapshot keeps the inodes.
+
 `docs/key-recovery.md` covers recovering the password without this machine.
 
 **Off-site.** None yet. Adding a destination means a second repository there,
