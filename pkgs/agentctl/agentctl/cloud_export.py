@@ -2,19 +2,24 @@
 
 The format is `hosted-session/1`, described in docs/hosted-session-exchange.md.
 Every line is derived from receipts alone, so the same receipts always give the
-same line, and each saved change gives a higher revision. Nothing here contacts
-anyone, and no line holds a brief, message, title, credential or local path.
+same line, and each saved change gives a higher revision. A revision never comes
+back with other content under the same store name: the directory gets a new name
+as soon as its receipts did not simply go on from the last export. Nothing here
+contacts anyone, and no line holds a brief, message, title, credential or local
+path.
 """
 
 from __future__ import annotations
 
 import json
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Iterable
 
 from sinnix_lib.atomic import atomic_publish
-from sinnix_lib.lock import flock
+from sinnix_lib.lock import LockBusy, flock
 
 from . import cloud_receipts, cloud_state
 from .agents import AgentError
@@ -25,72 +30,133 @@ SCHEMA = "hosted-session/1"
 # Raise it when the same receipts are written in another way.
 LAYOUT = 1
 
+# How long one export waits for another. Each takes far less.
+WAIT_SECONDS = 10.0
+
 Row = dict[str, Any]
+Name = tuple[str, str]  # provider and session ID
 
 
 def lines(
     config: Config, wanted: set[str] | None = None, *, new_store: bool = False
 ) -> tuple[list[str], list[str]]:
-    """One line per known session, oldest first, and the unreadable receipts.
+    """One line per known session, oldest first, and what is missing here.
 
     ``wanted`` limits the lines to the sessions of these receipts.
     """
-    _settle(config)
-    rows, unreadable = cloud_receipts.sessions(config)
-    everything = [one for row in rows for one in (row, *row["follow_ups"])]
-    store = _store(config, sum(map(_changes, everything)), new_store)
-    chosen: dict[tuple[str, str], Row] = {}
+    directory = cloud_receipts.directory(config)
+    try:
+        # Reading and comparing are one step. An export that read before another
+        # one and compared after it would find receipts that went back.
+        with flock(directory / "store.lock", timeout=WAIT_SECONDS):
+            rows, missing = _read(config)
+            receipts = [one for row in rows for one in (row, *row["follow_ups"])]
+            store, cut = _store(directory, receipts, new_store)
+    except LockBusy:
+        raise AgentError("another export is still running") from None
+    named: dict[Name, list[Row]] = defaultdict(list)
+    for one in receipts:
+        named[one["provider"], one["session_id"]].append(one)
+    chosen: dict[Name, Row] = {}
     # A session that was launched here and also adopted is one session.
     for row in sorted(rows, key=lambda row: row["kind"] == "adopted"):
         if row["session_id"] and row["kind"] != "follow_up":
             chosen.setdefault((row["provider"], row["session_id"]), row)
-    kept = sorted(
-        (row for row in chosen.values() if wanted is None or row["id"] in wanted),
-        key=lambda row: (row["created_at"], row["id"]),
-    )
+    kept = [
+        name
+        for name, row in chosen.items()
+        if name not in cut and (wanted is None or row["id"] in wanted)
+    ]
+    kept.sort(key=lambda name: (chosen[name]["created_at"], chosen[name]["id"]))
+    missing += [
+        f"{provider} {session}, because one of its receipts cannot be read"
+        for provider, session in sorted(cut)
+    ]
     return [
-        json.dumps(_session(row, store), separators=(",", ":"), allow_nan=False)
-        for row in kept
-    ], unreadable
+        json.dumps(
+            _session(chosen[name], named[name], store),
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        for name in kept
+    ], missing
+
+
+def _read(config: Config) -> tuple[list[Row], list[str]]:
+    """Every session, once each receipt holds all that a line says of it.
+
+    Readers only derive the end of a lost launcher. It is saved first, so that
+    no revision stands for two states.
+    """
+    while True:
+        rows, unreadable = cloud_receipts.sessions(config)
+        open_ends = [
+            one["id"]
+            for row in rows
+            for one in (row, *row["follow_ups"])
+            if one["client"]["outcome"] == "lost"
+            and (record := cloud_receipts.load(config, one["id"]))
+            and cloud_receipts.lost(record)
+        ]
+        if not open_ends:
+            return rows, unreadable
+        for receipt in open_ends:
+            cloud_receipts.update(config, receipt, lambda _: None)
 
 
 def _changes(record: Row) -> int:
     return record.get("revision", 1)
 
 
-def _settle(config: Config) -> None:
-    """Save the end of each lost launcher, which readers otherwise only derive."""
-    for row in cloud_receipts.scan(config)[0]:
-        if row["launcher"] == "ended" and row["client"]["outcome"] == "lost":
-            record = cloud_receipts.load(config, row["id"])
-            if record and cloud_receipts.lost(record):
-                cloud_receipts.update(config, row["id"], lambda _: None)
+def _place(record: Row) -> list[Any]:
+    """What must not go back between two exports, as JSON keeps it."""
+    return [
+        *(_changes(record), record["updated_at"]),
+        *(record["provider"], record["session_id"]),
+    ]
 
 
-def _store(config: Config, changes: int, new: bool) -> str:
-    """The random name of this store. A copied or restored one gets a new name.
+def _goes_on(old: list[Any], new: list[Any] | None) -> bool:
+    if new is None:  # removed
+        return False
+    # The same number at another time is another change.
+    return (new[0] > old[0] or new[:2] == old[:2]) and old[3] in (None, new[3])
 
-    A copy of the anchor cannot keep its change time. A restore that leaves the
-    anchor alone brings receipts back that had fewer changes.
+
+def _store(directory: Path, receipts: list[Row], new: bool) -> tuple[str, set[Name]]:
+    """The random name of this store, and the sessions it cannot tell whole.
+
+    `store.json` holds the place of every receipt at the last export, and the
+    anchor holds the change time of that file, which no copy or restore keeps.
+    A receipt that cannot be read stays where it was. A line without it could
+    replace a better one, so its session has to wait.
     """
-    directory = cloud_receipts.directory(config)
     anchor, path = directory / "store.anchor", directory / "store.json"
-    with flock(directory / "store.lock", timeout=cloud_receipts.LOCK_SECONDS):
-        try:
-            known = json.loads(path.read_bytes())
-            same = (
-                known["anchor"] == anchor.stat().st_ctime_ns
-                and known["changes"] <= changes
-            )
-        except (OSError, ValueError, KeyError, TypeError):
-            same = False
-        if new or not same:
-            anchor.unlink(missing_ok=True)
-            anchor.touch(mode=0o600)
-            known = {"store": uuid.uuid4().hex, "anchor": anchor.stat().st_ctime_ns}
-        known["changes"] = changes
+    places = {one["id"]: _place(one) for one in receipts}
+    cut: set[Name] = set()
+    try:
+        known = json.loads(path.read_bytes())
+        for receipt, old in known["receipts"].items():
+            if receipt not in places and (directory / f"{receipt}.json").exists():
+                places[receipt] = old
+                if old[3] is not None:
+                    cut.add((old[2], old[3]))
+        same = anchor.read_text() == str(path.stat().st_ctime_ns) and all(
+            _goes_on(old, places.get(receipt))
+            for receipt, old in known["receipts"].items()
+        )
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        same = False
+    if new or not same:
+        # Nobody has a line of this name yet, so no session has to wait.
+        places, cut = {one["id"]: _place(one) for one in receipts}, set()
+        known = {"store": uuid.uuid4().hex, "receipts": None}
+    if known["receipts"] != places:
+        known["receipts"] = places
         atomic_publish(path, json.dumps(known).encode() + b"\n", fsync=True)
-        return known["store"]
+        changed = str(path.stat().st_ctime_ns)
+        atomic_publish(anchor, changed.encode(), fsync=True)
+    return known["store"], cut
 
 
 def _stamp(text: str) -> str:
@@ -106,8 +172,7 @@ def _time(text: str | None, source: str = "local") -> Row | None:
     return {"at": _stamp(text), "source": source} if text else None
 
 
-def _session(row: Row, store: str) -> Row:
-    receipts = [row, *row["follow_ups"]]
+def _session(row: Row, receipts: list[Row], store: str) -> Row:
     codex, adopted = row["provider"] == "codex", row["kind"] == "adopted"
     gaps = {}
     if (created := _created(row)) is None:

@@ -174,7 +174,8 @@ field, with a dot for a nested one, to the reason:
    neither win silently.
 3. Join the stores of one session. Neither replaces the other. A turn `id`
    counts once. Where one store has a value and the other a gap, take the value.
-   Two different values for one turn are a conflict.
+   `uncertain` is such a gap, and `accepted` answers it. Two different values for
+   one turn are a conflict.
 4. Read unknown words as unknown, never as success. Ignore unknown keys.
 
 New keys and new words can appear in `hosted-session/1`. A changed meaning gets
@@ -195,20 +196,42 @@ has both can count it twice.
 - A measured total stays beside its breakdown. The known turns can add up to
   less, because turns can be missing here.
 
-### Restored and copied stores
+### When a store gets a new name
 
-`revision` orders the lines of one store only. A state directory that was copied
-or restored from a backup would go on with numbers that are already used.
-AgentCTL gives such a directory a new `store` at its next export. It recognizes
-one by the change time of a file, which no copy can keep, and by receipts that
-have fewer changes than before. A program cannot notice that the whole
-filesystem went back to a snapshot. After that, start a new store
-with `agentctl cloud export --new-store`. Turn IDs stay the same, so a turn that
-both stores hold still counts once, and lines from before the restore keep what
-the restored directory has lost.
+`revision` orders the lines of one store only, and a number must never come back
+with other content. AgentCTL remembers how far every receipt was at the last
+export. If a receipt did not simply go on from there, the next export writes a
+new `store`:
+
+- The state directory was copied, or restored from a backup. The change time of
+  a file shows it, which no copy can keep.
+- A receipt has fewer changes than before, or as many at another time.
+- A receipt was removed. A shorter line under the old name would take its turns
+  out of the history.
+
+Turn IDs belong to the receipts and stay the same. A turn in both stores counts
+once, and the lines under the old name keep what the directory has lost.
+
+A receipt that cannot be read starts no new store. Its session gets no line until
+the receipt is readable again, so importers keep the last one. The export names
+the receipt and the session and exits 1. Exports that overlap wait for each other
+and write the same name.
+
+**A snapshot of the file system that is put back whole cannot be recognized**, for
+example one of Btrfs. The receipts, the remembered state and its change time all
+go back together. After such a rollback run this once, before any other export:
+
+```sh
+agentctl cloud export --new-store --output FILE
+```
+
+Without it the store goes on with numbers that are in use. An importer still
+reports equal numbers with different content as a conflict. A higher number
+replaces the older line, and turns that only that line had are lost to it.
 
 The revision also grows when a newer AgentCTL writes the same receipts in
-another way. Equal numbers with different content therefore point to a fault.
+another way. Equal numbers with different content therefore point to a fault or
+to a rollback without this step.
 
 ### Local copies of a Claude session
 

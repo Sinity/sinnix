@@ -211,6 +211,11 @@ AgentCTL keeps no usage history or prices of its own. An export contacts nobody
 and holds no brief, message, title or local path. Repeat it as often as you like:
 the importer counts nothing twice.
 
+After you put back a snapshot of the whole file system, add `--new-store` to the
+next export, once. The receipts cannot show such a rollback, and numbers that are
+in use would come back with other content. Copies, ordinary restores and receipts
+that you remove are [recognized](hosted-session-exchange.md#when-a-store-gets-a-new-name).
+
 ## Receipts
 
 A launch or message prints its receipt as JSON on stdout. The client's own output

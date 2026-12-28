@@ -149,7 +149,8 @@ def register(verbs, output_arguments):
     export.add_argument(
         "--new-store",
         action="store_true",
-        help="after the filesystem went back to a snapshot: continue as a new store",
+        help="needed once after a snapshot of the file system was put back, "
+        "because the receipts cannot show that",
     )
     for provider in ("codex", "claude"):
         run = verb(provider, f"start a {provider} cloud task")

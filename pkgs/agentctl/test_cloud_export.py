@@ -10,6 +10,7 @@ import os
 import random
 import shutil
 import stat
+import threading
 from itertools import pairwise
 from pathlib import Path
 
@@ -17,7 +18,7 @@ import pytest
 import test_cloud
 import test_cloud_follow
 from agentctl import cloud_export, cloud_receipts, exits
-from test_cloud import CREATED, cloud, submit
+from test_cloud import CREATED, cloud, document, submit
 from test_cloud_follow import (
     COMPLETED,
     NEW,
@@ -39,6 +40,10 @@ BASIC = (EXAMPLES / "hosted-session.jsonl").read_text().splitlines()
 HARD = (EXAMPLES / "hosted-session-accounting.jsonl").read_text().splitlines()
 
 
+# An uncertain submission is an open question and no second answer.
+MISSING = (None, [], "uncertain")
+
+
 def merge(known, found, path=""):
     """Fill what is missing and name every field with two different values."""
     for name, value in found.items():
@@ -47,9 +52,9 @@ def merge(known, found, path=""):
             continue
         if isinstance(have, dict) and isinstance(value, dict) and name != "usage":
             yield from merge(have, value, f"{path}{name}.")
-        elif have in (None, []):
-            known[name] = value
-        elif value not in (None, []) and value != have:
+        elif have in MISSING:
+            known[name] = have if value is None else value
+        elif value not in MISSING and value != have:
             yield path + name
 
 
@@ -322,6 +327,20 @@ def test_the_same_receipts_give_the_same_line_and_a_change_a_higher_revision(
     assert lost["revision"] > running["revision"]
 
 
+def stores(lines):
+    return {json.loads(line)["store"] for line in lines}
+
+
+def restore(backup, folder, *patterns):
+    """Bring these files back and remove receipts that the backup lacks."""
+    for path in folder.glob("cloud-*.json"):
+        if not (backup / path.name).exists():
+            path.unlink()
+    for pattern in patterns:
+        for path in backup.glob(pattern):
+            (folder / path.name).write_bytes(path.read_bytes())
+
+
 def test_a_copied_or_restored_directory_goes_on_as_a_new_store(
     history, client, capsys, config, tmp_path
 ):
@@ -331,10 +350,6 @@ def test_a_copied_or_restored_directory_goes_on_as_a_new_store(
     client(QUEUED)
     send(capsys, SESSION, "lost by the restore")
     lost = export(capsys)
-
-    def stores(lines):
-        return {json.loads(line)["store"] for line in lines}
-
     assert stores(first) == stores(lost)
     # The whole directory comes back from the backup.
     shutil.rmtree(folder)
@@ -344,24 +359,190 @@ def test_a_copied_or_restored_directory_goes_on_as_a_new_store(
     assert stores(restored).isdisjoint(stores(lost))
     entry = result([*first, *lost, *restored])[SESSION]
     assert (entry["turns"], entry["conflicts"]) == (4, [])
-    # A tool that skips equal files brings back the receipts and not the anchor.
+    # Turn IDs belong to the receipts and stay.
+    ids = [
+        [turn["id"] for turn in json.loads(one[0])["turns"]]
+        for one in (first, restored)
+    ]
+    assert ids[0] == ids[1]
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        # Only the receipts, by hand.
+        ("cloud-*.json",),
+        # A tool that skips a file which is equal in the backup.
+        ("cloud-*.json", "store.json"),
+    ],
+)
+def test_a_restore_that_leaves_some_files_alone_is_noticed(
+    history, client, capsys, config, tmp_path, files
+):
+    folder, backup = config.state_dir / "cloud", tmp_path / "backup"
+    first = export(capsys)
+    shutil.copytree(folder, backup)
     client(QUEUED)
-    send(capsys, SESSION, "one more")
-    whole = export(capsys)
-    for path in backup.glob("cloud-*.json"):
-        (folder / path.name).write_bytes(path.read_bytes())
-    for path in folder.glob("cloud-*.json"):
-        if not (backup / path.name).exists():
-            path.unlink()
-    assert stores(export(capsys)).isdisjoint(stores(whole))
-    # Nothing shows that a whole filesystem went back, so the operator says it.
-    current = export(capsys)
-    assert stores(export(capsys)) == stores(current)
-    assert stores(export(capsys, "--new-store")).isdisjoint(stores(current))
-    assert (
-        (json.loads(current[0])["turns"][0]["id"])
-        == (json.loads(first[0])["turns"][0]["id"])
+    send(capsys, SESSION, "lost by the restore")
+    lost = export(capsys)
+    restore(backup, folder, *files)
+    # As many changes as before the restore, and other ones.
+    send(capsys, SESSION, "sent after the restore")
+    restored = export(capsys)
+    assert stores(restored).isdisjoint(stores(lost))
+    entry = result([*first, *lost, *restored])[SESSION]
+    assert (entry["turns"], entry["conflicts"]) == (4, [])
+    assert export(capsys) == restored
+
+
+def test_as_many_changes_as_before_are_not_the_same_changes(history, capsys, config):
+    receipt = json.loads(export(capsys, SESSION)[0])["turns"][0]["id"]
+    path = config.state_dir / "cloud" / f"{receipt}.json"
+    older = path.read_bytes()
+    cloud_receipts.update(config, receipt, lambda record: None)
+    before = export(capsys)
+    path.write_bytes(older)
+    cloud_receipts.update(config, receipt, lambda record: None)
+    after = export(capsys)
+    assert json.loads(before[1])["revision"] == json.loads(after[1])["revision"]
+    assert stores(after).isdisjoint(stores(before))
+
+
+def test_a_snapshot_that_was_put_back_needs_a_new_store_by_hand(
+    history, client, capsys, config, tmp_path
+):
+    """Nothing in the directory shows it, so the operator says it."""
+    folder, backup = config.state_dir / "cloud", tmp_path / "backup"
+    export(capsys)
+    shutil.copytree(folder, backup)
+    client(QUEUED)
+    send(capsys, SESSION, "lost by the rollback")
+    lost = export(capsys)
+    restore(backup, folder, "*")
+    # Unlike any copy, a snapshot also brings the change time back.
+    changed = (folder / "store.json").stat().st_ctime_ns
+    (folder / "store.anchor").write_text(str(changed))
+    send(capsys, SESSION, "sent after the rollback")
+    forgotten = export(capsys)
+    assert stores(forgotten) == stores(lost)
+    assert result([*lost, *forgotten])[SESSION]["conflicts"] == ["revision"]
+    named = export(capsys, "--new-store")
+    assert stores(named).isdisjoint(stores(lost))
+    entry = result([*lost, *named])[SESSION]
+    assert (entry["turns"], entry["conflicts"]) == (4, [])
+    assert export(capsys) == named
+
+
+def test_exports_that_overlap_keep_the_name_of_the_store(
+    history, client, capsys, config, monkeypatch
+):
+    before = export(capsys)
+    read, later, waited = cloud_receipts.sessions, [], []
+
+    def other():
+        later.append(cloud_export.lines(config)[0])
+
+    second = threading.Thread(target=other)
+
+    def sessions(config):
+        found = read(config)
+        if not waited:
+            # The first export has read. A receipt changes, and a second export
+            # runs before the first has compared what it read.
+            row = next(row for row in found[0] if row["provider"] == "claude")
+            cloud_receipts.update(config, row["id"], lambda record: None)
+            waited.append(second.start())
+            second.join(1)
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(cloud_receipts, "sessions", sessions)
+        early = cloud_export.lines(config)[0]
+        second.join(30)
+    after = export(capsys)
+    assert stores([*before, *early, *later[0], *after]) == stores(before)
+    assert after == later[0]
+
+
+def test_an_unreadable_receipt_keeps_the_store_and_the_last_line(
+    history, client, capsys, config
+):
+    before = export(capsys)
+    rows = {row["provider"]: row for row in map(json.loads, before)}
+    broken = (
+        cloud_receipts.directory(config) / f"{rows['claude']['turns'][1]['id']}.json"
     )
+    whole = broken.read_text()
+    broken.write_text(whole[:50])
+    # The session changes twice, as often as the lost receipt did, or more.
+    first = rows["claude"]["turns"][0]["id"]
+    for _ in range(json.loads(whole)["revision"]):
+        cloud_receipts.update(config, first, lambda record: None)
+        assert cloud("export") == exits.EXIT_REFUSED
+        said = capsys.readouterr()
+        # Without its second turn this line would replace the better one.
+        assert said.out.splitlines() == [
+            line for line in before if json.loads(line)["provider"] == "codex"
+        ]
+        assert broken.name in said.err and SESSION in said.err
+    broken.write_text(whole)
+    after = export(capsys)
+    assert stores(after) == stores(before)
+    assert result(before + after) == result(after)
+    assert result(after)[SESSION]["turns"] == 2
+
+
+def test_a_removed_receipt_starts_a_new_store_and_loses_no_history(
+    history, capsys, config
+):
+    before = export(capsys)
+    turn = json.loads(next(line for line in before if SESSION in line))["turns"][1]
+    (config.state_dir / "cloud" / f"{turn['id']}.json").unlink()
+    after = export(capsys)
+    assert stores(after).isdisjoint(stores(before))
+    assert result(after)[SESSION]["turns"] == 1
+    assert result([*before, *after]) == result(before)
+    assert export(capsys) == after
+
+
+def test_a_new_store_can_answer_what_the_old_one_left_open(history, capsys, config):
+    turns = {
+        row["provider"]: row["turns"][1]["id"]
+        for row in map(json.loads, export(capsys))
+    }
+
+    def say(submission):
+        cloud_receipts.update(
+            config,
+            turns["claude"],
+            lambda record: record.update(submission=submission),
+        )
+        return export(capsys)
+
+    uncertain = say("uncertain")
+    (config.state_dir / "cloud" / f"{turns['codex']}.json").unlink()
+    accepted = say("submitted")
+    assert stores(accepted).isdisjoint(stores(uncertain))
+    entry = result([*uncertain, *accepted])[SESSION]
+    assert (entry["turns"], entry["conflicts"]) == (2, [])
+
+
+def test_a_session_that_was_adopted_before_its_launch_named_it_is_one(
+    client, checkout, capsys, config
+):
+    """The operator took the ID from the web while the client was still silent."""
+    assert cloud("adopt", "codex", THREAD, "fixture") == 0
+    receipt = document(capsys)["id"]
+    for _ in range(30):  # looked at many times
+        cloud_receipts.update(config, receipt, lambda record: None)
+    (adopted,) = export(capsys)
+    client(codex(STARTED, COMPLETED))
+    submit(capsys, "codex")
+    (launched,) = export(capsys)
+    old, new = json.loads(adopted), json.loads(launched)
+    assert (old["origin"], new["origin"]) == ("adopted", "launched")
+    assert new["revision"] > old["revision"] and new["as_of"] >= old["as_of"]
+    assert stores([adopted]) == stores([launched])
 
 
 def test_an_export_file_is_private_and_complete_or_says_what_is_missing(
