@@ -170,8 +170,8 @@ that the seed's Cargo.lock and the commit's pin alike, by registry checksum or
 Git commit, together with all their dependencies; a local package never
 qualifies. Cargo still checks freshness.
 Another shell or a failed copy starts cold. A passed check replaces the seed
-when the lock, a manifest or the shell has changed. Units built for
-other features stay in it until the shell changes. No check builds
+with what it restored and what it built, so checks of different crates add to
+it. Units built for other features stay in it until the shell changes. No check builds
 in the seed, and checks without a base always start with an empty target.
 
 The job log reports checkout and restore, locked shell and Cargo execution,

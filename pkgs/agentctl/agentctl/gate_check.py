@@ -239,18 +239,13 @@ def dependency_seed(root, target, shell, *, publish=False):
         ).strip()
 
     try:
-        manifests = [
-            entry
-            for entry in git(root, "ls-tree", "-r", "HEAD").splitlines()
-            if entry.rpartition("\t")[2] == "Cargo.lock"
-            or Path(entry.rpartition("\t")[2]).name == "Cargo.toml"
-        ]
-        state = [shell, hashlib.sha256("\n".join(manifests).encode()).hexdigest()]
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (cache / "lock").open("a") as guard:
             fcntl.flock(guard, fcntl.LOCK_EX if publish else fcntl.LOCK_SH)
             saved = ready.read_text().splitlines() if ready.is_file() else []
-            if publish and saved != state:
+            if publish:
+                # The target holds what was restored and what this check built,
+                # which for a check of a few crates is not every dependency.
                 # A killed publisher leaves an unusable seed, never a partial hit.
                 ready.unlink(missing_ok=True)
                 if seed.exists():
@@ -258,10 +253,8 @@ def dependency_seed(root, target, shell, *, publish=False):
                 seed.mkdir()
                 count = export(target, seed)
                 shutil.copyfile(root / "Cargo.lock", lock)
-                ready.write_text("\n".join(state))
+                ready.write_text(shell)
                 return f"saved {count} units"
-            if publish:
-                return "saved set is current"
             if saved[:1] != [shell]:
                 return "cold: nothing saved for this development shell"
             # Only expose a completely copied target to Cargo.

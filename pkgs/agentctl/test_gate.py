@@ -378,6 +378,15 @@ def test_private_dependency_seed(seeding, tmp_path):
         assert not cold.exists()
 
 
+def test_a_later_check_of_the_same_lock_adds_its_units(seeding, tmp_path):
+    # The first check may have built only the crates its change affects.
+    (seeding.source / "unit").write_text("original and more")
+    gate_check.dependency_seed(seeding.root, seeding.source, "shell", publish=True)
+    target = tmp_path / "later"
+    gate_check.dependency_seed(seeding.root, target, "shell")
+    assert (target / "unit").read_text() == "original and more"
+
+
 def test_an_unfinished_seed_is_never_used(seeding, tmp_path):
     def restored(name):
         target = tmp_path / name / "target"
