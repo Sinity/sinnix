@@ -16,6 +16,63 @@ programs hold the memory, in RAM and in swap, with the change over the last
 24 hours. Each program is counted once. The collector records the same owners
 every ten seconds; `machine_telemetry/ledger.py` names them.
 
+## Pressure incidents
+
+`sinnix resources --incidents` lists the last week's incidents. Add an ID from
+the list to see its timeline, the groups at the worst stall and `/dev/shm`.
+An incident without an end row was cut off by a reboot or a collector restart.
+
+`machine_telemetry/flight.py` reads host counters every second and keeps the
+last 30 seconds in memory. It writes them, and starts detailed samples, when
+one of these holds:
+
+| Reason | Condition |
+| --- | --- |
+| `memory_stall` | All tasks were stalled on memory for 30 % of the last five samples |
+| `exhausted` | Under 5 % of RAM available and under 5 % of swap free |
+| `oom_kill` | The kernel killed a process, in any cgroup |
+| `desktop` | The compositor took a second or longer to answer |
+
+Samples come every second for a minute after each new reason, then every five
+seconds, until 30 seconds pass without a reason. The recorder only observes:
+it changes no limit and stops nothing.
+
+| Field | Meaning |
+| --- | --- |
+| `stall_pct` | Share of this sample's time spent stalled, from the PSI totals |
+| `vm`, `direct_efficiency` | Counter changes. Efficiency is pages reclaimed per page scanned by stalled allocations; null means no such scan |
+| `leaves` | The eight largest cgroups without children and up to six fast-growing ones: RAM, swap, `anon`, `file`, `shmem`, growth over `growth_s`, stalls over `over_s` |
+| `oom`, `gone` | Groups with new OOM events, and groups of 256 MiB or more that ended |
+| `dev_shm` | Every 30 seconds: occupancy and the largest objects by kind, user and unit |
+| `desktop_ms` | Longest wait for the compositor since the last sample; null means it was not asked or not reachable |
+| `late_ms` | How late the recorder itself ran, which can also explain a slow answer |
+
+A null growth or stall means that there was no earlier reading. A group that
+starts and ends between two scans leaves only its kill, reported at its parent
+with `ended_child`; `kill_event` has the kernel's own line. Object names in
+`/dev/shm` are never stored. Objects that are unlinked and only mapped count as
+`unattributed`; the `shmem` of the cgroups shows who was charged for them.
+
+The heartbeat sends an empty Wayland `sync` over one connection, every five
+seconds and every second during an incident, with at most one outstanding. It
+times the event loop that serves all windows, not the drawing of frames.
+
+Rows are committed with a disk sync about every two seconds, apart from the
+ten-second sample. A forced reboot can lose the last few seconds. An incident
+stores at most 2 MiB and a UTC day 16 MiB, or 24 MiB when incidents are severe;
+`dropped` in the end row counts what did not fit. End rows are always written.
+
+The rows are in `pressure_sample` (`observed_at`, `host`, `boot_id`,
+`incident`, `kind`, JSON `data`; kinds `before`, `sample` and `end`) and follow
+the weekly segments, archive and daily dump. For raw data, or a restored copy:
+
+```sh
+sqlite3 -readonly telemetry.sqlite "SELECT observed_at, kind, data
+  FROM pressure_sample WHERE incident = 'ID' ORDER BY id"
+```
+
+Older segments have no such table.
+
 ## Physical fragmentation
 
 Run `sinnix resources --fragmentation` for the last five minutes of this boot.

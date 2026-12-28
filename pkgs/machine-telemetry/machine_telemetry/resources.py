@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import median
 
 from sinnix_lib.values import read_text
-from . import collector, fragmentation, ledger, segments
+from . import collector, flight, fragmentation, ledger, segments
 
 DATABASE = Path("/realm/state/machine-telemetry/telemetry.sqlite")
 MIB = 1024**2
@@ -249,7 +249,23 @@ def main():
         action="store_true",
         help="show buddy minima, VM deltas and triggered evidence for the last five minutes",
     )
+    parser.add_argument(
+        "--incidents",
+        nargs="?",
+        const="",
+        metavar="ID",
+        help="list the last week's recorded pressure incidents, or show one",
+    )
     args = parser.parse_args()
+    if args.incidents is not None:
+        if args.detail or args.owner or args.fragmentation:
+            parser.error("--incidents takes no other filter")
+        try:
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            print(flight.report(DATABASE, boot, time.time(), args.incidents or None))
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            parser.exit(1, f"Telemetry unavailable: {error}\n")
+        return
     if args.fragmentation:
         if args.detail or args.owner:
             parser.error("--fragmentation takes no owner or detail filter")

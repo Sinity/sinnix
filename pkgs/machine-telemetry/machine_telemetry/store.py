@@ -386,6 +386,14 @@ def init_db(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS fragmentation_time
           ON fragmentation_sample(kind, observed_at);
+        CREATE TABLE IF NOT EXISTS pressure_sample (
+          id INTEGER PRIMARY KEY,
+          observed_at TEXT NOT NULL, host TEXT NOT NULL, boot_id TEXT,
+          incident TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS pressure_time ON pressure_sample(observed_at);
+        CREATE INDEX IF NOT EXISTS pressure_incident
+          ON pressure_sample(incident, observed_at);
         """
     )
     ensure_columns(

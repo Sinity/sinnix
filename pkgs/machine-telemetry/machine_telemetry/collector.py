@@ -33,6 +33,7 @@ from sinnix_lib.values import float_or_none, int_or_none, read_text
 
 from machine_telemetry import (
     capacity as filesystem_capacity,
+    flight,
     fragmentation,
     ledger,
     store,
@@ -1627,6 +1628,11 @@ def main() -> int:
         type=Path,
         help="file whose mtime is renewed after each committed sample",
     )
+    parser.add_argument(
+        "--desktop-runtime",
+        type=Path,
+        help="runtime directory holding the Wayland socket of the desktop to time",
+    )
     args = parser.parse_args()
 
     with writer_guard(Path(args.db)):
@@ -1748,6 +1754,7 @@ def collect(args: argparse.Namespace) -> int:
         threading.Thread(
             target=allocator.run, name="fragmentation-sampler", daemon=True
         ).start()
+        flight.start(db, args.host, boot_id, args.desktop_runtime)
         prev_process_io = process_io_snapshot()
 
         while True:

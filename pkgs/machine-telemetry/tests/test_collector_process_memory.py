@@ -3,7 +3,10 @@ from __future__ import annotations
 import fcntl
 import importlib.util
 import json
+import os
+import socket
 import sqlite3
+import struct
 import sys
 import threading
 from collections import defaultdict
@@ -11,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from machine_telemetry import store
+from machine_telemetry import flight, segments, store
 
 
 def _collector():
@@ -322,9 +325,9 @@ def test_kill_event_scan_reads_kernel_kills_after_the_cursor(
     )
     scanner = collector.KillEventScanner(lambda: journal)
     rows, cursor = scanner.scan("host", "boot", "c1")
-    assert [(row["killer"], row["victim_pid"], row["journal_cursor"]) for row in rows] == [
-        (killer, pid, "c2")
-    ]
+    assert [
+        (row["killer"], row["victim_pid"], row["journal_cursor"]) for row in rows
+    ] == [(killer, pid, "c2")]
     assert cursor == "c3"
     assert journal.calls[:2] == ["fileno", ("seek_cursor", "c1")]
 
@@ -380,7 +383,10 @@ def test_kill_event_backfill_matches_kernel_only_while_backfilling() -> None:
 
 def test_kill_event_scan_failure_keeps_cursor_and_reopens() -> None:
     collector = _collector()
-    journals = [FakeJournal([], fail="journal gone"), FakeJournal([journal_entry("c1")])]
+    journals = [
+        FakeJournal([], fail="journal gone"),
+        FakeJournal([journal_entry("c1")]),
+    ]
     scanner = collector.KillEventScanner(lambda: journals.pop(0))
     assert scanner.scan("host", "boot", "c1") == ([], None)
     assert scanner.scan("host", "boot", "c1") == ([], "c1")
@@ -404,6 +410,7 @@ def heartbeat(tmp_path, monkeypatch):
         cgroups="",
         network_probe_once=False,
         progress_marker=None,
+        desktop_runtime=None,
     )
     for name, replacement in {
         "find_hwmon": lambda *args: None,
@@ -440,6 +447,7 @@ def heartbeat(tmp_path, monkeypatch):
     # The simulated clock is shared by all threads. No live probes here.
     monkeypatch.setattr(collector.ledger, "samples", lambda *args: [])
     monkeypatch.setattr(collector.fragmentation.Sampler, "run", lambda self: None)
+    monkeypatch.setattr(collector.flight, "start", lambda *args: None)
     monkeypatch.setattr(collector, "PROCESS_MEMORY_INTERVAL_SEC", 0)
     monkeypatch.setattr(collector, "GPU_INTERVAL_SEC", 0)
     monkeypatch.setattr(collector, "GPU_SAMPLER_BUSY_TIMEOUT_S", 0.05)
@@ -947,9 +955,11 @@ def test_network_samples_can_be_found_by_interface_with_an_index(tmp_path) -> No
             "EXPLAIN QUERY PLAN SELECT 1 FROM network_sample WHERE interface = ? LIMIT 1",
             ("fixture0",),
         ).fetchall()
-    assert any("USING COVERING INDEX network_sample_interface_observed_at" in row[-1]
-               or "USING INDEX network_sample_interface_observed_at" in row[-1]
-               for row in plan), plan
+    assert any(
+        "USING COVERING INDEX network_sample_interface_observed_at" in row[-1]
+        or "USING INDEX network_sample_interface_observed_at" in row[-1]
+        for row in plan
+    ), plan
 
 
 def test_default_route_reads_the_interface_and_gateway(tmp_path) -> None:
@@ -970,11 +980,275 @@ def test_network_probe_without_default_route_records_the_gap(monkeypatch) -> Non
     collector = _collector()
     monkeypatch.setattr(collector, "default_route", lambda: None)
     monkeypatch.setattr(collector, "parse_ping", lambda _ip: {"loss": 0})
-    monkeypatch.setattr(collector, "ethtool_value", lambda *_: pytest.fail("no interface to query"))
     monkeypatch.setattr(
-        collector, "run", lambda *_a, **_k: SimpleNamespace(error="x", stdout="", returncode=1)
+        collector, "ethtool_value", lambda *_: pytest.fail("no interface to query")
+    )
+    monkeypatch.setattr(
+        collector,
+        "run",
+        lambda *_a, **_k: SimpleNamespace(error="x", stdout="", returncode=1),
     )
     row = collector.network_probe("host", "boot", do_bloat=False)
     assert row["interface"] == "" and row["gateway_ip"] == ""
     assert json.loads(row["ping_json"])["gateway"] is None
     assert "network.no_default_route" in json.loads(row["gap_codes_json"])
+
+
+MIB = 1024**2
+
+
+def machine(tick, *, full_us=0, oom=0, scanned=0, taken=0, avail=16000):
+    """What host_state returns after `tick` seconds."""
+    return {
+        "psi": {"memory_full": float(full_us), "memory_some": float(full_us)},
+        "vm": {
+            "oom_kill": oom,
+            "pgscan_direct": scanned,
+            "pgsteal_direct": taken,
+        },
+        "gauges": {"avail_mib": avail, "swap_free_mib": 100, "dev_shm_mib": 6},
+        "total_mib": 32000,
+        "swap_total_mib": 32000,
+    }
+
+
+def group(root, name, ram, *, kills=0, stalled=0):
+    path = root / name
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "memory.current").write_text(str(ram * MIB))
+    (path / "memory.swap.current").write_text(str(MIB))
+    (path / "memory.stat").write_text(
+        f"anon {ram * MIB}\nfile 0\nshmem 4096\npgscan_direct 0\n"
+    )
+    (path / "memory.events.local").write_text(f"oom {kills}\noom_kill {kills}\n")
+    (path / "memory.pressure").write_text(
+        f"some avg10=0 avg60=0 avg300=0 total={stalled}\n"
+        f"full avg10=0 avg60=0 avg300=0 total={stalled}\n"
+    )
+
+
+class Quiet:
+    """A desktop that answers at once."""
+
+    def __init__(self):
+        self.active = threading.Event()
+        self.answer = 0.4
+
+    def take(self):
+        return self.answer
+
+
+@pytest.fixture
+def flown(tmp_path, monkeypatch):
+    database = tmp_path / "telemetry.sqlite"
+    with sqlite3.connect(database) as connection:
+        store.init_db(connection)
+    writer = flight.Writer(database, "fixture", "boot")
+    states = {}
+    root = tmp_path / "cgroup"
+    group(root, "app.slice", 100)
+    group(root, "app.slice/calm.scope", 40)
+    recorder = flight.Recorder(
+        writer,
+        Quiet(),
+        attribution=flight.Attribution(root),
+        state=lambda: states["now"],
+        shm=lambda: {
+            "used": 6 * MIB,
+            "size": 64 * MIB,
+            "objects": 0,
+            "largest": [],
+            "unattributed": 6 * MIB,
+            "partial": False,
+        },
+    )
+
+    def tick(second, **state):
+        states["now"] = machine(second, **state)
+        recorder.tick(float(second), 0.0)
+
+    def saved():
+        with writer.open() as connection:
+            if not writer.rows.empty():
+                writer.drain(connection, [])
+            return [
+                (row[0], json.loads(row[1]))
+                for row in connection.execute(
+                    "SELECT kind, data FROM pressure_sample ORDER BY id"
+                )
+            ]
+
+    return SimpleNamespace(
+        database=database, root=root, recorder=recorder, tick=tick, saved=saved
+    )
+
+
+def test_an_incident_keeps_what_led_to_it_and_who_grew(flown):
+    for second in range(1, 11):
+        flown.tick(second)
+    assert flown.saved() == []
+    full = 0
+    for second in range(11, 21):
+        full += 900_000
+        group(flown.root, "app.slice/runaway.scope", second * 100, stalled=full)
+        flown.tick(second, full_us=full, scanned=second * 1000, taken=second * 250)
+    for second in range(21, 60):
+        flown.tick(second, full_us=full, scanned=20000, taken=5000)
+    rows = flown.saved()
+    kinds = [kind for kind, _ in rows]
+    assert kinds[0] == "before" and kinds[-1] == "end" and kinds.count("end") == 1
+    first = next(data for kind, data in rows if kind == "sample")
+    assert first["reasons"] == ["memory_stall"]
+    assert first["direct_efficiency"] == 0.25
+    samples = [data for kind, data in rows if kind == "sample"]
+    leaf = next(x for x in samples[1]["leaves"] if "runaway" in x["group"])
+    assert leaf["growth"] == 100 * MIB and leaf["anon"] == leaf["current"]
+    assert leaf["stall_pct"]["memory_full"] == 90.0
+    assert not any(x["group"] == "app.slice" for x in samples[1]["leaves"])
+    # No scan is no evidence about reclaim, not perfect or failed reclaim.
+    assert samples[-1]["direct_efficiency"] is None
+    end = rows[-1][1]
+    assert end["reasons"] == ["memory_stall"] and end["dropped"] == 0
+    assert end["net_growth"]["app.slice/runaway.scope"] > 800 * MIB
+    assert not flown.recorder.desktop.active.is_set()
+
+
+def test_a_local_kill_names_its_group_without_host_pressure(flown):
+    group(flown.root, "app.slice/large.scope", 300)
+    flown.tick(1)
+    flown.tick(2)
+    group(flown.root, "app.slice/calm.scope", 40, kills=1)
+    for entry in (flown.root / "app.slice/large.scope").iterdir():
+        entry.unlink()
+    (flown.root / "app.slice/large.scope").rmdir()
+    flown.tick(3, oom=1)
+    kind, data = flown.saved()[-1]
+    assert (kind, data["reasons"]) == ("sample", ["oom_kill"])
+    assert data["oom"] == [{"group": "app.slice/calm.scope", "oom": 1, "oom_kill": 1}]
+    assert data["gone"] == [{"group": "app.slice/large.scope", "bytes": 301 * MIB}]
+
+
+def test_a_kill_in_a_group_that_came_and_went_is_found_at_its_parent(flown):
+    subtree = flown.root / "app.slice/memory.events"
+    subtree.write_text("oom_kill 3\n")
+    flown.tick(1)
+    flown.tick(2)
+    subtree.write_text("oom_kill 5\n")
+    group(flown.root, "app.slice/calm.scope", 40, kills=1)
+    flown.tick(3, oom=2)
+    _, data = flown.saved()[-1]
+    assert data["oom"] == [
+        {"group": "app.slice/calm.scope", "oom": 1, "oom_kill": 1},
+        {"group": "app.slice", "oom_kill": 1, "ended_child": True},
+    ]
+
+
+def test_a_silent_desktop_or_exhausted_memory_starts_an_incident(flown):
+    flown.tick(1)
+    flown.recorder.desktop.answer = 1500.0
+    flown.tick(2)
+    flown.recorder.desktop.answer = None
+    flown.tick(3, avail=500)
+    samples = [data for kind, data in flown.saved() if kind == "sample"]
+    assert [data["reasons"] for data in samples] == [["desktop"], ["exhausted"]]
+
+
+def test_storage_is_bounded_and_the_end_is_still_written(flown, monkeypatch):
+    monkeypatch.setattr(flight, "INCIDENT_BYTES", 4000)
+    for second in range(1, 100):
+        flown.tick(second, full_us=second * 900_000 if second < 60 else 59 * 900_000)
+    rows = flown.saved()
+    assert rows[-1][0] == "end" and rows[-1][1]["dropped"] > 0
+    assert sum(len(json.dumps(data)) for _, data in rows) < 6000
+
+
+def test_a_restart_continues_the_day_budget(flown):
+    writer = flown.recorder.writer
+    writer.put(flight.stamp(), "one", "sample", json.dumps({"x": "y" * 1000}))
+    flown.saved()
+    fresh = flight.Writer(flown.database, "fixture", "boot")
+    with fresh.open() as connection:
+        fresh.budget(connection)
+    assert fresh.spent > 1000
+    fresh.spent = flight.DAY_BYTES
+    assert not fresh.room(1, severe=False)
+    assert fresh.room(1, severe=True)
+
+
+def test_the_report_lists_an_incident_and_one_cut_off_by_a_reboot(flown):
+    Path(f"{flown.database}.segments.lock").touch()
+    for second in range(1, 9):
+        group(flown.root, "app.slice/runaway.scope", second * 100)
+        flown.tick(second, full_us=second * 900_000)
+    flown.saved()
+    incident = flown.recorder.incident
+    now = flight.datetime.now(flight.UTC).timestamp()
+    assert "still going on" in flight.report(flown.database, "boot", now, None)
+    listing = flight.report(flown.database, "next-boot", now, None)
+    assert "cut off by a reboot" in listing and incident in listing
+    text = flight.report(flown.database, "next-boot", now, incident)
+    assert "100 runaway.scope" in text and "/dev/shm at most 6 of 64" in text
+    assert "No incident" in flight.report(flown.database, "boot", now, "other")
+
+
+def test_segments_without_the_table_read_as_no_incidents(tmp_path):
+    database = tmp_path / "telemetry.sqlite"
+    sqlite3.connect(database).close()
+    segments.lock_path(database).touch()
+    assert "No incidents" in flight.report(database, "boot", 0, None)
+
+
+def test_shared_memory_names_kind_and_holder_but_no_object(tmp_path, monkeypatch):
+    shm, proc = tmp_path / "shm", tmp_path / "proc"
+    (proc / "7/fd").mkdir(parents=True)
+    shm.mkdir()
+    (shm / "PostgreSQL.12").write_bytes(b"x" * 8192)
+    (shm / "private-title").write_bytes(b"x" * 16384)
+    with (shm / "private-title").open() as held:
+        (proc / "7/fd/3").symlink_to(shm / "private-title")
+        monkeypatch.setattr(
+            flight.collector, "process_cgroup", lambda pid: "/a.slice/holder.service"
+        )
+        data = flight.shared_memory(shm, proc)
+        os.fstat(held.fileno())
+    assert {entry["kind"] for entry in data["largest"]} == {"postgresql", "other"}
+    held = next(entry for entry in data["largest"] if entry["kind"] == "other")
+    assert held["units"] == ["holder.service"] and held["linked"]
+    assert "private-title" not in json.dumps(data)
+
+
+def test_the_desktop_is_timed_with_one_request_at_a_time(tmp_path):
+    asked, answer = threading.Event(), threading.Event()
+    received = []
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(tmp_path / "wayland-1"))
+    server.listen()
+
+    def compositor():
+        connection, _ = server.accept()
+        with connection:
+            received.append(connection.recv(64))
+            asked.set()
+            answer.wait(5)
+            done = struct.pack("=III", 2, 12 << 16, 9)
+            gone = struct.pack("=III", 1, 12 << 16 | 1, 2)
+            connection.sendall(done[:5])
+            connection.sendall(done[5:] + gone)
+
+    threading.Thread(target=compositor, daemon=True).start()
+    desktop = flight.Desktop(tmp_path)
+    assert desktop.take() is None
+    with desktop.connect() as connection:
+        ping = threading.Thread(target=desktop.ping, args=(connection,), daemon=True)
+        ping.start()
+        assert asked.wait(5)
+        threading.Event().wait(0.05)
+        # A wait that has not ended already counts.
+        assert desktop.take() >= 50
+        answer.set()
+        ping.join(5)
+    server.close()
+    assert not ping.is_alive()
+    assert received == [struct.pack("=III", 1, 12 << 16, 2)]
+    assert desktop.take() >= 50
+    assert desktop.take() is None

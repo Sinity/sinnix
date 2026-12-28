@@ -718,5 +718,23 @@
    "kind": "kind 2",
    "data": "data 2"
   }
+ ],
+ "pressure_sample": [
+  {
+   "observed_at": "2026-01-05T00:05:10+00:00",
+   "host": "example",
+   "boot_id": "boot",
+   "incident": "incident 1",
+   "kind": "kind 1",
+   "data": "data 1"
+  },
+  {
+   "observed_at": "2026-01-05T00:05:20+00:00",
+   "host": "example",
+   "boot_id": "boot",
+   "incident": "incident 2",
+   "kind": "kind 2",
+   "data": "data 2"
+  }
  ]
 }

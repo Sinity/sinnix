@@ -484,7 +484,7 @@ mkServiceModule {
             Environment = lib.optionals (config.sinnix.gpu.mode != "igpu") [
               "LD_LIBRARY_PATH=/run/opengl-driver/lib"
             ];
-            ExecStart = "${machineTelemetry}/bin/machine-telemetry --db ${dbPath} --manifest ${manifestPath} --host ${hostName} --cgroups ${cgroupArgs} --units ${unitArgs} --user-name ${username} --progress-marker ${progressPath}";
+            ExecStart = "${machineTelemetry}/bin/machine-telemetry --db ${dbPath} --manifest ${manifestPath} --host ${hostName} --cgroups ${cgroupArgs} --units ${unitArgs} --user-name ${username} --progress-marker ${progressPath} --desktop-runtime /run/user/${userUid}";
             Restart = "on-failure";
             RestartSec = "5s";
           };
