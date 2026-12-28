@@ -316,6 +316,12 @@ def publish(root: Path, title_id: str, film: Path, *, edition_id: str, kind: str
     return {"title": title_id, "edition": row, "replaced": old["file"] if old else None}
 
 
+def _fits_1080p(label: str) -> bool:
+    """Labels are written for people: 1080p, 1920×1080, 2160p (4:3), 4K. An unclear one does not fit."""
+    height = re.search(r"×(\d+)|(\d+)p", label)
+    return height is not None and int(height[1] or height[2]) <= 1080
+
+
 def export(root: Path, title_id: str, edition_id: str, target: Path, *,
            full_size: bool = False) -> dict[str, Any]:
     """Copy one edition out, for example to a drive, and read the copy back."""
@@ -323,7 +329,7 @@ def export(root: Path, title_id: str, edition_id: str, target: Path, *,
     edition = next((e for e in (title or {"editions": []})["editions"] if e["id"] == edition_id), None)
     if edition is None:
         raise MediaError(f"The library has no {title_id}/{edition_id}.")
-    if not full_size and (edition["resolution"] == "4K" or int(edition["resolution"].rstrip("p")) > 1080):
+    if not full_size and not _fits_1080p(edition["resolution"]):
         raise MediaError(f"{title_id}/{edition_id} is {edition['resolution']}. Drive copies are 1080p. "
                          "Publish a rendition made with pack --tv, or ask for --full-size.")
     if not target.is_dir():
