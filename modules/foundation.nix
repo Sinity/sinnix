@@ -388,6 +388,7 @@ in
     environment.variables = {
       LYNCHPIN_REPO_ROOT = cfg.projects.entries.lynchpin.path;
       SINEX_ROOT = cfg.projects.entries.sinex.path;
+      SINEX_BENCH_HOME = "${dirOf cfg.projects.entries.sinex.path}/bench";
       POLYLOGUE_ROOT = cfg.projects.entries.polylogue.path;
       SINNIX_ROOT = cfg.projects.entries.sinnix.path;
       SINNIX_WORKTREE_ROOT = cfg.paths.worktreeRoot;
