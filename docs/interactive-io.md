@@ -2,14 +2,16 @@
 
 Chrome uses its persistent `~/.config/chrome-ws` profile and two private tmpfs mounts declared by `modules/features/desktop/browser.nix`:
 
-| Purpose         | Path                       | File-data limit | Inode limit | Behavior                                                                                                |
-| --------------- | -------------------------- | --------------- | ----------- | ------------------------------------------------------------------------------------------------------- |
-| HTTP cache      | `/run/sinnix-chrome-cache` | 512 MiB         | 16384       | Chrome targets 256 MiB; the filesystem bounds aggregate use across profiles                             |
-| Temporary files | `/run/sinnix-chrome-tmp`   | 512 MiB         | 4096        | The package wrapper sets `TMPDIR`, including direct `google-chrome` and `google-chrome-stable` launches |
+| Purpose                 | Path                       | File-data limit | Behavior                                                                                |
+| ----------------------- | -------------------------- | --------------- | --------------------------------------------------------------------------------------- |
+| HTTP and generated code | `/run/sinnix-chrome-cache` | 512 MiB         | Chrome targets 192 MiB per cache. The filesystem bounds aggregate data across profiles. |
+| Temporary files         | `/run/sinnix-chrome-tmp`   | 512 MiB         | The wrapper sets `TMPDIR` for direct launches and the desktop entry.                    |
 
-Both mounts allocate on demand, use `noswap`, and are accessible only to the configured desktop user. Maximum added file-data RAM is 1 GiB (3.1% of 32 GiB), plus kernel metadata bounded by the inode counts. Unused capacity consumes no file-data RAM. `noswap` prevents these files competing for the zram swap tier. See the [kernel tmpfs contract](https://docs.kernel.org/filesystems/tmpfs.html).
+Chrome uses its disk cache preference for [generated code](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/chrome_content_browser_client.cc) as well as HTTP data. Two 256 MiB targets filled this mount. The two main caches now leave 128 MiB of nominal headroom for indexes, allocation overhead and eviction.
 
-The temporary-files override removes Chrome's dependency on the user manager's agent-oriented `/mnt/nvme-1tb/development/scratch`. The cache change removes HTTP cache IO on the root SSD; its performance benefit depends on workload. Cache contents can be fetched again after reboot. Temporary allocations can fail at 512 MiB; monitor usage during large browser workloads. Downloads, profile databases, cookies, extension storage, shader caches and capture destinations retain their existing locations. Activation copies or deletes no existing browser files. Existing Chrome processes keep their original paths until a full normal browser exit and relaunch.
+Both mounts allocate on demand, use `noswap`, and are accessible only to the configured desktop user. Maximum added file-data RAM is 1 GiB (3.1% of 32 GiB), plus filesystem metadata. Unused capacity consumes no file-data RAM. `noswap` prevents these files competing for the zram swap tier. See the [kernel tmpfs contract](https://docs.kernel.org/filesystems/tmpfs.html).
+
+The temporary-files override removes Chrome's dependency on the user manager's agent-oriented `/mnt/nvme-1tb/development/scratch`. The mount keeps cache writes off the root SSD. Cache contents can be fetched again after reboot. Temporary allocations can fail at 512 MiB; monitor usage during large browser workloads. Downloads, profile databases, cookies, extension storage, shader caches and capture destinations retain their existing locations. Activation copies or deletes no existing browser files. Existing Chrome processes keep their original paths until a full normal browser exit and relaunch.
 
 Realm's NVMe filesystem uses asynchronous discard. Btrfs coalesces freed data extents and issues discard outside transaction commit. [Btrfs mount options](https://btrfs.readthedocs.io/en/stable/Administration.html#mount-options)
 
@@ -35,7 +37,7 @@ stat -c '%a %u %n' /run/sinnix-chrome-cache /run/sinnix-chrome-tmp
 
 Expect tmpfs sizes of 512 MiB with `noswap`, mode 700 owned by the desktop UID.
 
-After a full normal Chrome exit and relaunch through the installed package, use `chrome://version` to check `--disk-cache-dir=/run/sinnix-chrome-cache`, `--disk-cache-size=268435456`, and the original profile path. During normal browsing and the same sort of agent disk load, check open Chrome files and capacity:
+After a full normal Chrome exit and relaunch through the installed package, use `chrome://version` to check `--disk-cache-dir=/run/sinnix-chrome-cache`, `--disk-cache-size=201326592`, and the original profile path. During normal browsing and the same sort of agent disk load, check open Chrome files and capacity:
 
 ```sh
 df -B1 /run/sinnix-chrome-cache /run/sinnix-chrome-tmp

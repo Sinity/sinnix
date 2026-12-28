@@ -8,7 +8,9 @@
 let
   chromeCacheDir = "/run/sinnix-chrome-cache";
   chromeTmpDir = "/run/sinnix-chrome-tmp";
-  chromeCacheBytes = 256 * 1024 * 1024;
+  # Chrome applies this separately to HTTP and generated code. Leave
+  # room on the 512 MiB mount for block rounding, indexes and eviction.
+  chromeCacheBytes = 192 * 1024 * 1024;
 in
 mkFeatureModule {
   path = [

@@ -102,7 +102,8 @@ in
           from pathlib import Path
           args = Path(os.environ["CHROME_TEST_ARGS"]).read_text().splitlines()
           assert "--disk-cache-dir=${cacheDir}" in args, args
-          assert "--disk-cache-size=268435456" in args, args
+          sizes = [int(arg.split("=", 1)[1]) for arg in args if arg.startswith("--disk-cache-size=")]
+          assert len(sizes) == 1 and 0 < 2 * sizes[0] < 512 * 1024**2, args
           assert "--user-data-dir=/home/${evaluated.config.sinnix.user.name}/.config/chrome-ws" in args, args
           assert args[-1] == "https://example.invalid/a?b=c&d=e", args
           assert Path(os.environ["CHROME_TEST_TMPDIR"]).read_text().strip() == "/run/sinnix-chrome-tmp"
