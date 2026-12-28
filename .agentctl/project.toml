@@ -280,7 +280,7 @@ exec = ["codex-worker"]
 arguments = "required"
 
 [operations.cloud]
-description = "Use an authenticated cloud CLI. Pass status, or codex|claude PROJECT --brief TEXT [--env ID] [--result-branch NAME]. Add --dry-run to check routing."
+description = "Hosted Codex and Claude sessions. Pass codex|claude PROJECT --brief TEXT [--result-branch NAME], refresh, or send SESSION_ID --message TEXT. --dry-run shows the effects of a launch or message first."
 exec = ["agentctl", "cloud"]
 arguments = "required"
 cache = "none"

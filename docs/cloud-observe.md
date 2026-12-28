@@ -11,10 +11,12 @@ from agentctl.cloud_observe import observe
 evidence = observe("codex", session_id, cwd=checkout, timeout=40)
 ```
 
-Nothing calls it on its own. Each call opens the session once, so call it only
-for a session that someone asked about. The session ID is the UUID that
-`codex exec --cloud` prints as `thread id:`. Names and other spellings are
-refused with `ValueError`, because Codex could resolve them to another thread.
+`agentctl cloud observe` calls it for one session, and `agentctl cloud refresh`
+for each Codex thread whose turn has no known end. Nothing calls it on a timer.
+Each call opens the session once, so call it only for a session that someone
+asked about. The session ID is the UUID that `codex exec --cloud` prints as
+`thread id:`. Names and other spellings are refused with `ValueError`, because
+Codex could resolve them to another thread.
 
 ## What a call does
 

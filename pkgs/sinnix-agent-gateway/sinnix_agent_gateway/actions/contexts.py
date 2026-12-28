@@ -109,8 +109,8 @@ _NEXT_ACTIONS: dict[str, list[str]] = {
     "campaign.progress": ["campaign.progress", "beads.get"],
     "verification.regression": ["campaign.progress", "jobs.get"],
     "project.trajectory": ["campaign.progress", "mcp.tools"],
-    "project.overview": ["agents.peek", "jobs.list", "operations.run"],
-    "project.triage": ["agents.peek", "jobs.list", "events.tail"],
+    "project.overview": ["agents.peek", "cloud.get", "jobs.list", "operations.run"],
+    "project.triage": ["agents.peek", "cloud.get", "jobs.list", "events.tail"],
     "job.review": ["jobs.logs", "jobs.retry", "jobs.cancel"],
     "incident": ["events.tail", "jobs.list", "wait.for"],
 }
@@ -312,6 +312,11 @@ async def _native_project_context(
                 coverage["scope"] = (
                     "live engineering owners working in this project's checkouts"
                 )
+            elif name == "hosted":
+                coverage["scope"] = (
+                    "recorded hosted sessions of this project that are not settled; "
+                    "each has its own as_of"
+                )
             components[name] = {
                 "name": name,
                 "status": "available" if coverage["complete"] else "degraded",
@@ -353,6 +358,12 @@ async def _native_project_context(
             "owners",
             "sinnix://agents",
             lambda: _project_owners(runtime, project),
+        )
+        group.start_soon(
+            observe,
+            "hosted",
+            "sinnix://cloud",
+            lambda: _hosted_sessions(runtime, project),
         )
     for name in ("sinex", "polylogue"):
         tool = f"{name}_read"
@@ -401,7 +412,10 @@ async def _native_project_context(
         components[name] = component
     ordered = [
         components[name]
-        for name in ("git", "beads", "agentctl", "owners", "sinex", "polylogue")
+        for name in (
+            *("git", "beads", "agentctl", "owners", "hosted"),
+            *("sinex", "polylogue"),
+        )
     ]
     if inp.intent in {"verification.regression", "project.trajectory"}:
         ordered.append(
@@ -469,6 +483,23 @@ def _project_owners(runtime: Runtime, project: str) -> dict[str, Any]:
             "owner_failed", f"Owner terminals unavailable ({type(exc).__name__})"
         ) from exc
     return {"owners": rows, "checkouts": roots}
+
+
+def _hosted_sessions(runtime: Runtime, project: str) -> dict[str, Any]:
+    """Hosted sessions of the project that somebody may still have to act on.
+
+    They run at a provider, so neither the job list nor the owners show them.
+    """
+    from .cloud import listing
+
+    found = listing(runtime, project, limit=100)
+    sessions = [row for row in found["sessions"] if row["level"] != "settled"]
+    return {
+        "sessions": sessions[:20],
+        "counts": found["counts"],
+        "unreadable": found["unreadable"],
+        "truncated": len(sessions) > 20 or bool(found["unreadable"]),
+    }
 
 
 def _native_json(value: Any, active: set[int] | None = None) -> bool:

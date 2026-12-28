@@ -302,10 +302,17 @@ independent `codex` pool. For clients missing the agents tools, send
 `["agentctl", "start", PROJECT, NAME, "--brief", BRIEF]` as an argument vector.
 AgentCTL owner start, ls, peek, identify, cloud and job list/get commands
 use the host executable in that independent pool without entering the
-project shell. For hosted work use `operations.run` on Sinnix with operation
-`cloud` and arguments such as `["codex", "polylogue", "--dry-run"]`.
-[Hosted work](agentctl.md#hosted-work) covers briefs and checking a remote
-result after a client disconnect.
+project shell.
+
+`cloud.list` and `cloud.get` read AgentCTL's receipts of hosted Codex and Claude
+sessions. They contact no provider, so check `as_of` for the age of the evidence.
+To look at the sessions now, start one or send a message, use `operations.run` on
+Sinnix with operation `cloud` and arguments such as `["refresh"]`,
+`["codex", "polylogue", "--brief", BRIEF]` or
+`["send", SESSION_ID, "--message", TEXT]`. Add `"--dry-run"` to see the effects of
+the last two first. [Hosted sessions](hosted-work.md) explains the levels, what
+each provider lets you see and why a message goes out only once.
+
 A single `bash -c` command quoted exactly as Python's `shlex.join` is equivalent.
 Keep status reads separate from scripts. Use `projects.context`, `jobs.get`
 and `jobs.list` during measurements. Compound shell commands and builds stay
@@ -354,10 +361,11 @@ requested owner actually started.
 - **Sessions.** `mcp.tools` discovers Polylogue products; `mcp.call` reads and `mcp.change` sends messages.
 - **Current project context.** `context.compose` with `project.overview` or
   `project.triage`, and `projects.context`, read Git, the configured current
-  Beads authority, one bounded AgentCTL job page and the live engineering
-  owners whose terminals work in one of the project's Git checkouts. Owners
-  are interactive CLIs, not queued jobs: no active job does not mean nobody
-  is working. The job component is complete when every active job is
+  Beads authority, one bounded AgentCTL job page, the live engineering
+  owners whose terminals work in one of the project's Git checkouts and the
+  recorded hosted sessions that are not settled. Owners are interactive CLIs
+  and hosted sessions run at a provider, so no active job does not mean that
+  nobody is working. The job component is complete when every active job is
   returned; finished history stays paged under `terminal_history`. Each
   component records its coverage, revision, errors and immutable snapshot
   reference.

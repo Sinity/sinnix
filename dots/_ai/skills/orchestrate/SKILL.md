@@ -31,20 +31,26 @@ or host-only checks, and for landing.
 
 ```sh
 agentctl job start sinnix cloud -- codex polylogue --brief 'Fix the parser and push it' --result-branch codex/parser
-agentctl cloud list
-agentctl cloud check RECEIPT
-agentctl cloud observe codex SESSION_ID
+agentctl cloud list                 # what needs somebody, from recorded evidence
+agentctl cloud refresh              # look at the sessions now
+agentctl cloud send SESSION_ID --message 'Also cover the empty file'
+agentctl cloud ack SESSION_ID       # reviewed
 ```
 
 Push the intended base first. A hosted session sees GitHub, not local edits,
 local MCP servers or credentials. Its brief leaves this host, so put no
-private material in it. The receipt keeps the provider's session ID. Use
-that ID to follow the work, since the local client can end while the remote
-task continues. After an uncertain or failed submission look at the receipt,
-the session and the result branch before anything else. Never submit again
-while the first one may be running, and do not switch to a local run on your
-own. A pushed branch is a proposal: a local owner reviews, checks and lands it.
-See Hosted work in Sinnix's `docs/agentctl.md`.
+private material in it. Name every repository and permission that the work
+needs at launch. A session that asks for more later waits until somebody opens
+it, and Claude's client does not report that. `quiet` in the list is the sign.
+
+The receipt keeps the provider's session ID. Use that ID to follow the work,
+since the local client can end while the remote task continues. An ended client,
+an ended turn, a pushed commit and passing checks are four separate facts. After
+an uncertain or failed submission look at the receipt, the session and the
+result branch before anything else. Never submit again while the first one may
+be running, and do not switch to a local run on your own. A pushed branch is a
+proposal: a local owner reviews, checks and lands it. See Sinnix's
+`docs/hosted-work.md`.
 
 ### Local owners
 

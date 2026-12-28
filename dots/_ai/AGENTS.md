@@ -80,7 +80,9 @@ state in notes, wrappers or registries.
   landing, with `agentctl start PROJECT NAME --brief 'outcome and limits'`
   (see `orchestrate`). Before any launch or retry check `agentctl ls`,
   `agentctl cloud list` and the result branch. Follow a hosted session by its
-  provider ID. The strategy session can leave. Owners claim coherent
+  provider ID: `agentctl cloud refresh SESSION_ID` looks at it and
+  `agentctl cloud send SESSION_ID --message TEXT` answers it. The strategy
+  session can leave. Owners claim coherent
   work in Beads, coordinate overlapping changes directly and carry delivery
   through closure. Use subordinate agents for bounded help. Let existing
   campaigns finish under their current ownership unless explicitly redirected.

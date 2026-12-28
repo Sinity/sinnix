@@ -1005,6 +1005,7 @@ def test_context_composes_orientation_and_triage(tmp_path: Path, monkeypatch) ->
         "beads",
         "agentctl",
         "owners",
+        "hosted",
         "sinex",
         "polylogue",
     ]
@@ -1033,6 +1034,7 @@ def test_context_composes_orientation_and_triage(tmp_path: Path, monkeypatch) ->
         "beads",
         "agentctl",
         "owners",
+        "hosted",
         "sinex",
         "polylogue",
     ]
