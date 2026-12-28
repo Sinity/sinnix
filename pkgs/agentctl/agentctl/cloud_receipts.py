@@ -38,7 +38,8 @@ ID = re.compile(r"cloud-[0-9a-f]{32}")
 CLAUDE_SESSION = re.compile(r"(?:session|cse)_[A-Za-z0-9_-]+")
 CODEX_SESSION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 CLAUDE_URL = re.compile(r"https://claude\.ai/code/([A-Za-z0-9_-]+)/?(?:\?\S*)?")
-# Readers and `cloud check` hold the lock for one file operation at most.
+# Readers and `cloud check` hold the lock for one file operation at most. Only
+# `cloud track` keeps it longer, for one bounded look at the remote branch.
 LOCK_SECONDS = 2.0
 
 

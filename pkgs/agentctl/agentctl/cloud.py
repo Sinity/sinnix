@@ -27,6 +27,7 @@ DEFAULT_ROWS = 20
 # The baseline is evidence beside the submission, so a slow remote only costs this.
 BASE_TIMEOUT_SECONDS = 30
 OBSERVE_SECONDS = 40
+FULL_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def register(verbs, output_arguments):
@@ -56,6 +57,19 @@ def register(verbs, output_arguments):
             "receipt", help="receipt ID, session ID, session URL or AgentCTL job ID"
         )
         output_arguments(one)
+    bind = commands.add_parser(
+        "track", help="name the result branch of a receipt that has none, once"
+    )
+    bind.add_argument(
+        "receipt", help="receipt ID, session ID, session URL or AgentCTL job ID"
+    )
+    bind.add_argument("branch", help="existing branch in the receipt's repository")
+    bind.add_argument(
+        "--head",
+        metavar="FULL_OID",
+        help="the branch's full commit ID on GitHub now; required to attach it",
+    )
+    output_arguments(bind)
     for name, summary in (
         ("observe", "ask the provider's client for a session's state; keeps nothing"),
         ("adopt", "keep a receipt for a session that was started elsewhere"),
@@ -597,6 +611,66 @@ def adopt(args, config, out):
     return EXIT_OK
 
 
+def track(args, config, out):
+    """Attach the operator's result branch to a receipt that has none.
+
+    A provider can name its branch after the submission. The branch is the
+    operator's statement, so it takes the exact commit they looked at. Only the
+    result fields change, never what the launch recorded.
+    """
+    row = cloud_receipts.find(config, args.receipt)
+    receipt, branch, head = row["id"], args.branch, args.head
+
+    def bound(record):
+        """Whether this branch is attached already; any other one is final."""
+        if record["result_branch"] is None:
+            return False
+        before = record["result_before"]
+        if record["result_branch"] != branch or head not in (None, before):
+            raise AgentError(
+                f"{receipt} already tracks {record['result_branch']} from "
+                f"{before or 'before it existed'}; it was left as it is"
+            )
+        return True
+
+    def confirm():
+        seen = tip(Path("/"), branch, row["remote"], timeout=BASE_TIMEOUT_SECONDS)
+        if seen != head:
+            raise AgentError(
+                f"{branch} in {row['repository']} is {seen or 'absent'}, not {head}; "
+                "nothing was attached"
+            )
+
+    reused = bound(row)
+    if not reused:
+        if not head or not FULL_OID.fullmatch(head):
+            raise AgentError("attaching a branch needs --head with its full commit ID")
+        if row["session_id"] is None:
+            raise AgentError(f"{receipt} names no session that could own a branch")
+        if row["launcher"] == "running":
+            raise AgentError(f"{receipt} still has a running launcher; try again later")
+        confirm()
+        try:
+            with cloud_receipts.exclusive(config, receipt):
+                record = cloud_receipts.load(config, receipt)
+                if record is None or record["session_id"] != row["session_id"]:
+                    raise AgentError(f"{receipt} changed meanwhile; look at it again")
+                reused = bound(record)
+                if not reused:
+                    confirm()  # a branch that moves has no settled starting point
+                    record["result_branch"] = branch
+                    record["result_before"] = head
+                    record["result_tracked_at"] = cloud_receipts.now()
+                    cloud_receipts.save(config, record)
+                row = cloud_receipts.view(record, live=False)
+        except LockBusy:
+            raise AgentError(f"{receipt} is in use; try again later") from None
+        except OSError as exc:
+            raise AgentError(f"cannot update {receipt}: {exc}") from exc
+    out.write({**row, "reused": reused}, summary(row))
+    return EXIT_OK
+
+
 def check(args, config, out):
     """Observe now what can be observed from here; keep it with the receipt."""
     row = cloud_receipts.find(config, args.receipt)
@@ -681,6 +755,8 @@ def dispatch(args, config, out):
         return EXIT_OK
     if args.provider == "check":
         return check(args, config, out)
+    if args.provider == "track":
+        return track(args, config, out)
     if args.provider == "observe":
         return observe(args, out)
     if args.provider == "adopt":

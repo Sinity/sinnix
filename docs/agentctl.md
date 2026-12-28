@@ -599,6 +599,7 @@ agentctl cloud list
 agentctl cloud show session_01AbC           # what was recorded
 agentctl cloud check cloud-…                # look at the result branch now
 agentctl cloud result polylogue codex/parser
+agentctl cloud track session_01AbC claude/parser --head FULL_OID
 agentctl cloud observe codex THREAD_UUID    # ask the provider's client now
 agentctl cloud adopt codex THREAD_UUID polylogue --result-branch codex/parser
 ```
@@ -668,6 +669,17 @@ It exits 3 otherwise, and the receipt says what is known. Cancelling the
 job stops only the local client. To continue or steer a session, run a
 command from `native` yourself. AgentCTL never does. Claude's JSON answer to
 `send` acknowledges that the message was queued, not that it was handled.
+
+`cloud track` names the result branch of a receipt that has none, once. Claude,
+for example, names its branch after the submission. Pass the branch's full
+commit ID, as `cloud result` prints it. The branch must exist in the receipt's
+repository at that commit, before and after the receipt is locked. The commit
+becomes `result_before` and the time `result_tracked_at`, so `check` reports
+only later changes. That the session owns the branch is your statement. The
+request, submission and turn stay as recorded, and a repeated `--key` still
+returns the receipt. The same branch again changes nothing and needs no
+`--head`. Another branch or starting commit is refused, and so is a receipt
+without a session or with a running launcher.
 
 `cloud observe` asks for the state of one session through the provider's own
 client, once, and prints the reader's evidence without keeping it. It exits 1
