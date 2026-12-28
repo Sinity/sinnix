@@ -279,6 +279,10 @@ so a kernel OOM kills the whole job. A user-requested or pressure-driven
 ## Job memory
 
 AgentCTL keeps no memory budget and makes no memory admission decision.
+The Lean and research operations start through `scripts/memory-door`, which
+admits one at a time and waits for available memory: on 27 December 2026 jobs
+of 4 to 8 GiB each started together, the host reread about 1 GB/s of evicted
+files and pressure relief stopped 52 groups in six hours.
 Declared pool widths bound how many jobs run at once; the kernel OOM killer
 and systemd-oomd (below) are the backstop. Every job unit gets
 `MemorySwapMax=0`, so one job cannot fill the host's swap: on 2026-12-21 a

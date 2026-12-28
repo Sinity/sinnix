@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# @sinnix-package: skip
+"""Start a memory-heavy command once RAM is free for it.
+
+  memory-door GIB COMMAND...
+
+Entries pass one at a time, in order. An entry starts when GIB of memory is
+available and the host is not stalling on memory. The door then stays shut for
+a few seconds, so that the next entry sees what this one took. An entry never
+waits for memory that no other entry can give back: on a calm host it starts
+after a minute with nothing else running, and after 15 minutes in any case.
+
+On 27 December 2026 jobs of 4 to 8 GiB each passed an unlimited queue
+together. The host then reread about 1 GB/s of evicted files and pressure
+relief killed 52 groups in six hours. Swappiness, memory protection and pinning
+the Lean library in RAM did not help; fewer of these jobs at once did.
+"""
+
+import fcntl
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DIR = Path(os.environ.get("MEMORY_DOOR_DIR") or f"{os.environ['XDG_RUNTIME_DIR']}/memory-door")
+MEMINFO = Path(os.environ.get("MEMORY_DOOR_MEMINFO") or "/proc/meminfo")
+PSI = Path(os.environ.get("MEMORY_DOOR_PSI") or "/proc/pressure/memory")
+SETTLE = float(os.environ.get("MEMORY_DOOR_SETTLE") or 20)
+ALONE = float(os.environ.get("MEMORY_DOOR_ALONE") or 60)
+PATIENCE = float(os.environ.get("MEMORY_DOOR_PATIENCE") or 900)
+
+
+def available():
+    return int(re.search(r"^MemAvailable:\s+(\d+)", MEMINFO.read_text(), re.M)[1]) / 2**20
+
+
+def stalled(window):
+    return float(re.search(rf"^full .*{window}=([\d.]+)", PSI.read_text(), re.M)[1])
+
+
+def alone():
+    with open(DIR / "running", "a") as running:
+        try:
+            fcntl.flock(running, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+
+
+def reason(need, waited):
+    """Why the entry may start now, or None."""
+    if available() >= need and stalled("avg10") < 10:
+        return "memory is free"
+    if waited >= ALONE and alone() and stalled("avg60") < 5:
+        return "nothing else to wait for"
+    if waited >= PATIENCE and stalled("avg60") < 5:
+        return "waited long enough"
+    return None
+
+
+def main(args):
+    if len(args) < 2 or not re.fullmatch(r"\d+(\.\d+)?", args[0]):
+        print(__doc__, file=sys.stderr)
+        return 2
+    need, command = float(args[0]), args[1:]
+    DIR.mkdir(mode=0o700, exist_ok=True)
+    began = time.monotonic()
+    with open(DIR / "door", "a") as door, open(DIR / "running", "a") as running:
+        fcntl.flock(door, fcntl.LOCK_EX)
+        first = time.monotonic()
+        told = False
+        while not (why := reason(need, time.monotonic() - first)):
+            if not told:
+                told = True
+                print(f"memory-door: {available():.1f} GiB available, waiting for {need:g}", file=sys.stderr, flush=True)
+            time.sleep(2)
+        waited = time.monotonic() - began
+        if waited >= 2:
+            print(f"memory-door: started after {waited:.0f} s, {why}", file=sys.stderr, flush=True)
+        fcntl.flock(running, fcntl.LOCK_SH)
+        # The command holds the shared lock too, in case this process dies first.
+        child = subprocess.Popen(command, pass_fds=(running.fileno(),))
+        for name in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(name, lambda number, _: child.send_signal(number))
+        try:
+            child.wait(SETTLE)
+        except subprocess.TimeoutExpired:
+            pass
+        fcntl.flock(door, fcntl.LOCK_UN)
+        status = child.wait()
+    return status if status >= 0 else 128 - status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
