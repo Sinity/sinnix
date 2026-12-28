@@ -52,6 +52,38 @@ are Linux PSI “some” averages over ten seconds. Memory stalls of 10% or more
 highlight the RAM percentage. A failed overview refresh marks retained data stale and
 disables Watch, Logs and Journal until readings recover.
 
+## Hosted sessions
+
+**Cloud** lists the Codex and Claude sessions that run at their providers. They
+have their own page, their own cloud sign in the bar and one line on the
+overview, because the other numbers there count work of this machine. **!** counts
+the hosted sessions that need you, **review** those with new work. The sign is
+hidden while no session is open.
+
+The page reads what AgentCTL recorded on this machine, once a minute with
+everything else. That contacts no provider. **Look now** is the exception: it
+opens the known Codex threads and reads GitHub once, sends no message, and says
+how many sessions gave no answer. The time on a row is the time of its evidence.
+
+A row answers four questions apart: whether the client that started it is still
+connected, what the turn does, what was pushed, and what the checks say about
+exactly that commit. `unknown` means that nobody could tell. Claude never reports
+whether a session runs, so its rows say more only once it pushes.
+
+| Button               | What it does                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| **PR** or **Branch** | Opens the pushed work on GitHub                                                                  |
+| **Open**             | Claude: its page in Chrome. Codex: `codex resume --cloud` in a terminal                          |
+| **Record**           | Shows the receipt of a submission that named no session                                          |
+| **Seen**             | Settles the row until something new is recorded. It is refused if something new is known already |
+
+The numbers at the top filter by state. Settled sessions show only there. Type to
+filter by project, provider, branch or text, and press **Enter** to open the only
+match. `/w` lists the open sessions as **Cloud** rows, and `/s hosted` opens the
+page. [Hosted work](hosted-work.md) describes the states and the commands.
+
+## Allowances and other readings
+
 The two percentages show each provider's lowest recently observed remaining
 window. A dash means there is no recent unexpired reading. The panel shows
 the windows, reset times and observation times. Codex reports on turns.

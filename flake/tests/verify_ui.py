@@ -136,10 +136,15 @@ until noctalia msg panel-open sinity/sinnix-bar:overview >/dev/null 2>&1; do kil
                     None,
                     ["Blocked", "measurement", "Watch", "NVMe", "elapsed"],
                 ),
-                ("owners", (1700, 1380), ["24 owners", "Blocked", "Watch"]),
+                (
+                    "cloud",
+                    (1913, 1384),
+                    ["need you", "codex/parser", "Look now", "Seen"],
+                ),
+                ("owners", (1638, 1384), ["24 owners", "Blocked", "Watch"]),
                 ("last", (2330, 1451), ["worker-23", "Watch"]),
-                ("runs", (1855, 1380), ["active/running", "active/exited", "Journal"]),
-                ("jobs", (1770, 1380), ["measurement", "capacity", "Logs"]),
+                ("runs", (1822, 1384), ["active/running", "active/exited", "Journal"]),
+                ("jobs", (1736, 1384), ["measurement", "capacity", "Logs"]),
                 ("results", (2490, 1450), ["failed", "succeeded", "Logs"]),
             ]:
                 if point:

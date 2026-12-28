@@ -23,6 +23,7 @@ Level = Literal["act", "review", "unknown", "working", "settled"]
 
 class HostedSession(GatewayModel):
     receipt: str
+    kind: str = Field(description="submission, adopted or follow_up.")
     provider: str
     session_id: str | None = Field(description="Null if the client never named one.")
     project: str | None
@@ -32,9 +33,17 @@ class HostedSession(GatewayModel):
     as_of: str | None = Field(
         description="When the evidence behind the level was seen. It can be old."
     )
-    text: str
+    text: str = Field(
+        description="The reason in words. It does not repeat client, turn, work and checks, which answer four separate questions."
+    )
+    client: str | None = Field(
+        description="The local client: running, ended, or null for an adopted session."
+    )
     turn: str = Field(
         description="unknown is common for Claude, whose client reports no turns."
+    )
+    work: str = Field(
+        description="What was pushed since the last message: new, undated, same, none or unknown."
     )
     branch: str | None
     head: str | None

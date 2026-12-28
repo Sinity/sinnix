@@ -18,6 +18,13 @@ ACTIONS = {
     command = "noctalia msg panel-open sinity/sinnix-bar:overview",
   },
   {
+    id = "cloud",
+    title = "Hosted Codex and Claude sessions",
+    subtitle = "Cloud   ·   What needs you, pushed work and unknown states",
+    glyph = "cloud",
+    command = "noctalia msg panel-open sinity/sinnix-bar:overview Cloud",
+  },
+  {
     id = "capture",
     title = "Inspect Sinex capture and storage",
     subtitle = "Local sources, publication backlog and free space",

@@ -326,6 +326,19 @@ def test_evidence_from_before_the_last_message_says_nothing_about_its_turn():
     assert (need["level"], need["reason"]) == ("review", "finished")
 
 
+def test_the_headline_leaves_out_what_the_four_answers_show():
+    known = {"checks": checks("passing", NEW, "11:40"), **PUSHED}
+    need = cloud_state.attention(launched(turn=ENDED, **known), NOW)
+    assert need["headline"] == "New work is on GitHub."
+    assert need["text"].startswith("New work is on GitHub. bbbbbbbbb is on ")
+    assert "Its checks pass." in need["text"]
+    # What only this reason knows stays in both.
+    refused = cloud_state.attention(
+        claude(message("claude", "11:00", **REFUSED), **PUSHED), NOW
+    )
+    assert "Reason: session archived." in refused["headline"]
+
+
 def test_a_push_of_unknown_age_is_not_credited_to_the_last_message():
     session = claude(message("claude", "11:10", seen=False), **PUSHED)
     need = cloud_state.attention(session, NOW)

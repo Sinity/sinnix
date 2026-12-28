@@ -219,15 +219,33 @@ def mark(session: dict[str, Any]) -> str:
 
 
 def attention(session: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    """The level, the reason, the time of its evidence and one or two sentences."""
-    reason, as_of, *more = _reason(session, now or datetime.now(UTC))
-    level, text = REASONS[reason]
+    """The level, the reason, the time of its evidence and some sentences.
+
+    ``text`` says everything. ``headline`` leaves out what the four answers show.
+    """
+    reason, as_of, *notes = _reason(session, now or datetime.now(UTC))
+    level, meaning = REASONS[reason]
+    headline = [meaning, *filter(None, notes)]
     return {
         "level": level,
         "reason": reason,
         "as_of": as_of,
-        "text": " ".join([text, *filter(None, more)]),
+        "headline": " ".join(headline),
+        "text": " ".join([*headline, *_answers(session, reason)]),
     }
+
+
+def _answers(session: dict[str, Any], reason: str) -> list[str]:
+    """The answers that belong to this reason, in words."""
+    answers = evidence(session)
+    turn, work, checks = answers["turn"], answers["work"], answers["checks"]
+    if work["state"] not in ("new", "undated"):
+        return []
+    if reason == "pushed":
+        return [_push(work), _checks(checks), _end(turn)]
+    if reason in ("waiting_for_person", "turn_failed", "checks_failing"):
+        return [_push(work)]
+    return []
 
 
 def _reason(session: dict[str, Any], now: datetime) -> tuple[Any, ...]:
@@ -244,15 +262,14 @@ def _reason(session: dict[str, Any], now: datetime) -> tuple[Any, ...]:
     # A person decided about this work after it was pushed.
     if work["fate"] and work["state"] == "new":
         return work["fate"], work["as_of"]
-    pushed = _push(work) if work["state"] in ("new", "undated") else None
     if turn["state"] == "blocked":
-        return "waiting_for_person", turn["as_of"], pushed
+        return "waiting_for_person", turn["as_of"]
     if turn["state"] == "failed":
-        return "turn_failed", turn["as_of"], pushed
-    if pushed:
+        return "turn_failed", turn["as_of"]
+    if work["state"] in ("new", "undated"):
         if checks["state"] == "failing":
-            return "checks_failing", checks["as_of"], pushed
-        return "pushed", work["as_of"], pushed, _checks(checks), _end(turn)
+            return "checks_failing", checks["as_of"]
+        return "pushed", work["as_of"]
     if turn["state"] == "running":
         connected = answers["client"]["state"] == "running"
         failed = _failed(session, "provider")
@@ -391,17 +408,27 @@ def overview(
 
 
 def brief(row: dict[str, Any]) -> dict[str, Any]:
-    """The part of a presented session that a panel or another agent shows."""
-    facts, native = row["evidence"], row["native"]
+    """The part of a presented session that a panel or another agent shows.
+
+    ``client``, ``turn``, ``work`` and ``checks`` are the four separate answers,
+    and ``text`` says what they do not.
+    """
+    facts, native, need = row["evidence"], row["native"], row["attention"]
     work = facts["work"]
     return {
         "receipt": row["id"],
+        "kind": row["kind"],
         "provider": row["provider"],
         "session_id": row["session_id"],
         "project": row.get("project"),
         "repository": row["repository"],
-        **row["attention"],
+        "level": need["level"],
+        "reason": need["reason"],
+        "as_of": need["as_of"],
+        "text": need["headline"],
+        "client": facts["client"]["state"],
         "turn": facts["turn"]["state"],
+        "work": work["state"],
         "branch": work["branch"],
         "head": work["head"],
         "pull_request": work["pull_request"],

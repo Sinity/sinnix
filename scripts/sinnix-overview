@@ -294,6 +294,8 @@ if __name__ == "__main__":
                   "--property=Id,Transient,ActiveState,SubState,FreezerState,Result,ExecMainStatus,"
                   "InvocationID,MemoryCurrent,ExecMainStartTimestampMonotonic"], runs),
         "work": (["sinnix-desktop-session", "delegated"], lambda data: data),
+        # Reads receipts. A look at the provider starts only from its button.
+        "cloud": (["sinnix-desktop-session", "cloud"], lambda data: data),
         "host": (["sinnix-runtime-status", "--json"], host),
         "archive": (["polylogue", "status", "--json", "--deadline", "1800"], archive),
         "capture": (sinex_command("--json"), capture),

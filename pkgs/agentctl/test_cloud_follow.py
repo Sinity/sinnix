@@ -765,12 +765,14 @@ def test_the_list_starts_with_what_needs_somebody(claude, client, capsys, monkey
     ]
     assert listed["sessions"][2] | {"text": "", "as_of": "", "mark": ""} == {
         "receipt": claude["id"],
+        "kind": "submission",
         "provider": "claude",
         "session_id": SESSION,
         "project": "fixture",
         "repository": "Test/project",
         **{"level": "unknown", "reason": "not_reported", "as_of": "", "text": ""},
-        **{"turn": "unknown", "checks": "unknown", "pull_request": None},
+        **{"client": "ended", "turn": "unknown", "work": "unknown"},
+        **{"checks": "unknown", "pull_request": None},
         **{"branch": None, "head": None, "follow_ups": 1},
         "created_at": claude["created_at"],
         "open": URL,

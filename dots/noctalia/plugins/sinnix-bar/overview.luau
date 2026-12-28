@@ -64,9 +64,11 @@ local function readGrants()
   noctalia.state.set("sinnix-bar.check-grants", not noctalia.state.get("sinnix-bar.check-grants"))
 end
 
-noctalia.state.watch("sinnix-bar.checking", function()
-  if open then render() end
-end)
+for _, key in ipairs({"sinnix-bar.checking", "sinnix-bar.looking"}) do
+  noctalia.state.watch(key, function()
+    if open then render() end
+  end)
+end
 
 local function attempt(provider)
   local result = (api.attempts or {})[provider]
@@ -103,8 +105,9 @@ local offset = 1
 local filter = ""
 local review = false
 local selected
+local level -- of the hosted sessions, or nil for all that are open
 local function selectPage(name, alertsOnly)
-  offset, filter, review = 1, "", alertsOnly == true
+  offset, filter, review, level = 1, "", alertsOnly == true, nil
   page = name
   if name == "Quota" then readApi() end
   render()
@@ -214,7 +217,7 @@ local function frame(content)
       launcher("Work  /w", "w", "Super + W   ·   Find work and terminals"),
       ui.row({ gap = 6 }, {
         tab(nil, "Overview"), tab("Work", "Owners"), tab("Jobs", "Jobs"), tab("Runs", "Runs"),
-        tab("Quota", "Quota"), tab("Health", "Health"), tab("Links", "Links"),
+        tab("Cloud", "Cloud"), tab("Quota", "Quota"), tab("Health", "Health"), tab("Links", "Links"),
       }),
       label(data.stale and "STALE" or data.time or "No reading", data.stale and "error" or "on_surface_variant", 15),
       action("Refresh", "Update local readings", refresh),
@@ -223,12 +226,24 @@ local function frame(content)
   })
 end
 
-local function dispatch(row)
-  if data.stale or not row.id or row.id == "" then return end
+local function openWork(id)
   panel.close()
-  if not noctalia.runAsync({"sinnix-desktop-session", "work", row.id}) then
+  if not noctalia.runAsync({"sinnix-desktop-session", "work", id}) then
     noctalia.notifyError("Could not open work")
   end
+end
+
+local function dispatch(row)
+  if data.stale or not row.id or row.id == "" then return end
+  openWork(row.id)
+end
+
+local function matches(text)
+  text = text:lower()
+  for word in filter:lower():gmatch("%S+") do
+    if not text:find(word, 1, true) then return false end
+  end
+  return true
 end
 
 local function link(row, owner)
@@ -303,16 +318,12 @@ local function workPage(work)
   end
   local total = #items
   if filter ~= "" or review then
-    local matches = {}
+    local found = {}
     for _, row in ipairs(items) do
-      local text = table.concat({row.title, row.subtitle or "", row.state or "", row.waiting or ""}, " "):lower()
-      local include = not review or row.alert
-      for word in filter:lower():gmatch("%S+") do
-        if not text:find(word, 1, true) then include = false break end
-      end
-      if include then table.insert(matches, row) end
+      local text = table.concat({row.title, row.subtitle or "", row.state or "", row.waiting or ""}, " ")
+      if (not review or row.alert) and matches(text) then table.insert(found, row) end
     end
-    items = matches
+    items = found
   end
   local size = owners and 3 or 4
   local pages = math.max(1, math.ceil(#items / size))
@@ -437,6 +448,162 @@ local function runPage()
   })
 end
 
+-- Hosted sessions, from receipts on this machine. Drawing them asks nobody, and
+-- their numbers never join those of local owners and jobs.
+local LEVELS = {
+  { id = "act", one = "needs you", many = "need you", color = "error" },
+  { id = "review", one = "to review", many = "to review", color = "primary" },
+  { id = "unknown", one = "unknown", many = "unknown", color = "on_surface" },
+  { id = "working", one = "working", many = "working", color = "primary" },
+  { id = "settled", one = "settled", many = "settled", color = "on_surface_variant" },
+}
+
+local function counted(kind, n)
+  return n .. " " .. (n == 1 and kind.one or kind.many)
+end
+
+-- A snapshot that began before a session was marked still shows the old level.
+local marked = {}
+local function settle()
+  local cloud = data.cloud or {}
+  for _, row in ipairs(cloud.rows or {}) do
+    if row.level ~= "settled" and marked[row.id] == row.mark then
+      cloud.counts[row.level] -= 1
+      cloud.counts.settled += 1
+      row.level = "settled"
+    end
+  end
+end
+
+local function markSeen(row)
+  local function done(result)
+    if result.exitCode == 0 then
+      marked[row.id] = row.mark
+      settle()
+    else
+      noctalia.notifyError("Not marked as seen", short(result.stderr or "AgentCTL did not start", 200))
+    end
+    refresh()
+    if open then render() end
+  end
+  local receipt = row.id:gsub("^cloud:", "")
+  if not noctalia.runAsync({"agentctl", "cloud", "ack", receipt, "--mark", row.mark}, done) then done({exitCode = 1}) end
+end
+
+local function hostedRow(row)
+  local color
+  for _, kind in ipairs(LEVELS) do
+    if kind.id == row.level then color = kind.color end
+  end
+  local buttons = {
+    action(row.open and "Open" or "Record", row.open or "What AgentCTL recorded", function() openWork(row.id) end),
+  }
+  if row.link then
+    table.insert(buttons, 1, action(row.link.label, row.link.url, {"sinnix-chrome", "--app=" .. row.link.url}))
+  end
+  if row.level ~= "settled" and row.level ~= "working" then
+    table.insert(buttons, action("Seen", "Hide it until something new is recorded", function() markSeen(row) end))
+  end
+  return ui.column({ key = row.id, gap = 4, padding = 12, radius = 14, fill = "surface_container" }, {
+    line({
+      ui.row({ gap = 12, align = "center" }, {
+        label(short(row.title, 40), color, 17),
+        label(row.provider .. " · " .. row.began, "on_surface_variant", 15),
+      }),
+      ui.row({ gap = 6 }, buttons),
+    }),
+    line({
+      ui.label({ text = row.text, color = "on_surface", fontSize = 16, maxWidth = 730, maxLines = 2 }),
+      label(row.age, "on_surface", 15),
+    }),
+    label(short(row.facts, 94), "on_surface_variant", 15),
+  })
+end
+
+local function cloudPage(cloud)
+  if not cloud.rows then return label("Hosted sessions unavailable · Refresh to retry") end
+  local kinds = {}
+  for _, kind in ipairs(LEVELS) do
+    local n, chosen = cloud.counts[kind.id] or 0, level == kind.id
+    if n > 0 or chosen then
+      table.insert(kinds, action(counted(kind, n), chosen and "Show every open session" or "Show only these", function()
+        level = if chosen then nil else kind.id
+        render()
+      end, chosen and "primary" or "outline"))
+    end
+  end
+  if #kinds == 0 then table.insert(kinds, label("No hosted sessions recorded", "primary", 17)) end
+  local looking, looked = noctalia.state.get("sinnix-bar.looking"), noctalia.state.get("sinnix-bar.looked")
+  local note = label("As recorded on this machine. Look now asks Codex and GitHub once and sends no message.", "on_surface_variant", 15)
+  if looking then
+    note = label("Asking Codex and GitHub. This can take two minutes.", "primary", 15)
+  elseif looked then
+    note = label("Look at " .. looked.time .. "   ·   " .. looked.text, looked.alert and "error" or "on_surface_variant", 15)
+  end
+  local rows, shown = {}, {}
+  if cloud.unreadable > 0 then
+    table.insert(rows, label(cloud.unreadable .. " receipts cannot be read. agentctl cloud list names them.", "error", 16))
+  end
+  for _, row in ipairs(cloud.rows) do
+    local wanted = if level then row.level == level else row.level ~= "settled"
+    if wanted and matches(table.concat({row.title, row.provider, row.text, row.facts}, " ")) then
+      table.insert(shown, row)
+      table.insert(rows, hostedRow(row))
+    end
+  end
+  if #shown == 0 then
+    table.insert(rows, label(filter ~= "" and "No matches" or #cloud.rows == 0
+      and "Start one with agentctl cloud codex or claude, or add one with cloud adopt." or "Nothing is open"))
+  end
+  if cloud.omitted > 0 then
+    table.insert(rows, line({
+      label(cloud.omitted .. " more are not shown here", "on_surface_variant", 15),
+      action("Full list", "agentctl cloud list", {"kitty", "--hold", "agentctl", "cloud", "list", "--limit", "1000"}),
+    }))
+  end
+  local unique = #shown == 1 and shown[1]
+  return ui.column({ gap = 8 }, {
+    line({
+      ui.row({ gap = 6 }, kinds),
+      action(looking and "Looking…" or "Look now", "Open Codex threads and read GitHub, once.\nNo message, no checkout.", function()
+        noctalia.state.set("sinnix-bar.look", true)
+      end, looking and "outline" or "primary"),
+    }),
+    note,
+    -- The column gives the height: a list alone grows with its rows.
+    ui.column({ height = 306 }, { ui.scroll({ key = "cloud", flexGrow = 1, gap = 8 }, rows) }),
+    line({
+      ui.input({
+        key = "find-cloud", width = 560, focus = true, value = filter,
+        placeholder = "Filter by project, provider, branch or state",
+        onChange = function(value)
+          filter = value
+          render()
+        end,
+        onSubmit = function()
+          if unique then openWork(unique.id) end
+        end,
+      }),
+      label(unique and "Enter to open" or (#shown .. " of " .. #cloud.rows), "primary", 15),
+      action("Clear", "Reset filters", function() selectPage(page) end),
+    }),
+  })
+end
+
+local function hostedLine(cloud)
+  local parts = {}
+  for _, kind in ipairs(LEVELS) do
+    local n = kind.id ~= "settled" and (cloud.counts or {})[kind.id] or 0
+    if n > 0 and #parts < 2 then table.insert(parts, counted(kind, n)) end
+  end
+  local text = not cloud.rows and "Hosted unavailable" or #parts > 0 and "Hosted  " .. table.concat(parts, " · ") or "No hosted session open"
+  local urgent = cloud.counts and cloud.counts.act > 0
+  return line({
+    label(text, (not cloud.rows or urgent) and "error" or "on_surface", 16),
+    tab("Cloud", "Cloud"),
+  })
+end
+
 local function home(work, usage)
   local people = {}
   -- Keep one active assignment visible even when the queue starts with several alerts.
@@ -487,7 +654,8 @@ local function home(work, usage)
         line({label(count, "on_surface", 19), alerts > 0 and action(alerts .. " to review", "Only owners needing attention", function()
           selectPage("Work", true)
         end, "primary") or tab("Work", "Owners")}),
-        ui.scroll({key = "preview", height = 252, gap = 10}, people),
+        ui.column({height = 232}, {ui.scroll({key = "preview", flexGrow = 1, gap = 10}, people)}),
+        hostedLine(data.cloud or {}),
       }),
       ui.column({width = 430, gap = 10}, {
         card(jobs),
@@ -500,6 +668,7 @@ end
 render = function()
   local work, usage = data.work or {}, data.usage or {}
   if page == "Runs" then panel.render(frame(runPage())) return end
+  if page == "Cloud" then panel.render(frame(cloudPage(data.cloud or {}))) return end
   if page == "Work" or page == "Jobs" or page == "Results" then panel.render(frame(workPage(work))) return end
   if page == "Tasks" then
     local rows = {action("Back to owners", nil, function() page = "Work" render() end)}
@@ -591,11 +760,12 @@ readApi = function()
 end
 
 function onOpen(context)
-  offset, filter, review = 1, "", false
-  page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Runs" or context == "Quota" or context == "Health" or sources[context] then context else nil
+  offset, filter, review, level = 1, "", false, nil
+  page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Runs" or context == "Cloud" or context == "Quota" or context == "Health" or sources[context] then context else nil
   question, answer, request = "", {}, nil
   open = true
   data = noctalia.state.get("sinnix-bar.overview") or {}
+  settle()
   render()
   refresh()
   if page == "Quota" then readApi() end
@@ -608,5 +778,6 @@ end
 
 noctalia.state.watch("sinnix-bar.overview", function(value)
   data = value or {}
+  settle()
   if open then render() end
 end)

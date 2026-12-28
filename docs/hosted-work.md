@@ -18,7 +18,9 @@ agentctl cloud ack session_01AbC            # seen; ask again when something is 
 ```
 
 Every command takes `--json`. `cloud list --brief --json` gives the few fields
-that a panel or another agent shows.
+that a panel or another agent shows. The [Cloud page](noctalia-work.md#hosted-sessions)
+of the desktop panel shows the same list, with buttons for a look, for opening a
+session and for `ack`.
 
 ## What each provider lets you see
 

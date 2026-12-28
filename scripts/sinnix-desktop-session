@@ -21,9 +21,10 @@ import sys
 import termios
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from sinnix_lib.atomic import atomic_publish
 
@@ -298,11 +299,20 @@ def duration(seconds):
         return f"{seconds}s"
     if seconds < 3600:
         return f"{seconds // 60}m"
-    return f"{seconds // 3600}h"
+    if seconds < 48 * 3600:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
 
 
-def age(seconds):
-    return "no progress time" if seconds is None else f"{duration(seconds)} ago"
+def elapsed_since(stamp):
+    """Whole seconds since an ISO timestamp, or None without one."""
+    if not stamp:
+        return None
+    return max(0, int(time.time() - datetime.fromisoformat(stamp).timestamp()))
+
+
+def age(seconds, unknown="no progress time"):
+    return unknown if seconds is None else f"{duration(seconds)} ago"
 
 
 def owner_row(item):
@@ -367,7 +377,7 @@ def delegated():
             ref = f"job:{task}:{launch}:{attempt}" if launch and attempt else ""
             phase = job["phase"]
             stamp = job.get("ended_at") or job.get("started_at") or job.get("enqueued_at")
-            elapsed = max(0, int(time.time() - datetime.fromisoformat(stamp).timestamp())) if stamp else None
+            elapsed = elapsed_since(stamp)
             identity = f"attempt {attempt}" if ref else "no verified attempt"
             caller = callers.get((job.get("caller") or {}).get("session"))
             operation = job.get("operation") or "task"
@@ -440,7 +450,143 @@ def delegated():
     return result
 
 
+# The most sessions that the panel and the launcher show, the urgent ones first.
+HOSTED_ROWS = 40
+HOSTED_LEVELS = {
+    "act": "needs you",
+    "review": "to review",
+    "unknown": "state unknown",
+    "working": "working",
+    "settled": "settled",
+}
+
+
+def published(one):
+    """Where the pushed work of a hosted session can be read on GitHub."""
+    page = "https://github.com/" + quote(one["repository"])
+    if pull := one["pull_request"]:
+        return {
+            "label": f"PR {pull['number']}",
+            "url": f"{page}/pull/{int(pull['number'])}",
+        }
+    if one["work"] in ("new", "undated") and one["reason"] != "branch_deleted":
+        return {"label": "Branch", "url": f"{page}/compare/{quote(one['branch'])}"}
+    return None
+
+
+def hosted_row(one):
+    """A hosted session in words, with its four answers kept apart."""
+    session, head = one["session_id"], (one["head"] or "")[:9]
+    name = one["branch"] or (f"session …{session[-6:]}" if session else "no session known")
+    facts = [
+        {"running": "client connected", "ended": "client ended"}.get(
+            one["client"], "no client here"
+        ),
+        "turn " + one["turn"],
+        {
+            "new": f"{head} pushed",
+            "undated": f"{head} on the branch",
+            "same": "nothing new pushed",
+            "none": "nothing pushed",
+        }.get(one["work"], "no push seen"),
+    ]
+    if pull := one["pull_request"]:
+        facts.append(f"PR {pull['number']} {pull['state']}")
+    if head:
+        facts.append("no checks" if one["checks"] == "none" else "checks " + one["checks"])
+    began = {"adopted": "adopted", "follow_up": "message sent"}.get(one["kind"], "started")
+    return {
+        "id": "cloud:" + one["receipt"],
+        "provider": one["provider"].capitalize(),
+        "title": f"{one['project'] or one['repository']} · {name}",
+        "level": one["level"],
+        "text": one["text"],
+        "age": age(elapsed_since(one["as_of"]), "time unknown"),
+        "began": f"{began} {age(elapsed_since(one['created_at']), 'at an unknown time')}",
+        "facts": " · ".join(facts),
+        "link": published(one),
+        "open": one["open"],
+        "mark": one["mark"],
+    }
+
+
+def hosted():
+    """The hosted Codex and Claude sessions, from AgentCTL's receipts alone.
+
+    This contacts no provider. The sessions run elsewhere, so nothing counts them
+    together with the owners and jobs of this machine.
+    """
+    found = subprocess.run(
+        ["agentctl", "cloud", "list", "--brief", "--json", "--limit", str(HOSTED_ROWS)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=TOOL_TIMEOUT,
+    )
+    # It exits with an error beside its answer if some receipt cannot be read.
+    known = json.loads(found.stdout)
+    rows = [hosted_row(one) for one in known["sessions"]]
+    return {
+        "rows": rows,
+        "counts": known["counts"],
+        "omitted": known["total"] - len(rows),
+        "unreadable": len(known["unreadable"]),
+    }
+
+
+def look_at_hosted():
+    """Ask Codex and GitHub once about the open hosted sessions.
+
+    It can take two minutes, so it runs only when a person asks for it. AgentCTL
+    refuses a second look meanwhile.
+    """
+    done = subprocess.run(
+        ["agentctl", "cloud", "refresh", "--json"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        seen = json.loads(done.stdout)
+        looked, silent = len(seen["looked"]), len(seen["failed"])
+        left = list(seen["skipped"].values()).count("too_many_threads")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        # What it said can hold a path, and this goes into the shell's state.
+        return {"text": "The look failed. agentctl cloud refresh shows why.", "alert": True}
+    text = f"{looked} looked at" if looked else "No open session to look at"
+    if silent:
+        text += f", {silent} without an answer"
+    if left:
+        text += f", {left} left for the next look"
+    return {"text": text, "alert": bool(silent)}
+
+
+def hosted_destinations():
+    """The hosted sessions that are not settled, as rows of the Work launcher."""
+    try:
+        known = hosted()
+        rows = [
+            {
+                "id": row["id"],
+                "title": f"Cloud · {row['title']}",
+                "subtitle": " · ".join(
+                    [row["provider"], HOSTED_LEVELS[row["level"]], row["age"], row["text"]]
+                ),
+            }
+            for row in known["rows"]
+            if row["level"] != "settled"
+        ]
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return [{"id": "", "title": "Hosted sessions unavailable"}]
+    if lost := known["unreadable"]:
+        what = "hosted session" + ("" if lost == 1 else "s")
+        rows.append({"id": "", "title": f"{lost} {what} cannot be read"})
+    return rows
+
+
 def work_rows(runtime):
+    # Read beside the local sources, so that the launcher waits no longer for it.
+    remote = ThreadPoolExecutor(1).submit(hosted_destinations)
     rows = []
     errors = (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError, KeyError)
     try:
@@ -474,6 +620,7 @@ def work_rows(runtime):
     rows.extend(current["jobs"] or [])
     if current.get("omitted"):
         rows.append({"id": "", "title": f"{current['omitted']} more jobs in AgentCTL"})
+    rows.extend(remote.result())
     try:
         rows.extend(conversations())
     except errors as error:
@@ -557,7 +704,29 @@ def focus_address(address, what):
         raise RuntimeError(f"Hyprland did not focus the selected {what}")
 
 
+def open_hosted(receipt):
+    """Open a hosted session the way its provider offers it to a person.
+
+    Claude's page also shows the questions that its client never reports. Its
+    own command would move the conversation and a checkout to this machine.
+    """
+    known = json.loads(call("agentctl", "cloud", "show", receipt, "--json"))
+    native = known["native"]
+    if native is None:  # the submission named no session
+        os.execlp("kitty", "kitty", "--hold", "agentctl", "cloud", "show", receipt)
+    if native.get("url"):
+        os.execlp("sinnix-chrome", "sinnix-chrome", "--app=" + native["url"])
+    place = known["checkout"]
+    there = ["--directory", place] if place and os.path.isdir(place) else []
+    os.execlp("kitty", "kitty", "--hold", *there, *native["open"])
+
+
 def open_work(runtime, ref):
+    if ref.startswith("cloud:"):
+        receipt = ref.removeprefix("cloud:")
+        if not re.fullmatch(r"cloud-[0-9a-f]{32}", receipt):
+            raise RuntimeError("Invalid hosted session reference")
+        open_hosted(receipt)
     if ref.startswith("owner:"):
         match = re.fullmatch(r"owner:([a-z][a-z0-9_-]{0,35}):([0-9]+)", ref)
         if not match:
@@ -1399,6 +1568,9 @@ def main():
     verbs = parser.add_subparsers(dest="verb", required=True)
     verbs.add_parser("snapshot")
     verbs.add_parser("delegated")
+    verbs.add_parser("cloud").add_argument(
+        "--look", action="store_true", help="ask Codex and GitHub now, once"
+    )
     verbs.add_parser("work").add_argument("destination", nargs="?")
     restore_parser = verbs.add_parser("restore")
     restore_parser.add_argument("--executable", required=True)
@@ -1421,6 +1593,8 @@ def main():
     args = parser.parse_args()
     if args.verb == "delegated":
         print(json.dumps(delegated()))
+    elif args.verb == "cloud":
+        print(json.dumps(look_at_hosted() if args.look else hosted()))
     elif args.verb == "work":
         if not args.destination:
             print(json.dumps(work_rows(runtime_dir())))
