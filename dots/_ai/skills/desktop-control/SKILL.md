@@ -46,7 +46,7 @@ There is no sound device or sound server inside.
 
 A hidden or headless display does not hide sound. Any browser, player or app
 that runs outside this private desktop for a test goes through
-`sinnix-quiet COMMAND`, which removes every route to a sound device and refuses
+`sinnix quiet COMMAND`, which removes every route to a sound device and refuses
 to start otherwise. Muting is not enough: a muted browser still opens an output
 stream. Never play sound on the operator's desktop to test something.
 
