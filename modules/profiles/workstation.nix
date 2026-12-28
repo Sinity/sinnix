@@ -242,6 +242,8 @@ in
           }) runtimeInventory.slices.system
           // {
             "user-${primaryUserUid}".sliceConfig = runtimeDefaults.desktopProtection;
+            # systemd-oomd's module declared this one, empty, until now.
+            "-" = { };
           };
         systemd.user.slices = lib.mapAttrs (_: sliceConfig: {
           inherit sliceConfig;
