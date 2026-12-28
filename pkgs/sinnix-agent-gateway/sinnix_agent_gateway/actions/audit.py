@@ -11,6 +11,14 @@ from ..contexts import ContextSnapshotStore
 from ..contracts import VerbFamily
 from ..results import ProtocolError, ResultError
 from ..schemas import GatewayModel
+from .jobs import (
+    KEYED_LAUNCHES,
+    JobLocator,
+    JobState,
+    JobView,
+    LaunchEvidence,
+    launch_evidence,
+)
 
 if TYPE_CHECKING:
     from ..runtime import Runtime
@@ -87,6 +95,34 @@ class OperationInput(RequestControls):
     )
 
 
+class ReadCall(GatewayModel):
+    """One read action and the input to send it."""
+
+    action: str
+    input: dict[str, Any]
+
+
+class LaunchedJob(GatewayModel):
+    """The job an interrupted launch created, without its command or output."""
+
+    ref: str
+    task_id: int
+    job_id: str
+    project_id: str | None = None
+    operation: str | None = None
+    group: str | None = None
+    state: JobState
+    attempt: int | None = None
+    attempt_count: int | None = None
+    enqueued_at: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    reads: list[ReadCall] = Field(
+        description="Calls that read this exact job: its result and log once "
+        "terminal, a bounded wait before that, its summary once archived."
+    )
+
+
 class Operation(GatewayModel):
     action: str
     idempotency_key: str
@@ -103,6 +139,22 @@ class Operation(GatewayModel):
         default=None,
         description="The confirmed response envelope, including failures and created ids on success.",
     )
+    launch_evidence: LaunchEvidence | None = Field(
+        default=None,
+        description=(
+            "Set for an indeterminate operations.run or shell.run: what AgentCTL "
+            "retains now for this call's launch identity. matched: job is the one "
+            "this call launched. missing: no launch record. unacknowledged: a "
+            "launch record without proof that the queue accepted it. conflicting: "
+            "the record is unreadable, names another request or predates this "
+            "call. unavailable: the owner could not be read; read again. None of "
+            "them changes state or permits another launch."
+        ),
+    )
+    job: LaunchedJob | None = Field(
+        default=None,
+        description="The matched job as its owner reports it now, not the lost response.",
+    )
     receipt_ref: str | None = None
     request_sha256: str | None = None
     created_at: float | None = None
@@ -110,9 +162,57 @@ class Operation(GatewayModel):
     next_actions: list[str] = Field(default_factory=list)
 
 
+def _launched_job(view: JobView) -> LaunchedJob:
+    reads: list[ReadCall] = []
+    # A launch the queue never acknowledged can be cleaned with no task ID;
+    # job reads need one.
+    if view.task_id >= 0:
+        target = JobLocator(task_id=view.task_id, job_id=view.job_id).model_dump(
+            exclude_none=True
+        )
+        if view.queue_present is None:
+            # Archived by retention: only the job's facts are left to read.
+            reads = [ReadCall(action="jobs.get", input={"target": target})]
+        elif view.state.terminal or not view.queue_present:
+            reads = [
+                ReadCall(
+                    action="jobs.get", input={"target": target, "projection": "result"}
+                ),
+                ReadCall(action="jobs.logs", input={"target": target}),
+            ]
+        else:
+            reads = [
+                ReadCall(action="jobs.wait", input={"target": target}),
+                ReadCall(action="jobs.get", input={"target": target}),
+            ]
+    return LaunchedJob(
+        **view.model_dump(include=LaunchedJob.model_fields.keys() - {"reads"}),
+        reads=reads,
+    )
+
+
 def _operation(runtime: Runtime, inp: OperationInput) -> Operation:
     row = runtime.audit.operation(inp.action, inp.key)
     receipt_id = row.pop("receipt_id", None)
+    if row["state"] == "indeterminate" and inp.action in KEYED_LAUNCHES:
+        evidence, view = launch_evidence(
+            runtime, inp.action, inp.key, row["created_at"]
+        )
+        job = _launched_job(view) if view is not None else None
+        return Operation(
+            action=inp.action,
+            idempotency_key=inp.key,
+            launch_evidence=evidence,
+            job=job,
+            next_actions=(
+                [read.action for read in job.reads]
+                if job is not None
+                else ["audit.operation"]
+                if evidence == "unavailable"
+                else []
+            ),
+            **row,
+        )
     return Operation(
         action=inp.action,
         idempotency_key=inp.key,
@@ -194,7 +294,11 @@ ACTIONS: tuple[Action, ...] = (
             "here instead of sending the mutation again: a confirmed "
             "operation returns its success or failure response, including created "
             "ids on success, "
-            "and nothing runs twice."
+            "and nothing runs twice. An operations.run or shell.run call that a "
+            "gateway or host restart cut off stays indeterminate, and "
+            "launch_evidence reports what AgentCTL retains for it. When that is "
+            "matched, job names the exact job and job.reads holds the jobs.* "
+            "calls that read its result, log or progress."
         ),
         Input=OperationInput,
         Output=Operation,
@@ -206,6 +310,10 @@ ACTIONS: tuple[Action, ...] = (
                     "action": "beads.changeset",
                     "key": "curation-2026-09-29-creates",
                 },
+            ),
+            Example(
+                title="Find the job of a shell.run a restart cut off",
+                input={"action": "shell.run", "key": "status-1"},
             ),
         ),
     ),

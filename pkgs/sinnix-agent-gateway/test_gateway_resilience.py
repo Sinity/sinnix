@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime
 
 import anyio
 import pytest
@@ -257,6 +258,7 @@ def test_interrupted_launch_reconciles_owner_identity_without_running_again(
             "task_id": "7",
             "job_id": "retained-launch",
             "state": {"phase": "queued"},
+            "launched_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
 
     runtime.jobs = SimpleNamespace(reconcile_start=reconcile)

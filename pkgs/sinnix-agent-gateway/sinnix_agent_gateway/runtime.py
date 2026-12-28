@@ -1016,25 +1016,25 @@ class Runtime:
             )
         if state == "indeterminate":
             if action.name == "operations.run":
-                from .actions.jobs import _job_view
+                from .actions.jobs import launch_evidence
 
                 try:
-                    job = await anyio.to_thread.run_sync(
-                        lambda: self.jobs.reconcile_start(
-                            self.launch_idempotency_key(
-                                action.name, context.idempotency_key
-                            )
+                    _, job = await anyio.to_thread.run_sync(
+                        lambda: launch_evidence(
+                            self,
+                            action.name,
+                            context.idempotency_key,
+                            self.audit.operation(action.name, context.idempotency_key)[
+                                "created_at"
+                            ],
                         )
                     )
-                    recovered = (
-                        _job_view(job).model_dump(mode="json")
-                        if job is not None
-                        else None
-                    )
                 except Exception:
-                    recovered = None
-                if recovered is not None:
-                    response = self._success(action, recovered, context)
+                    job = None
+                if job is not None:
+                    response = self._success(
+                        action, job.model_dump(mode="json"), context
+                    )
                     response = self._complete_idempotency(action, context, response)
                     return response
             if action.name == "shell.run":
@@ -1066,7 +1066,14 @@ class Runtime:
                     return self._complete_idempotency(action, context, response)
             raise ProtocolError(
                 "indeterminate",
-                "Previous invocation ended without a confirmed outcome; reconcile with the owner before any new effect. This key will not execute again.",
+                "Previous invocation ended without a confirmed outcome; reconcile with the owner before any new effect. This key will not execute again. "
+                "Read audit.operation with this action and key for the owner's current evidence.",
+                details={
+                    "operation": {
+                        "action": action.name,
+                        "key": context.idempotency_key,
+                    }
+                },
             )
         # The first call with this key is still running. Its idempotency key is
         # the handle: once it ends, this same request replays its committed
