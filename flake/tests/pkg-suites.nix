@@ -210,6 +210,7 @@
                 "beads-with-dolt"
                 "pueue"
                 "systemd"
+                "tmux"
                 "util-linux"
               ]
             ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies

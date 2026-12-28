@@ -65,9 +65,14 @@ state in notes, wrappers or registries.
   Name standalone reports directly (for example, `storage.md`). Group
   companion files together. Keep temporary bulk in managed scratch.
 - For a campaign, agree on the outcomes, limits and acceptance with the
-  operator. For requested launches, inspect `agentctl ls`, then use
-  `agentctl start PROJECT NAME --brief 'outcome and limits'` from anywhere
-  (see `orchestrate`). The strategy session can leave. Owners claim coherent
+  operator. Run requested launches in the cloud first when the work can be
+  done there, builds included, for example with
+  `agentctl job start sinnix cloud -- codex PROJECT --brief 'outcome and limits' --result-branch BRANCH`.
+  Work on this host when it needs private data or host-only checks, and for
+  landing, with `agentctl start PROJECT NAME --brief 'outcome and limits'`
+  (see `orchestrate`). Before any launch or retry check `agentctl ls`,
+  `agentctl cloud list` and the result branch. Follow a hosted session by its
+  provider ID. The strategy session can leave. Owners claim coherent
   work in Beads, coordinate overlapping changes directly and carry delivery
   through closure. Use subordinate agents for bounded help. Let existing
   campaigns finish under their current ownership unless explicitly redirected.
