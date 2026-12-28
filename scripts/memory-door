@@ -46,6 +46,59 @@ def reason(need, waited):
     return None
 
 
+# Only the head of each line contends for the existing host lock. A burst
+# of workers cannot buy more turns by starting more processes.
+LINES = ("research", "landing", "build")
+
+
+def workload():
+    operation = os.environ.get("AGENTCTL_OPERATION", "")
+    requested = os.environ.pop("MEMORY_DOOR_CLASS", "")
+    if operation.startswith(("lean_", "lefttosolve_")):
+        return "research"
+    if operation == "gate_check" or requested == "landing":
+        return "landing"
+    return "build"
+
+
+def our_turn(line, last):
+    # The caller holds door. A locked line means a live waiter; the kernel
+    # removes cancelled waiters, including ones killed without cleanup.
+    if last not in LINES:
+        return True
+    start = LINES.index(last) + 1
+    for other in LINES[start:] + LINES[:start]:
+        if other == line:
+            break
+        with (DIR / f"line-{other}").open("a") as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+    return True
+
+
+def acquire(door, running, line):
+    last = DIR / "last-class"
+    with (DIR / f"line-{line}").open("a") as place:
+        fcntl.flock(place, fcntl.LOCK_EX)
+        # A stopped waiter can hold a line without ever attempting the door.
+        # Allow a second of handoffs, then let a runnable head make progress.
+        for _ in range(20):
+            fcntl.flock(door, fcntl.LOCK_EX)
+            if not last.exists() or our_turn(line, last.read_text()):
+                break
+            # A different line is due. Let its head take the host lock.
+            fcntl.flock(door, fcntl.LOCK_UN)
+            time.sleep(0.05)
+        else:
+            fcntl.flock(door, fcntl.LOCK_EX)
+        # Drain older launchers before testing pressure. Keep both host
+        # locks through execution, but let the next waiter represent us.
+        fcntl.flock(running, fcntl.LOCK_EX)
+        last.write_text(line)
+
+
 def main(args):
     if len(args) < 2 or not re.fullmatch(r"\d+(\.\d+)?", args[0]):
         print(__doc__, file=sys.stderr)
@@ -53,11 +106,9 @@ def main(args):
     need, command = float(args[0]), args[1:]
     DIR.mkdir(mode=0o700, exist_ok=True)
     began = time.monotonic()
+    line = workload()
     with open(DIR / "door", "a") as door, open(DIR / "running", "a") as running:
-        fcntl.flock(door, fcntl.LOCK_EX)
-        # Older launchers hold a shared running lock after releasing door.
-        # Drain those first, then sample pressure against the remaining load.
-        fcntl.flock(running, fcntl.LOCK_EX)
+        acquire(door, running, line)
         first = time.monotonic()
         told = False
         while not (why := reason(need, time.monotonic() - first)):
@@ -67,7 +118,11 @@ def main(args):
             time.sleep(2)
         waited = time.monotonic() - began
         if waited >= 2:
-            print(f"memory-door: started after {waited:.0f} s, {why}", file=sys.stderr, flush=True)
+            print(
+                f"memory-door: started after {waited:.0f} s, {why} ({line})",
+                file=sys.stderr,
+                flush=True,
+            )
         # Pass the turn and any explicitly inherited caller locks through.
         # If this supervisor dies, the foreground job still owns its turn.
         os.set_inheritable(running.fileno(), True)

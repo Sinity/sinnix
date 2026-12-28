@@ -29,11 +29,11 @@ class MemoryDoor(unittest.TestCase):
             MEMORY_DOOR_SETTLE="0.01",
         )
 
-    def start(self, code, **kwargs):
+    def start(self, code, *, operation="", line="", **kwargs):
         p = subprocess.Popen(
             [sys.executable, DOOR, "9", sys.executable, "-c", code],
             cwd=self.root,
-            env=self.env,
+            env=dict(self.env, AGENTCTL_OPERATION=operation, MEMORY_DOOR_CLASS=line),
             **kwargs,
         )
         self.addCleanup(self.stop, p)
@@ -44,6 +44,66 @@ class MemoryDoor(unittest.TestCase):
         if p.poll() is None:
             p.terminate()
             p.wait(timeout=5)
+
+    def wait_for_line(self, line):
+        path = self.root / f"line-{line}"
+        for _ in range(500):
+            if path.exists():
+                with path.open("a") as probe:
+                    try:
+                        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return
+            time.sleep(0.01)
+        self.fail(f"no waiter in {line}")
+
+    def test_burst_yields_to_each_other_line_before_repeating(self):
+        def record(name, **options):
+            return self.start(f"open('order','a').write('{name}')", **options)
+
+        first = self.start(
+            "print('ready', flush=True); input()",
+            operation="lean_lake",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        with first.stdin, first.stdout:
+            self.assertEqual(first.stdout.readline(), b"ready\n")
+            jobs = [
+                record("R", operation=op)
+                for op in ["lefttosolve_research", "lefttosolve_lean", "lean_lake"] * 2
+            ]
+            self.wait_for_line("research")
+            jobs.append(record("B", operation="focused"))
+            self.wait_for_line("build")
+            jobs.append(record("L", line="landing"))
+            self.wait_for_line("landing")
+            first.stdin.write(b"done\n")
+            first.stdin.flush()
+            self.assertEqual(first.wait(timeout=10), 0)
+        for job in jobs:
+            self.assertEqual(job.wait(timeout=10), 0)
+        self.assertEqual((self.root / "order").read_text(), "LBRRRRRR")
+
+    def test_cancelled_line_and_old_holder(self):
+        with (self.root / "door").open("a") as old:
+            fcntl.flock(old, fcntl.LOCK_EX)
+            (self.root / "last-class").write_text("research")
+            dead = self.start("exit(1)", operation="gate_check")
+            self.wait_for_line("landing")
+            dead.kill()
+            dead.wait(timeout=5)
+            build = self.start("exit(23)")
+            self.wait_for_line("build")
+            self.assertIsNone(build.poll())
+        self.assertEqual(build.wait(timeout=5), 23)
+
+    def test_stalled_line_cannot_block_a_free_host(self):
+        (self.root / "last-class").write_text("research")
+        with (self.root / "line-landing").open("a") as stopped:
+            fcntl.flock(stopped, fcntl.LOCK_EX)
+            build = self.start("exit(13)")
+            self.assertEqual(build.wait(timeout=5), 13)
 
     def test_foreground_exclusion_and_exit(self):
         with open(self.root / "outer", "w") as outer:
