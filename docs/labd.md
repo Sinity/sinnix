@@ -105,6 +105,8 @@ to read converted data. Verify recovery before switching and preserve
 writes made after the cut if restoring. See the rollback lifetime below.
 NEW STORE means the numbers count from another store: `formats.json` names it
 in its optional `store` key, and a file without the key is the first store.
+Polylogue began its numbers again on 28 December 2026 without that key. The
+guard knows those releases by their `index` object.
 Activation then requires the receipt of `rehearse-store`, which an upgrade
 rehearsal cannot replace, and requires that the new system's archive path is
 the rehearsed new archive. The receipt expires after 24 hours like the other.
