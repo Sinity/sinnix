@@ -65,7 +65,8 @@ impl Read {
                 "provider": "codex",
                 "session_id": thread,
                 "version": VERSION,
-                "tools": self.tools,
+                "history_length": self.items.len(),
+                "items": self.tools,
             })
         })
     }

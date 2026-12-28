@@ -311,7 +311,8 @@ async fn keeps_every_entry_of_every_page_in_its_place() {
             "provider": "codex",
             "session_id": THREAD,
             "version": "rust-v0.180.0",
-            "tools": [
+            "history_length": 12,
+            "items": [
                 {"turn_id": "t1", "ordinal": 6, "category": "mcp", "started_at_ms": 13, "completed_at_ms": 14, "bytes": tool.len(), "provider_tool_base64": STANDARD.encode(&tool)},
                 {"turn_id": "t2", "ordinal": 9, "category": "web_search", "started_at_ms": 19, "completed_at_ms": 20, "bytes": 6, "provider_tool_base64": STANDARD.encode("search")},
             ],

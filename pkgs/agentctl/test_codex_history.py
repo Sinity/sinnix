@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import struct
 from collections.abc import Callable
@@ -160,7 +161,8 @@ def opaque(tools: list, **changes: Any) -> dict[str, Any]:
         "provider": "codex",
         "session_id": THREAD,
         "version": "rust-v0.180.0",
-        "tools": tools,
+        "history_length": len(ENTRIES),
+        "items": tools,
     } | changes
 
 
@@ -180,7 +182,7 @@ def program(tmp_path: Path) -> Callable[..., list[Log]]:
             "outcome": "read",
             "turns": len(printed[0]["turns"]) if printed else 0,
             "items": len(printed[0]["items"]) if printed else 0,
-            "tools": len(printed[1]["tools"]) if len(printed) > 1 else 0,
+            "tools": len(printed[1]["items"]) if len(printed) > 1 else 0,
             "running": False,
         }
         (tmp_path / "out").write_bytes(out)
@@ -198,7 +200,8 @@ def program(tmp_path: Path) -> Callable[..., list[Log]]:
 
 def test_a_reading_gives_the_history_and_its_tool_calls(program, tmp_path) -> None:
     before = datetime.now(UTC)
-    printed = history(), opaque([record(call(structured={"n": 1.5})), SEARCH])
+    raw = call(structured={"n": 1.5})
+    printed = history(), opaque([record(raw), SEARCH])
     base, tools, calls = program(*printed, questions=1, unlisted=2)
 
     assert (tmp_path / "arguments").read_text() == THREAD + "\n"
@@ -211,12 +214,15 @@ def test_a_reading_gives_the_history_and_its_tool_calls(program, tmp_path) -> No
         "session_id": THREAD,
         "version": "rust-v0.180.0",
         "status": "inferred_fields",
-        "calls": [
+        "items": [
             {
                 "turn_id": "turn-1",
                 "ordinal": 2,
+                "category": "mcp",
                 "started_at_ms": 30,
                 "completed_at_ms": None,
+                "bytes": len(raw),
+                "tool_sha256": hashlib.sha256(raw).hexdigest(),
                 "server": "codex_apps",
                 "tool": "notes__search",
                 "tool_label": "search",
@@ -382,18 +388,43 @@ def test_an_older_history_without_categories_is_checked_by_place() -> None:
     assert not fits([record(call(), 4)], known)
 
 
-def test_the_records_are_found_whatever_their_list_is_called() -> None:
-    raw = line({"schema": "x/1", "session_id": THREAD, "found": [SEARCH], "notes": [1]})
-    assert records(raw, "x/1") == (THREAD, [SEARCH])
-    for bad in (
-        {"schema": "x/2", "session_id": THREAD, "found": [SEARCH]},
-        {"schema": "x/1", "session_id": THREAD, "found": [SEARCH], "more": [SEARCH]},
-        {"schema": "x/1", "session_id": THREAD, "found": SEARCH},
-        {"schema": "x/1", "found": [SEARCH]},
-        [SEARCH],
+def test_files_from_before_this_reader_are_read_like_new_ones(program) -> None:
+    """They have the same list and fewer fields around it."""
+    printed = opaque([record(call()), SEARCH])
+    base, tools, calls = program(history(), printed)
+    known = typed(base.content.bytes())
+    made = json.loads(calls.content.bytes())
+    for schema, new, names in (
+        ("codex-cloud-opaque-tools/1", tools, ("session_id", "history_length")),
+        ("codex-mcp-observed/1", calls, ("session_id", "provider", "status")),
     ):
-        with pytest.raises(ValueError):
-            records(line(bad), "x/1")
+        whole = json.loads(new.content.bytes())
+        older = {name: whole[name] for name in ("schema", *names, "items")}
+        # Indented, or without a line end: the bytes are not part of the shape.
+        found = records(json.dumps(older, indent=1).encode(), schema)
+        assert found == records(new.content.bytes(), schema) == (THREAD, whole["items"])
+        assert found[1] and fits(found[1], known)
+    assert set(made) - {"schema", "session_id", "provider", "status", "items"} == {
+        *("version", "refused")
+    }
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"schema": "codex-cloud-opaque-tools/2"},
+        {"provider": "claude"},
+        {"items": None, "tools": [SEARCH]},
+        {"items": SEARCH},
+        {"items": [1]},
+        {"session_id": None},
+    ],
+)
+def test_a_tool_file_of_another_shape_is_an_error(bad) -> None:
+    with pytest.raises(ValueError):
+        records(line(opaque([SEARCH]) | bad), "codex-cloud-opaque-tools/1")
+    with pytest.raises(ValueError):
+        records(line([SEARCH]), "codex-cloud-opaque-tools/1")
 
 
 # --- the strict decoder ---
@@ -454,10 +485,10 @@ def test_fields_that_nobody_knows_are_left_alone() -> None:
 def test_a_refused_call_stays_in_the_undecoded_file(program) -> None:
     odd = call(server="another")
     _, tools, calls = program(history(), opaque([record(odd)]))
-    kept = json.loads(tools.content.bytes())["tools"]
+    kept = json.loads(tools.content.bytes())["items"]
     assert base64.b64decode(kept[0]["provider_tool_base64"]) == odd
     found = json.loads(calls.content.bytes())
-    assert (found["calls"], found["refused"]) == ([], 1)
+    assert (found["items"], found["refused"]) == ([], 1)
     assert "1 of another shape refused" in calls.about["evidence"]
 
 

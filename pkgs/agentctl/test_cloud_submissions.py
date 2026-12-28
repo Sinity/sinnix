@@ -82,6 +82,25 @@ def test_a_confirmed_task_and_message_are_kept_word_for_word(
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
 
 
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_a_submission_names_its_turn_in_the_exchange_file(
+    client, capsys, folder, provider
+) -> None:
+    """The importer joins the two by that ID alone."""
+    session = THREAD if provider == "codex" else SESSION
+    turn = codex(STARTED, COMPLETED)
+    client(turn if provider == "codex" else CREATED)
+    submit(capsys, provider)
+    client(turn if provider == "codex" else QUEUED)
+    for message in ("go on", "and stop"):
+        assert cloud("send", session, "--message", message) == 0
+    capsys.readouterr()
+    assert cloud("export") == 0
+    turns = json.loads(capsys.readouterr().out)["turns"]
+    assert [turn["kind"] for turn in turns] == ["task", "follow_up", "follow_up"]
+    assert [one["turn_id"] for one in kept(folder)] == [turn["id"] for turn in turns]
+
+
 def test_the_text_is_nowhere_else(client, capsys, config, folder, tmp_path) -> None:
     client(CREATED)
     submit(capsys, "claude", brief="secret task")
@@ -196,6 +215,23 @@ def test_the_input_of_an_aged_job_is_in_the_archive(
     assert cloud_submissions.catch_up(config, cloud_receipts.load(config, launched))
     (one,) = kept(folder)
     assert one["text"] == json.loads(before[f"{launched}.jsonl"])["text"]
+
+
+def test_no_retention_takes_what_is_not_delivered_yet(
+    forgotten, config, folder, monkeypatch
+) -> None:
+    """The input goes into an archive. The text file and its receipt stay."""
+    launched, _, _ = forgotten
+    assert cloud_submissions.catch_up(config, cloud_receipts.load(config, launched))
+    private = config.state_dir / "cloud"
+    before = {path: path.read_bytes() for path in private.rglob("*") if path.is_file()}
+    monkeypatch.setattr(retention, "_queued", set)
+    monkeypatch.setattr(retention, "MIN_AGE_SECONDS", 0)
+    assert retention.prune(config, max_age_days=0, keep_per_operation=0)
+    assert not list(config.inputs_dir.iterdir())
+    assert before == {
+        path: path.read_bytes() for path in private.rglob("*") if path.is_file()
+    }
 
 
 def older(config, receipt: str, *missing: str, **changes: Any) -> dict[str, Any]:

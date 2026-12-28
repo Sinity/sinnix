@@ -20,6 +20,7 @@ file only, and its description names that file as ``base_digest``.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
 import re
@@ -116,24 +117,15 @@ def _text(value: object) -> str:
 
 
 def records(raw: bytes, schema: str) -> tuple[str, list[dict[str, Any]]]:
-    """The session and the records of a tool file.
-
-    The records are the one list whose members name an ``ordinal``, whatever the
-    file calls it.
-    """
+    """The session and the records of a tool file of this schema."""
     try:
         value = json.loads(raw)
-        if value["schema"] != schema:
+        if value["schema"] != schema or value.get("provider", "codex") != "codex":
             raise ValueError("another kind of file")
-        lists = [
-            one
-            for one in value.values()
-            if isinstance(one, list)
-            and all(isinstance(row, dict) and "ordinal" in row for row in one)
-        ]
-        if len(lists) != 1:
-            raise ValueError("not one list of records")
-        return _text(value["session_id"]), lists[0]
+        found = value["items"]
+        if not isinstance(found, list) or not all(isinstance(x, dict) for x in found):
+            raise ValueError("no list of records")
+        return _text(value["session_id"]), found
     except (KeyError, TypeError, AttributeError, RecursionError) as error:
         raise ValueError("not a tool file") from error
 
@@ -180,11 +172,10 @@ def observed(tools: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], int
         except ValueError:
             refused += 1
             continue
-        place = {
-            name: tool[name]
-            for name in ("turn_id", "ordinal", "started_at_ms", "completed_at_ms")
-        }
-        calls.append(place | call)
+        same = "turn_id", "ordinal", "category", "started_at_ms", "completed_at_ms"
+        record = {name: tool[name] for name in same}
+        digest = hashlib.sha256(data).hexdigest()
+        calls.append(record | {"bytes": len(data), "tool_sha256": digest} | call)
     return calls, refused
 
 
@@ -405,7 +396,7 @@ def logs(
             "session_id": history.session_id,
             "version": history.version,
             "status": "inferred_fields",
-            "calls": calls,
+            "items": calls,
             "refused": refused,
         }
         text = json.dumps(record, ensure_ascii=False, allow_nan=False)
