@@ -124,8 +124,10 @@ above it. Each preparation of an existing target starts
 `sinnix-cargo-target --prune` in the background. In each profile it keeps the
 six most recently used incremental directories and the twelve most recent
 builds per crate and removes the rest. In a locked checkout, which jobs of many
-branches share, it keeps three incremental directories. It leaves builds of
-registry crates alone and skips a profile whose build lock is held.
+branches share, it keeps three incremental directories, and if the target is
+still larger than 20 GiB, it removes the project's incremental directories and
+builds written longest ago until it is not. It leaves builds of registry
+crates alone and skips a profile whose build lock is held.
 
 ## Build output of idle checkouts
 

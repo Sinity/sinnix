@@ -183,13 +183,15 @@ incremental_keep=6
 # A locked checkout is shared by jobs of many branches, so it always fills the
 # limit: up to 2 GiB for each variant of a large crate.
 shared_incremental_keep=3
-prune_incremental() {
-  local target="$1" dir keep="$incremental_keep" checkout git_dir
-  if checkout="$(entry_checkout "$(dirname "$target")")" &&
+is_shared() {
+  local checkout git_dir
+  checkout="$(entry_checkout "$(dirname "$1")")" &&
     git_dir="$(git -C "$checkout" rev-parse --absolute-git-dir 2>/dev/null)" &&
-    [ -e "$git_dir/locked" ]; then
-    keep="$shared_incremental_keep"
-  fi
+    [ -e "$git_dir/locked" ]
+}
+prune_incremental() {
+  local target="$1" dir keep="$incremental_keep"
+  if is_shared "$target"; then keep="$shared_incremental_keep"; fi
   for dir in "$target"/*/incremental "$target"/*/*/incremental; do
     [ -d "$dir" ] && [ ! -L "$dir" ] || continue
     [ -f "$(dirname "$dir")/.cargo-lock" ] || continue
@@ -215,6 +217,15 @@ prune_incremental() {
 # dependency file (.d) names its sources, which tells the two apart. Removing
 # a build with its fingerprint costs a compile of that variant.
 builds_keep=12
+# Remove the builds in the current deps directory whose hashes $1 lists.
+remove_builds() {
+  find . ../.fingerprint -mindepth 1 -maxdepth 1 -name "*-*" -print0 |
+    gawk -v RS="\0" -v ORS="\0" -v stale="$1" '
+      BEGIN { n = split(stale, names, "\n"); for (i = 1; i <= n; i++) old[names[i]] }
+      match($0, /-[0-9a-f]+([.][^\/]*)?$/) && (substr($0, RSTART + 1, 16) in old)' |
+    xargs -0 --no-run-if-empty rm -rf --
+}
+export -f remove_builds
 prune_builds() {
   local target="$1" dir
   for dir in "$target"/*/deps "$target"/*/*/deps; do
@@ -230,15 +241,79 @@ prune_builds() {
               print substr($2, RSTART + 1, 16)
             close($2)
           }'\'')"
-      [ -n "$stale" ] || exit 0
-      find . ../.fingerprint -mindepth 1 -maxdepth 1 -name "*-*" -print0 |
-        gawk -v RS="\0" -v ORS="\0" -v stale="$stale" '\''
-          BEGIN { n = split(stale, names, "\n"); for (i = 1; i <= n; i++) old[names[i]] }
-          match($0, /-[0-9a-f]+([.][^\/]*)?$/) && (substr($0, RSTART + 1, 16) in old)'\'' |
-        xargs -0 --no-run-if-empty rm -rf --
+      [ -z "$stale" ] || remove_builds "$stale"
     ' bash "$dir" "$builds_keep" || true
   done
 }
+
+# Limits by number still let a shared target reach 30 GiB: a few variants of
+# each large crate are enough. So it also has a limit in bytes. Above it, the
+# incremental directories and builds written longest ago go first, whichever
+# crate and profile they belong to. Registry crates stay, as above. While a
+# build holds one of the profiles, nothing is removed: what it leaves could be
+# older than all of the others.
+shared_bytes="${SINNIX_CARGO_SHARED_BYTES:-$((20 << 30))}"
+prune_to_size() (
+  is_shared "$1" || exit 0
+  cd "$1"
+  excess=$(($(du -s --block-size=1 . | cut -f1) - shared_bytes))
+  [ "$excess" -gt 0 ] || exit 0
+  profiles=() folders=()
+  for deps in */deps */*/deps; do
+    profile="${deps%/deps}"
+    [ -d "$deps" ] && [ ! -L "$deps" ] && [ -f "$profile/.cargo-lock" ] || continue
+    exec {lock}<"$profile/.cargo-lock"
+    flock --nonblock "$lock" || exit 0
+    profiles+=("$profile")
+    for folder in "$deps" "$profile/incremental" "$profile/.fingerprint"; do
+      [ ! -d "$folder" ] || folders+=("$folder")
+    done
+  done
+  [ "${#folders[@]}" -gt 0 ] || exit 0
+  # Lines of: profile, "incremental" or "build", directory name or build hash.
+  stale="$(
+    find "${folders[@]}" -type f -printf '%b %T@ %H %P\n' | gawk -v excess="$excess" '
+      {
+        kind = profile = $3
+        sub(/^.*\//, "", kind)
+        sub(/\/[^\/]*$/, "", profile)
+        path = substr($0, length($1 $2 $3) + 4)
+        name = path
+        sub(/\/.*$/, "", name)
+      }
+      kind == "incremental" {
+        if (name == path || name !~ /^[A-Za-z0-9_]+-[0-9a-z]+$/) next
+        key = profile " incremental " name
+        bytes[key] += $1 * 512
+        if ($2 > written[key]) written[key] = $2
+        next
+      }
+      match(name, /-[0-9a-f]{16}([.][^\/]*)?$/) {
+        key = profile " build " substr(name, RSTART + 1, 16)
+        bytes[key] += $1 * 512
+        if (kind == "deps" && name ~ /[.]d$/) {
+          file = $3 "/" path
+          if ((getline first < file) > 0 && first !~ /\/registry\/src\//) written[key] = $2
+          close(file)
+        }
+      }
+      END {
+        PROCINFO["sorted_in"] = "@val_num_asc"
+        for (key in written) {
+          if (freed >= excess) break
+          print key
+          freed += bytes[key]
+        }
+      }'
+  )"
+  for profile in "${profiles[@]}"; do
+    while read -r owner kind name; do
+      [ "$owner $kind" != "$profile incremental" ] || rm -rf -- "$profile/incremental/$name"
+    done <<<"$stale"
+    builds="$(awk -v profile="$profile" '$1 == profile && $2 == "build" { print $3 }' <<<"$stale")"
+    [ -z "$builds" ] || (cd "$profile/deps" && remove_builds "$builds")
+  done
+)
 
 # Artifact filenames are not content hashes: two builds can use the same
 # filename while their metadata requires different dependency builds. Seed an
@@ -397,6 +472,7 @@ case "${1:-}" in
   esac
   prune_incremental "$2"
   prune_builds "$2"
+  prune_to_size "$2"
   exit 0
   ;;
 "") ;;

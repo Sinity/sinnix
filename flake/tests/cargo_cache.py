@@ -1226,6 +1226,72 @@ class CargoCache(unittest.TestCase):
             )
         self.assertTrue((debug / "deps" / "rmetaAb12Cd").exists())
 
+    def test_a_shared_target_is_cut_to_its_size_oldest_first(self):
+        worktree, _ = self.lanes()
+        slot = worktree("slot")
+        target = self.make_target(slot.resolve()) / "target"
+        debug, release = target / "debug", target / "release"
+        (release / "deps").mkdir(parents=True)
+        (release / ".cargo-lock").touch()
+        now = time.time()
+
+        def write(path, minutes):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(os.urandom(1_000_000))
+            os.utime(path, (now - minutes * 60,) * 2)
+
+        def build(profile, name, minutes, source):
+            write(profile / "deps" / f"lib{name}.rlib", minutes)
+            record = profile / "deps" / f"{name}.d"
+            record.write_text(f"{record}: {source}\n")
+            os.utime(record, (now - minutes * 60,) * 2)
+            (profile / ".fingerprint" / name).mkdir(parents=True)
+
+        registry = "/home/user/.cargo/registry/src/index-0/dep-1.0.0/src/lib.rs"
+        build(debug, "dep-00000000000000aa", 90, registry)
+        build(debug, "store-00000000000000bb", 50, "crates/store/src/lib.rs")
+        build(debug, "model-00000000000000cc", 10, "crates/model/src/lib.rs")
+        # The same hash in another profile is another build.
+        build(release, "store-00000000000000bb", 20, "crates/store/src/lib.rs")
+        write(debug / "incremental" / "store-0old" / "s-1" / "state", 40)
+        write(debug / "incremental" / "model-0new" / "s-1" / "state", 5)
+
+        def left():
+            return sorted(
+                str(unit.relative_to(target))
+                for profile in (debug, release)
+                for folder in (".fingerprint", "incremental")
+                for unit in (profile / folder).glob("*")
+            )
+
+        everything = left()
+        self.assertEqual(len(everything), 6)
+        # Six units of 1 MB are there; four and a half may stay.
+        limit = dict(self.env, SINNIX_CARGO_SHARED_BYTES="4500000")
+        self.select("--prune", str(target), env=limit)
+        self.assertEqual(left(), everything, "only a locked checkout is shared")
+        subprocess.run(["git", "-C", slot, "worktree", "lock", slot], check=True)
+        for profile in (debug, release):
+            with (profile / ".cargo-lock").open() as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.select("--prune", str(target), env=limit)
+                self.assertEqual(left(), everything, "a build is running")
+        self.select("--prune", str(target))
+        self.assertEqual(left(), everything, "it is below the usual limit")
+        self.select("--prune", str(target), env=limit)
+        self.assertEqual(
+            left(),
+            [
+                "debug/.fingerprint/dep-00000000000000aa",
+                "debug/.fingerprint/model-00000000000000cc",
+                "debug/incremental/model-0new",
+                "release/.fingerprint/store-00000000000000bb",
+            ],
+        )
+        self.assertFalse(list((debug / "deps").glob("*store*")))
+        self.assertEqual(len(list((release / "deps").glob("*store*"))), 2)
+        self.assertEqual(len(list((debug / "deps").glob("*dep-*"))), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
