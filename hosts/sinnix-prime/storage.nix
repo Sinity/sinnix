@@ -119,30 +119,7 @@ let
     ];
   };
   polylogueHome = "${config.sinnix.services.polylogue.dataHome}/polylogue";
-  polylogueIndex = "${polylogueHome}/index";
   polylogueArchive = "${polylogueHome}/archive";
-  polylogueStaging = "${polylogueHome}/scratch";
-  checkKingston = pkgs.writeShellScript "check-kingston-mount" ''
-    # Resolving /. starts the automount, if it has not been used yet.
-    test -d "$1/." || exit 1
-    uuid="$(${pkgs.util-linux}/bin/findmnt -nr -t btrfs -o UUID --target "$1/.")"
-    if [ "$uuid" != ${lib.escapeShellArg kingstonFsUuid} ]; then
-      printf 'Expected the Kingston filesystem at %s\n' "$1" >&2
-      exit 1
-    fi
-  '';
-  checkPolylogueStorage = pkgs.writeShellScript "check-polylogue-storage" ''
-    for dir in ${
-      lib.escapeShellArgs [
-        polylogueIndex
-        polylogueArchive
-        polylogueStaging
-      ]
-    }; do
-      ${checkKingston} "$dir" || exit 1
-    done
-  '';
-
   # Initrd scaffold: early-boot placeholders derived from persistence config
   scaffoldCfg = config.sinnix.persistence.initrdScaffold;
   scaffoldDirs = lib.unique (scaffoldCfg.directories ++ map builtins.dirOf scaffoldCfg.files);
@@ -165,7 +142,13 @@ in
     codexStateRoot = "${kingstonMount}/state/codex";
     taskStateRoot = "${kingstonMount}/state/tasks";
   };
-  sinnix.services.polylogue.dataHome = "${kingstonMount}/state/polylogue/data";
+  sinnix.services.polylogue = {
+    dataHome = "${kingstonMount}/state/polylogue/data";
+    volumes = {
+      ${kingstonMount} = kingstonFsUuid;
+      ${realmRoot} = realmFsUuid;
+    };
+  };
   sinnix.backup.polylogueArchive = {
     volume = kingstonMount;
     subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
@@ -355,12 +338,6 @@ in
       ];
     };
 
-  };
-
-  home-manager.users.${username}.systemd.user.services.polylogue-live.Service = {
-    ExecCondition = toString checkPolylogueStorage;
-    # SQLite spills into the archive's staging scratch subvolume.
-    Environment = [ "SQLITE_TMPDIR=${polylogueStaging}" ];
   };
 
   systemd = {

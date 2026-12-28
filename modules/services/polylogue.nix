@@ -4,6 +4,7 @@
   lib,
   inputs,
   config,
+  pkgs,
   ...
 }@args:
 let
@@ -22,6 +23,29 @@ mkServiceModule {
       '';
     };
 
+    indexDirectory = lib.mkOption {
+      type = lib.types.nullOr (lib.types.strMatching "/.*");
+      default = null;
+      description = ''
+        Where the index lies when it is not in the archive home. The home's
+        ``index`` must then be a link to this directory. Moving the index and
+        setting the link belong to the cutover; nothing here creates them.
+      '';
+    };
+
+    volumes = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = {
+        "/mnt/data" = "00000000-0000-0000-0000-000000000000";
+      };
+      description = ''
+        Mount points with the UUID of the filesystem expected there. When
+        declared, the daemon starts only if archive, scratch and index exist on
+        them. A refused start is reported like a failure and tried again.
+      '';
+    };
+
     mcpSocket = lib.mkOption {
       type = lib.types.str;
       default = "/run/user/${toString config.users.users.${userName}.uid}/polylogue-mcp.sock";
@@ -36,6 +60,8 @@ mkServiceModule {
       inherit (config.sinnix.backup) polylogueStateRoot;
       voyageKey = config.sinnix.secrets.paths.voyage-api-key or null;
       browser = config.sinnix.features.desktop.browser;
+      storageCheck = import ../lib/polylogue/storage-check.nix { inherit pkgs; };
+      home = "${cfg.dataHome}/polylogue";
     in
     {
       sinnix.features.cli.polylogue.enable = true;
@@ -79,6 +105,20 @@ mkServiceModule {
               IOSchedulingClass = lib.mkForce "none";
               # The Sinnix failure drop-in already routes desktop and phone notices.
               ExecStopPost = lib.mkForce [ ];
+            }
+            // lib.optionalAttrs (cfg.volumes != { }) {
+              # A failing ExecStartPre sends the notice and is tried again. A
+              # condition or assertion would only skip the start.
+              ExecStartPre = lib.escapeShellArgs (
+                [
+                  (lib.getExe storageCheck)
+                  home
+                  (if cfg.indexDirectory == null then "-" else cfg.indexDirectory)
+                ]
+                ++ lib.mapAttrsToList (volume: uuid: "${volume}=${uuid}") cfg.volumes
+              );
+              # SQLite spills into the archive's staging scratch subvolume.
+              Environment = [ "SQLITE_TMPDIR=${home}/scratch" ];
             };
           };
         };
