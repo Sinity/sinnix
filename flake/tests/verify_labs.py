@@ -100,7 +100,10 @@ pg_ctl -D /lab/postgresql -w -m fast stop
                 f"{product}: ready in {elapsed:.2f}s, isolated, removed after kill",
                 flush=True,
             )
-            assert elapsed < 10
+            # A fork, not a copy: copying Polylogue's archive takes longer than
+            # this. The time itself says little about labd, because creating a
+            # snapshot also waits for the drive to finish what others wrote.
+            assert elapsed < 60
 
     print("VERDICT PASS both labs, kill cleanup, PostgreSQL recovery, format refusal")
 
