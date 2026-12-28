@@ -2803,6 +2803,29 @@ def test_snapshot_retry_prefers_the_slot_that_ran_the_tree(
         assert (retry / "value").read_text() == "spilled edit"
 
 
+def test_snapshots_with_the_same_git_pins_share_a_slot(tmp_path, integration_checkout):
+    """Branches on two pins must not take turns in one target."""
+    from agentctl import snapshots
+
+    lock = integration_checkout / "Cargo.lock"
+
+    def launch(pin, edit):
+        lock.write_text(f'[[package]]\nsource = "git+https://example.org#{pin}"\n')
+        (integration_checkout / "pkg" / "value").write_text(edit)
+        launch = _snapshot_launch(tmp_path, integration_checkout, ["true"])
+        return json.loads(launch.read_text())
+
+    root = tmp_path / "verify"
+    old, new = launch("old", "one"), launch("new", "two")
+    with snapshots.checked_out(old, root) as (first, _):
+        with snapshots.checked_out(new, root) as (second, _):
+            assert first != second
+    for round in ("three", "four"):
+        for pin, slot in (("old", first), ("new", second)):
+            with snapshots.checked_out(launch(pin, round), root) as (chosen, _):
+                assert chosen == slot
+
+
 def test_snapshot_slots_are_held_exclusively(
     tmp_path: Path, integration_checkout: Path
 ) -> None:

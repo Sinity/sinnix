@@ -37,7 +37,7 @@ cargo_needs_target() {
 }
 
 usage() {
-  echo "usage: sinnix-cargo-target [--seed-dependencies SOURCE DEST | --seed-registry SOURCE DEST | --select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune TARGET]" >&2
+  echo "usage: sinnix-cargo-target [--seed-dependencies SOURCE DEST [LOCK] | --select-only | --cargo ARGS... | --release CHECKOUT... | --evict CHECKOUT | --release-orphans | --prune TARGET]" >&2
   exit 2
 }
 
@@ -297,34 +297,63 @@ seed_target() {
     ' bash "$seed" "$target" "$packages"
 }
 
-# A warm target can still contain workspace units removed on another branch.
-# Require a dependency name in both generated locks, with no local namesake.
+# The dependencies two locks agree on. A warm target can still contain workspace
+# units removed on another branch, so a name needs an external source in both
+# locks and no local namesake. A name whose version, source, checksum or
+# dependencies differ stays out, and so does everything built on it: Cargo
+# would not use those units, and they would never leave.
 dependency_packages() {
-  awk -v registry_only="${3:-0}" '
-    /^name = / { name = $3; gsub(/"/, "", name); total[name]++ }
-    /^source = "(registry|git)\+/ {
-      if (!registry_only || /^source = "registry[+]/) {
-        external[name]++
-        seen[name, ARGIND] = 1
+  awk '
+    function take() {
+      if (name != "") {
+        total[name]++
+        if (external) {
+          outside[name]++
+          seen[name, file] = seen[name, file] identity "\n"
+        }
       }
+      name = identity = ""
+      external = 0
+    }
+    FNR == 1 { take(); file++ }
+    /^\[\[/ { take() }
+    /^name = / { name = $3; gsub(/"/, "", name) }
+    /^(version|source|checksum) = / { identity = identity $0 "\t" }
+    /^source = "(registry|git)\+/ { external = 1 }
+    /^ "/ {
+      identity = identity $0
+      dependency = $1
+      gsub(/[",]/, "", dependency)
+      if (file == 1) uses[name] = uses[name] " " dependency
     }
     END {
-      for (name in external)
-        if (external[name] == total[name] && seen[name, 1] && seen[name, 2]) print name
+      take()
+      for (name in outside)
+        if (outside[name] == total[name] && seen[name, 1] == seen[name, 2]) same[name] = 1
+      do {
+        changed = 0
+        for (name in same) {
+          count = split(uses[name], needed, " ")
+          for (i = 1; i <= count; i++)
+            if (!(needed[i] in same)) {
+              delete same[name]
+              changed = 1
+              break
+            }
+        }
+      } while (changed)
+      for (name in same) print name
     }
   ' "$1" "$2"
 }
 
 populate=1
 case "${1:-}" in
---seed-dependencies | --seed-registry)
-  # Across a Git pin change the gate has verified the registry graph.
-  # Exclude every Git name, including mixed registry/Git namesakes.
-  [ "$#" -eq 3 ] || usage
+--seed-dependencies)
+  # LOCK is the Cargo.lock that SOURCE was built with, if not this one.
+  [ "$#" -eq 3 ] || [ "$#" -eq 4 ] || usage
   target="$3"
-  registry_only=0
-  if [ "$1" = --seed-registry ]; then registry_only=1; fi
-  packages="$(dependency_packages Cargo.lock Cargo.lock "$registry_only")"
+  packages="$(dependency_packages Cargo.lock "${4:-Cargo.lock}")"
   [ -n "$packages" ] || exit 1
   seed_target "$2" "$packages"
   # A build script may link outside its output tree. Such a seed would

@@ -79,8 +79,9 @@ Artifact filenames are not content hashes. Builds can produce the same filename
 with different metadata and dependency requirements, so independently merging
 units can pair a crate with an incompatible dependency build. Seeding takes all
 source and destination profile locks together and copies every output before
-any fingerprint. Only names identified as registry or Git dependencies in
-both lockfiles qualify. A local namesake in either checkout excludes the
+any fingerprint. Only registry and Git dependencies that both lockfiles pin to
+the same checksum or commit, with all their dependencies, qualify. A local
+namesake in either checkout excludes the
 whole name. This also skips stale units absent from the current lockfiles.
 Incremental state, uplifted outputs, test scratch in `target/tmp/` and
 `.rustc_info.json` stay local.

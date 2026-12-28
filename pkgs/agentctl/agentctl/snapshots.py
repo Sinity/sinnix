@@ -177,6 +177,17 @@ def _prepare(repository: Path, path: Path, snapshot: Mapping[str, Any]) -> list[
     return leftovers
 
 
+def _git_pins(path: Path, commit: str) -> frozenset[str]:
+    """The Git revisions a commit's Cargo.lock names."""
+    try:
+        lock = _git(path, "show", f"{commit}:Cargo.lock")
+    except SnapshotError:
+        return frozenset()
+    return frozenset(
+        line for line in lock.splitlines() if line.startswith('source = "git+')
+    )
+
+
 @contextmanager
 def checked_out(
     launch: Mapping[str, Any], worktree_root: Path
@@ -187,11 +198,14 @@ def checked_out(
     project_id = str(launch["project_id"])
     repository = Path(str(snapshot["origin"]))
     # Prefer the same tree after a spill to another slot or a worktree
-    # change. Otherwise keep edits together, avoiding an unused cold slot.
+    # change, then the same Git pins: branches on two pins that take turns in
+    # one target rebuild the shared crates, and all above them, every time.
+    # Otherwise keep edits together, avoiding an unused cold slot.
     # This is only a hint. Always prepare and verify under the exclusive lock.
     preferred = (
         int.from_bytes(hashlib.sha256(os.fsencode(repository)).digest(), "big") % SLOTS
     )
+    pins = _git_pins(repository, str(snapshot["commit"]))
     warm = []
     for slot in range(SLOTS):
         candidate = slot_path(worktree_root, project_id, slot)
@@ -200,9 +214,10 @@ def checked_out(
                 tree = _git(candidate, "rev-parse", "HEAD^{tree}")
             except SnapshotError:
                 continue
-            warm.append((tree == snapshot["tree"], slot == preferred, slot))
+            same_pins = _git_pins(candidate, "HEAD") == pins
+            warm.append((tree == snapshot["tree"], same_pins, slot == preferred, slot))
     if warm:
-        preferred = max(warm)[2]
+        preferred = max(warm)[-1]
     with _slot(project_id, preferred) as slot:
         path = slot_path(worktree_root, project_id, slot)
         leftovers = _prepare(repository, path, snapshot)

@@ -12,12 +12,12 @@ import fcntl
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import time
-import tomllib
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -175,105 +175,103 @@ def names(tests):
     return sorted(f"{suite} {name}" for suite, name in tests)
 
 
-def registry_key(root, seeder, inputs):
-    """Allow only a coordinated revision bump of a non-flake Git source."""
+# Raise when saved units need another form or selection. The seeder's store path
+# is no substitute: it changes with every edit of that script.
+SEED_FORMAT = 2
+
+
+def shell_key(root):
+    """What an external unit depends on that Cargo does not see: the locked
+    development shell and Cargo's configuration, the repository's and the
+    user's. None if the shell cannot be evaluated.
+
+    The shell's derivation names the compiler, the C libraries and the tools
+    that build scripts of external packages find, and every variable they can
+    read: the check starts with an empty environment, and KEEP passes nothing
+    that changes compiled output. Features, profiles and flags are in Cargo's
+    unit names and fingerprints; a unit that does not fit is built again."""
+    system = f"{platform.machine()}-{sys.platform}"
     try:
-        lock = json.loads((root / "flake.lock").read_bytes())
-        cargo = tomllib.loads((root / "Cargo.lock").read_text())
-        pins = {}
-        for node in lock["nodes"].values():
-            if node.get("flake") is False and node["locked"]["type"] == "github":
-                pin = node["locked"]
-                pins[f"git+https://github.com/{pin['owner']}/{pin['repo']}"] = pin
-        matched = set()
-        for package in cargo["package"]:
-            source, _, rev = package.get("source", "").rpartition("#")
-            url = source.partition("?")[0]
-            if (
-                url in pins
-                and rev == pins[url]["rev"]
-                and re.fullmatch("[0-9a-f]{40}", rev)
-            ):
-                package["source"] = source + "#<pin>"
-                matched.add(url)
-        if not matched:
-            return None
-        for url in matched:
-            for field in ("rev", "narHash", "lastModified"):
-                del pins[url][field]
-        other = [
-            line
-            for line in inputs.splitlines()
-            if line.split("\t")[-1] not in ("Cargo.lock", "flake.lock")
-        ]
-        material = json.dumps([seeder, other, lock, cargo], sort_keys=True)
-        return hashlib.sha256(material.encode()).hexdigest()
-    except (ValueError, KeyError, TypeError, AttributeError):
+        shell = subprocess.check_output(
+            [
+                "nix",
+                "eval",
+                "--raw",
+                "--no-update-lock-file",
+                "--no-write-lock-file",
+                f".#devShells.{system}.default.drvPath",
+            ],
+            cwd=root,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
         return None
+    if not re.fullmatch(r"/nix/store/\S+\.drv", shell):
+        return None
+    config = git(root, "ls-tree", "-r", "HEAD", "--", ".cargo", "rust-toolchain.toml")
+    own = Path(os.environ["HOME"]) / ".cargo/config.toml"
+    material = [SEED_FORMAT, shell, config, own.read_text() if own.is_file() else ""]
+    return hashlib.sha256(json.dumps(material).encode()).hexdigest()
 
 
-def dependency_seed(root, target, *, publish=False):
-    """One external-dependency snapshot per project. Never build in the cache."""
+def dependency_seed(root, target, shell, *, publish=False):
+    """One external-dependency snapshot per project. Never build in the cache.
+
+    The snapshot serves every commit with the same `shell_key`. The seeder
+    copies only packages that both this commit's Cargo.lock and the
+    snapshot's pin alike, by registry checksum or Git commit, together with
+    everything they depend on. Path packages are always built. Returns what
+    became of it, for the check's result."""
     cache = os.environ.get("AGENTCTL_GATE_CACHE")
     seeder = os.environ.get("AGENTCTL_GATE_SEEDER")
     if not cache or not seeder or not (root / "Cargo.lock").is_file():
-        return
+        return "cold: this check has no dependency cache"
+    if not shell:
+        return "cold: the development shell could not be evaluated"
     cache = Path(cache)
+    seed, lock, ready = cache / "target", cache / "Cargo.lock", cache / "ready"
+
+    def export(source, destination, *built_with):
+        return subprocess.check_output(
+            [seeder, "--seed-dependencies", source, destination, *built_with],
+            cwd=root,
+            text=True,
+        ).strip()
+
     try:
-        inputs = git(
-            root,
-            "ls-tree",
-            "-r",
-            "HEAD",
-            "--",
-            "Cargo.lock",
-            "Cargo.toml",
-            ".cargo",
-            "flake.lock",
-            "flake.nix",
-            "nix",
-            "rust-toolchain.toml",
-        )
-        key = hashlib.sha256((seeder + "\n" + inputs).encode()).hexdigest()
+        manifests = [
+            entry
+            for entry in git(root, "ls-tree", "-r", "HEAD").splitlines()
+            if entry.rpartition("\t")[2] == "Cargo.lock"
+            or Path(entry.rpartition("\t")[2]).name == "Cargo.toml"
+        ]
+        state = [shell, hashlib.sha256("\n".join(manifests).encode()).hexdigest()]
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (cache / "lock").open("a") as guard:
             fcntl.flock(guard, fcntl.LOCK_EX if publish else fcntl.LOCK_SH)
-            seed = cache / "target"
-            ready = cache / "ready"
-            keys = ready.read_text().splitlines() if ready.is_file() else []
-            match = keys[:1] == [key]
-            if publish and not match:
+            saved = ready.read_text().splitlines() if ready.is_file() else []
+            if publish and saved != state:
                 # A killed publisher leaves an unusable seed, never a partial hit.
                 ready.unlink(missing_ok=True)
                 if seed.exists():
                     shutil.rmtree(seed)
                 seed.mkdir()
-                count = subprocess.check_output(
-                    [seeder, "--seed-dependencies", target, seed], cwd=root, text=True
-                ).strip()
-                registry = registry_key(root, seeder, inputs)
-                ready.write_text(key + ("\n" + registry if registry else ""))
-                print(f"gate: saved {count} dependency units", file=sys.stderr)
-            elif not publish and keys:
-                if not match and keys[1:] != [registry_key(root, seeder, inputs)]:
-                    return
-                # Only expose a completely copied target to Cargo.
-                staging = target.with_name("seed")
-                if match:
-                    subprocess.run(
-                        ["cp", "-a", "--reflink=always", "--", seed, staging],
-                        check=True,
-                    )
-                else:
-                    staging.mkdir()
-                    count = subprocess.check_output(
-                        [seeder, "--seed-registry", seed, staging], cwd=root, text=True
-                    ).strip()
-                    print(f"gate: selected {count} registry units", file=sys.stderr)
-                staging.rename(target)
-                print("gate: restored dependency units", file=sys.stderr)
+                count = export(target, seed)
+                shutil.copyfile(root / "Cargo.lock", lock)
+                ready.write_text("\n".join(state))
+                return f"saved {count} units"
+            if publish:
+                return "saved set is current"
+            if saved[:1] != [shell]:
+                return "cold: nothing saved for this development shell"
+            # Only expose a completely copied target to Cargo.
+            staging = target.with_name("seed")
+            staging.mkdir()
+            count = export(seed, staging, lock)
+            staging.rename(target)
+            return f"restored {count} units"
     except (OSError, subprocess.CalledProcessError) as error:
-        print(f"gate: dependency cache unavailable: {error}", file=sys.stderr)
+        return f"{'not saved' if publish else 'cold'}: {error}"
 
 
 def check(repository, commit, tree, lock, base, junit):
@@ -296,9 +294,13 @@ def check(repository, commit, tree, lock, base, junit):
         GIT_TERMINAL_PROMPT="0",
         GH_PROMPT_DISABLED="1",
     )
+    dependencies = []
     if base:
         environment["DEVKIT_TEST_BASE"] = base
-        dependency_seed(root, scratch / "target")
+        # Taken before the candidate's code runs.
+        shell = shell_key(root) if "AGENTCTL_GATE_CACHE" in os.environ else None
+        dependencies.append(dependency_seed(root, scratch / "target", shell))
+        print(f"gate: dependencies {dependencies[-1]}", file=sys.stderr)
     prepared = time.monotonic()
     code = xtask(root, environment, scratch / "check.status", "check")
     checked = time.monotonic()
@@ -306,7 +308,10 @@ def check(repository, commit, tree, lock, base, junit):
     if code is None:
         raise ValueError("locked check did not complete")
     if base and code == 0:
-        dependency_seed(root, scratch / "target", publish=True)
+        dependencies.append(
+            dependency_seed(root, scratch / "target", shell, publish=True)
+        )
+        print(f"gate: dependencies {dependencies[-1]}", file=sys.stderr)
     print(
         f"gate: checkout and seed {prepared - started:.2f}s, "
         f"locked shell and cargo run {checked - prepared:.2f}s, "
@@ -342,6 +347,7 @@ def check(repository, commit, tree, lock, base, junit):
                 "exit_code": code,
                 "passed_alone": names(passed_alone),
                 "preexisting": names(preexisting),
+                "dependencies": dependencies,
             }
         )
     )

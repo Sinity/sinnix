@@ -405,6 +405,85 @@ class CargoCache(unittest.TestCase):
         self.assertFalse(library.samefile(warm / library.relative_to(target)))
         self.assertEqual((target.parent / "checkout").read_text(), f"{lane}\n")
 
+    def test_cargo_builds_a_moved_dependency_and_its_dependents_again(self):
+        # Cargo itself judges what a seed from before the move is worth.
+        git = ["git", "-c", "user.name=Fixture", "-c", "user.email=f@example.invalid"]
+
+        def crate(path, code, *dependencies):
+            (path / "src").mkdir(parents=True, exist_ok=True)
+            (path / "src/lib.rs").write_text(code)
+            needs = "".join(
+                f'{name} = {{ git = "{(self.root / name).as_uri()}" }}\n'
+                for name in dependencies
+            )
+            (path / "Cargo.toml").write_text(
+                f'[package]\nname = "{path.name}"\nversion = "0.1.0"\n'
+                f'edition = "2021"\n[dependencies]\n{needs}'
+            )
+
+        def publish(name, code, *dependencies):
+            path = self.root / name
+            crate(path, code, *dependencies)
+            for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "version"]):
+                subprocess.run([*git, "-C", path, *args], env=self.env, check=True)
+
+        def build(target, value):
+            # The compiler evaluates the dependencies. Nothing is linked.
+            (self.checkout / "src/lib.rs").write_text(
+                f"const _: () = assert!(upper::value() + apart::value() == {value});\n"
+            )
+            output = subprocess.check_output(
+                ["cargo", "build", "--frozen", "--message-format=json"],
+                cwd=self.checkout,
+                env=dict(self.env, CARGO_TARGET_DIR=str(target)),
+                text=True,
+            )
+            messages = [json.loads(line) for line in output.splitlines()]
+            return {
+                message["target"]["name"]: message["fresh"]
+                for message in messages
+                if message["reason"] == "compiler-artifact"
+            }
+
+        def seed(source, name, *lock):
+            target = self.root / name
+            target.mkdir()
+            subprocess.run(
+                ["bash", SELECTOR, "--seed-dependencies", source, target, *lock],
+                cwd=self.checkout,
+                env=self.env,
+                check=True,
+            )
+            return target
+
+        publish("lower", "pub const fn value() -> usize { 1 }")
+        publish(
+            "upper", "pub const fn value() -> usize { lower::value() * 10 }", "lower"
+        )
+        publish("apart", "pub const fn value() -> usize { 5 }")
+        crate(self.checkout, "", "upper", "apart")
+        manifest = self.checkout / "Cargo.toml"
+        manifest.write_text(manifest.read_text().replace('"checkout"', '"app"'))
+        self.run_bash("cargo generate-lockfile")
+        self.lanes()
+        first = self.root / "first"
+        names = ("lower", "upper", "apart", "app")
+        self.assertEqual(build(first, 15), dict.fromkeys(names, False))
+        saved = seed(first, "saved")
+        lock = self.root / "saved.lock"
+        shutil.copyfile(self.checkout / "Cargo.lock", lock)
+
+        warm = dict(dict.fromkeys(names, True), app=False)
+        self.assertEqual(build(seed(saved, "unmoved", lock), 15), warm)
+        publish("lower", "pub const fn value() -> usize { 2 }")
+        self.run_bash("cargo update --package lower")
+        moved = dict(dict.fromkeys(names, False), apart=True)
+        self.assertEqual(build(seed(saved, "moved", lock), 25), moved)
+        # Cargo reaches the same verdict when it is given the older units, too.
+        everything = self.root / "everything"
+        shutil.copytree(saved, everything)
+        self.assertEqual(build(everything, 25), moved)
+
     def test_shell_selection_and_cargo_introspection_do_not_populate_targets(self):
         worktree, select_in = self.lanes()
         seed = select_in(worktree("warm"))
@@ -585,21 +664,7 @@ class CargoCache(unittest.TestCase):
         mixed = self.build_unit(source, "mixed-5555555555555555")
         command = ["bash", SELECTOR, "--seed-dependencies", source, destination]
         subprocess.run(command, cwd=self.checkout, env=self.env, check=True)
-        registry = self.root / "registry"
-        registry.mkdir()
-        subprocess.run(
-            ["bash", SELECTOR, "--seed-registry", destination, registry],
-            cwd=self.checkout,
-            env=self.env,
-            check=True,
-        )
-        for path in remote + mixed:
-            self.assertTrue((destination / path).exists())
-            self.assertFalse((registry / path).exists())
-        for path in dep:
-            self.assertEqual(
-                (registry / path).read_bytes(), (source / path).read_bytes()
-            )
+        for path in dep + remote + mixed:
             self.assertEqual(
                 (destination / path).read_bytes(), (source / path).read_bytes()
             )
@@ -608,6 +673,66 @@ class CargoCache(unittest.TestCase):
         self.assertNotEqual(
             subprocess.run(command, cwd=self.checkout, env=self.env).returncode, 0
         )
+
+    def test_a_seed_offers_only_what_both_locks_pin_alike(self):
+        self.lanes()
+        source = self.root / "build"
+
+        def package(name, version="1.0.0", source=None, checksum=None, uses=()):
+            fields = {"name": name, "version": version}
+            fields |= {"source": source} if source else {}
+            fields |= {"checksum": checksum} if checksum else {}
+            lines = "".join(f'{key} = "{value}"\n' for key, value in fields.items())
+            needs = "".join(f' "{name}",\n' for name in uses)
+            return f"[[package]]\n{lines}dependencies = [\n{needs}]\n\n"
+
+        registry = "registry+https://example.org/index"
+        git = "git+https://example.org/shared?branch=master#"
+        kept = [
+            package("same", source=registry, checksum="aa"),
+            package("same-git", source=git + "1" * 40, uses=["same"]),
+            # Pinned alike, but built on something that moved.
+            package("above", source=registry, checksum="aa", uses=["moved"]),
+            package("higher", source=registry, checksum="aa", uses=["above 1.0.0"]),
+        ]
+        before = [
+            package("resummed", source=registry, checksum="aa"),
+            package("moved", source=git + "1" * 40),
+            package("newer", source=registry, checksum="aa"),
+            package("local", source=registry, checksum="aa"),
+            package("gone", source=registry, checksum="aa"),
+        ]
+        after = [
+            package("resummed", source=registry, checksum="bb"),
+            package("moved", source=git + "2" * 40),
+            package("newer", version="1.0.1", source=registry, checksum="aa"),
+            package("local"),
+        ]
+        saved = self.root / "saved.lock"
+        saved.write_text("version = 4\n\n" + "".join(kept + before))
+        (self.checkout / "Cargo.lock").write_text(
+            "version = 4\n\n" + "".join(kept + after)
+        )
+        names = ("same", "same-git", "above", "higher")
+        names += ("resummed", "moved", "newer", "local", "gone")
+        built = {
+            name: self.build_unit(source, f"{name}-{index:016x}")
+            for index, name in enumerate(names)
+        }
+        destination = self.root / "seed"
+        destination.mkdir()
+        subprocess.run(
+            ["bash", SELECTOR, "--seed-dependencies", source, destination, saved],
+            cwd=self.checkout,
+            env=self.env,
+            check=True,
+        )
+        offered = {
+            name
+            for name, outputs in built.items()
+            if any((destination / path).exists() for path in outputs)
+        }
+        self.assertEqual(offered, {"same", "same-git"})
 
     def test_a_new_checkout_gets_the_dependency_units_of_warm_targets(self):
         worktree, select_in = self.lanes()

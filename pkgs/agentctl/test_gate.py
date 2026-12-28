@@ -289,6 +289,7 @@ exit 32
         == code
     )
     result = json.loads(capfd.readouterr().out)
+    assert result["dependencies"] == ["cold: this check has no dependency cache"]
     assert result["exit_code"] == code
     assert result["passed_alone"] == passed_alone
     assert result["preexisting"] == preexisting
@@ -296,93 +297,167 @@ exit 32
     assert (tmp_path / "reports/fixture-base").exists() == (alone != "pass")
 
 
-def test_private_dependency_seed(proposal, tmp_path, monkeypatch):
+@pytest.fixture
+def seeding(proposal, tmp_path, monkeypatch):
+    """A repository, a selector that records what it was asked to copy, and
+    the cache of a project."""
     root = Path(proposal.project)
-    lock = root / "Cargo.lock"
-    lock.write_text("first")
-    git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=t@example.org"]
-    subprocess.run([*git, "add", "Cargo.lock"], check=True)
-    subprocess.run([*git, "commit", "-qm", "lock"], check=True)
+
+    def commit(**files):
+        for name, text in files.items():
+            path = root / name.replace("__", "/").replace("_", ".")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        git = ["git", "-C", root, "-c", "user.name=T", "-c", "user.email=t@example.org"]
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-qm", "change", "--allow-empty"], check=True)
+
     seeder = tmp_path / "export"
     seeder.write_text(
-        f"#!{sys.executable}\nimport shutil, sys\n"
-        'shutil.copy(sys.argv[2]+"/unit", sys.argv[3])\nprint(1)\n'
+        f"#!{sys.executable}\nimport shutil, sys\nfrom pathlib import Path\n"
+        "mode, source, target, *lock = sys.argv[1:]\n"
+        "assert mode == '--seed-dependencies'\n"
+        "shutil.copy(source + '/unit', target)\n"
+        "Path(target, 'lock').write_text(Path((lock or ['Cargo.lock'])[0]).read_text())\n"
+        "print(1)\n"
     )
     seeder.chmod(0o700)
     cache = tmp_path / "cache"
     monkeypatch.setenv("AGENTCTL_GATE_CACHE", str(cache))
     monkeypatch.setenv("AGENTCTL_GATE_SEEDER", str(seeder))
-    # The test sandbox has no reflinks.
-    copy = tmp_path / "cp"
-    copy.write_text(
-        f"#!{sys.executable}\nimport shutil, sys\nshutil.copytree(*sys.argv[-2:])\n"
-    )
-    copy.chmod(0o700)
-    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
+    commit(Cargo_lock="first")
     source = tmp_path / "build"
     source.mkdir()
     (source / "unit").write_text("original")
-    gate_check.dependency_seed(root, source, publish=True)
+    saved = gate_check.dependency_seed(root, source, "shell", publish=True)
+    assert saved == "saved 1 units"
+    return SimpleNamespace(
+        root=root, commit=commit, seeder=seeder, cache=cache, source=source
+    )
+
+
+def test_private_dependency_seed(seeding, tmp_path):
     for name in ("first", "second"):
         target = tmp_path / name
-        gate_check.dependency_seed(root, target)
+        said = gate_check.dependency_seed(seeding.root, target, "shell")
+        assert said == "restored 1 units"
         assert (target / "unit").read_text() == "original"
         (target / "unit").write_text("changed")
-    lock.write_text("different")
-    subprocess.run([*git, "commit", "-qm", "new lock", "--", "Cargo.lock"], check=True)
-    cold = tmp_path / "cold"
-    gate_check.dependency_seed(root, cold)
-    assert not cold.exists()
-    seeder.write_text(f"#!{sys.executable}\nraise SystemExit(1)\n")
-    gate_check.dependency_seed(root, source, publish=True)
-    assert not (cache / "ready").exists()
+    # Another lock still gets what it shares with the saved one, which the
+    # selector is handed for the comparison.
+    seeding.commit(Cargo_lock="second", nix__checks__a_py="a test script")
+    other = tmp_path / "other"
+    gate_check.dependency_seed(seeding.root, other, "shell")
+    assert (other / "lock").read_text() == "first"
+    for shell in ("another shell", None):
+        cold = tmp_path / "cold"
+        said = gate_check.dependency_seed(seeding.root, cold, shell)
+        assert said.startswith("cold: ") and "development shell" in said
+        assert not cold.exists()
 
 
-def test_registry_seed_requires_coordinated_pin(proposal, tmp_path, monkeypatch):
-    root = Path(proposal.project)
-    git = ["git", "-C", root, "-c", "user.name=Test", "-c", "user.email=t@example.org"]
+def test_an_unfinished_seed_is_never_used(seeding, tmp_path):
+    def restored(name):
+        target = tmp_path / name / "target"
+        target.parent.mkdir()
+        said = gate_check.dependency_seed(seeding.root, target, "shell")
+        assert said.startswith("cold: ") != target.exists()
+        return target.exists()
 
-    def commit(rev, cargo_rev, checksum="same", toolchain="stable"):
-        pin = {
-            "type": "github",
-            "owner": "example",
-            "repo": "dep",
-            "rev": rev,
-            "narHash": rev,
-            "lastModified": 1,
-        }
-        nodes = {"dep": {"flake": False, "locked": pin}, "rust": {"rev": toolchain}}
-        (root / "flake.lock").write_text(json.dumps({"nodes": nodes}))
-        (root / "Cargo.lock").write_text(
-            '[[package]]\nname = "dep"\n'
-            f'source = "git+https://github.com/example/dep?branch=main#{cargo_rev}"\n'
-            '[[package]]\nname = "other"\nsource = "registry+example"\n'
-            f'checksum = "{checksum}"\n'
-        )
-        subprocess.run([*git, "add", "Cargo.lock", "flake.lock"], check=True)
-        subprocess.run([*git, "commit", "-qm", "pin"], check=True)
+    works = seeding.seeder.read_text()
+    fails = works.replace("print(1)", "raise SystemExit(1)")
+    assert restored("before")
+    # A copy that breaks off never becomes the target Cargo sees.
+    seeding.seeder.write_text(fails)
+    assert not restored("broken-copy")
+    # Nor does a publication that breaks off leave a usable set.
+    seeding.commit(Cargo_lock="second")
+    gate_check.dependency_seed(seeding.root, seeding.source, "shell", publish=True)
+    seeding.seeder.write_text(works)
+    assert not restored("broken-publication")
+    gate_check.dependency_seed(seeding.root, seeding.source, "shell", publish=True)
+    assert restored("published-again")
 
-    seeder = tmp_path / "export"
-    seeder.write_text(
-        f"#!{sys.executable}\nimport sys, pathlib\n"
-        '(pathlib.Path(sys.argv[3]) / "mode").write_text(sys.argv[1])\nprint(1)\n'
+
+def test_seed_key_is_the_shell_and_cargo_configuration(seeding, tmp_path, monkeypatch):
+    nix = tmp_path / "bin" / "nix"
+    nix.parent.mkdir()
+    nix.write_text(
+        '#!/bin/sh\ntest "$1" = eval || exit 32\n'
+        'test -n "$TEST_SHELL" || exit 1\nprintf %s "$TEST_SHELL"\n'
     )
-    seeder.chmod(0o700)
-    monkeypatch.setenv("AGENTCTL_GATE_SEEDER", str(seeder))
-    monkeypatch.setenv("AGENTCTL_GATE_CACHE", str(tmp_path / "cache"))
-    old, new = "a" * 40, "b" * 40
-    commit(old, old)
-    gate_check.dependency_seed(root, tmp_path / "build", publish=True)
-    target = tmp_path / "target"
-    for args in [
-        (new, old),
-        (old, new),
-        (new, new, "different"),
-        (new, new, "same", "nightly"),
-    ]:
-        commit(*args)
-        gate_check.dependency_seed(root, target)
-        assert not target.exists()
-    commit(new, new)
-    gate_check.dependency_seed(root, target)
-    assert (target / "mode").read_text() == "--seed-registry"
+    nix.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{nix.parent}:{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TEST_SHELL", "/nix/store/aaa-nix-shell.drv")
+    key = gate_check.shell_key(seeding.root)
+    # A checked-in script, the lock and a new selector change nothing.
+    seeding.commit(nix__checks__a_py="a test script", Cargo_lock="second")
+    monkeypatch.setenv("AGENTCTL_GATE_SEEDER", "/another/selector")
+    assert key and gate_check.shell_key(seeding.root) == key
+    monkeypatch.setenv("TEST_SHELL", "/nix/store/bbb-nix-shell.drv")
+    assert gate_check.shell_key(seeding.root) != key
+    monkeypatch.setenv("TEST_SHELL", "/nix/store/aaa-nix-shell.drv")
+    own = tmp_path / "home/.cargo/config.toml"
+    own.parent.mkdir(parents=True)
+    own.write_text("[build]\n")
+    assert gate_check.shell_key(seeding.root) != key
+    own.unlink()
+    seeding.commit(**{"_cargo__config_toml": "[build]\n"})
+    assert gate_check.shell_key(seeding.root) != key
+    monkeypatch.setenv("TEST_SHELL", "")
+    assert gate_check.shell_key(seeding.root) is None
+
+
+def test_a_checkout_changed_during_the_check_is_refused(
+    config, proposal, tmp_path, monkeypatch, capfd
+):
+    """The check passes, but what it checked is no longer the commit."""
+    project, expected = gate.identity(config, proposal.project, proposal.commit)
+    fake_shell(tmp_path, monkeypatch, "echo edited > marker\n")
+    monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
+    monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
+    with pytest.raises(ValueError, match="contains changes"):
+        gate_check.check(
+            project.root,
+            proposal.commit,
+            expected["tree"],
+            expected["lock_sha256"],
+            "",
+            tmp_path / "reports",
+        )
+    assert capfd.readouterr().out == ""
+
+
+def test_a_result_for_another_base_is_refused(config, proposal, monkeypatch):
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", proposal.project, "-c", "user.name=T",
+             "-c", "user.email=t@example.org", *args], text=True,
+        ).strip()  # fmt: skip
+
+    checked = []
+
+    def run(config, project, expected, directory):
+        checked.append(expected["base"])
+        return dict(expected, task_id=1, job_id="fixture", outcome="success")
+
+    monkeypatch.setattr(gate, "run", run)
+    first = git("rev-parse", "HEAD")
+    second = git("commit-tree", "HEAD^{tree}", "-p", first, "-m", "master moved")
+    proposal.commit = git(
+        "commit-tree", "HEAD^{tree}", "-p", second, "-m", "rebased proposal"
+    )
+    proposal.base = first
+    assert gate.check(config, proposal)["verified"]
+    receipts = config.state_dir / "gates" / "sinex" / proposal.commit
+    old = (receipts / f"receipt-v3-{first}.json").read_text()
+    # The signed result of the old base, under the name of the new one.
+    proposal.base = second
+    (receipts / f"receipt-v3-{second}.json").write_text(old)
+    with pytest.raises(gate.job_queries.JobError, match="failed verification"):
+        gate.check(config, proposal)
+    # Without it, the new base is checked for itself.
+    (receipts / f"receipt-v3-{second}.json").unlink()
+    assert gate.check(config, proposal)["base"] == second
+    assert checked == [first, second]

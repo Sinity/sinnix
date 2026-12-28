@@ -162,18 +162,23 @@ Merge checks also start with a private reflink of external Cargo dependencies
 from one successful first-pass merge check of the same project. The host
 selector exports only dependency units from the locked build. Workspace
 outputs, incremental state and test reports stay behind. The per-project
-seed under the user Cargo cache is replaced when the lock, root manifest,
-Cargo config, toolchain, Nix inputs or selector changes. If only a GitHub
-source revision moves together in Cargo.lock and a non-flake flake.lock
-input, the selector can still copy registry units into the new target.
-It excludes every Git and local package name, including mixed sources.
-Cargo still checks freshness. A failed copy starts cold. No check builds
+seed under the user Cargo cache serves every commit with the same development
+shell derivation and Cargo configuration, which hold what Cargo cannot see:
+compiler, C libraries, tools and variables. The selector copies only packages
+that the seed's Cargo.lock and the commit's pin alike, by registry checksum or
+Git commit, together with all their dependencies; a local package never
+qualifies. Cargo still checks freshness.
+Another shell or a failed copy starts cold. A passed check replaces the seed
+when the lock, a manifest or the shell has changed. Units built for
+other features stay in it until the shell changes. No check builds
 in the seed, and checks without a base always start with an empty target.
 
 The job log reports checkout and restore, locked shell and Cargo execution,
 and final verification and publication separately. Cargo's first Finished
 line measures xtask bootstrap. A fresh Cargo unit needs no compiler request,
 so zero sccache hits alone says little about dependency reuse.
+The result's `dependencies` says how many units were restored and saved, or why
+the check started cold.
 
 The landing queue can span host switches. Its development shell leaves
 `agentctl` on the active system path when the package wrapper would otherwise
@@ -515,7 +520,9 @@ commit out in a locked, detached worktree `<worktree root>/<project>-verify-<slo
 runs the command in the same subdirectory there. A job takes a slot only after
 any measurement wait, and that wait counts as admission
 in its verdict. A free checkout with the requested Git tree is preferred,
-then an existing checkout, with ties settled by the writer's path. A busy
+then an existing one whose Cargo.lock names the same Git commits, so branches
+on two pins do not rebuild each other's shared crates. The writer's path
+settles ties. A busy
 slot never blocks a free one. The runner still checks out and verifies the
 requested commit under lock. Ignored files such as build output
 stay between jobs, so compiler caches keyed by the checkout path are reused.
