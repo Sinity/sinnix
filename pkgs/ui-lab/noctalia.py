@@ -190,7 +190,7 @@ if not fixture.exists():
                         level: sum(row["level"] == level for row in hosted)
                         for level in ("act", "review", "unknown", "working", "settled")
                     },
-                    "omitted": 0,
+                    "omitted": {},
                     "unreadable": 0,
                 },
                 "usage": {

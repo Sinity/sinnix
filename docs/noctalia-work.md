@@ -79,8 +79,11 @@ whether a session runs, so its rows say more only once it pushes.
 
 The numbers at the top filter by state. Settled sessions show only there. Type to
 filter by project, provider, branch or text, and press **Enter** to open the only
-match. `/w` lists the open sessions as **Cloud** rows, and `/s hosted` opens the
-page. [Hosted work](hosted-work.md) describes the states and the commands.
+match. The filters look at every session, and the page draws at most 40 matches.
+Its last line says how many others there are in each state, and **Full list**
+shows them in a terminal. `/w` lists the open sessions as **Cloud** rows, and
+`/s hosted` opens the page. [Hosted work](hosted-work.md) describes the states and
+the commands.
 
 ## Allowances and other readings
 

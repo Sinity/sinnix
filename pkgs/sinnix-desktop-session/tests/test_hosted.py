@@ -48,11 +48,11 @@ def brief(**known):
     }
 
 
-def listing(*rows, total=None, unreadable=()):
+def listing(*rows, unreadable=()):
     counts = {level: sum(row["level"] == level for row in rows) for level in LEVELS}
     return {
         "sessions": list(rows),
-        "total": len(rows) if total is None else total,
+        "total": len(rows),
         "counts": counts,
         "unreadable": list(unreadable),
     }
@@ -174,16 +174,33 @@ def test_only_seen_work_gets_a_link():
 def test_the_panel_reads_receipts_and_asks_nobody(agentctl):
     rows = [brief(), brief(level="settled")]
     # AgentCTL exits 1 beside its answer when a receipt cannot be read.
-    agentctl.answers(listing(*rows, total=45, unreadable=["/private/path"]), code=1)
+    agentctl.answers(listing(*rows, unreadable=["/private/path"]), code=1)
     known = session.hosted()
     assert [row["level"] for row in known["rows"]] == ["act", "settled"]
-    assert (known["omitted"], known["unreadable"]) == (43, 1)
+    assert known["omitted"] == dict.fromkeys(LEVELS, 0)
+    assert known["unreadable"] == 1
     assert known["counts"]["act"] == 1
     assert "/private/path" not in json.dumps(known)
-    assert agentctl.calls() == [["cloud", "list", "--brief", "--json", "--limit", "40"]]
+    assert agentctl.calls() == [["cloud", "list", "--brief", "--json", "--limit", "0"]]
     agentctl.answers("", code=1)
     with pytest.raises(ValueError):
         session.hosted()
+
+
+def test_many_urgent_sessions_hide_no_other_level(agentctl, monkeypatch):
+    monkeypatch.setattr(session, "HOSTED_ROWS", 3)
+    rows = [brief() for _ in range(5)]
+    rows += [brief(level="review", text="Look."), brief(level="settled")]
+    agentctl.answers(listing(*rows))
+    known = session.hosted()
+    levels = [row["level"] for row in known["rows"]]
+    assert levels == ["act"] * 3 + ["review", "settled"]
+    # Whoever searches these rows can say how many it did not get.
+    assert known["omitted"] == {**dict.fromkeys(LEVELS, 0), "act": 2}
+    assert known["counts"]["act"] == 5
+    found = session.hosted_destinations()
+    assert [row["id"] for row in found[:-1]] == [f"cloud:{RECEIPT}"] * 4
+    assert found[-1] == {"id": "", "title": "2 more hosted sessions in AgentCTL"}
 
 
 def test_the_launcher_lists_open_sessions_apart_from_local_work(

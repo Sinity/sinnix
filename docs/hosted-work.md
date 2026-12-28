@@ -98,8 +98,9 @@ compile turn.
 ## What needs you
 
 `cloud list` reads the receipts, contacts nobody and puts the sessions that need
-you first. Each session has one level with a reason, a sentence and the time of
-the evidence behind it.
+you first. It shows 20 of them. `--limit 0` shows all, and `--level review` only
+those of one level. Each session has one level with a reason, a sentence and the
+time of the evidence behind it.
 
 | Level     | Meaning                                  | Reasons                                                                                                                                                       |
 | --------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |

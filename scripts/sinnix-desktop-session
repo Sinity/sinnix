@@ -450,8 +450,9 @@ def delegated():
     return result
 
 
-# The most sessions that the panel and the launcher show, the urgent ones first.
-HOSTED_ROWS = 40
+# The most sessions of one level that the panel and the launcher get. They
+# search what they get, so the number of those left out goes with it.
+HOSTED_ROWS = 100
 HOSTED_LEVELS = {
     "act": "needs you",
     "review": "to review",
@@ -517,7 +518,7 @@ def hosted():
     together with the owners and jobs of this machine.
     """
     found = subprocess.run(
-        ["agentctl", "cloud", "list", "--brief", "--json", "--limit", str(HOSTED_ROWS)],
+        ["agentctl", "cloud", "list", "--brief", "--json", "--limit", "0"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -525,11 +526,17 @@ def hosted():
     )
     # It exits with an error beside its answer if some receipt cannot be read.
     known = json.loads(found.stdout)
-    rows = [hosted_row(one) for one in known["sessions"]]
+    rows, given = [], dict.fromkeys(known["counts"], 0)
+    for one in known["sessions"]:
+        if given[one["level"]] < HOSTED_ROWS:
+            given[one["level"]] += 1
+            rows.append(hosted_row(one))
     return {
         "rows": rows,
         "counts": known["counts"],
-        "omitted": known["total"] - len(rows),
+        "omitted": {
+            level: number - given[level] for level, number in known["counts"].items()
+        },
         "unreadable": len(known["unreadable"]),
     }
 
@@ -576,8 +583,13 @@ def hosted_destinations():
             for row in known["rows"]
             if row["level"] != "settled"
         ]
+        left = sum(
+            number for level, number in known["omitted"].items() if level != "settled"
+        )
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         return [{"id": "", "title": "Hosted sessions unavailable"}]
+    if left:
+        rows.append({"id": "", "title": f"{left} more hosted sessions in AgentCTL"})
     if lost := known["unreadable"]:
         what = "hosted session" + ("" if lost == 1 else "s")
         rows.append({"id": "", "title": f"{lost} {what} cannot be read"})

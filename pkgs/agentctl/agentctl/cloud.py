@@ -81,7 +81,10 @@ def register(verbs, output_arguments):
         "--project", "--repository", metavar="PROJECT", help="project ID or OWNER/NAME"
     )
     listing.add_argument("--job", metavar="JOB_ID", help="what one job submitted")
-    listing.add_argument("--limit", type=int, default=DEFAULT_ROWS)
+    listing.add_argument("--level", choices=cloud_state.LEVELS, help="only these")
+    listing.add_argument(
+        "--limit", type=int, default=DEFAULT_ROWS, help="most rows; 0 for all"
+    )
     listing.add_argument(
         "--brief", action="store_true", help="fewer fields in JSON, under `sessions`"
     )
@@ -1040,8 +1043,9 @@ def listing(args, config, out):
                 or args.job in [one["job_id"] for one in (row, *row["follow_ups"])]
             )
             and (args.project is None or cloud_receipts.belongs(row, args.project))
+            and args.level in (None, cloud_state.attention(row)["level"])
         ),
-        args.limit,
+        args.limit or None,
     )
     text = overview_text(document, out)
     if args.brief:

@@ -756,6 +756,13 @@ def test_the_list_starts_with_what_needs_somebody(claude, client, capsys, monkey
         **{"act": 1, "review": 1, "unknown": 1},
         **{"working": 0, "settled": 0},
     }
+    assert cloud("list", "--limit", "0", "--json") == 0
+    assert len(document(capsys)["receipts"]) == 3
+    # One level, however many more urgent sessions come before it.
+    assert cloud("list", "--level", "unknown", "--limit", "1", "--json") == 0
+    listed = document(capsys)
+    assert [row["id"] for row in listed["receipts"]] == [claude["id"]]
+    assert listed["total"] == 1
     # What the desktop and the gateway show of one row.
     assert cloud("list", "--brief", "--json", "--project", "fixture") == 0
     listed = document(capsys)

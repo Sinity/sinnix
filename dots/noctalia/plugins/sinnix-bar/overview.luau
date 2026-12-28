@@ -103,11 +103,14 @@ local sources = {
 local page = nil
 local offset = 1
 local filter = ""
+-- The shell fills a field only when it creates it, so an emptied one is new.
+local field = 0
 local review = false
 local selected
 local level -- of the hosted sessions, or nil for all that are open
 local function selectPage(name, alertsOnly)
   offset, filter, review, level = 1, "", alertsOnly == true, nil
+  field += 1
   page = name
   if name == "Quota" then readApi() end
   render()
@@ -366,7 +369,7 @@ local function workPage(work)
     local ready = unique and unique.id and unique.id ~= "" and not data.stale
     table.insert(rows, line({
       ui.input({
-        key = review and "find-review" or "find-" .. page, width = 560, focus = true, value = filter,
+        key = (review and "find-review" or "find-" .. page) .. field, width = 560, focus = true, value = filter,
         placeholder = owners and "Filter by owner, task or state" or "Filter by job, owner or phase",
         onChange = function(value)
           filter, offset = value, 1
@@ -458,6 +461,9 @@ local LEVELS = {
   { id = "settled", one = "settled", many = "settled", color = "on_surface_variant" },
 }
 
+-- How many matches are drawn. The filters look at every row before this.
+local DRAWN = 40
+
 local function counted(kind, n)
   return n .. " " .. (n == 1 and kind.one or kind.many)
 end
@@ -540,29 +546,37 @@ local function cloudPage(cloud)
   elseif looked then
     note = label("Look at " .. looked.time .. "   ·   " .. looked.text, looked.alert and "error" or "on_surface_variant", 15)
   end
-  local rows, shown = {}, {}
+  local rows, found, behind = {}, {}, {}
   if cloud.unreadable > 0 then
     table.insert(rows, label(cloud.unreadable .. " receipts cannot be read. agentctl cloud list names them.", "error", 16))
   end
+  local function listed(id) return if level then id == level else id ~= "settled" end
   for _, row in ipairs(cloud.rows) do
-    local wanted = if level then row.level == level else row.level ~= "settled"
-    if wanted and matches(table.concat({row.title, row.provider, row.text, row.facts}, " ")) then
-      table.insert(shown, row)
-      table.insert(rows, hostedRow(row))
+    if matches(table.concat({row.title, row.provider, row.text, row.facts}, " ")) then
+      if listed(row.level) then table.insert(found, row) end
+      if listed(row.level) and #found <= DRAWN then
+        table.insert(rows, hostedRow(row))
+      else
+        behind[row.level] = (behind[row.level] or 0) + 1
+      end
     end
   end
-  if #shown == 0 then
-    table.insert(rows, label(filter ~= "" and "No matches" or #cloud.rows == 0
-      and "Start one with agentctl cloud codex or claude, or add one with cloud adopt." or "Nothing is open"))
+  -- A limit or a filter may hide a match, but never without its number.
+  local scope, known, unread, hidden = 0, 0, 0, {}
+  for _, kind in ipairs(LEVELS) do
+    local n, all, left = behind[kind.id] or 0, cloud.counts[kind.id] or 0, cloud.omitted[kind.id] or 0
+    known += all
+    if listed(kind.id) then scope += all end
+    if filter ~= "" then unread += left elseif listed(kind.id) then n += left else n = 0 end
+    if n > 0 then table.insert(hidden, counted(kind, n)) end
   end
-  if cloud.omitted > 0 then
-    table.insert(rows, line({
-      label(cloud.omitted .. " more are not shown here", "on_surface_variant", 15),
-      action("Full list", "agentctl cloud list", {"kitty", "--hold", "agentctl", "cloud", "list", "--limit", "1000"}),
-    }))
+  if unread > 0 then table.insert(hidden, unread .. " not searched") end
+  if #found == 0 and (filter ~= "" or scope == 0) then
+    table.insert(rows, label(filter ~= "" and (#hidden > 0 and "No match in this list" or "No matches")
+      or level and "None left" or known > 0 and "Nothing is open"
+      or "Start one with agentctl cloud codex or claude, or add one with cloud adopt."))
   end
-  local unique = #shown == 1 and shown[1]
-  return ui.column({ gap = 8 }, {
+  local parts = {
     line({
       ui.row({ gap = 6 }, kinds),
       action(looking and "Looking…" or "Look now", "Open Codex threads and read GitHub, once.\nNo message, no checkout.", function()
@@ -571,23 +585,36 @@ local function cloudPage(cloud)
     }),
     note,
     -- The column gives the height: a list alone grows with its rows.
-    ui.column({ height = 306 }, { ui.scroll({ key = "cloud", flexGrow = 1, gap = 8 }, rows) }),
-    line({
-      ui.input({
-        key = "find-cloud", width = 560, focus = true, value = filter,
-        placeholder = "Filter by project, provider, branch or state",
-        onChange = function(value)
-          filter = value
-          render()
-        end,
-        onSubmit = function()
-          if unique then openWork(unique.id) end
-        end,
-      }),
-      label(unique and "Enter to open" or (#shown .. " of " .. #cloud.rows), "primary", 15),
-      action("Clear", "Reset filters", function() selectPage(page) end),
+    ui.column({ height = #hidden > 0 and 266 or 306 }, { ui.scroll({ key = "cloud", flexGrow = 1, gap = 8 }, rows) }),
+  }
+  if #hidden > 0 then
+    local list = {"kitty", "--hold", "agentctl", "cloud", "list", "--limit", "0"}
+    if level and filter == "" then
+      table.insert(list, "--level")
+      table.insert(list, level)
+    end
+    table.insert(parts, line({
+      label("Not shown here   ·   " .. table.concat(hidden, "   ·   "), "on_surface", 15),
+      action("Full list", table.concat(list, " ", 3), list),
+    }))
+  end
+  local unique = #found == 1 and found[1]
+  table.insert(parts, line({
+    ui.input({
+      key = "find-cloud" .. field, width = 560, focus = true, value = filter,
+      placeholder = "Filter by project, provider, branch or state",
+      onChange = function(value)
+        filter = value
+        render()
+      end,
+      onSubmit = function()
+        if unique then openWork(unique.id) end
+      end,
     }),
-  })
+    label(unique and "Enter to open" or (#found .. " of " .. scope), "primary", 15),
+    action("Clear", "Reset filters", function() selectPage(page) end),
+  }))
+  return ui.column({ gap = 8 }, parts)
 end
 
 local function hostedLine(cloud)
