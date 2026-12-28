@@ -125,3 +125,16 @@ def test_export_reads_back_and_never_replaces_another_file(root, tmp_path):
     assert (drive / "holiday.mp4").read_bytes() == b"theirs"
     with pytest.raises(MediaError, match="mounted"):
         library.export(root, "film-1", "napisy", tmp_path / "absent")
+
+
+@pytest.mark.parametrize("label, fits", [
+    ("1080p", True), ("720p", True), ("1920×1080", True),
+    ("4K", False), ("2160p (4:3)", False), ("2560×1440", False), ("unknown", False)])
+def test_export_reads_every_resolution_label_in_use(root, tmp_path, label, fits):
+    manifest = library.load(root)
+    manifest["titles"][0]["editions"][0]["resolution"] = label
+    (root / library.MANIFEST).write_text(json.dumps(manifest))
+    if not fits:
+        with pytest.raises(MediaError, match="Drive copies are 1080p"):
+            library.export(root, "film-1", "napisy", tmp_path)
+    assert library.export(root, "film-1", "napisy", tmp_path, full_size=not fits)["copied"]
