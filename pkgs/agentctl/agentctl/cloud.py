@@ -1,92 +1,158 @@
-"""Hand a hosted task to the signed-in CLI and keep a receipt of it.
+"""Hand hosted work to the signed-in CLIs, and say what is known of it.
 
-The provider owns the remote session and its lifetime. This owns one submission:
-`cloud_receipts` stores what was asked for and seen, `cloud_client` runs the
-native client. A submission whose fate is unknown is reported, never repeated.
+The provider owns the remote session and its lifetime. This owns what was sent:
+a task or a later message goes out at most once, and one whose fate is unknown is
+reported, never repeated. `cloud_receipts` stores what was asked for and seen,
+`cloud_client` runs the native client, `cloud_refresh` looks at sessions when
+somebody asks for it, `cloud_state` reads the evidence and `cloud_export` writes
+it for another tool. Only `codex`, `claude` and `send` give a session anything.
 """
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
+from sinnix_lib.atomic import atomic_publish
 from sinnix_lib.lock import LockBusy
 
-from . import agents, cloud_client, cloud_receipts, gitcmd
+from . import (
+    agents,
+    cloud_client,
+    cloud_export,
+    cloud_github,
+    cloud_observe,
+    cloud_receipts,
+    cloud_refresh,
+    cloud_state,
+    gitcmd,
+    job_queries,
+)
 from .agents import AgentError
 from .exits import EXIT_OK, EXIT_REFUSED, EXIT_SUBSTRATE
-from .operator_view import DETAIL, table
+from .github import GithubError
+from .launch import caller_from_environment
+from .operator_view import DETAIL, WRAP, age, table
+from .projects import ProjectConfigError, load_project_adapter
 
 DEFAULT_ROWS = 20
 # The baseline is evidence beside the submission, so a slow remote only costs this.
 BASE_TIMEOUT_SECONDS = 30
 OBSERVE_SECONDS = 40
 FULL_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+VERSION = re.compile(r"\b\d+\.\d+\.\d+\b")
+# The oldest Claude Code seen to take a session ID after --cloud. What an earlier
+# one does is not documented. It could start a new session with the ID as its task.
+CLAUDE_SENDS = (2, 1, 355)
+SELECTOR = "receipt ID, session ID, session URL or AgentCTL job ID"
+# A hosted session that asks for an approval can wait until its machine is gone,
+# and Claude's client does not report the question.
+UNATTENDED = (
+    "Do not wait for an approval or ask for access to anything else, because "
+    "nobody may be there to answer. Say in the result what was out of reach."
+)
+EFFECTS = {
+    "codex": "Starts one turn in the hosted thread and follows it. The turn uses "
+    "your allowance and can change and push its branch.",
+    "claude": "Queues one message in the hosted session, which wakes it if it is "
+    "paused. The turn uses your allowance and can change and push its branch.",
+}
 
 
 def register(verbs, output_arguments):
     root = verbs.add_parser(
-        "cloud", help="submit hosted tasks and follow their receipts"
+        "cloud", help="hosted Codex and Claude sessions: start, follow, answer"
     )
     commands = root.add_subparsers(dest="provider", required=True)
-    output_arguments(
-        commands.add_parser("status", help="check the installed CLIs and logins")
-    )
-    check = commands.add_parser("result", help="read one exact branch from GitHub")
-    check.add_argument("project")
-    check.add_argument("branch")
-    output_arguments(check)
-    listing = commands.add_parser("list", help="recorded submissions, newest first")
-    listing.add_argument("--provider", dest="client", choices=("codex", "claude"))
-    listing.add_argument("--repository", metavar="OWNER/NAME")
-    listing.add_argument("--job", metavar="JOB_ID", help="submissions of one job")
-    listing.add_argument("--limit", type=int, default=DEFAULT_ROWS)
-    output_arguments(listing)
-    for name, summary in (
-        ("show", "one recorded submission; contacts nothing"),
-        ("check", "look at a submission's result branch now and record what is there"),
-    ):
+
+    def verb(name, summary):
         one = commands.add_parser(name, help=summary)
-        one.add_argument(
-            "receipt", help="receipt ID, session ID, session URL or AgentCTL job ID"
-        )
         output_arguments(one)
-    bind = commands.add_parser(
-        "track", help="name the result branch of a receipt that has none, once"
+        return one
+
+    verb("status", "what the installed CLIs can do, and whether they are signed in")
+    listing = verb("list", "known sessions, those that need you first")
+    listing.add_argument("--provider", dest="client", choices=("codex", "claude"))
+    listing.add_argument(
+        "--project", "--repository", metavar="PROJECT", help="project ID or OWNER/NAME"
     )
-    bind.add_argument(
-        "receipt", help="receipt ID, session ID, session URL or AgentCTL job ID"
+    listing.add_argument("--job", metavar="JOB_ID", help="what one job submitted")
+    listing.add_argument("--limit", type=int, default=DEFAULT_ROWS)
+    listing.add_argument(
+        "--brief", action="store_true", help="fewer fields in JSON, under `sessions`"
     )
+    show = verb("show", "everything recorded about one session; contacts nothing")
+    show.add_argument("receipt", help=SELECTOR)
+    look = verb("refresh", "look at sessions now and record what is there")
+    look.add_argument(
+        "receipts",
+        nargs="*",
+        metavar="receipt",
+        help=f"{SELECTOR}; without one, every session that is not settled",
+    )
+    send = verb("send", "queue one message in a known session, at most once")
+    send.add_argument("receipt", help=SELECTOR)
+    send.add_argument("--message", required=True, metavar="TEXT")
+    send.add_argument(
+        "--key",
+        help="send the same message once more under this new name; without a "
+        "key a repeat only returns the first receipt",
+    )
+    send.add_argument(
+        "--dry-run", action="store_true", help="show the effects and send nothing"
+    )
+    seen = verb("ack", "mark what is known of a session as seen; stays on this machine")
+    seen.add_argument("receipt", help=SELECTOR)
+    seen.add_argument(
+        "--mark", help="the `mark` you looked at; refused if something is new since"
+    )
+    find = verb("discover", "Claude sessions named by commits on a project's branches")
+    find.add_argument("project", help="project ID or Git checkout path")
+    adopt = verb("adopt", "keep a receipt for a session that was started elsewhere")
+    observe = verb("observe", "ask Codex for a session's state; keeps nothing")
+    for one in (adopt, observe):
+        one.add_argument("client", choices=("codex", "claude"))
+        one.add_argument("session", help="provider session ID, or Claude session URL")
+    adopt.add_argument("project", help="project ID or Git checkout path")
+    adopt.add_argument(
+        "--result-branch",
+        metavar="BRANCH",
+        help="watch this branch for changes from its tip now",
+    )
+    check = verb("check", "look at one result branch now, through Git alone")
+    check.add_argument("receipt", help=SELECTOR)
+    bind = verb("track", "name the result branch of a receipt that has none, once")
+    bind.add_argument("receipt", help=SELECTOR)
     bind.add_argument("branch", help="existing branch in the receipt's repository")
     bind.add_argument(
         "--head",
         metavar="FULL_OID",
         help="the branch's full commit ID on GitHub now; required to attach it",
     )
-    output_arguments(bind)
-    for name, summary in (
-        ("observe", "ask the provider's client for a session's state; keeps nothing"),
-        ("adopt", "keep a receipt for a session that was started elsewhere"),
-    ):
-        one = commands.add_parser(name, help=summary)
-        one.add_argument("client", choices=("codex", "claude"))
-        one.add_argument("session", help="provider session ID, or Claude session URL")
-        if name == "adopt":
-            one.add_argument("project", help="project ID or Git checkout path")
-            one.add_argument(
-                "--result-branch",
-                metavar="BRANCH",
-                help="watch this branch for changes from its tip now",
-            )
-        output_arguments(one)
+    result = verb("result", "read one exact branch from GitHub")
+    result.add_argument("project")
+    result.add_argument("branch")
+    export = verb("export", "write what is known for another tool, as JSON lines")
+    export.add_argument(
+        "receipts",
+        nargs="*",
+        metavar="receipt",
+        help=f"{SELECTOR}; without one, every session",
+    )
+    export.add_argument(
+        "--output", metavar="FILE", help="replace this private file; default stdout"
+    )
+    export.add_argument(
+        "--new-store",
+        action="store_true",
+        help="after the filesystem went back to a snapshot: continue as a new store",
+    )
     for provider in ("codex", "claude"):
-        run = commands.add_parser(provider, help=f"start a {provider} cloud task")
+        run = verb(provider, f"start a {provider} cloud task")
         run.add_argument("project", help="project ID or Git checkout path")
         run.add_argument("--brief", help="task for the remote session")
         run.add_argument("--model")
@@ -124,7 +190,6 @@ def register(verbs, output_arguments):
             action="store_true",
             help="show routing without contacting the provider",
         )
-        output_arguments(run)
 
 
 def probe(*cmd):
@@ -145,8 +210,14 @@ def probe(*cmd):
 def status(provider):
     """What the installed CLI says of itself. None means that it did not say."""
     codex = provider == "codex"
-    answer = probe(provider, *(["exec"] if codex else []), "--help")
-    flag = None if answer is None or answer[0] else "--cloud" in answer[1]
+    answer = probe(provider, "--version")
+    version = VERSION.search(answer[1]) if answer and not answer[0] else None
+
+    def offers(*words):
+        answer = probe(provider, *words, "--help")
+        return None if answer is None or answer[0] else "--cloud" in answer[1]
+
+    flag = offers(*(["exec"] if codex else []))
     if codex:
         answer = probe("codex", "login", "status")
         signed_in = None if answer is None else answer[0] == 0
@@ -157,10 +228,38 @@ def status(provider):
         except ValueError:
             auth = None
         signed_in = auth.get("loggedIn") if isinstance(auth, dict) else None
+    follow_up = flag
+    if flag and codex:
+        follow_up = offers("exec", "resume")
+    elif flag:  # the same flag starts a session, so only the version can tell
+        follow_up = version and _numbers(version[0]) >= CLAUDE_SENDS
     return {
+        "version": version and version[0],
         "cloud_flag": flag,
+        "follow_up": follow_up,
         "signed_in": signed_in if isinstance(signed_in, bool) else None,
     }
+
+
+def _numbers(version):
+    return tuple(int(part) for part in version.split("."))
+
+
+def ready(provider, need="cloud_flag"):
+    """The installed client's own description, if it can do what is needed."""
+    installed = status(provider)
+    can = installed[need]
+    if can is False or (can is None and need == "follow_up"):
+        lacks = "has no --cloud"
+        if need == "follow_up":
+            lacks = "is not known to send to an existing session"
+        raise AgentError(
+            f"the installed {provider} {installed['version'] or ''} {lacks}. "
+            "Update it, then check with agentctl cloud status"
+        )
+    if installed["signed_in"] is False:
+        raise AgentError(f"{provider} is not signed in")
+    return installed
 
 
 def consent(args):
@@ -251,9 +350,34 @@ def invocation(args, repo):
     brief = f"Repository {repo}. Read its project instructions.\n{args.brief or ''}"
     if args.result_branch:
         brief += f"\nPush the result to {repo} on branch {args.result_branch}."
+    brief += f"\n{UNATTENDED}"
     if codex:
         return ["codex", "exec", "--cloud", "--json", *flags, brief]
     return ["claude", "--cloud", brief, *flags]
+
+
+def project_name(project, root):
+    """The short name by which the operator knows this checkout, if it has one."""
+    if project.isidentifier():
+        return project
+    try:
+        return load_project_adapter(root).project_id
+    except ProjectConfigError:
+        return None
+
+
+def launched_by(config, job):
+    """The local agent session that asked for this, also through a job."""
+    caller = caller_from_environment()
+    if job:
+        try:
+            task = job_queries.read_task(config, -1, job)
+            caller = (job_queries.read_launch_input(config, task) or {}).get("caller")
+        except job_queries.JobError:
+            pass
+    if not isinstance(caller, dict) or not caller.get("session"):
+        return None
+    return {"harness": caller["harness"], "session_id": caller["session"]}
 
 
 def baseline(root):
@@ -292,6 +416,16 @@ def delivery(record):
     }
 
 
+def keep_look(config, row, seen):
+    """Save a look at the result branch, unless the receipt has another one now."""
+
+    def change(record):
+        if record["result_branch"] == row["result_branch"]:
+            cloud_receipts.deliver(record, seen)
+
+    return cloud_receipts.update(config, row["id"], change)
+
+
 def note(text):
     try:
         print(text, file=sys.stderr, flush=True)
@@ -302,11 +436,12 @@ def note(text):
 def summary(row):
     client = row["client"]
     code = f" {client['exit_code']}" if client["exit_code"] is not None else ""
+    what = "message " if row["kind"] == "follow_up" else ""
     parts = [
-        f"{row['id']} {row['provider']} {row['repository']}: {row['submission']}",
+        f"{row['id']} {row['provider']} {row['repository']}: {what}{row['submission']}",
         f"turn {row['turn']['state']}",
     ]
-    if row["kind"] == "submission":
+    if row["kind"] != "adopted":
         parts.append(f"client {client['outcome'] or 'running'}{code}")
     if row["session_id"]:
         parts.append(row["session_id"])
@@ -328,27 +463,65 @@ def delivered(row):
     return "unchanged" if seen["head"] else "absent"
 
 
-def detail(row):
-    lines = [summary(row), f"recorded {row['created_at']}, job {row['job_id'] or '-'}"]
+def words(name):
+    return name.replace("_", " ")
+
+
+def detail(row, out):
+    """One session for a person: what it needs first, then the evidence."""
+    row = cloud_state.present(row)
+    need, facts = row["attention"], row["evidence"]
+    lines = [
+        f"{need['level']} · {words(need['reason'])} · as of {out.clock(need['as_of'])}",
+        f"  {need['text']}",
+        summary(row),
+    ]
+    for name, fact in facts.items():
+        if fact["state"] is None:
+            continue
+        reason = f" ({words(fact['reason'])})" if fact.get("reason") else ""
+        when = f", {out.clock(fact['as_of'])}" if fact["as_of"] else ""
+        lines.append(f"{name}: {words(fact['state'])}{reason}{when}")
+    lines.append(f"recorded {row['created_at']}, job {row['job_id'] or '-'}")
     if base := row["base"]:
         lines.append(f"base {base['branch'] or 'detached'} {base['commit']}")
-    if row["native"]:
-        lines.extend(
-            f"{name}: {value if name == 'url' else shlex.join(value)}"
-            for name, value in row["native"].items()
+    if asked := [f"{name} {row[name]}" for name in ("model", "effort") if row[name]]:
+        lines.append(f"requested {', '.join(asked)}")
+    if usage := row.get("usage"):
+        counts = [f"{name} {count}" for name, count in usage["counters"].items()]
+        extent = "first turn" if usage["scope"] == "turn" else "extent unknown"
+        lines.append(f"used ({extent}): {', '.join(counts)}")
+    elif gap := row.get("usage_gap"):
+        lines.append(f"use unknown: {words(gap)}")
+    for one in row["follow_ups"]:
+        lines.append(
+            f"message {one['id']} {out.clock(one['created_at'])}: "
+            f"{one['submission']}, turn {one['turn']['state']}"
         )
+    if native := row["native"]:
+        lines.append(f"open: {cloud_state.opening(native)}")
+        lines.append(f"answer: agentctl cloud send {row['session_id']} --message TEXT")
     return "\n".join(lines)
 
 
 def advice(row):
-    """The next step when a submission did not end well."""
+    """The next step when a task or message did not end well."""
+    what = "message" if row["kind"] == "follow_up" else "task"
+    reason = row.get("submission_reason")  # receipts from before it have none
+    why = f" Reason: {words(reason)}." if reason else ""
     if row["submission"] == "rejected":
-        return "The client never submitted the task. It can be submitted again."
+        return f"The client never sent the {what}. It can be sent again.{why}"
     if row["submission"] == "uncertain":
-        return (
-            "The provider may have started this task. Look for its session there "
+        look = (
+            "The message may have arrived. Look at the session first. AgentCTL will "
+            "not send it again without a new --key."
+            if row["kind"] == "follow_up"
+            else "The provider may have started this task. Look for its session there "
             "first. AgentCTL will not submit it again under the same key or job."
         )
+        return look + why
+    if row["turn"]["state"] == "blocked":
+        return "The session waits for a person. Open it to answer."
     if row["client"]["outcome"] in ("cancelled", "lost") or row["turn"]["state"] in (
         "disconnected",
         "unobserved",
@@ -374,6 +547,107 @@ def report(row, out, *, reused=False):
     return EXIT_SUBSTRATE
 
 
+def once(config, receipt, request, hand):
+    """The receipt of this request, and whether it existed before.
+
+    ``hand`` sends under the receipt's lock and returns the final record. Only a
+    client that provably sent nothing leaves room for it to run again.
+    """
+
+    def same(row):
+        if row["request"] != request:
+            raise AgentError(f"--key was already used for another request: {receipt}")
+        return row
+
+    try:
+        with cloud_receipts.exclusive(config, receipt):
+            record = cloud_receipts.load(config, receipt)
+            reused = record is not None and same(record)["submission"] != "rejected"
+            if not reused:
+                # The second attempt goes on counting where the first one ended.
+                record = hand(record.get("revision", 1) if record else 0)
+            return cloud_receipts.view(record, live=False), reused
+    except LockBusy:
+        row = cloud_receipts.observe(config, receipt)
+        if row is None:
+            raise AgentError(
+                f"another launcher is preparing {receipt}; nothing was sent here"
+            ) from None
+        return same(row), True
+    except OSError as exc:
+        raise AgentError(f"cannot keep the cloud receipt {receipt}: {exc}") from exc
+
+
+def hand_over(config, record, command, root, output, environment):
+    """Run the client for this record and keep what it says as it says it."""
+    # Durable before the client starts. Whatever happens next, a repeat of this
+    # request finds the record.
+    cloud_receipts.save(config, record)
+    provider, opens = record["provider"], record["kind"] == "submission"
+
+    def keep():
+        """A full disk must not end a running client or hide its session."""
+        try:
+            cloud_receipts.save(config, record)
+        except OSError as exc:
+            note(f"Receipt not saved: {exc}. Session: {record['session_id']}")
+
+    def changed():
+        moment = cloud_receipts.now()
+        record["client"]["heard_at"] = moment
+        if opens:
+            record["session_id"] = output.session_id
+        if output.accepted != (record["submission"] == "submitted"):
+            record["submission"] = "submitted" if output.accepted else "submitting"
+            record["submitted_at"] = moment if output.accepted else None
+        # What another session does says nothing about this message.
+        if output.doubt is None and record["turn"]["state"] != output.turn:
+            began = record["turn"]["started_at"]
+            if output.turn == "running":
+                began = began or moment
+            record["turn"] = {
+                "state": output.turn,
+                "started_at": began,
+                "observed_at": moment,
+            }
+        if output.doubt is None:
+            record["usage"], record["usage_gap"] = cloud_client.usage(
+                output.reports, record["client_version"]
+            )
+        keep()
+
+    refused = None
+    try:
+        outcome, code = cloud_client.run(command, root, output, changed, environment)
+    except OSError as exc:
+        # The client did not start, or its output could not be read.
+        refused = exc
+        outcome, code = "failed", None
+    ended = cloud_receipts.now()
+    record["client"] |= {"outcome": outcome, "exit_code": code, "ended_at": ended}
+    if record["turn"]["state"] == "running":
+        record["turn"] |= {"state": "disconnected", "observed_at": ended}
+    if record["submission"] == "submitting":
+        # Codex answers an unusable command line with status 2, before any
+        # request. Every other silent failure can follow an accepted request.
+        if isinstance(refused, cloud_client.NotStarted):
+            never = "client_not_started"
+        elif provider == "codex" and outcome == "exited" and code == 2:
+            never = "client_usage"
+        else:
+            never = output.refusal
+        record["submission"] = "rejected" if never else "uncertain"
+        record["submission_reason"] = (
+            never
+            or output.doubt
+            or ("not_confirmed" if outcome in ("exited", "failed") else outcome)
+        )
+    keep()
+    if refused is not None:
+        note(f"{provider}: {refused}")
+    return record
+
+
 def launch(args, config, out, root, repo, remote):
     request = cloud_receipts.digest(
         args.provider,
@@ -391,44 +665,28 @@ def launch(args, config, out, root, repo, remote):
     key = f"key:{args.key}" if args.key else f"job:{job}:{request}" if job else None
     receipt = cloud_receipts.new_id(key)
 
-    def same(row):
-        if row["request"] != request:
-            raise AgentError(f"--key was already used for another task: {receipt}")
-        return row
+    def hand(revision):
+        return submit(
+            args,
+            config,
+            root,
+            repo,
+            id=receipt,
+            revision=revision,
+            request=request,
+            job=job,
+            remote=remote,
+        )
 
-    try:
-        with cloud_receipts.exclusive(config, receipt):
-            record = cloud_receipts.load(config, receipt)
-            # Only a client that provably submitted nothing leaves room to retry.
-            reused = record is not None and same(record)["submission"] != "rejected"
-            if not reused:
-                record = submit(args, config, root, repo, remote, receipt, request, job)
-            row = cloud_receipts.view(record, live=False)
-    except LockBusy:
-        row = cloud_receipts.observe(config, receipt)
-        if row is None:
-            raise AgentError(
-                f"another launcher is preparing {receipt}; nothing was submitted here"
-            ) from None
-        same(row)
-        reused = True
-    except OSError as exc:
-        raise AgentError(f"cannot keep the cloud receipt {receipt}: {exc}") from exc
+    row, reused = once(config, receipt, request, hand)
     return report(row, out, reused=reused)
 
 
-def submit(args, config, root, repo, remote, receipt, request, job):
+def submit(args, config, root, repo, *, id, revision, request, job, remote):
     """One submission under the receipt's lock; returns its final record."""
     command = invocation(args, repo)
     branch = args.result_branch
-    installed = status(args.provider)
-    if installed["cloud_flag"] is False:
-        raise AgentError(
-            f"the installed {args.provider} has no --cloud. Update it, then check "
-            "with agentctl cloud status"
-        )
-    if installed["signed_in"] is False:
-        raise AgentError(f"{args.provider} is not signed in")
+    installed = ready(args.provider)
     allowed = consent(args)
     environment = {}
     if args.provider == "claude":
@@ -438,116 +696,171 @@ def submit(args, config, root, repo, remote, receipt, request, job):
     base = baseline(root)
     if base["remote_observed"] and base["remote_commit"] != base["commit"]:
         note(f"HEAD is not the tip of {base['branch']} on GitHub.")
-    record = {
-        "schema_version": cloud_receipts.SCHEMA_VERSION,
-        "id": receipt,
-        "kind": "submission",
-        "request": request,
-        "provider": args.provider,
-        "repository": repo,
-        "remote": remote,
-        "checkout": str(root),
-        "base": base,
-        "environment": args.env,
-        "model": args.model,
-        "effort": args.effort,
-        "allowed": allowed if args.provider == "claude" else None,
-        "result_branch": branch,
-        "result_before": before,
-        "job_id": job,
-        "created_at": cloud_receipts.now(),
-        "submission": "submitting",
-        "session_id": None,
-        "submitted_at": None,
-        "turn": {"state": "unobserved", "observed_at": None},
-        "client": {"outcome": None, "exit_code": None, "ended_at": None},
-        "delivery": None,
-        "delivered": None,
-    }
-    # Durable before the client starts. Whatever happens next, a repeat of this
-    # request finds the record.
-    cloud_receipts.save(config, record)
-    note(f"{receipt} · {args.provider} cloud · {repo} · {args.env or 'default'}")
-    output = cloud_client.OUTPUTS[args.provider]()
-
-    def keep():
-        """A full disk must not end a running client or hide its session."""
-        try:
-            cloud_receipts.save(config, record)
-        except OSError as exc:
-            note(f"Receipt not saved: {exc}. Session: {record['session_id']}")
-
-    def changed():
-        if record["session_id"] != output.session_id:
-            record["session_id"] = output.session_id
-            record["submission"] = "submitted" if output.session_id else "submitting"
-            record["submitted_at"] = cloud_receipts.now()
-        if record["turn"]["state"] != output.turn:
-            record["turn"] = {
-                "state": output.turn,
-                "observed_at": cloud_receipts.now(),
-            }
-        keep()
-
-    refused = None
-    try:
-        outcome, code = cloud_client.run(command, root, output, changed, environment)
-    except OSError as exc:
-        # The client did not start, or its output could not be read.
-        refused = exc
-        outcome, code = "failed", None
-    ended = cloud_receipts.now()
-    record["client"] = {"outcome": outcome, "exit_code": code, "ended_at": ended}
-    if record["turn"]["state"] == "running":
-        record["turn"] = {"state": "disconnected", "observed_at": ended}
-    if record["submission"] == "submitting":
-        # Codex answers an unusable command line with status 2, before any
-        # request. Every other silent failure can follow an accepted request.
-        never = isinstance(refused, cloud_client.NotStarted) or (
-            args.provider == "codex" and outcome == "exited" and code == 2
-        )
-        record["submission"] = "rejected" if never else "uncertain"
-    keep()
-    if refused is not None:
-        note(f"{args.provider}: {refused}")
+    record = cloud_receipts.blank(
+        "submission",
+        id,
+        args.provider,
+        revision=revision,
+        request=request,
+        project=project_name(args.project, root),
+        repository=repo,
+        remote=remote,
+        checkout=str(root),
+        base=base,
+        environment=args.env,
+        model=args.model,
+        effort=args.effort,
+        allowed=allowed if args.provider == "claude" else None,
+        result_branch=branch,
+        result_before=before,
+        result_source="request" if branch else None,
+        job_id=job,
+        launched_by=launched_by(config, job),
+        client_version=installed["version"],
+    )
+    note(f"{id} · {args.provider} cloud · {repo} · {args.env or 'default'}")
+    codex = args.provider == "codex"
+    output = cloud_client.CodexOutput() if codex else cloud_client.ClaudeOutput()
+    hand_over(config, record, command, root, output, environment)
     # A Claude task has only just started. A cancelled job has no time left.
     if (
         branch
         and record["submission"] != "rejected"
-        and outcome != "cancelled"
-        and (args.provider == "codex" or code)
+        and record["client"]["outcome"] != "cancelled"
+        and (codex or record["client"]["exit_code"])
     ):
         try:
             cloud_receipts.deliver(record, delivery(record))
-            keep()
-        except AgentError as exc:
+            cloud_receipts.save(config, record)
+        except (AgentError, OSError) as exc:
             note(f"Result branch not checked: {exc}")
     return record
 
 
-def observe(args, out):
+def standing(row):
+    """The commit a new message starts from, and whether it was looked up now."""
+    known = cloud_state.evidence(row)["work"]["head"]
+    if row["result_branch"] is None:
+        return known, False
+    try:
+        head = tip(
+            Path("/"), row["result_branch"], row["remote"], timeout=BASE_TIMEOUT_SECONDS
+        )
+    except AgentError as exc:
+        note(f"Result branch not checked: {exc}")
+        return known, False
+    # A deleted branch still had its last commit before this message.
+    return head or known, True
+
+
+def send(args, config, out):
+    """Queue one message in a known session, at most once."""
+    row = cloud_receipts.find(config, args.receipt)
+    provider, message = row["provider"], args.message
+    if row["session_id"] is None:
+        raise AgentError(f"{row['id']} names no session that could get a message")
+    # Codex also takes a name here, and a name could be another thread.
+    session = cloud_receipts.session_name(provider, row["session_id"])
+    if not message.strip():
+        raise AgentError("supply --message TEXT")
+    need = cloud_state.attention(row)
+    if args.dry_run:
+        plan = {
+            "provider": provider,
+            "session_id": session,
+            "repository": row["repository"],
+            "result_branch": row["result_branch"],
+            "attention": need,
+            "effect": EFFECTS[provider],
+        }
+        out.read(plan)
+        return EXIT_OK
+    request = cloud_receipts.digest("message", provider, session, message)
+    receipt = cloud_receipts.new_id(
+        f"key:{args.key}" if args.key else f"message:{request}"
+    )
+
+    def hand(revision):
+        for one in (row, *row["follow_ups"]):
+            # Two clients on one thread would each hear the other's turn.
+            if provider == "codex" and one["launcher"] == "running":
+                raise AgentError(
+                    f"{one['id']} still follows a turn of this session. Wait for it, "
+                    "or cancel its job, and send the message then"
+                )
+        installed = ready(provider, "follow_up")
+        before, looked = standing(row)
+        job = os.environ.get("AGENTCTL_JOB_ID") or None
+        record = cloud_receipts.blank(
+            "follow_up",
+            receipt,
+            provider,
+            revision=revision,
+            request=request,
+            session_id=session,
+            result_before=before,
+            result_seen=looked,
+            job_id=job,
+            launched_by=launched_by(config, job),
+            client_version=installed["version"],
+            **{
+                name: row.get(name)
+                for name in ("project", "repository", "remote", "checkout")
+            },
+        )
+        # An option in the message must stay text for the client.
+        text = "\n" + message if message.startswith("-") else message
+        if provider == "codex":
+            output = cloud_client.CodexOutput(session)
+            command = ["codex", "exec", "--json", "resume", "--cloud", session, text]
+        else:
+            output = cloud_client.ClaudeReply(session)
+            command = ["claude", "-p", text, "--cloud", session]
+            command += ["--output-format", "json"]
+        root = Path(row["checkout"] or "/")
+        note(f"{receipt} · {provider} cloud · message to {session}")
+        if need["reason"] == "waiting_for_person":
+            note("The session waits for an answer that a message may not give.")
+        return hand_over(
+            config,
+            record,
+            command,
+            root if root.is_dir() else Path.home(),
+            output,
+            {},
+        )
+
+    sent, reused = once(config, receipt, request, hand)
+    if reused and sent["launcher"] != "running":
+        note(
+            f"This message went out at {sent['created_at']}. Nothing was sent now. "
+            "Use a new --key to send it once more."
+        )
+    elif (
+        provider == "codex"
+        and row["result_branch"]
+        and sent["submission"] == "submitted"
+        and sent["client"]["outcome"] == "exited"
+    ):
+        try:
+            keep_look(config, row, delivery(row))
+        except (AgentError, OSError) as exc:
+            note(f"Result branch not checked: {exc}")
+    return report(sent, out, reused=reused)
+
+
+def observe(args, config, out):
     """One read of the remote session through the provider's own client."""
     session = cloud_receipts.session_name(args.client, args.session)
-    module = f"{__package__}.cloud_observe"
     try:
-        reader = importlib.import_module(module)
-    except ModuleNotFoundError as exc:
-        # Only the reader itself may be missing. A broken one is an error.
-        if exc.name != module:
-            raise
-        raise AgentError(
-            "this AgentCTL has no reader for live sessions (cloud_observe); "
-            "the state was not observed"
-        ) from None
-    try:
-        seen = reader.observe(
+        seen = cloud_observe.observe(
             args.client, session, cwd=Path.cwd(), timeout=OBSERVE_SECONDS
         )
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError) as exc:
         raise AgentError(f"the state was not observed: {exc}") from exc
     text = "\n".join(f"{name}: {value}" for name, value in seen.items())
     out.read(seen, text)
-    return EXIT_REFUSED if seen.get("state") == "unavailable" else EXIT_OK
+    return EXIT_REFUSED if seen["state"] == "unavailable" else EXIT_OK
 
 
 def adopt(args, config, out):
@@ -558,41 +871,28 @@ def adopt(args, config, out):
     receipt = cloud_receipts.new_id(f"adopted:{args.client}:{session}")
     known = [
         row
-        for row in cloud_receipts.scan(config)[0]
+        for row in cloud_receipts.sessions(config)[0]
         if (row["provider"], row["session_id"]) == (args.client, session)
     ]
     reused = bool(known)
     if known:
         row = known[0]
     else:
-        before = tip(root, branch) if branch else None
-        record = {
-            "schema_version": cloud_receipts.SCHEMA_VERSION,
-            "id": receipt,
-            "kind": "adopted",
-            "request": None,
-            "provider": args.client,
-            "repository": repo,
-            "remote": remote,
-            "checkout": str(root),
-            "base": None,
-            "environment": None,
-            "model": None,
-            "effort": None,
-            "allowed": None,
-            "result_branch": branch,
-            "result_before": before,
-            "job_id": None,
-            "created_at": cloud_receipts.now(),
+        record = cloud_receipts.blank(
+            "adopted",
+            receipt,
+            args.client,
+            project=project_name(args.project, root),
+            repository=repo,
+            remote=remote,
+            checkout=str(root),
+            result_branch=branch,
+            result_before=tip(root, branch) if branch else None,
+            result_source="operator" if branch else None,
             # Not ours: neither the submission nor any turn was seen from here.
-            "submission": "external",
-            "session_id": session,
-            "submitted_at": None,
-            "turn": {"state": "unobserved", "observed_at": None},
-            "client": {"outcome": None, "exit_code": None, "ended_at": None},
-            "delivery": None,
-            "delivered": None,
-        }
+            submission="external",
+            session_id=session,
+        )
         try:
             with cloud_receipts.exclusive(config, receipt):
                 if existing := cloud_receipts.load(config, receipt):
@@ -615,15 +915,19 @@ def track(args, config, out):
     """Attach the operator's result branch to a receipt that has none.
 
     A provider can name its branch after the submission. The branch is the
-    operator's statement, so it takes the exact commit they looked at. Only the
-    result fields change, never what the launch recorded.
+    operator's statement, so it takes the exact commit they looked at. It also
+    replaces a branch that only a commit's own words tied to the session. Only
+    the result fields change, never what the launch recorded.
     """
     row = cloud_receipts.find(config, args.receipt)
     receipt, branch, head = row["id"], args.branch, args.head
 
     def bound(record):
         """Whether this branch is attached already; any other one is final."""
-        if record["result_branch"] is None:
+        if (
+            record["result_branch"] is None
+            or record.get("result_source") == "commit_trailer"
+        ):
             return False
         before = record["result_before"]
         if record["result_branch"] != branch or head not in (None, before):
@@ -658,8 +962,12 @@ def track(args, config, out):
                 reused = bound(record)
                 if not reused:
                     confirm()  # a branch that moves has no settled starting point
+                    if record["result_branch"]:  # what was seen of the other one
+                        for name in cloud_receipts.RESULT_LOOKS:
+                            record[name] = None
                     record["result_branch"] = branch
                     record["result_before"] = head
+                    record["result_source"] = "operator"
                     record["result_tracked_at"] = cloud_receipts.now()
                     cloud_receipts.save(config, record)
                 row = cloud_receipts.view(record, live=False)
@@ -685,82 +993,222 @@ def check(args, config, out):
         seen = delivery(row)
         live["result_branch"] = {"name": row["result_branch"], **seen}
         # A launcher that is still running records its own look at the end.
-        row = cloud_receipts.record_delivery(config, row["id"], seen) or row
-    text = detail(row)
+        row |= keep_look(config, row, seen) or {}
+    text = detail(row, out)
     if branch := live["result_branch"]:
         state = "changed" if branch["changed"] else "not changed"
         text += f"\nnow: {branch['name']} {branch['head'] or 'absent'} ({state})"
-    text += "\nnow: the session itself was not observed (agentctl cloud observe)"
-    out.read({"recorded": row, "live": live}, text)
+    text += "\nnow: the session itself was not observed (agentctl cloud refresh)"
+    out.read({"recorded": cloud_state.present(row), "live": live}, text)
     return EXIT_OK
 
 
-def listing(args, config, out):
-    rows, unreadable = cloud_receipts.scan(config)
-    rows = [
-        row
-        for row in rows
-        if args.client in (None, row["provider"])
-        and args.job in (None, row["job_id"])
-        and (args.repository or row["repository"]).lower() == row["repository"].lower()
-    ]
-    shown = rows[: max(args.limit, 0)]
+def overview_text(document, out):
+    rows = document["receipts"]
+    if not rows:
+        return "(no cloud receipts)"
     text = table(
-        ("receipt", "recorded", "provider", "repository", "submission", "turn")
-        + ("result", "session"),
+        ("needs", "why", "seen", "provider", "repository", "branch", "session"),
         [
             (
-                row["id"],
-                out.clock(row["created_at"]),
+                row["attention"]["level"],
+                words(row["attention"]["reason"]),
+                f"{age(row['attention']['as_of'], out.now)} ago",
                 row["provider"],
                 row["repository"],
-                row["submission"],
-                row["turn"]["state"],
-                delivered(row),
-                row["session_id"] or "-",
+                row["result_branch"] or "-",
+                row["session_id"] or row["id"],
             )
-            for row in shown
+            for row in rows
         ],
-        fit={7: DETAIL},
+        fit={5: WRAP, 6: DETAIL},
     )
-    out.read(
-        {"receipts": shown, "total": len(rows), "unreadable": unreadable},
-        "\n".join([text if shown else "(no cloud receipts)", *unreadable]),
+    counts = [f"{number} {level}" for level, number in document["counts"].items()]
+    return f"{text}\n{document['total']} sessions: {', '.join(counts)}"
+
+
+def listing(args, config, out):
+    rows, unreadable = cloud_receipts.sessions(config)
+    document = cloud_state.overview(
+        (
+            row
+            for row in rows
+            if args.client in (None, row["provider"])
+            and (
+                args.job is None
+                or args.job in [one["job_id"] for one in (row, *row["follow_ups"])]
+            )
+            and (args.project is None or cloud_receipts.belongs(row, args.project))
+        ),
+        args.limit,
     )
+    text = overview_text(document, out)
+    if args.brief:
+        shown = map(cloud_state.brief, document.pop("receipts"))
+        document = {"sessions": list(shown), **document}
+    out.read({**document, "unreadable": unreadable}, "\n".join([text, *unreadable]))
     return EXIT_REFUSED if unreadable else EXIT_OK
 
 
+def refresh(args, config, out):
+    """Look at sessions now and keep the evidence with their receipts."""
+    if args.receipts:
+        found = [cloud_receipts.find(config, one) for one in args.receipts]
+        rows = list({row["id"]: row for row in found}.values())
+    else:
+        rows = [
+            row
+            for row in cloud_receipts.sessions(config)[0]
+            if cloud_state.attention(row)["level"] != "settled"
+        ]
+    done = cloud_refresh.refresh(config, rows, every=bool(args.receipts))
+    names = {row["id"] for row in rows}
+    document = cloud_state.overview(
+        row for row in cloud_receipts.sessions(config)[0] if row["id"] in names
+    )
+    lines = [overview_text(document, out)]
+    for receipt, sources in done["failed"].items():
+        for source, reason in sources.items():
+            lines.append(f"{receipt}: {source} gave no answer ({words(reason)})")
+    for receipt, reason in done["skipped"].items():
+        lines.append(f"{receipt}: not looked at ({words(reason)})")
+    out.read({**document, **done}, "\n".join(lines))
+    return EXIT_SUBSTRATE if done["failed"] else EXIT_OK
+
+
+def discover(args, config, out):
+    """Claude sessions that a project's branches name; nothing is adopted."""
+    _, repo, _ = checkout(config, args.project)
+    try:
+        found = cloud_github.authors(repo)
+    except GithubError as exc:
+        raise AgentError(f"GitHub was not read: {exc}") from exc
+    known = {
+        (row["provider"], row["session_id"]): row["id"]
+        for row in cloud_receipts.sessions(config)[0]
+    }
+    rows = [
+        {
+            "provider": "claude",
+            **one,
+            "url": cloud_receipts.native("claude", one["session_id"])["url"],
+            "receipt": known.get(("claude", one["session_id"])),
+        }
+        for one in found["branches"]
+    ]
+    text = table(
+        ("session", "last commit", "branch", "receipt"),
+        [
+            (
+                row["session_id"],
+                out.clock(row["committed_at"]),
+                row["branch"],
+                row["receipt"] or "-",
+            )
+            for row in rows
+        ],
+        fit={2: WRAP, 3: DETAIL},
+    )
+    notes = [
+        "A local session with Remote Control names itself in the same way.",
+        f"Keep one with: agentctl cloud adopt claude SESSION {args.project}",
+        "Codex offers no list of hosted threads. Adopt one by its UUID.",
+    ]
+    if not found["complete"]:
+        notes.insert(0, "Only a part of the branches was read.")
+    document = {
+        "repository": repo,
+        "observed_at": found["observed_at"],
+        "complete": found["complete"],
+        "sessions": rows,
+    }
+    empty = "(no claude/ branch names a session in its last commit)"
+    out.read(document, "\n".join([text if rows else empty, *notes]))
+    return EXIT_OK
+
+
+def acknowledge(args, config, out):
+    """Mark what is known of one session as seen. Contacts nobody."""
+    row = cloud_receipts.find(config, args.receipt)
+    mark = cloud_state.mark(row)
+    if args.mark not in (None, mark):
+        raise AgentError(f"something new is known about {row['id']}; look at it again")
+
+    def seen(record):
+        record["acknowledged"] = {"at": cloud_receipts.now(), "mark": mark}
+
+    saved = cloud_receipts.update(config, row["id"], seen)
+    if saved is None:
+        raise AgentError(f"{row['id']} still has a running launcher")
+    row = cloud_state.present({**row, **saved})
+    out.write(row, f"{row['id']}: {row['attention']['text']}")
+    return EXIT_OK
+
+
+def export(args, config, out):
+    """Write the exchange file of docs/hosted-session-exchange.md."""
+    wanted = None
+    if args.receipts:
+        wanted = {cloud_receipts.find(config, one)["id"] for one in args.receipts}
+    lines, unreadable = cloud_export.lines(config, wanted, new_store=args.new_store)
+    text = "".join(line + "\n" for line in lines)
+    if args.output:
+        path = Path(args.output).absolute()
+        try:
+            atomic_publish(path, text.encode(), fsync=True)
+        except (OSError, ValueError) as exc:
+            raise AgentError(f"cannot write {path}: {exc}") from exc
+        note(f"{len(lines)} sessions written to {path}")
+    else:
+        sys.stdout.write(text)
+    for one in unreadable:
+        note(f"Missing from the export: {one}")
+    return EXIT_REFUSED if unreadable else EXIT_OK
+
+
+def show(args, config, out):
+    row = cloud_receipts.find(config, args.receipt)
+    out.read(cloud_state.present(row), detail(row, out))
+    return EXIT_OK
+
+
+def capabilities(args, config, out):
+    rows = {name: status(name) for name in ("codex", "claude")}
+    said = {True: "yes", False: "no", None: "unknown"}
+    out.read(
+        rows,
+        "\n".join(
+            f"{name} {row['version'] or '(version unknown)'}"
+            f"  --cloud: {said[row['cloud_flag']]}"
+            f"  follow-up: {said[row['follow_up']]}"
+            f"  signed in: {said[row['signed_in']]}"
+            for name, row in rows.items()
+        ),
+    )
+    needed = ("cloud_flag", "follow_up", "signed_in")
+    usable = all(row[name] for row in rows.values() for name in needed)
+    return EXIT_OK if usable else EXIT_REFUSED
+
+
+VERBS = {
+    "status": capabilities,
+    "list": listing,
+    "show": show,
+    "refresh": refresh,
+    "send": send,
+    "ack": acknowledge,
+    "discover": discover,
+    "adopt": adopt,
+    "observe": observe,
+    "check": check,
+    "track": track,
+    "export": export,
+}
+
+
 def dispatch(args, config, out):
-    if args.provider == "status":
-        report = {name: status(name) for name in ("codex", "claude")}
-        words = {True: "yes", False: "no", None: "unknown"}
-        out.read(
-            report,
-            "\n".join(
-                f"{name}  --cloud: {words[row['cloud_flag']]}"
-                f"  signed in: {words[row['signed_in']]}"
-                for name, row in report.items()
-            ),
-        )
-        return (
-            EXIT_OK
-            if all(all(row.values()) for row in report.values())
-            else EXIT_REFUSED
-        )
-    if args.provider == "list":
-        return listing(args, config, out)
-    if args.provider == "show":
-        row = cloud_receipts.find(config, args.receipt)
-        out.read(row, detail(row))
-        return EXIT_OK
-    if args.provider == "check":
-        return check(args, config, out)
-    if args.provider == "track":
-        return track(args, config, out)
-    if args.provider == "observe":
-        return observe(args, out)
-    if args.provider == "adopt":
-        return adopt(args, config, out)
+    if verb := VERBS.get(args.provider):
+        return verb(args, config, out)
     root, repo, remote = checkout(config, args.project)
     if args.provider == "result":
         sha = tip(root, args.branch)

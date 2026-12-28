@@ -18,23 +18,23 @@ first key. Each line holds everything that one store knows about one session at
 one moment, so a newer line replaces an older one. Files may be rewritten,
 appended to, joined or imported again in any order.
 
-| Field        | Meaning                                                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `schema`     | `hosted-session/1`                                                                                                                    |
-| `provider`   | `codex` or `claude`                                                                                                                   |
-| `session_id` | The provider's ID in one spelling: a lowercase UUID for Codex, `session_…` for Claude. Claude's `cse_…` names the same session        |
-| `store`      | Random ID of the private store that recorded this. It names no host or person                                                         |
-| `revision`   | Whole number that grows with every change to this session in this store                                                               |
-| `as_of`      | Time of the last change                                                                                                               |
-| `origin`     | `launched`: this store submitted the first task. `adopted`: the session existed already                                               |
-| `created`    | When the session began, as a [time](#times)                                                                                           |
-| `project`    | The operator's short name of the project                                                                                              |
-| `repository` | `OWNER/NAME` on GitHub                                                                                                                |
-| `base`       | `branch` and `commit` of the checkout at launch                                                                                       |
-| `turns`      | What this store submitted to the session, oldest first. Turns sent from elsewhere, for example the web, are not listed                |
-| `activity`   | The last answer to "what is the session doing": `state`, `reason`, `observed` and `source`. States are those of [the reader][observe] |
-| `deliveries` | [Result branches](#deliveries)                                                                                                        |
-| `gaps`       | Why a field has no value. See [missing values](#missing-values)                                                                       |
+| Field        | Meaning                                                                                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`     | `hosted-session/1`                                                                                                                                                               |
+| `provider`   | `codex` or `claude`                                                                                                                                                              |
+| `session_id` | The provider's ID in one spelling: a lowercase UUID for Codex, `session_…` for Claude. Claude's `cse_…` names the same session                                                   |
+| `store`      | Random ID of the private store that recorded this. It names no host or person                                                                                                    |
+| `revision`   | Whole number that grows with every change to this session in this store                                                                                                          |
+| `as_of`      | Time of the last change                                                                                                                                                          |
+| `origin`     | `launched`: this store submitted the first task. `adopted`: the session existed already                                                                                          |
+| `created`    | When the session began, as a [time](#times)                                                                                                                                      |
+| `project`    | The operator's short name of the project                                                                                                                                         |
+| `repository` | `OWNER/NAME` on GitHub                                                                                                                                                           |
+| `base`       | `branch` and `commit` of the checkout at launch                                                                                                                                  |
+| `turns`      | What this store submitted to the session, oldest first. Turns sent from elsewhere, for example the web, are not listed                                                           |
+| `activity`   | The last answer to "what is the session doing": `state`, `reason`, `observed` and `source`. States are those of [the reader][observe]. With `terminal`, `turn` says how it ended |
+| `deliveries` | [Result branches](#deliveries)                                                                                                                                                   |
+| `gaps`       | Why a field has no value. See [missing values](#missing-values)                                                                                                                  |
 
 [observe]: cloud-observe.md#evidence
 
@@ -136,7 +136,7 @@ AgentCTL computes no prices. That is the importer's work.
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `branch`       | Branch in `repository`                                                                                                                                 |
 | `claimed_by`   | Who tied it to the session. `request`: the task asked for it. `operator`: a person named it later. `commit_trailer`: its last commit names the session |
-| `before`       | Its commit when watching began. Null if it did not exist                                                                                               |
+| `before`       | Its commit when watching began. Null if it did not exist. With `commit_trailer` nobody saw it before, and the session's `gaps` say so                  |
 | `head`         | Its commit at the last look. Null if it did not exist then                                                                                             |
 | `changed`      | Whether `head` exists and differs from `before`                                                                                                        |
 | `observed`     | Time of the last look. Null if nobody has looked, and then `head` and `changed` say nothing                                                            |
@@ -154,16 +154,16 @@ in the file.
 Null is never zero, never "no" and never a failure. `gaps` maps the name of a
 field, with a dot for a nested one, to the reason:
 
-| Reason             | Meaning                                                  |
-| ------------------ | -------------------------------------------------------- |
-| `not_reported`     | The provider's client does not say                       |
-| `zero_placeholder` | The client reported only zeros for a turn that had ended |
-| `malformed`        | The client reported something unusable                   |
-| `stream_lost`      | The connection to the provider ended first               |
-| `running`          | The turn had not ended                                   |
-| `not_observed`     | Nobody has asked                                         |
-| `not_recorded`     | An earlier version did not keep it                       |
-| `external`         | It happened outside this store                           |
+| Reason             | Meaning                                                      |
+| ------------------ | ------------------------------------------------------------ |
+| `not_reported`     | The provider's client does not say                           |
+| `zero_placeholder` | The client reported only zeros for a turn that had ended     |
+| `malformed`        | The client reported something unusable                       |
+| `stream_lost`      | The connection to the provider ended first                   |
+| `running`          | The turn had not ended                                       |
+| `not_observed`     | Nobody has asked                                             |
+| `not_recorded`     | The store did not keep it, for example in an earlier version |
+| `external`         | It happened outside this store                               |
 
 ## Importing
 
@@ -200,8 +200,9 @@ has both can count it twice.
 `revision` orders the lines of one store only. A state directory that was copied
 or restored from a backup would go on with numbers that are already used.
 AgentCTL gives such a directory a new `store` at its next export. It recognizes
-one by the change time of a file that no copy can keep. A program cannot notice
-that the whole filesystem went back to a snapshot. After that, start a new store
+one by the change time of a file, which no copy can keep, and by receipts that
+have fewer changes than before. A program cannot notice that the whole
+filesystem went back to a snapshot. After that, start a new store
 with `agentctl cloud export --new-store`. Turn IDs stay the same, so a turn that
 both stores hold still counts once, and lines from before the restore keep what
 the restored directory has lost.
@@ -254,7 +255,7 @@ The second file has five more sessions. Each of them ends in its number:
 | 12      | A session total that goes down                                                                           | 2 turns and a conflict. No total                                                       |
 | 13      | Totals of 10000 and 26000 input, with a turn between them that reported nothing                          | 3 turns and a total of 26000. The 16000 between the totals belong to no turn           |
 | 14      | Two different lines with the same revision                                                               | 1 turn and a conflict about its outcome                                                |
-| 15      | A store and its restored copy. The turn `…110` is in both, `…111` only in the old, `…112` in the new one | 3 turns. 500 input for `…110` count once, together with 700 and 900                    |
+| 15      | A store and its restored copy. The turn `…06e` is in both, `…06f` only in the old, `…070` in the new one | 3 turns. 500 input for `…06e` count once, together with 700 and 900                    |
 
 ## Privacy
 

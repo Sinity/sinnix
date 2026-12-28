@@ -192,8 +192,9 @@ def candidates(parser, words):
                 ["worktree", "clean"],
                 ["agent", "start"],
                 ["cloud", "claude"],
-                ["cloud", "result"],
                 ["cloud", "codex"],
+                ["cloud", "discover"],
+                ["cloud", "result"],
                 ["job", "start"],
             )
         )

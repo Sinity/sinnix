@@ -1,10 +1,11 @@
-"""Run one provider client for a hosted submission and read its native output.
+"""Run one provider client for a hosted task or message and read what it says.
 
 Claude Code creates a cloud session only from an interactive terminal, so its
 client gets a pseudo-terminal of its own as the controlling terminal. Nothing is
 ever typed there: a question the client asks waits until the submission bound,
 and then the client is stopped. Codex streams JSON lines through a pipe for as
-long as its turn runs.
+long as its turn runs. A message to an existing Claude session needs no terminal:
+the client answers with one JSON object once the message is queued.
 
 Neither client starts a second submission or a local session here. What a
 client did not say stays unknown.
@@ -28,15 +29,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, Mapping, Sequence
 
-from .cloud_receipts import CLAUDE_SESSION, CLAUDE_URL
+from .cloud_receipts import CLAUDE_SESSION, CLAUDE_URL, canonical
 
-# Until the provider names the session. An upload may be part of it.
+# Until the client says that the provider has it. An upload may be part of it.
 SUBMIT_SECONDS = 600.0
 # How long a client that only submits may stay after it named the session.
 RELEASE_SECONDS = 20.0
 # From SIGTERM to SIGKILL, and for output held open after the client's exit.
 STOP_SECONDS = 10.0
 POLL_SECONDS = 0.25
+# How often a client that keeps talking is noted as still connected.
+HEARD_SECONDS = 60.0
 MAX_LINE_BYTES = 1024 * 1024
 # A waiting terminal client can redraw a spinner for the whole bound.
 MAX_SCREEN_CHARACTERS = 64_000
@@ -55,6 +58,16 @@ _CLAUDE_LINES = (
     re.compile(r"Resume with: claude --teleport (\S+)"),
 )
 _THREAD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_COUNTER = re.compile(r"[a-z][a-z_]{0,63}")
+# Only these answers show that Claude's client sent nothing. Any other failure
+# can follow a message that arrived.
+_REFUSALS = (
+    ("Session not found", "session_not_found"),
+    ("is archived and cannot accept new messages", "session_archived"),
+    ("Cloud sessions aren't available", "not_available"),
+    ("Cloud sessions are disabled", "not_available"),
+    ("Couldn't verify your organization's policy", "not_available"),
+)
 
 
 def _show(text: str) -> None:
@@ -65,15 +78,43 @@ def _show(text: str) -> None:
         pass
 
 
-class ClaudeOutput:
+class Output:
+    """What one client has said so far."""
+
+    terminal = False  # it needs a terminal of its own
+    errors = False  # what it says on stderr is part of its answer
+    session_id: str | None = None
+    turn = "unobserved"
+    # Why it certainly sent nothing, or what is wrong with its answer.
+    refusal: str | None = None
+    doubt: str | None = None
+    # What each ended turn said of its tokens. Only Codex says anything.
+    reports: Sequence[dict[str, int] | str] = ()
+
+    @property
+    def accepted(self) -> bool:
+        return self.session_id is not None
+
+    @property
+    def facts(self) -> tuple[object, ...]:
+        return (
+            *(self.session_id, self.accepted, self.turn),
+            *(self.refusal, self.doubt, len(self.reports)),
+        )
+
+    def line(self, raw: bytes) -> None:
+        raise NotImplementedError
+
+
+class ClaudeOutput(Output):
     """The session named after `Created cloud session:`, and only there.
 
     A title or an echoed task can mention other sessions, so a line counts only
-    in the client's own closing block and only when it is complete.
+    in the client's own closing block and only when it is complete. The client
+    returns when the task is submitted, so it never reports on the turn.
     """
 
     terminal = True
-    turn = "unobserved"  # the client returns when the task is submitted
 
     def __init__(self) -> None:
         self.sessions: set[str] = set()
@@ -101,17 +142,136 @@ class ClaudeOutput:
             for pattern in _CLAUDE_LINES:
                 match = pattern.fullmatch(text)
                 if match and CLAUDE_SESSION.fullmatch(match[1]):
-                    self.sessions.add(match[1])
+                    self.sessions.add(canonical("claude", match[1]))
 
 
-class CodexOutput:
-    """The thread and the last turn event of `codex exec --json`."""
+class ClaudeReply(Output):
+    """The answer of `claude -p MESSAGE --cloud ID --output-format json`.
 
-    terminal = False
+    It says that the message is queued, never that the session read it.
+    """
 
-    def __init__(self) -> None:
-        self.session_id: str | None = None
-        self.turn = "unobserved"
+    errors = True
+
+    def __init__(self, target: str) -> None:
+        self.target = target
+        self._queued = False
+        self._text = ""
+
+    @property
+    def accepted(self) -> bool:
+        return self._queued
+
+    def line(self, raw: bytes) -> None:
+        text = raw.decode(errors="replace").strip()
+        if text:
+            _show(text)
+        if not self._text and not text.startswith("{"):
+            if text.startswith("Error: "):
+                self._refuse(text)
+            return
+        self._text = (self._text + text)[:MAX_LINE_BYTES]
+        try:
+            reply = json.loads(self._text)
+        except (ValueError, RecursionError):
+            return
+        self._text = ""
+        named = reply.get("session_id")
+        if isinstance(named, str) and canonical("claude", named) != self.target:
+            self.doubt = "other_session"
+        elif reply.get("ok") is True and named:
+            self._queued = True
+        else:
+            self._refuse(str(reply.get("error")))
+
+    def _refuse(self, text: str) -> None:
+        self.refusal = next(
+            (reason for words, reason in _REFUSALS if words in text), None
+        )
+        self.doubt = None if self.refusal else "send_failed"
+
+
+def counters(usage: object) -> dict[str, int] | str:
+    """The token counts of one Codex turn, or why there are none.
+
+    Codex reports zeros when it received no count, so a turn that ended with
+    nothing but zeros has an unknown use, not a free one.
+    """
+    if usage is None:
+        return "not_reported"
+    if not isinstance(usage, dict):
+        return "malformed"
+    counts = {name: value for name, value in usage.items() if _COUNTER.fullmatch(name)}
+    if len(counts) > 32 or any(
+        type(value) is not int or not 0 <= value < 2**63 for value in counts.values()
+    ):
+        return "malformed"
+    return counts if any(counts.values()) else "zero_placeholder"
+
+
+# Which counters are a part of another one. The two totals are not in it.
+_PART_OF = {
+    "cached_input_tokens": "input_tokens",
+    "cache_write_input_tokens": "input_tokens",
+    "reasoning_output_tokens": "output_tokens",
+}
+_TOTALS = ("input_tokens", "output_tokens")
+# From this version on, Codex counts every turn from zero.
+_COUNTS_TURNS = (0, 180, 0)
+
+
+def usage(
+    reports: Sequence[dict[str, int] | str], version: str | None
+) -> tuple[dict[str, object] | None, str | None]:
+    """What one message used, or why that is not known.
+
+    Several turns can answer one message. Their counters are added up only if
+    every one of them counts its own turn and says so in the same terms.
+    """
+    usable = [one for one in reports if isinstance(one, dict)]
+    if not usable:
+        return None, str(reports[-1]) if reports else None
+    known = version is not None and (
+        tuple(int(part) for part in version.split(".")) >= _COUNTS_TURNS
+    )
+    whole = (
+        known
+        and len(usable) == len(reports)
+        and all(one.keys() == usable[0].keys() for one in usable)
+    )
+    counts = (
+        {name: sum(one[name] for one in usable) for name in usable[0]}
+        if whole
+        else usable[-1]
+    )
+    return {
+        "scope": "turn" if whole else "unknown",
+        "counters": counts,
+        "included_in": {
+            name: _PART_OF.get(name, "unknown")
+            for name in counts
+            if name not in _TOTALS
+        },
+        "reported_by": "codex exec --json",
+    }, None
+
+
+class CodexOutput(Output):
+    """The thread and the last turn event of `codex exec --json`.
+
+    With a ``target`` the message goes to that thread, and only a turn that
+    starts there shows that it arrived.
+    """
+
+    def __init__(self, target: str | None = None) -> None:
+        self.target = target
+        self.reports: list[dict[str, int] | str] = []
+
+    @property
+    def accepted(self) -> bool:
+        if self.target is None:
+            return self.session_id is not None
+        return self.turn != "unobserved" and self.doubt is None
 
     def line(self, raw: bytes) -> None:
         _show(raw.decode(errors="replace").rstrip("\r"))
@@ -126,19 +286,25 @@ class CodexOutput:
             thread = event.get("thread_id")
             if isinstance(thread, str) and _THREAD.fullmatch(thread):
                 self.session_id = thread
+                if self.target not in (None, thread):
+                    self.doubt = "other_session"
         elif kind == "turn.started":
             self.turn = "running"
         elif kind == "turn.completed":
             self.turn = "completed"
+            self.reports.append(counters(event.get("usage")))
         elif kind == "turn.failed":
             error = event.get("error")
             message = error.get("message") if isinstance(error, dict) else None
-            # The client's own connection, not the remote turn, has ended.
-            lost = isinstance(message, str) and message.startswith("Cloud stream")
-            self.turn = "disconnected" if lost else "failed"
+            self.turn = _failure(message if isinstance(message, str) else "")
 
 
-OUTPUTS = {"claude": ClaudeOutput, "codex": CodexOutput}
+def _failure(message: str) -> str:
+    # The client gives up on a thread that asks for something, and it also
+    # calls the end of its own connection a failed turn.
+    if "waiting for approval or user input" in message:
+        return "blocked"
+    return "disconnected" if message.startswith("Cloud stream") else "failed"
 
 
 @contextmanager
@@ -167,15 +333,16 @@ def _controlling_terminal() -> None:
 
 
 def _spawn(
-    command: Sequence[str], root: Path, terminal: bool, extra: Mapping[str, str]
+    command: Sequence[str], root: Path, output: Output, extra: Mapping[str, str]
 ) -> tuple[subprocess.Popen[bytes], int]:
     """The client in a session of its own, and the descriptor with its output."""
-    if not terminal:
+    if not output.terminal:
         process = subprocess.Popen(
             command,
             cwd=root,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if output.errors else None,
             env={**os.environ, **extra},
             start_new_session=True,
         )
@@ -224,20 +391,21 @@ def _end(process: subprocess.Popen[bytes]) -> int:
 def run(
     command: Sequence[str],
     root: Path,
-    output: ClaudeOutput | CodexOutput,
+    output: Output,
     changed: Callable[[], None],
     extra: Mapping[str, str],
 ) -> tuple[str, int | None]:
     """How the client ended, and its exit status.
 
-    ``changed`` is called after each new fact in ``output``, while the client
-    still runs. The outcome is ``exited``, ``released`` (stopped after it had
-    submitted), ``timeout`` (no session within the bound) or ``cancelled``.
-    `NotStarted` means that the client never ran.
+    ``changed`` is called while the client runs: after each new fact in
+    ``output``, and now and then while there is output without one. The outcome
+    is ``exited``, ``released`` (stopped after it had submitted), ``timeout``
+    (nothing accepted within the bound) or ``cancelled``. `NotStarted` means
+    that the client never ran.
     """
     with _signals() as stopped:
         try:
-            process, stream = _spawn(command, root, output.terminal, extra)
+            process, stream = _spawn(command, root, output, extra)
         except (OSError, subprocess.SubprocessError) as error:
             raise NotStarted(f"cannot start {command[0]}: {error}") from error
         try:
@@ -257,15 +425,15 @@ def run(
 def _follow(
     process: subprocess.Popen[bytes],
     stream: int,
-    output: ClaudeOutput | CodexOutput,
+    output: Output,
     changed: Callable[[], None],
     stopped: list[int],
 ) -> str:
-    began = time.monotonic()
-    named = exited = None
+    began = kept = time.monotonic()
+    accepted = exited = None
     outcome, kill_at = "exited", None
     pending, oversized = b"", False
-    known = (output.session_id, output.turn)
+    known = output.facts
     while True:
         readable = select.select([stream], [], [], POLL_SECONDS)[0]
         moment = time.monotonic()
@@ -285,12 +453,16 @@ def _follow(
             for line in lines:
                 if oversized:
                     oversized = False  # the rest of a dropped line
-                else:
-                    output.line(line)
+                    continue
+                output.line(line)
+                # A whole turn can arrive at once, and each step has its place.
+                if output.facts != known:
+                    known, kept = output.facts, moment
+                    changed()
             if len(pending) > MAX_LINE_BYTES:
                 pending, oversized = b"", True
-            if (output.session_id, output.turn) != known:
-                known = (output.session_id, output.turn)
+            if moment - kept >= HEARD_SECONDS:
+                kept = moment
                 changed()
         if process.poll() is not None:
             exited = exited or moment
@@ -298,17 +470,17 @@ def _follow(
             if not readable or moment - exited >= STOP_SECONDS:
                 return outcome
             continue
-        if output.session_id is not None:
-            named = named or moment
+        if output.accepted:
+            accepted = accepted or moment
         if kill_at is not None:
             if moment >= kill_at:
                 _signal(process, signal.SIGKILL)
             continue
         if stopped:
             outcome = "cancelled"
-        elif named is None and moment - began >= SUBMIT_SECONDS:
+        elif accepted is None and moment - began >= SUBMIT_SECONDS:
             outcome = "timeout"
-        elif output.terminal and named and moment - named >= RELEASE_SECONDS:
+        elif output.terminal and accepted and moment - accepted >= RELEASE_SECONDS:
             outcome = "released"
         else:
             continue

@@ -1,7 +1,7 @@
-"""Read the recorded pull request by number through gh.
+"""Read GitHub through the signed-in gh.
 
-Historical manifests supply the exact PR number. This adapter observes it
-without creating, changing, merging, pushing or deleting forge state.
+`pull_request` reads one by the exact number that a historical manifest holds.
+Nothing here creates, changes, merges, pushes or deletes forge state.
 """
 
 from __future__ import annotations
@@ -40,8 +40,10 @@ def _run(
     return completed.stdout
 
 
-def gh_json(arguments: Sequence[str], *, cwd: Path) -> Any:
-    output = _run(["gh", *arguments], cwd=cwd)
+def gh_json(
+    arguments: Sequence[str], *, cwd: Path, timeout: float = CALL_TIMEOUT_SECONDS
+) -> Any:
+    output = _run(["gh", *arguments], cwd=cwd, timeout=timeout)
     try:
         return json.loads(output) if output.strip() else None
     except json.JSONDecodeError as error:

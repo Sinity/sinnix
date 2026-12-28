@@ -7,10 +7,16 @@ import stat
 import subprocess
 import sys
 import time
-from types import SimpleNamespace
 
 import pytest
-from agentctl import cli, cloud_client, cloud_receipts, exits
+from agentctl import (
+    cli,
+    cloud_client,
+    cloud_observe,
+    cloud_receipts,
+    exits,
+)
+from agentctl.cloud import UNATTENDED
 from conftest import child_environment
 
 URL = "https://claude.ai/code/session_01AbC"
@@ -33,6 +39,8 @@ state = Path({state!r})
 words = sys.argv[1:]
 if words[-1] == "--help":
     print((state / "help").read_text())
+elif words == ["--version"]:
+    print((state / (Path(sys.argv[0]).name + "-version")).read_text())
 elif words == ["login", "status"]:
     pass
 elif words == ["auth", "status"]:
@@ -92,6 +100,8 @@ def checkout(tmp_path, project_root, config, monkeypatch):
         binary.write_text(CLIENT.format(python=sys.executable, state=str(tmp_path)))
         binary.chmod(0o755)
     (tmp_path / "help").write_text("--cloud")
+    (tmp_path / "codex-version").write_text("codex-cli 0.180.0")
+    (tmp_path / "claude-version").write_text("2.1.355 (Claude Code)")
     (tmp_path / "settings").write_text("Error: it says whether; pass --cloud")
     return project_root
 
@@ -135,8 +145,10 @@ def until(ready, seconds=20):
 
 def test_status_and_dry_run_do_not_launch(checkout, capsys, launches, tmp_path):
     assert cloud("status", "--json") == 0
+    can = {"cloud_flag": True, "follow_up": True, "signed_in": True}
     assert document(capsys) == {
-        p: {"cloud_flag": True, "signed_in": True} for p in ("codex", "claude")
+        "codex": {"version": "0.180.0", **can},
+        "claude": {"version": "2.1.355", **can},
     }
     assert (
         cloud("codex", "fixture", "--env", "env_1", "--brief", "private", "--dry-run")
@@ -188,7 +200,7 @@ print("Resume with: claude --teleport session_01AbC")
             [
                 "--cloud",
                 "Repository Test/project. Read its project instructions.\n"
-                "one $(touch leak)",
+                f"one $(touch leak)\n{UNATTENDED}",
                 *("--effort", "high", "--environment", "ccpool_1"),
                 *("--forward-home-settings", "false"),
             ]
@@ -425,7 +437,7 @@ def test_receipts_are_found_by_id_session_url_and_job(client, capsys, monkeypatc
     }
     assert cloud("list", "--provider", "codex") == 0
     text = capsys.readouterr().out
-    assert codex["id"] in text and claude["id"] not in text
+    assert codex["session_id"] in text and claude["session_id"] not in text
     assert cloud("list", "--repository", "test/other", "--json") == 0
     assert document(capsys)["receipts"] == []
     assert cloud("show", "session_unknown") == exits.EXIT_REFUSED
@@ -435,20 +447,15 @@ def test_observe_delegates_one_read_and_keeps_nothing(
     checkout, capsys, monkeypatch, launches, config
 ):
     thread = "01900000-0000-7000-8000-000000000001"
-    name = "agentctl.cloud_observe"
-    # None makes the import fail as it does before the reader is integrated.
-    monkeypatch.setitem(sys.modules, name, None)
-    assert cloud("observe", "codex", thread) == exits.EXIT_REFUSED
-    assert "not observed" in capsys.readouterr().err
     calls, state = [], "idle"
 
     def read(provider, session_id, *, cwd, timeout):
         calls.append((provider, session_id, str(cwd), timeout))
         if state == "broken":
-            raise RuntimeError("client missing")
+            raise OSError("no terminal")
         return {"session_id": session_id, "state": state}
 
-    monkeypatch.setitem(sys.modules, name, SimpleNamespace(observe=read))
+    monkeypatch.setattr(cloud_observe, "observe", read)
     assert cloud("observe", "codex", thread, "--json") == 0
     assert document(capsys) == {"session_id": thread, "state": "idle"}
     assert cloud("observe", "claude", URL + "?from=cli") == 0
@@ -460,6 +467,7 @@ def test_observe_delegates_one_read_and_keeps_nothing(
     assert cloud("observe", "codex", thread) == exits.EXIT_REFUSED
     state = "broken"
     assert cloud("observe", "codex", thread) == exits.EXIT_REFUSED
+    assert "not observed" in capsys.readouterr().err
     # A name could select another thread.
     assert cloud("observe", "codex", "latest") == exits.EXIT_REFUSED
     assert len(calls) == 4
@@ -517,7 +525,16 @@ def commit(checkout, name):
 
 
 BRANCH = "claude/named-later"
-TRACKING = {"result_branch", "result_before", "result_tracked_at", "updated_at"}
+TRACKING = {
+    *("result_branch", "result_before", "result_source", "result_tracked_at"),
+    *("updated_at", "revision"),
+}
+
+
+def stored(row):
+    """What the receipt itself holds, without what a reader adds to it."""
+    added = ("reused", "follow_ups", "evidence", "attention", "mark")
+    return {name: value for name, value in row.items() if name not in added}
 
 
 def test_track_attaches_a_branch_named_after_the_submission(
@@ -531,9 +548,10 @@ def test_track_attaches_a_branch_named_after_the_submission(
     assert (row["result_branch"], row["result_before"]) == (BRANCH, head)
     assert row["result_tracked_at"] and row["reused"] is False
     # What the launch recorded is not touched.
-    assert {k: v for k, v in row.items() if k not in TRACKING} == {
-        k: v for k, v in first.items() if k not in TRACKING
+    assert {k: v for k, v in stored(row).items() if k not in TRACKING} == {
+        k: v for k, v in stored(first).items() if k not in TRACKING
     }
+    assert row["result_source"] == "operator"
     assert cloud("check", first["id"], "--json") == 0
     assert document(capsys)["live"]["result_branch"]["changed"] is False
     later = commit(checkout, "two")
@@ -590,7 +608,7 @@ def test_track_refuses_what_it_cannot_confirm(
     before_lock(lambda: moved.append(commit(checkout, "two")))
     assert "nothing was attached" in refused(row["id"], BRANCH, "--head", head)
     assert cloud("show", row["id"], "--json") == 0
-    assert document(capsys) == {k: v for k, v in row.items() if k != "reused"}
+    assert stored(document(capsys)) == stored(row)
     before_lock(lambda: cloud("track", row["id"], "main", "--head", main))
     assert "already tracks main" in refused(row["id"], BRANCH, "--head", moved[0])
     assert cloud("show", row["id"], "--json") == 0
