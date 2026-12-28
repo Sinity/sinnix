@@ -86,6 +86,22 @@ def test_next_json_carries_item_metadata(rank_module, domain, store, capsys):
     assert payload["evidence"]["items"] == 2
 
 
+def test_next_on_a_scenario_names_the_command_for_one_difference(
+    rank_module, domain, store, capsys
+):
+    store.add_items([rank_module.Item(id=name, label=name) for name in ("a", "b")])
+    args = rank_module.build_parser().parse_args(["next", domain, "--json"])
+    assert args.func(args) == 0
+    plain = capsys.readouterr()
+    assert "instead" not in json.loads(plain.out) and not plain.err
+
+    (rank_module.domain_dir(domain) / "scenario.json").write_text("{}")
+    assert args.func(args) == 0
+    told = capsys.readouterr()
+    assert json.loads(told.out)["instead"] == f"sinnix rank scenario {domain} next"
+    assert f"sinnix rank scenario {domain} next" in told.err
+
+
 def test_desktop_runs_compare_in_its_own_app_scope(rank_module, monkeypatch):
     launched = []
     monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")

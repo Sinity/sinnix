@@ -405,7 +405,15 @@ def next_payload(domain: str, store: Store, grid: int, seed: int | None) -> dict
         "evidence": evidence_report(
             items, comparisons, result, stability, DEFAULT_STOP_AT
         ),
-    }
+    } | ({"instead": instead} if (instead := controlled(domain)) else {})
+
+
+def controlled(domain: str) -> str | None:
+    """The command that asks a scenario's own question. A set chosen here
+    differs in anything, so its answer says little about one dimension."""
+    if not (domain_dir(domain) / "scenario.json").exists():
+        return None
+    return f"sinnix rank scenario {domain} next"
 
 
 def cmd_next(args: argparse.Namespace) -> int:
@@ -419,6 +427,11 @@ def cmd_next(args: argparse.Namespace) -> int:
     if not require_items(args, store.load_items(), args.grid):
         return 1
     payload = next_payload(args.domain, store, args.grid, args.seed)
+    if instead := controlled(args.domain):
+        print(
+            f"{args.domain} is a scenario: `{instead}` asks about one difference",
+            file=sys.stderr,
+        )
     if args.json:
         print(json.dumps(payload, indent=2))
         return 0
@@ -522,9 +535,7 @@ def cmd_interpret(args: argparse.Namespace) -> int:
     store = Store(domain_dir(args.domain))
     about = [part.strip() for part in args.about.split(",") if part.strip()]
     try:
-        print(
-            readings.add(store, about, args.by, args.text, args.topic, args.replaces)
-        )
+        print(readings.add(store, about, args.by, args.text, args.topic, args.replaces))
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
@@ -698,7 +709,10 @@ def _parsers():
     )
     moved.add_argument("domain")
     moved.add_argument(
-        "--under", action="append", required=True, help="directory to search (repeatable)"
+        "--under",
+        action="append",
+        required=True,
+        help="directory to search (repeatable)",
     )
     moved.add_argument("--dry-run", action="store_true")
     moved.set_defaults(func=cmd_relocate)
@@ -760,7 +774,9 @@ def _parsers():
     meant.add_argument("--replaces", metavar="READING")
     meant.set_defaults(func=cmd_interpret)
 
-    held = sub.add_parser("readings", help="the interpretations now held, as JSON lines")
+    held = sub.add_parser(
+        "readings", help="the interpretations now held, as JSON lines"
+    )
     held.add_argument("domain")
     held.set_defaults(func=cmd_readings)
 
@@ -840,9 +856,15 @@ def main(argv: list[str] | None = None) -> int:
         # counted on the apps line, not the caller's.
         if shutil.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"):
             command = [
-                "systemd-run", "--user", "--scope", "--quiet", "--collect",
-                "--slice=app.slice", f"--unit=app-sinnix-compare-{os.getpid()}",
-                "--", *command,
+                "systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                "--collect",
+                "--slice=app.slice",
+                f"--unit=app-sinnix-compare-{os.getpid()}",
+                "--",
+                *command,
             ]
         os.execvp(command[0], command)
     parser, sub = _parsers()
