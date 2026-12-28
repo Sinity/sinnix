@@ -972,6 +972,8 @@ def cmd_relocate_batch(args: argparse.Namespace) -> int:
                 if not reused:
                     raise CatalogError(f"old address still exists: {old}")
             current = Path(destination)
+            # Follows a link: any address that reaches the object is recorded.
+            # Skwir's move refuses links, because it changes the entry itself.
             check_path_kind(current, asset["kind"])
             actual = identity(current)
             if not same_identity(row["before"], actual, asset["kind"]):

@@ -128,6 +128,15 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.dst.read_bytes(), b"occupied")
         self.assertEqual(self.src.read_bytes(), b"original")
 
+    def test_destination_linking_to_the_source_is_refused(self):
+        self.dst.symlink_to(self.src)
+        with self.assertRaises(FileExistsError):
+            self.q.decide(self.r, "Accept")
+        with self.assertRaises(FileExistsError):
+            rename(self.src, self.dst, identity(self.src.lstat()))
+        self.assertTrue(self.dst.is_symlink())
+        self.assertEqual(self.src.read_bytes(), b"original")
+
     def test_source_swapped_for_a_symlink(self):
         real = self.root / "elsewhere"
         self.src.rename(real)

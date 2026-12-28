@@ -139,6 +139,8 @@ def check_comparisons(r, locate):
 
 
 def rename(src, dst, stamp):
+    # Any entry at dst refuses, even a link to src: the move would destroy it.
+    # The file catalog accepts such a link, because it only records an address.
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.lstat().st_nlink != 1 or identity(src.lstat()) != stamp:
         raise ValueError(f"Changed: {src}")
