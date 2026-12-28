@@ -427,6 +427,10 @@ in
       "d ${config.services.sinex.session.stateDir}/tmp 2700 ${username} ${config.services.sinex.group} -"
       # Stash's SQLite database is rewritten in place; new files inherit No_COW.
       "h ${realmRoot}/state/stashbox - - - - +C"
+      # Btrfs reads 4 MiB around every miss in a mapped file. Lean maps its 4 GiB
+      # library and touches it at random, so those reads evicted pages other jobs
+      # needed and the host reread about 1 GB/s. 128 KiB is the kernel default.
+      "w /sys/fs/btrfs/9fb6081a-b6e0-46be-8312-1cf1bfe43579/bdi/read_ahead_kb - - - - 128"
     ];
 
     mounts = [
