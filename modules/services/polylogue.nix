@@ -4,10 +4,12 @@
   lib,
   inputs,
   config,
+  helpers,
   pkgs,
   ...
 }@args:
 let
+  scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   userName = config.sinnix.user.name;
 in
 mkServiceModule {
@@ -127,6 +129,25 @@ mkServiceModule {
             };
           };
         };
+
+      # The hold is silent by design, and whoever set it can die.
+      systemd.user = {
+        services.polylogue-start-held = {
+          description = "Say that a cutover left Polylogue switched off";
+          onFailure = [ "sinnix-unit-failure-notify@%n.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${
+              pkgs.python3.withPackages (_: [ scriptPkgs.sinnix-lib ])
+            }/bin/python3 ${../lib/polylogue/start-held.py} %S/polylogue/start-held %t/polylogue-start-held";
+          };
+        };
+        timers.polylogue-start-held = {
+          description = "Look for a start hold left behind";
+          wantedBy = [ "timers.target" ];
+          timerConfig.OnCalendar = "*:0/5";
+        };
+      };
 
       sinnix.runtime.units.polylogue-live = {
         unit = "polylogue-live.service";
