@@ -38,6 +38,8 @@ def _control(argv: list[str]) -> list[str] | None:
         argv = words
     if argv[:1] != ["agentctl"]:
         return None
+    if argv[1:2] == ["cloud"]:
+        return argv
     args = argv[1:]
     if args[:1] == ["agent"]:
         args = args[1:]

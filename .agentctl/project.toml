@@ -279,6 +279,12 @@ description = "Run one Codex worker in this checkout: codex-worker <effort> <pro
 exec = ["codex-worker"]
 arguments = "required"
 
+[operations.cloud]
+description = "Use an authenticated cloud CLI. Pass status, or codex|claude PROJECT --brief TEXT [--env ID] [--result-branch NAME]. Add --dry-run to check routing."
+exec = ["agentctl", "cloud"]
+arguments = "required"
+cache = "none"
+
 [operations.agy]
 description = "Run Antigravity with Gemini 4 Neon in this checkout. Pass one prompt as the final argument."
 exec = ["agy", "--model", "gemini-4-neon-high", "--output-format", "stream-json", "--print"]

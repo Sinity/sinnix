@@ -209,6 +209,9 @@ mkServiceModule {
           verify_agent_assignments.pool = "codex";
           codex.pool = "codex";
           agy.pool = "codex";
+          # Only the stream runs locally. A disconnected client may leave
+          # a live remote task, so never select it for disposable relief.
+          cloud.pool = "codex";
         }
         //
           lib.genAttrs

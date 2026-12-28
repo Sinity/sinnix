@@ -583,6 +583,59 @@ agentctl job start sinnix agy -- 'Review the last commit in this checkout.'
 
 AgentCTL retains the streamed JSON output and diagnostics with the job.
 
+### Hosted work
+
+Use `agentctl cloud status` for local sign-in and CLI capability checks.
+Run a task directly with `agentctl cloud codex PROJECT --brief TEXT`, or
+use the declared Sinnix operation to keep the stream and job ID after
+disconnecting. The gateway can use the same operation with `operations.run`.
+For example, check routing before submitting a brief.
+
+```sh
+agentctl cloud codex polylogue --dry-run
+agentctl job start sinnix cloud -- codex polylogue --effort high --brief 'Check the parser and push the focused fix' --result-branch codex/parser
+agentctl job start sinnix cloud -- claude sinex --brief 'Review the latest changes'
+agentctl cloud result polylogue codex/parser
+```
+
+Project IDs resolve from the project registry. An explicit checkout path
+also works. Use a GitHub origin and push the intended base before launch.
+The prompt names the repository. This does not synchronize a dirty local
+tree or provision a missing GitHub connection. The provider controls
+workspace creation, access and billing. Claude can fall back to bundling
+Git data when its GitHub app cannot clone the repository. Use a checkout
+suitable for the provider. Keep secrets out of job arguments.
+
+`--model` and `--effort` pass through to the CLI. Codex accepts a saved
+environment ID with `--env`. Claude's CLI accepts a self-hosted pool ID
+(`ccpool_…`) there. Pick a named Anthropic-hosted environment on the web.
+Without an ID the provider chooses. Polylogue and Sinex share the
+`polylogue-sinex-common` checkout and its `dev/cloud` setup.
+
+Claude normally returns on submission. Codex streams the turn. Either
+client can disconnect while the remote task continues. With
+`--result-branch`, the brief requests a push, and the job records the
+starting tip and checks again when the stream ends or submission fails.
+`cloud result` reads the exact remote ref later without fetching objects.
+A changed tip needs review. An unchanged or missing tip can mean work is
+still running. Check the hosted session before another submission. The
+non-disposable agent pool keeps these clients outside the compile turn.
+
+### Remote control
+
+ChatGPT Desktop (`app-chatgpt.service`) owns this workstation's Codex
+connection. Keep one owner per installation. A second
+`codex remote-control start` can report HTTP 409 while Desktop is online.
+Pair or disconnect in Desktop's remote settings. A running local CLI
+daemon alone establishes neither a phone pairing nor a live connection.
+
+Claude interactive sessions use their normal MCP profile and auto-connect
+preference. The standalone `claude remote-control` bridge accepts its own
+flags after the verb. Both that bridge and a leading `claude --cloud` use
+the native argument list. The separate web connectors reach the
+[authenticated workstation gateway](agent-gateway.md). Hosted jobs do
+not inherit the workstation's local MCP processes or credentials.
+
 ### Codex workers
 
 The `codex` operation launches one fresh [non-interactive Codex turn](https://developers.openai.com/codex/noninteractive)

@@ -212,7 +212,18 @@ let
         # captures. Its supported override is CLAUDE_CODE_TMPDIR; without it,
         # concurrent subagents accumulate under /tmp/claude-$UID and can
         # exhaust the workstation's bounded /tmp tmpfs.
-        ${mkClaudeScratchPrelude profile}${mkClaudeLaunchArgs mcpConfigName workspaceAccess}
+        ${mkClaudeScratchPrelude profile}
+        ${lib.optionalString (workspaceAccess && profile == "default") ''
+          # The standalone bridge rejects global --mcp-config. A hosted
+          # launch must not inherit workstation-only paths either. Keep
+          # --remote-control (interactive) on the normal MCP path.
+          case "''${1:-}" in
+            remote-control|--cloud|--cloud=*)
+              exec "''${writer[@]}" "$STATE/npm/bin/claude" "$@"
+              ;;
+          esac
+        ''}
+        ${mkClaudeLaunchArgs mcpConfigName workspaceAccess}
         exec "''${writer[@]}" "$STATE/npm/bin/claude" "''${claude_args[@]}" "$@"
       '';
       executable = true;

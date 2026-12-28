@@ -37,6 +37,7 @@ from . import (
     agents,
     assignments,
     build_output,
+    cloud,
     completion,
     job_commands,
     operator_view,
@@ -211,6 +212,7 @@ terminal; NO_COLOR=1 turns it off, FORCE_COLOR=1 forces it on.""",
     verbs = root.add_subparsers(dest="verb", required=True, title="commands")
 
     agents.register(verbs, _output_arguments)
+    cloud.register(verbs, _output_arguments)
     verbs.add_parser(
         "devloop",
         add_help=False,
@@ -777,6 +779,8 @@ def _dispatch(arguments: argparse.Namespace, config: Config, out: Output) -> int
             f"gate {receipt['commit']} {receipt['outcome']} task {receipt['task_id']} job {receipt['job_id']}",
         )
         return EXIT_OK if receipt["verified"] else EXIT_JOB_NOT_SUCCEEDED
+    if verb == "cloud":
+        return cloud.dispatch(arguments, config, out)
     if verb == "agent":
         return agents.dispatch(arguments, config, out)
     if verb == "project":

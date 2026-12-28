@@ -31,6 +31,9 @@ def test_group_follows_the_launched_program(argv: list[str], expected: str) -> N
     [
         ["agentctl", "start", "fixture", "worker", "--brief", "read a file"],
         ["agentctl", "agent", "identify"],
+        ["agentctl", "cloud", "codex", "fixture", "--brief", "review the change"],
+        ["agentctl", "cloud", "claude", "fixture", "--dry-run"],
+        ["agentctl", "cloud", "status"],
         ["agentctl", "ls"],
         ["agentctl", "job", "list", "--active"],
         ["agentctl", "job", "get", "42"],

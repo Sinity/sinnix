@@ -292,8 +292,12 @@ so resuming with `next_offset` also works when the log grows.
 `codex` or `pi`, other than the launcher's `--version`/`--help` helpers) in the
 independent `codex` pool. For clients missing the agents tools, send
 `["agentctl", "start", PROJECT, NAME, "--brief", BRIEF]` as an argument vector.
-AgentCTL owner start, ls, peek, identify and job list/get commands use the
-host executable in that independent pool without entering the project shell.
+AgentCTL owner start, ls, peek, identify, cloud and job list/get commands
+use the host executable in that independent pool without entering the
+project shell. For hosted work use `operations.run` on Sinnix with operation
+`cloud` and arguments such as `["codex", "polylogue", "--dry-run"]`.
+[Hosted work](agentctl.md#hosted-work) covers briefs and checking a remote
+result after a client disconnect.
 A single `bash -c` command quoted exactly as Python's `shlex.join` is equivalent.
 Keep status reads separate from scripts. Use `projects.context`, `jobs.get`
 and `jobs.list` during measurements. Compound shell commands and builds stay

@@ -349,6 +349,8 @@ in
           from agentctl.config import load_config, operation_pool
 
           config = load_config()
+          assert operation_pool(config, "sinnix", "cloud") == "codex"
+          assert ("sinnix", "cloud") not in config.turns
           for project in ("polylogue", "sinex", "polylogue_sinex_common"):
               landing = operation_pool(config, project, "land_queue")
               assert landing == "service" and config.pool_measurement[landing] == "independent", project
@@ -683,6 +685,22 @@ in
               [.hooks.SessionStart[].hooks[].command] | any(contains("sessionstart-context.sh"))
             ' ${etc."codex/hooks.json".source} >/dev/null
             ${claudeLaneWrapperChecks}
+            # Run the argument selection from the generated wrapper. Stand in
+            # for the private CLI without starting a session or running npm.
+            (
+              sed -n '/^export SINNIX_CLAUDE_PROFILE=/,$p' "$HOME/.local/bin/claude" > claude-launch
+              export STATE="$TMPDIR/state" CLAUDE_CODE_TMPDIR="$TMPDIR"
+              exec() { printf '%s\n' "$@"; exit 0; }
+              export -f exec
+              for command in remote-control --cloud; do
+                bash ./claude-launch "$command" "two words" > args
+                printf '%s\n' "$STATE/npm/bin/claude" "$command" "two words" > expected
+                cmp expected args
+              done
+              bash ./claude-launch --remote-control "two words" > args
+              grep -Fxq -- --strict-mcp-config args
+              grep -Fxq -- --remote-control args
+            )
             grep -Fq 'claude_args+=(--add-dir=' "$HOME/.local/bin/claude"
             grep -Fq '"$STATE/npm/bin/codex" "$@"' "$HOME/.local/bin/codex"
 

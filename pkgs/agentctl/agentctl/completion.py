@@ -191,6 +191,9 @@ def candidates(parser, words):
                 ["project", "operations"],
                 ["worktree", "clean"],
                 ["agent", "start"],
+                ["cloud", "claude"],
+                ["cloud", "result"],
+                ["cloud", "codex"],
                 ["job", "start"],
             )
         )

@@ -1,5 +1,6 @@
 {
   "model": "sonnet",
+  "remoteControlAtStartup": true,
   "effortLevel": "medium",
   "alwaysThinkingEnabled": true,
   "tui": "fullscreen",
