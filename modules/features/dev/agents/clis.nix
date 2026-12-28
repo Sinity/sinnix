@@ -208,7 +208,7 @@ mkFeatureModule {
             openai = {
               base_url = "http://127.0.0.1:${toString helpers.data.ports.stt.public}/v1";
               api_key = "sk-local";
-              model = "parakeet-tdt-0.6b-v3";
+              model = "parakeet-tdt-0.6b-ultra";
             };
           };
           # Points at the shared Kokoro-82M TTS hub (modules/services/kokoro.nix)

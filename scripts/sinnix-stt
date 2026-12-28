@@ -6,11 +6,12 @@
 
 """Speech to text, for a machine that listens all day.
 
-Engine: NVIDIA Parakeet TDT 0.6B v3 (int8 ONNX) through sherpa-onnx. This
-replaces whisper.cpp, which the operator retired -- the decision is recorded in
+Engine: Parakeet TDT 0.6B Ultra (Moondream's further training of NVIDIA's v3,
+int8 ONNX) through sherpa-onnx; docs/speech.md has the comparison. Parakeet
+replaced whisper.cpp, which the operator retired -- the decision is recorded in
 sinnix-mke and the reasons are measurable rather than fashionable:
 
-  * Quality. 6.32 WER against whisper base.en's far worse, across 25 European
+  * Quality. v3 had 6.32 WER against whisper base.en's far worse, across 25 European
     languages including Polish rather than English only.
   * No silence hallucination. whisper famously invents "Thank you." over a
     quiet room; a lane that records a silent flat all night would fill with
@@ -55,7 +56,9 @@ from sinnix_lib.ledger import append_jsonl, utc_ts
 SCHEMA = "sinnix.transcript/1"
 
 MODEL_ROOT = Path(os.environ.get("SINNIX_STT_MODEL_ROOT", "/realm/library/model/sherpa"))
-PARAKEET = MODEL_ROOT / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+PARAKEET = MODEL_ROOT / "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8"
+#: Written into every transcript, so text from different weights can be told apart.
+ENGINE = PARAKEET.name.removeprefix("sherpa-onnx-nemo-")
 SILERO = MODEL_ROOT / "silero_vad.onnx"
 SEGMENTATION = MODEL_ROOT / "sherpa-onnx-pyannote-segmentation-3-0" / "model.onnx"
 EMBEDDING = MODEL_ROOT / "nemo_en_titanet_small.onnx"
@@ -71,7 +74,7 @@ LEDGER = TRANSCRIPT_DIR / "transcribed.jsonl"
 THREADS = int(os.environ.get("SINNIX_STT_THREADS", "10"))
 
 HF = "https://huggingface.co/csukuangfj"
-PARAKEET_SOURCE = f"{HF}/{PARAKEET.name}/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78"
+PARAKEET_SOURCE = f"{HF}/{PARAKEET.name}/resolve/4b0343cafa24552cee726dedd0c36d7aaf97d87d"
 
 #: The model set, as (destination, url, SHA-256). Fetched rather than vendored
 #: in the Nix store: half a gigabyte of weights is not source, and sinnix
@@ -85,9 +88,9 @@ PARAKEET_SOURCE = f"{HF}/{PARAKEET.name}/resolve/2bda32ec70b097a55adaa07d9a71739
 MODEL_SET = [
     (PARAKEET / name, f"{PARAKEET_SOURCE}/{name}", digest)
     for name, digest in (
-        ("encoder.int8.onnx", "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247"),
-        ("decoder.int8.onnx", "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e"),
-        ("joiner.int8.onnx", "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3"),
+        ("encoder.int8.onnx", "11c856ea0e80397aeff33bdb14ff80e7adf67d331da1797626a9c57b16aa1250"),
+        ("decoder.int8.onnx", "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922"),
+        ("joiner.int8.onnx", "8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2"),
         ("tokens.txt", "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"),
     )
 ] + [
@@ -275,7 +278,7 @@ def _record(job: dict, rtf: float | None) -> dict:
     return {
         "schema": SCHEMA,
         "file": path.name,
-        "engine": "parakeet-tdt-0.6b-v3-int8",
+        "engine": ENGINE,
         "audio_seconds": round(audio_seconds, 3),
         "speech_seconds": speech_seconds,
         "segments": segments,
@@ -848,7 +851,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
             if not self._request_allowed():
                 return
             if self.path.rstrip("/") in ("/health", ""):
-                self._json(HTTPStatus.OK, {"ok": True, "engine": "parakeet-tdt-0.6b-v3-int8"})
+                self._json(HTTPStatus.OK, {"ok": True, "engine": ENGINE})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "no such route"})
 
