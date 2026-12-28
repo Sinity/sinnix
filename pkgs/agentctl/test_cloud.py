@@ -1,16 +1,61 @@
-"""Exercise cloud routing with real Git refs and inert provider binaries."""
+"""Exercise hosted submissions with real Git refs and inert provider clients."""
 
 import json
 import os
+import signal
+import stat
 import subprocess
+import sys
+import time
 
 import pytest
-from agentctl import cli, exits
+from agentctl import cli, cloud_client, cloud_receipts, exits
+from conftest import child_environment
+
+URL = "https://claude.ai/code/session_01AbC"
+CREATED = f"""
+print("Created cloud session: like https://claude.ai/code/session_other")
+print("View: {URL}?from=cli&m=0")
+print("Resume with: claude --teleport session_01AbC")
+"""
+THREAD = """
+import json
+def event(**fields): print(json.dumps(fields), flush=True)
+event(type="thread.started", thread_id="019a-thread")
+event(type="turn.started")
+"""
+
+CLIENT = """#!{python}
+import os, subprocess, sys, time
+from pathlib import Path
+state = Path({state!r})
+words = sys.argv[1:]
+if words[-1] == "--help":
+    print((state / "help").read_text())
+elif words == ["login", "status"]:
+    pass
+elif words == ["auth", "status"]:
+    print('{{"loggedIn": true, "email": "private"}}')
+else:
+    with (state / "launches").open("a") as log:
+        log.write(repr(words) + chr(10))
+    exec((state / "client.py").read_text())
+"""
 
 
 @pytest.fixture
 def checkout(tmp_path, project_root, config, monkeypatch):
-    monkeypatch.setattr(cli, "load_config", lambda _: config)
+    monkeypatch.delenv("AGENTCTL_JOB_ID", raising=False)
+    config_file = tmp_path / "agentctl.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "state_dir": str(config.state_dir),
+                "project_roots": [str(project_root)],
+            }
+        )
+    )
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(config_file))
 
     def git(*args):
         subprocess.run(
@@ -29,35 +74,63 @@ def checkout(tmp_path, project_root, config, monkeypatch):
         "fixture",
     )
     git("remote", "add", "origin", "git@github.com:Test/project.git")
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    # The fixture answers as its own GitHub remote for ls-remote.
+    ssh = tmp_path / "fake-ssh"
+    ssh.write_text(f"#!/bin/sh\nexec git upload-pack '{project_root}'\n")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("GIT_SSH", str(ssh))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    monkeypatch.setenv("PATH", str(commands) + os.pathsep + os.environ["PATH"])
     for name in ("claude", "codex"):
-        binary = tmp_path / name
-        binary.write_text("""#!/bin/sh
-set -eu
-case "$*" in
-  *--help) echo --cloud; exit 0 ;;
-  'login status') exit 0 ;;
-  'auth status') echo '{"loggedIn":true,"email":"private"}'; exit 0 ;;
-esac
-test ! -e sent
-printf '%s\\n' "$@" >sent
-if [ "$1" = exec ]; then
-    git update-ref refs/heads/result HEAD
-    echo 'Cloud stream ended' >&2
-    exit 1
-fi
-""")
+        binary = commands / name
+        binary.write_text(CLIENT.format(python=sys.executable, state=str(tmp_path)))
         binary.chmod(0o755)
+    (tmp_path / "help").write_text("--cloud")
     return project_root
+
+
+@pytest.fixture
+def client(checkout, tmp_path):
+    """Set what the provider's client does once it is asked to submit."""
+
+    def behave(body):
+        (tmp_path / "client.py").write_text(body)
+
+    return behave
+
+
+@pytest.fixture
+def launches(tmp_path):
+    path = tmp_path / "launches"
+    return lambda: path.read_text().splitlines() if path.exists() else []
 
 
 def cloud(*argv):
     return cli.main(["cloud", *argv])
 
 
-def test_status_and_dry_run_do_not_launch(checkout, capsys):
+def document(capsys):
+    return json.loads(capsys.readouterr().out)
+
+
+def submit(capsys, provider, *argv, brief="secret task"):
+    code = cloud(provider, "fixture", "--brief", brief, *argv)
+    return code, document(capsys)
+
+
+def until(ready, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not (value := ready()):
+        assert time.monotonic() < deadline, "condition not reached"
+        time.sleep(0.02)
+    return value
+
+
+def test_status_and_dry_run_do_not_launch(checkout, capsys, launches, tmp_path):
     assert cloud("status", "--json") == 0
-    assert json.loads(capsys.readouterr().out) == {
+    assert document(capsys) == {
         p: {"cloud_flag": True, "signed_in": True} for p in ("codex", "claude")
     }
     assert (
@@ -67,89 +140,391 @@ def test_status_and_dry_run_do_not_launch(checkout, capsys):
     plan = capsys.readouterr().out
     assert "private" not in plan
     assert json.loads(plan)["repository"] == "Test/project"
-    assert not (checkout / "sent").exists()
+    # An older client without the flag must not get the task as a local prompt.
+    (tmp_path / "help").write_text("--json")
+    assert cloud("status") == exits.EXIT_REFUSED
+    assert "--cloud: no" in capsys.readouterr().out
+    assert cloud("codex", "fixture", "--brief", "check") == exits.EXIT_REFUSED
+    assert "no --cloud" in capsys.readouterr().err
+    assert launches() == []
 
 
-def test_claude_takes_pool_id_and_one_literal_prompt(checkout):
+def test_claude_submits_from_its_own_terminal(
+    checkout, client, capsys, config, launches
+):
+    client(
+        """
+assert all(os.isatty(fd) for fd in (0, 1, 2)), "no terminal"
+os.close(os.open("/dev/tty", os.O_RDWR))
+assert os.getsid(0) == os.getpid() and os.tcgetpgrp(0) == os.getpgrp()
+print("\\x1b[2K\\x1b[36mCreated\\x1b[1Ccloud\\x1b[1Csession:\\x1b[0m private title")
+print("View: \\x1b]8;;https://x.test\\x07"
+      "https://claude.ai/code/session_01AbC?from=cli&m=0\\x1b]8;;\\x07")
+print("Resume with: claude --teleport session_01AbC")
+"""
+    )
     assert (
         cloud("claude", str(checkout), "--env", "hosted-name", "--brief", "no")
         == exits.EXIT_REFUSED
     )
-    assert (
-        cloud(
-            "claude",
-            str(checkout),
-            "--env",
-            "ccpool_1",
-            "--brief",
-            "one $(touch leak)",
-            "--effort",
-            "high",
-        )
-        == 0
+    assert launches() == []
+    capsys.readouterr()
+    code = cloud(
+        "claude",
+        str(checkout),
+        *("--env", "ccpool_1", "--effort", "high"),
+        *("--brief", "one $(touch leak)", "--json"),
     )
-    assert (checkout / "sent").read_text().splitlines() == [
-        "--cloud",
-        "Repository Test/project. Read its project instructions.",
-        "one $(touch leak)",
-        "--effort",
-        "high",
-        "--environment",
-        "ccpool_1",
+    captured = capsys.readouterr()
+    row = json.loads(captured.out)
+    assert code == 0, captured.err
+    assert launches() == [
+        repr(
+            [
+                "--cloud",
+                "Repository Test/project. Read its project instructions.\n"
+                "one $(touch leak)",
+                *("--effort", "high", "--environment", "ccpool_1"),
+            ]
+        )
     ]
     assert not (checkout / "leak").exists()
+    assert (row["submission"], row["session_id"]) == ("submitted", "session_01AbC")
+    # The client left after submission. That says nothing about the remote turn.
+    assert row["turn"]["state"] == "unobserved"
+    assert row["native"]["url"] == URL
+    head = subprocess.check_output(
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert row["base"] == {
+        "branch": "main",
+        "commit": head,
+        "remote_commit": head,
+        "remote_observed": True,
+    }
+    assert "private title" in captured.err
+    directory = config.state_dir / "cloud"
+    stored = (directory / f"{row['id']}.json").read_text()
+    assert "private title" not in stored and "touch leak" not in stored
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE((directory / f"{row['id']}.json").stat().st_mode) == 0o600
 
 
-def test_lost_stream_checks_exact_remote_and_never_resubmits(
-    checkout, capsys, monkeypatch
+@pytest.mark.parametrize(
+    "body",
+    [
+        "raise SystemExit(1)",
+        # Another session in a title or a message is not this one.
+        f"print('View: {URL}')\nprint('Created cloud session: {URL}')",
+        # A name cut short by a crash would point at no session, or another one.
+        f"print('Created cloud session: x')\nprint('View: {URL}', end='')",
+        CREATED + "print('View: https://claude.ai/code/session_02')",
+    ],
+)
+def test_claude_without_one_clear_session_is_uncertain_and_not_repeated(
+    client, capsys, launches, body
 ):
-    # Use the fixture as its own read-only remote for ls-remote.
-    ssh = checkout / "fake-ssh"
-    ssh.write_text("#!/bin/sh\nexec git upload-pack .\n")
-    ssh.chmod(0o755)
-    monkeypatch.setenv("GIT_SSH", str(ssh))
-    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    client(body)
+    code, row = submit(capsys, "claude", "--key", "k")
+    assert code == exits.EXIT_SUBSTRATE
+    assert (row["submission"], row["session_id"]) == ("uncertain", None)
+    client(CREATED)
+    code, again = submit(capsys, "claude", "--key", "k")
+    assert (code, again["reused"]) == (exits.EXIT_SUBSTRATE, True)
+    assert again["submission"] == "uncertain"
+    assert len(launches()) == 1
+    # The operator decides to submit again by naming a new request.
+    code, new = submit(capsys, "claude", "--key", "k2")
+    assert (code, new["session_id"]) == (0, "session_01AbC")
+    # A key stands for one task.
+    assert (
+        cloud("claude", "fixture", "--brief", "other", "--key", "k2")
+        == exits.EXIT_REFUSED
+    )
+    assert len(launches()) == 2
+
+
+def test_a_claude_dialog_is_never_answered(
+    client, capsys, tmp_path, monkeypatch, launches
+):
+    monkeypatch.setattr(cloud_client, "SUBMIT_SECONDS", 1.0)
+    client(
+        """
+print("Upload this repository? (y/n)")
+answer = sys.stdin.readline()
+(state / "answered").write_text(answer)
+"""
+    )
+    assert cloud("claude", "fixture", "--brief", "check") == exits.EXIT_SUBSTRATE
+    captured = capsys.readouterr()
+    row = json.loads(captured.out)
+    assert (row["submission"], row["client"]["outcome"]) == ("uncertain", "timeout")
+    assert "Upload this repository?" in captured.err
+    assert not (tmp_path / "answered").exists()
+    assert len(launches()) == 1
+
+
+def test_a_claude_client_that_stays_open_is_released(client, capsys, monkeypatch):
+    monkeypatch.setattr(cloud_client, "RELEASE_SECONDS", 0.2)
+    monkeypatch.setattr(cloud_client, "STOP_SECONDS", 0.5)
+    client(
+        "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
+        + CREATED
+        + "while True: print('attached', flush=True); time.sleep(0.01)"
+    )
+    code, row = submit(capsys, "claude")
+    assert code == 0
+    assert (row["submission"], row["client"]["outcome"]) == ("submitted", "released")
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "turn"),
+    [
+        ('event(type="turn.completed")', 0, "completed"),
+        ('event(type="turn.failed", error={"message": "no"}); sys.exit(1)', 3, None),
+        ("print('Cloud stream ended', file=sys.stderr); sys.exit(1)", 3, "lost"),
+        (
+            'event(type="turn.failed", error={"message": "Cloud stream ended."})\n'
+            "sys.exit(1)",
+            3,
+            "lost",
+        ),
+        # A clean exit without a turn event proves no result either.
+        ("print('not json'); print('[]')", 3, "lost"),
+        # The last turn counts.
+        ('event(type="turn.completed"); event(type="turn.started")', 3, "lost"),
+    ],
+)
+def test_codex_records_the_turn_it_saw(client, capsys, launches, body, code, turn):
+    client(THREAD + body)
+    seen, row = submit(capsys, "codex", "--env", "env_1", "--model", "example")
+    assert seen == code
+    assert (row["submission"], row["session_id"]) == ("submitted", "019a-thread")
+    expected = {"lost": "disconnected", None: "failed"}.get(turn, turn)
+    assert row["turn"]["state"] == expected
+    assert launches()[0].startswith(
+        "['exec', '--cloud', '--json', '--model', 'example', '--env', 'env_1', "
+    )
+
+
+def test_only_a_client_that_cannot_have_submitted_is_retried(
+    checkout, client, capsys, launches, tmp_path
+):
+    client("print('unexpected argument', file=sys.stderr); sys.exit(2)")
+    code, row = submit(capsys, "codex", "--key", "k")
+    assert (code, row["submission"]) == (exits.EXIT_SUBSTRATE, "rejected")
+    binary = tmp_path / "commands" / "codex"
+    text = binary.read_text()
+    binary.write_text("#!/nonexistent/interpreter\n")
+    code, row = submit(capsys, "codex", "--key", "k")
+    assert (row["submission"], row["reused"]) == ("rejected", False)
+    binary.write_text(text)
+    client("sys.exit(1)")
+    code, row = submit(capsys, "codex", "--key", "k")
+    assert (row["submission"], row["reused"]) == ("uncertain", False)
+    code, row = submit(capsys, "codex", "--key", "k")
+    assert (row["submission"], row["reused"]) == ("uncertain", True)
+    assert len(launches()) == 2
+
+
+def test_result_branch_is_checked_without_the_checkout(
+    checkout, client, capsys, monkeypatch, tmp_path
+):
+    def ref(*argv):
+        subprocess.run(
+            ["git", "-C", str(checkout), "update-ref", *argv], check=True, env=None
+        )
+
     assert (
         cloud("codex", "fixture", "--brief", "check", "--result-branch", "bad*")
         == exits.EXIT_REFUSED
     )
-    assert not (checkout / "sent").exists()
     assert cloud("result", "fixture", "result") == exits.EXIT_REFUSED
-    assert (
-        cloud(
-            "codex",
-            "fixture",
-            "--brief",
-            "check",
-            "--env",
-            "env_1",
-            "--model",
-            "example",
-            "--result-branch",
-            "result",
-        )
-        == exits.EXIT_SUBSTRATE
-    )
-    err = capsys.readouterr().err
-    assert (
-        "before: absent" in err and "(changed)" in err and "before resubmitting" in err
-    )
-    assert (checkout / "sent").read_text().splitlines()[:6] == [
-        "exec",
-        "--cloud",
-        "--model",
-        "example",
-        "--env",
-        "env_1",
-    ]
+    capsys.readouterr()
+    client(THREAD + "sys.exit(1)")
+    code, row = submit(capsys, "codex", "--result-branch", "result")
+    assert code == exits.EXIT_SUBSTRATE
+    assert row["result_before"] is None
+    assert row["delivery"]["changed"] is False
+    ref("refs/heads/result", "HEAD")
     assert cloud("result", "fixture", "result", "--json") == 0
-    assert json.loads(capsys.readouterr().out)["head"]
+    head = document(capsys)["head"]
+    # The worktree a task was sent from is often gone by the time it delivers.
+    moved = tmp_path / "remote-only"
+    checkout.rename(moved)
+    ssh = tmp_path / "fake-ssh"
+    ssh.write_text(ssh.read_text().replace(str(checkout), str(moved)))
+    checkout = moved
+    assert cloud("show", "019a-thread", "--json") == 0
+    assert document(capsys)["delivery"]["head"] is None
+    assert cloud("check", row["id"], "--json") == 0
+    seen = document(capsys)
+    assert seen["live"]["result_branch"]["head"] == head
+    assert seen["live"]["session"] == "not observed"
+    # A push is a delivery, not the end of the remote turn.
+    assert seen["recorded"]["turn"]["state"] == "disconnected"
+    ref("-d", "refs/heads/result")
+    assert cloud("check", row["id"]) == 0
+    assert "changed, then deleted" in capsys.readouterr().out
+    assert cloud("show", row["id"], "--json") == 0
+    assert document(capsys)["delivered"]["head"] == head
 
 
-def test_local_only_origin_never_triggers_a_bundle(checkout):
+def test_receipts_are_found_by_id_session_url_and_job(client, capsys, monkeypatch):
+    client(CREATED)
+    monkeypatch.setenv("AGENTCTL_JOB_ID", "cloud-job")
+    _, claude = submit(capsys, "claude")
+    client(THREAD + 'event(type="turn.completed")')
+    monkeypatch.delenv("AGENTCTL_JOB_ID")
+    _, codex = submit(capsys, "codex")
+    for selector in (claude["id"], "session_01AbC", URL + "?from=cli", "cloud-job"):
+        assert cloud("show", selector, "--json") == 0
+        assert document(capsys)["id"] == claude["id"]
+    assert cloud("list", "--json") == 0
+    assert {row["id"] for row in document(capsys)["receipts"]} == {
+        claude["id"],
+        codex["id"],
+    }
+    assert cloud("list", "--provider", "codex") == 0
+    text = capsys.readouterr().out
+    assert codex["id"] in text and claude["id"] not in text
+    assert cloud("list", "--repository", "test/other", "--json") == 0
+    assert document(capsys)["receipts"] == []
+    assert cloud("show", "session_unknown") == exits.EXIT_REFUSED
+
+
+def test_a_retried_job_does_not_submit_twice(client, capsys, monkeypatch, launches):
+    client(CREATED)
+    monkeypatch.setenv("AGENTCTL_JOB_ID", "job-1")
+    _, first = submit(capsys, "claude")
+    code, retry = submit(capsys, "claude")
+    assert (code, retry["id"], retry["reused"]) == (0, first["id"], True)
+    # Another task of the same job, and the same task in another job, are new.
+    assert submit(capsys, "claude", brief="other")[1]["reused"] is False
+    monkeypatch.setenv("AGENTCTL_JOB_ID", "job-2")
+    assert submit(capsys, "claude")[1]["reused"] is False
+    assert len(launches()) == 3
+
+
+def test_an_unreadable_receipt_blocks_the_submission(client, capsys, config, launches):
+    client(CREATED)
+    _, row = submit(capsys, "claude", "--key", "k")
+    (config.state_dir / "cloud" / f"{row['id']}.json").write_text("{")
+    assert (
+        cloud("claude", "fixture", "--brief", "secret task", "--key", "k")
+        == exits.EXIT_REFUSED
+    )
+    assert cloud("list", "--json") == exits.EXIT_REFUSED
+    assert len(json.loads(capsys.readouterr().out)["unreadable"]) == 1
+    assert len(launches()) == 1
+
+
+def test_a_full_disk_stops_a_submission_but_not_a_running_client(
+    client, capsys, monkeypatch, launches
+):
+    client(CREATED)
+    save, calls = cloud_receipts.save, []
+
+    def limited(config, record):
+        calls.append(record)
+        if len(calls) != working:
+            raise OSError(28, "No space left on device")
+        save(config, record)
+
+    monkeypatch.setattr(cloud_receipts, "save", limited)
+    working = 0
+    assert cloud("claude", "fixture", "--brief", "check") == exits.EXIT_REFUSED
+    assert launches() == []
+    capsys.readouterr()
+    calls, working = [], 1
+    assert cloud("claude", "fixture", "--brief", "check") == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["session_id"] == "session_01AbC"
+    assert "Receipt not saved" in captured.err and "session_01AbC" in captured.err
+
+
+def start(*argv):
+    return subprocess.Popen(
+        [sys.executable, "-m", "agentctl.cli", "cloud", *argv, "--brief", "check"],
+        env=child_environment(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL,
+        text=True,
+    )
+
+
+STREAMING = THREAD + '(state / "client-pid").write_text(str(os.getpid()))\n'
+
+
+def recorded(capsys):
+    assert cloud("list", "--json") == 0
+    return document(capsys)["receipts"]
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_a_stop_ends_the_client_and_keeps_the_session(client, capsys, tmp_path):
+    client(STREAMING + "time.sleep(60)")
+    launcher = start("codex", "fixture", "--key", "k", "--result-branch", "result")
+    row = until(lambda: next((r for r in recorded(capsys) if r["session_id"]), None))
+    assert (row["launcher"], row["client"]["outcome"]) == ("running", None)
+    # The same request joins the running one.
+    code, joined = submit(
+        capsys, "codex", "--key", "k", "--result-branch", "result", brief="check"
+    )
+    assert (code, joined["reused"], joined["launcher"]) == (0, True, "running")
+    launcher.send_signal(signal.SIGTERM)
+    out, _ = launcher.communicate(timeout=30)
+    assert launcher.returncode == exits.EXIT_SUBSTRATE
+    row = json.loads(out)
+    assert row["client"]["outcome"] == "cancelled"
+    assert (row["submission"], row["turn"]["state"]) == ("submitted", "disconnected")
+    assert not alive(int((tmp_path / "client-pid").read_text()))
+
+
+def test_a_killed_launcher_leaves_a_receipt_that_stops_a_repeat(
+    client, capsys, tmp_path, launches
+):
+    client("(state / 'client-pid').write_text(str(os.getpid()))\ntime.sleep(60)")
+    launcher = start("codex", "fixture", "--key", "k")
+    pid = int(until(lambda: _read(tmp_path / "client-pid")))
+    launcher.kill()
+    launcher.communicate(timeout=30)
+    os.kill(pid, signal.SIGKILL)
+    (row,) = recorded(capsys)
+    assert (row["submission"], row["client"]["outcome"]) == ("uncertain", "lost")
+    code, again = submit(capsys, "codex", "--key", "k", brief="check")
+    assert (code, again["reused"]) == (exits.EXIT_SUBSTRATE, True)
+    assert again["submission"] == "uncertain"
+    assert len(launches()) == 1
+
+
+def _read(path):
+    return path.read_text() if path.exists() else ""
+
+
+def test_concurrent_identical_requests_submit_once(client, launches):
+    client("time.sleep(3)\n" + CREATED)
+    running = [start("claude", "fixture", "--key", "k") for _ in range(4)]
+    rows = [json.loads(one.communicate(timeout=60)[0]) for one in running]
+    assert [one.returncode for one in running] == [0] * 4
+    assert len({row["id"] for row in rows}) == 1
+    assert sorted(row["reused"] for row in rows) == [False, True, True, True]
+    assert len(launches()) == 1
+
+
+def test_local_only_origin_never_triggers_a_bundle(checkout, launches):
     subprocess.run(
         ["git", "-C", str(checkout), "remote", "set-url", "origin", "../private"],
         check=True,
     )
     assert cloud("claude", "fixture", "--brief", "check") == exits.EXIT_REFUSED
-    assert not (checkout / "sent").exists()
+    assert launches() == []
