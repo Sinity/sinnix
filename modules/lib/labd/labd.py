@@ -18,7 +18,11 @@ BIN = SW / "bin"
 PRODUCTS = {"polylogue": "polylogue", "sinex": "sinexd"}
 ARCHIVE = Path("data/polylogue/archive")
 SCRATCH = Path("data/polylogue/scratch")
+INDEX = Path("data/polylogue/index")
 CONFIG = json.loads(Path(sys.argv[1]).read_text())
+# A snapshot stays on the filesystem of its source, so every volume has a cut
+# directory. ROOT, one of them, also holds the links and the receipts.
+ROOTS = {Path(volume): Path(root) for volume, root in CONFIG["roots"].items()}
 ROOT = Path(CONFIG["root"])
 OWNER = pwd.getpwnam(CONFIG["user"])
 SELF = [sys.executable, "-I", str(Path(__file__).resolve()), sys.argv[1]]
@@ -34,7 +38,45 @@ def subvolume(*args):
     sp.run(["btrfs", "-q", "subvolume", *args], check=True)
 
 
-def cut(dest, product, readonly=False, source=None, prefix=""):
+def usable(root):
+    root.mkdir(exist_ok=True)
+    require(
+        root.resolve() == root
+        and root.stat().st_uid == 0
+        and root.stat().st_mode & 0o077 == 0,
+        f"unsafe lab directory: {root}",
+    )
+    return root
+
+
+def root_for(path):
+    """The cut directory on the volume that holds PATH."""
+    volumes = [volume for volume in ROOTS if path.is_relative_to(volume)]
+    require(volumes, f"no cut directory is declared for the volume of {path}")
+    return usable(ROOTS[max(volumes, key=lambda volume: len(volume.parts))])
+
+
+def place(token, name):
+    """Where one part of a cut lies, or None when the cut has no such part."""
+    found = [root / token / name for root in ROOTS.values()]
+    return next((part for part in found if part.exists()), None)
+
+
+def parts_of(product, source, readonly):
+    """The subvolumes of one product, in the order in which they are cut."""
+    # Cut the index first. The archive may be ahead of it, never behind.
+    parts = [(product, source)]
+    if product == "polylogue":
+        if (source / INDEX).is_symlink():
+            parts.append(("index", (source / INDEX).resolve(strict=True)))
+        parts.append(("archive", source / ARCHIVE))
+        # The reader empties scratch on open. Only rollback preserves it.
+        if readonly:
+            parts.append(("scratch", source / SCRATCH))
+    return parts
+
+
+def cut(token, product, readonly=False, source=None, prefix=""):
     source = source or Path(CONFIG[product])
     if product == "sinex":
         pg = source / "postgresql"
@@ -46,26 +88,26 @@ def cut(dest, product, readonly=False, source=None, prefix=""):
                 and part.stat().st_dev == source.stat().st_dev,
                 f"external PostgreSQL storage: {part}",
             )
-    # Cut the index first. The archive may be ahead of it, never behind.
-    parts = [(prefix + product, source)]
-    if product == "polylogue":
-        parts.append((prefix + "archive", source / ARCHIVE))
-        # The reader empties scratch on open. Only rollback preserves it.
-        if readonly:
-            parts.append(("scratch", source / SCRATCH))
-    for name, path in parts:
+    for name, path in parts_of(product, source, readonly):
         require(
             path.resolve(strict=True) == path and path.stat().st_ino == 256,
             f"expected a subvolume: {path}",
         )
-        subvolume("snapshot", *(["-r"] if readonly else []), path, dest / name)
+        dest = root_for(path) / token
+        dest.mkdir(exist_ok=True)
+        subvolume(
+            "snapshot", *(["-r"] if readonly else []), path, dest / (prefix + name)
+        )
 
 
-def remove(directory):
-    if directory.exists():
+def remove(token):
+    for directory in [root / token for root in ROOTS.values()]:
+        if not directory.exists():
+            continue
         for part in directory.iterdir():
             require(
-                part.name.removeprefix("new-") in (*PRODUCTS, "archive", "scratch"),
+                part.name.removeprefix("new-")
+                in (*PRODUCTS, "index", "archive", "scratch"),
                 "unexpected lab entry",
             )
             subvolume("delete", "-R", part)
@@ -73,21 +115,22 @@ def remove(directory):
 
 
 def snapshot():
-    dest = ROOT / ("cut-" + uuid.uuid4().hex)
-    dest.mkdir()
+    token = "cut-" + uuid.uuid4().hex
+    (ROOT / token).mkdir()
     try:
         for product in PRODUCTS:
-            cut(dest, product, True)
+            cut(token, product, True)
     except BaseException:
-        remove(dest)
+        remove(token)
         raise
-    print(dest.name)
+    print(token)
 
 
 def publish_cut(token, *, awaiting_upgrade=False):
     require(re.fullmatch("cut-[a-f0-9]{32}", token), "invalid cut")
     for name in (*PRODUCTS, "archive", "scratch"):
-        require((ROOT / token / name).stat().st_ino == 256, "incomplete cut")
+        part = place(token, name)
+        require(part and part.stat().st_ino == 256, "incomplete cut")
     rotate(token, awaiting_upgrade)
 
 
@@ -107,9 +150,25 @@ def rotate(token, awaiting_upgrade):
         return
     pending.replace(ROOT / "rollback")
     upgrade.unlink(missing_ok=True)
-    for old in ROOT.glob("cut-*"):
-        if old.name != token:
+    for old in {old.name for root in ROOTS.values() for old in root.glob("cut-*")}:
+        if old != token:
             remove(old)
+
+
+def expire_index(hours):
+    """Drop the index from older cuts; it can be built again from the archive.
+
+    A live index that is refilled shares ever less with its cut, which could
+    then hold as much space as the whole index.
+    """
+    for old in {old for root in ROOTS.values() for old in root.glob("cut-*")}:
+        # Adding the last part set this time; cutting takes seconds.
+        if time.time() - old.stat().st_mtime < hours * 3600:
+            continue
+        part = place(old.name, "index") or place(old.name, "polylogue")
+        if part and part.parent == old:
+            subvolume("delete", "-R", part)
+            print(f"{old.name}: dropped {part.name}", flush=True)
 
 
 def mapped(path):
@@ -130,28 +189,35 @@ def mapped(path):
     require(path.stat().st_uid == OWNER.pw_uid, "idmapped mount failed")
 
 
-def polylogue_mounts(dest, prefix, lab):
-    state = dest / (prefix + "polylogue")
+def polylogue_mounts(token, prefix, lab):
+    state = place(token, prefix + "polylogue")
     scratch = Path(tempfile.mkdtemp(dir=state))
     os.chown(scratch, OWNER.pw_uid, OWNER.pw_gid)
+    index = place(token, prefix + "index")
+    mounts = []
+    if index:
+        # The copied link still names the live index. Show the cut instead.
+        (state / INDEX).unlink()
+        (state / INDEX).mkdir()
+        mounts = ["--bind", index, f"{lab}/{INDEX}"]
     return [
         *("--bind", state / "data", lab + "/data"),
-        *("--bind", dest / (prefix + "archive"), f"{lab}/{ARCHIVE}"),
+        *mounts,
+        *("--bind", place(token, prefix + "archive"), f"{lab}/{ARCHIVE}"),
         *("--bind", scratch, f"{lab}/{SCRATCH}"),
     ]
 
 
-def serve(dest, product, client_pid, cwd, beside, *command):
+def serve(token, product, client_pid, cwd, beside, *command):
     # The client stays in the submitting job's cgroup. Losing it also
     # terminates this unit, including when the whole job gets SIGKILL.
     client = os.pidfd_open(int(client_pid))
-    dest.mkdir()
-    cut(dest, product)
+    cut(token, product)
     # A second Polylogue state to show under /lab/new, or "-".
     beside = None if beside == "-" else Path(beside)
     if beside:
-        cut(dest, product, source=beside, prefix="new-")
-    state = dest / product
+        cut(token, product, source=beside, prefix="new-")
+    state = place(token, product)
     # Use the disposable snapshot's lifetime. Creating another subvolume
     # would wait for a filesystem transaction before the client can start.
     work = Path(tempfile.mkdtemp(dir=state))
@@ -193,9 +259,9 @@ def serve(dest, product, client_pid, cwd, beside, *command):
             mapped(state / part)
             mounts.extend(["--bind", state / part, "/lab/" + part])
     else:
-        mounts.extend(polylogue_mounts(dest, "", "/lab"))
+        mounts.extend(polylogue_mounts(token, "", "/lab"))
         if beside:
-            mounts.extend(polylogue_mounts(dest, "new-", "/lab/new"))
+            mounts.extend(polylogue_mounts(token, "new-", "/lab/new"))
     # Only the checkout, immutable software and fork enter the namespace.
     # Drop privilege before interpreting any caller-supplied command.
     parents = [
@@ -480,26 +546,22 @@ def main(action, *args):
             )
         )
     os.umask(0o077)
-    ROOT.mkdir(exist_ok=True)
-    require(
-        ROOT.resolve() == ROOT
-        and ROOT.stat().st_uid == 0
-        and ROOT.stat().st_mode & 0o077 == 0,
-        "unsafe lab directory",
-    )
+    usable(ROOT)
     if action == "snapshot":
         snapshot()
     elif action == "commit":
         publish_cut(*args)
     elif action == "await-upgrade":
         publish_cut(*args, awaiting_upgrade=True)
+    elif action == "expire-index":
+        expire_index(float(*args))
     elif action in ("serve", "clean"):
         token, *rest = args
         require(re.fullmatch("lab-[a-f0-9]{32}", token), "invalid lab identifier")
         if action == "clean":
-            remove(ROOT / token)
+            remove(token)
         else:
-            serve(ROOT / token, *rest)
+            serve(token, *rest)
     elif action == "rehearse":
         rehearse(*args)
     elif action == "rehearse-store":

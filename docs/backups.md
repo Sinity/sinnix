@@ -265,7 +265,11 @@ For an activation rollback use the read-only cuts under
 Preserve post-cut writes separately. For Polylogue, stop the daemon and
 other writers, set the original state aside, restore a writable snapshot of
 `polylogue` and put writable snapshots of `archive` and `scratch` at their
-empty stubs under `data/polylogue` before restarting. For Sinex, substitute
+empty stubs under `data/polylogue` before restarting. Take each part from
+the volume it belongs to: parts of a home on /realm lie under
+`/realm/state/.labd` with the same cut name. If the part `polylogue` has
+expired, create the home and its empty stubs anew; the daemon then fills an
+empty index from the archive, which takes about two hours. For Sinex, substitute
 the cut’s `sinex` subvolume for the btrbk snapshot in step 3 below.
 
 To return to a cut, the services must end up on the replacement subvolume,

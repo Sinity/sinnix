@@ -11,7 +11,9 @@ from unittest.mock import patch
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     config = root / "lab.json"
-    config.write_text(json.dumps({"root": directory, "user": "fixture"}))
+    config.write_text(
+        json.dumps({"root": directory, "roots": {"/": directory}, "user": "fixture"})
+    )
     script = sys.argv[1]
     sys.argv = [script, config]
     with patch.object(pwd, "getpwnam"), patch.dict("os.environ"):

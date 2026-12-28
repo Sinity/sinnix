@@ -74,8 +74,8 @@ archive identity and existing vector bytes must still match.
 
 Polylogue with a new store: such a release refuses the old archive, so it is
 tried with `rehearse-store` instead. NEW_HOME is the finished new archive,
-STATE/data/polylogue, where STATE and its `archive` are subvolumes on the same
-filesystem as the live state. The lab gets copies of both and requires, in
+STATE/data/polylogue, where STATE and its `archive` are subvolumes on the
+development volume or on /realm. The lab gets copies of both and requires, in
 this order, that the candidate
 
 1. refuses the old archive with exit status 78 and its fixed message, and
@@ -122,7 +122,14 @@ switch and over a read-only connection to the live database, whether it would
 start on it (`sinexd admin schema`): its declarations can differ under the
 same number.
 
-Run `labd root` to locate the read-only cuts. The rollback link points to
+Run `labd root` to locate the read-only cuts. A btrfs snapshot stays on the
+filesystem of its source, so a part taken from another volume lies there, in
+`state/.labd` under the same cut name (`/realm/state/.labd/cut-…`). When
+Polylogue's `index` is a link to another volume, the cut has a part `index`,
+taken before `archive`; a lab shows that copy in place of the link.
+`labd-expire-index` drops the index from cuts older than a day: the part
+`index`, or the part `polylogue` when the index lies in the home. Polylogue
+builds the index again from the archive. The rollback link points to
 the cut from before the last successful activation. Every switch replaces it
 and deletes the cut before it, also when no product changes; if someone still
 needs that cut, copy it first and announce the switch. When sinexd exits 78,
