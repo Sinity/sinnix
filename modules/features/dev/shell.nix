@@ -50,6 +50,13 @@ mkFeatureModule {
       '';
     in
     lib.mkMerge [
+      {
+        # The NixOS logout hook reads unset guards before resetting the title.
+        # With set -u this turns explicit exits from bash -lc into status 127.
+        environment.etc.bash_logout.text = lib.mkBefore ''
+          [[ $- == *i* ]] || return 0
+        '';
+      }
       # Zsh Configuration
       {
         home-manager.users.${user} =
