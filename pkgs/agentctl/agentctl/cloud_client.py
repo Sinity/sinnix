@@ -294,6 +294,9 @@ class CodexOutput(Output):
 
     def line(self, raw: bytes) -> None:
         _show(raw.decode(errors="replace").rstrip("\r"))
+        self.event(raw)
+
+    def event(self, raw: bytes) -> None:
         try:
             event = json.loads(raw)
         except (ValueError, RecursionError):
@@ -413,11 +416,13 @@ def run(
     output: Output,
     changed: Callable[[], None],
     extra: Mapping[str, str],
+    keep: Callable[[bytes], None] | None = None,
 ) -> tuple[str, int | None]:
     """How the client ended, and its exit status.
 
     ``changed`` is called while the client runs: after each new fact in
-    ``output``, and now and then while there is output without one. The outcome
+    ``output``, and now and then while there is output without one. ``keep``
+    gets every byte of that output, before anything reads it. The outcome
     is ``exited``, ``released`` (stopped after it had submitted), ``timeout``
     (nothing accepted within the bound) or ``cancelled``. `NotStarted` means
     that the client never ran.
@@ -428,7 +433,7 @@ def run(
         except (OSError, subprocess.SubprocessError) as error:
             raise NotStarted(f"cannot start {command[0]}: {error}") from error
         try:
-            outcome = _follow(process, stream, output, changed, stopped)
+            outcome = _follow(process, stream, output, changed, stopped, keep)
             code = _end(process)
             # Stopping a job signals its whole unit, so the client can be gone
             # before the loop sees the request that ended it.
@@ -447,6 +452,7 @@ def _follow(
     output: Output,
     changed: Callable[[], None],
     stopped: list[int],
+    keep: Callable[[bytes], None] | None,
 ) -> str:
     began = kept = time.monotonic()
     accepted = exited = None
@@ -465,6 +471,8 @@ def _follow(
                 chunk = b""
             if not chunk:
                 break
+            if keep:
+                keep(chunk)
             # Only a terminated line is read: a cut one could cut a name short.
             # A terminal client also redraws a line after a bare return.
             lines = re.split(rb"[\r\n]" if output.terminal else b"\n", pending + chunk)

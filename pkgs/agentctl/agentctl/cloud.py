@@ -30,6 +30,7 @@ from . import (
     cloud_refresh,
     cloud_state,
     cloud_submissions,
+    codex_streams,
     gitcmd,
     job_queries,
 )
@@ -573,6 +574,17 @@ def once(config, receipt, request, hand):
         raise AgentError(f"cannot keep the cloud receipt {receipt}: {exc}") from exc
 
 
+def keep_events(config, record):
+    """Where the events of this turn go, if the client prints any."""
+    if record["provider"] != "codex":
+        return None
+    try:
+        return codex_streams.Stream(codex_streams.path(config, record["id"]))
+    except OSError as exc:
+        note(f"The events of this turn are not kept: {exc}")
+        return None
+
+
 def hand_over(config, record, command, root, output, environment, text):
     """Run the client for this record and keep what it says as it says it.
 
@@ -626,13 +638,20 @@ def hand_over(config, record, command, root, output, environment, text):
         if decided:
             keep_text()
 
-    refused = None
+    refused, events = None, keep_events(config, record)
     try:
-        outcome, code = cloud_client.run(command, root, output, changed, environment)
+        outcome, code = cloud_client.run(
+            command, root, output, changed, environment, events and events.write
+        )
     except OSError as exc:
         # The client did not start, or its output could not be read.
         refused = exc
         outcome, code = "failed", None
+    finally:
+        if events:
+            events.close()
+    if events and events.failure:
+        note(f"Not all events of this turn are kept: {events.failure}")
     ended = cloud_receipts.now()
     record["client"] |= {"outcome": outcome, "exit_code": code, "ended_at": ended}
     if record["turn"]["state"] == "running":
@@ -653,6 +672,8 @@ def hand_over(config, record, command, root, output, environment, text):
             or ("not_confirmed" if outcome in ("exited", "failed") else outcome)
         )
     keep()
+    if record["submission"] == "rejected":  # nothing was sent, so nothing was said
+        codex_streams.path(config, record["id"]).unlink(missing_ok=True)
     if refused is not None:
         note(f"{provider}: {refused}")
     return record

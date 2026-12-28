@@ -60,6 +60,17 @@ class Unread(Exception):
         self.reason, self.stops = reason, stops
 
 
+class Unbound(Exception):
+    """A log that does not name the session it was taken for, with the reason.
+
+    Its session is not guessed. `set_aside` keeps the log.
+    """
+
+    def __init__(self, reason: str, log: Log) -> None:
+        super().__init__(reason)
+        self.reason, self.log = reason, log
+
+
 class _Exactly(io.RawIOBase):
     """The first bytes of a file. Its end is an error if they were others."""
 
@@ -226,19 +237,33 @@ def deliver(root: Path, logs: Iterable[Log]) -> list[str]:
         while log.name in names:  # the same second and bytes for another base
             later = log.retrieved_at + timedelta(seconds=1)
             log = replace(log, retrieved_at=later)
-        _write(root, log)
+        folder = private(closed(root) / log.provider / log.session_id)
+        _write(folder, log, log.description())
         names[log.name] = same
         written.append(log.name)
     return written
 
 
-def _write(root: Path, log: Log) -> None:
+def set_aside(root: Path, log: Log, reason: str) -> bool:
+    """Keep a log that names no known session, in a folder that nobody imports.
+
+    Its description has the reason in the place of the session.
+    """
+    folder = private(closed(root) / log.provider)
+    if any(log.digest[:12] in name for name in os.listdir(folder)):
+        return False
+    about = log.description() | {"problem": reason}
+    del about["session_id"]
+    _write(folder, log, about)
+    return True
+
+
+def _write(folder: Path, log: Log, about: dict[str, Any]) -> None:
     """The log, then its description.
 
     The same content with the same time has the same name, so a second call
     completes what an interrupted one left.
     """
-    folder = private(closed(root) / log.provider / log.session_id)
     descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         if not (folder / log.name).exists():
@@ -248,7 +273,7 @@ def _write(root: Path, log: Log) -> None:
                 )
         elif Content.of_file(folder / log.name).digest != log.digest:
             raise Damaged(f"{folder / log.name} does not hold what its name says")
-        text = json.dumps(log.description(), ensure_ascii=False, allow_nan=False)
+        text = json.dumps(about, ensure_ascii=False, allow_nan=False)
         atomic_publish_at(
             descriptor,
             log.name + ".json",
