@@ -46,6 +46,63 @@ class SessionScratch(unittest.TestCase):
         self.assertEqual(list((self.base / ".ended").iterdir()), [])
         self.assertEqual(list((self.base / ".released").iterdir()), [])
 
+    def scratchpad(self, number):
+        tree = self.base / "s" / number / "scratchpad"
+        tree.mkdir(parents=True)
+        (tree / "draft").write_text("synthetic")
+        return tree
+
+    def test_the_numbered_scratchpad_ends_with_its_session(self):
+        # Fixed numbers: a changed derivation fails here.
+        mine = self.scratchpad("348403568522")
+        other = self.scratchpad("313695402994")
+        unknown = self.scratchpad("000000000001")
+        self.assertTrue(self.end())
+        hook.remove_ended(self.base)
+        self.assertFalse(mine.parent.exists())
+        self.assertTrue(other.exists() and unknown.exists())
+
+    def test_another_session_using_a_file_holds_it(self):
+        # A waiting queue entry names the file; a server only has it open.
+        script = self.trees[ENDED][0] / "scratchpad" / "draft"
+        clean = {k: v for k, v in os.environ.items() if "CLAUDE" not in k}
+        wait = "import sys; print(flush=True); sys.stdin.read()"
+        for command, options in (
+            ([sys.executable, "-c", wait, f"run {script} --all"], {}),
+            ([sys.executable, "-c", wait], {"stderr": script.open("a")}),
+        ):
+            with self.subTest(command[3:]):
+                process = subprocess.Popen(
+                    command,
+                    cwd="/",
+                    env=clean | {"CLAUDE_CODE_SESSION_ID": OTHER},
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    **options,
+                )
+                if options:
+                    options["stderr"].close()
+                try:
+                    process.stdout.readline()
+                    self.assertTrue(self.end())
+                    hook.remove_ended(self.base)
+                    self.assertTrue(script.exists())
+                finally:
+                    process.communicate()
+        hook.remove_ended(self.base)
+        self.assertFalse(script.exists())
+
+    def test_work_only_in_the_numbered_scratchpad_keeps_the_session(self):
+        checkout = self.scratchpad("348403568522") / "checkout"
+        checkout.mkdir()
+        self.git(checkout, "init", "-q", "-b", "master")
+        (checkout / "file").write_text("one")
+        self.assertTrue(self.end())
+        hook.remove_ended(self.base)
+        self.assertTrue((checkout / "file").exists())
+        self.assertTrue(all(tree.exists() for tree in self.trees[ENDED]))
+        self.assertIn("uncommitted", (self.base / ".ended" / ENDED).read_text())
+
     def git(self, checkout, *args):
         subprocess.run(
             ["git", "-C", str(checkout), *args],

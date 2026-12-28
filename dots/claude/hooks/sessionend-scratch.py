@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """SessionEnd hook: a Claude Code session's scratch ends with the session.
 
-A session owns two directories under ``$CLAUDE_CODE_TMPDIR/claude-<uid>/``:
-Claude Code's own ``<project>/<session-id>/`` (the scratchpad and background
-task output) and ``session-tmp/<session-id>/``, the TMPDIR agent-tool-command
-gives its tool commands. When the session ends this hook records the end in
+A session owns three directories under ``$CLAUDE_CODE_TMPDIR/claude-<uid>/``:
+Claude Code's own ``<project>/<session-id>/`` (background task output) and
+``s/<number>/`` (the scratchpad), and ``session-tmp/<session-id>/``, the TMPDIR
+agent-tool-command gives its tool commands. When the session ends this hook records the end in
 ``.ended/<session-id>`` and starts a detached remover, so the harness never
 waits on a large deletion.
 
@@ -16,8 +16,10 @@ in its directories, so the holder check alone cannot see it.
 
 The remover makes one pass over every session recorded as ended, the one
 just ended included, with one snapshot of the user's processes. A session is
-held while a process carries its id or works inside its directories (a tool
-command finishing after the session); a held session keeps its marker and
+held while a process carries its id, works inside its directories, has a file
+there open or names a path there in its command line. That covers its own tool
+commands finishing late and another session's command that uses its files. A
+path a process only learns later, or a job not yet started, is not seen. A held session keeps its marker and
 gets its next attempt when another session ends. Removers run one at a time.
 Removal renames each tree into ``.released/`` first, so a half-deleted tree
 never sits at a session's path.
@@ -34,6 +36,7 @@ Usage: sessionend-scratch.py             (the SessionEnd hook; event on stdin)
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -51,8 +54,19 @@ def scratch_base() -> Path:
     return Path(root) / f"claude-{os.getuid()}"
 
 
+def scratchpad_number(session: str) -> str:
+    """The name Claude Code gives a session's directory under ``s/``.
+
+    Read from version 2.1.355 and checked against every scratchpad with
+    content on this host. Should Claude Code change it, the scratchpad is not
+    found and stays; another session's is not taken for it.
+    """
+    digest = hashlib.sha256(session.encode()).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 10**12:012d}"
+
+
 def session_trees(base: Path, session: str) -> list[Path]:
-    """The session's directories: ``<base>/<group>/<session>``, real and ours."""
+    """The session's directories in each group of ``base``, real and ours."""
     trees = []
     try:
         groups = list(base.iterdir())
@@ -61,7 +75,7 @@ def session_trees(base: Path, session: str) -> list[Path]:
     for group in groups:
         if group.name.startswith(".") or group.is_symlink() or not group.is_dir():
             continue
-        tree = group / session
+        tree = group / (scratchpad_number(session) if group.name == "s" else session)
         try:
             if (
                 tree.is_dir()
@@ -74,8 +88,12 @@ def session_trees(base: Path, session: str) -> list[Path]:
     return trees
 
 
-def processes() -> list[tuple[bytes | None, Path | None]]:
-    """One snapshot of the user's other processes: session id and cwd."""
+def processes() -> list[tuple[bytes | None, bytes]]:
+    """One snapshot of the user's other processes: session id and paths in use.
+
+    The paths are the working directory, the open files and the command line,
+    joined by NUL.
+    """
     found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdecimal() or int(entry.name) == os.getpid():
@@ -92,20 +110,25 @@ def processes() -> list[tuple[bytes | None, Path | None]]:
                 ),
                 None,
             )
-            cwd = Path(os.readlink(entry / "cwd"))
+            used = [os.fsencode(os.readlink(entry / "cwd"))]
+            used.append((entry / "cmdline").read_bytes())
+            for handle in (entry / "fd").iterdir():
+                try:
+                    used.append(os.fsencode(os.readlink(handle)))
+                except FileNotFoundError:
+                    continue  # closed since the listing
         except OSError:
             continue
-        found.append((session, cwd))
+        found.append((session, b"\0".join(used)))
     return found
 
 
 def held(session: str, trees: list[Path], snapshot) -> bool:
-    """A process carries the session or works in one of its trees."""
-    resolved = [tree.resolve() for tree in trees]
+    """A process carries the session or uses a path in one of its trees."""
+    names = {os.fsencode(name) for tree in trees for name in (tree, tree.resolve())}
     return any(
-        carried == session.encode()
-        or any(cwd == tree or tree in cwd.parents for tree in resolved)
-        for carried, cwd in snapshot
+        carried == session.encode() or any(name in used for name in names)
+        for carried, used in snapshot
     )
 
 
