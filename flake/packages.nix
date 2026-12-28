@@ -15,6 +15,7 @@
         "rea"
         "beads"
         "ccusage"
+        "codex-cloud-history"
         "freefall"
         "lynchpin-cli"
         "lynchpin-python"
