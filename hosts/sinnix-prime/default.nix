@@ -297,10 +297,16 @@
         excluded_roots = [
           "${realm}/personal/history"
           "${realm}/personal/photo"
-          # Benchmark replays and generated indexes, not authored work.
-          "${config.sinnix.paths.activeProjectRoot}/polylogue/analysis/convergence-20261204"
-          "${config.sinnix.paths.activeProjectRoot}/polylogue/analysis/performance-campaign-20261204"
           "${realm}/project/yt-polisher/result"
+        ]
+        # Campaigns write rehearsals, conversions and logs here in bulk. The
+        # source checkouts beside these folders stay watched.
+        ++ map (project: "${config.sinnix.paths.activeProjectRoot}/${project}/analysis") [
+          "lefttosolve"
+          "polylogue"
+          "polylogue-sinex-common"
+          "sinex"
+          "sinnix"
         ];
         skip = [
           ".cache"
