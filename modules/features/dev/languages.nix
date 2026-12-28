@@ -27,7 +27,19 @@ mkFeatureModule {
       # (sinnix-cargo-target selects <root>/<uid>/<checkout>/target).
       sccacheDir = "${cargoCacheRoot}/${uid}/sccache";
       sccacheSocket = "/run/user/${uid}/sccache.sock";
-      sccacheClient = lib.getExe pkgs.sccache;
+      # The latest release. Sharing Rust results between Git worktrees needs 0.23;
+      # nixpkgs has 0.19. Return to pkgs.sccache once it is at least 0.23.
+      sccache = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
+        pname = "sccache";
+        version = "0.23.0";
+        src = pkgs.fetchurl {
+          url = "https://github.com/mozilla/sccache/releases/download/v${finalAttrs.version}/sccache-v${finalAttrs.version}-x86_64-unknown-linux-musl.tar.gz";
+          hash = "sha256-FKfbvGY5A0GlEHxELQHix5s4TZcw6qXkgMf7t1Ez/ss=";
+        };
+        installPhase = "install -Dm755 sccache $out/bin/sccache";
+        meta.mainProgram = "sccache";
+      });
+      sccacheClient = lib.getExe sccache;
       cargoTarget = pkgs.writeShellScriptBin "sinnix-cargo-target" ''
         export SINNIX_CARGO_CACHE_ROOT=${lib.escapeShellArg cargoCacheRoot}
         exec ${scriptPkgs.sinnix-cargo-target}/bin/sinnix-cargo-target "$@"
