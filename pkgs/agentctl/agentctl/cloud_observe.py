@@ -61,9 +61,9 @@ CALLER_VARIABLES = (
 SEQUENCE = re.compile(rb"\x1b\]([^\x07\x1b]{0,1024})(?:\x07|\x1b\\)")
 TITLE = re.compile(r"([0-9a-f-]{36}|[0-9a-f-]{8,35}\.\.\.) \| ([A-Za-z ]{1,32})")
 PROGRAM = re.compile(r"7501;state=([a-z_]{1,32})(?::[a-z0-9_=:-]{0,200})?")
-# These lines start in the first column. Codex indents or marks message text.
+# These lines start in the first column, and the marker of a retry blinks.
 NOTICE = re.compile(
-    r"[•■⚠] (?:Reconnecting to server|Cloud stream (?:ended|is not connected))"
+    r"[•◦■⚠] (?:Reconnecting to server|Cloud stream (?:ended|is not connected))"
 )
 # Read only after the client exited without opening a thread.
 REFUSALS = (

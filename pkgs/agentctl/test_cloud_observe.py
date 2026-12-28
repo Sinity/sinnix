@@ -244,6 +244,15 @@ def test_a_lost_connection_outranks_the_last_reported_state(client):
     assert seen(evidence) == ("disconnected", "connection_notice", None)
 
 
+@pytest.mark.parametrize("marker", ["•", "◦"])
+def test_a_blinking_retry_notice_never_shows_the_stale_state(marker):
+    signals = recorded(FOOTER, WORKING, state("working"))
+    notice = signals.screen([f"{marker} Reconnecting to server… (2s)", "", "› Ask"])
+    assert classify(signals, notice) == ("disconnected", "connection_notice")
+    # The same words inside a message are indented.
+    assert not signals.screen(["  • Reconnecting to server… (2s)"])
+
+
 @needs_tmux
 @pytest.mark.parametrize("status", [0, 1])
 def test_an_exit_after_loading_is_a_disconnect_whatever_its_status(client, status):
