@@ -158,7 +158,15 @@ Read a returned message by using its reference as `selection` and adding
   committed response), `pending`, `indeterminate` or `unknown`, without running
   anything.
 - **Reconciliation:** `operations.run` and `shell.run` reconcile interrupted
-  calls through agentctl launch identities. Machine actions and process stop
+  calls through agentctl launch identities. For one that a gateway or host
+  restart cut off, `audit.operation` still reports `indeterminate`, and its
+  `launch_evidence` says what AgentCTL retains for that call's launch key:
+  `matched`, `missing`, `unacknowledged`, `conflicting` or `unavailable`. A
+  match adds `job`, the job's current state without its command or output, and
+  `job.reads`, the `jobs.get`, `jobs.logs` or `jobs.wait` calls that read it.
+  The read never submits and leaves the recorded outcome as it was. Repeating
+  the exact request returns the same job and records that reply as
+  `confirmed`; without a match it is refused. Machine actions and process stop
   reconcile only exact confirmed owner receipts.
 - **Preconditions** are best-effort checks unless the owner guarantees an
   atomic compare-and-write (Beads `expected_version` in `beads.changeset`).
