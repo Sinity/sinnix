@@ -29,6 +29,7 @@ from . import (
     cloud_receipts,
     cloud_refresh,
     cloud_state,
+    cloud_submissions,
     gitcmd,
     job_queries,
 )
@@ -49,12 +50,6 @@ VERSION = re.compile(r"\b\d+\.\d+\.\d+\b")
 # one does is not documented. It could start a new session with the ID as its task.
 CLAUDE_SENDS = (2, 1, 355)
 SELECTOR = "receipt ID, session ID, session URL or AgentCTL job ID"
-# A hosted session that asks for an approval can wait until its machine is gone,
-# and Claude's client does not report the question.
-UNATTENDED = (
-    "Do not wait for an approval or ask for access to anything else, because "
-    "nobody may be there to answer. Say in the result what was out of reach."
-)
 EFFECTS = {
     "codex": "Starts one turn in the hosted thread and follows it. The turn uses "
     "your allowance and can change and push its branch.",
@@ -337,7 +332,7 @@ def tip(root, branch, remote="origin", timeout=gitcmd.CALL_TIMEOUT_SECONDS):
     )
 
 
-def invocation(args, repo):
+def invocation(args, text):
     codex = args.provider == "codex"
     if args.env and not codex and not args.env.startswith("ccpool_"):
         raise AgentError(
@@ -351,13 +346,9 @@ def invocation(args, repo):
     ):
         if value:
             flags.extend([option, value])
-    brief = f"Repository {repo}. Read its project instructions.\n{args.brief or ''}"
-    if args.result_branch:
-        brief += f"\nPush the result to {repo} on branch {args.result_branch}."
-    brief += f"\n{UNATTENDED}"
     if codex:
-        return ["codex", "exec", "--cloud", "--json", *flags, brief]
-    return ["claude", "--cloud", brief, *flags]
+        return ["codex", "exec", "--cloud", "--json", *flags, text]
+    return ["claude", "--cloud", text, *flags]
 
 
 def project_name(project, root):
@@ -582,8 +573,12 @@ def once(config, receipt, request, hand):
         raise AgentError(f"cannot keep the cloud receipt {receipt}: {exc}") from exc
 
 
-def hand_over(config, record, command, root, output, environment):
-    """Run the client for this record and keep what it says as it says it."""
+def hand_over(config, record, command, root, output, environment, text):
+    """Run the client for this record and keep what it says as it says it.
+
+    ``text`` is the message inside the command. It gets a file of its own, but
+    only while the provider's confirmation of it stands.
+    """
     # Durable before the client starts. Whatever happens next, a repeat of this
     # request finds the record.
     cloud_receipts.save(config, record)
@@ -596,12 +591,21 @@ def hand_over(config, record, command, root, output, environment):
         except OSError as exc:
             note(f"Receipt not saved: {exc}. Session: {record['session_id']}")
 
+    def keep_text():
+        try:
+            if record["submission"] == "submitted":
+                cloud_submissions.keep(config, record, text)
+            else:
+                cloud_submissions.withdraw(config, record["id"])
+        except (OSError, ValueError) as exc:
+            note(f"The text of this submission is not kept: {exc}")
+
     def changed():
         moment = cloud_receipts.now()
         record["client"]["heard_at"] = moment
         if opens:
             record["session_id"] = output.session_id
-        if output.accepted != (record["submission"] == "submitted"):
+        if decided := output.accepted != (record["submission"] == "submitted"):
             record["submission"] = "submitted" if output.accepted else "submitting"
             record["submitted_at"] = moment if output.accepted else None
         # What another session does says nothing about this message.
@@ -619,6 +623,8 @@ def hand_over(config, record, command, root, output, environment):
                 output.reports, record["client_version"]
             )
         keep()
+        if decided:
+            keep_text()
 
     refused = None
     try:
@@ -688,8 +694,9 @@ def launch(args, config, out, root, repo, remote):
 
 def submit(args, config, root, repo, *, id, revision, request, job, remote):
     """One submission under the receipt's lock; returns its final record."""
-    command = invocation(args, repo)
     branch = args.result_branch
+    text = cloud_submissions.task(repo, args.brief, branch)
+    command = invocation(args, text)
     installed = ready(args.provider)
     allowed = consent(args)
     environment = {}
@@ -725,7 +732,7 @@ def submit(args, config, root, repo, *, id, revision, request, job, remote):
     note(f"{id} · {args.provider} cloud · {repo} · {args.env or 'default'}")
     codex = args.provider == "codex"
     output = cloud_client.CodexOutput() if codex else cloud_client.ClaudeOutput()
-    hand_over(config, record, command, root, output, environment)
+    hand_over(config, record, command, root, output, environment, text)
     # A Claude task has only just started. A cancelled job has no time left.
     if (
         branch
@@ -812,8 +819,7 @@ def send(args, config, out):
                 for name in ("project", "repository", "remote", "checkout")
             },
         )
-        # An option in the message must stay text for the client.
-        text = "\n" + message if message.startswith("-") else message
+        text = cloud_submissions.message(message)
         if provider == "codex":
             output = cloud_client.CodexOutput(session)
             command = ["codex", "exec", "--json", "resume", "--cloud", session, text]
@@ -832,6 +838,7 @@ def send(args, config, out):
             root if root.is_dir() else Path.home(),
             output,
             {},
+            text,
         )
 
     sent, reused = once(config, receipt, request, hand)
@@ -1222,7 +1229,7 @@ def dispatch(args, config, out):
             f"{repo} {args.branch}  {sha or 'absent'}",
         )
         return EXIT_OK if sha else EXIT_REFUSED
-    invocation(args, repo)
+    invocation(args, "")
     if branch := args.result_branch:
         gitcmd.git(root, "check-ref-format", "refs/heads/" + branch, error=AgentError)
     if args.dry_run:

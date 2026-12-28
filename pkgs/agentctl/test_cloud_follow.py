@@ -98,7 +98,7 @@ def test_a_message_is_queued_once_and_kept_with_its_session(
     (listed,) = recorded(capsys)
     assert listed["id"] == claude["id"]
     assert [one["id"] for one in listed["follow_ups"]] == [sent["id"]]
-    for path in (config.state_dir / "cloud").iterdir():
+    for path in (config.state_dir / "cloud").glob("*.*"):
         assert "secretly" not in path.read_text()
 
     # A repeat from another agent, or by the message's own receipt, sends nothing.

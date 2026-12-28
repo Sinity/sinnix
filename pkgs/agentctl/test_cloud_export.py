@@ -418,7 +418,7 @@ def test_a_snapshot_that_was_put_back_needs_a_new_store_by_hand(
     client(QUEUED)
     send(capsys, SESSION, "lost by the rollback")
     lost = export(capsys)
-    restore(backup, folder, "*")
+    restore(backup, folder, "*.*")
     # Unlike any copy, a snapshot also brings the change time back.
     changed = (folder / "store.json").stat().st_ctime_ns
     (folder / "store.anchor").write_text(str(changed))

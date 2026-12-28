@@ -16,7 +16,7 @@ from agentctl import (
     cloud_receipts,
     exits,
 )
-from agentctl.cloud import UNATTENDED
+from agentctl.cloud_submissions import UNATTENDED
 from conftest import child_environment
 
 URL = "https://claude.ai/code/session_01AbC"
