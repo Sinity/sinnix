@@ -145,6 +145,9 @@ in
   sinnix.services.polylogue = {
     # The index lies in the home, so it needs no place of its own.
     dataHome = "${realmRoot}/state/polylogue/data";
+    # The new release starts without the embedding provider, so it buys nothing.
+    # Remove this line to give the key back; waiting texts are embedded then.
+    voyageApiKeyFile = null;
     volumes = {
       ${kingstonMount} = kingstonFsUuid;
       ${realmRoot} = realmFsUuid;
