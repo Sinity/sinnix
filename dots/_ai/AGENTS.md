@@ -118,6 +118,12 @@ state in notes, wrappers or registries.
   fed directly into `rm`. Claude Code cannot analyse those and stops an
   unattended session at an approval prompt. Put anything intricate in a
   script file and run it.
+- Verify a result once, where the answer can change what happens next. One
+  review per change; its corrections need the author's tests, not another
+  review. Do not review intermediate versions, replay what a compiler, proof
+  checker or green run already established, or take measurements that would
+  change nothing. End a check that holds up other work once its answer is
+  clear. A settled hand proof goes to Lean, not to referees.
 - Optimize development feedback for expected value. Some missed failures
   are acceptable. Combine selections across workers on warm checkouts,
   reuse nearby passes as estimates, and skip redundant checks after minor
