@@ -424,11 +424,11 @@ def secrets_kept(new: Path, current: Path) -> int:
     kept, before = installed_secrets(new), installed_secrets(current)
     for name in sorted(before - kept):
         print(f"sinnix activation guard: secret no longer installed: {name}")
-    if before and not kept:
+    if not kept:
         print(
-            "sinnix activation guard: refusing; the new system installs none of the "
-            f"{len(before)} secrets of the running one. It was built without the "
-            "private secrets map (SINNIX_SECRET_DECLARATIONS).",
+            "sinnix activation guard: refusing a system with no recognizable "
+            "agenix installations. Check the private secrets map "
+            "(SINNIX_SECRET_DECLARATIONS) and the generated activation script.",
             file=sys.stderr,
         )
         return 4

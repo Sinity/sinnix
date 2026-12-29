@@ -299,6 +299,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert none.returncode == 4, none
     assert "SINNIX_SECRET_DECLARATIONS" in none.stderr, none.stderr
     assert "api-key" in none.stdout and "backup-key" in none.stdout, none.stdout
+    assert compare("none", "none").returncode == 4
     assert compare("full", "full").stdout == ""
     assert compare("full", "none").returncode == 0
 print(

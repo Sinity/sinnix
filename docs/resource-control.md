@@ -430,6 +430,13 @@ new generation, and a stopped slice ends everything in it, the desktop
 session and every agent included. Keep an active retired slice declared,
 even when it has no tasks. Remove its definition via `boot` and reboot,
 or after verifying it is inactive in the relevant manager.
+
+Real host builds require the private secrets map (`SINNIX_SECRET_DECLARATIONS`).
+Use `build-system` to supply the deployment inputs. Before changing the
+profile, `switch`, `test-system` and `boot` list secrets the candidate drops
+and refuse a generation with no recognizable agenix installations, even
+when the running generation also lacks them.
+
 `switch` and `test-system` build the generation,
 run `flake/activation-guard.py` on it, and refuse when its `dry-activate`
 would stop or restart a slice, a user manager, a session scope, the display
