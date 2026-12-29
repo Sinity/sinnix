@@ -22,10 +22,10 @@ from pathlib import Path
 
 if __package__:
     from . import devloop_analysis as analysis
-    from .lines import FAILURE_LINE
+    from .lines import FAILURE_LINE, RUN_POINTER
 else:
     import devloop_analysis as analysis
-    from lines import FAILURE_LINE
+    from lines import FAILURE_LINE, RUN_POINTER
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS reads(
@@ -146,25 +146,14 @@ def answer_receipt(job, diagnostic, hint):
     )
 
 
-# A stated cause, in Rust, Python or Lean output. A line that only says that
-# something failed is not one.
-CAUSE = re.compile(
-    r"\berror(\[\w+\])?: (?!test run failed|could not compile|aborting due to)"
-    r"|\w(Error|Exception): |^\s*(FAILED|failed:|FAIL) +\S|^\s*FAIL +\["
-)
-
-
 def answered(lines):
     """What a failed job's returned lines contained: (diagnostic, hint)."""
     hint = None
     diagnostic = False
     for line in lines:
-        if "recorded as run " in line:
-            if found := re.search(r"\b(why|history failures) \d+", line):
-                hint = found[1].split()[0]
-        elif CAUSE.search(line) or (
-            FAILURE_LINE.search(line) and not line.startswith(("error", "warning"))
-        ):
+        if found := RUN_POINTER.search(line):
+            hint = found["verb"].split()[0]
+        elif FAILURE_LINE.search(line):
             diagnostic = True
     return diagnostic, hint
 
@@ -791,18 +780,28 @@ def fact(
     r, end, child = run["row"], run["end"], run["child"]
     session = r["session"]
     limit = end + horizon
-    told = [a for a in told if a["attempt"] in (None, r["attempt"])]
-    # A session's own answer. Another session's wait informs only itself.
-    own = [a for a in told if session is None or a["session"] == session]
-    first = own[0] if own else None
+    # Do not credit another session's wait, a later retry or an answer
+    # outside this follow-up window. A missing diagnostic stays unknown.
+    own = [
+        a
+        for a in told
+        if session
+        and a["session"] == session
+        and a["attempt"] == r["attempt"]
+        and a["task"] == r["task"]
+        and end - 5 <= a["at"] <= limit
+    ]
     inline = {
-        "diagnostic": None,
+        "diagnostic": max(
+            (bool(a["diagnostic"]) for a in own if a["diagnostic"] is not None),
+            default=None,
+        )
+        if trigger == "failure"
+        else None,
         "hint": next((a["hint"] for a in own if a["hint"]), None),
-        "evidence": first["surface"] if first else None,
+        "evidence": own[0]["surface"] if own else None,
         "at": own[-1]["at"] if own else None,
     }
-    if trigger == "failure" and own:
-        inline["diagnostic"] = any(a["diagnostic"] for a in own)
 
     # The pointer after a log page, apart from what a finished wait returned.
     step = next(
@@ -811,8 +810,8 @@ def fact(
             for s in steps
             if s["session"] == session
             and session
-            and s["attempt"] in (None, r["attempt"])
-            and s["at"] <= limit
+            and s["attempt"] == r["attempt"]
+            and end - 5 <= s["at"] <= limit
         ),
         None,
     )
@@ -881,12 +880,8 @@ def fact(
     )
     if direct:
         use = "read_failed" if access == "failed" else "read"
-    elif session is None or not observed:
-        use = "unknown"
-    elif limit > now:
-        use = "open"
-    elif observed < limit:
-        use = "unknown"
+    elif window != "complete":
+        use = window
     elif any(q["tool"] == "log" and q["same_session"] for q in queries):
         use = "log_only"
     elif any(

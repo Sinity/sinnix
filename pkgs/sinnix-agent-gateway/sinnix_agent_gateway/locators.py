@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, unquote
 
+from agentctl.job_queries import JOB_ID
 from pydantic import Field, model_validator
 
 from .results import ProtocolError
@@ -618,7 +619,7 @@ class JobLocator(GatewayModel):
         default=None,
         min_length=1,
         max_length=512,
-        pattern=r"^[A-Za-z0-9._-]+$",
+        pattern=JOB_ID.pattern,
         description="The job name returned by start. Include it to require "
         "that the task ID still names the expected job.",
     )

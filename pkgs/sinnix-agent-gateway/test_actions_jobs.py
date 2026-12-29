@@ -693,7 +693,7 @@ def test_operations_run_targets_the_root_or_a_linked_worktree(
     assert fake.calls[-1].arguments == {
         "project_id": "fixture",
         "operation": "check",
-        "parameters": {},
+        "operation_args": [],
         "idempotency_key": runtime.launch_idempotency_key("operations.run", "op-1"),
     }
 
@@ -733,6 +733,33 @@ def test_operations_run_targets_the_root_or_a_linked_worktree(
     )
     assert refused["error"]["code"] == "invalid_request"
     assert refused["error"]["details"]["project"] == "fixture"
+
+
+def test_launch_bounds_are_checked_before_a_patch_or_submission():
+    for invalid in (
+        {"timeout_seconds": True},
+        {"timeout_seconds": jobs.MAX_AGENT_TIMEOUT_SECONDS + 1},
+        {"argv": [""]},
+        {"argv": ["x" * 32769]},
+        {"argv": ["true"] * 129},
+        {"cwd": "x" * 4097},
+    ):
+        with pytest.raises(ValidationError):
+            jobs.ShellRunInput.model_validate(
+                {
+                    "checkout": {"project": "fixture"},
+                    "idempotency_key": "shell",
+                    "argv": ["true"],
+                    **invalid,
+                }
+            )
+    with pytest.raises(ValidationError, match="operation_args"):
+        projects.ApplyPatchOp.model_validate(
+            {
+                "patch": "diff",
+                "verification": {"operation": "check", "operation_args": [""]},
+            }
+        )
 
 
 def test_shell_run_is_operator_only_and_keeps_cwd_inside_the_checkout(
@@ -858,7 +885,7 @@ QUEUED_SHELL = {
 
 def test_admission_wait_reaches_shell_and_queue_views(tmp_path, monkeypatch):
     from agentctl import exclusion
-    from sinnix_agent_gateway.execution import job_payload, queue_fields
+    from sinnix_agent_gateway.execution import job_payload
 
     _, runtime, _ = make_server(tmp_path, monkeypatch)
     monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(tmp_path))
@@ -888,7 +915,7 @@ def test_admission_wait_reaches_shell_and_queue_views(tmp_path, monkeypatch):
         waiting.set(exclusion.MEASUREMENT_WAIT)
         row = job_queries.job_view(task)
         result = jobs._shell_result(
-            {**job_payload(row), **queue_fields(runtime.jobs.config, row)}
+            {**job_payload(row), **job_queries.queue_fields(runtime.jobs.config, row)}
         )
         assert result.outcome == "queued" and result.continuation.task_id == 42
         assert result.state.waiting_for == "waiting for measurement #44"

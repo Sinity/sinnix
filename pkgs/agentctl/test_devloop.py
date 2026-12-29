@@ -673,6 +673,7 @@ def test_profile_imports_a_job_that_just_finished(tmp_path, monkeypatch, capsys)
         "enqueued_at": 40,
     }
     write(events, start)
+    assert profile("--db", str(index))["error"]["kind"] == "UnknownRun"
     assert profile()["rows"][0]["status"] is None
     write(
         events, {**start, "phase": "finished", "outcome": "success", "emitted_at": 54}
@@ -738,6 +739,12 @@ def test_public_command_reads_inline_and_hands_heavy_verbs_to_a_job(
     assert status == 0
     rows = json.loads(text)["rows"]
     assert [(row["id"], row["entry_wait_s"]) for row in rows] == [("devkit:1", 1636)]
+    for option in (["--limit", "31"], ["--unknown"]):
+        status, text = call("history", *option)
+        assert (
+            status == 2
+            and json.loads(text)["next"] == "agentctl devloop history --help"
+        )
     status, text = call("profile", "devkit:9")
     assert status == 2
     assert json.loads(text)["next"] == "agentctl devloop history --limit 5"

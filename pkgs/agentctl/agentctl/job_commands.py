@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import shlex
 import sys
 from pathlib import Path
@@ -24,6 +23,7 @@ from . import (
 from .config import Config, resolve_project
 from .exits import EXIT_JOB_NOT_SUCCEEDED, EXIT_OK, EXIT_REFUSED
 from .job_queries import JobError
+from .lines import RUN_POINTER
 from .operator_view import DEFAULT_JOB_ROWS, Output
 from .projects import ProjectAdapter, ProjectOperation
 from .pueue import PueueError
@@ -150,8 +150,11 @@ def _report_failure(
         return []
     try:
         if task is None:
-            task = job_queries.read_task(config, job["task_id"], job.get("job_id"))
-            lines = job_queries.failure_excerpt(config, task, attempt=attempt)
+            lines = job_queries.failure_lines(
+                job_queries.logs(
+                    config, job["task_id"], job.get("job_id"), attempt=attempt
+                )
+            )
         else:
             lines = job_queries.failure_excerpt(config, task, observed=job)
     except (JobError, PueueError) as error:
@@ -160,13 +163,6 @@ def _report_failure(
     for line in lines:
         print(f"  {line}", file=sys.stderr)
     return lines
-
-
-# Log text is untrusted. Only this exact pointer, with one number, is repeated.
-_RUN_POINTER = re.compile(
-    r"recorded as run (\d{1,9}); details: "
-    r"((?:direnv exec \. )?(?:cargo )?xtask (?:why|history failures)) \1(?!\d)"
-)
 
 
 def _log_step(job: Mapping[str, Any], page: Mapping[str, Any]) -> None:
@@ -182,7 +178,7 @@ def _log_step(job: Mapping[str, Any], page: Mapping[str, Any]) -> None:
         and page["attempt"]
     ):
         return
-    if _RUN_POINTER.search(page["text"]):
+    if RUN_POINTER.search(page["text"]):
         return
     try:
         with open(page["path"], "rb") as log:
@@ -190,10 +186,10 @@ def _log_step(job: Mapping[str, Any], page: Mapping[str, Any]) -> None:
             tail = log.read(16384).decode("utf-8", "replace")
     except OSError:
         return
-    pointer = next(reversed(list(_RUN_POINTER.finditer(tail))), None)
+    pointer = next(reversed(list(RUN_POINTER.finditer(tail))), None)
     stopped = (job.get("outcome") or {}).get("exit_code") == 137
     if pointer:
-        hint = pointer[2].split("xtask ")[1].split()[0]
+        hint = pointer["verb"].split()[0]
         reason = "failed tests or errors, and what reruns only those"
         command = f"{pointer[2]} {pointer[1]}"
     elif stopped or not (
@@ -451,12 +447,7 @@ def _get(arguments: argparse.Namespace, config: Config, out: Output) -> int:
         attempt_offset=arguments.attempt_offset,
         attempt_limit=arguments.attempt_limit,
     )
-    try:
-        queue = job_queries.job_queue(config, job)
-        if queue is not None:
-            job["queue"] = queue
-    except PueueError as error:
-        job["queue_unavailable"] = str(error)
+    job.update(job_queries.queue_fields(config, job))
     out.read(job, out.job_text(job))
     if not out.as_json and job.get("terminal") and job.get("phase") == "failed":
         pressure.WaitReport(config).finish(job, _report_failure(config, job))

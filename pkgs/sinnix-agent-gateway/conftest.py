@@ -99,10 +99,12 @@ class DirectJobs:
             self.calls.append(JobCall(operation, dict(arguments)))
             error = self.errors.get(operation)
             if error is not None:
-                from sinnix_agent_gateway.execution import JobOwnerError
+                from sinnix_agent_gateway.results import ProtocolError
 
                 code, message, *details = error
-                raise JobOwnerError(code, message, details[0] if details else {})
+                raise ProtocolError(
+                    code, message, details=details[0] if details else {}
+                )
             answer = self.responses.get(operation, self.default)
             return answer(dict(arguments)) if callable(answer) else answer
 

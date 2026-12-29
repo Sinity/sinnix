@@ -380,3 +380,90 @@ def test_output_page_rejects_invalid_ranges(config, monkeypatch, arguments):
     selected, _, _ = output(config, monkeypatch, content=b"fixture")
     with pytest.raises(job_queries.JobError):
         job_queries.read_job_artifact(config, selected.task_id, **arguments)
+
+
+def test_wait_keeps_an_attempt_allocated_after_the_first_read(config, monkeypatch):
+    selected = task(config, 1, status="Running")
+    document = job_queries.read_launch_input(config, selected)
+    monkeypatch.setattr(pueue, "task", lambda _: selected)
+
+    def advance(*args, **kwargs):
+        if not artifacts.attempts(document):
+            artifacts.begin(document, "")
+            raise pueue.PueueTimeout("interval")
+        (record,) = artifacts.attempts(document)
+        Path(record["artifacts"]["outcome"]).write_text(
+            json.dumps({"outcome": "failed", "attempt": 1})
+        )
+        artifacts.begin(document, "")
+
+    monkeypatch.setattr(pueue, "wait_for_completion", advance)
+    observed = job_queries.wait(1, config=config)
+    assert (observed["phase"], observed["attempt"]) == ("failed", 1)
+
+
+def test_receipt_settles_only_the_observed_attempt_during_an_outage(
+    config, monkeypatch
+):
+    selected, document, path = output(config, monkeypatch, content=b"original")
+    job = document["job_id"]
+
+    def offline(*args, **kwargs):
+        raise pueue.PueueError("offline")
+
+    def disconnect(*args, **kwargs):
+        path.with_suffix(".outcome").write_text(
+            json.dumps({"outcome": "failed", "attempt": 1, "exit_code": 7})
+        )
+        retry = artifacts.begin(document, "")
+        Path(retry["log_path"]).write_text("retry")
+        monkeypatch.setattr(pueue, "task", offline)
+        offline()
+
+    monkeypatch.setattr(pueue, "wait_for_completion", disconnect)
+    observed = job_queries.wait(selected.task_id, config=config)
+    assert (observed["phase"], observed["attempt"], observed["exit_code"]) == (
+        "failed",
+        1,
+        7,
+    )
+    assert observed["queue_unavailable"] == "offline"
+    assert job_queries.get_job(1, config, job, attempt=1)["phase"] == "failed"
+    page = job_queries.read_job_artifact(config, 1, job, attempt=1).page
+    assert page["text"] == "original"
+    assert job_queries.logs(config, 1, job, attempt=1) == "original"
+    for attempt in (None, 2):
+        with pytest.raises(pueue.PueueError, match="offline"):
+            job_queries.wait(1, config=config, job_id=job, attempt=attempt)
+    with pytest.raises(job_queries.JobError, match="does not match"):
+        job_queries.get_job(2, config, job, attempt=1)
+    with pytest.raises(pueue.PueueError, match="offline"):
+        job_queries.read_task(config, 1, job)
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [
+        "Example.lean:5:4: error: unsolved goals",
+        "Example.lean:7:2: error(lean.unknownIdentifier): unknown identifier",
+        "error: Example.lean:2:3: type mismatch",
+        "FAILED test_example.py::test_case",
+        "AssertionError: expected 7",
+    ],
+)
+def test_failure_lines_keep_the_first_cause_and_the_rerun_pointer(cause):
+    from agentctl.devloop_adoption import answered
+
+    pointer = "recorded as run 8; details: cargo xtask why 8"
+    log = [
+        "error: build failed",
+        cause,
+        *(["error: another"] * 8),
+        pointer,
+        *(["tail"] * 12),
+        "  recorded as run 9",
+    ]
+    lines = job_queries.failure_lines("\n".join(log))
+    assert len(lines) == 12 and lines[0] == cause and pointer in lines
+    assert answered(lines) == (True, "why")
+    assert answered(["error: build failed", pointer]) == (False, "why")

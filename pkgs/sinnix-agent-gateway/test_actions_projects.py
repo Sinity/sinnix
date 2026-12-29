@@ -1332,7 +1332,7 @@ def test_patch_optional_verification_uses_declared_operation_and_retains_applied
     assert result.diff and "+patched" in result.diff
     assert launched[0]["workspace_id"] == str(project)
     assert launched[0]["operation"] == "check"
-    assert launched[0]["parameters"] == {"argv": ["contract"]}
+    assert launched[0]["operation_args"] == ["contract"]
     assert launched[0]["idempotency_key"]
     with pytest.raises(ProtocolError, match="no longer matches"):
         projects._change(runtime, inp)

@@ -11,7 +11,7 @@ import hashlib
 import json
 import shlex
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 from agentctl import job_queries
@@ -25,7 +25,7 @@ from ..action import (
     RequestControls,
 )
 from ..contracts import PRINCIPAL, VerbFamily
-from ..execution import job_errors, queue_fields
+from ..execution import job_errors
 from ..locators import (
     CheckoutLocator,
     JobLocator,
@@ -652,7 +652,7 @@ def _get(runtime: Runtime, inp: GetInput) -> JobDetail:
     else:
         job = _summary(runtime, task_id, job_id, **selection)
     with job_errors():
-        queue = queue_fields(runtime.jobs.config, job)
+        queue = job_queries.queue_fields(runtime.jobs.config, job)
     return JobDetail(
         **_job_fields(
             job, state=job, project_id=job.get("project"), path=job.get("path") or None
@@ -793,7 +793,7 @@ async def _wait(runtime: Runtime, inp: JobWaitInput) -> JobWait:
 
 
 class QueuesInput(RequestControls):
-    groups: list[str] | None = Field(
+    groups: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(
         default=None,
         max_length=64,
         description="Only these pueue groups; omitted, every group pueue has.",
@@ -806,14 +806,7 @@ class QueuePage(GatewayModel):
 
 
 def _queues(runtime: Runtime, inp: QueuesInput) -> QueuePage:
-    arguments: dict[str, Any] = {}
-    if inp.groups is not None:
-        if any(not group or len(group) > 128 for group in inp.groups):
-            raise ProtocolError(
-                "invalid_request", "group names must be 1-128 characters"
-            )
-        arguments["groups"] = list(inp.groups)
-    page = runtime.jobs.queues(**arguments)
+    page = runtime.jobs.queues(groups=inp.groups)
     rows = page.get("queues")
     if not isinstance(rows, list):
         raise ProtocolError("owner_failed", "job owner queue response is malformed")
@@ -915,17 +908,20 @@ def _retry(runtime: Runtime, inp: RetryInput) -> JobView:
 # ------------------------------------------------------------------- run
 
 
-class OperationRunInput(MutationControls):
-    checkout: CheckoutLocator = Field(
-        description="The project (its configured root) or one of its worktrees."
-    )
+class OperationSpec(GatewayModel):
     operation: str = Field(
         min_length=1, max_length=128, description="A declared operation name."
     )
-    operation_args: list[str] = Field(
+    operation_args: list[Annotated[str, Field(min_length=1)]] = Field(
         default_factory=list,
         max_length=32,
         description="Validated positional arguments accepted by the declared operation.",
+    )
+
+
+class OperationRunInput(MutationControls, OperationSpec):
+    checkout: CheckoutLocator = Field(
+        description="The project (its configured root) or one of its worktrees."
     )
 
 
@@ -937,7 +933,7 @@ def _run_operation(runtime: Runtime, inp: OperationRunInput) -> JobView:
         project_id=project_id,
         operation=inp.operation,
         **({"workspace_id": workspace} if workspace is not None else {}),
-        parameters={"argv": inp.operation_args} if inp.operation_args else {},
+        operation_args=inp.operation_args,
         idempotency_key=runtime.launch_idempotency_key(
             "operations.run", inp.idempotency_key
         ),
@@ -947,7 +943,9 @@ def _run_operation(runtime: Runtime, inp: OperationRunInput) -> JobView:
 
 class ShellRunInput(MutationControls):
     checkout: CheckoutLocator
-    argv: list[str] = Field(min_length=1, max_length=128)
+    argv: list[Annotated[str, Field(min_length=1, max_length=32_768)]] = Field(
+        min_length=1, max_length=128
+    )
     cwd: str = Field(
         default=".",
         min_length=1,
@@ -958,6 +956,7 @@ class ShellRunInput(MutationControls):
         default=None,
         ge=1,
         le=MAX_AGENT_TIMEOUT_SECONDS,
+        strict=True,
         description="Optional runtime ceiling; omitted, only the week-long worker watchdog applies.",
     )
     wait: bool = False
@@ -991,8 +990,6 @@ def _shell_request_digest(inp: ShellRunInput) -> str:
 
 def _start_shell(runtime: Runtime, inp: ShellRunInput) -> dict[str, Any]:
     project_id, workspace, _ = _workspace(runtime, inp.checkout)
-    if any(not argument for argument in inp.argv):
-        raise ProtocolError("invalid_request", "argv entries must be non-empty")
     return _launch(
         runtime.jobs.shell_start,
         {"project": project_id, "checkout": workspace},

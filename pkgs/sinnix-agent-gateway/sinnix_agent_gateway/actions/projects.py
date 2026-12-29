@@ -27,6 +27,7 @@ from ..projects import ProjectError, ProjectExportSizeError, ProjectPrecondition
 from ..results import ProtocolError, ResultError
 from ..schemas import GatewayModel
 from .contexts import ContextInput, ProjectContext, project_context
+from .jobs import OperationRunInput, OperationSpec, _run_operation
 
 if TYPE_CHECKING:
     from ..runtime import Runtime
@@ -501,13 +502,8 @@ class WriteOp(GatewayModel):
         return self
 
 
-class Verification(GatewayModel):
-    operation: str = Field(min_length=1, max_length=128)
-    operation_args: list[str] = Field(default_factory=list, max_length=32)
-
-
 class ApplyPatchOp(GatewayModel):
-    verification: Verification | None = None
+    verification: OperationSpec | None = None
     operation: Literal["apply_patch"] = "apply_patch"
     patch: str | None = Field(
         default=None,
@@ -647,8 +643,6 @@ def _change(runtime: Runtime, inp: ChangeInput) -> ChangeResult:
     if isinstance(op, ApplyPatchOp):
         diff = owner(runtime.projects.diff, resolved.project_id, "HEAD", checkout_id)
         if op.verification is not None:
-            from .jobs import OperationRunInput, _run_operation
-
             try:
                 verification = _run_operation(
                     runtime,

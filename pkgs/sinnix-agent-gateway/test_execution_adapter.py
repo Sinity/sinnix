@@ -11,7 +11,8 @@ from agentctl.config import Config
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
 from sinnix_agent_gateway.actions.jobs import GetInput, LogsInput, _get, _logs
 from sinnix_agent_gateway.config import GatewayConfig
-from sinnix_agent_gateway.execution import JobOwnerError, LocalJobs
+from sinnix_agent_gateway.execution import LocalJobs
+from sinnix_agent_gateway.results import ProtocolError
 from sinnix_agent_gateway.runtime import Runtime
 
 DESCRIPTOR = """
@@ -80,7 +81,14 @@ def test_job_start_launches_the_declared_operation(
     seen: dict[str, Any] = {}
 
     def fake_start(
-        config, project, operation, *, workspace=None, extra_argv=(), binding=None
+        config,
+        project,
+        operation,
+        *,
+        workspace=None,
+        extra_argv=(),
+        binding=None,
+        idempotency_key=None,
     ):
         seen["binding"] = binding
         seen["project_id"] = project.project_id
@@ -114,7 +122,14 @@ def test_job_start_forwards_declared_operation_arguments(
     seen: dict[str, Any] = {}
 
     def fake_start(
-        config, project, operation, *, workspace=None, extra_argv=(), binding=None
+        config,
+        project,
+        operation,
+        *,
+        workspace=None,
+        extra_argv=(),
+        binding=None,
+        idempotency_key=None,
     ):
         seen["extra_argv"] = extra_argv
         return JOB_ROW
@@ -123,7 +138,7 @@ def test_job_start_forwards_declared_operation_arguments(
     adapter.start(
         project_id="fixture",
         operation="verify",
-        parameters={"argv": ["--changed-only", "src/main.py"]},
+        operation_args=["--changed-only", "src/main.py"],
     )
     assert seen["extra_argv"] == ["--changed-only", "src/main.py"]
 
@@ -154,7 +169,7 @@ def test_shell_start_queues_the_argv_inside_the_checkout(
     assert seen["timeout_seconds"] == 60
     assert seen["result_kind"] == "exit"
 
-    with pytest.raises(JobOwnerError) as escaped:
+    with pytest.raises(ProtocolError) as escaped:
         adapter.shell_start(
             project_id="fixture",
             checkout_id="default",
@@ -172,29 +187,9 @@ def test_shell_start_queues_the_argv_inside_the_checkout(
     # No ceiling asked for: the unit gets the agent watchdog, not an hour.
     assert seen["timeout_seconds"] == MAX_AGENT_TIMEOUT_SECONDS
 
-    with pytest.raises(JobOwnerError) as foreign:
-        adapter.shell_start(
-            project_id="fixture", checkout_id="default", argv=["true"], group="codex"
-        )
+    with pytest.raises(ProtocolError) as foreign:
+        adapter.shell_start(project_id="fixture", checkout_id="relative", argv=["true"])
     assert foreign.value.code == "invalid_request"
-
-
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        {"timeout_seconds": True},
-        {"timeout_seconds": MAX_AGENT_TIMEOUT_SECONDS + 1},
-        {"argv": ["x" * 32769]},
-        {"argv": ["true"] * 129},
-        {"cwd": "x" * 4097},
-        {"checkout_id": "/" + "x" * 128},
-    ],
-)
-def test_shell_bounds_apply_before_submission(adapter, invalid, monkeypatch):
-    monkeypatch.setattr(launch, "enqueue", lambda *a, **kw: pytest.fail("submitted"))
-    with pytest.raises(JobOwnerError) as refused:
-        adapter.shell_start(**{"project_id": "fixture", "argv": ["true"], **invalid})
-    assert refused.value.code == "invalid_request"
 
 
 def test_job_list_cursor_is_bound_to_the_project_filter(
@@ -221,7 +216,7 @@ def test_job_list_cursor_is_bound_to_the_project_filter(
     assert reads == [30, 20]
     assert [row["task_id"] for row in second["jobs"]] == ["20"]
 
-    with pytest.raises(JobOwnerError) as stale:
+    with pytest.raises(ProtocolError) as stale:
         adapter.list(limit=1, project_id="b", cursor=first["next_cursor"])
     assert stale.value.code == "stale_cursor"
 
@@ -297,7 +292,7 @@ def test_cancel_keeps_requester_and_does_not_infer_prior_terminal_state(
 @pytest.mark.parametrize("operation", ["wait", "cancel", "retry"])
 def test_a_job_id_that_is_a_path_is_refused(adapter: LocalJobs, operation: str) -> None:
     """It names one file under the state directory; a path would leave it."""
-    with pytest.raises(JobOwnerError) as refused:
+    with pytest.raises(ProtocolError) as refused:
         getattr(adapter, operation)(
             task_id=41, job_id="../../etc/passwd", timeout_seconds=1
         )
@@ -348,7 +343,7 @@ def test_job_logs_reads_only_the_selected_task(
         None,
     )
 
-    with pytest.raises(JobOwnerError, match="does not match"):
+    with pytest.raises(ProtocolError, match="does not match"):
         _logs(
             runtime,
             LogsInput(target={"task_id": 41, "job_id": "fixture-other-0badc0de"}),

@@ -277,7 +277,7 @@ the wait reports `wait_timed_out` and exits 4. If Pueue fails to observe
 completion, both commands report the error and exit 3 unless a follow-up
 read establishes a terminal outcome for the selected job or attempt.
 When the waited job ends without success, both print its failure lines (nextest
-verdicts, compiler errors, panics with their message, refusals and the
+verdicts, compiler errors including Lean locations, pytest failures, panics, refusals and the
 `recorded as run N` history pointer) and the log's last lines to stderr.
 
 `job wait TASK --job-id JOB --attempt N` selects a specific allocated
@@ -285,7 +285,10 @@ invocation. Its terminal result comes from that attempt's retained receipt or
 confirmed cancellation, even if the queue has been retried or cleaned. If the
 attempt has no terminal evidence and the queue no longer runs it, the wait
 refuses. A job wait that already observed an allocation also keeps that
-attempt if a retry starts before the final read.
+attempt if a retry starts before the final read. If Pueue goes offline,
+a matching terminal receipt still answers reads of that exact attempt.
+Without both IDs and an attempt, a previous receipt cannot rule out a
+new retry. Queue controls still require the live daemon.
 
 `agentctl job wait TASK --job-id JOB --attempt N --result --json` adds the
 same first 64 KiB result page as `job result` to the terminal observation.

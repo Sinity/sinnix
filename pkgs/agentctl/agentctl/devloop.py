@@ -274,7 +274,7 @@ def main(argv=None, prog="devloop"):
         "--agent", action="store_true", help="one bounded JSON document, also on errors"
     )
     default_db = state / "devloop/history.sqlite"
-    p.add_argument("--db", type=Path, default=default_db)
+    p.add_argument("--db", type=Path)
     p.add_argument("--csv", action="store_true")
     verbs = p.add_subparsers(dest="verb", required=True)
     ci = verbs.add_parser(
@@ -343,7 +343,12 @@ def main(argv=None, prog="devloop"):
         help="exact AgentCTL job ID, including all attempts and linked commands",
     )
     listing.add_argument("--checkout", help="checkout ID from inventory or history")
-    listing.add_argument("--limit", type=int, default=30)
+    listing.add_argument(
+        "--limit",
+        type=int,
+        default=30,
+        help="rows to return (1 through 30 for inline reads)",
+    )
     inventory = verbs.add_parser(
         "inventory", help="all checkout counts and job reference gaps across products"
     )
@@ -382,6 +387,8 @@ def main(argv=None, prog="devloop"):
         "cost", help="repeat candidates after a successful matching scope and tree"
     ).add_argument("--project", required=True)
     args = p.parse_args(argv)
+    explicit_db = args.db is not None
+    args.db = args.db or default_db
     if args.agent and (args.csv or args.verb == "trace"):
         p.error("Use the local CLI for CSV export or compiler tracing")
     if args.agent and args.verb == "history" and not 1 <= args.limit <= 30:
@@ -420,7 +427,7 @@ def main(argv=None, prog="devloop"):
         return
     if (
         args.verb in ("history", "profile", "trend", "eta", "adoption")
-        and args.db == default_db
+        and not explicit_db
         and args.db.exists()
     ):
         catch_up(state, args.db, args)
@@ -574,9 +581,16 @@ def agent_main(argv=None):
         subprocess.SubprocessError,
         OverflowError,
     ) as error:
-        envelope = failure(error, analysis.command("history", "--limit", 5))
+        # A bad history filter needs the supported syntax. Recommending
+        # the latest five unrelated jobs sends the reader in circles.
+        next_read = (
+            ("history", "--help")
+            if isinstance(error, ValueError) and words[1:2] == ["history"]
+            else ("history", "--limit", 5)
+        )
+        envelope = failure(error, analysis.command(*next_read))
     print(json.dumps(envelope, allow_nan=False))
-    if "--db" not in words:
+    if not any(word == "--db" or word.startswith("--db=") for word in words):
         adoption.read_receipt(words, envelope, time.monotonic() - began)
     return 0 if envelope["ok"] else 2
 

@@ -10,9 +10,8 @@ import base64
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from functools import wraps
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from agentctl import job_queries, launch
 from agentctl.config import Config, ConfigError, load_config, resolve_project
@@ -23,24 +22,11 @@ from agentctl.pueue import PueueError, Task
 from . import shell_pools
 from .calllog import run_binding
 from .results import ProtocolError
-from .schemas import ErrorCode
 
 OWNER = "systemd-jobs"
 JOB_LIST_ORDERING = "created_at_desc_task_id_desc"
 DEFAULT_CHECKOUT = "default"
 SHELL_OPERATION = "shell"
-
-
-class JobOwnerError(ProtocolError):
-    """A bounded, typed refusal from the in-process agentctl adapter."""
-
-    def __init__(
-        self,
-        code: ErrorCode,
-        message: str,
-        details: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(code, message, details=details)
 
 
 @contextmanager
@@ -51,7 +37,7 @@ def job_errors() -> Iterator[None]:
     except ProtocolError:
         raise
     except PueueError as error:
-        raise JobOwnerError("unavailable", str(error)) from error
+        raise ProtocolError("unavailable", str(error)) from error
     except (
         job_queries.JobError,
         ConfigError,
@@ -59,52 +45,9 @@ def job_errors() -> Iterator[None]:
         KeyError,
         OSError,
     ) as error:
-        raise JobOwnerError("owner_failed", str(error)) from error
+        raise ProtocolError("owner_failed", str(error)) from error
     except ValueError as error:
-        raise JobOwnerError("invalid_request", str(error)) from error
-
-
-def queue_fields(config: Config, job: Mapping[str, Any]) -> dict[str, Any]:
-    """Queue occupancy is optional. Keep an observed job if Pueue goes away."""
-    try:
-        queue = job_queries.job_queue(config, job)
-    except PueueError as error:
-        return {"queue_unavailable": str(error)}
-    return {"queue": queue} if queue is not None else {}
-
-
-def _require_int(arguments: Mapping[str, Any], name: str) -> int:
-    value = arguments.get(name)
-    if isinstance(value, bool):
-        raise JobOwnerError("invalid_request", f"{name} must be an integer")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError as error:
-            raise JobOwnerError(
-                "invalid_request", f"{name} must be an integer"
-            ) from error
-    raise JobOwnerError("invalid_request", f"{name} must be an integer")
-
-
-def _require_str(
-    arguments: Mapping[str, Any], name: str, limit: int | None = None
-) -> str:
-    value = arguments.get(name)
-    if not isinstance(value, str) or not value:
-        raise JobOwnerError("invalid_request", f"{name} must be a non-empty string")
-    if limit is not None and len(value) > limit:
-        raise JobOwnerError("invalid_request", f"{name} is malformed")
-    return value
-
-
-def _optional_str(arguments: Mapping[str, Any], name: str) -> str | None:
-    value = arguments.get(name)
-    if value is None:
-        return None
-    return _require_str(arguments, name)
+        raise ProtocolError("invalid_request", str(error)) from error
 
 
 def _job_id_argument(arguments: Mapping[str, Any]) -> str | None:
@@ -113,9 +56,11 @@ def _job_id_argument(arguments: Mapping[str, Any]) -> str | None:
     It becomes a filename under the state directory, so it is one path
     component here and not a path.
     """
-    job_id = _optional_str(arguments, "job_id")
-    if job_id is not None and not job_queries.JOB_ID.match(job_id):
-        raise JobOwnerError("invalid_request", "job_id must be a job id")
+    job_id = arguments.get("job_id")
+    if job_id is not None and (
+        not isinstance(job_id, str) or not job_queries.JOB_ID.fullmatch(job_id)
+    ):
+        raise ProtocolError("invalid_request", "job_id must be a job id")
     return job_id
 
 
@@ -135,9 +80,9 @@ def _decode_cursor(cursor: str) -> tuple[tuple[str, str], str | None]:
     try:
         value = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
     except (ValueError, json.JSONDecodeError) as error:
-        raise JobOwnerError("stale_cursor", "job list cursor is unreadable") from error
+        raise ProtocolError("stale_cursor", "job list cursor is unreadable") from error
     if not isinstance(value, dict):
-        raise JobOwnerError("stale_cursor", "job list cursor is unreadable")
+        raise ProtocolError("stale_cursor", "job list cursor is unreadable")
     key = value.get("key")
     project_id = value.get("project_id")
     if (
@@ -146,7 +91,7 @@ def _decode_cursor(cursor: str) -> tuple[tuple[str, str], str | None]:
         or any(not isinstance(item, str) for item in key)
         or (project_id is not None and not isinstance(project_id, str))
     ):
-        raise JobOwnerError("stale_cursor", "job list cursor is unreadable")
+        raise ProtocolError("stale_cursor", "job list cursor is unreadable")
     return (key[0], key[1]), project_id
 
 
@@ -197,26 +142,6 @@ def job_payload(job: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _operation(handler: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
-    """Apply the owner error and response checks to each direct operation."""
-
-    @wraps(handler)
-    def checked(self: LocalJobs, **arguments: Any) -> dict[str, Any]:
-        with job_errors():
-            payload = handler(self, **arguments)
-        if not isinstance(payload, Mapping):
-            raise JobOwnerError("owner_failed", "job owner response must be an object")
-        try:
-            json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        except (TypeError, ValueError) as error:
-            raise JobOwnerError(
-                "owner_failed", "job owner response is not JSON serializable"
-            ) from error
-        return payload
-
-    return checked
-
-
 class LocalJobs:
     """AgentCTL configuration and operations that use the nested job shape."""
 
@@ -240,7 +165,7 @@ class LocalJobs:
             self.config, idempotency_key, request_digest
         )
         return (
-            {**job_payload(job), **queue_fields(self.config, job)}
+            {**job_payload(job), **job_queries.queue_fields(self.config, job)}
             if job is not None
             else None
         )
@@ -249,7 +174,7 @@ class LocalJobs:
         try:
             return resolve_project(self.config, project_id)
         except (KeyError, ConfigError) as error:
-            raise JobOwnerError(
+            raise ProtocolError(
                 "invalid_request", f"unknown project: {project_id}"
             ) from error
 
@@ -258,87 +183,59 @@ class LocalJobs:
             return Path(project.root)
         if isinstance(checkout_id, str) and checkout_id.startswith("/"):
             return Path(checkout_id)
-        raise JobOwnerError(
+        raise ProtocolError(
             "invalid_request",
             "checkout must be 'default' or an absolute worktree path",
         )
 
-    @_operation
+    @job_errors()
     def start(self, **arguments: Any) -> dict[str, Any]:
-        project = self._project(_require_str(arguments, "project_id", 128))
-        name = _require_str(arguments, "operation", 128)
+        project = self._project(arguments["project_id"])
+        name = arguments["operation"]
         try:
             operation = project.operation(name)
         except KeyError as error:
-            raise JobOwnerError("invalid_request", str(error)) from error
+            raise ProtocolError("invalid_request", str(error)) from error
         workspace_id = arguments.get("workspace_id")
         workspace = (
             None if workspace_id is None else self._worktree(project, workspace_id)
         )
-        parameters = arguments.get("parameters", {})
-        if not isinstance(parameters, Mapping):
-            raise JobOwnerError("invalid_request", "parameters must be an object")
-        if not isinstance(parameters, Mapping):
-            raise JobOwnerError("invalid_request", "parameters must be an object")
-        extra_argv = parameters.get("argv", [])
-        if not isinstance(extra_argv, list) or not all(
-            isinstance(item, str) and item for item in extra_argv
-        ):
-            raise JobOwnerError(
-                "invalid_request",
-                "parameters.argv must be a list of non-empty strings",
-            )
         job = launch.start_operation(
             self.config,
             project,
             operation,
             workspace=workspace,
-            extra_argv=extra_argv,
+            extra_argv=arguments.get("operation_args", []),
             binding=run_binding(),
-            **(
-                {"idempotency_key": arguments["idempotency_key"]}
-                if arguments.get("idempotency_key") is not None
-                else {}
-            ),
+            idempotency_key=arguments.get("idempotency_key"),
         )
         return job_payload(job)
 
-    @_operation
+    @job_errors()
     def wait(self, **arguments: Any) -> dict[str, Any]:
-        task_id = _require_int(arguments, "task_id")
-        timeout_seconds = _require_int(arguments, "timeout_seconds")
         job = job_queries.wait(
-            task_id,
-            timeout_seconds=float(timeout_seconds),
+            arguments["task_id"],
+            timeout_seconds=arguments["timeout_seconds"],
             job_id=_job_id_argument(arguments),
             config=self.config,
             attempt=arguments.get("attempt"),
         )
         return {
             **job_payload(job),
-            **queue_fields(self.config, job),
+            **job_queries.queue_fields(self.config, job),
             "timed_out": bool(job.get("wait_timed_out")),
         }
 
-    @_operation
+    @job_errors()
     def queues(self, **arguments: Any) -> dict[str, Any]:
-        groups = arguments.get("groups")
-        if groups is not None and (
-            not isinstance(groups, list)
-            or any(not isinstance(group, str) or not group for group in groups)
-        ):
-            raise JobOwnerError(
-                "invalid_request", "groups must be a list of group names"
-            )
-        states = job_queries.queue_state(self.config, groups)
+        states = job_queries.queue_state(self.config, arguments.get("groups"))
         return {"queues": [states[name] for name in sorted(states)]}
 
-    @_operation
+    @job_errors()
     def cancel(self, **arguments: Any) -> dict[str, Any]:
-        task_id = _require_int(arguments, "task_id")
         job = launch.cancel(
             self.config,
-            task_id,
+            arguments["task_id"],
             job_id=_job_id_argument(arguments),
             actor=arguments.get("actor"),
             reason=arguments.get("reason"),
@@ -351,7 +248,7 @@ class LocalJobs:
             "unit": job.get("unit"),
         }
 
-    @_operation
+    @job_errors()
     def list(self, **arguments: Any) -> dict[str, Any]:
         limit = int(arguments.get("limit") or 50)
         project_id = arguments.get("project_id")
@@ -365,7 +262,7 @@ class LocalJobs:
         if isinstance(cursor, str) and cursor:
             after, cursor_project_id = _decode_cursor(cursor)
             if cursor_project_id != project_id:
-                raise JobOwnerError(
+                raise ProtocolError(
                     "stale_cursor",
                     "job list cursor does not match the project filter",
                 )
@@ -402,58 +299,36 @@ class LocalJobs:
             },
         }
 
-    @_operation
+    @job_errors()
     def retry(self, **arguments: Any) -> dict[str, Any]:
         return job_payload(
             launch.retry(
                 self.config,
-                _require_int(arguments, "task_id"),
+                arguments["task_id"],
                 _job_id_argument(arguments),
             )
         )
 
-    @_operation
-    def shell_start(self, **arguments: Any) -> dict[str, Any]:
-        """One argv queued in a shell pool, inside the project's environment."""
-        project = self._project(_require_str(arguments, "project_id", 128))
-        checkout = (
-            _require_str(arguments, "checkout_id", 128)
-            if "checkout_id" in arguments
-            else None
-        )
-        worktree = self._worktree(project, checkout)
-        argv = arguments.get("argv")
-        if (
-            not isinstance(argv, list)
-            or not 1 <= len(argv) <= 128
-            or any(
-                not isinstance(item, str) or not 1 <= len(item) <= 32_768
-                for item in argv
-            )
-        ):
-            raise JobOwnerError("invalid_request", "argv is malformed")
-        relative = _require_str(arguments, "cwd", 4096) if "cwd" in arguments else "."
-        cwd = (worktree / relative).resolve()
-        if worktree.resolve() not in (cwd, *cwd.parents):
-            raise JobOwnerError("policy_denied", "cwd must stay inside the checkout")
-        if not cwd.is_dir():
-            raise JobOwnerError("invalid_request", f"cwd does not exist: {cwd}")
-        if "group" in arguments:
-            raise JobOwnerError("invalid_request", "shell placement follows argv")
-        # No ceiling requested: the job runs until it finishes, under the same
-        # week-long watchdog an agent worker's unit gets.
-        timeout_seconds = arguments.get("timeout_seconds")
-        if timeout_seconds is None:
-            timeout_seconds = MAX_AGENT_TIMEOUT_SECONDS
-        elif (
-            type(timeout_seconds) is not int
-            or not 1 <= timeout_seconds <= MAX_AGENT_TIMEOUT_SECONDS
-        ):
-            raise JobOwnerError(
-                "invalid_request",
-                f"run timeout_seconds must be between 1 and {MAX_AGENT_TIMEOUT_SECONDS}",
-            )
-        idempotency_key = arguments.get("idempotency_key")
+    @job_errors()
+    def shell_start(
+        self,
+        *,
+        project_id: str,
+        argv: list[str],
+        checkout_id: str | None = None,
+        cwd: str = ".",
+        timeout_seconds: int | None = None,
+        idempotency_key: str | None = None,
+        request_digest: str | None = None,
+    ) -> dict[str, Any]:
+        """Place one validated shell request inside the resolved checkout."""
+        project = self._project(project_id)
+        worktree = self._worktree(project, checkout_id)
+        directory = (worktree / cwd).resolve()
+        if worktree.resolve() not in (directory, *directory.parents):
+            raise ProtocolError("policy_denied", "cwd must stay inside the checkout")
+        if not directory.is_dir():
+            raise ProtocolError("invalid_request", f"cwd does not exist: {directory}")
         # Control commands belong to the host. Entering the project's
         # development shell could fetch or build during a measurement.
         group, control = shell_pools.placement(argv)
@@ -468,19 +343,23 @@ class LocalJobs:
             "label": launch.label_for(project.project_id, SHELL_OPERATION),
             "group": group,
             "argv": command,
-            "working_directory": cwd,
-            "timeout_seconds": timeout_seconds,
+            "working_directory": directory,
+            "timeout_seconds": timeout_seconds
+            if timeout_seconds is not None
+            else MAX_AGENT_TIMEOUT_SECONDS,
             "result_kind": "exit",
             "environment": project.environment.values(),
             "binding": run_binding(),
         }
         if idempotency_key is not None:
+            if not request_digest:
+                raise ProtocolError("invalid_request", "missing shell request digest")
             job = launch.enqueue_request(
                 self.config,
                 idempotency_key=idempotency_key,
-                request_digest=_require_str(arguments, "request_digest"),
+                request_digest=request_digest,
                 **submission,
             )
         else:
             job = launch.enqueue(self.config, **submission)
-        return {**job_payload(job), **queue_fields(self.config, job)}
+        return {**job_payload(job), **job_queries.queue_fields(self.config, job)}

@@ -348,6 +348,36 @@ def test_origin_prefers_a_prompt_over_a_hint(db):
     assert rows(db)["j1"]["origin"] == "prompted"
 
 
+def test_only_the_same_attempt_and_session_can_explain_a_failure(db):
+    job(db, "j1", 0, "failed")
+    job(db, "j2", 0, "failed", session=None)
+    covered(db)
+    answer = {
+        "kind": "answer",
+        "at": NOW + 20,
+        "session": "s",
+        "job": "j1",
+        "task": 1,
+        "attempt": 1,
+        "outcome": "failed",
+        "diagnostic": True,
+        "hint": "why",
+    }
+    for change in (
+        {"attempt": 2},
+        {"task": 3},
+        {"session": "other"},
+        {"at": NOW + 4000},
+        {"job": "j2", "task": 2},
+    ):
+        use.ingest_receipt(db, {**answer, **change})
+    assert all(r["inline"]["evidence"] is None for r in rows(db).values())
+    use.ingest_receipt(db, {**answer, "diagnostic": None})
+    assert rows(db)["j1"]["inline"]["diagnostic"] is None
+    use.ingest_receipt(db, {**answer, "diagnostic": False})
+    assert rows(db)["j1"]["inline"]["diagnostic"] is False
+
+
 def test_retry_compares_the_whole_input(db):
     job(db, "j1", 0, "success", tree="t")
     job(db, "j2", 100, "failed", tree="t")
@@ -416,7 +446,7 @@ def test_a_finished_wait_records_what_it_returned(state, capsys):
         "outcome": {"outcome": "failed", "duration_seconds": 3},
     }
     pressure.WaitReport(None).finish(
-        view, ["error: private detail", "recorded as run 4; details: x why 4"]
+        view, ["error: private detail", "recorded as run 4; details: cargo xtask why 4"]
     )
     pressure.WaitReport(None).finish(
         {**view, "terminal": False, "wait_timed_out": True}

@@ -24,7 +24,7 @@ from . import artifacts, exclusion, pueue, retention
 from .config import Config
 from .launch_input import secret_environment
 from .limits import MAX_LAUNCH_INPUT_BYTES
-from .lines import FAILURE_LINE
+from .lines import FAILURE_LINE, RUN_POINTER
 from .pueue import PueueError, PueueTimeout, Task
 from .run import (
     CANCELLED_EXIT_CODE,
@@ -177,6 +177,17 @@ def queue_state(
             "oldest_queued_seconds": max(waits) if waits else None,
         }
     return states
+
+
+def queue_fields(config: Config, job: Mapping[str, Any]) -> dict[str, Any]:
+    """Queue occupancy is optional. Keep an observed job if Pueue goes away."""
+    if job.get("queue_unavailable"):
+        return {"queue_unavailable": job["queue_unavailable"]}
+    try:
+        queue = job_queue(config, job)
+    except PueueError as error:
+        return {"queue_unavailable": str(error)}
+    return {"queue": queue} if queue is not None else {}
 
 
 def job_queue(
@@ -616,12 +627,20 @@ def task_by_id(task_id: int, job_id: str | None = None) -> Task:
     return task
 
 
+class _MissingLaunch(JobError):
+    """Only missing launch inputs warrant consulting cold history."""
+
+
 def read_task(config: Config, task_id: int, job_id: str | None = None) -> Task:
     task = pueue.task(task_id) if task_id >= 0 else None
     if task is not None:
         if job_id is not None and job_id_of(task) != job_id:
             raise JobError(f"task {task_id} does not match job {job_id}")
         return task
+    return _retained_task(config, task_id, job_id)
+
+
+def _retained_task(config: Config, task_id: int, job_id: str | None) -> Task:
     if job_id is None or not JOB_ID.fullmatch(job_id):
         raise JobError(
             f"pueue has no task {job_id or task_id}; archived reads require a job id"
@@ -633,7 +652,9 @@ def read_task(config: Config, task_id: int, job_id: str | None = None) -> Task:
     except (ValueError, UnicodeDecodeError):
         document = None
     if not isinstance(document, dict):
-        raise JobError(f"no retained launch {job_id}")
+        raise _MissingLaunch(f"no retained launch {job_id}")
+    if document.get("job_id", job_id) != job_id:
+        raise JobError(f"retained launch does not match job {job_id}")
     if task_id >= 0 and document.get("queue_task_id") != task_id:
         raise JobError(f"task {task_id} does not match retained job {job_id}")
     return Task(
@@ -720,6 +741,43 @@ def _select_attempt(
     )
 
 
+@dataclass(frozen=True)
+class JobObservation:
+    task: Task
+    job: dict[str, Any]
+
+
+def _observe(
+    config: Config,
+    task_id: int,
+    job_id: str | None,
+    attempt: int | None,
+    offset: int = 0,
+    limit: int = 100,
+    *,
+    previous_attempt: int | None = None,
+) -> JobObservation:
+    """A retained receipt can settle one invocation, never an unseen retry."""
+    try:
+        task = read_task(config, task_id, job_id)
+    except PueueError as error:
+        pinned = attempt if attempt is not None else previous_attempt
+        if not job_id or not pinned or pinned < 1:
+            raise
+        # The launch records the task number. Require both identities even
+        # when the daemon cannot confirm them. Controls never use this path.
+        task = _retained_task(config, task_id, job_id)
+        job = job_detail(config, task, pinned, offset, limit)
+        if not job["terminal"]:
+            raise
+        job["queue_unavailable"] = str(error)
+        return JobObservation(task, job)
+    job = job_detail(
+        config, task, attempt, offset, limit, previous_attempt=previous_attempt
+    )
+    return JobObservation(task, job)
+
+
 def get_job(
     task_id: int,
     config: Config | None = None,
@@ -733,16 +791,21 @@ def get_job(
         _check_attempt_page(attempt_offset, attempt_limit)
         return job_view(task_by_id(task_id, job_id))
     try:
-        task = read_task(config, task_id, job_id)
-    except JobError:
+        return _observe(
+            config, task_id, job_id, attempt, attempt_offset, attempt_limit
+        ).job
+    except _MissingLaunch:
         # Retention keeps a removed job's launch and outcome facts.
+        _check_attempt_page(attempt_offset, attempt_limit)
         entry = retention.archived(config, job_id) if job_id else None
         if entry is None or (
             task_id >= 0 and (entry.get("launch") or {}).get("queue_task_id") != task_id
         ):
             raise
-        return retention.archived_view(entry)
-    return job_detail(config, task, attempt, attempt_offset, attempt_limit)
+        archived = retention.archived_view(entry)
+        if attempt is not None and archived["attempt"] != attempt:
+            raise
+        return archived
 
 
 def launch_selection(launch_input: Mapping[str, Any]) -> dict[str, Any]:
@@ -950,8 +1013,8 @@ def read_job_artifact(
     can be a little below the limit. Follow next_offset
     with the returned attempt number to remain on one invocation during retries.
     """
-    task = read_task(config, task_id, job_id)
-    view = job_detail(config, task, attempt, attempt_offset, attempt_limit)
+    observed = _observe(config, task_id, job_id, attempt, attempt_offset, attempt_limit)
+    task, view = observed.task, observed.job
     return ArtifactRead(
         view, _read_artifact(config, task, view, artifact, offset, limit, encoding)[0]
     )
@@ -1055,8 +1118,8 @@ def result(
     limit: int = MAX_RESULT_BYTES,
     encoding: Encoding = "text",
 ) -> dict[str, Any]:
-    task = read_task(config, task_id, job_id)
-    view = job_detail(config, task, attempt, attempt_offset, attempt_limit)
+    observed = _observe(config, task_id, job_id, attempt, attempt_offset, attempt_limit)
+    task, view = observed.task, observed.job
     return result_view(
         config, task, view, offset=offset, limit=limit, encoding=encoding
     )
@@ -1169,21 +1232,30 @@ def failure_excerpt(
             config, task, observed, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES
         )
         text = page["text"]
+    return failure_lines(text)
+
+
+def failure_lines(text: str) -> list[str]:
     lines = text.splitlines()
     tail = lines[-FAILURE_TAIL_LINES:]
     matched: list[str] = []
+    pointer = []
     for index, line in enumerate(lines[: len(lines) - len(tail)]):
-        if FAILURE_LINE.search(line):
+        if RUN_POINTER.search(line):
+            pointer = [line]
+        elif FAILURE_LINE.search(line):
             matched.append(line)
             # A panic's message is the line after its location.
             if "panicked at " in line and index + 1 < len(lines) - len(tail):
                 matched.append(lines[index + 1])
-    room = FAILURE_EXCERPT_LINES - len(tail)
+    if any(RUN_POINTER.search(line) for line in tail):
+        pointer = []
+    room = FAILURE_EXCERPT_LINES - len(tail) - len(pointer)
     if len(matched) > room:
         matched = matched[: room - 1] + [
             f"... {len(matched) - room + 1} failure line(s) omitted"
         ]
-    return [*matched, *tail]
+    return [*matched, *pointer, *tail]
 
 
 def logs(
@@ -1194,8 +1266,17 @@ def logs(
     attempt: int | None = None,
 ) -> str:
     try:
+        if attempt:
+            return read_job_artifact(
+                config,
+                task_id,
+                job_id,
+                attempt=attempt,
+                offset=-MAX_LOG_BYTES,
+                limit=MAX_LOG_BYTES,
+            ).page["text"]
         task = read_task(config, task_id, job_id)
-    except JobError:
+    except _MissingLaunch:
         raw = retention.archived_log(config, job_id, attempt) if job_id else None
         if raw is None:
             raise
@@ -1220,12 +1301,6 @@ def unfinished_attempt(config: Config, task: Task) -> bool:
         return False
     outcome = records[-1]["artifacts"].get("outcome")
     return not (isinstance(outcome, str) and Path(outcome).exists())
-
-
-@dataclass(frozen=True)
-class JobObservation:
-    task: Task
-    job: dict[str, Any]
 
 
 def wait(
@@ -1268,8 +1343,10 @@ def observe_wait(
         if config is None:
             task = task_by_id(task_id, job_id)
             return JobObservation(task, job_view(task))
-        task = read_task(config, task_id, job_id)
-        view = job_detail(config, task, attempt, previous_attempt=previous_attempt)
+        observed = _observe(
+            config, task_id, job_id, attempt, previous_attempt=previous_attempt
+        )
+        view = observed.job
         if (attempt is not None or previous_attempt) and view["phase"] == "unknown":
             raise JobError(
                 f"job {job_id} attempt {view['attempt']} has no terminal result "
@@ -1277,7 +1354,7 @@ def observe_wait(
             )
         if not view["terminal"] and not view["queue_present"]:
             raise JobError(f"job {job_id} has no terminal result")
-        return JobObservation(task, view)
+        return observed
 
     observation = observe()
     view = observation.job
@@ -1306,6 +1383,8 @@ def observe_wait(
             current = observe(previous_attempt)
             if current.job["terminal"]:
                 return current
+            if attempt is None and not previous_attempt:
+                previous_attempt = current.job.get("attempt")
             if report:
                 report(current.job)
             continue

@@ -290,7 +290,10 @@ same log reader.
 Once an attempt is allocated, pass its number as
 `attempt` along with `target.job_id` to keep later pages on that invocation.
 For a follow-on that depends on one particular invocation, pass both fields
-to `jobs.wait`. Its optional log page reads the same invocation.
+to `jobs.wait`. Its optional log page reads the same invocation. If Pueue
+is unreachable, AgentCTL can still answer for that specific attempt from
+its retained terminal receipt. A task number alone cannot establish that
+a retry hasn't started.
 For the last 4 KiB, set `offset` to `-4096` in `jobs.get` or `jobs.logs`,
 or use `output_offset=-4096` in `jobs.wait`. Returned offsets are absolute,
 so resuming with `next_offset` also works when the log grows.

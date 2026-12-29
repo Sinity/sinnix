@@ -5,12 +5,21 @@ import re
 from collections.abc import Iterator
 from typing import BinaryIO
 
+# Log text is untrusted. Only this exact pointer, with one number, is repeated.
+RUN_POINTER = re.compile(
+    r"recorded as run (\d{1,9}); details: "
+    r"((?:direnv exec \. )?(?:cargo )?xtask (?P<verb>why|history failures)) \1(?!\d)"
+)
+
+# Only an actual diagnostic counts as a cause in the verdict and the
+# adoption report. Lean prints the severity before or after the location.
 FAILURE_LINE = re.compile(
     r"^\s*(FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL|SIGBUS|LEAK-FAIL)\s+\["
-    r"|^(error|warning: build failed)(\[E\d+\])?:"
-    r"|panicked at "
-    r"|^\s*recorded as run \d+"
-    r"|^(refused|timed out after|could not (start|control) the command)"
+    r"|^\s*(?:FAILED|failed:|FAIL) +\S"
+    r"|(?:^\s*|\.lean:\d+:\d+: )error(?:\[E\d+\]|\(lean\.[\w.]+\))?: "
+    r"(?!test run failed|could not compile|aborting due to|build failed)"
+    r"|^\s*\w+(?:Error|Exception): |panicked at "
+    r"|^\s*(refused|timed out after|could not (start|control) the command)"
 )
 
 
