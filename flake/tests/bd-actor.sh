@@ -27,7 +27,7 @@ for env_actor, args, expected in (
                                      env={**os.environ, "BEADS_ACTOR": env_actor})
     assert output.decode().startswith(expected + "|"), output
 PYTHON
-exec </dev/null 2>&1
+exec </dev/null 2>/dev/null
 
 test "$(CLAUDE_CODE_SESSION_ID=s1 "$wrapper" close x)" = 'claude:s1|close x'
 test "$(CODEX_THREAD_ID=t1 "$wrapper" create x)" = 'codex:t1|create x'

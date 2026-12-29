@@ -29,7 +29,7 @@ git -C "$test_root/repo" commit --quiet -m fixture
   # A write must not acquire its identity from that checkout.
   anonymous() {
     env -u AGENTCTL_JOB_ID -u SINNIX_OWNER -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID \
-      -u SINNIX_AGENT_SCOPE BEADS_ACTOR=fixture "$bd" "$@" </dev/null
+      -u SINNIX_AGENT_SCOPE BEADS_ACTOR=fixture "$bd" "$@" </dev/null 2>/dev/null
   }
   anonymous show "$issue_id" >/dev/null
   if anonymous close "$issue_id"; then
