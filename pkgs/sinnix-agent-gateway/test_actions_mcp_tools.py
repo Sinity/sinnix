@@ -29,7 +29,7 @@ def test_typed_server_catalog_preserves_session_policy(tmp_path, monkeypatch, po
     assert result["data"]["servers"][0]["session_policy"] == policy
 
 
-def test_offline_owner_keeps_stale_contract_in_typed_catalogs(
+def test_offline_owner_lists_no_contract_and_gives_its_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     rt = runtime(tmp_path, monkeypatch)
@@ -41,11 +41,9 @@ def test_offline_owner_keeps_stale_contract_in_typed_catalogs(
     monkeypatch.setattr(rt.mcp_broker, "_probe", failed)
     tools = call(rt, "mcp.tools", {"text": "lookup"}, BY_NAME)["data"]
     assert tools["servers_unavailable"]["fixture"] == "fixture offline"
-    assert tools["tools"][0]["schema_stale"] is True
-    assert tools["tools"][0]["availability"] == "unavailable"
+    assert tools["tools"] == []
     servers = call(rt, "mcp.servers", {"servers": ["fixture"]}, BY_NAME)["data"]
-    assert servers["servers"][0]["last_successful_probe"]
-    assert servers["servers"][0]["schema_complete"] is True
+    assert servers["servers"][0]["availability"] == "unavailable"
 
 
 class WriteSession(FakeSession):
@@ -135,10 +133,7 @@ def test_servers_tools_call_change(
         servers["fixture"]["availability"] == "available"
         and servers["fixture"]["tool_count"] == 2
     ), servers["fixture"]
-    assert (
-        servers["fixture"]["latency_ms"] is not None
-        and servers["fixture"]["last_successful_probe"]
-    )
+    assert servers["fixture"]["latency_ms"] is not None
     assert (
         servers["blocked"]["availability"] == "unavailable"
         and servers["blocked"]["brokered"] is False
@@ -233,12 +228,9 @@ def test_tools_filters_complete_server_catalog_before_page_limit(
     assert payload["ref"] == ref and payload["kind"] == "mcp_tool"
     assert payload["tool"]["name"] == "tool_0119"
     assert payload["tool"]["availability"] == "available"
-    assert payload["tool"]["schema_stale"] is False
 
 
-def test_tool_resource_probes_one_owner_and_discloses_last_good_schema(
-    tmp_path, monkeypatch
-):
+def test_tool_resource_probes_only_its_owner(tmp_path, monkeypatch):
     rt = runtime(tmp_path, monkeypatch)
     rt.config.mcp_broker_servers["unrelated"] = dict(
         rt.config.mcp_broker_servers["fixture"]
@@ -250,9 +242,7 @@ def test_tool_resource_probes_one_owner_and_discloses_last_good_schema(
 
     async def observe(config, name, *args):
         probes.append(name)
-        if len(probes) == 1:
-            return await probe(config, name, *args)
-        return {"availability": "unavailable", "reason": "offline"}
+        return await probe(config, name, *args)
 
     async def aggregate(**kwargs):
         pytest.fail("a resource lookup must not build the aggregate catalog")
@@ -261,21 +251,14 @@ def test_tool_resource_probes_one_owner_and_discloses_last_good_schema(
     monkeypatch.setattr(rt.mcp_broker, "_probe", observe)
     ref = "sinnix://mcp/fixture/tools/lookup"
     live = read_resource(server, ref)["tool"]
-    stale = read_resource(server, ref)["tool"]
-    assert probes == ["fixture", "fixture"]
-    assert live["server"] == stale["server"] == "fixture"
-    assert (
-        live["schema_observed_at"]
-        and stale["schema_observed_at"] == live["schema_observed_at"]
-    )
-    assert stale["schema_stale"] and stale["availability"] == "unavailable"
-    assert stale["input_schema"] == live["input_schema"]
+    assert probes == ["fixture"]
+    assert live["server"] == "fixture"
     rt.config.mcp_broker_servers["fixture"]["brokered"] = False
     for name in ("missing", "blocked", "fixture"):
         with pytest.raises(ProtocolError) as refused:
             anyio.run(mcp_tools.read_tool, rt, name, "lookup")
         assert refused.value.code == "not_found"
-    assert probes == ["fixture", "fixture"]
+    assert probes == ["fixture"]
 
 
 def test_tools_reports_incomplete_upstream_coverage_for_no_match(
@@ -314,10 +297,10 @@ def test_broker_timeout_is_diagnosable(
             "servers"
         ]
     }["fixture"]
-    assert row["failure_class"] == "timeout" and row["last_successful_probe"] is None
+    assert row["failure_class"] == "timeout"
 
 
-def test_breaking_input_schema_refreshes_live_and_persisted_catalogs(
+def test_breaking_input_schema_refreshes_the_live_catalog(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     version = 1
@@ -344,24 +327,6 @@ def test_breaking_input_schema_refreshes_live_and_persisted_catalogs(
     assert migrated["input_schema"]["required"] == ["resource_id"]
     assert "query" not in migrated["input_schema"]["properties"]
     assert migrated["description"].startswith("Lookup v2")
-    assert not migrated["schema_stale"]
-
-    # A second broker reads the same persisted catalog; its offline fallback
-    # must contain the new required input, never the pre-migration schema.
-    restarted = runtime(tmp_path, monkeypatch, session=MigratingSession)
-
-    async def offline(*_args):
-        return {"availability": "unavailable", "reason": "offline fixture"}
-
-    monkeypatch.setattr(restarted.mcp_broker, "_probe", offline)
-    retained = call(restarted, "mcp.tools", {}, BY_NAME)["data"]["tools"][0]
-    assert retained["schema_stale"]
-    assert retained["input_schema"] == migrated["input_schema"]
-    restarted.config.mcp_broker_servers["fixture"]["brokered"] = False
-    restarted.config.mcp_broker_servers["fixture"]["reason"] = "caller visibility"
-    hidden = call(restarted, "mcp.tools", {}, BY_NAME)["data"]
-    assert hidden["tools"] == []
-    assert hidden["servers_unavailable"]["fixture"] == "caller visibility"
 
 
 def test_server_catalog_preserves_native_owner_metadata(tmp_path, monkeypatch):

@@ -70,7 +70,6 @@ async def _servers(runtime: Runtime, inp: ServersInput) -> Servers:
             if probe.get("brokered")
             else None,
             "probed_at": probed_at,
-            "last_successful_probe": probe.get("schema_observed_at"),
             "diagnostic_artifact_ref": f"{ARTIFACT_REF_PREFIX}{artifact_id}"
             if isinstance(artifact_id, str)
             else None,
@@ -95,8 +94,6 @@ class ToolRow(GatewayModel):
     input_schema_artifact: dict[str, Any] | None = None
     input_schema_bytes: int | None = None
     availability: Literal["available", "unavailable"] = "available"
-    schema_stale: bool = False
-    schema_observed_at: str | None = None
 
 
 class ToolsInput(RequestControls):
@@ -132,8 +129,6 @@ def _tool_row(server: dict[str, Any], tool: dict[str, Any]) -> dict[str, Any]:
         **tool,
         "server": server["name"],
         "availability": server.get("availability", "unavailable"),
-        "schema_stale": bool(server.get("schema_stale")),
-        "schema_observed_at": server.get("schema_observed_at"),
     }
 
 

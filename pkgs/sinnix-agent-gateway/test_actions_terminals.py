@@ -281,64 +281,6 @@ def test_send_run_and_wait(tmp_path, monkeypatch) -> None:
     )
     assert busy["data"]["completed"] is False and busy["data"]["exit_status"] is None
 
-    waited = structured(
-        call(
-            server,
-            "terminals.wait",
-            {
-                "target": {"kitty_id": 9},
-                "condition": {"kind": "regex", "pattern": "done"},
-                "timeout_seconds": 5,
-            },
-        )
-    )
-    assert (
-        waited["data"]["satisfied"] is True
-        and waited["data"]["matched_text"] == "build done"
-    )
-    assert [
-        "await",
-        "--match",
-        "id:9",
-        "--pattern",
-        "done",
-        "--timeout-sec",
-        "5",
-        "--extent",
-        "all",
-    ] in commands(captured)
-    prompt = structured(
-        call(
-            server,
-            "terminals.wait",
-            {"target": {"kitty_id": 7}, "condition": {"kind": "prompt"}},
-        )
-    )["data"]
-    assert prompt["satisfied"] is True
-    title = structured(
-        call(
-            server,
-            "terminals.wait",
-            {
-                "target": {"kitty_id": 9},
-                "condition": {"kind": "title", "contains": "BUILD"},
-            },
-        )
-    )["data"]
-    assert title["satisfied"] is True and title["matched_text"] == "build"
-    exited = structured(
-        call(
-            server,
-            "terminals.wait",
-            {
-                "target": {"kitty_id": 9},
-                "condition": {"kind": "process_exit", "pid": 555},
-                "timeout_seconds": 1,
-            },
-        )
-    )["data"]
-    assert exited["satisfied"] is False and exited["waited_seconds"] >= 1
-
 
 def test_run_completes_from_sentinel_when_not_at_prompt(tmp_path, monkeypatch) -> None:
     server, captured = fake_terminals(tmp_path, monkeypatch)
@@ -411,18 +353,8 @@ def test_run_keeps_the_command_syntax_before_its_sentinel(
     assert re.fullmatch(r"\n__SINNIX_DONE:[0-9a-f]+:0__\n", shown.stdout)
 
 
-def test_focus_and_open(tmp_path, monkeypatch) -> None:
+def test_open(tmp_path, monkeypatch) -> None:
     server, captured = fake_terminals(tmp_path, monkeypatch)
-    focused = structured(
-        call(
-            server,
-            "terminals.focus",
-            {"target": {"title_contains": "build"}, "idempotency_key": "f1"},
-        )
-    )
-    assert focused["data"]["ref"] == "sinnix://terminals/9"
-    assert ["focus", "--match", "id:9"] in commands(captured)
-
     opened = structured(
         call(
             server,

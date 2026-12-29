@@ -162,10 +162,9 @@ Read a returned message by using its reference as `selection` and adding
   reconcile only exact confirmed owner receipts.
 - **Preconditions** are best-effort checks unless the owner guarantees an
   atomic compare-and-write (Beads `expected_version` in `beads.changeset`).
-  File `expected_sha256` is atomic among gateway mutations: `files.patch`,
-  `files.change` and `files.changeset` serialize per canonical path, so
-  concurrent gateway edits get `precondition_failed` instead of a lost
-  update. Writers outside the gateway are not serialized.
+  File `expected_sha256` is atomic among gateway mutations: `files.patch`
+  and `files.change` serialize per canonical path, so concurrent gateway
+  edits get `precondition_failed` instead of a lost update. Writers outside the gateway are not serialized.
 - **Cross-filesystem moves** sync the destination before removing the source.
   When source removal then fails, `files.change` returns
   `source_retained: true` with both paths present rather than an error.
@@ -256,15 +255,15 @@ remain host-side through declared operations.
 
 `mcp.servers` preserves the broker's native catalog rows and adds probe timing
 and diagnostic artifact references. The gateway does not maintain a second
-server-row model or converter. Tool schema discovery refreshes live contracts;
-last-good persisted contracts are explicitly stale when an owner is offline.
+server-row model or converter. Tool contracts are always the owner's live ones;
+an offline owner lists none and gives its reason.
 
 ## Jobs
 
 `operations.run` queues a declared project operation. `shell.run` queues a
 command with its working directory in the selected checkout. `jobs.list`,
-`jobs.get`, `jobs.logs`, `jobs.wait`, `jobs.queues`, `jobs.cancel`, `jobs.retry`
-and `jobs.clean` read and control jobs. A job has a numeric pueue `task_id`
+`jobs.get`, `jobs.logs`, `jobs.wait`, `jobs.queues`, `jobs.cancel` and
+`jobs.retry` read and control jobs. A job has a numeric pueue `task_id`
 and a stable AgentCTL string `job_id`. Job targets accept exactly one of
 `task_id` or `ref`. Add `job_id` to check that the selected task names the
 expected launch, and retain it to read that launch after queue cleanup. Each
@@ -372,9 +371,7 @@ requested owner actually started.
   evidence. Neither intent infers a regression or historical trajectory from a
   current observation. Refresh-generation inputs are unsupported because the
   native owners are read directly. Every composed context retains the full
-  observation behind its immutable snapshot reference. New contexts use
-  the result store. The historical context reader serves earlier references
-  without rewriting those snapshots.
+  observation behind its immutable snapshot reference.
 - **Machine.** `machine.snapshot` and `machine.query` delegate to
   `sinnix-observe`; the `machine.units.*` actions read systemd and the journal.
 
@@ -407,7 +404,7 @@ inside that:
 - Handlers run blocking work in worker threads; the tunnel client dispatches up
   to 32 calls at once.
 - A remote read still running at 100 s returns a typed `deadline` error.
-- Waits (`jobs.wait`, `wait.for`, `processes.wait`, `terminals.wait`) cap a
+- Waits (`jobs.wait`, `wait.for`) cap a
   remote `timeout_seconds` at 90 and return a continuation.
 - Long work runs as a job and returns its handle.
 
@@ -417,14 +414,11 @@ The gateway brokers the MCP servers in `flake/data/mcp-registry.nix`. A brokered
 call counts as a read only if the owner annotates the tool read-only, or the
 registry lists it in `gatewayReadOnlyTools` or `gatewayReadOnlyRoutes`. A route
 names one tool plus argument values that must all match. Reads go through
-`mcp.call`; everything else needs `mcp.change`. The last complete tool list is
-cached for discovery, but every call checks the live server and current policy.
+`mcp.call`; everything else needs `mcp.change`. Every
+call checks the live server and current policy.
 
 Reading `sinnix://mcp/{server}/tools/{tool}` probes only that server and
 selects the tool before the aggregate catalog's response limit applies.
-The resource reports `availability`, `schema_stale` and `schema_observed_at`
-alongside the contract, as in `mcp.tools`. A stale contract describes the
-last complete observation and grants no permission to invoke a tool.
 
 Upstream connections default to `per-call`: discovery and each invocation use
 fresh sessions, so one caller cannot inherit another caller's connection-local

@@ -421,16 +421,6 @@ class LocalJobs:
         )
 
     @_operation
-    def clean(self, **arguments: Any) -> dict[str, Any]:
-        task_id = _require_int(arguments, "task_id")
-        cleaned = launch.clean(self.config, task_id, _job_id_argument(arguments))
-        return {
-            **job_payload(cleaned),
-            "cleaned": bool(cleaned.get("cleaned")),
-            "removed": [str(path) for path in cleaned.get("removed") or []],
-        }
-
-    @_operation
     def shell_start(self, **arguments: Any) -> dict[str, Any]:
         """One argv queued in a shell pool, inside the project's environment."""
         project = self._project(_require_str(arguments, "project_id", 128))

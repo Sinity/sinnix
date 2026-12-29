@@ -569,16 +569,6 @@ def test_clean_and_cancel_address_the_job_the_reference_names(
     assert preflight.call_args.args == (41, fake.config, job_id)
     assert all(request.arguments.get("job_id") == job_id for request in fake.calls)
 
-    cleaned = call(
-        server,
-        "jobs.clean",
-        {
-            "target": {"task_id": 41, "job_id": job_id},
-            "idempotency_key": "clean-1",
-        },
-    )["data"]
-    assert cleaned["removed"] == ["/state/inputs/fixture-worker-abcd1234.json"]
-
 
 def test_cancel_rejects_a_reused_task_before_requesting_cancellation(
     tmp_path, monkeypatch

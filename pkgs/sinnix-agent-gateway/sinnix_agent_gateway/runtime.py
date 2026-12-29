@@ -48,7 +48,6 @@ def _by_ref(field: str) -> Callable[[str, Mapping[str, str]], dict[str, Any]]:
 RESOURCE_READERS: dict[
     str, tuple[str, Callable[[str, Mapping[str, str]], dict[str, Any]]]
 ] = {
-    "context_snapshot": ("results.get", lambda reference, _values: {"ref": reference}),
     "project": ("projects.get", _by_ref("target")),
     "checkout": ("projects.get", _by_ref("target")),
     "task_authority": (

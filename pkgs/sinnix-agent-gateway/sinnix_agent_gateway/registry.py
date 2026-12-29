@@ -186,13 +186,6 @@ def build_registry() -> ResourceRegistry:
             ("summary", "query"),
             True,
         ),
-        ResourceSpec(
-            "context_snapshot",
-            RefTemplate("context_snapshot", "sinnix://contexts/{snapshot_id}"),
-            "context",
-            ("summary", "sources"),
-            True,
-        ),
     )
     return ResourceRegistry(resources)
 

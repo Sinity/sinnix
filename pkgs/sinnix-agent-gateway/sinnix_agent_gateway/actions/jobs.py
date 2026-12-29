@@ -903,34 +903,6 @@ def _retry(runtime: Runtime, inp: RetryInput) -> JobView:
     return _job_view(_job(runtime.jobs.retry, task_id, job_id))
 
 
-class CleanInput(MutationControls):
-    target: JobLocator
-
-
-class CleanResult(GatewayModel):
-    ref: str
-    task_id: int
-    cleaned: bool
-    removed: list[str] = Field(
-        default_factory=list,
-        description="Queue entries removed; retained attempt artifacts remain readable.",
-    )
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _clean(runtime: Runtime, inp: CleanInput) -> CleanResult:
-    task_id, _, job_id = inp.target.resolve()
-    raw = _job(runtime.jobs.clean, task_id, job_id)
-    cleaned_id = int(raw.get("task_id", task_id))
-    return CleanResult(
-        ref=job_ref(cleaned_id),
-        task_id=cleaned_id,
-        cleaned=bool(raw.get("cleaned")),
-        removed=[str(path) for path in raw.get("removed") or []],
-        next_actions=["jobs.list"],
-    )
-
-
 # ------------------------------------------------------------------- run
 
 
@@ -1214,22 +1186,6 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="Retry job 41",
                 input={"target": {"task_id": 41}, "idempotency_key": "retry-41"},
-            ),
-        ),
-    ),
-    Action(
-        name="jobs.clean",
-        family=VerbFamily.OPERATE,
-        owner="systemd-jobs",
-        summary="Remove one terminal job from the queue while retaining its launch input and attempt artifacts.",
-        Input=CleanInput,
-        Output=CleanResult,
-        handler=_clean,
-        documentation="Refused while the job is still queued or running; cancel it first.",
-        examples=(
-            Example(
-                title="Clean job 41",
-                input={"target": {"task_id": 41}, "idempotency_key": "clean-41"},
             ),
         ),
     ),

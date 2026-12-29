@@ -40,19 +40,10 @@ def register(rt: Runtime, name: str, data: bytes, kind: str) -> str:
     return rt.artifacts.register(source, kind=kind, owner_id="test")
 
 
-def test_list_get_read_text_and_image(tmp_path: Path) -> None:
+def test_get_read_text_and_image(tmp_path: Path) -> None:
     rt = runtime(tmp_path)
     text_id = register(rt, "note.txt", b"hello artifact\n", "note")
     image_id = register(rt, "shot.png", tiny_png(), "screenshot")
-    listing = call(rt, "artifacts.list", {}, BY_NAME)["data"]
-    assert {row["artifact_id"] for row in listing["artifacts"]} == {text_id, image_id}
-    assert (
-        call(rt, "artifacts.list", {"kind": "note"}, BY_NAME)["data"]["artifacts"][0][
-            "ref"
-        ]
-        == f"sinnix://artifacts/{text_id}"
-    )
-
     meta = call(rt, "artifacts.get", {"target": {"artifact_id": text_id}}, BY_NAME)[
         "data"
     ]
@@ -217,27 +208,6 @@ def test_mutated_artifact_snapshot_is_refused(tmp_path: Path) -> None:
         BY_NAME,
     )
     assert result["error"]["code"] == "invalid_request"
-
-
-def test_filtered_listing_continues_immutable_snapshot(tmp_path: Path) -> None:
-    rt = runtime(tmp_path)
-    expected = {register(rt, f"note-{i}.txt", b"note", "note") for i in range(3)}
-    for i in range(4):
-        register(rt, f"other-{i}.txt", b"other", "other")
-    request = {"kind": "note", "limit": 1}
-    result = call(rt, "artifacts.list", request, BY_NAME)
-    assert result["page"]["total"] == 3
-    found = {result["data"]["artifacts"][0]["artifact_id"]}
-    register(rt, "late.txt", b"late", "note")
-    while result["page"]["next_cursor"]:
-        result = call(
-            rt,
-            "artifacts.list",
-            {**request, "cursor": result["page"]["next_cursor"]},
-            BY_NAME,
-        )
-        found.update(row["artifact_id"] for row in result["data"]["artifacts"])
-    assert found == expected
 
 
 def test_paged_binary_read_hashes_the_snapshot_once(

@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import math
 import os
-import select
-import signal as signal_module
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -16,7 +12,6 @@ from pydantic import Field
 from ..action import (
     Action,
     Example,
-    MutationControls,
     RequestControls,
 )
 from ..contracts import VerbFamily
@@ -373,8 +368,6 @@ def _get(runtime: Runtime, inp: GetInput) -> ProcessDetail:
         sockets=_sockets(pid) if inp.with_sockets else [],
         next_actions=[
             "processes.tree",
-            "processes.signal",
-            "processes.wait",
             "machine.units.get",
         ],
     )
@@ -440,138 +433,6 @@ def _tree(runtime: Runtime, inp: TreeInput) -> ProcessTree:
     )
 
 
-# ---------------------------------------------------------------------- signal
-
-
-SignalName = Literal[
-    "TERM", "KILL", "INT", "HUP", "USR1", "USR2", "STOP", "CONT", "QUIT"
-]
-
-
-class DirectSignal(GatewayModel):
-    operation: Literal["signal"] = "signal"
-    signal: SignalName = "TERM"
-
-
-class SignalInput(MutationControls):
-    target: ProcessLocator
-    request: DirectSignal = Field(
-        default_factory=DirectSignal,
-        description="The signal, sent directly by the operator through a pidfd.",
-    )
-
-
-class SignalResult(GatewayModel):
-    ref: str
-    pid: int
-    operation: str
-    signal: str | None = None
-    delivered: bool
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _signal(runtime: Runtime, inp: SignalInput) -> SignalResult:
-    raw, ref = inp.target.resolve()
-    if raw["pid"] in {1, os.getpid()}:
-        raise ProtocolError(
-            "policy_denied", "refusing to signal init or the gateway itself"
-        )
-    number = getattr(signal_module, f"SIG{inp.request.signal}")
-    try:
-        descriptor = os.pidfd_open(raw["pid"])
-        try:
-            ProcessLocator(ref=ref).resolve()
-            signal_module.pidfd_send_signal(descriptor, number)
-        finally:
-            os.close(descriptor)
-    except ProcessLookupError as exc:
-        raise ProtocolError("not_found", "process exited before the signal") from exc
-    except PermissionError as exc:
-        raise ProtocolError(
-            "policy_denied", "signal is not permitted for this process"
-        ) from exc
-    return SignalResult(
-        ref=ref,
-        pid=raw["pid"],
-        operation="signal",
-        signal=inp.request.signal,
-        delivered=True,
-        next_actions=["processes.wait", "processes.get"],
-    )
-
-
-# ------------------------------------------------------------------------ wait
-
-
-class WaitInput(RequestControls):
-    target: ProcessLocator
-    timeout_seconds: float = Field(default=30, ge=0, le=300)
-
-
-class WaitResult(GatewayModel):
-    ref: str
-    pid: int
-    exited: bool
-    waited_seconds: float
-    state: str | None = Field(
-        default=None, description="Last observed /proc state when still alive."
-    )
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _wait(runtime: Runtime, inp: WaitInput) -> WaitResult:
-    """Block on the process's pidfd until it exits or the deadline passes."""
-    raw, ref = inp.target.resolve()
-    pid = raw["pid"]
-    started = time.monotonic()
-    deadline = started + inp.timeout_seconds
-    if inp.deadline_at is not None:
-        deadline = min(deadline, started + max(0.0, inp.deadline_at - time.time()))
-
-    def answer(exited: bool, state: str | None = None) -> WaitResult:
-        return WaitResult(
-            ref=ref,
-            pid=pid,
-            exited=exited,
-            waited_seconds=round(time.monotonic() - started, 3),
-            state=state,
-            next_actions=["processes.list"]
-            if exited
-            else ["processes.get", "processes.signal"],
-        )
-
-    try:
-        descriptor = os.pidfd_open(pid)
-    except ProcessLookupError:
-        return answer(True)
-    except OSError as exc:
-        raise ProtocolError(
-            "unavailable", f"cannot open a pidfd for {pid}: {exc}"
-        ) from exc
-    try:
-        # The pidfd names whatever process holds the pid now; it is the
-        # resolved one only if the start ticks still match.
-        current = proc_row(pid)
-        if current is None or current["start_ticks"] != raw["start_ticks"]:
-            return answer(True)
-        waiter = select.poll()
-        waiter.register(descriptor, select.POLLIN)
-        remaining = max(0.0, deadline - time.monotonic())
-        if waiter.poll(math.ceil(remaining * 1000)):
-            return answer(True)
-    except OSError as exc:
-        raise ProtocolError(
-            "unavailable", f"cannot observe process {pid}: {exc}"
-        ) from exc
-    finally:
-        os.close(descriptor)
-    current = proc_row(pid)
-    if current is None or current["start_ticks"] != raw["start_ticks"]:
-        # It exited between the deadline and this read.
-        return answer(True)
-    return answer(False, current["state"])
-
-
 ACTIONS: tuple[Action, ...] = (
     Action(
         name="processes.list",
@@ -610,44 +471,6 @@ ACTIONS: tuple[Action, ...] = (
             Example(
                 title="Subtree of a unit's main process",
                 input={"root": {"unit": {"name": "polylogue-live"}}, "max_depth": 4},
-            ),
-        ),
-    ),
-    Action(
-        name="processes.signal",
-        family=VerbFamily.OPERATE,
-        owner="machine",
-        summary="Send one signal to a process directly as the operator.",
-        Input=SignalInput,
-        Output=SignalResult,
-        handler=_signal,
-        supports_precondition=True,
-        documentation="The signal is receipted by the gateway audit chain.",
-        examples=(
-            Example(
-                title="Direct SIGHUP",
-                input={
-                    "target": {"name": "kitty"},
-                    "request": {"operation": "signal", "signal": "HUP"},
-                    "reason": "reload config",
-                    "idempotency_key": "hup-kitty-1",
-                },
-            ),
-        ),
-    ),
-    Action(
-        name="processes.wait",
-        remote_wait_field="timeout_seconds",
-        family=VerbFamily.WAIT,
-        owner="machine",
-        summary="Wait until a process (same pid and start ticks) exits, or the bounded timeout elapses.",
-        Input=WaitInput,
-        Output=WaitResult,
-        handler=_wait,
-        examples=(
-            Example(
-                title="Wait up to 10 s",
-                input={"target": {"pid": 4242}, "timeout_seconds": 10},
             ),
         ),
     ),

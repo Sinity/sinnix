@@ -10,8 +10,6 @@
   gnutar,
   gzip,
   coreutils,
-  at-spi2-core,
-  gobject-introspection,
   sinnix-lib,
   sinnix-runtime,
   agentctl,
@@ -137,9 +135,6 @@ python3Packages.buildPythonApplication {
     agentctl
     python3Packages.psutil
     python3Packages.pillow
-    # pyatspi does not propagate pygobject3; both are required for desktop.tree.
-    python3Packages.pyatspi
-    python3Packages.pygobject3
   ];
 
   makeWrapperArgs = [
@@ -162,10 +157,6 @@ python3Packages.buildPythonApplication {
       ]
       ++ agentctl.runtimeDependencies
     ))
-    "--prefix"
-    "GI_TYPELIB_PATH"
-    ":"
-    "${at-spi2-core}/lib/girepository-1.0:${gobject-introspection}/lib/girepository-1.0"
   ];
 
   postInstall = ''

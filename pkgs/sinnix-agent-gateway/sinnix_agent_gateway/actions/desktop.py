@@ -217,7 +217,7 @@ def _snapshot(runtime: Runtime, inp: SnapshotInput) -> DesktopSnapshot:
         else None,
         windows=[_window(c) for c in clients] if inp.include_windows else [],
         cursor=Point(**cursor) if isinstance(cursor, dict) else None,
-        next_actions=["desktop.screenshot", "desktop.operate", "desktop.tree"],
+        next_actions=["desktop.screenshot", "desktop.operate"],
     )
 
 
@@ -363,119 +363,6 @@ def _screenshot(runtime: Runtime, inp: ScreenshotInput) -> ActionResult:
             next_actions=["desktop.snapshot", "desktop.operate", "artifacts.read"],
         ),
         blocks=blocks,
-    )
-
-
-# ----------------------------------------------------------------------- tree
-
-
-class TreeInput(RequestControls):
-    window: WindowLocator | None = Field(
-        default=None, description="Defaults to the active window."
-    )
-    max_depth: int = Field(default=40, ge=1, le=200)
-    max_nodes: int = Field(default=2_000, ge=1, le=50_000)
-
-
-class TreeNode(GatewayModel):
-    role: str
-    name: str
-    text: str | None = None
-    children: list[TreeNode] = Field(default_factory=list)
-    truncated: Literal["max_depth", "max_nodes"] | None = None
-
-
-class AccessibleTree(GatewayModel):
-    ref: str = DESKTOP_REF
-    window_ref: str
-    pid: int | None
-    application: str | None
-    nodes: int
-    root: TreeNode | None
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _walk(
-    node: Any, *, max_depth: int, max_nodes: int
-) -> tuple[dict[str, Any] | None, int]:
-    counter = {"n": 0}
-
-    def text_of(acc: Any) -> str | None:
-        try:
-            return acc.queryText().getText(0, -1) or None
-        except Exception:
-            return None
-
-    def walk(acc: Any, depth: int) -> dict[str, Any] | None:
-        if counter["n"] >= max_nodes:
-            return None
-        counter["n"] += 1
-        entry: dict[str, Any] = {
-            "role": acc.getRoleName() or "",
-            "name": acc.name or "",
-        }
-        text = text_of(acc)
-        if text:
-            entry["text"] = text
-        if depth >= max_depth:
-            entry["truncated"] = "max_depth"
-            return entry
-        children = []
-        for index in range(acc.getChildCount()):
-            if counter["n"] >= max_nodes:
-                entry["truncated"] = "max_nodes"
-                break
-            child = acc.getChildAtIndex(index)
-            child_entry = walk(child, depth + 1) if child is not None else None
-            if child_entry is None:
-                if child is not None:
-                    entry["truncated"] = "max_nodes"
-                    break
-                continue
-            children.append(child_entry)
-        if children:
-            entry["children"] = children
-        return entry
-
-    return walk(node, 0), counter["n"]
-
-
-def _tree(runtime: Runtime, inp: TreeInput) -> AccessibleTree:
-    locator = inp.window or WindowLocator(active=True)
-    client, ref = _owner_call(lambda: locator.resolve(runtime))
-    pid = client.get("pid")
-    try:
-        import pyatspi  # type: ignore[import-not-found]
-    except Exception as exc:  # ImportError or GI initialisation failure
-        raise ProtocolError(
-            "unavailable",
-            "AT-SPI bindings (pyatspi) are not importable in the gateway environment",
-            details={"window_ref": ref, "pid": pid, "reason": repr(exc)},
-        ) from exc
-    desktop = pyatspi.Registry.getDesktop(0)
-    application = None
-    for index in range(desktop.getChildCount()):
-        app = desktop.getChildAtIndex(index)
-        try:
-            if app is not None and app.get_process_id() == pid:
-                application = app
-                break
-        except Exception:
-            continue
-    if application is None:
-        raise ProtocolError(
-            "not_found",
-            "no AT-SPI application exposes this window's pid",
-            details={"window_ref": ref, "pid": pid},
-        )
-    root, nodes = _walk(application, max_depth=inp.max_depth, max_nodes=inp.max_nodes)
-    return AccessibleTree(
-        window_ref=ref,
-        pid=pid,
-        application=application.name or None,
-        nodes=nodes,
-        root=TreeNode.model_validate(root) if root else None,
-        next_actions=["desktop.operate", "desktop.screenshot"],
     )
 
 
@@ -821,20 +708,6 @@ ACTIONS: tuple[Action, ...] = (
                 title="A window by class",
                 input={"target": {"kind": "window", "window": {"class": "kitty"}}},
             ),
-        ),
-    ),
-    Action(
-        name="desktop.tree",
-        family=VerbFamily.QUERY,
-        owner="desktop",
-        summary="AT-SPI accessible subtree of one window (bounded by depth and node count).",
-        Input=TreeInput,
-        Output=AccessibleTree,
-        handler=_tree,
-        documentation="Walks the AT-SPI tree through pyatspi in the gateway environment; Chromium apps expose a tree only when launched with accessibility forced on.",
-        examples=(Example(title="Active window tree", input={"max_depth": 10}),),
-        failure_codes=frozenset(
-            {"unavailable", "not_found", "conflict", "invalid_request", "owner_failed"}
         ),
     ),
     Action(

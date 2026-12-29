@@ -207,7 +207,6 @@ mkServiceModule {
         # into either profile. AgentCTL tools come from the packaged wrapper.
         + ":/run/current-system/sw/bin:/etc/profiles/per-user/${userName}/bin"
         + ":/home/${userName}/.local/bin";
-      giTypelibPath = "${pkgs.at-spi2-core}/lib/girepository-1.0:${pkgs.gobject-introspection}/lib/girepository-1.0";
     in
     {
 
@@ -496,7 +495,6 @@ mkServiceModule {
                 UMask = "0077";
                 Environment = [
                   "PATH=${gatewayPath}"
-                  "GI_TYPELIB_PATH=${giTypelibPath}"
                 ];
               };
               Install.WantedBy = lib.optionals cfg.autoStart [ "default.target" ];

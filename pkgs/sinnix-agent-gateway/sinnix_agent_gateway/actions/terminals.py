@@ -119,7 +119,6 @@ def _terminal(window: dict[str, Any]) -> Terminal:
             "terminals.screen",
             "terminals.send",
             "terminals.run",
-            "terminals.focus",
         ],
     )
 
@@ -211,7 +210,7 @@ def _screen(runtime: Runtime, inp: ScreenInput) -> TerminalText:
         extent="screen",
         text=text,
         lines=len(text.splitlines()),
-        next_actions=["terminals.scrollback", "terminals.send", "terminals.wait"],
+        next_actions=["terminals.scrollback", "terminals.send"],
     )
 
 
@@ -243,7 +242,7 @@ def _scrollback(runtime: Runtime, inp: ScrollbackInput) -> TerminalText:
         lines=len(tail),
         total_lines=len(all_lines),
         truncated=len(all_lines) > len(tail),
-        next_actions=["terminals.screen", "terminals.send", "terminals.wait"],
+        next_actions=["terminals.screen", "terminals.send"],
     )
 
 
@@ -336,7 +335,7 @@ def _send(runtime: Runtime, inp: SendInput) -> SendResult:
         kind=inp.input.kind,
         sent=sent,
         terminal=_refresh(runtime, kitty_id),
-        next_actions=["terminals.wait", "terminals.screen", "terminals.scrollback"],
+        next_actions=["terminals.screen", "terminals.scrollback"],
     )
 
 
@@ -454,152 +453,11 @@ def _run(runtime: Runtime, inp: RunInput) -> RunResult:
         cwd=terminal.cwd if terminal else None,
         duration_seconds=round(time.monotonic() - started, 3) if inp.wait else None,
         terminal=terminal,
-        next_actions=["terminals.scrollback", "terminals.wait", "terminals.send"],
+        next_actions=["terminals.scrollback", "terminals.send"],
     )
 
 
-# ----------------------------------------------------------------------- wait
-
-
-class PromptCondition(GatewayModel):
-    kind: Literal["prompt"] = "prompt"
-
-
-class RegexCondition(GatewayModel):
-    kind: Literal["regex"] = "regex"
-    pattern: str = Field(
-        min_length=1, max_length=2_048, description="Extended regex (grep -E)."
-    )
-    extent: Extent = "all"
-
-
-class ProcessExitCondition(GatewayModel):
-    kind: Literal["process_exit"] = "process_exit"
-    pid: int | None = Field(
-        default=None,
-        description="Defaults to any foreground process besides the shell.",
-    )
-
-
-class TitleCondition(GatewayModel):
-    kind: Literal["title"] = "title"
-    contains: str = Field(min_length=1, max_length=512)
-
-
-WaitCondition = PromptCondition | RegexCondition | ProcessExitCondition | TitleCondition
-
-
-class WaitInput(RequestControls):
-    target: TerminalLocator
-    condition: WaitCondition = Field(discriminator="kind")
-    timeout_seconds: int = Field(default=30, ge=1, le=3_600)
-
-
-class WaitResult(GatewayModel):
-    ref: str
-    kitty_id: int
-    condition: str
-    satisfied: bool
-    waited_seconds: float
-    matched_text: str | None = None
-    terminal: Terminal | None
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _wait(runtime: Runtime, inp: WaitInput) -> WaitResult:
-    window, ref = _resolve(runtime, inp.target)
-    kitty_id = int(window["id"])
-    started = time.monotonic()
-    condition = inp.condition
-    matched: str | None = None
-    satisfied = False
-    if isinstance(condition, RegexCondition):
-        try:
-            result = _owner_call(
-                lambda: runtime.terminals.invoke(
-                    [
-                        "await",
-                        "--match",
-                        f"id:{kitty_id}",
-                        "--pattern",
-                        condition.pattern,
-                        "--timeout-sec",
-                        str(inp.timeout_seconds),
-                        "--extent",
-                        condition.extent,
-                    ],
-                    mutating=False,
-                    timeout=inp.timeout_seconds + 10,
-                )
-            )
-            matched = (result if isinstance(result, str) else str(result)).rstrip("\n")
-            satisfied = True
-        except ProtocolError as exc:
-            if exc.code != "unavailable" or exc.details.get("exit_status") != 124:
-                raise
-    else:
-        shell_pid = window.get("pid")
-        while True:
-            terminal = _refresh(runtime, kitty_id)
-            if terminal is None:
-                raise ProtocolError("not_found", "terminal disappeared while waiting")
-            if isinstance(condition, PromptCondition):
-                satisfied = bool(terminal.at_prompt)
-            elif isinstance(condition, TitleCondition):
-                satisfied = condition.contains.casefold() in terminal.title.casefold()
-                matched = terminal.title if satisfied else None
-            else:
-                pids = {
-                    proc.pid
-                    for proc in terminal.foreground_processes
-                    if proc.pid != shell_pid
-                }
-                satisfied = condition.pid not in pids if condition.pid else not pids
-            elapsed = time.monotonic() - started
-            if elapsed > inp.timeout_seconds:
-                # This observation ended after the deadline; it cannot
-                # satisfy a wait that was already over.
-                satisfied, matched = False, None
-                break
-            if satisfied or elapsed >= inp.timeout_seconds:
-                break
-            time.sleep(min(0.3, inp.timeout_seconds - elapsed))
-    return WaitResult(
-        ref=ref,
-        kitty_id=kitty_id,
-        condition=condition.kind,
-        satisfied=satisfied,
-        waited_seconds=round(time.monotonic() - started, 3),
-        matched_text=matched,
-        terminal=_refresh(runtime, kitty_id),
-        next_actions=["terminals.screen", "terminals.scrollback", "terminals.send"],
-    )
-
-
-# ---------------------------------------------------------------- focus / open
-
-
-class FocusInput(MutationControls):
-    target: TerminalLocator
-
-
-class FocusResult(GatewayModel):
-    ref: str
-    kitty_id: int
-    terminal: Terminal | None
-    next_actions: list[str] = Field(default_factory=list)
-
-
-def _focus(runtime: Runtime, inp: FocusInput) -> FocusResult:
-    window, ref = _resolve(runtime, inp.target)
-    kitty_id = int(window["id"])
-    _owner_call(lambda: runtime.terminals.action("focus", {"match": f"id:{kitty_id}"}))
-    return FocusResult(
-        ref=ref,
-        kitty_id=kitty_id,
-        terminal=_refresh(runtime, kitty_id),
-        next_actions=["terminals.send", "terminals.screen"],
-    )
+# ----------------------------------------------------------------------- open
 
 
 class OpenInput(MutationControls):
@@ -660,7 +518,6 @@ def _open(runtime: Runtime, inp: OpenInput) -> OpenResult:
             "terminals.send",
             "terminals.run",
             "terminals.screen",
-            "terminals.focus",
         ],
     )
 
@@ -779,44 +636,6 @@ ACTIONS: tuple[Action, ...] = (
                     "timeout_seconds": 600,
                     "idempotency_key": "run-2",
                 },
-            ),
-        ),
-        owner="terminals",
-    ),
-    Action(
-        name="terminals.wait",
-        remote_wait_field="timeout_seconds",
-        family=VerbFamily.WAIT,
-        summary="Wait until a terminal is at its prompt, shows a regex, finishes a process, or changes title.",
-        Input=WaitInput,
-        Output=WaitResult,
-        handler=_wait,
-        examples=(
-            Example(
-                title="Wait for the prompt",
-                input={**_TARGET, "condition": {"kind": "prompt"}},
-            ),
-            Example(
-                title="Wait for a pattern",
-                input={
-                    **_TARGET,
-                    "condition": {"kind": "regex", "pattern": "done|completed"},
-                    "timeout_seconds": 120,
-                },
-            ),
-        ),
-        owner="terminals",
-    ),
-    Action(
-        name="terminals.focus",
-        family=VerbFamily.OPERATE,
-        summary="Focus one kitty window.",
-        Input=FocusInput,
-        Output=FocusResult,
-        handler=_focus,
-        examples=(
-            Example(
-                title="Focus by title", input={**_TARGET, "idempotency_key": "focus-1"}
             ),
         ),
         owner="terminals",

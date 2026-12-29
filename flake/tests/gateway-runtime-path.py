@@ -1,14 +1,12 @@
 """Exercise a gateway's installed wrapper, not the development shell's PATH.
 
 No live services, credentials, projects or queue are accessed. The stdio server
-is launched in an empty temporary home; only executable version/help probes and
-an in-process pyatspi import run.
+is launched in an empty temporary home; only executable version/help probes run.
 """
 
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -53,7 +51,6 @@ def main(executable: str) -> None:
             )
             child_env: dict[str, str] = {}
             child_exe = ""
-            wrapped = ""
             try:
                 deadline = time.monotonic() + 8.0
                 # Observe the final Python interpreter, not the short-lived wrapper.
@@ -74,30 +71,11 @@ def main(executable: str) -> None:
                                 for k, v in [entry.split(b"=", 1)]
                             }
                             child_exe = str(exe)
-                            argv = [
-                                part.decode()
-                                for part in proc_root.joinpath("cmdline")
-                                .read_bytes()
-                                .split(b"\0")
-                                if part
-                            ]
-                            wrapped = next(
-                                (
-                                    part
-                                    for part in argv
-                                    if part.endswith(".sinnix-agent-gateway-wrapped")
-                                ),
-                                "",
-                            )
                             break
                     except FileNotFoundError:
                         pass
                     time.sleep(0.025)
                 assert child_env, "could not observe installed gateway interpreter"
-                assert child_env.get("GI_TYPELIB_PATH"), (
-                    "installed gateway misses GI_TYPELIB_PATH"
-                )
-                assert wrapped, "could not observe the wrapped gateway interpreter"
                 paths = {
                     name: shutil.which(name, path=child_env.get("PATH", ""))
                     for name in COMMANDS
@@ -120,21 +98,6 @@ def main(executable: str) -> None:
                     assert probe.returncode == 0, (
                         f"{name}: {probe.returncode}: {probe.stderr}"
                     )
-                site_dirs = re.findall(
-                    r"'(/nix/store/[^']+/site-packages)'", Path(wrapped).read_text()
-                )
-                assert site_dirs, f"wrapped interpreter has no site-packages: {wrapped}"
-                atspi_env = dict(child_env)
-                atspi_env["PYTHONPATH"] = ":".join(site_dirs)
-                atspi = subprocess.run(
-                    [child_exe, "-c", "import pyatspi"],
-                    env=atspi_env,
-                    cwd=tmp,
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
-                assert atspi.returncode == 0, f"pyatspi: {atspi.stderr}"
                 print(
                     json.dumps(
                         {"result": "pass", "tools": paths, "interpreter": child_exe},

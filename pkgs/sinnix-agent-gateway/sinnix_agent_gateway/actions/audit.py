@@ -1,4 +1,4 @@
-"""Audit chain verification, receipts and result snapshots."""
+"""Audit chain verification, mutation outcomes and result snapshots."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import Field, model_validator
 
 from ..action import Action, Example, RequestControls
-from ..contexts import ContextSnapshotStore
 from ..contracts import VerbFamily
 from ..results import ProtocolError, ResultError
 from ..schemas import GatewayModel
@@ -29,49 +28,7 @@ class Verification(GatewayModel):
 
 
 def _verify(runtime: Runtime, _inp: VerifyInput) -> Verification:
-    return Verification(
-        **runtime.audit.verify(), next_actions=["audit.receipt", "events.tail"]
-    )
-
-
-class ReceiptInput(RequestControls):
-    ref: str | None = Field(
-        default=None, pattern=r"^sinnix://receipts/[0-9a-fA-F-]{36}$"
-    )
-    receipt_id: str | None = Field(default=None, min_length=36, max_length=36)
-
-    @model_validator(mode="after")
-    def exactly_one(self) -> ReceiptInput:
-        if (self.ref is None) == (self.receipt_id is None):
-            raise ValueError("give exactly one of ref or receipt_id")
-        return self
-
-
-class Receipt(GatewayModel):
-    ref: str
-    receipt_id: str
-    sequence: int
-    occurred_at: float
-    principal: str
-    operation: str
-    outcome: str
-    payload: dict[str, Any]
-    previous_hash: str
-    entry_hash: str
-    schema_name: str
-
-
-def _receipt(runtime: Runtime, inp: ReceiptInput) -> Receipt:
-    receipt_id = inp.receipt_id or (inp.ref or "").rsplit("/", 1)[1]
-    try:
-        raw = runtime.audit.receipt(receipt_id)
-    except ValueError as exc:
-        message = str(exc)
-        raise ProtocolError(
-            "policy_denied" if "principal" in message else "not_found", message
-        ) from exc
-    raw["schema_name"] = raw.pop("schema")
-    return Receipt(ref=f"sinnix://receipts/{raw['receipt_id']}", **raw)
+    return Verification(**runtime.audit.verify(), next_actions=["events.tail"])
 
 
 class OperationInput(RequestControls):
@@ -117,15 +74,12 @@ def _operation(runtime: Runtime, inp: OperationInput) -> Operation:
         action=inp.action,
         idempotency_key=inp.key,
         receipt_ref=f"sinnix://receipts/{receipt_id}" if receipt_id else None,
-        next_actions=["audit.receipt"] if receipt_id else [],
         **row,
     )
 
 
 class ResultInput(RequestControls):
-    ref: str | None = Field(
-        default=None, pattern=r"^sinnix://(?:results|contexts)/[^/]{1,128}$"
-    )
+    ref: str | None = Field(default=None, pattern=r"^sinnix://results/[^/]{1,128}$")
     result_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
@@ -138,18 +92,15 @@ class ResultInput(RequestControls):
 class ResultSnapshot(GatewayModel):
     ref: str
     envelope: dict[str, Any] = Field(
-        description="The immutable V2 envelope, row snapshot, or historical context."
+        description="The immutable V2 envelope or row snapshot."
     )
 
 
 def _result(runtime: Runtime, inp: ResultInput) -> ResultSnapshot:
     result_id = inp.result_id or (inp.ref or "").rsplit("/", 1)[1]
     try:
-        if inp.ref and inp.ref.startswith("sinnix://contexts/"):
-            envelope = ContextSnapshotStore(runtime.config.state_dir).get(result_id)
-        else:
-            envelope = runtime.results.read(result_id)
-    except (ResultError, KeyError) as exc:
+        envelope = runtime.results.read(result_id)
+    except ResultError as exc:
         raise ProtocolError("not_found", str(exc)) from exc
     return ResultSnapshot(
         ref=inp.ref or f"sinnix://results/{result_id}", envelope=envelope
@@ -166,21 +117,6 @@ ACTIONS: tuple[Action, ...] = (
         Output=Verification,
         handler=_verify,
         examples=(Example(title="Verify", input={}),),
-    ),
-    Action(
-        name="audit.receipt",
-        family=VerbFamily.GET,
-        owner="audit",
-        summary="Read one audit receipt by ref or id.",
-        Input=ReceiptInput,
-        Output=Receipt,
-        handler=_receipt,
-        examples=(
-            Example(
-                title="By ref",
-                input={"ref": "sinnix://receipts/00000000-0000-0000-0000-000000000000"},
-            ),
-        ),
     ),
     Action(
         name="audit.operation",

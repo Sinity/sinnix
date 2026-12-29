@@ -21,26 +21,12 @@ def runtime(tmp_path: Path) -> Runtime:
     )
 
 
-def test_verify_and_receipt(tmp_path: Path) -> None:
+def test_verify(tmp_path: Path) -> None:
     rt = runtime(tmp_path)
     first = call(rt, "audit.verify", {}, BY_NAME)
     assert first["data"]["valid"] is True
-    receipt_id = first["receipt"]["receipt_id"]
-    receipt = call(rt, "audit.receipt", {"receipt_id": receipt_id}, BY_NAME)["data"]
-    assert (
-        receipt["ref"] == f"sinnix://receipts/{receipt_id}"
-        and receipt["operation"] == "audit.verify"
-    )
-    assert receipt["schema_name"] == "sinnix.gateway-audit-receipt.v1"
     again = call(rt, "audit.verify", {}, BY_NAME)["data"]
-    assert again["checked"] >= 2 and again["head_hash"]
-    missing = call(
-        rt,
-        "audit.receipt",
-        {"ref": "sinnix://receipts/00000000-0000-0000-0000-000000000000"},
-        BY_NAME,
-    )
-    assert missing["error"]["code"] == "not_found"
+    assert again["checked"] == 1 and again["head_hash"]
 
 
 def test_results_get(tmp_path: Path) -> None:

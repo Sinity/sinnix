@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import base64
-import hashlib
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -45,11 +43,6 @@ class ListInput(RequestControls):
     cursor: str | None = Field(default=None, max_length=8192)
 
 
-class Listing(GatewayModel):
-    artifacts: list[ArtifactRow]
-    next_actions: list[str] = Field(default_factory=list)
-
-
 def _row(raw: dict[str, Any]) -> ArtifactRow:
     return ArtifactRow(
         ref=f"{ARTIFACT_REF_PREFIX}{raw['artifact_id']}",
@@ -65,51 +58,6 @@ def _row(raw: dict[str, Any]) -> ArtifactRow:
             )
         },
         malformed=bool(raw.get("malformed")),
-    )
-
-
-def _list(runtime: Runtime, inp: ListInput) -> ActionResult:
-    query = {
-        "action": "artifacts.list",
-        "kind": inp.kind,
-        "owner_id": inp.owner_id,
-        "limit": inp.limit,
-    }
-    query_hash = hashlib.sha256(json.dumps(query, sort_keys=True).encode()).hexdigest()
-    if inp.cursor:
-        snapshot = runtime.results.continue_snapshot(
-            inp.cursor, query_sha256=query_hash
-        )
-    else:
-        rows = [
-            _row(raw).model_dump()
-            for raw in runtime.artifacts.list(
-                None, kind=inp.kind, owner_id=inp.owner_id
-            )["artifacts"]
-        ]
-        revision = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
-        writer = runtime.results.start_snapshot(
-            query_sha256=query_hash, source_revision=revision, page_size=inp.limit
-        )
-        try:
-            for row in rows:
-                writer.append(row)
-            snapshot = runtime.results.finish_snapshot(writer)
-        except Exception:
-            writer.abort()
-            raise
-    return ActionResult(
-        Listing(
-            artifacts=snapshot["rows"], next_actions=["artifacts.get", "artifacts.read"]
-        ),
-        page={
-            "kind": "snapshot",
-            "cursor": snapshot["cursor"],
-            "next_cursor": snapshot["next_cursor"],
-            "total": snapshot["row_count"],
-            "expires_at": snapshot["expires_at"],
-            "snapshot_ref": snapshot["snapshot_ref"],
-        },
     )
 
 
@@ -195,7 +143,7 @@ def _read(runtime: Runtime, inp: ReadInput) -> ActionResult:
         "owner_id": raw.get("owner_id"),
         "content_type": media,
         "bytes": size,
-        "next_actions": ["artifacts.get", "artifacts.list"],
+        "next_actions": ["artifacts.get"],
     }
     textual = inp.representation == "text" or (
         inp.representation == "auto" and is_text(media) and media not in IMAGE_TYPES
@@ -263,21 +211,6 @@ def _read(runtime: Runtime, inp: ReadInput) -> ActionResult:
 
 
 ACTIONS: tuple[Action, ...] = (
-    Action(
-        name="artifacts.list",
-        family=VerbFamily.CATALOG,
-        owner="artifacts",
-        summary="List artifacts with kind, owner, size and canonical ref.",
-        Input=ListInput,
-        Output=Listing,
-        handler=_list,
-        examples=(
-            Example(
-                title="Recent MCP stderr captures",
-                input={"kind": "mcp-stderr", "limit": 20},
-            ),
-        ),
-    ),
     Action(
         name="artifacts.get",
         family=VerbFamily.GET,

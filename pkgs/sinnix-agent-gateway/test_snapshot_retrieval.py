@@ -9,7 +9,6 @@ import anyio
 from conftest import ok
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig, ProjectConfig
-from test_contexts import historical_context
 
 
 def fixture(tmp_path: Path) -> tuple[GatewayConfig, None]:
@@ -60,29 +59,3 @@ def test_context_public_retrieval_after_restart_retains_provenance(
         ok(create_server(config), "results.get", {"ref": reference})["envelope"]
         == stored
     )
-
-
-def test_historical_context_refs_remain_publicly_readable_without_rewrite(
-    tmp_path: Path,
-) -> None:
-    config, _ = fixture(tmp_path)
-    snapshot = historical_context()
-    reference = snapshot["snapshot_ref"]
-    path = (
-        config.state_dir
-        / "contexts"
-        / "operator"
-        / f"{reference.rsplit('/', 1)[1]}.json"
-    )
-    path.parent.mkdir(parents=True)
-    contents = json.dumps(snapshot).encode()
-    path.write_bytes(contents)
-    before = path.stat().st_mtime_ns
-    server = create_server(config)
-    assert ok(server, "results.get", {"ref": reference})["envelope"] == snapshot
-    assert read_resource(server, reference)["data"]["envelope"] == snapshot
-    assert (
-        ok(create_server(config), "results.get", {"ref": reference})["envelope"]
-        == snapshot
-    )
-    assert path.read_bytes() == contents and path.stat().st_mtime_ns == before
