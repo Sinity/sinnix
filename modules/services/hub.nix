@@ -53,62 +53,14 @@ mkServiceModule {
     notifyOnFailure = true;
   };
 
-  extraOptions = {
-    port = lib.mkOption {
-      type = lib.types.port;
-      default = helpers.data.ports.hub.self;
-      description = "Port of the phone's live plane, on loopback and the tailnet address.";
-    };
-
-    stateDir = lib.mkOption {
-      type = lib.types.str;
-      default = "/realm/state/sinnix-hub";
-      description = "Caddy's access log and scratch state, on /realm rather than the wear-limited root.";
-    };
-
-    frontends = lib.mkOption {
-      default = {
-        open-webui = {
-          label = "Open WebUI";
-          port = helpers.data.ports.hub.openWebui;
-          upstream = "127.0.0.1:${toString helpers.data.ports.openWebui.public}";
-        };
-      };
-      description = ''
-        Loopback web UIs republished on the tailnet, keyed by the
-        `sinnix.services.<name>` that owns them; entries whose service is
-        disabled are skipped.
-
-        Each gets its own port with the proxy rooted at `/` rather than a
-        subpath of the hub. That is deliberate: these are single-page apps that
-        emit absolute asset URLs and have no base-path support, so a
-        `/ui/comfyui/` mount would half-work in a way that wastes an
-        afternoon. One port each costs one firewall entry and always works.
-      '';
-      type = lib.types.attrsOf (
-        lib.types.submodule {
-          options = {
-            label = lib.mkOption {
-              type = lib.types.str;
-              description = "Human-facing name of the frontend.";
-            };
-            port = lib.mkOption {
-              type = lib.types.port;
-              description = "Tailnet-facing port for this frontend.";
-            };
-            upstream = lib.mkOption {
-              type = lib.types.str;
-              description = "host:port of the loopback service being republished.";
-            };
-          };
-        }
-      );
-    };
-  };
-
   configFn =
-    { cfg, ... }:
+    _:
     let
+      # Ports and their uniqueness come from the checked workstation registry.
+      inherit (helpers.data.ports.hub) openWebui;
+      port = helpers.data.ports.hub.self;
+      stateDir = "/realm/state/sinnix-hub";
+      serveWebui = config.sinnix.services.open-webui.enable or false;
       tailscaleInterface = config.sinnix.services.tailscale.interfaceName;
 
       acceptedHosts = [
@@ -154,22 +106,15 @@ mkServiceModule {
       # Refuse before the proxy starts forwarding a length-delimited body.
       # The header placeholder joins duplicates with commas; commas are not
       # admitted here, including ambiguous parameter lists.
-      jsonGuard = label: paths: ''
-        @${label}MediaType {
+      phoneMediaType = ''
+        @phoneMediaType {
           method POST
-          expression path(${lib.concatMapStringsSep ", " (path: "'${path}'") paths})${
-            lib.optionalString (label == "phone") " || path_regexp('^/(phone/)?(v1/)?(intent|job-answer)/*$')"
-          }
+          expression path('/v1/intent', '/v1/job-answer') || path_regexp('^/(phone/)?(v1/)?(intent|job-answer)/*$')
           not expression {http.request.header.Content-Type}.matches('(?i)^[[:blank:]]*application/json[[:blank:]]*(;[^,]*)?$')
         }
-        header @${label}MediaType Connection close
-        respond @${label}MediaType "application/json Content-Type required" 415
+        header @phoneMediaType Connection close
+        respond @phoneMediaType "application/json Content-Type required" 415
       '';
-
-      # Only republish a frontend whose owning service is actually enabled.
-      activeFrontends = lib.filterAttrs (
-        name: _: (config.sinnix.services.${name} or { }).enable or false
-      ) cfg.frontends;
 
       # The reverse-proxy targets live in the operator's runtime directory,
       # whose path depends on a uid this module has no business hardcoding.
@@ -180,7 +125,7 @@ mkServiceModule {
 
       accessLog = ''
         log {
-          output file ${cfg.stateDir}/access.log {
+          output file ${stateDir}/access.log {
             roll_size 10mb
             roll_keep 5
           }
@@ -188,28 +133,26 @@ mkServiceModule {
         }
       '';
 
-      frontendSites = lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (_name: frontend: ''
-          http://:${toString frontend.port} {
-            bind {$SINNIX_HUB_TAILNET_IP} 127.0.0.1
-            route {
-              ${hostGuard "frontend${toString frontend.port}"}
-              ${browserGuard "frontend${toString frontend.port}" frontend.port}
-              # The guards above vetted the browser. Upstream AI proxies
-              # accept only loopback authorities, so forward as a native
-              # client of the upstream rather than replaying browser metadata.
-              reverse_proxy ${frontend.upstream} {
-                header_up Host {upstream_hostport}
-                header_up -Origin
-                header_up -Sec-Fetch-Site
-                header_up -Sec-Fetch-Mode
-                header_up -Sec-Fetch-Dest
-                header_up -Sec-Fetch-User
-              }
+      webuiSite = lib.optionalString serveWebui ''
+        http://:${toString openWebui} {
+          bind {$SINNIX_HUB_TAILNET_IP} 127.0.0.1
+          route {
+            ${hostGuard "frontend${toString openWebui}"}
+            ${browserGuard "frontend${toString openWebui}" openWebui}
+            # The guards above vetted the browser. Upstream AI proxies
+            # accept only loopback authorities, so forward as a native
+            # client of the upstream rather than replaying browser metadata.
+            reverse_proxy 127.0.0.1:${toString helpers.data.ports.openWebui.public} {
+              header_up Host {upstream_hostport}
+              header_up -Origin
+              header_up -Sec-Fetch-Site
+              header_up -Sec-Fetch-Mode
+              header_up -Sec-Fetch-Dest
+              header_up -Sec-Fetch-User
             }
           }
-        '') activeFrontends
-      );
+        }
+      '';
 
       # Caddy warns on every start about non-canonical formatting, and the
       # canonical form is tab-indented -- unreadable to write inside a Nix
@@ -263,10 +206,7 @@ mkServiceModule {
                   "Sec-Fetch-User"
                 ]
             )}
-            ${jsonGuard "phone" [
-              "/v1/intent"
-              "/v1/job-answer"
-            ]}
+            ${phoneMediaType}
             reverse_proxy unix/${phoneSocket}
           }
 
@@ -282,12 +222,12 @@ mkServiceModule {
         # the listeners really are the tailnet address and loopback.
         # Verify after any edit here with:
         #   caddy adapt | jq '.apps.http.servers | map_values(.listen)'
-        http://:${toString cfg.port} {
+        http://:${toString port} {
           bind {$SINNIX_HUB_TAILNET_IP} 127.0.0.1
           import hub
         }
 
-        ${frontendSites}
+        ${webuiSite}
       '';
 
       mkResolveBind = import ../lib/tailnet-bind.nix {
@@ -310,14 +250,6 @@ mkServiceModule {
             leave a control panel with no boundary at all.
           '';
         }
-        {
-          assertion =
-            let
-              ports = [ cfg.port ] ++ (lib.mapAttrsToList (_: f: f.port) cfg.frontends);
-            in
-            lib.length (lib.unique ports) == lib.length ports;
-          message = "sinnix.services.hub: the hub port and every frontend port must be distinct.";
-        }
       ];
 
       # Per-interface, not networking.firewall.allowedTCPPorts: tailscale0 is
@@ -325,18 +257,18 @@ mkServiceModule {
       # the only place these ports are reachable from.
       # The hub authorizes whoever reaches it through Caddy, so other local
       # accounts are refused at the firewall; tailnet peers are unaffected.
-      sinnix.networking.operatorOnlyLocalPorts = [ cfg.port ];
+      sinnix.networking.operatorOnlyLocalPorts = [ port ];
 
       networking.firewall.interfaces.${tailscaleInterface}.allowedTCPPorts = [
-        cfg.port
+        port
         phoneStreamPort
       ]
-      ++ lib.mapAttrsToList (_: frontend: frontend.port) activeFrontends;
+      ++ lib.optional serveWebui openWebui;
 
       systemd.tmpfiles.rules = [
         "d ${config.sinnix.paths.photosRoot}/phone-dispatcher 0700 ${userName} users -"
         "d ${config.sinnix.paths.photosRoot}/phone-dispatcher/DCIM 0700 ${userName} users -"
-        "d ${cfg.stateDir} 0755 ${userName} users -"
+        "d ${stateDir} 0755 ${userName} users -"
         # Absorbed from an earlier standalone receiver module. The
         # CaptureWriter/SpeechLane ports in the dispatcher script also
         # mkdir(parents=True) these lazily on first write, but declaring them
@@ -412,7 +344,7 @@ mkServiceModule {
             # pre-step writes it and ExecStart's own re-read picks it up.
             EnvironmentFile = "-%t/sinnix/hub-bind.env";
             Environment = [
-              "XDG_DATA_HOME=${cfg.stateDir}/caddy"
+              "XDG_DATA_HOME=${stateDir}/caddy"
               "SINNIX_HUB_RUNTIME=%t"
             ];
             ExecStart = "${pkgs.caddy}/bin/caddy run --config ${caddyfile} --adapter caddyfile";

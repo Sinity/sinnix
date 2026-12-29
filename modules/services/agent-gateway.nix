@@ -136,45 +136,23 @@ mkServiceModule {
   name = "agent-gateway";
   description = "operator MCP gateway";
   extraOptions = {
-    stateDir = lib.mkOption {
-      type = lib.types.str;
-      # The path predates single-endpoint configuration; it holds the audit
-      # database, results and artifacts.
-      default = "/home/${userName}/.local/state/sinnix/agent-gateway/operator";
-      description = "Private persisted gateway audit, result and artifact state.";
-    };
-    autoStart = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = "Start the tunnel and its MCP server at user login.";
-    };
     projects = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
       description = "Canonical project IDs the gateway serves; empty means every configured project.";
     };
     claude.enable = lib.mkEnableOption "authenticated Claude web access via Tailscale Funnel";
-    tunnelIdFile = lib.mkOption {
-      type = lib.types.str;
-      default = "/run/agenix/openai-tunnel-id";
-      description = ''
-        Agenix file holding the OpenAI tunnel identifier. Not a credential,
-        but a private deployment fact that stays out of this public source.
-      '';
-    };
-    runtimeKeyFile = lib.mkOption {
-      type = lib.types.str;
-      default = "/run/agenix/openai-tunnel-runtime-key";
-      description = "Agenix runtime key of the OpenAI tunnel.";
-    };
   };
   configFn =
     { cfg, ... }:
     let
       claudeSocket = "/run/sinnix-claude/proxy.sock";
-      claudeVerifier = "/home/${userName}/.local/state/sinnix/agent-gateway/claude.bcrypt";
+      gatewayRoot = "/home/${userName}/.local/state/sinnix/agent-gateway";
+      stateDir = "${gatewayRoot}/operator";
+      claudeVerifier = "${gatewayRoot}/claude.bcrypt";
+      inherit (config.sinnix.secrets.paths) openai-tunnel-id openai-tunnel-runtime-key;
       configFile = jsonFormat.generate "sinnix-agent-gateway.json" {
-        inherit (cfg) stateDir;
+        inherit stateDir;
         endpoint.scope.projects = cfg.projects;
         projects = config.sinnix.projects.entries;
         privateProjectCatalogFile = config.sinnix.projects.privateCatalogFile;
@@ -182,18 +160,7 @@ mkServiceModule {
         chromeControlCommand = "${scriptPkgs.sinnix-chrome-control}/bin/sinnix-chrome-control";
         packageManifestPath = "${scriptPkgs.sinnix-agent-gateway}/share/sinnix-agent-gateway/manifest.json";
       };
-      manifestGate = pkgs.writeShellScript "sinnix-agent-gateway-manifest-check" ''
-        set -euo pipefail
-        exec ${gatewayBin} --config ${configFile} manifest-check
-      '';
-      selfTest = pkgs.writeShellScript "sinnix-agent-gateway-self-test" ''
-        set -euo pipefail
-        exec ${gatewayBin} --config ${configFile} self-test
-      '';
-      stateScaffold = pkgs.writeShellScript "sinnix-agent-gateway-state-scaffold" ''
-        set -euo pipefail
-        exec ${pkgs.coreutils}/bin/install -d -m 0700 ${lib.escapeShellArg cfg.stateDir}
-      '';
+      gateway = "${gatewayBin} --config ${configFile}";
       gatewayPath =
         lib.makeBinPath [
           pkgs.systemd
@@ -250,7 +217,7 @@ mkServiceModule {
         # mode withdraws the public listener when the unit stops.
         sinnix-claude-funnel = {
           description = "Serve the authenticated Claude endpoint over Tailscale HTTPS";
-          wantedBy = lib.optionals cfg.autoStart [ "sinnix-background.target" ];
+          wantedBy = [ "sinnix-background.target" ];
           after = [
             "tailscaled.service"
             "sinnix-claude-proxy.service"
@@ -413,8 +380,8 @@ mkServiceModule {
                   "sinnix-agent-gateway-mcp.service"
                 ];
                 ConditionPathExists = [
-                  cfg.runtimeKeyFile
-                  cfg.tunnelIdFile
+                  openai-tunnel-runtime-key
+                  openai-tunnel-id
                 ];
                 StartLimitIntervalSec = 300;
                 StartLimitBurst = 8;
@@ -441,8 +408,8 @@ mkServiceModule {
                     --log.level warn
                 ''}";
                 LoadCredential = [
-                  "runtime-key:${cfg.runtimeKeyFile}"
-                  "tunnel-id:${cfg.tunnelIdFile}"
+                  "runtime-key:${openai-tunnel-runtime-key}"
+                  "tunnel-id:${openai-tunnel-id}"
                 ];
                 # The health/admin server also starts Codex threads and turns,
                 # so it must answer only the operator: a socket in a 0700
@@ -465,7 +432,7 @@ mkServiceModule {
                 # tunnel restart drops every in-flight call. A restart of the
                 # server alone does not: the client reconnects to its socket.
               };
-              Install.WantedBy = lib.optionals cfg.autoStart [ "default.target" ];
+              Install.WantedBy = [ "default.target" ];
             };
             sinnix-agent-gateway-mcp = {
               Unit = {
@@ -483,12 +450,12 @@ mkServiceModule {
                 RuntimeDirectory = "sinnix-agent-gateway";
                 RuntimeDirectoryMode = "0700";
                 ExecStartPre = [
-                  stateScaffold
-                  manifestGate
-                  selfTest
+                  "${pkgs.coreutils}/bin/install -d -m 0700 ${stateDir}"
+                  "${gateway} manifest-check"
+                  "${gateway} self-test"
                 ];
                 ExecStart = ''
-                  ${gatewayBin} --config ${configFile} serve-http --socket %t/sinnix-agent-gateway/mcp.sock
+                  ${gateway} serve-http --socket %t/sinnix-agent-gateway/mcp.sock
                 '';
                 Restart = "always";
                 RestartSec = "5s";
@@ -497,7 +464,7 @@ mkServiceModule {
                   "PATH=${gatewayPath}"
                 ];
               };
-              Install.WantedBy = lib.optionals cfg.autoStart [ "default.target" ];
+              Install.WantedBy = [ "default.target" ];
             };
           };
       };

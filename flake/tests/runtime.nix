@@ -595,6 +595,7 @@ in
           tools = host.systemd.user.slices.agent-tool.sliceConfig;
           gateway = services.sinnix-agent-gateway-mcp.Service;
           inherit (host.sinnix.services.agentctl) pools;
+          userSlices = host.sinnix.runtime.inventory.slices.user;
           handler = host.systemd.user.services.sinnix-pressure.serviceConfig;
           sweepPath = host.systemd.user.services.sinnix-health-sweep.environment.PATH;
           cache = host.systemd.user.services.sccache.serviceConfig;
@@ -632,6 +633,13 @@ in
           && cache.OOMScoreAdjust == 800
           && cache.OOMPolicy == "kill"
         ) "Give the desktop a shared preference and use one userspace pressure handler";
+        assert lib.assertMsg (lib.all (name: !(userSlices.${name} ? MemoryLow)) (
+          lib.filter (lib.hasPrefix "agent") (lib.attrNames userSlices)
+        )) "Agent work must yield to the compositor under memory pressure";
+        # Job wrappers must survive a kill of the work they report on.
+        assert lib.assertMsg (
+          !lib.hasPrefix "agent" (services.pueued.Service.Slice or "app.slice")
+        ) "pueued.service must run outside agent.slice";
         assert lib.assertMsg (lib.all (pool: host.systemd.user.slices ? "agent-ctl-${pool}") (
           lib.attrNames pools
         )) "Every pool needs its own accounting slice";

@@ -473,7 +473,7 @@ directories use the Nix sandbox's private tmpfs.
 ```nix
 sinnix.services.agent-gateway.enable = true;
 # The tunnel id and runtime key are the agenix secrets openai-tunnel-id and
-# openai-tunnel-runtime-key (tunnelIdFile, runtimeKeyFile).
+# openai-tunnel-runtime-key.
 ```
 
 **Units.** The gateway runs a tunnel unit and an MCP unit, keeps its state in

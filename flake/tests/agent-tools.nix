@@ -296,51 +296,12 @@ in
       );
       piPackage = inputs.pi.packages.${system}.pi;
 
-      # Note: this is an eval-time assert, so it takes down the whole checks
-      # attribute rather than one derivation.
+      # The host's slice placement and pool roles are checked in runtime.nix.
       agentResourcePolicy =
         let
-          declaredPools = agentToolsRuntimeConfig.sinnix.services.agentctl.pools;
-          declaredOperations = agentToolsRuntimeConfig.sinnix.services.agentctl.operations;
           host = inputs.self.nixosConfigurations.sinnix-prime.config;
           configFile = host.environment.etc."sinnix/agentctl.json".source;
-          queueDaemon = hm.systemd.user.services.pueued;
-          userSlices = agentToolsRuntimeConfig.sinnix.runtime.inventory.slices.user;
         in
-        # Agent work can yield to the compositor under memory pressure.
-        assert lib.assertMsg (lib.all (name: !(userSlices.${name} ? MemoryLow)) (
-          lib.filter (lib.hasPrefix "agent") (lib.attrNames userSlices)
-        )) "agent slices must carry no memory protection";
-        # The queue daemon's unit, which also holds every job's wrapper, is
-        # outside agent work: an out-of-memory kill there leaves the
-        # processes that record a job's outcome.
-        assert lib.assertMsg (
-          !lib.hasPrefix "agent" (queueDaemon.Service.Slice or "app.slice")
-        ) "pueued.service must run outside agent.slice";
-        # The gateway's shell.run pools (sinnix_agent_gateway/shell_pools.py)
-        # are declared pools.
-        assert lib.assertMsg (
-          declaredPools.disposable.disposable && !declaredPools.codex.disposable
-        ) "the gateway shell.run groups must be declared agentctl pools";
-        # The compile turn serializes them. The pool has no width, because a
-        # job that waits for the turn keeps its slot.
-        assert lib.assertMsg (
-          lib.all (project: declaredOperations.${project}.gate_check.turn != null) [
-            "polylogue"
-            "sinex"
-            "polylogue_sinex_common"
-          ]
-          && declaredOperations.sinnix.build_system.turn != null
-        ) "merge checks and system builds take the compile turn";
-        assert lib.assertMsg (
-          !declaredPools.gate.disposable
-          && declaredPools.gate.measurement == "yields"
-          && declaredPools.codex.measurement == "independent"
-          && declaredPools.measurement.measurement == "exclusive"
-        ) "keep merge checks from pressure relief and controllers responsive during timing runs";
-        assert lib.assertMsg (
-          declaredPools.measurement.parallel == 1 && declaredPools.activation.parallel == 1
-        ) "measurements and activations each run one at a time";
         pkgs.runCommand "sinnix-agent-resource-policy-check" { } ''
           # Resolve defaults through the same code as job start and project get.
           export AGENTCTL_CONFIG=${configFile}
@@ -349,9 +310,12 @@ in
           from agentctl.config import load_config, operation_pool
 
           config = load_config()
+          assert config.pools["measurement"] == config.pools["activation"] == 1
+          assert ("sinnix", "build_system") in config.turns
           assert operation_pool(config, "sinnix", "cloud") == "codex"
           assert ("sinnix", "cloud") not in config.turns
           for project in ("polylogue", "sinex", "polylogue_sinex_common"):
+              assert (project, "gate_check") in config.turns, project
               landing = operation_pool(config, project, "land_queue")
               assert landing == "service" and config.pool_measurement[landing] == "independent", project
               for name in ("lab", "measure", "measure_run", "bench"):

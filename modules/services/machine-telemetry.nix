@@ -19,7 +19,6 @@ let
   hostName = config.networking.hostName;
   systemRevision = config.system.configurationRevision;
   dataRoot = config.sinnix.paths.machineRoot;
-  dataDir = dataRoot;
   dbRoot = "${realmRoot}/state/machine-telemetry";
   dbPath = "${dbRoot}/telemetry.sqlite";
   # Renewed after each committed sample: the lane path is the whole machine
@@ -35,7 +34,7 @@ let
   # The daily backup copies only the active file, which weekly sealing keeps
   # small, and checks its header; sealed files get one full check each.
   backupTimeoutMinutes = 40;
-  manifestPath = "${dataDir}/manifest.json";
+  manifestPath = "${dataRoot}/manifest.json";
   username = config.sinnix.user.name;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   machineTelemetry = scriptPkgs.machine-telemetry;
@@ -57,36 +56,8 @@ mkServiceModule {
       }
     ];
   };
-  extraOptions = {
-    extraMonitoredCgroups = lib.mkOption {
-      type = lib.types.listOf (
-        lib.types.submodule {
-          options = {
-            label = lib.mkOption {
-              type = lib.types.str;
-              description = "Stable label for this cgroup memory sample.";
-            };
-            scope = lib.mkOption {
-              type = lib.types.enum [
-                "system"
-                "user"
-              ];
-              description = "Whether the cgroup is under the system or user manager tree.";
-            };
-            path = lib.mkOption {
-              type = lib.types.str;
-              description = "Absolute cgroup-v2 path below /sys/fs/cgroup.";
-            };
-          };
-        }
-      );
-      default = [ ];
-      description = "Additional aggregate cgroups and slices sampled for memory-capacity/admission analysis.";
-    };
-  };
   configFn =
     {
-      cfg,
       pkgs,
       config,
       lib,
@@ -97,90 +68,39 @@ mkServiceModule {
         surface: "${surface.manager}:${surface.unit}"
       ) config.sinnix.runtime.inventory.observedServices;
       unitArgs = lib.concatStringsSep "," (lib.unique surfaceUnitIdentities);
-      userUid = "1000";
+      userUid = toString config.users.users.${username}.uid;
       userSliceRoot = "/user.slice/user-${userUid}.slice/user@${userUid}.service";
       # Slice names encode hierarchy: "agent-ctl-normal.slice" is a child of
       # "agent-ctl.slice", itself a child of "agent.slice". The pool paths
       # come from the declared agentctl pools, so a new pool is sampled
       # without a second list here.
-      userSliceCgroupPath =
+      slicePath =
         name:
-        "${userSliceRoot}/${
-          lib.concatStringsSep "/" (
-            lib.imap1 (
-              index: _: "${lib.concatStringsSep "-" (lib.take index (lib.splitString "-" name))}.slice"
-            ) (lib.splitString "-" name)
-          )
-        }";
-      # pueued and the job wrappers run in app.slice, sampled below.
-      agentctlPoolSliceNames = map (pool: "agent-ctl-${pool}") (
-        lib.attrNames config.sinnix.services.agentctl.pools
-      );
-      agentctlPoolCgroups = map (name: {
-        label = "user.agentctl-pool-${lib.removePrefix "agent-ctl-" name}";
-        scope = "user";
-        path = userSliceCgroupPath name;
-      }) agentctlPoolSliceNames;
-      defaultMonitoredCgroups = [
-        # All agent work; the three below are its children.
-        {
-          label = "user.agent-budget";
-          scope = "user";
-          path = userSliceCgroupPath "agent";
-        }
-        # Series labels preserve comparability: user.agent is the CLI slice, user.agenttool the tool slice, and user.agentctl-work the job plane root.
-        # Per-pool children use user.agentctl-pool-<pool>.
-        {
-          label = "user.agent";
-          scope = "user";
-          path = userSliceCgroupPath "agent-cli";
-        }
-        {
-          label = "user.agenttool";
-          scope = "user";
-          path = userSliceCgroupPath "agent-tool";
-        }
-        {
-          label = "user.agentctl-work";
-          scope = "user";
-          path = userSliceCgroupPath "agent-ctl";
-        }
-        {
-          label = "user.background";
-          scope = "user";
-          path = "${userSliceRoot}/background.slice";
-        }
-        {
-          label = "user.nix-build";
-          scope = "user";
-          path = "${userSliceRoot}/nix-build.slice";
-        }
-        # The desktop slices, for comparison with agent work.
-        {
-          label = "user.app";
-          scope = "user";
-          path = "${userSliceRoot}/app.slice";
-        }
-        {
-          label = "user.session";
-          scope = "user";
-          path = "${userSliceRoot}/session.slice";
-        }
-        {
-          label = "user.desktop";
-          scope = "user";
-          path = "${userSliceRoot}/desktop.slice";
-        }
-        {
-          label = "user.desktop-shell";
-          scope = "user";
-          path = "${userSliceRoot}/desktop.slice/desktop-shell.slice";
-        }
-      ]
-      ++ agentctlPoolCgroups;
-      cgroupSpecs = defaultMonitoredCgroups ++ cfg.extraMonitoredCgroups;
+        lib.concatStringsSep "/" (
+          lib.imap1 (
+            index: _: "${lib.concatStringsSep "-" (lib.take index (lib.splitString "-" name))}.slice"
+          ) (lib.splitString "-" name)
+        );
+      # Stable series labels. Preserve the observed paths, including the
+      # flat nix-build.slice name, and the order in the collector command.
+      sample = label: path: "user.${label}|user|${userSliceRoot}/${path}";
+      agent = label: slice: sample label (slicePath slice);
       cgroupArgs = lib.concatStringsSep "," (
-        map (item: "${item.label}|${item.scope}|${item.path}") cgroupSpecs
+        [
+          (agent "agent-budget" "agent")
+          (agent "agent" "agent-cli")
+          (agent "agenttool" "agent-tool")
+          (agent "agentctl-work" "agent-ctl")
+          (sample "background" "background.slice")
+          (sample "nix-build" "nix-build.slice")
+          (sample "app" "app.slice")
+          (sample "session" "session.slice")
+          (sample "desktop" "desktop.slice")
+          (sample "desktop-shell" "desktop.slice/desktop-shell.slice")
+        ]
+        ++ map (pool: agent "agentctl-pool-${pool}" "agent-ctl-${pool}") (
+          lib.attrNames config.sinnix.services.agentctl.pools
+        )
       );
     in
     lib.mkMerge [
@@ -373,7 +293,7 @@ mkServiceModule {
 
         systemd.tmpfiles.rules = [
           "d ${config.sinnix.paths.machinePaths.experiment} 0775 ${username} users -"
-          "d ${dataDir}/legacy 0775 ${username} users -"
+          "d ${dataRoot}/legacy 0775 ${username} users -"
           # Adjust existing subvolumes without creating a plain directory before scaffold.
           "z ${dbRoot} 0700 ${username} users -"
           "d ${backupRoot} 0700 ${username} users -"
@@ -422,7 +342,7 @@ mkServiceModule {
         # Failures degrade silently (|| true) because activation must succeed
         # even if /realm is unavailable (e.g. recovery boot).
         system.activationScripts.lynchpinGenerationLog = lib.stringAfter [ "var" ] ''
-          LOG_FILE="${dataDir}/generations.jsonl"
+          LOG_FILE="${dataRoot}/generations.jsonl"
           ${pkgs.coreutils}/bin/mkdir -p "$(${pkgs.coreutils}/bin/dirname "$LOG_FILE")" 2>/dev/null || true
 
           STORE_PATH="$(${pkgs.coreutils}/bin/readlink -f /run/current-system 2>/dev/null || echo unknown)"

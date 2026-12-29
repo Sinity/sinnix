@@ -32,22 +32,6 @@ mkServiceModule {
   name = "agentctl";
   defaultOnDesktop = true;
   description = "agentctl: jobs over pueue, worktrees over worktrunk, gh and bd, and their timers";
-  extraOptions.projectRoots = lib.mkOption {
-    type = lib.types.nonEmptyListOf lib.types.str;
-    default = map (project: project.path) (
-      lib.attrValues (lib.filterAttrs (_: project: project.agentctl) config.sinnix.projects.entries)
-    );
-    apply =
-      roots:
-      if
-        lib.all (root: lib.hasPrefix "/" root) roots && lib.length roots == lib.length (lib.unique roots)
-      then
-        roots
-      else
-        throw "sinnix.services.agentctl.projectRoots must contain unique absolute project roots";
-    description = "Explicit project roots whose .agentctl/project.toml descriptors agentctl reads; no parent directory is scanned.";
-  };
-
   extraOptions.pools = lib.mkOption {
     type = lib.types.attrsOf (
       lib.types.submodule {
@@ -235,9 +219,16 @@ mkServiceModule {
   configFn =
     { cfg, ... }:
     let
+      roots = map (project: project.path) (
+        lib.attrValues (lib.filterAttrs (_: project: project.agentctl) config.sinnix.projects.entries)
+      );
       configFile = pkgs.writeText "agentctl.json" (
         builtins.toJSON {
-          project_roots = cfg.projectRoots;
+          project_roots = lib.throwIf (
+            roots == [ ]
+            || !(lib.all (lib.hasPrefix "/") roots)
+            || lib.length roots != lib.length (lib.unique roots)
+          ) "AgentCTL projects must have nonempty, unique absolute roots" roots;
           # Foundation owns workstation roots. Long-lived callers may still
           # carry the values exported before a filesystem migration.
           inherited_environment =
