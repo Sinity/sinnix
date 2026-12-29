@@ -56,7 +56,6 @@ from .config import (
     resolve_project,
 )
 from .exits import EXIT_JOB_NOT_SUCCEEDED, EXIT_OK, EXIT_REFUSED, EXIT_SUBSTRATE
-from .github import GithubError
 from .job_queries import JobError
 from .lines import reverse_lines
 from .operator_view import (
@@ -92,7 +91,6 @@ _REFUSALS = (
 _SUBSTRATE_ERRORS = (
     BuildOutputError,
     CleanupError,
-    GithubError,
     PueueError,
     WorktreeError,
 )

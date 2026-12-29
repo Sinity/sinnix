@@ -103,8 +103,7 @@ def test_a_killed_write_in_an_owned_worktree_releases_its_lock_and_says_so(
     with pytest.raises(RuntimeError, match="removed the stranded") as failed:
         gitcmd.git(linked, "merge", "x", timeout=0.3, error=RuntimeError, owned=True)
 
-    stranded = gitcmd.stranded_index_lock(failed.value)
-    assert stranded is not None and stranded.lock == lock and stranded.removed
+    assert str(lock) in str(failed.value)
     assert not lock.exists()
 
 
@@ -127,8 +126,7 @@ def test_a_killed_write_elsewhere_is_named_and_its_lock_left_in_place(
     with pytest.raises(RuntimeError, match="remove it by hand") as failed:
         gitcmd.git(path, "merge", "x", timeout=0.3, error=RuntimeError, **flags)
 
-    stranded = gitcmd.stranded_index_lock(failed.value)
-    assert stranded is not None and stranded.lock == lock and not stranded.removed
+    assert str(lock) in str(failed.value)
     assert lock.exists()
 
 
@@ -145,7 +143,7 @@ def test_a_timeout_asks_git_to_stop_before_killing_it(
     with pytest.raises(RuntimeError, match="timed out") as failed:
         gitcmd.git(linked, "merge", "x", timeout=0.3, error=RuntimeError)
 
-    assert gitcmd.stranded_index_lock(failed.value) is None
+    assert "stranded" not in str(failed.value)
     assert not lock.exists()
 
 
@@ -162,40 +160,19 @@ def test_a_lock_that_predates_the_call_is_not_reported_as_its_own(
     with pytest.raises(RuntimeError) as failed:
         gitcmd.git(linked, "merge", "x", error=RuntimeError, owned=True)
 
-    assert gitcmd.stranded_index_lock(failed.value) is None
+    assert "stranded" not in str(failed.value)
     assert lock.exists()
 
 
 def test_a_held_lock_is_never_stranded_and_never_cleared(tmp_path: Path) -> None:
     root = _repository(tmp_path / "repo")
-    linked = _linked(root, tmp_path / "linked")
+    _linked(root, tmp_path / "linked")
     lock = root / ".git" / "worktrees" / "linked" / "index.lock"
     with lock.open("w"):
         os.utime(lock, ns=(0, 0))
         assert os.getpid() in gitcmd.lock_holders(lock)
         assert not gitcmd.stranded_lock(lock, since_ns=0)
-        assert gitcmd.clear_stranded_lock(linked) is None
     assert lock.exists()
-
-
-def test_clearing_releases_only_an_old_unheld_lock_in_a_linked_worktree(
-    tmp_path: Path,
-) -> None:
-    root = _repository(tmp_path / "repo")
-    linked = _linked(root, tmp_path / "linked")
-    own = root / ".git" / "worktrees" / "linked" / "index.lock"
-    main = root / ".git" / "index.lock"
-    own.write_text("")
-    assert gitcmd.clear_stranded_lock(linked) is None  # a writer may have just made it
-
-    for lock in (own, main):
-        lock.write_text("")
-        os.utime(lock, ns=(0, 0))
-
-    assert gitcmd.clear_stranded_lock(root) is None
-    assert main.exists()
-    assert gitcmd.clear_stranded_lock(linked) == own
-    assert not own.exists()
 
 
 @pytest.mark.parametrize(

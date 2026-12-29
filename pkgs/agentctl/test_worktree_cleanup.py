@@ -138,7 +138,7 @@ def test_unreadable_untracked_agent_state_prevents_release(checkout, monkeypatch
 
 @pytest.fixture
 def owned(checkout, fake_pueue, monkeypatch):
-    monkeypatch.setattr(cleanup.github, "gh_json", lambda *a, **k: [])
+    forge(monkeypatch)
     return checkout
 
 
@@ -271,7 +271,7 @@ def test_checkout_only_releases_unpublished_paths_and_restores_source(
     def no_forge(*args, **kwargs):
         pytest.fail("checkout-only cleanup must not ask the forge")
 
-    monkeypatch.setattr(cleanup.github, "gh_json", no_forge)
+    monkeypatch.setattr(cleanup, "check_output", no_forge)
     monkeypatch.setattr(cli, "load_config", lambda *_: config)
     assert (
         cli.main(
@@ -402,10 +402,11 @@ def forge(monkeypatch, *rows):
     calls = []
 
     def pulls(arguments, **kwargs):
-        calls.append(list(arguments))
-        return list(rows)
+        assert arguments[:3] == ["gh", "pr", "list"]
+        calls.append(arguments)
+        return json.dumps(rows)
 
-    monkeypatch.setattr(cleanup.github, "gh_json", pulls)
+    monkeypatch.setattr(cleanup, "check_output", pulls)
     return calls
 
 
@@ -443,7 +444,7 @@ def test_squash_merged_pull_request_retires_checkout_without_scanning_patches(
     monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
     result = cleanup.clean(config, project, paths=[path])
     assert result["removed"] == ["candidate"] and not result["kept"], result
-    assert calls[0][4:6] == ["--head", "candidate"]
+    assert calls[0][5:7] == ["--head", "candidate"]
     assert not path.exists()
     assert any(tree.path == sibling for tree in worktrees.registered(project.root))
     assert git(remote, "branch", "--list", "candidate") == ""
@@ -585,6 +586,22 @@ def test_empty_nextest_directory_skeleton_is_disposable(owned):
     assert clean(owned)["removed"] == ["candidate"]
 
 
+def test_forge_failure_keeps_unpublished_checkout_and_names_the_error(
+    owned, monkeypatch
+):
+    _, _, path = owned
+    (path / "tracked.txt").write_text("private change")
+    git(path, "commit", "-qam", "local change")
+
+    def unavailable(command, **kwargs):
+        raise subprocess.CalledProcessError(1, command, stderr="forge unavailable")
+
+    monkeypatch.setattr(cleanup, "check_output", unavailable)
+    result = clean(owned)
+    assert not result["removed"] and path.exists()
+    assert "forge unavailable" in result["kept"][0]["reason"]
+
+
 def test_forge_head_must_match_exactly_and_merge_must_be_published(owned, monkeypatch):
     _, project, path = owned
     (path / "feature").write_text("candidate")
@@ -592,23 +609,20 @@ def test_forge_head_must_match_exactly_and_merge_must_be_published(owned, monkey
     git(path, "commit", "-qm", "feature")
     head = git(path, "rev-parse", "HEAD")
     base = git(project.root, "rev-parse", "HEAD")
-    calls = []
-    merged = head
-
-    def pulls(*args, **kwargs):
-        calls.append(args)
-        return [{"headRefOid": head, "mergeCommit": {"oid": merged}}]
-
-    monkeypatch.setattr(cleanup.github, "gh_json", pulls)
-    assert not cleanup.Published(project).contains(head)
-    calls.clear()
-    merged = base
+    for merge in (head, base[:12], "f" * len(base), None):
+        forge(monkeypatch, {"headRefOid": head, "mergeCommit": {"oid": merge}})
+        assert "not on the fetched default branch" in cleanup.Published(
+            project
+        ).missing(head)
+    calls = forge(monkeypatch, {"headRefOid": head, "mergeCommit": {"oid": base}})
     published = cleanup.Published(project)
-    assert published.contains(head) and published.contains(head) and len(calls) == 1
+    assert published.missing(head) is None
+    assert published.missing(head) is None and len(calls) == 1
+    assert calls[0][5:7] == ["--search", head]
     (path / "later").write_text("unpublished")
     git(path, "add", "later")
     git(path, "commit", "-qm", "later")
-    assert not published.contains(git(path, "rev-parse", "HEAD"))
+    assert published.missing(git(path, "rev-parse", "HEAD"))
 
 
 def test_a_new_commit_after_publication_check_is_not_removed(owned, monkeypatch):
@@ -684,7 +698,7 @@ def test_equal_default_tree_removes_squashed_checkout(owned):
     git(project.root, "add", "feature")
     git(project.root, "commit", "-qm", "squashed feature")
     published = cleanup.Published(project)
-    assert head not in published.commits
+    assert git(path, "merge-base", head, published.base) != head
     assert git(path, "rev-parse", "HEAD^{tree}") == published.tree
     assert clean(owned)["removed"] == ["candidate"]
 

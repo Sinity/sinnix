@@ -11,8 +11,8 @@ to a checkout, and make it visible when something does:
 - A timeout sends SIGTERM first, so Git can release its lock, and sends
   SIGKILL only after ``TERMINATE_GRACE_SECONDS``.
 - After a failed index-writing call, an unheld `index.lock` that appeared
-  while the call ran is reported as ``StrandedIndexLock``, the cause of the raised error. It is
-  removed only from a linked worktree that the caller owns
+  while the call ran is named in the error. It is removed only from a
+  linked worktree that the caller owns
   (``owned=True``), never from a main checkout.
 """
 
@@ -60,20 +60,6 @@ TERMINATE_GRACE_SECONDS = 10.0
 MTIME_SLACK_NS = 100_000_000
 
 
-class StrandedIndexLock(Exception):
-    """An `index.lock` that appeared while a failed call ran and that no process holds."""
-
-    def __init__(self, lock: Path, *, removed: bool) -> None:
-        super().__init__(str(lock))
-        self.lock = lock
-        self.removed = removed
-
-    def __str__(self) -> str:
-        if self.removed:
-            return f"removed the stranded {self.lock}"
-        return f"left a stranded {self.lock}; no process holds it, remove it by hand"
-
-
 @dataclass(frozen=True)
 class GitDirectories:
     """Where one worktree's index lives, and whether it is the main checkout."""
@@ -105,17 +91,6 @@ def git_directories(path: Path) -> GitDirectories | None:
                 directory = candidate / directory
             return GitDirectories(git_dir=directory, main=False)
     return None
-
-
-def common_git_dir(directories: GitDirectories) -> Path:
-    """The `.git` shared by every worktree; the main checkout's index is in it."""
-    if directories.main:
-        return directories.git_dir
-    try:
-        common = (directories.git_dir / "commondir").read_text().strip()
-    except OSError:
-        return directories.git_dir
-    return Path(os.path.normpath(directories.git_dir / common))
 
 
 def lock_holders(lock: Path) -> list[int]:
@@ -153,32 +128,6 @@ def stranded_lock(lock: Path, *, since_ns: int) -> bool:
     return created >= since_ns - MTIME_SLACK_NS and not lock_holders(lock)
 
 
-def clear_stranded_lock(path: Path, *, min_age_seconds: float = 5.0) -> Path | None:
-    """Remove an unheld `index.lock` from the linked worktree at ``path``; return it.
-
-    Only for a worktree the caller owns and no other writer uses: a landing's
-    integration worktree, whose previous landing may have been killed
-    mid-merge. A live Git holds its lock from the moment it creates it, so an
-    unheld lock older than ``min_age_seconds`` has no writer left. A main
-    checkout's lock is never touched.
-    """
-    directories = git_directories(path)
-    if directories is None or directories.main:
-        return None
-    lock = directories.git_dir / "index.lock"
-    try:
-        created = lock.lstat().st_mtime_ns
-    except OSError:
-        return None
-    if time.time_ns() - created < min_age_seconds * 1e9 or lock_holders(lock):
-        return None
-    try:
-        lock.unlink()
-    except OSError:
-        return None
-    return lock
-
-
 def _run(
     argv: Sequence[str], *, timeout: float, environment: dict[str, str]
 ) -> tuple[int, str, str]:
@@ -214,20 +163,21 @@ def _raise_failure(
     # Only an index-writing verb can strand the lock; with optional locks off,
     # a read that fails beside another writer's lock is not its author.
     directories = git_directories(path) if verb in INDEX_WRITING_VERBS else None
-    lock = directories.git_dir / "index.lock" if directories is not None else None
-    if lock is None or not stranded_lock(lock, since_ns=since_ns):
+    if directories is None:
         raise error(detail) from cause
-    removed = False
-    if owned and directories is not None and not directories.main:
+    lock = directories.git_dir / "index.lock"
+    if not stranded_lock(lock, since_ns=since_ns):
+        raise error(detail) from cause
+    if owned and not directories.main:
         try:
-            lock.unlink()
-            removed = True
-        except FileNotFoundError:
-            removed = True
+            lock.unlink(missing_ok=True)
         except OSError:
-            removed = False
-    stranded = StrandedIndexLock(lock=lock, removed=removed)
-    raise error(f"{detail}; {stranded}") from stranded
+            pass
+        else:
+            raise error(f"{detail}; removed the stranded {lock}") from cause
+    raise error(
+        f"{detail}; left a stranded {lock}; no process holds it, remove it by hand"
+    ) from cause
 
 
 def git(
@@ -288,9 +238,3 @@ def git(
     if verb == "status" and stderr.strip():
         raise error(f"git status could not inspect {path}: {stderr.strip()}")
     return stdout if "-z" in arguments or "--null" in arguments else stdout.strip()
-
-
-def stranded_index_lock(failure: BaseException) -> StrandedIndexLock | None:
-    """The stranded lock a failed `git` call reported, if any."""
-    cause = failure.__cause__
-    return cause if isinstance(cause, StrandedIndexLock) else None

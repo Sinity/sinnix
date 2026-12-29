@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from subprocess import check_output
 from typing import Any, Iterator, Sequence
 
-from . import build_output, gitcmd, github, pueue, worktrees
+from . import build_output, gitcmd, pueue, worktrees
 from .config import Config
 from .environment import cargo_cache_root
 from .limits import CALL_TIMEOUT_SECONDS
@@ -103,7 +106,6 @@ class Published:
             if reference.startswith("origin/") and not _has_origin(self.root):
                 reference = reference.removeprefix("origin/")
         self.base = _git(self.root, "rev-parse", "--verify", reference + "^{commit}")
-        self.commits = set(_git(self.root, "rev-list", self.base).splitlines())
         self.tree = _git(self.root, "rev-parse", self.base + "^{tree}")
         self.pulls: dict[str, list[dict[str, Any]] | str] = {}
 
@@ -114,8 +116,9 @@ class Published:
         if key not in self.pulls:
             selector = ["--head", branch] if branch else ["--search", head]
             try:
-                rows = github.gh_json(
+                output = check_output(
                     [
+                        "gh",
                         "pr",
                         "list",
                         "--state",
@@ -125,18 +128,46 @@ class Published:
                         "number,headRefOid,mergeCommit",
                     ],
                     cwd=self.root,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=CALL_TIMEOUT_SECONDS,
                 )
-                self.pulls[key] = [row for row in rows or [] if isinstance(row, dict)]
-            except github.GithubError as error:
+                rows = json.loads(output) if output.strip() else []
+                if not isinstance(rows, list):
+                    raise ValueError("gh did not print a list")
+                self.pulls[key] = [row for row in rows if isinstance(row, dict)]
+            except subprocess.CalledProcessError as error:
+                self.pulls[key] = (
+                    error.stderr or error.stdout or "gh pr failed"
+                ).strip()
+            except (OSError, subprocess.TimeoutExpired, ValueError) as error:
                 self.pulls[key] = str(error)
         return self.pulls[key]
 
-    def contains(self, head: str, branch: str | None = None) -> bool:
-        return self.missing(head, branch) is None
+    def _on_default(self, oid: object) -> bool:
+        # A merged PR can name a commit absent from the fetched history.
+        # Neither an unknown object (128) nor unrelated histories (1) prove
+        # publication. Only the exact full ID as the merge base does.
+        if (
+            not isinstance(oid, str)
+            or not re.fullmatch(r"[0-9a-f]+", oid)
+            or len(oid) != len(self.base)
+        ):
+            return False
+        ancestor = gitcmd.git(
+            self.root,
+            "merge-base",
+            "--",
+            oid,
+            self.base,
+            ok_statuses=(0, 1, 128),
+            error=CleanupError,
+        )
+        return ancestor == oid
 
     def missing(self, head: str, branch: str | None = None) -> str | None:
         if (
-            head in self.commits
+            self._on_default(head)
             or _git(self.root, "rev-parse", head + "^{tree}") == self.tree
         ):
             return None
@@ -146,11 +177,11 @@ class Published:
         if isinstance(pulls, str):
             facts.append(f"the forge could not be asked ({pulls})")
         else:
-            for row in pulls:
-                commit = (row.get("mergeCommit") or {}).get("oid")
-                if row.get("headRefOid") == head and commit in self.commits:
-                    return None
             matching = [row for row in pulls if row.get("headRefOid") == head]
+            for row in matching:
+                merge = row.get("mergeCommit")
+                if isinstance(merge, dict) and self._on_default(merge.get("oid")):
+                    return None
             if matching:
                 facts.append(
                     f"merged PR #{matching[0].get('number')} has head {short} but its "
