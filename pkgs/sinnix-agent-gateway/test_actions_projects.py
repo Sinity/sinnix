@@ -572,67 +572,37 @@ def test_bare_checkout_discovery_omits_missing_and_prunable_records(
     assert str(missing) not in paths
 
 
-def test_public_project_list_obeys_scope_after_private_catalog_merge(
-    tmp_path: Path,
-) -> None:
-    allowed = tmp_path / "allowed"
-    excluded = tmp_path / "excluded"
-    private = tmp_path / "private"
-    for path in (allowed, excluded, private):
-        path.mkdir()
+@pytest.mark.parametrize(
+    ("scope", "visible"),
+    [
+        (["public"], ["public"]),
+        (["private"], ["private"]),
+        ([], ["other", "private", "public"]),
+    ],
+)
+def test_project_scope_after_private_catalog_merge(tmp_path: Path, scope, visible):
+    def entry(name):
+        root = tmp_path / name
+        root.mkdir()
+        return {"path": str(root)}
+
     catalog = tmp_path / "private-projects.json"
-    catalog.write_text(
-        json.dumps({"projects": {"excluded-private": {"path": str(private)}}})
-    )
-    config_path = tmp_path / "gateway.json"
-    config_path.write_text(
+    catalog.write_text(json.dumps({"projects": {"private": entry("private")}}))
+    path = tmp_path / "gateway.json"
+    path.write_text(
         json.dumps(
             {
                 "stateDir": str(tmp_path / "state"),
-                "projects": {
-                    "allowed-public": {"path": str(allowed)},
-                    "excluded-public": {"path": str(excluded)},
-                },
+                "projects": {"public": entry("public"), "other": entry("other")},
                 "privateProjectCatalogFile": str(catalog),
-                "endpoint": {"scope": {"projects": ["allowed-public"]}},
+                "endpoint": {"scope": {"projects": scope}},
             }
         )
     )
-    server = create_server(GatewayConfig.load(config_path))
-
-    listing = ok(server, "projects.list", {})
-
-    assert [row["project_id"] for row in listing["projects"]] == ["allowed-public"]
-
-
-def test_public_project_list_keeps_empty_scope_broad(tmp_path: Path) -> None:
-    public = tmp_path / "public"
-    private = tmp_path / "private"
-    public.mkdir()
-    private.mkdir()
-    catalog = tmp_path / "private-projects.json"
-    catalog.write_text(
-        json.dumps({"projects": {"private-fixture": {"path": str(private)}}})
-    )
-    config_path = tmp_path / "gateway.json"
-    config_path.write_text(
-        json.dumps(
-            {
-                "stateDir": str(tmp_path / "state"),
-                "projects": {"public-fixture": {"path": str(public)}},
-                "privateProjectCatalogFile": str(catalog),
-                "endpoint": {"scope": {"projects": []}},
-            }
-        )
-    )
-    server = create_server(GatewayConfig.load(config_path))
-
-    listing = ok(server, "projects.list", {})
-
-    assert [row["project_id"] for row in listing["projects"]] == [
-        "private-fixture",
-        "public-fixture",
-    ]
+    config = GatewayConfig.load(path)
+    assert sorted(config.projects) == visible
+    listing = ok(create_server(config), "projects.list", {})
+    assert [row["project_id"] for row in listing["projects"]] == visible
 
 
 def test_tree_read_diff_and_search_keep_authority_checks(tmp_path: Path) -> None:

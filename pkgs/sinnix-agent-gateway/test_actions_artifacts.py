@@ -253,7 +253,8 @@ def test_oversized_reads_stay_on_original_artifact_with_lossless_pages(
             state_dir=tmp_path / "state", projects={}, max_result_bytes=bound
         ),
     )
-    original = ('🙂"\\\n\t' * 30000).encode()
+    # Exercise raw overflow at 4 KiB and JSON/base64 expansion at 256 KiB.
+    original = ('🙂"\\\n\t' * min(30000, bound // 4)).encode()
     artifact_id = register(rt, "large.txt", original, "note")
     ref = f"sinnix://artifacts/{artifact_id}"
     offset = 0
