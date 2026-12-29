@@ -200,28 +200,25 @@ def test_shell_bounds_apply_before_submission(adapter, invalid, monkeypatch):
 def test_job_list_cursor_is_bound_to_the_project_filter(
     adapter: LocalJobs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    rows = [
-        {
-            **JOB_ROW,
-            "task_id": 30,
-            "project": "b",
-            "enqueued_at": "2026-09-07T02:00:00Z",
-        },
-        {
-            **JOB_ROW,
-            "task_id": 20,
-            "project": "a",
-            "enqueued_at": "2026-09-07T01:00:00Z",
-        },
-    ]
+    tasks = {i: _task(i, "Running", group="normal") for i in (20, 30)}
+    reads = []
+
+    def launch_input(config, task):
+        reads.append(task.task_id)
+        return {"binding": {"run_id": f"run-{task.task_id}"}}
+
+    monkeypatch.setattr(pueue, "tasks", lambda: tasks)
     monkeypatch.setattr(
-        job_queries, "list_jobs", lambda _project=None, _config=None: rows
+        pueue, "tasks_by_ids", lambda _: pytest.fail("second queue read")
     )
-    monkeypatch.setattr(job_queries, "attach_bindings", lambda _config, page: page)
+    monkeypatch.setattr(job_queries, "read_launch_input", launch_input)
 
     first = adapter.list(limit=1)
     assert [row["task_id"] for row in first["jobs"]] == ["30"]
+    assert reads == [30]
+    assert first["jobs"][0]["binding"] == {"run_id": "run-30"}
     second = adapter.list(limit=1, cursor=first["next_cursor"])
+    assert reads == [30, 20]
     assert [row["task_id"] for row in second["jobs"]] == ["20"]
 
     with pytest.raises(JobOwnerError) as stale:

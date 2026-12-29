@@ -18,7 +18,7 @@ from agentctl import job_queries, launch
 from agentctl.config import Config, ConfigError, load_config, resolve_project
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
 from agentctl.projects import ProjectConfigError
-from agentctl.pueue import PueueError
+from agentctl.pueue import PueueError, Task
 
 from . import shell_pools
 from .calllog import run_binding
@@ -119,8 +119,8 @@ def _job_id_argument(arguments: Mapping[str, Any]) -> str | None:
     return job_id
 
 
-def _sort_key(job: Mapping[str, Any]) -> tuple[str, str]:
-    return (str(job.get("enqueued_at") or ""), str(job.get("task_id")))
+def _sort_key(task: Task) -> tuple[str, str]:
+    return (task.enqueued_at or "", str(task.task_id))
 
 
 def _encode_cursor(key: tuple[str, str], project_id: str | None = None) -> str:
@@ -356,7 +356,7 @@ class LocalJobs:
         limit = int(arguments.get("limit") or 50)
         project_id = arguments.get("project_id")
         rows = sorted(
-            job_queries.list_jobs(project_id if isinstance(project_id, str) else None),
+            job_queries.list_tasks(project_id if isinstance(project_id, str) else None),
             key=_sort_key,
             reverse=True,
         )
@@ -370,14 +370,22 @@ class LocalJobs:
                     "job list cursor does not match the project filter",
                 )
             rows = [row for row in rows if _sort_key(row) < after]
-        page = job_queries.attach_bindings(self.config, rows[:limit])
+        page = rows[:limit]
+        # A second queue read could see a different task under the same ID.
+        jobs = []
+        for task in page:
+            job = job_queries.job_view(task)
+            job["binding"] = (
+                job_queries.read_launch_input(self.config, task) or {}
+            ).get("binding") or None
+            jobs.append(job_payload(job))
         truncated = len(rows) > len(page)
-        active_total = sum(1 for row in rows if not row.get("terminal"))
-        active_returned = sum(1 for row in page if not row.get("terminal"))
+        active_total = sum(not task.terminal for task in rows)
+        active_returned = sum(not task.terminal for task in page)
         terminal_total = len(rows) - active_total
         terminal_returned = len(page) - active_returned
         return {
-            "jobs": [job_payload(row) for row in page],
+            "jobs": jobs,
             "total": len(rows),
             "truncated": truncated,
             "next_cursor": _encode_cursor(_sort_key(page[-1]), project_id)

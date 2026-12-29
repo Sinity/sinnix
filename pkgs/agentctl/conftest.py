@@ -110,7 +110,6 @@ class FakePueue:
     removed: list[int] = field(default_factory=list)
     resized: list[tuple[str, int, int]] = field(default_factory=list)
     waited: list[int] = field(default_factory=list)
-    enqueued: list[int] = field(default_factory=list)
     started: list[int] = field(default_factory=list)
     _logs: dict[int, str] = field(default_factory=dict)
     _on_wait: dict[int, Callable[["FakePueue"], None]] = field(default_factory=dict)
@@ -183,12 +182,6 @@ class FakePueue:
             }
         )
         return task_id
-
-    def enqueue(self, task_id: int) -> None:
-        task = self._tasks[task_id]
-        if task.status == "Stashed":
-            self._tasks[task_id] = replace(task, status="Queued")
-        self.enqueued.append(task_id)
 
     def group_add(self, name: str, parallel: int) -> None:
         self.groups.setdefault(name, parallel)
@@ -304,16 +297,8 @@ class FakePueue:
     ) -> None:
         self._on_wait[task_id] = transition
 
-    def groups_status(self) -> dict[str, str]:
-        return {
-            name: "Paused" if name in self.paused else "Running" for name in self.groups
-        }
-
     def pause(self, group: str) -> None:
         self.paused.add(group)
-
-    def resume(self, group: str) -> None:
-        self.paused.discard(group)
 
     def running(self, task_id: int) -> None:
         self._set(task_id, status="Running")
@@ -461,12 +446,8 @@ def fake_pueue(monkeypatch: pytest.MonkeyPatch) -> FakePueue:
         "restart",
         "remove",
         "wait",
-        "groups_status",
-        "enqueue",
         "group_add",
         "set_parallel",
-        "pause",
-        "resume",
         "log",
     ):
         monkeypatch.setattr(pueue_module, name, getattr(fake, name))

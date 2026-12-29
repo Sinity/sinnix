@@ -864,7 +864,7 @@ def test_an_unknown_operation_is_a_refusal_and_a_key_error_is_not(
     ) -> list[dict[str, object]]:
         raise KeyError("phase")
 
-    monkeypatch.setattr(job_queries, "list_jobs", broken)
+    monkeypatch.setattr(job_queries, "list_tasks", broken)
     with pytest.raises(KeyError):
         cli.main(["job", "list"])
 

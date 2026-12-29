@@ -430,11 +430,11 @@ def job_view(task: Task) -> dict[str, Any]:
     }
 
 
-def list_jobs(project_id: str | None = None) -> list[dict[str, Any]]:
-    tasks = pueue.tasks()
+def list_tasks(project_id: str | None = None) -> list[Task]:
+    """Keep the original tasks through filtering and paging, including their launch paths."""
     return [
-        job_view(task)
-        for task in sorted(tasks.values(), key=lambda item: item.task_id)
+        task
+        for task in pueue.tasks().values()
         if project_id is None or task.label.startswith(f"{project_id}:")
     ]
 
@@ -599,35 +599,6 @@ def _snapshot_row(task: Task, config: Config | None = None) -> dict[str, Any]:
     if shortened:
         row["shortened"] = shortened
     return row
-
-
-def attach_bindings(
-    config: Config, rows: Sequence[Mapping[str, Any]]
-) -> list[dict[str, Any]]:
-    """Each row with the binding recorded in the launch input its task names.
-
-    Read the selected task IDs once and check each optional job ID.
-    """
-    tasks = pueue.tasks_by_ids(
-        [
-            value
-            for row in rows
-            if isinstance(value := row.get("task_id"), int)
-            and not isinstance(value, bool)
-            and value >= 0
-        ]
-    )
-    attached = []
-    for row in rows:
-        task_id, job_id = row.get("task_id"), row.get("job_id")
-        task = tasks.get(task_id)
-        if task is not None and job_id is not None and job_id_of(task) != job_id:
-            task = None
-        binding = (
-            (read_launch_input(config, task) or {}).get("binding") if task else None
-        )
-        attached.append({**row, "binding": binding} if binding else dict(row))
-    return attached
 
 
 def _task(task_id: int) -> Task:

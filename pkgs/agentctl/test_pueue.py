@@ -195,26 +195,6 @@ def test_add_names_the_group_label_directory_and_dependencies(
     ]
 
 
-def test_add_stashed_holds_the_task_and_enqueue_releases_it(
-    stub_pueue: Path, tmp_path: Path
-) -> None:
-    """The landing task of an external run waits stashed until its results are filed."""
-    task_id = pueue.add(
-        group="fixture-land",
-        label="fixture:land:run-1",
-        command=("agentctl", "batch", "land", "run-1"),
-        working_directory=tmp_path,
-        after=(3,),
-        stashed=True,
-    )
-    pueue.enqueue(task_id)
-
-    calls = _calls(stub_pueue)
-    assert "--stashed" in calls[0]
-    assert calls[0].index("--stashed") < calls[0].index("--")
-    assert calls[1] == ["enqueue", "7"]
-
-
 def test_group_add_creates_only_a_missing_group(stub_pueue: Path) -> None:
     pueue.group_add("agent", 8)
     pueue.group_add("fixture-land", 1)
@@ -293,18 +273,6 @@ def test_log_reads_the_whole_output_not_a_tail(stub_pueue: Path) -> None:
     parser would read as the complete run."""
     assert pueue.log(0) == "\nerr"
     assert _calls(stub_pueue)[0] == ["log", "0", "--json", "--full"]
-
-
-def test_pause_drains_running_tasks_and_resume_names_the_group(
-    stub_pueue: Path,
-) -> None:
-    pueue.pause("agent")
-    pueue.resume("agent")
-
-    assert _calls(stub_pueue) == [
-        ["pause", "--wait", "--group", "agent"],
-        ["start", "--group", "agent"],
-    ]
 
 
 def test_restart_is_the_only_retry(stub_pueue: Path) -> None:
@@ -993,7 +961,7 @@ def test_reordered_queue_requires_the_current_numeric_id(
 ):
     project = load_project_adapter(project_root)
     pueue.group_add("reorder", 1)
-    pueue.pause("reorder")
+    pueue._run(["pause", "--wait", "--group", "reorder"])
     jobs = [
         launch.enqueue(
             config,

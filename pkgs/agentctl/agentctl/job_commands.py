@@ -403,12 +403,13 @@ def _add_list(verbs, output: AddOutput) -> None:
 
 
 def _list(arguments: argparse.Namespace, config: Config, out: Output) -> int:
-    rows = job_queries.list_jobs(arguments.project)
+    tasks = job_queries.list_tasks(arguments.project)
     if arguments.active:
-        rows = [row for row in rows if not row["terminal"]]
-    rows.sort(key=lambda row: row["task_id"], reverse=True)
+        tasks = [task for task in tasks if not task.terminal]
+    tasks.sort(key=lambda task: task.task_id, reverse=True)
     if not arguments.all:
-        rows = rows[:DEFAULT_JOB_ROWS]
+        tasks = tasks[:DEFAULT_JOB_ROWS]
+    rows = [job_queries.job_view(task) for task in tasks]
     out.read(rows, out.jobs_table(rows))
     return EXIT_OK
 

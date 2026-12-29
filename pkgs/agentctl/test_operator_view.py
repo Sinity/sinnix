@@ -300,7 +300,7 @@ def test_collect_distinguishes_global_occupancy_from_project_work(
 
     monkeypatch.setattr(operator_view.pueue, "status", status)
     monkeypatch.setattr(operator_view.pueue, "tasks", unexpected_read)
-    monkeypatch.setattr(operator_view.pueue, "groups_status", unexpected_read)
+    monkeypatch.setattr(operator_view.pueue, "groups", unexpected_read)
     monkeypatch.setattr(operator_view, "ready_beads", lambda root: [])
     collected = operator_view.collect(config, project, now=NOW)
     payload = collected.to_dict()

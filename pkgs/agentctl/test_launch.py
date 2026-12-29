@@ -1746,10 +1746,10 @@ def test_list_filters_by_project_prefix(
         working_directory=project_root,
     )
 
-    assert [row["label"] for row in job_queries.list_jobs("fixture")] == [
+    assert [task.label for task in job_queries.list_tasks("fixture")] == [
         "fixture:check"
     ]
-    assert len(job_queries.list_jobs()) == 2
+    assert len(job_queries.list_tasks()) == 2
 
 
 def test_snapshot_projects_a_large_terminal_history_without_reading_artifacts(

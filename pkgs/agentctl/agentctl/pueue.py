@@ -238,8 +238,8 @@ def add(
 ) -> int:
     """Enqueue one command and return the task id pueue assigned it.
 
-    ``after`` lists the tasks this one waits for; ``stashed`` adds it held, to
-    be released later by :func:`enqueue`. Within a group pueue starts a
+    ``after`` lists the tasks this one waits for; ``stashed`` adds it held, until
+    released by Pueue. Within a group pueue starts a
     higher ``priority`` first. ``path`` replaces the caller's PATH on the
     stored row, see :func:`queued_path`.
     """
@@ -383,11 +383,6 @@ def live() -> Status:
     return _status(("status!=success", "status!=failed"))
 
 
-def enqueue(task_id: int) -> None:
-    """Release a stashed task into its group's queue."""
-    _run(["enqueue", str(task_id)])
-
-
 def group_add(name: str, parallel: int) -> None:
     """Create a group with that parallelism; an existing group is left as it is."""
     if name in groups():
@@ -411,18 +406,6 @@ def groups() -> dict[str, int]:
         raise PueueError("pueue group did not print an object")
     return {
         str(name): int(detail.get("parallel_tasks", 0))
-        for name, detail in document.items()
-        if isinstance(detail, Mapping)
-    }
-
-
-def groups_status() -> dict[str, str]:
-    """Each group's run state: `Running` or `Paused`. Pausing is the freeze."""
-    document = _decode(_run(["group", "--json"]), "group")
-    if not isinstance(document, Mapping):
-        raise PueueError("pueue group did not print an object")
-    return {
-        str(name): str(detail.get("status") or "")
         for name, detail in document.items()
         if isinstance(detail, Mapping)
     }
@@ -469,12 +452,3 @@ def remove(task_ids: Sequence[int]) -> None:
     if not task_ids:
         return
     _run(["remove", *(str(task_id) for task_id in task_ids)])
-
-
-def pause(group: str) -> None:
-    """Close a group's queue while allowing its running tasks to finish."""
-    _run(["pause", "--wait", "--group", group])
-
-
-def resume(group: str) -> None:
-    _run(["start", "--group", group])
