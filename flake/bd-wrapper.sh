@@ -69,4 +69,15 @@ else
   # Let bd classify writes, including claim flags on otherwise read-only verbs.
   args=(--readonly "${args[@]}")
 fi
+# bd derives the optional issue owner separately from the audit actor.
+# Let it see only the global email. An empty override also masks a local
+# fixture email when the operator has no global identity configured.
+if [[ -n ${BEADS_ACTOR:-} ]]; then
+  unset GIT_AUTHOR_EMAIL
+  email=$(git config --global --get user.email) || email=""
+  n=${GIT_CONFIG_COUNT:-0}
+  [[ $n =~ ^[0-9]+$ ]] || exit 64
+  export "GIT_CONFIG_KEY_$n=user.email" "GIT_CONFIG_VALUE_$n=$email"
+  export GIT_CONFIG_COUNT=$((10#$n + 1))
+fi
 exec "$BD_UPSTREAM" "${args[@]}" "$@"

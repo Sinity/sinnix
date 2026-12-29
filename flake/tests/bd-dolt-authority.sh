@@ -10,6 +10,7 @@ trap 'rm -rf "$test_root"' EXIT
 export AGENTCTL_JOB_ID=authority-check
 export HOME="$test_root/home"
 mkdir -p "$HOME" "$test_root/repo"
+git config --global user.email operator@example.invalid
 git init --quiet "$test_root/repo"
 
 git -C "$test_root/repo" config user.name fixture
@@ -20,11 +21,11 @@ git -C "$test_root/repo" commit --quiet -m fixture
 (
   cd "$test_root/repo"
   "$bd" init --non-interactive --prefix fixture --skip-hooks --skip-agents >/dev/null
-  created="$("$bd" --json create "Dolt authority fixture")"
+  created="$(GIT_AUTHOR_EMAIL=other@example.invalid "$bd" --json create "Dolt authority fixture")"
   issue_id="$(printf '%s' "$created" | jq -r 'if type == "array" then .[0].id else .id end')"
   test -n "$issue_id"
-  printf '%s' "$created" | jq -e '(if type == "array" then .[0] else . end) | .created_by == "agentctl:authority-check"' >/dev/null
-  # The same client can read from a linked checkout without a principal.
+  printf '%s' "$created" | jq -e '(if type == "array" then .[0] else . end) | .created_by == "agentctl:authority-check" and .owner == "operator@example.invalid"' >/dev/null
+  # The same client can read without a principal.
   # A write must not acquire its identity from that checkout.
   anonymous() {
     env -u AGENTCTL_JOB_ID -u SINNIX_OWNER -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID \
@@ -58,6 +59,25 @@ git -C "$test_root/repo" commit --quiet -m fixture
     echo "unidentified claim succeeded" >&2
     exit 1
   fi
+
+  # Follow the same issue through a linked checkout with its own local Git
+  # identity. Read actual comments and events, independently of CLI output.
+  linked() { "$bd" -C "$test_root/linked" "$@"; }
+  linked update "$issue_id" --claim >/dev/null
+  linked update "$issue_id" --claim >/dev/null
+  linked show "$issue_id" --json | jq -e '.[0].assignee == "agentctl:authority-check"' >/dev/null
+  linked comments add "$issue_id" "fixture note" >/dev/null
+  linked comments "$issue_id" --json | jq -e '.[0].author == "agentctl:authority-check"' >/dev/null
+  blocker=$(GIT_CONFIG_GLOBAL=/dev/null linked create "Fixture dependency" --json |
+    jq -er 'select((.owner // "") == "") | .id')
+  linked dep add "$issue_id" "$blocker" >/dev/null
+  linked dep remove "$issue_id" "$blocker" >/dev/null
+  linked close "$issue_id" >/dev/null
+  linked reopen "$issue_id" >/dev/null
+  linked history "$issue_id" --events --json | jq -e '
+    all(.actor == "agentctl:authority-check") and
+    ([.[].event_type] | contains(["created", "claimed", "closed", "reopened"]))
+  ' >/dev/null
 
   jq --arg issue_id "$issue_id" 'if .id == $issue_id then .title = "forged JSONL export" else . end' \
     .beads/issues.jsonl >.beads/issues.jsonl.tmp

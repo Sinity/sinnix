@@ -151,7 +151,12 @@ let
           mv "$out/bin/bd" "$out/bin/.bd-upstream"
           makeWrapper ${cwdWrapper} "$out/bin/bd" \
             --set BD_UPSTREAM "$out/bin/.bd-upstream" \
-            --prefix PATH : ${pkgs.lib.makeBinPath [ doltPackage ]}
+            --prefix PATH : ${
+              pkgs.lib.makeBinPath [
+                doltPackage
+                pkgs.gitMinimal
+              ]
+            }
         '';
       };
 

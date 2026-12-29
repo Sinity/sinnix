@@ -121,7 +121,9 @@ The local `bd` launcher takes the actor from the queued job, named owner,
 Claude session or Codex thread, in that order. A managed CLI without a
 session ID uses its launch scope. Services declare their unit name as
 `BEADS_ACTOR`. A conflicting `--actor` is refused. Unidentified
-noninteractive callers get Beads' read-only mode. An interactive operator can name an actor or use the OS user ID.
+noninteractive callers get Beads' read-only mode. An interactive operator
+can name an actor or use the OS user ID. The optional issue owner comes
+from the user's global Git email, independently of the checkout and actor.
 These local labels correlate calls within a trusted user environment.
 They do not authenticate a process against another process of the same user.
 
