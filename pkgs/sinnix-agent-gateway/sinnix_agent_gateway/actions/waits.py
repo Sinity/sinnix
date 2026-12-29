@@ -16,7 +16,6 @@ import anyio
 from pydantic import Field
 
 from ..action import Action, Example, RequestControls
-from ..contexts import source_revision
 from ..contracts import PRINCIPAL, VerbFamily
 from ..locators import (
     BeadLocator,
@@ -26,6 +25,7 @@ from ..locators import (
     project_ref,
     unit_ref,
 )
+from ..payloads import source_revision
 from ..results import ProtocolError
 from ..schemas import GatewayModel
 from .jobs import JobView, _job_view

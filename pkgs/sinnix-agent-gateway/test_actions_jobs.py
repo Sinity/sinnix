@@ -17,13 +17,17 @@ from agentctl.config import Config
 from conftest import DirectJobs, call
 from pydantic import ValidationError
 from sinnix_agent_gateway import server as server_module
-from sinnix_agent_gateway.actions import contexts, jobs, waits
+from sinnix_agent_gateway.actions import jobs, projects, waits
 from sinnix_agent_gateway.app import Runtime, create_server
 from sinnix_agent_gateway.config import GatewayConfig, ProjectConfig
 from sinnix_agent_gateway.execution import LocalJobs
 from sinnix_agent_gateway.locators import JobLocator
 
-OWNED = (*jobs.ACTIONS, *waits.ACTIONS, *contexts.ACTIONS)
+OWNED = (
+    *jobs.ACTIONS,
+    *waits.ACTIONS,
+    *(a for a in projects.ACTIONS if a.name == "projects.context"),
+)
 
 
 FakeJobs = DirectJobs
@@ -534,7 +538,7 @@ def test_a_job_view_returns_the_reference_a_later_call_addresses_it_by(
     assert started["job_id"] == "fixture-check-abcd"
 
 
-def test_clean_and_cancel_address_the_job_the_reference_names(
+def test_cancel_addresses_the_job_the_reference_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, _, fake = make_server(tmp_path, monkeypatch)
@@ -549,13 +553,6 @@ def test_clean_and_cancel_address_the_job_the_reference_names(
         "cancel_requested": True,
         "already_terminal": True,
     }
-    fake.responses["job.clean"] = {
-        **DONE,
-        "job_id": job_id,
-        "cleaned": True,
-        "removed": ["/state/inputs/fixture-worker-abcd1234.json"],
-    }
-
     cancelled = call(
         server,
         "jobs.cancel",

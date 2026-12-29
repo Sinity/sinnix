@@ -10,7 +10,13 @@ import pytest
 )
 def test_streamed_revision_matches_existing_canonical_identity(value):
     import hashlib
+    import json
 
-    from sinnix_agent_gateway.contexts import canonical_bytes, source_revision
+    from sinnix_agent_gateway.payloads import source_revision
 
-    assert source_revision(value) == hashlib.sha256(canonical_bytes(value)).hexdigest()
+    assert (
+        source_revision(value)
+        == hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+    )

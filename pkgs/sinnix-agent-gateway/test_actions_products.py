@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import anyio
 import pytest
 from sinnix_agent_gateway import server as server_module
-from sinnix_agent_gateway.actions import contexts, jobs, products
+from sinnix_agent_gateway.actions import jobs, products
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.execution import job_payload
 from sinnix_agent_gateway.mcp_broker import McpBrokerError
@@ -132,24 +132,6 @@ def test_native_campaign_history_is_reported_unavailable_without_reads(
     assert data["delivery"]["state"] == data["acceptance"]["state"] == "unknown"
     assert data["components"]["agentctl"]["status"] == "unavailable"
     assert not calls and not fake.calls and not runtime.mcp_broker.calls
-
-
-@pytest.mark.parametrize("intent", ["verification.regression", "project.trajectory"])
-def test_native_historical_context_refuses_without_explicit_task_scope(
-    tmp_path, monkeypatch, intent
-):
-    from sinnix_agent_gateway.results import ProtocolError
-
-    _, runtime, fake = make_server(tmp_path, monkeypatch)
-    with pytest.raises(ProtocolError, match="historical selectors"):
-        anyio.run(
-            contexts._compose,
-            runtime,
-            contexts.ComposeInput(
-                intent=intent, project={"project": "fixture"}, at={"revision": "older"}
-            ),
-        )
-    assert not fake.calls
 
 
 def test_lynchpin_envelope_preserves_metadata_and_inner_unavailability(
@@ -403,31 +385,6 @@ def test_task_owner_failure_keeps_native_job_evidence_and_unknown_scope(
     assert result.product.data["scope_delta"]["state"] == "unknown"
     assert result.product.data["acceptance"]["state"] == "unknown"
     assert "tasks" in result.product.component_failures
-
-
-@pytest.mark.parametrize("intent", ["verification.regression", "project.trajectory"])
-def test_explicit_context_roots_report_history_unavailable(
-    tmp_path, monkeypatch, intent
-):
-    _, runtime, fake = make_server(tmp_path, monkeypatch)
-    calls = []
-    monkeypatch.setattr(
-        runtime.beads, "dependency_tree", lambda *a, **kw: calls.append(a)
-    )
-    result = anyio.run(
-        contexts._compose,
-        runtime,
-        contexts.ComposeInput(
-            intent=intent,
-            project={"project": "fixture"},
-            roots=["fixture-1"],
-            at={"revision": "current"},
-            baseline={"revision": "baseline"},
-        ),
-    )
-    assert not calls
-    assert result.components[0].data["data"]["acceptance"]["state"] == "unknown"
-    assert not fake.calls
 
 
 def test_all_native_owners_unavailable_is_not_an_empty_campaign(tmp_path, monkeypatch):

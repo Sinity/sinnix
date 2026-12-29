@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from sinnix_agent_gateway.actions.contexts import ComposeInput
 from test_actions_jobs import DONE, call, make_server
 from test_actions_products import Broker
 
@@ -12,125 +11,6 @@ from test_actions_products import Broker
 def isolated_owner_runtime(tmp_path, monkeypatch):
     # Local runs must not enumerate the operator's terminal sockets.
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-
-
-def test_compose_input_binds_target_to_intent():
-    with pytest.raises(ValueError, match="job.review takes job"):
-        ComposeInput.model_validate(
-            {"intent": "job.review", "project": {"project": "x"}}
-        )
-    with pytest.raises(ValueError, match="takes project"):
-        ComposeInput.model_validate({"intent": "incident", "job": {"task_id": 1}})
-
-
-@pytest.mark.parametrize("intent", ["project.trajectory", "verification.regression"])
-def test_project_context_preserves_native_components_and_unknown_acceptance(
-    tmp_path, monkeypatch, intent
-):
-    server, runtime, fake = make_server(tmp_path, monkeypatch, with_git=True)
-    monkeypatch.setattr(
-        runtime.beads,
-        "task_authority_status",
-        lambda p: {"revision": "tasks", "summary": {"closed_issues": 1}},
-    )
-    fake.responses["job.list"] = {"jobs": [DONE], "truncated": False}
-    runtime.mcp_broker = Broker(failure=True)
-    snapshots = []
-    for _ in range(2):
-        response = call(
-            server,
-            "context.compose",
-            {"intent": intent, "project": {"project": "fixture"}},
-        )
-        assert response["result"]["outcome"] == "ok", response
-        value = response["data"]
-        parts = {x["name"]: x for x in value["components"]}
-        assert parts["beads"]["data"]["summary"]["closed_issues"] == 1
-        assert parts["agentctl"]["data"]["jobs"] == [DONE]
-        assert parts["acceptance"]["status"] == "unavailable"
-        assert value["availability"] == "degraded"
-        saved = runtime.results.read(value["snapshot_ref"].rsplit("/", 1)[1])["rows"][0]
-        assert saved["components"][2]["data"]["jobs"] == [DONE]
-        snapshots.append(value["snapshot_ref"])
-    assert len(set(snapshots)) == 2
-    assert not runtime.mcp_broker.calls
-
-
-def test_job_review_preserves_native_receipt_and_incident_uses_observe(
-    tmp_path, monkeypatch
-):
-    server, runtime, fake = make_server(tmp_path, monkeypatch)
-    receipt = {
-        **DONE,
-        "artifacts": {"stdout": "/private/fixture-output"},
-        "attempt_count": 2,
-        "content": "original result",
-        "page": {"next_offset": 10},
-    }
-    fake.responses["job.result"] = receipt
-    review = call(
-        server, "context.compose", {"intent": "job.review", "job": {"task_id": 41}}
-    )
-    assert review["result"]["outcome"] == "ok", review
-    assert review["data"]["components"][0]["data"]["data"] == receipt
-    assert [entry.operation for entry in fake.calls] == ["job.result"]
-    observed = {
-        "available": True,
-        "gaps": ["history unavailable"],
-        "live_pressure": {"memory": 1},
-    }
-    monkeypatch.setattr(runtime.observe, "machine_query", lambda operation: observed)
-    incident = call(
-        server,
-        "context.compose",
-        {"intent": "incident", "project": {"project": "fixture"}},
-    )
-    assert incident["result"]["outcome"] == "ok", incident
-    assert incident["data"]["components"][0]["data"]["data"] == observed
-
-
-@pytest.mark.parametrize("target", [{"task_id": 41}, {"ref": "sinnix://jobs/41"}])
-def test_job_review_passes_both_ids_to_the_reader(tmp_path, monkeypatch, target):
-    server, _, fake = make_server(tmp_path, monkeypatch)
-    job_id = "fixture-worker-original"
-
-    def observe(args):
-        assert args["job_id"] == job_id
-        return {
-            **DONE,
-            "task_id": "41",
-            "job_id": job_id,
-            "content": "original output",
-        }
-
-    fake.responses["job.result"] = observe
-    response = call(
-        server,
-        "context.compose",
-        {"intent": "job.review", "job": {**target, "job_id": job_id}},
-    )
-    assert response["result"]["outcome"] == "ok", response
-    assert response["data"]["ref"] == "sinnix://jobs/41"
-    assert (
-        response["data"]["components"][0]["data"]["data"]["content"]
-        == "original output"
-    )
-
-
-def test_job_review_rejects_another_launch(tmp_path, monkeypatch):
-    server, _, fake = make_server(tmp_path, monkeypatch)
-    fake.responses["job.result"] = {
-        **DONE,
-        "job_id": "replacement",
-        "content": "wrong output",
-    }
-    response = call(
-        server,
-        "context.compose",
-        {"intent": "job.review", "job": {"task_id": 41, "job_id": "original"}},
-    )
-    assert response["result"]["outcome"] == "error"
-    assert "wrong output" not in str(response)
 
 
 def test_oversized_native_context_retains_exact_snapshot(tmp_path, monkeypatch):
@@ -142,8 +22,8 @@ def test_oversized_native_context_retains_exact_snapshot(tmp_path, monkeypatch):
     )
     response = call(
         server,
-        "context.compose",
-        {"intent": "project.trajectory", "project": {"project": "fixture"}},
+        "projects.context",
+        {"intent": "project.overview", "target": {"project": "fixture"}},
     )
     assert response["result"]["outcome"] == "ok", response
     value = response["data"]
@@ -160,19 +40,15 @@ def test_projects_context_preserves_native_components_and_bounds_large_pages(
     from functools import partial
 
     import test_actions_jobs
-    from sinnix_agent_gateway import server as server_module
-    from sinnix_agent_gateway.actions import projects
-    from sinnix_agent_gateway.app import create_server
     from sinnix_agent_gateway.config import GatewayConfig
-    from sinnix_agent_gateway.contexts import canonical_bytes
-    from test_actions_jobs import OWNED
+    from sinnix_agent_gateway.payloads import canonical_size
 
     monkeypatch.setattr(
         test_actions_jobs,
         "GatewayConfig",
         partial(GatewayConfig, max_result_bytes=16384),
     )
-    _, runtime, jobs = make_server(tmp_path, monkeypatch, with_git=True)
+    server, runtime, jobs = make_server(tmp_path, monkeypatch, with_git=True)
     monkeypatch.setattr(
         runtime.beads,
         "task_authority_status",
@@ -183,8 +59,6 @@ def test_projects_context_preserves_native_components_and_bounds_large_pages(
         "truncated": False,
     }
     runtime.mcp_broker = Broker(failure=True)
-    monkeypatch.setattr(server_module, "ALL_ACTIONS", (*OWNED, *projects.ACTIONS))
-    server = create_server(runtime.config)
     response = call(server, "projects.context", {"target": {"project": "fixture"}})
     assert response["result"]["outcome"] == "ok", response
     value = response["data"]
@@ -196,13 +70,12 @@ def test_projects_context_preserves_native_components_and_bounds_large_pages(
     saved = runtime.results.read(value["snapshot_ref"].rsplit("/", 1)[1])["rows"][0]
     assert saved["components"][2]["data"]["jobs"][0]["output"] == "界" * 100000
     assert value["project_id"] == "fixture"
-    assert len(canonical_bytes(value)) <= 16384 - 4096
+    assert canonical_size(value) <= 16384 - 4096
     assert not runtime.mcp_broker.calls
 
 
-@pytest.mark.parametrize("available", [True, False])
 def test_oversized_context_metadata_spills_complete_original_without_refusal(
-    tmp_path, monkeypatch, available
+    tmp_path, monkeypatch
 ):
     import base64
     import hashlib
@@ -210,6 +83,7 @@ def test_oversized_context_metadata_spills_complete_original_without_refusal(
     from functools import partial
 
     import test_actions_jobs
+    from sinnix_agent_gateway.beads import BeadsError
     from sinnix_agent_gateway.config import GatewayConfig
 
     monkeypatch.setattr(
@@ -219,16 +93,15 @@ def test_oversized_context_metadata_spills_complete_original_without_refusal(
     )
     server, runtime, _ = make_server(tmp_path, monkeypatch, with_git=True)
     reason = "complete metadata 界" * 2000
-    observation = {
-        "available": available,
-        "reason": reason,
-        "coverage": {"complete": False},
-    }
-    monkeypatch.setattr(runtime.observe, "machine_query", lambda operation: observation)
+
+    def unavailable(project):
+        raise BeadsError(reason)
+
+    monkeypatch.setattr(runtime.beads, "task_authority_status", unavailable)
     response = call(
         server,
-        "context.compose",
-        {"intent": "incident", "project": {"project": "fixture"}},
+        "projects.context",
+        {"intent": "project.triage", "target": {"project": "fixture"}},
     )
     assert response["result"]["outcome"] == "ok", response
     assert len(json.dumps(response, ensure_ascii=False).encode()) <= 16384
@@ -245,11 +118,10 @@ def test_oversized_context_metadata_spills_complete_original_without_refusal(
     assert hashlib.sha256(original).hexdigest() == page["sha256"]
     assert len(original) == artifact["bytes"]
     restored = json.loads(original)
-    assert restored["availability"] == ("available" if available else "unavailable")
-    assert restored["components"][0]["reason"] == reason
-    assert restored["components"][0]["data"]["data"] == observation
+    assert restored["availability"] == "degraded"
+    assert restored["components"][1]["reason"] == reason
     saved = runtime.results.read(restored["snapshot_ref"].rsplit("/", 1)[1])["rows"][0]
-    assert saved["components"][0]["reason"] == reason
+    assert saved["components"][1]["reason"] == reason
 
 
 @pytest.mark.parametrize("kind", ["native", "model", "dataclass", "date"])
@@ -259,10 +131,10 @@ def test_presentation_size_preserves_typed_defaults_and_any_serialization(kind):
 
     from pydantic import BaseModel
     from sinnix_agent_gateway.actions.contexts import (
-        ComposedContext,
+        ProjectContext,
         _presentation_size,
     )
-    from sinnix_agent_gateway.contexts import canonical_bytes
+    from sinnix_agent_gateway.payloads import canonical_size
 
     class Model(BaseModel):
         label: str
@@ -279,6 +151,8 @@ def test_presentation_size_preserves_typed_defaults_and_any_serialization(kind):
     }[kind]
     context = {
         "ref": "fixture",
+        "project_ref": "fixture",
+        "project_id": "fixture",
         "intent": "project.overview",
         "target_ref": "fixture",
         "snapshot_ref": "snapshot",
@@ -292,8 +166,8 @@ def test_presentation_size_preserves_typed_defaults_and_any_serialization(kind):
             }
         ],
     }
-    expected = len(
-        canonical_bytes(ComposedContext.model_validate(context).model_dump())
+    expected = canonical_size(
+        ProjectContext.model_validate(context).model_dump(), default=str
     )
     assert _presentation_size(context) == expected
 
@@ -306,6 +180,8 @@ def test_context_budget_does_not_copy_complete_native_owner_tree():
     data = {"rows": ["x" * 64] * 100000}
     context = {
         "ref": "fixture",
+        "project_ref": "fixture",
+        "project_id": "fixture",
         "intent": "project.overview",
         "target_ref": "fixture",
         "snapshot_ref": "snapshot",
@@ -353,7 +229,7 @@ def test_live_project_context_reads_native_owners_without_lynchpin(
         "truncated": False,
     }
     response = call(
-        server, "context.compose", {"intent": intent, "project": {"project": "fixture"}}
+        server, "projects.context", {"intent": intent, "target": {"project": "fixture"}}
     )
     assert response["result"]["outcome"] == "ok", response
     value = response["data"]
@@ -382,8 +258,8 @@ def test_native_context_preserves_available_code_when_tasks_fail(tmp_path, monke
     jobs.responses["job.list"] = {"jobs": [], "truncated": False}
     response = call(
         server,
-        "context.compose",
-        {"intent": "project.overview", "project": {"project": "fixture"}},
+        "projects.context",
+        {"intent": "project.overview", "target": {"project": "fixture"}},
     )
     value = response["data"]
     assert value["availability"] == "degraded", response
@@ -410,10 +286,10 @@ def test_optional_status_keeps_native_position_and_global_coverage(
     )
     response = call(
         server,
-        "context.compose",
+        "projects.context",
         {
             "intent": "project.overview",
-            "project": {"project": "fixture"},
+            "target": {"project": "fixture"},
             "evidence": ["sinex"],
         },
     )
@@ -481,8 +357,8 @@ def test_project_context_counts_active_jobs_and_live_owners_separately(
 
     response = call(
         server,
-        "context.compose",
-        {"intent": "project.overview", "project": {"project": "fixture"}},
+        "projects.context",
+        {"intent": "project.overview", "target": {"project": "fixture"}},
     )
     value = response["data"]
     assert value["availability"] == "available", response
@@ -511,8 +387,8 @@ def test_project_context_degrades_when_active_jobs_are_cut_off(tmp_path, monkeyp
     }
     response = call(
         server,
-        "context.compose",
-        {"intent": "project.triage", "project": {"project": "fixture"}},
+        "projects.context",
+        {"intent": "project.triage", "target": {"project": "fixture"}},
     )
     parts = {part["name"]: part for part in response["data"]["components"]}
     assert parts["agentctl"]["status"] == "degraded"

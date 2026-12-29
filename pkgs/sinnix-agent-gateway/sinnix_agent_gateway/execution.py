@@ -29,7 +29,6 @@ OWNER = "systemd-jobs"
 JOB_LIST_ORDERING = "created_at_desc_task_id_desc"
 DEFAULT_CHECKOUT = "default"
 SHELL_OPERATION = "shell"
-MAX_LOG_BYTES = 262_144
 
 
 class JobOwnerError(ProtocolError):
@@ -152,7 +151,7 @@ def _decode_cursor(cursor: str) -> tuple[tuple[str, str], str | None]:
 
 
 def job_payload(job: Mapping[str, Any]) -> dict[str, Any]:
-    """The nested observation shared by launches, waits, lists and job.review.
+    """The nested observation shared by launches, waits and lists.
 
     ``binding`` is what the task was queued for — its beads, run and worker —
     read back from the launch input, so bead membership never depends on
@@ -333,21 +332,6 @@ class LocalJobs:
             )
         states = job_queries.queue_state(self.config, groups)
         return {"queues": [states[name] for name in sorted(states)]}
-
-    @_operation
-    def result(self, **arguments: Any) -> dict[str, Any]:
-        # job.review retains its existing flattened snapshot shape.
-        job = job_queries.result(
-            self.config,
-            _require_int(arguments, "task_id"),
-            _job_id_argument(arguments),
-            attempt=arguments.get("attempt"),
-            attempt_offset=arguments.get("attempt_offset", 0),
-            attempt_limit=arguments.get("attempt_limit", 100),
-            offset=int(arguments.get("offset") or 0),
-            limit=int(arguments.get("max_bytes") or MAX_LOG_BYTES),
-        )
-        return {**job_payload(job), "value": job["value"], "page": job["page"]}
 
     @_operation
     def cancel(self, **arguments: Any) -> dict[str, Any]:

@@ -83,11 +83,9 @@ class DirectJobs:
     _operations = {
         "start": "job.start",
         "wait": "job.wait",
-        "result": "job.result",
         "cancel": "job.cancel",
         "list": "job.list",
         "retry": "job.retry",
-        "clean": "job.clean",
         "shell_start": "job.shell.start",
         "queues": "job.queues",
     }

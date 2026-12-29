@@ -187,7 +187,7 @@ client budget (`maxResultBytes`) returns an artifact ref instead of truncating;
 `tools/list`. `gateway.status` reports the live and packaged manifest hashes,
 and per-route availability.
 
-**Components.** Composite answers (`context.compose`, `projects.context`)
+**Components.** Answers from `projects.context`
 report each part's own status: `available`, `degraded` (answered with named
 gaps in `component_failures`), `empty` or `unavailable`. Current project context
 reports unrequested optional parts with `coverage.requested: false`; its overall
@@ -343,8 +343,8 @@ requested owner actually started.
   task (`bd update <id> --set-metadata 'split_from=<ref>'`).
   `discovered-from` and `supersedes` are native dependency edges.
 - **Sessions.** `mcp.tools` discovers Polylogue products; `mcp.call` reads and `mcp.change` sends messages.
-- **Current project context.** `context.compose` with `project.overview` or
-  `project.triage`, and `projects.context`, read Git, the configured current
+- **Current project context.** `projects.context` with `project.overview` or
+  `project.triage` reads Git, the configured current
   Beads authority, one bounded AgentCTL job page and the live engineering
   owners whose terminals work in one of the project's Git checkouts. Owners
   are interactive CLIs, not queued jobs: no active job does not mean nobody
@@ -365,17 +365,11 @@ requested owner actually started.
   remains separate from task claims, with its native continuation. Closed tasks
   and successful jobs do not prove delivery or acceptance. Those assessments
   remain unknown, as does an exact scope delta without complete owner evidence.
-  The `context.compose` intents `verification.regression` and
-  `project.trajectory` use this evidence for explicit roots or the native
-  project overview when roots are omitted. That overview requires current
-  evidence. Neither intent infers a regression or historical trajectory from a
-  current observation. Refresh-generation inputs are unsupported because the
-  native owners are read directly. Every composed context retains the full
-  observation behind its immutable snapshot reference.
+  For project orientation without explicit roots, use `projects.context`.
+  For a job receipt, use `jobs.get` with `projection: "result"`. For an incident,
+  use `machine.query` with the overview operation.
 - **Machine.** `machine.snapshot` and `machine.query` delegate to
   `sinnix-observe`; the `machine.units.*` actions read systemd and the journal.
-
-Gateway composition inputs belong to the Gateway.
 
 ## Audit and events
 

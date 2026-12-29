@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-import anyio
 from pydantic import Field, model_validator
 
 from ..action import (
@@ -21,14 +20,13 @@ from ..contracts import VerbFamily
 from ..locators import (
     ArtifactLocator,
     CheckoutLocator,
-    ProjectLocator,
     ResolvedCheckout,
     project_ref,
 )
 from ..projects import ProjectError, ProjectExportSizeError, ProjectPreconditionError
 from ..results import ProtocolError, ResultError
 from ..schemas import GatewayModel
-from .contexts import ComposedContext
+from .contexts import ContextInput, ProjectContext, project_context
 
 if TYPE_CHECKING:
     from ..runtime import Runtime
@@ -685,49 +683,6 @@ def _change(runtime: Runtime, inp: ChangeInput) -> ChangeResult:
     )
 
 
-# -------------------------------------------------------------------- context
-
-
-class ContextInput(RequestControls):
-    target: ProjectLocator
-    intent: Literal["project.overview", "project.triage"] = "project.overview"
-
-
-class ProjectContext(ComposedContext):
-    project_ref: str
-    project_id: str
-    intent: Literal["project.overview", "project.triage"]
-
-
-async def _context(runtime: Runtime, inp: ContextInput) -> ProjectContext:
-    from ..contexts import canonical_bytes
-    from .contexts import ComposeInput, _compose, _within_budget
-
-    project_id = await anyio.to_thread.run_sync(inp.target.resolve, runtime)
-    ref = project_ref(project_id)
-    context = await _compose(
-        runtime,
-        ComposeInput(
-            intent=inp.intent,
-            project={"project": project_id},
-            deadline_at=inp.deadline_at,
-        ),
-    )
-    fields = context.model_dump()
-    fields["next_actions"] = [
-        "projects.get",
-        "beads.query",
-        "projects.diff",
-        "projects.tree",
-    ]
-    project_fields = {"project_ref": ref, "project_id": project_id}
-    # Inserting these keys replaces no composer fields. Account for their
-    # encoded bytes and the joining comma before selecting the inline view.
-    reserve = len(canonical_bytes(project_fields)) - 1
-    bounded = _within_budget(fields, reserve_bytes=reserve)
-    return ProjectContext(**bounded, **project_fields)
-
-
 _KINDS = ("project", "checkout")
 _EXAMPLE = {"target": {"project": "sinnix"}}
 
@@ -910,11 +865,11 @@ ACTIONS: tuple[Action, ...] = (
         name="projects.context",
         family=VerbFamily.CONTEXT,
         owner="projects",
-        summary="Compose orientation or triage context for one project: git state, ready or open beads, task authority.",
+        summary="Read current Git, task, job and live owner evidence for one project.",
         Input=ContextInput,
         Output=ProjectContext,
-        handler=_context,
-        documentation="Project-scoped view of context.compose with the same owner coverage, compact presentation and snapshot retrieval, plus project navigation next_actions.",
+        handler=project_context,
+        documentation="Each component reports coverage and availability. Read the full observation through snapshot_ref. Optional product status is global. Current evidence alone cannot establish historical changes, delivery or acceptance.",
         examples=(
             Example(title="Orientation", input=_EXAMPLE),
             Example(title="Triage", input={**_EXAMPLE, "intent": "project.triage"}),

@@ -18,7 +18,6 @@ from .beads import BeadsError, BeadsService
 from .browser import BrowserService
 from .captures import CaptureService
 from .config import GatewayConfig
-from .contexts import source_revision
 from .contracts import PRINCIPAL, EffectMode
 from .desktop import DesktopService
 from .events import EventCursorError, NormalizedEventService
@@ -28,6 +27,7 @@ from .locators import decode_file_ref, unit_from_segment
 from .mcp_broker import McpBrokerService
 from .observe import ObserveService
 from .owner_execution import OwnerDiagnosticError
+from .payloads import source_revision
 from .projects import ProjectService
 from .redaction import public_error
 from .registry import REGISTRY, RegistryError

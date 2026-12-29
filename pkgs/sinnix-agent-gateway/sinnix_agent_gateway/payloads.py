@@ -25,6 +25,20 @@ def canonical_size(payload: Any, *, default=None) -> int:
     return sum(map(len, canonical_chunks(payload, default=default)))
 
 
+def source_revision(value: Any) -> str:
+    """Return a stable revision for an owner observation.
+
+    The gateway does not assign semantic revisions to owners. When an owner
+    gives us no revision, this digest identifies exactly the bounded value we
+    observed and is marked as an observation revision in the context output.
+    """
+
+    digest = hashlib.sha256()
+    for chunk in canonical_chunks(value, default=str):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
 def retain_json(root: Path, payload: Any, *, link: Path | None = None) -> Path:
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)

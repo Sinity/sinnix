@@ -36,13 +36,15 @@ def test_context_public_retrieval_after_restart_retains_provenance(
     server = create_server(config)
     context = ok(
         server,
-        "context.compose",
-        {"intent": "project.overview", "project": {"project": "fixture"}},
+        "projects.context",
+        {"intent": "project.overview", "target": {"project": "fixture"}},
     )
     reference = context["snapshot_ref"]
     restarted = create_server(config)
     stored = ok(restarted, "results.get", {"ref": reference})["envelope"]
     retained = stored["rows"][0]
+    assert retained["next_actions"] == context["next_actions"]
+    assert retained["project_id"] == context["project_id"]
     assert retained["intent"] == context["intent"]
     assert retained["target_ref"] == context["target_ref"]
     assert retained["component_plan"] == context["component_plan"]

@@ -215,7 +215,7 @@ class CampaignResult(GatewayModel):
             "beads.get",
             "beads.query",
             "mcp.tools",
-            "context.compose",
+            "projects.context",
         ]
     )
 
@@ -225,7 +225,7 @@ async def _campaign(runtime: Runtime, inp: CampaignInput) -> CampaignResult:
 
     project = await anyio.to_thread.run_sync(_resolve_project, runtime, inp.project)
     from ..beads import BeadsError
-    from ..contexts import source_revision
+    from ..payloads import source_revision
     from ..results import ProtocolError
 
     if inp.refresh_id is not None:
