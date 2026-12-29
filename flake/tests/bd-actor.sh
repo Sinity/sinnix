@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Provably fails when: an agent's bd write is attributed to the store
-# checkout's Git user, or an explicit actor is overridden.
-
+# Observe the identity reaching bd independently of the checkout's Git user.
 set -euo pipefail
 
 wrapper="$1"
@@ -10,21 +8,26 @@ trap 'rm -f "$upstream"' EXIT
 printf '#!%s\nprintf "%%s|%%s\\n" "${BEADS_ACTOR:-}" "$*"\n' "$(command -v bash)" >"$upstream"
 chmod +x "$upstream"
 export BD_UPSTREAM="$upstream"
+unset AGENTCTL_JOB_ID SINNIX_OWNER CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID SINNIX_AGENT_SCOPE BEADS_ACTOR
+exec </dev/null
 
-actor() {
-  env -u AGENTCTL_JOB_ID -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u BEADS_ACTOR "$@" |
-    cut -d'|' -f1
-}
+test "$(CLAUDE_CODE_SESSION_ID=s1 "$wrapper" close x)" = 'claude:s1|close x'
+test "$(CODEX_THREAD_ID=t1 "$wrapper" create x)" = 'codex:t1|create x'
+test "$(SINNIX_AGENT_SCOPE=pi:run-1.scope "$wrapper" update x)" = 'scope:pi:run-1.scope|update x'
+test "$(SINNIX_AGENT_SCOPE=hermes:run-2.scope "$wrapper" comment x n)" = 'scope:hermes:run-2.scope|comment x n'
+test "$(BEADS_ACTOR=fixture "$wrapper" list)" = '|--readonly list'
+test "$("$wrapper" ready --claim)" = '|--readonly ready --claim'
+test "$("$wrapper" show x -- --actor named)" = '|--readonly show x -- --actor named'
+if "$wrapper" --readonly=false close x; then exit 1; fi
+if "$wrapper" --actor fixture close x; then exit 1; fi
 
-test "$(actor CLAUDE_CODE_SESSION_ID=s1 "$wrapper" close x)" = claude:s1
-test "$(actor CODEX_THREAD_ID=t1 "$wrapper" close x)" = codex:t1
-# A queued job is the narrower identity than the session that started it.
-test "$(actor CLAUDE_CODE_SESSION_ID=s1 AGENTCTL_JOB_ID=j1 "$wrapper" close x)" = agentctl:j1
-# An explicit actor wins either way.
-test "$(actor CLAUDE_CODE_SESSION_ID=s1 BEADS_ACTOR=named "$wrapper" close x)" = named
-test "$(actor CLAUDE_CODE_SESSION_ID=s1 "$wrapper" --actor named close x)" = ""
-test "$(actor CLAUDE_CODE_SESSION_ID=s1 "$wrapper" --actor=named close x)" = ""
-# The operator's shell keeps bd's own default.
-test "$(actor "$wrapper" close x)" = ""
-# Arguments reach bd unchanged.
-test "$(env CLAUDE_CODE_SESSION_ID=s1 "$wrapper" -C / update x --append-notes n | cut -d'|' -f2)" = "update x --append-notes n"
+export SINNIX_OWNER=worker CODEX_THREAD_ID=t1 BEADS_ACTOR=fixture
+test "$("$wrapper" --actor owner-worker -C / update x --append-notes n)" = 'owner-worker|update x --append-notes n'
+test "$("$wrapper" --directory=/ update x --actor=owner-worker --claim)" = 'owner-worker|update x --claim'
+if "$wrapper" close x --actor fixture; then exit 1; fi
+if "$wrapper" --actor=fixture close x; then exit 1; fi
+# A queued job has a narrower identity than the owner that submitted it.
+export AGENTCTL_JOB_ID=j1
+for action in create update comment dep close reopen; do
+  test "$("$wrapper" -C/ "$action" x)" = "agentctl:j1|$action x"
+done

@@ -1,0 +1,72 @@
+# The launcher owns attribution. A queued job is more specific than the
+# session that submitted it. Managed owners keep their claim name across
+# sessions. Standalone services declare their actor in the unit.
+set -euo pipefail
+actor=""
+if [[ -n ${AGENTCTL_JOB_ID:-} ]]; then
+  actor="agentctl:$AGENTCTL_JOB_ID"
+elif [[ -n ${SINNIX_OWNER:-} ]]; then
+  actor="owner-$SINNIX_OWNER"
+elif [[ -n ${CLAUDE_CODE_SESSION_ID:-} ]]; then
+  actor="claude:$CLAUDE_CODE_SESSION_ID"
+elif [[ -n ${CODEX_THREAD_ID:-} ]]; then
+  actor="codex:$CODEX_THREAD_ID"
+elif [[ -n ${SINNIX_AGENT_SCOPE:-} ]]; then
+  actor="scope:$SINNIX_AGENT_SCOPE"
+elif [[ -n ${BEADS_ACTOR:-} && (-t 0 || $(</proc/self/cgroup) == */"$BEADS_ACTOR.service") ]]; then
+  actor=$BEADS_ACTOR
+fi
+unset BEADS_ACTOR
+
+# Resolve the directory before bd follows a store redirect. Leave arguments
+# after -- alone, including anything that looks like a global option.
+args=()
+directory=""
+while (($#)); do
+  case "$1" in
+  --) break ;;
+  --directory | -C)
+    directory=${2:?bd needs a directory}
+    shift
+    ;;
+  --directory=)
+    echo "bd needs a directory" >&2; exit 64
+    ;;
+  --directory=*) directory=${1#--directory=} ;;
+  -C?*) directory=${1#-C} ;;
+  --actor | --actor=*)
+    if [[ $1 == --actor ]]; then
+      named=${2:?bd needs an actor}
+      shift
+    else
+      named=${1#--actor=}
+    fi
+    if [[ -z $named || (-n $actor && $actor != "$named") || (-z $actor && ! -t 0) ]]; then
+      echo "bd: actor must match the launch identity" >&2
+      exit 64
+    fi
+    actor=$named
+    ;;
+  --readonly=*)
+    if [[ -z $actor && ! -t 0 && $1 != --readonly=true ]]; then
+      echo "bd: noninteractive writes need a launch identity" >&2
+      exit 64
+    fi
+    args+=("$1")
+    ;;
+  *) args+=("$1") ;;
+  esac
+  shift
+done
+if [[ -n $directory ]]; then
+  cd -- "$directory"
+fi
+if [[ -n $actor ]]; then
+  export BEADS_ACTOR="$actor"
+elif [[ -t 0 ]]; then
+  export BEADS_ACTOR="operator:$UID"
+else
+  # Let bd classify writes, including claim flags on otherwise read-only verbs.
+  args=(--readonly "${args[@]}")
+fi
+exec "$BD_UPSTREAM" "${args[@]}" "$@"

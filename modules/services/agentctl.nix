@@ -339,6 +339,7 @@ mkServiceModule {
               "Sinity/polylogue-sinex-common=${store "polylogue"}"
               "Sinity/sinex=${store "sinex"}"
             ];
+          serviceConfig.Environment = [ "BEADS_ACTOR=ci-failures" ];
           serviceConfig.TimeoutStartSec = "15min";
           timer = {
             onCalendar = "hourly";

@@ -103,6 +103,10 @@ let
                 --description="Agent CLI" --slice=agent-cli.slice -- "$0" "$@"
               ;;
           esac
+          # Pi and Hermes do not export a native session ID to their tools.
+          # Preserve the launch scope even when a tool runs in another unit.
+          scope=$(< /proc/self/cgroup)
+          export SINNIX_AGENT_SCOPE="''${0##*/}:''${scope##*/}"
           ;;
       esac
     '';

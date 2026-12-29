@@ -114,10 +114,16 @@ records it as `run_id`, so one run's calls read back together. Calls without tha
 `sinnix-gateway:operator` and do not invent a remote run. The gateway sets
 every Beads write's `actor` itself and refuses a body naming anyone else, so a
 write is never attributed to the serving store's Git or environment identity.
-Agent `bd` mutations name their actor explicitly (`--actor` or `BEADS_ACTOR`);
-the shared shell hook refuses one that would fall back to the checkout's Git
-user. The run labels provide correlation, not authenticated identity. Idempotent replay retains the original
-job binding.
+The run header provides correlation only. Idempotent replay retains the
+original job binding.
+
+The local `bd` launcher takes the actor from the queued job, named owner,
+Claude session or Codex thread, in that order. A managed CLI without a
+session ID uses its launch scope. Services declare their unit name as
+`BEADS_ACTOR`. A conflicting `--actor` is refused. Unidentified
+noninteractive callers get Beads' read-only mode. An interactive operator can name an actor or use the OS user ID.
+These local labels correlate calls within a trusted user environment.
+They do not authenticate a process against another process of the same user.
 
 Host-file actions take absolute paths. Project actions take relative paths and
 reject absolute paths, parent traversal, sensitive components and symlink

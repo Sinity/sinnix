@@ -20,7 +20,6 @@ import re
 import subprocess
 import sys
 
-ACTOR = "ci-failures"
 EVENTS = ("schedule", "push")
 TEST_LINE = re.compile(
     r"^\s*(?:FAIL|TIMEOUT|SIGSEGV|SIGABRT|LEAK)\s+\[[^]]*\]\s+(?:\([^)]*\)\s+)?(\S+\s+\S+)"
@@ -38,7 +37,7 @@ def gh(*args):
 
 def bd(store, *args):
     return subprocess.run(
-        ["bd", "--actor", ACTOR, *args],
+        ["bd", *args],
         cwd=store,
         check=True,
         capture_output=True,

@@ -136,66 +136,7 @@ let
         # HTTP API (`bd serve`) carries the gateway's guarded writes, so no
         # local patch is applied.
         beadsBase = pkgs.beads;
-        # bd's upstream --directory flag chooses the requested checkout only
-        # while finding its configuration, then a redirect can send the
-        # command back to the caller's cwd authority.  Normalize the flag at
-        # the outer boundary instead: change cwd once and leave upstream no
-        # ambiguous routing instruction.  This applies equally to -C.
-        cwdWrapper = pkgs.writeShellScript "bd-cwd-wrapper" ''
-          set -euo pipefail
-          directory=""
-          actor_named=0
-          args=()
-          parse_options=1
-          while (( $# )); do
-            if (( parse_options )) && [[ "$1" == "--" ]]; then
-              args+=("$1")
-              parse_options=0
-              shift
-              continue
-            fi
-            if (( parse_options )) && [[ "$1" == "--directory" || "$1" == "-C" ]]; then
-              if (( $# < 2 )); then
-                exec "$BD_UPSTREAM" "''${args[@]}" "$@"
-              fi
-              directory="$2"
-              shift 2
-              continue
-            fi
-            if (( parse_options )) && [[ "$1" == --directory=* ]]; then
-              directory="''${1#--directory=}"
-              shift
-              continue
-            fi
-            if (( parse_options )) && [[ "$1" == -C?* ]]; then
-              directory="''${1#-C}"
-              shift
-              continue
-            fi
-            if (( parse_options )) && [[ "$1" == "--actor" || "$1" == --actor=* ]]; then
-              actor_named=1
-            fi
-            args+=("$1")
-            shift
-          done
-          # Without an actor bd records the store checkout's Git user, which
-          # is the operator (or a test fixture), not the agent writing. An
-          # agent process is identified by the job or session its harness
-          # started; an explicit --actor or BEADS_ACTOR still wins.
-          if (( ! actor_named )) && [[ -z "''${BEADS_ACTOR:-}" ]]; then
-            if [[ -n "''${AGENTCTL_JOB_ID:-}" ]]; then
-              export BEADS_ACTOR="agentctl:$AGENTCTL_JOB_ID"
-            elif [[ -n "''${CLAUDE_CODE_SESSION_ID:-}" ]]; then
-              export BEADS_ACTOR="claude:$CLAUDE_CODE_SESSION_ID"
-            elif [[ -n "''${CODEX_THREAD_ID:-}" ]]; then
-              export BEADS_ACTOR="codex:$CODEX_THREAD_ID"
-            fi
-          fi
-          if [[ -n "$directory" ]]; then
-            cd -- "$directory"
-          fi
-          exec "$BD_UPSTREAM" "''${args[@]}"
-        '';
+        cwdWrapper = pkgs.writeShellScript "bd-cwd-wrapper" (builtins.readFile ./bd-wrapper.sh);
       in
       pkgs.symlinkJoin {
         name = "beads-with-dolt";

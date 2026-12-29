@@ -327,6 +327,7 @@ mkServiceModule {
                 Type = "simple";
                 WorkingDirectory = entry.taskAuthority.database;
                 Environment = [
+                  "BEADS_ACTOR=${beadsDoltUnit project}"
                   "BEADS_DIR=${entry.taskAuthority.workspace}"
                   # bd's own calls below reach the server before config.yaml
                   # names its port.
@@ -385,6 +386,7 @@ mkServiceModule {
                 Type = "simple";
                 WorkingDirectory = entry.taskAuthority.workspace;
                 Environment = [
+                  "BEADS_ACTOR=${beadsServeUnit project}"
                   "BEADS_DIR=${entry.taskAuthority.workspace}"
                   "PATH=${
                     lib.makeBinPath [

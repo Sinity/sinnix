@@ -7,7 +7,9 @@ description: Read, consolidate, update and close real work or decisions in Beads
 
 Use the owning repository and installed `/run/current-system/sw/bin/bd`;
 older devshell versions may refuse the relocated/migrated stores. `bd where`
-resolves the store. Use an explicit actor (`--actor` or `BEADS_ACTOR`).
+resolves the store. Keep the actor assigned by the launcher. Jobs use their
+job ID, owners keep their claim name and standalone agents use their session
+or launch scope. Unidentified noninteractive calls are read-only.
 Only native Beads writes; tasks are not tracked repository files. Task
 exports are public: no secrets, private excerpts, personal data or private
 artifact paths.

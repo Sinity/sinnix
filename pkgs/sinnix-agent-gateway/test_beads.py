@@ -57,7 +57,7 @@ class Store:
             "HOME": str(root / "home"),
             "PATH": os.environ["PATH"],
             "BD_NON_INTERACTIVE": "1",
-            "BEADS_ACTOR": "fixture",
+            "AGENTCTL_JOB_ID": "fixture",
             "GIT_AUTHOR_NAME": "fixture",
             "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
             "GIT_COMMITTER_NAME": "fixture",
