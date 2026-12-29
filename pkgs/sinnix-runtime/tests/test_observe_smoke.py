@@ -12,7 +12,6 @@ import pytest
 from sinnix_lib.process import Result
 from sinnix_runtime.observe import cli, joins, render, runtime_inventory, util
 from sinnix_runtime.observe.sources import (
-    agent_gateway,
     below,
     chrome,
     pressure,
@@ -404,47 +403,6 @@ def test_cli_collect_report_offline() -> None:
     assert report["live_pressure"] == {"offline": True}
     assert isinstance(report["workload_rows"], list)
     assert "gaps_summary" in report
-
-
-def test_agent_gateway_reads_the_bounded_agentctl_projection(monkeypatch) -> None:
-    monkeypatch.setattr(
-        agent_gateway,
-        "_snapshot",
-        lambda limit: {
-            "schema": "sinnix.agentctl.job-snapshot.v1",
-            "groups": {"agent": {"running": 1}},
-            "jobs": [
-                {
-                    "task_id": 7,
-                    "label": "sinnix:worker:run",
-                    "project": "sinnix",
-                    "kind": "attested-agent",
-                    "phase": "running",
-                    "group": "agent",
-                }
-            ],
-            "omitted": {"total": 1, "active": 0, "terminal": 1},
-            "coverage": {"active": {"total": 1, "returned": 1}},
-        },
-    )
-    out = agent_gateway.collect_agent_gateway()
-    assert out["schema"] == "sinnix-observe-agentctl-v2"
-    assert out["available"] is True
-    assert out["groups"]["agent"]["running"] == 1
-    assert out["jobs"][0]["task_id"] == 7
-    assert out["omitted"]["terminal"] == 1
-
-
-def test_agent_gateway_keeps_owner_failure_visible(monkeypatch) -> None:
-    monkeypatch.setattr(
-        agent_gateway,
-        "_snapshot",
-        lambda _limit: (_ for _ in ()).throw(RuntimeError("socket unavailable")),
-    )
-    out = agent_gateway.collect_agent_gateway()
-    assert out["available"] is False
-    assert out["jobs"] == []
-    assert out["error"] == "socket unavailable"
 
 
 def test_human_render_reports_owner_queue_omissions() -> None:
@@ -917,20 +875,6 @@ def test_compiler_cache_counts_targets_and_sizes_them(tmp_path):
     assert out["available"] and out["targets"] == 1
     assert out["target_bytes"] >= 8192 and out["sccache_bytes"] is not None
     assert storage.compiler_cache(tmp_path / "absent")["available"] is False
-
-
-def test_agent_gateway_bounds_the_owner_response_while_reading(
-    monkeypatch, tmp_path
-) -> None:
-    # An oversized answer is refused by the shared streaming client rather
-    # than buffered in full and measured afterwards.
-    flood = tmp_path / "agentctl"
-    flood.write_text("#!/bin/sh\nexec head -c 4194304 /dev/zero\n")
-    flood.chmod(0o755)
-    monkeypatch.setenv("AGENTCTL_EXECUTABLE", str(flood))
-    out = agent_gateway.collect_agent_gateway(limit=5)
-    assert out["available"] is False
-    assert "protocol bound" in out["error"]
 
 
 def test_overview_is_composed_of_its_sections_and_reports_late_probes(

@@ -1282,25 +1282,19 @@ def sweep_services(
 # --------------------------------------------------------------------------
 
 
-def observed(inventory: dict[str, Any], kind: str) -> list[dict[str, Any]]:
-    rows = inventory.get("observedServices")
-    if not isinstance(rows, list):
-        return []
-    return [row for row in rows if isinstance(row, dict) and row.get("kind") == kind]
-
-
-def captures_of(inventory: dict[str, Any]) -> list[dict[str, Any]]:
-    rows = inventory.get("captures")
+def inventory_rows(inventory: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    rows = inventory.get(key)
     return (
         [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
     )
 
 
-def mounts_of(inventory: dict[str, Any]) -> list[dict[str, Any]]:
-    rows = inventory.get("mounts")
-    return (
-        [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-    )
+def observed_services(inventory: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        row
+        for row in inventory_rows(inventory, "observedServices")
+        if row.get("kind") == "service"
+    ]
 
 
 def sweep(
@@ -1310,10 +1304,10 @@ def sweep(
     prober: Callable[[Sequence[str], bool], dict[str, dict[str, str]]] | None = None,
 ) -> Emitter:
     """Check current inventory and record confirmed health transitions."""
-    captures = captures_of(inventory)
+    captures = inventory_rows(inventory, "captures")
     baseline = current_state(emitter.state)
     services = [
-        *observed(inventory, "service"),
+        *observed_services(inventory),
         *reported_failures_outside(inventory, emitter.state),
     ]
     properties = unit_properties(services, prober)
@@ -1322,7 +1316,7 @@ def sweep(
     sweep_capture_attempts(captures, emitter, now)
     sweep_payloads(captures, emitter)
     sweep_probes(captures, emitter)
-    sweep_mounts(mounts_of(inventory), emitter)
+    sweep_mounts(inventory_rows(inventory, "mounts"), emitter)
     sweep_rollouts(emitter, now)
     sweep_services(services, properties, emitter)
     emitter.prune(baseline)
@@ -1377,7 +1371,7 @@ def emit_failure(
         manager = validated_manager(manager)
     else:
         manager = "system"
-        for entry in observed(inventory, "service"):
+        for entry in observed_services(inventory):
             if entry.get("unit") == unit:
                 manager = str(entry.get("manager") or "system")
                 break
@@ -1401,7 +1395,7 @@ def reported_failures_outside(
     succeeds the healthy verdict pairs with the outage and the key retires."""
     listed = {
         (str(entry.get("manager") or "system"), str(entry.get("unit") or ""))
-        for entry in observed(inventory, "service")
+        for entry in observed_services(inventory)
     }
     found: list[dict[str, Any]] = []
     for key, entry in current_state(state).items():

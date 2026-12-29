@@ -117,8 +117,9 @@ def _collect_sections(
 def collect_report(args: argparse.Namespace) -> dict[str, Any]:
     section = getattr(args, "section", None)
     deadline = getattr(args, "deadline", None)
-    if section is not None:
-        report = _report_header(args)
+    header = _report_header(args) if section is not None else None
+    report: dict[str, Any] = {}
+    if section in {"current", "overview"}:
         if section == "current":
             _collect_sections(
                 report,
@@ -132,7 +133,7 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
                 ],
                 deadline,
             )
-        elif section == "overview":
+        else:
             # Cheap current readings first; Below history is the optional
             # probe and gets only the time left before the caller's deadline.
             _collect_sections(
@@ -154,87 +155,61 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
                 ],
                 deadline,
             )
-        elif section == "generation":
-            report["system_generation"] = collect_system_generation()
-        elif section == "pressure":
-            report["live_pressure"] = collect_pressure(args.offline)
-        elif section == "blocked_tasks":
-            report["blocked_tasks"] = _page(collect_blocked_tasks(args.offline), args)
-        elif section == "storage":
-            report["storage"] = collect_storage(args.offline, deadline)
-        elif section == "compiler_cache":
-            report["compiler_cache"] = (
-                {"offline": True} if args.offline else compiler_cache()
-            )
-        elif section == "units":
-            report["systemd_units"] = _page(collect_systemd_units(args.offline), args)
-        elif section == "slices":
-            report["resource_slices"] = _page(
-                collect_resource_slices(args.offline), args
-            )
-        elif section == "runtime_inventory":
-            report["runtime_inventory"] = collect_runtime_inventory(args.offline)
-        elif section == "gateway":
-            report["agent_gateway"] = collect_agent_gateway(args.limit)
-        elif section in {"browser", "workloads"}:
-            below = collect_below(
-                args.since, args.duration, args.limit, args.offline, deadline
-            )
-            if section == "browser":
-                report["chrome_io"] = collect_chrome_io(args.offline, below, args.limit)
-            else:
-                systemd_units = collect_systemd_units(args.offline)
-                gateway = collect_agent_gateway(args.limit)
-                workload_rows = build_workload_rows(
-                    systemd_units, below
-                ) + build_gateway_rows(gateway, below)
-                report.update(
-                    {
-                        "sources": _sources(below=below),
-                        "workload_rows": _page(workload_rows, args),
-                        "gaps_summary": dict(
-                            Counter(
-                                gap
-                                for row in workload_rows
-                                for gap in row.get("gaps", [])
-                            )
-                        ),
-                    }
-                )
-        else:
-            raise ValueError(f"unknown report section: {section}")
-        return report
+        return {**header, **report}
 
-    pressure = collect_pressure(args.offline)
-    blocked = collect_blocked_tasks(args.offline)
-    storage = collect_storage(args.offline, deadline)
-    systemd_units = collect_systemd_units(args.offline)
-    slices = collect_resource_slices(args.offline)
-    below = collect_below(args.since, args.duration, args.limit, args.offline, deadline)
-    chrome_io = collect_chrome_io(args.offline, below, args.limit)
-    gateway = collect_agent_gateway(args.limit)
-    system_generation = collect_system_generation()
-    workload_rows = build_workload_rows(systemd_units, below) + build_gateway_rows(
-        gateway, below
-    )
-    return {
-        **_report_header(args),
-        "sources": _sources(system_generation, below),
-        "live_pressure": pressure,
-        "blocked_tasks": blocked,
-        "storage": storage,
-        "systemd_units": systemd_units,
-        "runtime_inventory": collect_runtime_inventory(args.offline),
-        "system_generation": system_generation,
-        "resource_slices": slices,
-        "chrome_io": chrome_io,
-        "below": below,
-        "agent_gateway": gateway,
-        "workload_rows": workload_rows,
-        "gaps_summary": dict(
-            Counter(gap for row in workload_rows for gap in row.get("gaps", []))
-        ),
-    }
+    def rows(values: list[dict[str, Any]]):
+        return values if section is None else _page(values, args)
+
+    if section in (None, "pressure"):
+        report["live_pressure"] = collect_pressure(args.offline)
+    if section in (None, "blocked_tasks"):
+        report["blocked_tasks"] = rows(collect_blocked_tasks(args.offline))
+    if section in (None, "storage"):
+        report["storage"] = collect_storage(args.offline, deadline)
+    if section == "compiler_cache":
+        report["compiler_cache"] = (
+            {"offline": True} if args.offline else compiler_cache()
+        )
+    if section in (None, "units"):
+        report["systemd_units"] = rows(collect_systemd_units(args.offline))
+    if section in (None, "slices"):
+        report["resource_slices"] = rows(collect_resource_slices(args.offline))
+    if section in (None, "browser", "workloads"):
+        below = collect_below(
+            args.since, args.duration, args.limit, args.offline, deadline
+        )
+        if section != "workloads":
+            report["chrome_io"] = collect_chrome_io(args.offline, below, args.limit)
+        if section is None:
+            report["below"] = below
+    if section in (None, "gateway"):
+        report["agent_gateway"] = collect_agent_gateway(args.limit)
+    if section in (None, "generation"):
+        report["system_generation"] = collect_system_generation()
+    if section in (None, "workloads"):
+        units = (
+            report["systemd_units"]
+            if section is None
+            else collect_systemd_units(args.offline)
+        )
+        gateway = (
+            report["agent_gateway"]
+            if section is None
+            else collect_agent_gateway(args.limit)
+        )
+        workloads = build_workload_rows(units, below) + build_gateway_rows(
+            gateway, below
+        )
+        report["sources"] = _sources(report.get("system_generation"), below)
+        report["workload_rows"] = rows(workloads)
+        report["gaps_summary"] = dict(
+            Counter(gap for row in workloads for gap in row.get("gaps", []))
+        )
+    if section in (None, "runtime_inventory"):
+        report["runtime_inventory"] = collect_runtime_inventory(args.offline)
+    if not report:
+        raise ValueError(f"unknown report section: {section}")
+    return {**(header or _report_header(args)), **report}
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
