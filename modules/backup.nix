@@ -791,6 +791,10 @@ let
           "state/machine-telemetry" =
             "the telemetry daily dump and weekly seal (modules/services/machine-telemetry.nix)";
           "state/machine-telemetry-backup-snapshots" = "transient cuts the telemetry dump deletes";
+          # Listed whatever the archive's home is: the subvolume outlives a move
+          # to another volume until the old home is deleted.
+          "state/polylogue" = "Polylogue's archive has its own cuts and restic repositories";
+          "state/.labd" = "labd's cuts for the way back, replaced at every switch";
         }
         // lib.optionalAttrs (recovery != null) {
           ${recovery.subvolume} =
