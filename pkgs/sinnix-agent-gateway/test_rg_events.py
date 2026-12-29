@@ -1,10 +1,9 @@
-"""One ripgrep event reads the same through both search surfaces."""
+"""Decoding one ripgrep event."""
 
 import base64
 import os
 
 import pytest
-from sinnix_agent_gateway.projects import ProjectService
 from sinnix_agent_gateway.rg_events import RgEventError, RgLine, decode_line
 
 
@@ -28,20 +27,11 @@ def test_bytes_outside_utf8_keep_the_path_and_mark_the_line() -> None:
     found = decode_line(event)
     assert os.fsencode(found.path) == b"m-\xff.txt" and found.path_escaped
     assert found.text == "needle\ufffd" and found.text_replaced
-    assert ProjectService._search_match(event) == {
-        "path": found.path,
-        "line": 3,
-        "text": found.text,
-    }
 
 
-def test_only_the_project_adapter_drops_context_and_excluded_paths() -> None:
+def test_a_context_line_is_not_a_match() -> None:
     context = match({"text": "a.txt"}, {"text": "near\n"}, "context")
     assert decode_line(context).is_match is False
-    assert ProjectService._search_match(context) is None
-    excluded = match({"text": ".git/config"}, {"text": "x"})
-    assert decode_line(excluded) is not None
-    assert ProjectService._search_match(excluded) is None
 
 
 @pytest.mark.parametrize("kind", ["begin", "end", "summary"])

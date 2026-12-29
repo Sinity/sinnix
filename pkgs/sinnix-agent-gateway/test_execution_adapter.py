@@ -244,34 +244,17 @@ def test_job_operations_pass_the_job_id_through_to_agentctl(
     monkeypatch.setattr(job_queries, "wait", record("wait"))
     monkeypatch.setattr(launch, "cancel", record("cancel"))
     monkeypatch.setattr(launch, "retry", record("retry"))
-    monkeypatch.setattr(
-        launch, "clean", record("clean", {**selected, "cleaned": True, "removed": []})
-    )
-    monkeypatch.setattr(
-        job_queries,
-        "result",
-        record(
-            "result",
-            {**selected, "kind": "exit", "value": None, "page": {"available": False}},
-        ),
-    )
 
     for operation, arguments in (
         (adapter.wait, {"timeout_seconds": 5}),
         (adapter.cancel, {}),
         (adapter.retry, {}),
-        (adapter.clean, {}),
-        (adapter.result, {}),
     ):
         answer = operation(task_id=41, job_id=job_id, **arguments)
         assert answer["job_id"] == job_id
         assert answer["task_id"] == "41"
-        if operation == adapter.result:
-            assert answer["kind"] == "exit" and answer["value"] is None
-            assert answer["page"] == {"available": False}
-            assert answer["state"]["phase"] == "queued"
 
-    for name in ("wait", "cancel", "retry", "clean", "result"):
+    for name in ("wait", "cancel", "retry"):
         args, kwargs = seen[name]
         assert job_id in (*args, *kwargs.values()), name
     assert seen["retry"][0][0] is adapter.config
@@ -311,10 +294,13 @@ def test_cancel_keeps_requester_and_does_not_infer_prior_terminal_state(
     )
 
 
-def test_a_job_id_that_is_a_path_is_refused(adapter: LocalJobs) -> None:
+@pytest.mark.parametrize("operation", ["wait", "cancel", "retry"])
+def test_a_job_id_that_is_a_path_is_refused(adapter: LocalJobs, operation: str) -> None:
     """It names one file under the state directory; a path would leave it."""
     with pytest.raises(JobOwnerError) as refused:
-        adapter.result(task_id=41, job_id="../../etc/passwd")
+        getattr(adapter, operation)(
+            task_id=41, job_id="../../etc/passwd", timeout_seconds=1
+        )
     assert refused.value.code == "invalid_request"
 
 

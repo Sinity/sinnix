@@ -92,7 +92,7 @@ def test_failed_dump_retains_partial_history_and_reaches_reports(
     assert result["process_peaks"][0]["pid"] == 42
     assert result["gaps"] == ["below.history.cgroup.failed"]
     assert result["errors"] == {"cgroup": {"returncode": returncode, "reason": reason}}
-    assert cli._sources({}, {}, below=result)["below"]["errors"] == result["errors"]
+    assert cli._sources({}, below=result)["below"]["errors"] == result["errors"]
     report = {
         "generated_at": "fixture",
         "window": {"since": "fixture"},

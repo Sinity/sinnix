@@ -681,6 +681,11 @@ def test_tree_read_diff_and_search_keep_authority_checks(tmp_path: Path) -> None
         {"path": "src/main.py", "line": 1, "text": "def mkServiceModule():"}
     ]
     assert search["truncated"] is False and search["query"] == "mkServiceModule"
+    # The fixture's .env holds this text, and ripgrep reads hidden files.
+    private = ok(
+        server, "projects.search", {**target, "query": "SECRET", "max_matches": 5}
+    )
+    assert private["matches"] == []
 
 
 def test_read_rechecks_resolved_symlink_targets_and_reports_emitted_bytes(
