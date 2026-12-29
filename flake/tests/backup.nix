@@ -836,7 +836,7 @@ assert lib.assertMsg (
               "btrfs subvolume create /mnt/k/archive",
               "mkdir -p /mnt/k/.btrfs/polylogue-archive /backup /scratch /run/credentials",
               "cp /etc/restic-fixture/password /run/credentials/restic-password",
-              "XDG_RUNTIME_DIR=/run HOME=/root polylogue --archive /mnt/k daemon --until-idle --no-sources",
+              "TZ=Europe/Paris XDG_RUNTIME_DIR=/run HOME=/root polylogue --archive /mnt/k daemon --until-idle --no-sources",
               "head -c 3000000 /dev/urandom > /mnt/k/archive/one",
               "head -c 5000000 /dev/urandom > /mnt/k/archive/two",
               "echo shared-memory-index > /mnt/k/archive/index.db-shm",
