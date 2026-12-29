@@ -909,6 +909,7 @@ let
     ssh_identity            /etc/ssh/ssh_host_ed25519_key
     transaction_log         /var/log/btrbk.log
     # Each group's unit passes its own --lockfile, so groups run independently.
+    # A bare "realm" would also match every section on the volume /realm.
 
     # btrbk never deletes: `sinnix-backup take-snapshots` keeps the newest
     # local /realm and /persist snapshots by count, and the drains release
@@ -917,13 +918,13 @@ let
     volume ${realmRoot}
       snapshot_dir   .btrfs/snapshot
       subvolume .
-        group realm
+        group snapshots-realm
         snapshot_preserve_min   all
 
     volume /persist
       snapshot_dir   .btrfs/snapshot
       subvolume .
-        group persist
+        group snapshots-persist
         snapshot_preserve_min   all
 
 
@@ -933,7 +934,7 @@ let
       snapshot_dir .btrfs/polylogue-archive
       subvolume ${polylogueArchive.subvolume}
         snapshot_name polylogue-archive
-        group polylogue-archive development
+        group polylogue-archive snapshots-development
         snapshot_preserve_min all
   ''
   + lib.optionalString (sinexState != null) ''
@@ -941,7 +942,7 @@ let
       snapshot_dir .btrfs/sinex
       subvolume ${sinexState.subvolume}
         snapshot_name sinex
-        group sinex development
+        group sinex snapshots-development
         snapshot_preserve_min all
   ''
   + lib.concatStrings (
@@ -951,7 +952,7 @@ let
         subvolume ${lib.removePrefix "${sourceVolume label}/" path}
           snapshot_name ${label}
           ${lib.optionalString (label == "recovery") "snapshot_create always"}
-          group ${label} ${if label == "recovery" then "realm" else "development"}
+          group ${label} ${if label == "recovery" then "snapshots-realm" else "snapshots-development"}
           snapshot_preserve_min all
     '') extraSources
   )

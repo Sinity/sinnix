@@ -91,7 +91,7 @@ def take_snapshots(config: BackupConfig, group: str) -> int:
             "--preserve-snapshots",
             f"--lockfile=/run/lock/btrbk-{group}.lock",
             "run",
-            group,
+            f"snapshots-{group}",
         ],
         check=True,
     )

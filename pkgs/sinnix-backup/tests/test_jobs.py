@@ -428,7 +428,7 @@ def test_take_snapshots_acquires_and_retains_only_its_group(
     )
     assert jobs.take_snapshots(config, "realm") == 0
     command = commands[0]
-    assert command[-2:] == ["run", "realm"]
+    assert command[-2:] == ["run", "snapshots-realm"]
     assert "--lockfile=/run/lock/btrbk-realm.lock" in command
     assert retained == list(config.acquisitions["realm"])
     assert "genome" not in retained
