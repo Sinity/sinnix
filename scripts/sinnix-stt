@@ -41,7 +41,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -49,6 +48,7 @@ from pathlib import Path
 from typing import Any, Iterable
 from urllib.parse import urlsplit
 
+from sinnix_lib.files import open_regular
 from sinnix_lib.http import RequestBodyError, read_body
 from sinnix_lib.layout import capture_lane_path
 from sinnix_lib.ledger import append_jsonl, utc_ts
@@ -499,7 +499,7 @@ def lanes() -> dict[str, Path]:
     return found
 
 
-def default_lanes() -> list[str]:
+def default_lanes(available: dict[str, Path]) -> list[str]:
     """What a scheduled pass transcribes when nobody names a lane.
 
     Sources and the phone: those are recordings of a room, which is what this
@@ -507,22 +507,14 @@ def default_lanes() -> list[str]:
     every track -- and transcribing them by default would fill the lane with
     other people's scripts. They remain available by name.
     """
-    return [n for n in lanes() if not n.startswith("snk-")]
+    return [n for n in available if not n.startswith("snk-")]
 
 AUDIO_SUFFIXES = {".m4a", ".opus", ".webm", ".wav", ".flac", ".mp3", ".ogg"}
 
 
 def _identities(path: Path, seen: set[tuple[str, str, int]]) -> None:
     """Add the lane-qualified recording identities named by one JSONL file."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError(f"transcript history is not a regular file: {path}")
-        stream = os.fdopen(fd, encoding="utf-8", errors="replace")
-    except BaseException:
-        os.close(fd)
-        raise
-    with stream:
+    with open_regular(path, "r", errors="replace") as stream:
         for line in stream:
             try:
                 o = json.loads(line)
@@ -593,7 +585,7 @@ def cmd_recordings(args: argparse.Namespace) -> int:
         return 0
     seen = ledger_seen()
     available = lanes()
-    selected = [args.lane] if args.lane else default_lanes()
+    selected = [args.lane] if args.lane else default_lanes(available)
     done = 0
     with_speech = 0
     undecodable = 0
@@ -657,8 +649,9 @@ def _day_of(path: Path) -> str:
 
 
 def cmd_lanes(args: argparse.Namespace) -> int:
-    default = set(default_lanes())
-    for name, root in lanes().items():
+    available = lanes()
+    default = set(default_lanes(available))
+    for name, root in available.items():
         n = sum(1 for p in root.iterdir() if p.suffix.lower() in AUDIO_SUFFIXES) if root.is_dir() else 0
         mark = "*" if name in default else " "
         print(f" {mark} {name:<70} {n:>6} files")

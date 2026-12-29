@@ -746,17 +746,9 @@ HistoryKey = tuple[str, int, str | None]
 class ScoreHistory:
     """What the ledger already scored, keyed by file name, size and sidecar."""
 
-    def __init__(self) -> None:
-        self.storage = _scratch_db()
-        self.db = self.storage.__enter__()
-        try:
-            self.db.execute("CREATE TABLE history (kind TEXT, key TEXT, digest TEXT, PRIMARY KEY(kind, key, digest)) WITHOUT ROWID")
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self):
-        self.storage.__exit__(None, None, None)
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self.db = db
+        db.execute("CREATE TABLE history (kind TEXT, key TEXT, digest TEXT, PRIMARY KEY(kind, key, digest)) WITHOUT ROWID")
 
     def _has(self, kind, key, digest=""):
         return self.db.execute(
@@ -778,9 +770,10 @@ class ScoreHistory:
         return self._has("observation", key, observation)
 
 
-def ledger_seen() -> ScoreHistory:
-    seen = ScoreHistory()
-    try:
+@contextmanager
+def ledger_seen() -> Iterator[ScoreHistory]:
+    with _scratch_db() as db:
+        seen = ScoreHistory(db)
         for name, size, signature, payload, observation, kind in _ledger_keys():
             key = (name, size, signature)
             if kind == "payload_observation" and not seen.contains_payload(key, payload):
@@ -791,10 +784,7 @@ def ledger_seen() -> ScoreHistory:
             seen.add("payload", key, payload)
             if observation is not None:
                 seen.add("observation", key, observation)
-        return seen
-    except BaseException:
-        seen.close()
-        raise
+        yield seen
 
 
 def _boot_id() -> str:
@@ -1043,8 +1033,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         # Wait before loading history or allocating trace buffers. The
         # dispatcher's existing subprocess deadline also bounds this wait.
         fcntl.flock(owner, fcntl.LOCK_EX)
-        with closing(ledger_seen()) as seen:
-            return _score_outbox(args, outbox, seen)
+        with ledger_seen() as seen, closing(_ordered_paths(outbox)) as paths:
+            return _score_candidates(args, seen, paths, _boot_id())
 
 
 def _ordered_paths(root: Path, events: bool = False) -> Iterator[Path]:
@@ -1067,18 +1057,7 @@ def _ordered_paths(root: Path, events: bool = False) -> Iterator[Path]:
             yield root / name.decode("utf-8", "surrogatepass")
 
 
-def _candidate_paths(outbox: Path) -> Iterator[Path]:
-    yield from _ordered_paths(outbox)
-
-
-def _score_outbox(args: argparse.Namespace, outbox: Path, seen: ScoreHistory) -> int:
-    boot = _boot_id()
-
-    with closing(_candidate_paths(outbox)) as paths:
-        return _score_candidates(args, seen, paths, boot)
-
-
-def _score_candidates(args, seen, paths, boot):
+def _score_candidates(args: argparse.Namespace, seen: ScoreHistory, paths: Iterator[Path], boot: str) -> int:
     scored = failed = 0
     for path in paths:
         if args.limit and scored + failed >= args.limit:

@@ -353,9 +353,9 @@ def test_ledger_streams_and_preserves_legacy_keys(score, tmp_path, monkeypatch):
         raise AssertionError("whole-file read")
 
     monkeypatch.setattr(Path, "read_text", forbid)
-    seen = score["ledger_seen"]()
-    assert ("a.csv", 12, None) in seen and ("b.csv", 0, "absent") in seen
-    assert ("a.csv", 12, "") not in seen and ("b.csv", 0, None) not in seen
+    with score["ledger_seen"]() as seen:
+        assert ("a.csv", 12, None) in seen and ("b.csv", 0, "absent") in seen
+        assert ("a.csv", 12, "") not in seen and ("b.csv", 0, None) not in seen
 
 
 @pytest.mark.parametrize("kind", ["directory", "fifo", "broken-link"])
@@ -370,22 +370,22 @@ def test_unavailable_ledger_is_not_empty_history(score, tmp_path, kind):
     else:
         ledger.symlink_to(tmp_path / "missing")
     score["cmd_run"].__globals__["LEDGER"] = ledger
-    with pytest.raises((OSError, ValueError)):
-        score["ledger_seen"]()
+    with pytest.raises((OSError, ValueError)), score["ledger_seen"]():
+        pass
     assert ledger.lstat()
 
 
 def test_ledger_absence_and_regular_link(score, tmp_path):
     ledger = tmp_path / "scored.jsonl"
     score["cmd_run"].__globals__["LEDGER"] = ledger
-    seen = score["ledger_seen"]()
-    assert ("a.csv", 12, None) not in seen
+    with score["ledger_seen"]() as seen:
+        assert ("a.csv", 12, None) not in seen
     target = tmp_path / "history"
     target.write_text('{"file":"a.csv","bytes":12}\n')
     ledger.symlink_to(target)
-    seen = score["ledger_seen"]()
-    assert ("a.csv", 12, None) in seen
-    assert ledger.is_symlink()
+    with score["ledger_seen"]() as seen:
+        assert ("a.csv", 12, None) in seen
+        assert ledger.is_symlink()
 
 
 def test_ledger_open_denial_propagates(score, tmp_path, monkeypatch):
@@ -397,8 +397,11 @@ def test_ledger_open_denial_propagates(score, tmp_path, monkeypatch):
         raise PermissionError("synthetic denied ledger")
 
     monkeypatch.setattr(sinnix_files, "open", deny, raising=False)
-    with pytest.raises(PermissionError, match="synthetic denied ledger"):
-        score["ledger_seen"]()
+    with (
+        pytest.raises(PermissionError, match="synthetic denied ledger"),
+        score["ledger_seen"](),
+    ):
+        pass
 
 
 def test_scorer_waits_for_other_process_owner_before_reading_ledger(score, tmp_path):
@@ -483,12 +486,12 @@ def test_history_preserves_full_key_and_integer_semantics(score, tmp_path):
     ]
     ledger.write_text("".join(json.dumps(row) + "\n" for row in rows + rows))
     score["cmd_run"].__globals__["LEDGER"] = ledger
-    seen = score["ledger_seen"]()
-    assert ("unicode-ą.csv", 2**80, None) in seen
-    assert ("unicode-ą.csv", 2**80 + 1, None) not in seen
-    assert ("a.csv", 0, "") in seen and ("a.csv", 0, None) not in seen
-    assert ("a.csv", 1, "absent") in seen and ("a.csv", 1, "") not in seen
-    assert ("a.csv", 2, "absent") not in seen
+    with score["ledger_seen"]() as seen:
+        assert ("unicode-ą.csv", 2**80, None) in seen
+        assert ("unicode-ą.csv", 2**80 + 1, None) not in seen
+        assert ("a.csv", 0, "") in seen and ("a.csv", 0, None) not in seen
+        assert ("a.csv", 1, "absent") in seen and ("a.csv", 1, "") not in seen
+        assert ("a.csv", 2, "absent") not in seen
 
 
 @pytest.mark.parametrize("kind", ["file", "broken-link"])
@@ -1038,8 +1041,11 @@ def test_bad_payload_binding_refuses_before_scoring(score, tmp_path, digest):
         json.dumps({"file": "a.csv", "bytes": 1, "payload_sha256": digest}) + "\n"
     )
     score["cmd_run"].__globals__["LEDGER"] = ledger
-    with pytest.raises(ValueError, match="ledger record 1 is invalid"):
-        score["ledger_seen"]()
+    with (
+        pytest.raises(ValueError, match="ledger record 1 is invalid"),
+        score["ledger_seen"](),
+    ):
+        pass
 
 
 def test_unchanged_payload_does_not_read_or_snapshot_again(score, tmp_path):
@@ -1188,8 +1194,11 @@ def test_observation_cannot_invent_a_missing_score(score, tmp_path):
         + "\n"
     )
     score["cmd_run"].__globals__["LEDGER"] = ledger
-    with pytest.raises(ValueError, match="no earlier content-bound score"):
-        score["ledger_seen"]()
+    with (
+        pytest.raises(ValueError, match="no earlier content-bound score"),
+        score["ledger_seen"](),
+    ):
+        pass
 
 
 IMU_REFERENCE_RESULTS = {
@@ -1518,19 +1527,16 @@ def test_history_and_discovery_memory_is_bounded(score, tmp_path):
                     + "\n"
                 )
                 (root / f"{i:05}.csv").touch()
-        score["ledger_seen"].__globals__["LEDGER"] = ledger
+        score["cmd_run"].__globals__["LEDGER"] = ledger
         tracemalloc.start()
-        seen = score["ledger_seen"]()
-        try:
+        with score["ledger_seen"]() as seen:
             assert (f"{count - 1:05}.csv", count - 1, None) in seen
             key = (f"{count - 1:05}.csv", count - 1, "absent")
             assert seen.contains_payload(key, "a" * 64)
             assert seen.observed_payload(key, "b" * 64)
-            for i, path in enumerate(score["_candidate_paths"](root)):
+            for i, path in enumerate(score["_ordered_paths"](root)):
                 assert path.name == f"{i:05}.csv"
             assert i + 1 == count
-        finally:
-            seen.close()
         peaks.append(tracemalloc.get_traced_memory()[1])
         tracemalloc.stop()
     assert peaks[1] < peaks[0] + 200_000
