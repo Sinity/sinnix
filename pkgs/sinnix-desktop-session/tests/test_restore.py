@@ -695,6 +695,58 @@ def test_owner_wait_and_attempt(monkeypatch, tmp_path):
     assert commands[0][-6:] == ("logs", "7", "--job-id", "demo-a", "--attempt", "2")
 
 
+def test_overview_uses_the_archive_headline_even_without_counts(monkeypatch):
+    import runpy
+
+    overview = runpy.run_path(str(SCRIPTS / "sinnix-overview"))
+    spec = (["polylogue", "status", "--json"], overview["archive"])
+    headline = {
+        "state": "up_to_date",
+        "words": "up to date",
+        "line": "up to date · 1 running",
+    }
+    value = {
+        "headline": headline,
+        "running": {
+            "waiting": 0,
+            "sessions": [{"session": "codex:fixture", "state": "working"}],
+        },
+    }
+    reply = {"outcome": "ok", "value": value}
+
+    def status(cmd, **kwargs):
+        return subprocess.CompletedProcess(
+            cmd, 5 if reply["outcome"] == "degraded" else 0, json.dumps(reply).encode()
+        )
+
+    monkeypatch.setattr(subprocess, "run", status)
+    assert overview["read"](spec) == {
+        "summary": "up to date",
+        "detail": "up to date · 1 running",
+        "lines": ["codex   working"],
+        "alert": False,
+    }
+    value["running"] = {"error": "private-detail"}
+    headline.update(
+        state="working",
+        words="importing files",
+        line="importing files · running unavailable",
+    )
+    reading = overview["read"](spec)
+    assert reading["summary"] == "importing files"
+    assert reading["lines"] == []
+    reply.update(outcome="degraded", missing=["private-detail"])
+    headline.update(
+        state="problem",
+        words="private-detail",
+        line="private-detail",
+        problems=["private-detail"],
+    )
+    reading = overview["read"](spec)
+    assert reading["alert"] and reading["summary"] != "Unavailable"
+    assert "private-detail" not in json.dumps(reading)
+
+
 def test_transient_runs_are_not_queue_jobs():
     import runpy
 

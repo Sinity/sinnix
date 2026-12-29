@@ -35,7 +35,6 @@ SectionOperation = Literal[
     "gateway",
     "browser",
     "storage",
-    "ingestion",
     "units",
     "workloads",
     "slices",

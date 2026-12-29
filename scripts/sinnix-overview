@@ -63,40 +63,24 @@ def host(data):
 
 def archive(data):
     value = data["value"]
-    running = value["running"]
-    problems = len(value["headline"]["problems"])
-    working = sum(row["state"] == "working" for row in running["sessions"])
-    waiting = running["waiting"]
-    store = value["store"]
-    state = "Caught up" if value["caught_up"] else "Catching up"
-    files = [
-        f"{row['origin']}   {row['count']:,} {row['state'].replace('_', ' ')}"
-        for row in value["files"]["counts"]
-        if row["state"] not in ("read", "side")
-    ]
-    lines = [
-        f"{store['sessions']:,} sessions in the archive",
-        f"{store['summaries_pending']:,} summaries pending",
-        *files,
-    ]
-    if problems:
-        lines.append("Open full status for the source error messages.")
-    for session in running["sessions"]:
-        if session["state"] != "idle":
-            harness = session["session"].split(":")[0]
-            lines.append(
-                f"{harness}   {session['state']}   {session.get('open_tool', '')}"
-            )
-    detail = (
-        f"{store['messages']:,} messages · {store['search_pending']:,} awaiting search"
-    )
+    headline = value["headline"]
+    # A problem headline can quote a private file name or an error verbatim.
+    if headline["state"] == "problem":
+        return dict(
+            summary="Archive needs attention",
+            detail="Open full status for the source error messages.",
+            alert=True,
+        )
+    running = value.get("running") or {}
     return dict(
-        summary=f"{state} · {problems} problem" + ("" if problems == 1 else "s"),
-        detail=detail,
-        alert=bool(problems),
-        lines=lines,
-        working=working,
-        waiting=waiting,
+        summary=headline["words"],
+        detail=headline["line"],
+        alert=data["outcome"] == "degraded",
+        lines=[
+            f"{row['session'].split(':')[0]}   {row['state']}   {row.get('open_tool', '')}".rstrip()
+            for row in running.get("sessions", [])
+            if row["state"] != "idle"
+        ],
     )
 
 

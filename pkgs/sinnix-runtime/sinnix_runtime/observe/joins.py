@@ -40,8 +40,6 @@ def match_below(name: str, cgroup: str | None, below: dict[str, Any]) -> dict[st
             name_l == "sinex" and ("sinex" in text or "xtask" in text)
         ):
             matched_processes.append(row)
-        elif name_l == "polylogue" and "polylogue" in text:
-            matched_processes.append(row)
     return {
         "cgroup_peaks": matched_cgroups[:3],
         "process_peaks": matched_processes[:3],
@@ -50,7 +48,6 @@ def match_below(name: str, cgroup: str | None, below: dict[str, Any]) -> dict[st
 
 def build_workload_rows(
     systemd_units: list[dict[str, Any]],
-    polylogue: dict[str, Any],
     below: dict[str, Any],
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
@@ -73,36 +70,6 @@ def build_workload_rows(
                 "metrics": {"policy": unit.get("policy", {})},
                 "below": match_below(unit["unit"], unit.get("control_group"), below),
                 "gaps": gaps,
-            }
-        )
-
-    if polylogue.get("available"):
-        last = polylogue.get("last_report") or {}
-        rows.append(
-            {
-                "workload_id": f"polylogue.daemon:{polylogue.get('pid')}",
-                "source": "polylogue.daemon",
-                "project": "polylogue",
-                "kind": "daemon-status",
-                "name": "polylogue daemon",
-                "pid": polylogue.get("pid"),
-                "status": "busy" if polylogue.get("busy") else "idle",
-                "outcome": polylogue.get("outcome"),
-                "unit": polylogue.get("unit"),
-                "unit_source": "sinnix-declared",
-                "cgroup": None,
-                "metrics": {
-                    "uptime_seconds": polylogue.get("uptime_seconds"),
-                    "full_scans": polylogue.get("full_scans"),
-                    "caught_up": polylogue.get("caught_up"),
-                    "last_report_seconds": last.get("seconds"),
-                    "last_report_inputs_changed": last.get("inputs_changed"),
-                    "last_report_bytes_read": last.get("bytes_read"),
-                    "last_report_messages_written": last.get("messages_written"),
-                    "last_report_error_count": last.get("error_count"),
-                },
-                "below": match_below("polylogue", None, below),
-                "gaps": polylogue.get("gaps", []),
             }
         )
 

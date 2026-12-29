@@ -18,7 +18,6 @@ from .sources.agent_gateway import collect_agent_gateway
 from .sources.below import collect_below
 from .sources.chrome import collect_chrome_io
 from .sources.generation import collect_system_generation
-from .sources.polylogue import collect_polylogue_status
 from .sources.pressure import collect_blocked_tasks, collect_pressure
 from .sources.storage import collect_storage, compiler_cache
 from .sources.systemd import (
@@ -43,17 +42,10 @@ def _report_header(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _sources(
-    polylogue: dict[str, Any],
     system_generation: dict[str, Any] | None = None,
     below: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    sources = {
-        "polylogue_status": {
-            "unit": polylogue.get("unit"),
-            "available": polylogue.get("available"),
-            "outcome": polylogue.get("outcome"),
-        },
-    }
+    sources = {}
     if system_generation is not None:
         sources["system_generation"] = {
             "available": system_generation.get("available"),
@@ -192,14 +184,13 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
                 report["chrome_io"] = collect_chrome_io(args.offline, below, args.limit)
             else:
                 systemd_units = collect_systemd_units(args.offline)
-                polylogue = collect_polylogue_status()
                 gateway = collect_agent_gateway(args.limit)
                 workload_rows = build_workload_rows(
-                    systemd_units, polylogue, below
+                    systemd_units, below
                 ) + build_gateway_rows(gateway, below)
                 report.update(
                     {
-                        "sources": _sources(polylogue, below=below),
+                        "sources": _sources(below=below),
                         "workload_rows": _page(workload_rows, args),
                         "gaps_summary": dict(
                             Counter(
@@ -210,14 +201,6 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
                         ),
                     }
                 )
-        elif section == "ingestion":
-            polylogue = collect_polylogue_status()
-            report.update(
-                {
-                    "sources": _sources(polylogue),
-                    "polylogue_status": polylogue,
-                }
-            )
         else:
             raise ValueError(f"unknown report section: {section}")
         return report
@@ -227,17 +210,16 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
     storage = collect_storage(args.offline, deadline)
     systemd_units = collect_systemd_units(args.offline)
     slices = collect_resource_slices(args.offline)
-    polylogue = collect_polylogue_status()
     below = collect_below(args.since, args.duration, args.limit, args.offline, deadline)
     chrome_io = collect_chrome_io(args.offline, below, args.limit)
     gateway = collect_agent_gateway(args.limit)
     system_generation = collect_system_generation()
-    workload_rows = build_workload_rows(
-        systemd_units, polylogue, below
-    ) + build_gateway_rows(gateway, below)
+    workload_rows = build_workload_rows(systemd_units, below) + build_gateway_rows(
+        gateway, below
+    )
     return {
         **_report_header(args),
-        "sources": _sources(polylogue, system_generation, below),
+        "sources": _sources(system_generation, below),
         "live_pressure": pressure,
         "blocked_tasks": blocked,
         "storage": storage,
@@ -246,7 +228,6 @@ def collect_report(args: argparse.Namespace) -> dict[str, Any]:
         "system_generation": system_generation,
         "resource_slices": slices,
         "chrome_io": chrome_io,
-        "polylogue_status": polylogue,
         "below": below,
         "agent_gateway": gateway,
         "workload_rows": workload_rows,
@@ -281,7 +262,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             "runtime_inventory",
             "gateway",
             "browser",
-            "ingestion",
             "workloads",
         ],
         help="Collect one JSON report section without running unrelated collectors",

@@ -283,7 +283,6 @@ def test_workload_rows_keep_unit_and_cgroup_placement() -> None:
     )
     managed, child, other, missing = joins.build_workload_rows(
         systemd_units=[unit],
-        polylogue={"available": False},
         below={
             "process_peaks": [
                 {"pid": 1, "cgroup": f"{cgroup}/child.scope"},
@@ -318,7 +317,6 @@ def test_render_human_minimal() -> None:
         "systemd_units": [],
         "resource_slices": [],
         "chrome_io": {},
-        "polylogue_status": {"unit": "polylogue-live.service", "available": False},
         "below": {"cgroup_peaks": [], "process_peaks": []},
         "workload_rows": [],
         "gaps_summary": {},
@@ -545,7 +543,6 @@ def test_current_profile_never_fans_out_expensive_collectors(monkeypatch):
         "collect_blocked_tasks",
         "collect_systemd_units",
         "collect_resource_slices",
-        "collect_polylogue_status",
         "collect_agent_gateway",
     ):
         monkeypatch.setattr(
@@ -945,7 +942,6 @@ def test_overview_is_composed_of_its_sections_and_reports_late_probes(
         "compiler_cache",
         "collect_systemd_units",
         "collect_resource_slices",
-        "collect_polylogue_status",
         "collect_agent_gateway",
         "collect_chrome_io",
         "collect_blocked_tasks",

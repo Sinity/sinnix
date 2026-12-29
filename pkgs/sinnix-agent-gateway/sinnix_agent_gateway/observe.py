@@ -34,7 +34,6 @@ class ObserveService:
         "gateway": ("agent_gateway",),
         "browser": ("chrome_io",),
         "storage": ("storage",),
-        "ingestion": ("polylogue_status",),
     }
 
     def __init__(

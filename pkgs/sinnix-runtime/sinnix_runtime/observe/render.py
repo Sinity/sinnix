@@ -172,33 +172,6 @@ def render_human(report: dict[str, Any]) -> str:
                 f"{row.get('name') or row.get('workload_id')} gaps={gap_count}"
             )
 
-    section("polylogue daemon")
-    poly = report.get("polylogue_status", {})
-    lines.append(
-        f"unit={poly.get('unit')} outcome={poly.get('outcome', 'unavailable')}"
-    )
-    if poly.get("available"):
-        lines.append(
-            f"  pid={poly.get('pid')} busy={poly.get('busy')} "
-            f"caught_up={poly.get('caught_up')} full_scans={poly.get('full_scans')}"
-        )
-    totals = poly.get("store") or {}
-    if totals:
-        lines.append(
-            f"  archive totals: sessions={totals.get('sessions')} "
-            f"messages={totals.get('messages')} stored_bytes={totals.get('stored_bytes')} "
-            f"search_pending={totals.get('search_pending')}"
-        )
-    last = poly.get("last_report") or {}
-    if last:
-        lines.append(
-            f"  last report: inputs_seen={last.get('inputs_seen')} "
-            f"inputs_changed={last.get('inputs_changed')} bytes_read={last.get('bytes_read')} "
-            f"messages_written={last.get('messages_written')} seconds={last.get('seconds')}"
-        )
-    for gap in poly.get("gaps", []):
-        lines.append(f"  gap: {gap}")
-
     section("below recent history")
     below = report.get("below", {})
     lines.append(f"window: begin={below.get('begin')} duration={below.get('duration')}")
