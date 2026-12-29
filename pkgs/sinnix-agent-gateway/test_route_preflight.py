@@ -29,10 +29,7 @@ def make_owner_command(tmp_path: Path) -> str:
         "import json\n"
         "import sys\n"
         "arguments = sys.argv[1:]\n"
-        "if arguments[:1] == ['query']:\n"
-        "    lane = arguments[arguments.index('--lane') + 1]\n"
-        "    value = [{'lane': lane}]\n"
-        "elif arguments == ['screenshot-probe']:\n"
+        "if arguments == ['screenshot-probe']:\n"
         "    value = {'focused': {}}\n"
         "elif arguments == ['probe']:\n"
         "    value = {'tools': {}}\n"
@@ -62,7 +59,6 @@ def preflight(tmp_path: Path, **overrides: object) -> GatewayRoutePreflight:
         "projects": {},
         "runtime_inventory": inventory,
         "observe_command": command,
-        "capture_command": command,
         "hypr_control_command": command,
         "screenshot_control_command": command,
         "kitty_control_command": command,
@@ -86,7 +82,11 @@ def preflight(tmp_path: Path, **overrides: object) -> GatewayRoutePreflight:
 
 
 def test_route_preflight_probes_configured_owner_routes(tmp_path: Path) -> None:
-    result = preflight(tmp_path).run()
+    checker = preflight(tmp_path)
+    index = tmp_path / "activity" / "desktop" / "clipboard" / "clipboard-index.jsonl"
+    index.write_bytes(b"opaque-content-\xff")
+    result = checker.run()
+    assert "opaque-content" not in json.dumps(result)
 
     assert result["status"] == "ready"
     routes = {route["route"]: route for route in result["routes"]}
@@ -108,23 +108,9 @@ def test_route_preflight_probes_configured_owner_routes(tmp_path: Path) -> None:
         "exit_status": 0,
         "status": "pass",
     }
-    assert routes["capture.query"] == {
-        "route": "capture.query",
-        "command": [
-            str(tmp_path / "owner-command"),
-            "query",
-            "--capture-root",
-            str(tmp_path / "activity"),
-            "--since",
-            "0",
-            "--lane",
-            "clipboard",
-        ],
-        "decoder": "json_lane_summary_list",
-        "timeout_seconds": 20,
-        "stdout_bytes": len('[{"lane": "clipboard"}]\n'),
-        "stderr_bytes": 0,
-        "exit_status": 0,
+    assert routes["capture.roots"] == {
+        "route": "capture.roots",
+        "probed_roots": [str(tmp_path / "activity")],
         "status": "pass",
     }
     assert routes["desktop.hypr"]["decoder"] == "json_object_with_focused"
@@ -154,54 +140,18 @@ def test_route_preflight_probes_two_distinct_capture_roots(tmp_path: Path) -> No
 
     result = checker.run()
 
-    route = {entry["route"]: entry for entry in result["routes"]}["capture.query"]
+    route = {entry["route"]: entry for entry in result["routes"]}["capture.roots"]
     assert route["status"] == "pass"
     assert route["probed_roots"] == [
         str(tmp_path / "activity"),
         str(tmp_path / "health"),
     ]
-    assert [probe["command"][-2:] for probe in route["probes"]] == [
-        ["--lane", "clipboard"],
-        ["--lane", "environment"],
-    ]
-    assert all(probe["status"] == "pass" for probe in route["probes"])
-
-
-def test_route_preflight_reports_missing_owner_command(tmp_path: Path) -> None:
-    result = preflight(
-        tmp_path,
-        capture_command="missing-command",
-    ).run()
-
-    assert result["status"] == "degraded"
-    routes = {route["route"]: route for route in result["routes"]}
-    assert routes["capture.query"] == {
-        "route": "capture.query",
-        "command": [
-            "missing-command",
-            "query",
-            "--capture-root",
-            str(tmp_path / "activity"),
-            "--since",
-            "0",
-            "--lane",
-            "clipboard",
-        ],
-        "decoder": "json_lane_summary_list",
-        "timeout_seconds": 20,
-        "stdout_bytes": 0,
-        "stderr_bytes": 0,
-        "exit_status": None,
-        "status": "unavailable",
-        "failure_class": "command_unavailable:FileNotFoundError",
-    }
 
 
 @pytest.mark.parametrize(
     ("field", "route"),
     [
         ("observe_command", "machine.observe"),
-        ("capture_command", "capture.query"),
         ("hypr_control_command", "desktop.hypr"),
         ("screenshot_control_command", "desktop.screenshot"),
         ("kitty_control_command", "terminal.kitty"),
@@ -278,7 +228,7 @@ def test_route_preflight_reports_missing_broker_environment(
     }
 
 
-def test_route_preflight_reports_missing_queryable_lane(tmp_path: Path) -> None:
+def test_route_preflight_reports_missing_capture_lane(tmp_path: Path) -> None:
     inventory = tmp_path / "runtime-inventory.json"
     inventory.write_text(json.dumps({"captures": []}))
     command = make_owner_command(tmp_path)
@@ -287,7 +237,6 @@ def test_route_preflight_reports_missing_queryable_lane(tmp_path: Path) -> None:
         projects={},
         runtime_inventory=inventory,
         observe_command=command,
-        capture_command=command,
         hypr_control_command=command,
         screenshot_control_command=command,
         kitty_control_command=command,
@@ -297,8 +246,8 @@ def test_route_preflight_reports_missing_queryable_lane(tmp_path: Path) -> None:
     result = GatewayRoutePreflight(config).run()
 
     routes = {route["route"]: route for route in result["routes"]}
-    assert routes["capture.query"] == {
-        "route": "capture.query",
+    assert routes["capture.roots"] == {
+        "route": "capture.roots",
         "status": "unavailable",
-        "failure_class": "queryable_lane_unavailable",
+        "failure_class": "capture_lane_unavailable",
     }

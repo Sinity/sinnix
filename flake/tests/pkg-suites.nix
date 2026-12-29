@@ -125,9 +125,6 @@
       gatewayEnvironment = ''
         export SINNIX_GATEWAY_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-agent-gateway}/bin/sinnix-agent-gateway"
       '';
-      captureEnvironment = ''
-        export SINNIX_CAPTURE_TEST_EXECUTABLE="${sinnixScriptRegistry.packageSet.sinnix-capture}/bin/sinnix-capture"
-      '';
       polylogueEnvironment = ''
         export SINNIX_POLYLOGUE_TEST_EXECUTABLE="${
           inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue
@@ -142,7 +139,7 @@
             pkgs.util-linux
             sinnixScriptRegistry.packageSet.beads
           ];
-          testEnvironment = gatewayEnvironment + captureEnvironment + polylogueEnvironment;
+          testEnvironment = gatewayEnvironment + polylogueEnvironment;
         };
         machine-telemetry = {
           name = "machine-telemetry";
@@ -231,7 +228,6 @@
       gatewayRoot = ../../pkgs/sinnix-agent-gateway;
       gatewayFiles = files: lib.fileset.unions (map (file: gatewayRoot + "/${file}") files);
       productTests = [
-        "test_actions_activity.py"
         "test_actions_products.py"
         "test_actions_contexts.py"
         "test_actions_mcp_tools.py"
@@ -284,7 +280,6 @@
           pkgs.git
           sinnixScriptRegistry.packageSet.beads
         ];
-        testEnvironment = captureEnvironment;
       };
       gatewayIntegration = {
         products =
@@ -295,7 +290,6 @@
                 # Imported fixtures, collected by their own suites.
                 "test_actions_jobs.py"
                 "test_actions_machine.py"
-                "test_captures.py"
                 "test_contexts.py"
                 "test_mcp_broker.py"
                 "test_snapshot_retrieval.py"

@@ -199,12 +199,10 @@ mkServiceModule {
           pkgs.systemd
           scriptPkgs.sinnix-runtime # sinnix-observe
           scriptPkgs.beads
-          scriptPkgs.sinnix-capture
         ]
         # Desktop adapters are managed out-of-store scripts. Their shebangs
         # and tools must see the same profiles as the graphical user session.
-        # Keep the explicit paths above: capture is not necessarily installed
-        # into either profile. AgentCTL tools come from the packaged wrapper.
+        # AgentCTL tools come from the packaged wrapper.
         + ":/run/current-system/sw/bin:/etc/profiles/per-user/${userName}/bin"
         + ":/home/${userName}/.local/bin";
     in

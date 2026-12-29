@@ -3,9 +3,7 @@
 Layout under ``{capture_root}/{lane}/``:
 
 - ``{lane}-{YYYYMMDD}.jsonl`` -- one daily-rotated file of full envelopes.
-- ``{lane}-index.jsonl`` -- sidecar index, one small ``{ts, seq, file}``
-  record per record, read by the query surface (query.py) so lane-delta
-  queries never have to scan the (potentially large) payload files.
+- ``{lane}-index.jsonl`` -- sidecar index, one small ``{ts, seq, file}`` entry per record.
 - ``{lane}.seq`` -- persisted monotonic sequence counter, guarded by
   ``{lane}.seq.lock`` so restarts don't reuse a seq number. Its first write
   publishes the name durably; each later batch appends and syncs one line,

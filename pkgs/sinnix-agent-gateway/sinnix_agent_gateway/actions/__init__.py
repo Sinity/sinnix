@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from ..action import Action, validate_actions
 from . import (
-    activity,
     agents,
     artifacts,
     audit,
@@ -41,7 +40,6 @@ ALL_ACTIONS: tuple[Action, ...] = validate_actions(
         *processes.ACTIONS,
         *mcp_tools.ACTIONS,
         *artifacts.ACTIONS,
-        *activity.ACTIONS,
         *products.ACTIONS,
         *audit.ACTIONS,
     ),

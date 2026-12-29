@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import stat
@@ -12,7 +13,14 @@ from tempfile import TemporaryDirectory
 from sinnix_lib.layout import capture_lane_path
 from sinnix_lib.lock import flock
 
-from .query import _valid_timestamp
+
+def _valid_timestamp(value) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _identity(info):

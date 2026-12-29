@@ -11,7 +11,6 @@ from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .query import query as query_lanes
 from .selection import capture_selection
 from .writer import CaptureWriter
 
@@ -151,12 +150,6 @@ def _cmd_import_clipse(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_query(args: argparse.Namespace) -> int:
-    results = query_lanes(args.capture_root, args.since, args.lanes)
-    print(json.dumps(results, sort_keys=True))
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sinnix-capture")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -253,22 +246,6 @@ def main(argv: list[str] | None = None) -> int:
         help="clipse image directory; unreferenced files are imported as orphans",
     )
     import_p.set_defaults(func=_cmd_import_clipse)
-
-    query_p = sub.add_parser("query", help="Per-lane record deltas since a timestamp")
-    query_p.add_argument("--capture-root", required=True, type=Path)
-    query_p.add_argument(
-        "--since",
-        type=float,
-        default=0.0,
-        help="Unix timestamp; records at or after this count toward records_since",
-    )
-    query_p.add_argument(
-        "--lane",
-        action="append",
-        dest="lanes",
-        help="Restrict to specific lane(s); default is every lane directory under capture-root",
-    )
-    query_p.set_defaults(func=_cmd_query)
 
     args = parser.parse_args(argv)
     return args.func(args)

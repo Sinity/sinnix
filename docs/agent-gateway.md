@@ -377,6 +377,12 @@ requested owner actually started.
 - **Machine.** `machine.snapshot` and `machine.query` delegate to
   `sinnix-observe`; the `machine.units.*` actions read systemd and the journal.
 
+For activity history, discover `sinex_read` with `mcp.tools` and call it through
+`mcp.call`. Sinex owns source coverage and the decision to omit clipboard
+content marked sensitive. A source excluded from Sinex has no history on
+this route. Capture freshness waits and route checks inspect file metadata
+only. They make no claim about the contents or completeness of a lane.
+
 ## Audit and events
 
 Every call, including reads, appends a receipt to a private SQLite ledger and

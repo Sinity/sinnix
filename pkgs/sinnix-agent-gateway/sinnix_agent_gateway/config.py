@@ -71,7 +71,6 @@ class GatewayConfig:
     kitty_control_command: str = "sinnix-kitty-control"
     chrome_control_command: str = "sinnix-chrome-control"
     mcp_broker_servers: dict[str, dict[str, Any]] = field(default_factory=dict)
-    capture_command: str = "sinnix-capture"
 
     @classmethod
     def load(cls, path: Path | None) -> "GatewayConfig":
@@ -301,7 +300,6 @@ class GatewayConfig:
                 "chromeControlCommand", "sinnix-chrome-control"
             ),
             mcp_broker_servers=normalized_broker_servers,
-            capture_command=raw.get("captureCommand", "sinnix-capture"),
         )
 
     def initialize_state(self) -> None:

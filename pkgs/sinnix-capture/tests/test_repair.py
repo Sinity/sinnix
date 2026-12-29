@@ -5,7 +5,6 @@ import tracemalloc
 from pathlib import Path
 
 import pytest
-from sinnix_capture.query import lane_delta
 from sinnix_capture.repair import repair_index
 from sinnix_capture.writer import CaptureWriter
 
@@ -47,7 +46,6 @@ def test_repair_preserves_every_line_payload_counter_and_preimage(tmp_path):
     )
     assert writer._record_path(100).read_bytes() == payload
     assert writer._seq_path.read_bytes() == counter
-    assert lane_delta(tmp_path, "lane")["records_since"] == 3
     result = repair(tmp_path, writer, writer._index_path.read_bytes())
     assert not result["changed"]
     assert writer._index_path.stat().st_ino == after.st_ino
@@ -181,8 +179,6 @@ def test_restore_verified_missing_record_without_changing_existing_data(tmp_path
         payload.read_bytes() == raw_before and writer._seq_path.read_bytes() == counter
     )
     assert Path(result["backup"]).read_bytes() == before
-    assert lane_delta(tmp_path, "lane")["records_since"] == 3
-    assert lane_delta(tmp_path, "lane")["gap_records"] == 0
 
 
 @pytest.mark.parametrize(

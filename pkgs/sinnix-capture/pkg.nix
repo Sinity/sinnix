@@ -21,7 +21,7 @@ python3Packages.buildPythonApplication {
   pythonImportsCheck = [ "sinnix_capture" ];
 
   meta = {
-    description = "Shared sinnix-capture-v1 JSONL envelope writer and sidecar-index query surface for capture lanes";
+    description = "Shared sinnix-capture-v1 JSONL envelope writer and sidecar index for capture lanes";
     mainProgram = "sinnix-capture";
     license = lib.licenses.mit;
   };

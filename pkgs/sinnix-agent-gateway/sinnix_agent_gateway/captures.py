@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -9,10 +8,6 @@ from typing import Any
 from sinnix_lib.layout import ACTIVITY_LANES, capture_lane_path
 
 from .config import GatewayConfig
-from .owner_execution import ExecutionProfile, OwnerExecution, OwnerRoute
-
-# Reading a lane validates the entire index, even when no rows match "since".
-CAPTURE_QUERY_TIMEOUT_SECONDS = 20
 
 
 class CaptureInventoryUnavailableError(RuntimeError):
@@ -40,16 +35,11 @@ class CaptureLane:
         return None
 
 
-def queryable_capture_lanes(runtime_inventory: Path) -> dict[str, CaptureLane]:
-    """Derive capture query contracts from every declared runtime lane.
+def capture_lanes(runtime_inventory: Path) -> dict[str, CaptureLane]:
+    """Resolve progress files using the declared paths and native layout.
 
-    The inventory is the capture authority.  Every valid declared path is
-    visible, including direct-file lanes that have no ``sinnix-capture``
-    reader.  Sidecar capability is discovered only to choose the established
-    reader, never to decide whether a runtime declaration exists.  Its native
-    identity and collection root follow the shared layout registry. Custom
-    lanes retain their basename identity, independently of globally unique
-    inventory display names such as ``peripherals-logitech``.
+    A direct file has its own timestamp. A directory only has a known
+    progress record when the shared layout resolves to the same lane.
     """
     try:
         inventory = json.loads(runtime_inventory.read_text())
@@ -86,8 +76,7 @@ def queryable_capture_lanes(runtime_inventory: Path) -> dict[str, CaptureLane]:
                 native_lane = identity
                 root = lane_path.parents[len(parts) - 1]
                 break
-        # A retired flat managed path cannot be read by the registry-aware
-        # owner. Never admit it only to query a different, empty directory.
+        # A retired flat path must not inherit another directory’s progress.
         matches_owner = capture_lane_path(root, native_lane) == lane_path
         index_path = lane_path / f"{native_lane}-index.jsonl"
         if matches_owner and index_path.is_file():
@@ -108,48 +97,22 @@ def queryable_capture_lanes(runtime_inventory: Path) -> dict[str, CaptureLane]:
 
 
 class CaptureService:
-    """Query declared native capture lanes without owning a lane registry."""
+    """Report lane freshness from metadata without reading capture contents."""
 
     def __init__(self, config: GatewayConfig):
         self.config = config
-        self.execution = OwnerExecution()
 
-    def _available_lanes(self) -> dict[str, CaptureLane]:
-        return queryable_capture_lanes(self.config.runtime_inventory)
-
-    def lanes_visible(self) -> dict[str, Any]:
-        """List the runtime-declared native lane contracts."""
-        lanes = self._available_lanes()
-        available = sorted(lanes)
-        return {
-            "lanes": [
-                {
-                    "name": name,
-                    "ref": f"sinnix://captures/{name}",
-                    "path": str(lanes[name].path),
-                    "native_contract": lanes[name].native_contract,
-                    **(
-                        {
-                            "capture_root": str(lanes[name].root),
-                            "native_lane": lanes[name].native_lane,
-                        }
-                        if lanes[name].root is not None
-                        else {}
-                    ),
-                }
-                for name in available
-            ],
-            "total_declared_lanes": len(available),
-        }
-
-    def lane(self, name: str) -> dict[str, Any]:
-        """Return one canonical lane's inventory-derived native contract."""
+    def _lane(self, name: str) -> CaptureLane:
         try:
-            lane = self._available_lanes()[name]
+            return capture_lanes(self.config.runtime_inventory)[name]
         except KeyError as exc:
             raise ValueError(
                 "capture lane is not declared by runtime inventory"
             ) from exc
+
+    def lane(self, name: str) -> dict[str, Any]:
+        """Return one canonical lane's inventory-derived native contract."""
+        lane = self._lane(name)
         return {
             "ref": f"sinnix://captures/{name}",
             "name": lane.name,
@@ -164,12 +127,7 @@ class CaptureService:
 
     def freshness(self, name: str) -> dict[str, Any]:
         """Return freshness from the lane's actual capture progress record."""
-        try:
-            lane = self._available_lanes()[name]
-        except KeyError as exc:
-            raise ValueError(
-                "capture lane is not declared by runtime inventory"
-            ) from exc
+        lane = self._lane(name)
         progress_path = lane.progress_path
         if progress_path is None:
             return {
@@ -194,116 +152,4 @@ class CaptureService:
             "mtime": mtime,
             "mtime_ns": stat.st_mtime_ns,
             "size": stat.st_size,
-        }
-
-    def query(
-        self, lanes: list[str] | None = None, since: float = 0.0, limit: int = 100
-    ) -> dict[str, Any]:
-        available = self._available_lanes()
-        if lanes is None:
-            effective_lanes = sorted(available)
-        else:
-            unknown = [lane for lane in lanes if lane not in available]
-            if unknown:
-                raise ValueError(
-                    f"capture lane(s) {unknown} are not declared by runtime inventory"
-                )
-            effective_lanes = lanes
-        if not effective_lanes:
-            return {"records": [], "lanes_queried": [], "truncated": False}
-
-        non_sidecar = [
-            name
-            for name in effective_lanes
-            if available[name].native_contract != "sinnix-capture-v1-sidecar"
-        ]
-        if non_sidecar:
-            return {
-                "available": False,
-                "failure_class": "native_contract_unavailable",
-                "reason": "selected runtime capture paths have no admitted query reader",
-                "lanes": non_sidecar,
-            }
-
-        lanes_by_root: dict[Path, list[CaptureLane]] = defaultdict(list)
-        for lane in effective_lanes:
-            contract = available[lane]
-            assert contract.root is not None and contract.native_lane is not None
-            lanes_by_root[contract.root].append(contract)
-
-        bounded_limit = max(0, min(limit, 1_000))
-        records: list[dict[str, Any]] = []
-        truncated = False
-        sorted_roots = sorted(lanes_by_root.items(), key=lambda item: str(item[0]))
-        for root, root_lanes in sorted_roots:
-            command = [
-                self.config.capture_command,
-                "query",
-                "--capture-root",
-                str(root),
-                "--since",
-                str(since),
-            ]
-            for lane in root_lanes:
-                assert lane.native_lane is not None
-                command += ["--lane", lane.native_lane]
-
-            result = self.execution.run(
-                command,
-                ExecutionProfile(
-                    route=OwnerRoute("capture-query"),
-                    timeout_seconds=CAPTURE_QUERY_TIMEOUT_SECONDS,
-                    max_stdout_bytes=self.config.max_result_bytes,
-                ),
-            )
-            if result.failure_class is not None:
-                failure_class = {
-                    "command_timeout": "collector_timeout",
-                    "command_unavailable:FileNotFoundError": "collector_unavailable",
-                }.get(result.failure_class, "collector_failed")
-                return {
-                    "available": False,
-                    "failure_class": failure_class,
-                    "reason": result.stderr_excerpt()
-                    or (
-                        "sinnix-capture query is unavailable"
-                        if failure_class == "collector_unavailable"
-                        else "sinnix-capture query failed"
-                    ),
-                    "command": list(result.command),
-                }
-
-            try:
-                payload = result.decode_json()
-            except json.JSONDecodeError:
-                return {
-                    "available": False,
-                    "failure_class": "unparseable_output",
-                    "reason": "sinnix-capture query did not return valid JSON",
-                }
-
-            root_records = (
-                payload.get("records", payload)
-                if isinstance(payload, dict)
-                else payload
-            )
-            if not isinstance(root_records, list):
-                return {
-                    "available": False,
-                    "failure_class": "unparseable_output",
-                    "reason": "sinnix-capture query did not return a record list",
-                }
-            for record in root_records:
-                if len(records) >= bounded_limit:
-                    truncated = True
-                    break
-                if isinstance(record, dict):
-                    records.append(record)
-            if truncated:
-                break
-
-        return {
-            "records": records,
-            "lanes_queried": effective_lanes,
-            "truncated": truncated,
         }

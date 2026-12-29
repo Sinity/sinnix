@@ -183,7 +183,7 @@ def build_registry() -> ResourceRegistry:
             "capture_lane",
             RefTemplate("capture_lane", "sinnix://captures/{lane}"),
             "captures",
-            ("summary", "query"),
+            ("summary",),
             True,
         ),
     )

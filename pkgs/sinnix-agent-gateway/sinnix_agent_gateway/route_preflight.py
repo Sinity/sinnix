@@ -4,9 +4,8 @@ import json
 from typing import Any, Callable
 
 from .captures import (
-    CAPTURE_QUERY_TIMEOUT_SECONDS,
     CaptureInventoryUnavailableError,
-    queryable_capture_lanes,
+    capture_lanes,
 )
 from .config import GatewayConfig
 from .owner_execution import (
@@ -88,84 +87,33 @@ class GatewayRoutePreflight:
 
     def _capture_probe(self) -> dict[str, Any]:
         try:
-            lanes = queryable_capture_lanes(self.config.runtime_inventory)
+            lanes = capture_lanes(self.config.runtime_inventory)
         except CaptureInventoryUnavailableError as error:
             return {
-                "route": "capture.query",
+                "route": "capture.roots",
                 "status": "unavailable",
                 "failure_class": "capture_inventory_unavailable",
                 "detail": str(error),
             }
         if not lanes:
             return {
-                "route": "capture.query",
+                "route": "capture.roots",
                 "status": "unavailable",
-                "failure_class": "queryable_lane_unavailable",
+                "failure_class": "capture_lane_unavailable",
             }
 
-        captures_by_root = {}
-        for lane in sorted(lanes):
-            capture = lanes[lane]
-            if (
-                capture.native_contract != "sinnix-capture-v1-sidecar"
-                or capture.root is None
-            ):
-                continue
-            captures_by_root.setdefault(capture.root, capture)
-
-        if not captures_by_root:
+        # Discover sidecars by metadata alone. Neither a route check nor a
+        # wait needs to read a capture payload or scan the index.
+        roots = sorted(
+            {str(lane.root) for lane in lanes.values() if lane.root is not None}
+        )
+        if not roots:
             return {
-                "route": "capture.query",
+                "route": "capture.roots",
                 "status": "unavailable",
                 "failure_class": "no_admitted_sidecar_lane",
             }
-
-        selected_captures = sorted(
-            captures_by_root.values(), key=lambda value: str(value.root)
-        )[:2]
-        probes = []
-        for capture in selected_captures:
-            assert capture.native_lane is not None
-            lane = capture.native_lane
-            probes.append(
-                self._probe(
-                    "capture.query",
-                    [
-                        self.config.capture_command,
-                        "query",
-                        "--capture-root",
-                        str(capture.root),
-                        "--since",
-                        "0",
-                        "--lane",
-                        lane,
-                    ],
-                    OwnerRoute("capture-query"),
-                    "json_lane_summary_list",
-                    ExecutionResult.decode_json,
-                    lambda value, lane=lane: (
-                        isinstance(value, list)
-                        and any(
-                            isinstance(record, dict) and record.get("lane") == lane
-                            for record in value
-                        )
-                    ),
-                    timeout_seconds=CAPTURE_QUERY_TIMEOUT_SECONDS,
-                )
-            )
-
-        if len(probes) == 1:
-            return probes[0]
-        return {
-            "route": "capture.query",
-            "status": (
-                "pass"
-                if all(probe["status"] == "pass" for probe in probes)
-                else "degraded"
-            ),
-            "probed_roots": [str(capture.root) for capture in selected_captures],
-            "probes": probes,
-        }
+        return {"route": "capture.roots", "status": "pass", "probed_roots": roots}
 
     def run(self) -> dict[str, Any]:
         routes = [
