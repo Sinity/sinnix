@@ -81,6 +81,8 @@ if [[ -n ${BEADS_ACTOR:-} ]]; then
   # An inherited git -c takes precedence over GIT_CONFIG_COUNT. Append
   # the owner at that same precedence, preserving other command settings.
   override=$(git rev-parse --sq-quote "user.email=$email")
-  export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:-}$override"
+  # --sq-quote prefixes its argument with a separator. Git rejects
+  # that space before the first setting.
+  export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }${override# }"
 fi
 exec "$BD_UPSTREAM" "${args[@]}" "$@"

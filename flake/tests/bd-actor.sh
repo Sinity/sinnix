@@ -55,7 +55,14 @@ done
 printf '#!%s\ngit config --get user.email\ngit config --get example.keep\n' "$(command -v bash)" >"$upstream"
 export GIT_CONFIG_GLOBAL="$upstream.config"
 trap 'rm -f "$upstream" "$GIT_CONFIG_GLOBAL"' EXIT
-git config --global user.email "o'neal@example.invalid"
+unset GIT_CONFIG_PARAMETERS
+git config --global user.email operator@example.invalid
+git config --global example.keep global
+test "$("$wrapper" init)" = "operator@example.invalid
+global"
 export GIT_CONFIG_PARAMETERS="'user.email'='fixture@example.invalid' 'example.keep'='yes'"
-test "$("$wrapper" create x)" = "o'neal@example.invalid
+test "$("$wrapper" create x)" = "operator@example.invalid
+yes"
+git config --global user.email "o'neal@example.invalid"
+test "$("$wrapper" show x)" = "o'neal@example.invalid
 yes"
