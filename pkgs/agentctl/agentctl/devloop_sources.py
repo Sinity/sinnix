@@ -9,9 +9,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
-import sqlite3
-import tempfile
 from contextlib import closing
 from pathlib import Path
 
@@ -66,104 +63,6 @@ def window(db, path, row):
         r"^(\w+_usec) (\d+)$", sinex.get("cpu.stat", ""), re.M
     ):
         metric(db, ident, "sinex." + name, int(value), "us")
-
-
-def record_line(db, path, row):
-    if path.name == "windows.jsonl":
-        window(db, path, row)
-    elif "metric" in row:
-        observe(db, path, row)
-    elif any(k in row for k in ("event", "run_id", "verify_run_id", "duration_ms")):
-        legacy(db, path, row)
-    else:
-        raise ValueError("unknown record")
-
-
-def legacy(db, path, row):
-    if "event" in row:
-        ident = put(
-            db,
-            "wrapper:"
-            + key(
-                [
-                    row["event"],
-                    row["started_at"],
-                    row["command"],
-                    row.get("duration_ms"),
-                ]
-            ),
-            "wrapper",
-            "sinex",
-            row.get("command"),
-            row.get("status"),
-            path,
-            started=stamp(row.get("started_at")),
-            seconds=row["duration_ms"] / 1000
-            if row.get("duration_ms") is not None
-            else None,
-            context=row.get("rebuild_trigger"),
-        )
-        for name, value in (row.get("stage_durations_ms") or {}).items():
-            metric(db, ident, name, value, "ms")
-        return
-    rid = row.get("run_id") or row.get("verify_run_id") or key(row)
-    status = (
-        row.get("semantic_status")
-        or row.get("status")
-        or (
-            "passed"
-            if row.get("exit_code") == 0
-            else "failed"
-            if row.get("exit_code") is not None
-            else None
-        )
-    )
-    seconds = row.get("duration_s", row.get("total_duration_s"))
-    task = "duration_ms" in row
-    if task and row.get("duration_ms") is not None:
-        seconds = row["duration_ms"] / 1000
-    # The durable receipt deliberately omits checkout paths. A local summary
-    # with the same run ID may supply one, regardless of import order.
-    previous = db.execute(
-        "select context from runs where id=?",
-        ("verify:" + rid,),
-    ).fetchone()
-    known = json.loads(previous[0] or "{}") if previous else {}
-    checkout = row.get("checkout_root") or row.get("cwd") or known.get("checkout")
-    ident = put(
-        db,
-        "verify:" + rid,
-        "verify",
-        "polylogue",
-        row.get("tier")
-        or row.get("command")
-        or (row.get("selection") or {}).get("selection_mode"),
-        status,
-        path,
-        seconds=seconds,
-        started=stamp(row.get("started_at")),
-        job=(row.get("agentctl") or {}).get("job_id")
-        or row.get("agentctl_job_id")
-        or row.get("job_id"),
-        revision=row.get("source_revision") or row.get("git_head"),
-        context=known
-        | {
-            k: row[k]
-            for k in (
-                "timestamp",
-                "diagnosis",
-                "git_dirty",
-                "selection",
-                "exit_code",
-                "pytest_count",
-                "verification_scope",
-            )
-            if k in row
-        }
-        | {"checkout": checkout},
-    )
-    for n, step in enumerate(row.get("steps") or []):
-        metric(db, ident, step["name"], step.get("duration_s"), position=n)
 
 
 def devkit(db, path):
@@ -244,106 +143,6 @@ def devkit(db, path):
         db.execute(
             "replace into sources values(?,?,?,?)", (str(path), "devkit2", last, None)
         )
-
-
-def old_sinex(db, path):
-    # Frozen checkout databases may contain their entire schema in the WAL.
-    with tempfile.TemporaryDirectory() as tmp:
-        wal = Path(str(path) + "-wal")
-        if wal.exists() and wal.stat().st_size:
-            target = Path(tmp) / path.name
-            shutil.copyfile(path, target)
-            shutil.copyfile(wal, str(target) + "-wal")
-            database = readonly(target)
-        else:
-            database = sqlite3.connect(path.as_uri() + "?immutable=1", uri=True)
-            database.row_factory = sqlite3.Row
-        with closing(database) as src:
-            src.execute("pragma trusted_schema=off")
-            tables = {
-                r[0]
-                for r in src.execute(
-                    "select name from sqlite_master where type='table'"
-                )
-            }
-            jobs = (
-                dict(
-                    src.execute(
-                        "select invocation_id,job_id from invocation_agentctl_provenance"
-                    )
-                )
-                if "invocation_agentctl_provenance" in tables
-                else {}
-            )
-            ids = {}
-            for r in src.execute("select * from invocations"):
-                ident = "xtask:" + key(
-                    [r["started_at"], r["cwd"], r["command"], r["args_json"]]
-                )
-                prior = db.execute(
-                    "select origin,status from runs where id=?", (ident,)
-                ).fetchone()
-                if (
-                    prior
-                    and prior[0] != str(path)
-                    and not (prior[1] == "running" and r["status"] != "running")
-                ):
-                    continue
-                ids[r["id"]] = put(
-                    db,
-                    ident,
-                    "xtask",
-                    "sinex",
-                    r["command"],
-                    r["status"],
-                    path,
-                    started=stamp(r["started_at"]),
-                    seconds=r["duration_secs"],
-                    revision=r["git_commit"],
-                    job=jobs.get(r["id"]),
-                    context={
-                        k: r[k]
-                        for k in r.keys()
-                        if k not in ("output", "stdout_content", "stderr_content")
-                        and r[k] is not None
-                    },
-                )
-            analysis.legacy_details(db, src, tables, ids)
-            for t in src.execute(
-                "select invocation_id,stage_name,duration_secs,id from stage_timings not indexed"
-            ):
-                if t[0] in ids:
-                    metric(db, ids[t[0]], t[1], t[2], position=t[3])
-            for t in src.execute(
-                "select invocation_id,package,test_name,status,duration_secs,attempt from test_results not indexed"
-            ):
-                if t[0] in ids:
-                    metric(
-                        db,
-                        ids[t[0]],
-                        "test:" + t[1] + ":" + t[2] + ":" + t[3],
-                        t[4],
-                        position=t[5],
-                    )
-            if "wrapper_events" in tables:
-                for r in src.execute("select * from wrapper_events"):
-                    legacy(
-                        db,
-                        path,
-                        {
-                            "event": r["event"],
-                            "started_at": r["started_at"],
-                            "status": r["status"],
-                            "command": r["command"],
-                            "duration_ms": None
-                            if r["duration_secs"] is None
-                            else round(r["duration_secs"] * 1000),
-                            "rebuild_trigger": {"reason": r["rebuild_reason"]},
-                            "stage_durations_ms": json.loads(
-                                r["stage_durations_json"] or "{}"
-                            ),
-                        },
-                    )
 
 
 def gate(db, ident, log):
@@ -753,31 +552,19 @@ def refresh(db, paths):
                 lambda r, path=path: agent(db, path.parent.parent, r, path),
                 version="jobs2/",
             )
-        elif path.name.endswith(".jsonl"):
-            lines(
-                db,
-                path,
-                lambda r, path=path: record_line(db, path, r),
-                version="verification2/"
-                if path.name.startswith(
-                    ("verify-history", "history.", "evidence.", "task-history")
-                )
-                else "",
-            )
+        elif path.suffix == ".jsonl":
+            reader = window if path.name == "windows.jsonl" else observe
+            lines(db, path, lambda r, path=path, reader=reader: reader(db, path, r))
         else:
             st = path.stat()
             wal = Path(str(path) + "-wal")
             identity = f"{st.st_ino}/{st.st_mtime_ns}/{wal.stat().st_mtime_ns if wal.exists() else 0}"
-            if path.name.endswith("xtask-history.db"):
-                identity = "legacy2/" + identity
             if db.execute(
                 "select 1 from sources where path=? and identity=?",
                 (str(path), identity),
             ).fetchone():
                 continue
-            if path.name.endswith("xtask-history.db"):
-                old_sinex(db, path)
-            elif path.suffix == ".sqlite" and path.parent.parent.name == "archive":
+            if path.suffix == ".sqlite" and path.parent.parent.name == "archive":
                 # Only scan the covering primary-key index. Never decompress
                 # environment, stdout, result or log members.
                 with closing(readonly(path)) as archive:

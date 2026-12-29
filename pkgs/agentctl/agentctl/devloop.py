@@ -405,12 +405,6 @@ def main(argv=None, prog="devloop"):
         paths = [*current(state), *args.paths]
         if args.files:
             paths.extend(map(Path, args.files.read_text().splitlines()))
-        receipts = Path(
-            os.environ.get("POLYLOGUE_VERIFICATION_EVIDENCE_PATH")
-            or state / "polylogue/verification/evidence.jsonl"
-        )
-        if receipts.is_file():
-            paths.append(receipts)
         with closing(sqlite3.connect(args.db, timeout=60)) as db:
             refresh(db, paths)
             if args.sessions:

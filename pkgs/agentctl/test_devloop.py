@@ -92,34 +92,6 @@ def test_tail_retry_and_retention_are_one_attempt_each(tmp_path, db):
     ]
 
 
-def test_an_old_wal_is_read_without_touching_the_source(tmp_path, db):
-    path = tmp_path / "xtask-history.db"
-    src = sqlite3.connect(path)
-    try:
-        src.executescript("""
-        pragma journal_mode=wal;
-        create table invocations(id,command,status,started_at,cwd,args_json,duration_secs,git_commit);
-        insert into invocations values(2,'build','failed',2,'workspace','[]',1.25,'abc');
-        create table stage_timings(id,invocation_id,stage_name,duration_secs);
-        insert into stage_timings values(3,2,'build',1);
-        create table test_results(invocation_id,package,test_name,status,duration_secs,attempt);
-        insert into test_results values(2,'lib','read','failed',0.2,1);
-        """)
-        before = {p: p.read_bytes() for p in tmp_path.glob("xtask*")}
-        readers.refresh(db, [path])
-        assert all(p.read_bytes() == v for p, v in before.items())
-        assert tuple(
-            db.execute("select revision,status,seconds from runs").fetchone()
-        ) == ("abc", "failed", 1.25)
-        assert tuple(
-            db.execute(
-                "select value,position from metrics where name='test:lib:read:failed'"
-            ).fetchone()
-        ) == (0.2, 1)
-    finally:
-        src.close()
-
-
 def test_devkit_running_rows_are_revisited_and_filtered_tests_excluded(tmp_path, db):
     path = tmp_path / "runs.db"
     src = sqlite3.connect(path)
@@ -543,14 +515,23 @@ def test_all_checkouts_and_exact_links_hide_paths_and_preserve_missing_evidence(
 
     from agentctl import devloop_analysis as a
 
-    local = tmp_path / "verify-history.jsonl"
-    durable = tmp_path / "evidence.jsonl"
-    write(local, {"run_id": "old", "checkout_root": "/private/old", "tier": "quick"})
-    write(
-        durable,
-        {"run_id": "old", "agentctl": {"job_id": "j"}, "semantic_status": "passed"},
-        {"run_id": "missing", "agentctl": {"job_id": "unresolved"}},
-    )
+    # Previously indexed verification runs retain their original job links.
+    for run, job, checkout in (
+        ("old", "j", "/private/old"),
+        ("missing", "unresolved", None),
+    ):
+        store.put(
+            db,
+            "verify:" + run,
+            "verify",
+            "polylogue",
+            "quick",
+            "passed",
+            "fixture",
+            job=job,
+            context={"checkout": checkout},
+        )
+    db.commit()
     events = tmp_path / "events.jsonl"
     write(
         events,
@@ -572,7 +553,7 @@ def test_all_checkouts_and_exact_links_hide_paths_and_preserve_missing_evidence(
     src.close()
     original = archive.read_bytes()
     for _ in range(2):
-        readers.refresh(db, [local, durable, events, archive])
+        readers.refresh(db, [events, archive])
     assert archive.read_bytes() == original
     assert db.execute("select count(*) from archive_jobs").fetchone()[0] == 1
     for i, project in enumerate(("polylogue", "polylogue", "sinex")):

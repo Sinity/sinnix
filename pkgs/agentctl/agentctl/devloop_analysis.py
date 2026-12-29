@@ -67,29 +67,6 @@ def devkit_details(db, src, tables, number, ident):
         )
 
 
-def legacy_details(db, src, tables, ids):
-    if not ids:
-        return
-    if "build_diagnostics" in tables:
-        db.executemany(
-            "delete from diagnostics where run=?", ((i,) for i in ids.values())
-        )
-        for n, *r in src.execute(
-            "select invocation_id,level,code,package,file_path,line,message from build_diagnostics not indexed"
-        ):
-            if n in ids:
-                diagnostic(db, ids[n], *r)
-    if "invocation_eta_samples" in tables:
-        for n, pos, phase, duration, at in src.execute(
-            "select invocation_id,id,phase,duration_secs,sampled_at from invocation_eta_samples not indexed"
-        ):
-            if n in ids and duration is not None:
-                db.execute(
-                    "replace into eta_samples values(?,?,?,?,unixepoch(?,'subsec'))",
-                    (ids[n], pos, phase, duration, at),
-                )
-
-
 def context(row):
     data = json.loads(row["context"] or "{}")
     return data if isinstance(data, dict) else {}

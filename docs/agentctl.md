@@ -1047,12 +1047,10 @@ failed run or a timed-out prefix cannot establish completed throughput.
 ### Additional inputs
 
 Append paths to `refresh` or use `refresh --files FILE` with one absolute
-path per line. Supply historical Polylogue task, verification and evidence
-JSONL in that order. Run IDs reconcile overlapping receipts. For frozen
-Sinex xtask-history.db files keep each WAL adjacent. The reader copies
-nonempty WAL pairs to temporary storage. It identifies copied invocations
-by start time, checkout, command and arguments. Only use this adapter on
-retired databases. Pass current devkit history through its live read API.
+path per line. Refresh reads current devkit runs, AgentCTL jobs, adoption
+receipts and traces. Previously indexed verification, wrapper and xtask
+history remains searchable. A fresh index needs the saved rows to include
+that history.
 
 Benchmark inputs include Polylogue result JSON, Sinex metrics.json with
 its environment.json sibling, observations.jsonl, windows.jsonl,
