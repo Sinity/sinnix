@@ -9,7 +9,25 @@ printf '#!%s\nprintf "%%s|%%s\\n" "${BEADS_ACTOR:-}" "$*"\n' "$(command -v bash)
 chmod +x "$upstream"
 export BD_UPSTREAM="$upstream"
 unset AGENTCTL_JOB_ID SINNIX_OWNER CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID SINNIX_AGENT_SCOPE BEADS_ACTOR
-exec </dev/null
+# Use a real terminal on stderr alone, even in a headless build.
+python3 - "$wrapper" <<'PYTHON'
+import os
+import subprocess
+import sys
+
+master, terminal = os.openpty()
+for env_actor, args, expected in (
+    ("", [], f"operator:{os.getuid()}"),
+    ("named", [], "named"),
+    ("", ["--actor", "named"], "named"),
+    ("", ["--readonly=false"], f"operator:{os.getuid()}"),
+):
+    cmd = [sys.argv[1], *args, "create", "X", "--stdin"]
+    output = subprocess.check_output(cmd, input=b"notes", stderr=terminal,
+                                     env={**os.environ, "BEADS_ACTOR": env_actor})
+    assert output.decode().startswith(expected + "|"), output
+PYTHON
+exec </dev/null 2>&1
 
 test "$(CLAUDE_CODE_SESSION_ID=s1 "$wrapper" close x)" = 'claude:s1|close x'
 test "$(CODEX_THREAD_ID=t1 "$wrapper" create x)" = 'codex:t1|create x'

@@ -2,6 +2,9 @@
 # session that submitted it. Managed owners keep their claim name across
 # sessions. Standalone services declare their actor in the unit.
 set -euo pipefail
+# Piped notes and here-documents leave only stderr on the terminal.
+interactive=false
+if [[ -t 0 || -t 2 ]]; then interactive=true; fi
 actor=""
 if [[ -n ${AGENTCTL_JOB_ID:-} ]]; then
   actor="agentctl:$AGENTCTL_JOB_ID"
@@ -13,7 +16,7 @@ elif [[ -n ${CODEX_THREAD_ID:-} ]]; then
   actor="codex:$CODEX_THREAD_ID"
 elif [[ -n ${SINNIX_AGENT_SCOPE:-} ]]; then
   actor="scope:$SINNIX_AGENT_SCOPE"
-elif [[ -n ${BEADS_ACTOR:-} && (-t 0 || $(</proc/self/cgroup) == */"$BEADS_ACTOR.service") ]]; then
+elif [[ -n ${BEADS_ACTOR:-} && ($interactive == true || $(</proc/self/cgroup) == */"$BEADS_ACTOR.service") ]]; then
   actor=$BEADS_ACTOR
 fi
 unset BEADS_ACTOR
@@ -41,14 +44,14 @@ while (($#)); do
     else
       named=${1#--actor=}
     fi
-    if [[ -z $named || (-n $actor && $actor != "$named") || (-z $actor && ! -t 0) ]]; then
+    if [[ -z $named || (-n $actor && $actor != "$named") || (-z $actor && $interactive == false) ]]; then
       echo "bd: actor must match the launch identity" >&2
       exit 64
     fi
     actor=$named
     ;;
   --readonly=*)
-    if [[ -z $actor && ! -t 0 && $1 != --readonly=true ]]; then
+    if [[ -z $actor && $interactive == false && $1 != --readonly=true ]]; then
       echo "bd: noninteractive writes need a launch identity" >&2
       exit 64
     fi
@@ -63,7 +66,7 @@ if [[ -n $directory ]]; then
 fi
 if [[ -n $actor ]]; then
   export BEADS_ACTOR="$actor"
-elif [[ -t 0 ]]; then
+elif $interactive; then
   export BEADS_ACTOR="operator:$UID"
 else
   # Let bd classify writes, including claim flags on otherwise read-only verbs.
