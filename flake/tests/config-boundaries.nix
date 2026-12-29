@@ -136,16 +136,15 @@ in
           test "$SINNIX_PRIVATE_FACTS" = "$PWD/facts" || exit 1
           echo "$*"
         '';
-      deploy =
-        (
-          (import ../deploy.nix {
-            inputs = {
-              nixos-anywhere.packages.${system}.nixos-anywhere = deployStub "nixos-anywhere";
-              colmena.packages.${system}.colmena = deployStub "colmena";
-            };
-          }).perSystem
-            { inherit system pkgs; }
-        ).packages;
+      deployment = import ../deploy.nix {
+        inputs = {
+          nixos-anywhere.packages.${system}.nixos-anywhere = deployStub "nixos-anywhere";
+          colmena.packages.${system}.colmena = deployStub "colmena";
+          # Inspect exactly the nodes passed to Colmena on a bare apply.
+          colmena.lib.makeHive = hive: builtins.attrNames (removeAttrs hive [ "meta" ]);
+        };
+      };
+      deploy = (deployment.perSystem { inherit system pkgs; }).packages;
       # Everything a login shell or the user manager starts from: no secret
       # file may be read into it (modules/lib/secret-wrapper.nix is the route).
       loginEnvironmentSources =
@@ -505,6 +504,8 @@ in
         touch manifest
         "$deploy" root@fixture && exit 1 || test "$?" = 66
         touch facts
+        test ${lib.escapeShellArg (builtins.toJSON deployment.flake.colmenaHive)} = '["sinnix-ethereal"]'
+        test "$("$apply")" = "apply --impure"
         test "$("$apply" --on sinnix-ethereal)" = "apply --impure --on sinnix-ethereal"
         test "$("$deploy" root@fixture)" = "--option pure-eval false --option eval-cache false --flake .#sinnix-ethereal --target-host root@fixture"
         touch "$out"

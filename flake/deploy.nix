@@ -6,9 +6,9 @@
 #     sinnix-ethereal from the default Hetzner image into a real NixOS
 #     install (partitions via disko, transfers system closure over SSH).
 #
-#   colmena        — steady-state declarative deploys. Reads
-#     `colmenaHive` and pushes per-host nixosConfigurations to their
-#     deployment targets. Tags map to the per-host names.
+#   colmena        — steady-state deployment of Ethereal. Prime must go
+#     through the local activation and format guards, even on an unfiltered
+#     apply, so it has no node in the hive.
 #
 # Exposed convenience scripts (run via `nix run .#<name>`):
 #
@@ -36,18 +36,6 @@ in
         system = "x86_64-linux";
       };
       specialArgs = hostContext.specialArgs;
-    };
-
-    sinnix-prime = {
-      deployment = {
-        targetHost = "sinnix-prime";
-        targetUser = "root";
-        tags = [
-          "workstation"
-          "primary"
-        ];
-      };
-      imports = hostContext.hosts.sinnix-prime;
     };
 
     sinnix-ethereal = {

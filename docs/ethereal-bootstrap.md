@@ -54,9 +54,9 @@ address.
 nix run .#apply-all -- --on sinnix-ethereal
 ```
 
-Running `apply-all` without a host selector targets the configured fleet. Use
-the selector for ordinary single-host work so an unrelated workstation change
-is not applied accidentally.
+Ethereal is the only Colmena node. Omitting the selector still targets only
+Ethereal. Use the local `switch`, `boot` or `test-system` commands on Prime so
+its activation and format guards run.
 
 ## Failure recovery
 
