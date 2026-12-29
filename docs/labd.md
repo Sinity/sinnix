@@ -128,8 +128,11 @@ upgrade, daemon, backups and restore checks, the development snapshot and
 the nightly Borg coordinator, including their timers. Producers keep spooling.
 Switch, test-system and boot refuse before the live schema probe. A direct
 Sinex lab or rollback snapshot also refuses before reading PostgreSQL.
-Remove the file and start the stopped services and timers when ready. Removing
-it alone does not start skipped units.
+Removing the file starts nothing. Then start `postgresql`, `sinex-nats` and
+`sinexd`, and the timers `sinex-backup`, `sinex-backup-restore-check`,
+`btrbk-development` and `borgbackup-drain-coordinator`. Start the
+coordinator's service once by hand if a night was skipped. If the state volume
+is absent, the nightly backup of the other drives still runs.
 
 Run `labd root` to locate the read-only cuts. A btrfs snapshot stays on the
 filesystem of its source, so a part taken from another volume lies there, in

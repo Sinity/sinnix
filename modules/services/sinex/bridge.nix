@@ -56,12 +56,23 @@ let
     ConditionPathExists = "!${root}/maintenance-hold";
   };
   # Nightly starts the development cut even when its own timer is stopped.
-  cutJobs = lib.genAttrs [ "btrbk-development" "borgbackup-drain-coordinator" ] (
-    _:
-    lib.mkIf (config.sinnix.backup.enable && config.sinnix.backup.sinexState != null) {
-      unitConfig = hold;
-    }
-  );
+  # It also backs up other drives, so it waits for the state mount but runs
+  # without it.
+  cutJobs =
+    lib.mapAttrs
+      (
+        _: unitConfig:
+        lib.mkIf (config.sinnix.backup.enable && config.sinnix.backup.sinexState != null) {
+          inherit unitConfig;
+        }
+      )
+      {
+        btrbk-development = hold;
+        borgbackup-drain-coordinator = {
+          WantsMountsFor = hold.RequiresMountsFor;
+          inherit (hold) ConditionPathExists;
+        };
+      };
   restoreScratch = "${config.sinnix.paths.realmRoot}/tmp/sinex-restore-check";
   restic = config.sinnix.backup.restic;
   # Sinex's module declares these only when a backup repository is set.

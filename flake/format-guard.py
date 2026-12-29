@@ -197,7 +197,7 @@ def main(args):
         check(args[1], Path(args[2]), activate=False)
     elif len(args) == 2 and args[0] == "activate":
         if SINEX_HOLD.exists():
-            raise ValueError("Sinex maintenance hold")
+            raise ValueError(f"Sinex maintenance hold: {SINEX_HOLD} exists")
         for name in BINARIES:
             check(name, Path(args[1]) / "sw", activate=True)
     else:

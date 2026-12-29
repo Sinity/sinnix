@@ -332,7 +332,6 @@
             "sinex-backup"
             "sinex-backup-restore-check"
             "btrbk-development"
-            "borgbackup-drain-coordinator"
           ];
           services = scheduled ++ [
             "postgresql"
@@ -350,7 +349,17 @@
               text = host.systemd.units.${name}.text;
             in
             condition text && lib.hasInfix "RequiresMountsFor=/var/lib/sinex-current" text;
+          # The nightly run backs up other drives as well.
+          nightly =
+            unit:
+            let
+              text = host.systemd.units."borgbackup-drain-coordinator.${unit}".text;
+            in
+            condition text
+            && lib.hasInfix "WantsMountsFor=/var/lib/sinex-current" text
+            && !lib.hasInfix "RequiresMountsFor=/var/lib/sinex-current" text;
         in
+        assert nightly "service" && nightly "timer";
         assert lib.all (name: held "${name}.service") services;
         assert lib.all (name: held "${name}.timer") scheduled;
         assert !condition host.systemd.units."sinex-capture-journald.service".text;

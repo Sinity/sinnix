@@ -79,7 +79,10 @@ def parts_of(product, source, readonly):
 def cut(token, product, readonly=False, source=None, prefix=""):
     source = source or Path(CONFIG[product])
     if product == "sinex":
-        require(not (source / "maintenance-hold").exists(), "Sinex maintenance hold")
+        require(
+            not (source / "maintenance-hold").exists(),
+            f"Sinex maintenance hold: {source}/maintenance-hold exists",
+        )
         pg = source / "postgresql"
         require(not any((pg / "pg_tblspc").iterdir()), "external tablespaces")
         for name in ("pg_wal", "base", "global"):
