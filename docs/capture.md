@@ -14,9 +14,8 @@ session lifecycle. The shared renderer fixes privacy and restart policy; output 
 provenance, freshness and lifecycle belong in the typed fields.
 
 The shared output type also describes captures written without an owning
-unit. Audio's cooperating units, netflow's system-manager privilege boundary,
-and terminal/hotkey producers retain their explicit owners and use the same
-runtime output contract. They are not forced into a single user service.
+unit. The cooperating audio units and the terminal and hotkey producers
+retain their explicit owners and use the same runtime output contract.
 
 Changing a declaration changes orchestration and observations, not stored
 capture envelopes or historical data. Verify the evaluated unit and output

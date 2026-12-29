@@ -137,8 +137,6 @@
     # AORUS FO48U DDC/CI sensor poll: power state, brightness/contrast drift,
     # input source.
     capture-monitor.enable = true;
-    # L0 network flow metadata via kernel conntrack events: 5-tuple +
-    # byte/packet counters, no packet capture, no TLS interception.
     # The phone's system log, pulled over adb because READ_LOGS is not a
     # permission a sideloaded app can hold. Everything else the phone produces
     # it pushes itself -- see docs/phone.md.

@@ -36,8 +36,7 @@ let
   compressedCaptureDirs = [
     config.sinnix.paths.capturePaths.asciinema
     "${config.sinnix.paths.machineRoot}/syslog"
-  ]
-  ++ lib.optional config.sinnix.services.capture-netflow.enable "${config.sinnix.paths.machineRoot}/netflow";
+  ];
   mkScrubService = name: fs: {
     description = "Night-window btrfs scrub of ${fs.mountpoint}";
     unitConfig.RequiresMountsFor = [ fs.mountpoint ];

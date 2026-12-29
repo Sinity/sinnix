@@ -16,7 +16,6 @@
             sinnix.services.capture-kitty-scrollback.enable = true;
             sinnix.services.capture-mpris.enable = true;
             sinnix.services.capture-audio.enable = true;
-            sinnix.services.capture-netflow.enable = true;
             sinnix.services.capture-xiaomi-cloud.enable = true;
             sinnix.services.capture-xiaomi-cloud.intervalSec = 3600;
             sinnix.services.capture-monitor.enable = true;
@@ -138,10 +137,6 @@
             message = "Health witness writers must create owner-only output.";
           }
           {
-            assertion = config.systemd.services.sinnix-capture-netflow.serviceConfig.UMask == "0077";
-            message = "System capture writers must create owner-only output.";
-          }
-          {
             assertion =
               config.systemd.user.services.sinnix-capture-kitty-scrollback.serviceConfig.UMask == "0077";
             message = "Poll captures must create owner-only output.";
@@ -181,7 +176,6 @@
                   config.sinnix.paths.capturePaths.audio-topology
                   config.sinnix.paths.capturePaths.audio-index
                   config.sinnix.paths.capturePaths.transcripts
-                  "${config.sinnix.paths.machineRoot}/netflow"
                   config.sinnix.paths.healthRoot
                   config.sinnix.paths.documentsRoot
                   "${config.sinnix.paths.realmRoot}/account"
