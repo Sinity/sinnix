@@ -36,6 +36,7 @@ from . import (
     claude_copies,
     claude_teleport,
     cloud_archive,
+    cloud_client,
     cloud_export,
     cloud_progress,
     cloud_receipts,
@@ -206,6 +207,7 @@ class Capture:
         self.problems: list[dict[str, Any]] = []
         self.notices: list[str] = []
         self.lines = 0
+        self.counted = 0
         self.saved = time.monotonic()
         rows, unreadable = cloud_receipts.sessions(config)
         for one in unreadable:
@@ -483,10 +485,39 @@ class Capture:
             return [log] if log else [], []
 
         mark = record["client"]["ended_at"] if ended else _stamp(self.now)
-        done = self.take(key, session, (), read, [record["launcher"], mark])
-        if done and ended and not self.dry and path.exists():
+        if not self.take(key, session, (), read, [record["launcher"], mark]):
+            return
+        if ended:
+            try:
+                self.count(session, record)
+            except (AgentError, OSError, ValueError) as error:
+                self.problem("receipts", "counters_not_added", str(error))
+        if ended and not self.dry and path.exists():
             self.save()  # first, or nobody would know of it any more
             path.unlink()
+
+    def count(self, session: Name, record: Session) -> None:
+        """Give a receipt without token counters what the events of its turn say.
+
+        It has none if it is older than that field.
+        """
+        item, usage, gap = self.items[f"turn:{record['id']}"], None, None
+        if record.get("usage") or record.get("usage_gap") or item.get("counted"):
+            return
+        for method in (codex_streams.METHOD, codex_streams.FROM_OUTPUT):
+            for log in self.stored(session, method):
+                if f"sha256:{log.digest}" in item["digests"]:
+                    turn = codex_streams.read(log.content.bytes().splitlines())
+                    version = record.get("client_version")
+                    usage, gap = cloud_client.usage(turn.reports, version)
+        if usage or gap:
+            found = {"usage": usage, "usage_gap": gap}
+            if not self.dry and not cloud_receipts.update(
+                self.config, record["id"], lambda one: one.update(found)
+            ):
+                return  # its launcher is writing it
+            self.counted += usage is not None
+        item["counted"] = True
 
     def exports(self) -> None:
         if folder := self.paths.codex_exports:
@@ -943,6 +974,7 @@ def _report(
         "out_of_time": late,
         "waiting": 0 if capture.dry else len(left),
         "lines": capture.lines,
+        "counted": capture.counted,
         "new": dict(sum(news.values(), Counter())),
         "totals": cloud_progress.totals((one["log"] for one in rows), capture.progress),
         "sessions": rows,
@@ -1018,6 +1050,10 @@ def _text(done: dict[str, Any], out: Any) -> str:
         parts.append(_inventory(done, out))
     news = ", ".join(f"{method} {count}" for method, count in done["new"].items())
     parts.append(f"{words}: {news or 'nothing'}")
+    if done["counted"]:
+        verb = "would get" if done["dry_run"] else "got"
+        text = "the token counters that the events of their turn hold"
+        parts.append(f"{done['counted']} receipts {verb} {text}")
     text = cloud_progress.totals_text(done["totals"], parse_stamp(done["as_of"]))
     parts.append(f"{len(done['sessions'])} sessions with receipts, {text}")
     if done["without_receipt"]:

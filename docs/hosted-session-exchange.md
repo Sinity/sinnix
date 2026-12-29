@@ -109,13 +109,15 @@ What AgentCTL writes for each client:
 | -------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------- |
 | `codex exec --cloud --json` 0.180.0 or later | `turn`    | Cached and cache write input are separate parts of `input_tokens`. Reasoning is part of `output_tokens` |
 | The same, older or of unknown version        | `unknown` | The same                                                                                                |
-| `claude`                                     | No usage  | Its cloud commands report no counters                                                                   |
+| `claude`                                     | No usage  | Its cloud commands report no counters. A [copy](#copies-of-a-claude-session) has those of each answer   |
 
 Codex adds up the tokens of one turn, starts again at zero for the next, and
 reports zeros if it received no count ([SDK types][codex-sdk]). The parts of
 the input follow [OpenAI's own calculation][openai-cache]. If one message led
 to several turns, their counters are added up. If only some of them had
-counters, the last ones are kept with the scope `unknown`.
+counters, the last ones are kept with the scope `unknown`. A turn from before
+AgentCTL kept counters gets them later, if its events were kept. That gives its
+line a higher revision.
 
 [codex-sdk]: https://www.npmjs.com/package/@openai/codex-sdk
 [openai-cache]: https://developers.openai.com/api/docs/guides/prompt-caching
@@ -298,7 +300,8 @@ position. An early log can hold what a later one lost.
   first. Look for the history of a tool file by its `base_digest`.
 - The events of a turn have numbers of their own, such as `item_0`, and no ID of the
   turn. The confirmed message with the same `turn_id` leads to the turn of the history
-  that holds its text.
+  that holds its text. The counters in `turn.completed` are the same measurement as
+  the `usage` of this turn in the line, so count them once.
 - In Claude the `uuid` of a record names it in every copy, and copies of one session
   complement each other. An answer can be spread over several records with the same
   `message.id` and the same counters, which count once.

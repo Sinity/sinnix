@@ -25,7 +25,7 @@ from agentctl import (
 from agentctl.config import ConfigError, load_config
 from sinnix_lib.lock import flock
 from test_cloud import CREATED, cloud, submit
-from test_cloud_follow import COMPLETED, QUEUED, SESSION, STARTED, codex
+from test_cloud_follow import COMPLETED, QUEUED, SESSION, STARTED, USAGE, codex
 from test_codex_history import ENTRIES, SEARCH, call, history, line, opaque, record
 
 checkout, client = test_cloud.checkout, test_cloud.client
@@ -780,6 +780,80 @@ def test_a_text_that_nobody_has_is_a_gap(client, host, capsys, config) -> None:
     _, done = capture(capsys)
     (session,) = done["without_receipt"]
     assert (session["new"], session["gaps"]) == ({"agentctl-submissions": 1}, [])
+
+
+NO_COUNT = dict.fromkeys(USAGE, 0)
+
+
+def aged(config, row: dict[str, Any], *without: str) -> Path:
+    """The receipt as an earlier AgentCTL wrote it, which had no such fields."""
+    path = cloud_receipts.directory(config) / f"{row['id']}.json"
+    record = json.loads(path.read_text())
+    for name in ("usage", "usage_gap", *without):
+        del record[name]
+    path.write_text(json.dumps(record))
+    return path
+
+
+def test_an_older_receipt_gets_the_counters_of_its_turn(
+    client, host, capsys, config
+) -> None:
+    row = launched(client, capsys)
+    path = aged(config, row)
+    assert cloud("ack", row["id"], "--json") == 0
+    capsys.readouterr()
+    before = path.read_bytes()
+    # A dry run finds them and leaves the receipt alone.
+    assert capture(capsys, "--dry-run")[1]["counted"] == 1
+    assert path.read_bytes() == before
+    _, done = capture(capsys)
+    assert (done["counted"], done["lines"]) == (1, 1)
+    record = json.loads(path.read_text())
+    assert (record["usage"], record["usage_gap"]) == (row["usage"], None)
+    (line,) = [one.read_text() for one in host.sessions.rglob("*.jsonl")]
+    (turn,) = json.loads(line)["turns"]
+    assert turn["usage"] == row["usage"] and "usage" not in turn["gaps"]
+    # They say nothing new of the session, and nobody asks for them again.
+    assert cloud("show", row["id"], "--json") == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["attention"]["reason"] == "acknowledged"
+    before = path.read_bytes()
+    _, done = capture(capsys, "--all")
+    assert (done["counted"], done["lines"], path.read_bytes()) == (0, 0, before)
+
+
+@pytest.mark.parametrize(
+    "events, scope, gap",
+    [
+        ([STARTED, COMPLETED], "unknown", None),  # an unknown version
+        ([STARTED, COMPLETED | {"usage": NO_COUNT}], None, "zero_placeholder"),
+        ([STARTED], None, None),  # the client broke off
+    ],
+)
+def test_what_an_older_turn_does_not_say_stays_unknown(
+    client, host, capsys, config, events, scope, gap
+) -> None:
+    row = launched(client, capsys, A, *events)
+    path = aged(config, row, "client_version")
+    before = path.read_bytes()
+    _, done = capture(capsys)
+    assert done["counted"] == (1 if scope else 0)
+    record = json.loads(path.read_text())
+    if scope or gap:
+        usage = record["usage"]
+        assert (usage and usage["scope"], record["usage_gap"]) == (scope, gap)
+    else:
+        assert path.read_bytes() == before
+    assert capture(capsys)[1]["counted"] == 0
+
+
+def test_a_receipt_in_use_gets_its_counters_later(client, host, capsys, config) -> None:
+    row = launched(client, capsys)
+    path = aged(config, row)
+    with cloud_receipts.exclusive(config, row["id"]):
+        assert capture(capsys)[1]["counted"] == 0
+    assert "usage" not in json.loads(path.read_text())
+    assert capture(capsys)[1]["counted"] == 1
 
 
 def spoken(number: int, text: str) -> dict[str, Any]:

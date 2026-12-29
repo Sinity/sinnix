@@ -251,7 +251,8 @@ its own and is never shown as captured. Showing this contacts nobody.
 
 The first run also looks for what older sessions left: the text of a task in the
 input of the job that sent it, and the events of a turn in the job's output. A text
-counts only if it gives the digest in the receipt.
+counts only if it gives the digest in the receipt. A receipt from before AgentCTL
+kept token counters gets those that the events of its turn hold.
 
 A copy belongs to a session only if one of its records is marked `remoteSourced`
 and holds that session's address. A copy that names none or two is kept in
