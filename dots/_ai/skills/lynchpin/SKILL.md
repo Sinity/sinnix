@@ -29,8 +29,11 @@ descriptor first.
 
 Promotion is atomic and generation-coherent. Full promotion rebuilds all
 history; incremental promotion uses current canonical products and freshness
-logic. The daily timer runs only the bounded browser-history capture; every
-other product refreshes when a reader asks for it.
+logic. The daily timer runs only the bounded browser-history capture.
+
+Queries read retained products without refreshing them. Check the age in
+the reply. If it is too old for the question, verify the suggested refresh
+command against the descriptor, run it and query again.
 
 ## Boundaries
 

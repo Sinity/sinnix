@@ -1,13 +1,6 @@
 { lib }:
 let
   pruneAttrs = lib.filterAttrs (_: value: value != null && value != [ ] && value != { });
-  readActions =
-    tool: actions:
-    map (action: {
-      inherit tool;
-      arguments = { inherit action; };
-    }) actions;
-
   # Every server describes itself in one line: pi lists that description in
   # its system prompt and ranks tool searches by it.
   undescribed = lib.attrNames (
@@ -69,29 +62,14 @@ let
       # Analyses run for minutes.
       callTimeoutSeconds = 300;
       command = "mcp-lynchpin";
-      # Mixed routers stay change at the tool grain. These action contracts are
-      # documented reads and are admitted through mcp.call without mcp.change.
-      # Lynchpin's `confidence` and `media` can start a refresh, so they are not here.
-      gatewayReadOnlyRoutes =
-        readActions "lynchpin_project" [
-          "campaign_evidence"
-          "campaign_progress"
-          "campaign_scope_delta"
-          "project_context"
-          "repos"
-          "files"
-          "commits"
-          "github"
-        ]
-        ++ readActions "lynchpin_evidence" [
-          "coverage"
-        ]
-        ++ readActions "lynchpin_personal" [
-          "phone"
-          "health"
-          "reports"
-        ]
-        ++ readActions "lynchpin_ops" [ "receipt" ];
+      # The query tools advertise readOnlyHint. Only the maintenance
+      # tool mixes a read with operations that change retained data.
+      gatewayReadOnlyRoutes = [
+        {
+          tool = "lynchpin_ops";
+          arguments.action = "receipt";
+        }
+      ];
       clients = [
         "codex"
         "claude"

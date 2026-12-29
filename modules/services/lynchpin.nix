@@ -7,7 +7,8 @@
 # mcp-registry.nix.
 #
 # A daily oneshot queues the bounded browser-history capture. pueue owns the
-# pool, logs and cancellation. Other Lynchpin products refresh on read.
+# pool, logs and cancellation. Queries report data age and the refresh
+# command without starting a refresh.
 #
 # Enable with:
 #   sinnix.services.lynchpin.enable = true;
@@ -36,12 +37,12 @@ mkServiceModule {
     };
 
     materializationTimer = {
-      enable = lib.mkEnableOption "daily substrate materialization timer";
+      enable = lib.mkEnableOption "daily browser-history capture timer";
 
       onCalendar = lib.mkOption {
         type = lib.types.str;
         default = "*-*-* 03:00:00";
-        description = "systemd OnCalendar expression for substrate materialization (daily by default).";
+        description = "systemd OnCalendar expression for browser-history capture.";
       };
 
       randomizedDelaySec = lib.mkOption {
@@ -82,13 +83,10 @@ mkServiceModule {
       # Each unit queues one bounded lynchpin operation. One table so a unit
       # cannot be scheduled without the surface that gives it failure
       # notification, resource placement, and a place in the health sweep.
-      # The keylog refresh timer is gone: its product is a cache every reader
-      # rebuilds on request (`agentctl job start lynchpin refresh_keylog`).
+      # Only browser history is scheduled. Run convergence explicitly
+      # when the retained evidence is too old for the question.
       materializeJobs = {
         lynchpin-materialize = {
-          # Only the browser-history capture still has a scheduled consumer;
-          # every other Lynchpin product refreshes when a reader asks for it.
-          # `converge` stays a declared on-demand operation.
           description = "Capture recent browser history for Lynchpin";
           operation = "capture_webhistory";
           # Covers the queue wait plus the operation's own 30 min budget.
