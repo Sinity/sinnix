@@ -19,55 +19,13 @@ in
       testLib = import ../test-lib.nix { inherit inputs lib; };
       inherit (testLib) evalTestSpec mkFeatureTest;
 
-      # Read the expectation from the declared pools, not from a list restated
-      # here: a new pool must fail this check until it is sampled.
-      poolsEvaluated = evalTestSpec system (mkFeatureTest {
-        name = "machine-telemetry-pools";
-        feature = "sinnix.services.machine-telemetry.enable";
-        assertions = _: [ ];
-      });
-      poolSliceNames = map (pool: "agent-ctl-${pool}") (
-        lib.attrNames poolsEvaluated.config.sinnix.services.agentctl.pools
-      );
-      userSliceRoot = "/user.slice/user-1000.slice/user@1000.service";
-      expectedPoolPath =
-        name:
-        "${userSliceRoot}/${
-          lib.concatStringsSep "/" (
-            lib.imap1 (
-              index: _: "${lib.concatStringsSep "-" (lib.take index (lib.splitString "-" name))}.slice"
-            ) (lib.splitString "-" name)
-          )
-        }";
-      expectedSpecs =
-        map (
-          name: "user.agentctl-pool-${lib.removePrefix "agent-ctl-" name}|user|${expectedPoolPath name}"
-        ) poolSliceNames
-        ++ [
-          "user.agent-budget|user|${userSliceRoot}/agent.slice"
-          "user.agent|user|${userSliceRoot}/agent.slice/agent-cli.slice"
-          "user.agenttool|user|${userSliceRoot}/agent.slice/agent-tool.slice"
-          "user.agentctl-work|user|${userSliceRoot}/agent.slice/agent-ctl.slice"
-          "user.app|user|${userSliceRoot}/app.slice"
-          "user.session|user|${userSliceRoot}/session.slice"
-          "user.desktop-shell|user|${userSliceRoot}/desktop.slice/desktop-shell.slice"
-        ];
-
-      spec = mkFeatureTest {
+      evaluated = evalTestSpec system (mkFeatureTest {
         name = "machine-telemetry-cgroups";
         feature = "sinnix.services.machine-telemetry.enable";
         extraModules = [ { sinnix.backup.enable = lib.mkForce false; } ];
-        assertions =
-          config:
-          let
-            rendered = toString config.systemd.services.machine-telemetry.serviceConfig.ExecStart;
-          in
-          map (want: {
-            assertion = lib.hasInfix want rendered;
-            message = "machine-telemetry must sample the cgroup spec ${want}; without it the slice cannot be sized from evidence";
-          }) expectedSpecs;
-      };
-      evaluated = evalTestSpec system spec;
+        assertions = _: [ ];
+      });
+      pools = lib.attrNames evaluated.config.sinnix.services.agentctl.pools;
       renderedExecStart = toString evaluated.config.systemd.services.machine-telemetry.serviceConfig.ExecStart;
       declaredUnitArgs = lib.concatStringsSep "," (
         map (
@@ -110,13 +68,6 @@ in
             cat > declared-units <<'EOF_UNITS'
             ${declaredUnitArgs}
             EOF_UNITS
-            ${lib.concatMapStringsSep "\n" (want: ''
-              grep -qF ${lib.escapeShellArg want} exec-start || {
-                echo "FAIL: machine-telemetry does not sample ${want}"
-                cat exec-start
-                exit 1
-              }
-            '') expectedSpecs}
             python3 - <<'PY'
             import shlex
             from pathlib import Path
@@ -127,13 +78,38 @@ in
             units = unit_args.split(",") if unit_args else []
             assert units == list(dict.fromkeys(declared_units)), (units, declared_units)
 
-            cgroup_args = args[args.index("--cgroups") + 1]
-            specs = cgroup_args.split(",")
-            labels = [spec.split("|", 1)[0] for spec in specs]
-            assert len(labels) == len(set(labels)), labels
-            assert "user.agentctl-work" in labels
-            # The queue daemon and the job wrappers are in app.slice.
-            assert "user.app" in labels
+            # Compare whole arguments, including scope and the parent of each
+            # slice. Substring matches would accept a path with an extra suffix.
+            root = Path("/user.slice/user-1000.slice/user@1000.service")
+            expected = {
+                "agent-budget": "agent.slice",
+                "agent": "agent-cli.slice",
+                "agenttool": "agent-tool.slice",
+                "agentctl-work": "agent-ctl.slice",
+                "app": "app.slice",
+                "background": "background.slice",
+                "desktop": "desktop.slice",
+                "session": "session.slice",
+                "desktop-shell": "desktop-shell.slice",
+            }
+            for pool in ${builtins.toJSON pools}:
+                expected[f"agentctl-pool-{pool}"] = f"agent-ctl-{pool}.slice"
+            groups = {}
+            for spec in args[args.index("--cgroups") + 1].split(","):
+                label, scope, path = spec.split("|")
+                assert scope == "user" and label not in groups, spec
+                groups[label] = Path(path)
+            assert groups["user.nix-build"] == root / "nix-build.slice"
+            for label, leaf in expected.items():
+                path = groups["user." + label]
+                assert path.name == leaf, (label, path)
+                while path != root:
+                    parent, _, _ = path.stem.rpartition("-")
+                    if not parent:
+                        assert path.parent == root, path
+                        break
+                    assert path.parent.name == parent + ".slice", path
+                    path = path.parent
             PY
             touch "$out"
           '';
