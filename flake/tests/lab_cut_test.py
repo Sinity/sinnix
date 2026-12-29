@@ -18,6 +18,13 @@ with tempfile.TemporaryDirectory() as directory:
     sys.argv = [script, config]
     with patch.object(pwd, "getpwnam"), patch.dict("os.environ"):
         lab = runpy.run_path(script)
+    (root / "maintenance-hold").touch()
+    try:
+        lab["cut"]("cut-held", "sinex", source=root)
+    except ValueError as error:
+        assert "maintenance hold" in str(error)
+    else:
+        raise AssertionError("cut allowed during Sinex maintenance")
     rotate = lab["rotate"]
     completed = lab["completed"]
     assert not completed("VERDICT PASS rehearse-upgrade 1s\ninterrupted")

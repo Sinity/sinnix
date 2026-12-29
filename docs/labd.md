@@ -121,6 +121,16 @@ switch and over a read-only connection to the live database, whether it would
 start on it (`sinexd admin schema`): its declarations can differ under the
 same number.
 
+For Sinex maintenance, create `/var/lib/sinex-current/maintenance-hold` on
+the mounted state volume, then stop and verify any already running jobs.
+The file survives reboot. It blocks starts of PostgreSQL, NATS, Sinex setup,
+upgrade, daemon, backups and restore checks, the development snapshot and
+the nightly Borg coordinator, including their timers. Producers keep spooling.
+Switch, test-system and boot refuse before the live schema probe. A direct
+Sinex lab or rollback snapshot also refuses before reading PostgreSQL.
+Remove the file and start the stopped services and timers when ready. Removing
+it alone does not start skipped units.
+
 Run `labd root` to locate the read-only cuts. A btrfs snapshot stays on the
 filesystem of its source, so a part taken from another volume lies there, in
 `state/.labd` under the same cut name (`/realm/state/.labd/cut-…`). When

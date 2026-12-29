@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 BINARIES = {"polylogue": "polylogue", "sinex": "sinexd"}
+SINEX_HOLD = Path("/var/lib/sinex-current/maintenance-hold")
 CURRENT = Path("/run/current-system/sw")
 ROLLBACK = Path("/nix/var/nix/profiles/system/sw")
 MAX_AGE = 24 * 60 * 60
@@ -195,6 +196,8 @@ def main(args):
     if len(args) == 3 and args[0] == "update" and args[1] in BINARIES:
         check(args[1], Path(args[2]), activate=False)
     elif len(args) == 2 and args[0] == "activate":
+        if SINEX_HOLD.exists():
+            raise ValueError("Sinex maintenance hold")
         for name in BINARIES:
             check(name, Path(args[1]) / "sw", activate=True)
     else:

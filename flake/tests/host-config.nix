@@ -325,6 +325,38 @@
             ''
           );
 
+      checks.sinex-maintenance-hold =
+        let
+          inherit (inputs.nixpkgs) lib;
+          scheduled = [
+            "sinex-backup"
+            "sinex-backup-restore-check"
+            "btrbk-development"
+            "borgbackup-drain-coordinator"
+          ];
+          services = scheduled ++ [
+            "postgresql"
+            "postgresql-setup"
+            "sinex-db-setup"
+            "sinex-schema-upgrade"
+            "sinex-nats"
+            "sinexd"
+            "sinex-backup-init"
+          ];
+          condition = lib.hasInfix "ConditionPathExists=!/var/lib/sinex-current/maintenance-hold";
+          held =
+            name:
+            let
+              text = host.systemd.units.${name}.text;
+            in
+            condition text && lib.hasInfix "RequiresMountsFor=/var/lib/sinex-current" text;
+        in
+        assert lib.all (name: held "${name}.service") services;
+        assert lib.all (name: held "${name}.timer") scheduled;
+        assert !condition host.systemd.units."sinex-capture-journald.service".text;
+        assert !condition host.systemd.user.units."sinex-session.service".text;
+        pkgs.runCommand "sinex-maintenance-hold" { } "touch $out";
+
       checks.sinnix-prime-assertions =
         if failures == [ ] then
           pkgs.runCommand "sinnix-prime-assertions" { } ''

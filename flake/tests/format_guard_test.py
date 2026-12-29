@@ -37,6 +37,15 @@ def expect_refusal(candidate, reason):
 
 with tempfile.TemporaryDirectory() as directory:
     base = Path(directory).resolve()
+    guard.SINEX_HOLD = base / "maintenance-hold"
+    guard.SINEX_HOLD.touch()
+    try:
+        guard.main(["activate", str(base)])
+    except ValueError as error:
+        assert "maintenance hold" in str(error)
+    else:
+        raise AssertionError("activation allowed during Sinex maintenance")
+    guard.SINEX_HOLD.unlink()
     deployed = fixture(base / "deployed", 5, 1)
     candidate = fixture(base / "candidate", 6, 2)
     rebuild = fixture(base / "rebuild", 5, 2)

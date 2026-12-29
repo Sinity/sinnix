@@ -49,6 +49,19 @@ let
   secrets = config.sinnix.secrets.paths;
   shellExecution = cfg.executionCapture && config.sinnix.services.shell-ai.enable;
   root = "/var/lib/sinex-current";
+  # The marker lives on the state mount. Check it only after that mount
+  # arrives, including for timers catching up at boot.
+  hold = {
+    RequiresMountsFor = [ root ];
+    ConditionPathExists = "!${root}/maintenance-hold";
+  };
+  # Nightly starts the development cut even when its own timer is stopped.
+  cutJobs = lib.genAttrs [ "btrbk-development" "borgbackup-drain-coordinator" ] (
+    _:
+    lib.mkIf (config.sinnix.backup.enable && config.sinnix.backup.sinexState != null) {
+      unitConfig = hold;
+    }
+  );
   restoreScratch = "${config.sinnix.paths.realmRoot}/tmp/sinex-restore-check";
   restic = config.sinnix.backup.restic;
   # Sinex's module declares these only when a backup repository is set.
@@ -274,20 +287,22 @@ in
     systemd.services = {
       # Statement counters are cluster-wide. Keep their reporting view in
       # the maintenance database, outside the Sinex application schema.
+      postgresql-setup.unitConfig = hold;
+      sinex-schema-upgrade.unitConfig = hold;
+      sinex-db-setup.unitConfig = hold;
       sinex-db-setup.postStart = ''
         ${config.services.postgresql.package}/bin/psql -X -w -d postgres -v ON_ERROR_STOP=1 \
           -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements'
       '';
 
       postgresql = {
-        unitConfig.RequiresMountsFor = [ root ];
+        unitConfig = hold;
         serviceConfig = {
           # Shutdown and recovery checkpoints can write gigabytes of WAL; the timeout must cover both.
           TimeoutSec = lib.mkForce 1800;
         };
       };
-      # The Sinex module restarts it with growing delay and no start limit.
-      sinexd.unitConfig.RequiresMountsFor = [ root ];
+      sinexd.unitConfig = hold;
       # Exit 78 is the refusal of an older schema. The switch shows a failed
       # unit's recent journal, so the operator sees the procedure there.
       sinexd.postStop = ''
@@ -296,21 +311,23 @@ in
           echo "  sudo systemctl stop sinexd && sudo systemctl start sinex-schema-upgrade && sudo systemctl start sinexd"
         fi
       '';
-      # The Sinex module restarts it with growing delay and no start limit.
-      sinex-nats.unitConfig.RequiresMountsFor = [ root ];
+      sinex-nats.unitConfig = hold;
       sinex-capture-journald = {
         unitConfig.RequiresMountsFor = [ root ];
       };
     }
+    // cutJobs
     // lib.genAttrs backupUnits (
       name:
       {
         requires = [ "restic-layout.service" ];
         after = [ "restic-layout.service" ];
-        unitConfig.RequiresMountsFor = [
-          root
-          config.services.sinex.backup.artifactDir
-        ];
+        unitConfig = hold // {
+          RequiresMountsFor = [
+            root
+            config.services.sinex.backup.artifactDir
+          ];
+        };
       }
       // lib.optionalAttrs (name == "sinex-backup-restore-check") {
         startAt = "Thu *-*-* 07:30:00";
@@ -337,9 +354,14 @@ in
     # A run missed while the machine was off starts at the next boot. The
     # restore check runs weekly between backups, after any backup queued with
     # it: restic's check in the backup takes the repository's exclusive lock.
-    systemd.timers = lib.mkIf restic.enable {
-      sinex-backup.timerConfig.Persistent = true;
-      sinex-backup-restore-check.timerConfig.Persistent = true;
-    };
+    systemd.timers =
+      cutJobs
+      // lib.genAttrs [ "sinex-backup" "sinex-backup-restore-check" ] (
+        _:
+        lib.mkIf restic.enable {
+          unitConfig = hold;
+          timerConfig.Persistent = true;
+        }
+      );
   };
 }
