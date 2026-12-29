@@ -221,16 +221,6 @@
             "timeout": 3
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "@dotsRoot@/claude/hooks/devloop-shadow.py",
-            "timeout": 30,
-            "async": true
-          }
-        ]
       }
     ],
     "SessionStart": [
