@@ -111,7 +111,19 @@ in
       missingLogin = failure loadedSecretDeclarations {
         users.users.root.hashedPasswordFile = "/run/agenix/root-password";
       };
+      sinexConsumers = {
+        enable = true;
+        nats.daemonPasswordFile = "/run/agenix/fixture";
+        session.passwordFile = "/run/agenix/fixture";
+        sources."code.github".options.token_file = "/run/agenix/source-token";
+      };
       missingService = failure loadedSecretDeclarations {
+        services.sinex = sinexConsumers // {
+          backup = {
+            repository = "/fixture";
+            passwordFile = "/run/agenix/repository-password";
+          };
+        };
         systemd.services.backup.serviceConfig.LoadCredential = "key:/run/agenix/archive-key";
         home-manager.users.fixture.systemd.user.services.sync.Service.LoadCredential = [
           "token:/run/agenix/sync-token"
@@ -468,6 +480,9 @@ in
           toString (
             lib.length (
               requiredBuilds loadedSecretDeclarations {
+                services.sinex = sinexConsumers // {
+                  exclude."code.github".reason = "retired";
+                };
                 users.users.fixture.hashedPasswordFile = "/run/agenix/fixture";
                 systemd.services.retired = {
                   enable = false;
@@ -481,6 +496,8 @@ in
         grep -q 'root-password.*build-system' ${missingLogin}/testBuildFailure.log
         grep -q archive-key ${missingService}/testBuildFailure.log
         grep -q sync-token ${missingService}/testBuildFailure.log
+        grep -q repository-password ${missingService}/testBuildFailure.log
+        grep -q source-token ${missingService}/testBuildFailure.log
         export SINNIX_SECRET_DECLARATIONS="$PWD/manifest" SINNIX_PRIVATE_FACTS="$PWD/facts"
         deploy=${deploy.deploy-ethereal}/bin/deploy-ethereal
         apply=${deploy.apply-all}/bin/apply-all

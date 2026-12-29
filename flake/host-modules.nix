@@ -46,7 +46,9 @@ let
             service = unit.serviceConfig or unit.Service or { };
           in
           lib.optionals (unit.enable or true) (
-            map (value: lib.last (lib.splitString ":" value)) (lib.toList (service.LoadCredential or [ ]))
+            map (value: lib.last (lib.splitString ":" (toString value))) (
+              lib.toList (service.LoadCredential or [ ])
+            )
           )
         ) (lib.attrValues units);
       sinex = config.services.sinex or { };
@@ -59,11 +61,16 @@ let
         )
         ++ lib.optional config.services.tailscale.enable config.services.tailscale.authKeyFile
         ++ lib.optional config.sinnix.backup.enable config.sinnix.secrets.paths.borg-passphrase
-        ++ lib.optionals (sinex.enable or false) [
-          sinex.nats.daemonPasswordFile
-          sinex.session.passwordFile
-          (sinex.sources."code.github".options.token_file or null)
-        ];
+        ++ lib.optionals (sinex.enable or false) (
+          [
+            sinex.nats.daemonPasswordFile
+            sinex.session.passwordFile
+          ]
+          ++ lib.optional ((sinex.backup.repository or null) != null) sinex.backup.passwordFile
+          ++ lib.optional (!(sinex ? exclude."code.github")) (
+            sinex.sources."code.github".options.token_file or null
+          )
+        );
       names =
         map (lib.removePrefix "/run/agenix/") (
           lib.filter (path: path != null && lib.hasPrefix "/run/agenix/" path) required
