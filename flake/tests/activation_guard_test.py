@@ -265,4 +265,42 @@ with tempfile.TemporaryDirectory() as tmp:
         env={**env, "SINNIX_SWITCH_ALLOW_DISRUPTION": "1"},
     )
     assert allowed.returncode == 0, allowed
-print("activation guard: refuses slice, session and login stops; override passes")
+
+# Secrets: each one that is gone is named; a system with none is refused.
+with tempfile.TemporaryDirectory() as tmp:
+    systems = {"full": ("api-key", "backup-key"), "fewer": ("api-key",), "none": ()}
+    for name, secrets in systems.items():
+        Path(tmp, name).mkdir()
+        Path(tmp, name, "activate").write_text(
+            "#!/bin/sh\n"
+            + "".join(
+                f'_truePath="/run/agenix.d/$_agenix_generation/{secret}"\n'
+                for secret in secrets
+            )
+        )
+
+    def compare(new, current):
+        return subprocess.run(
+            [
+                sys.executable,
+                guard_path,
+                "--secrets",
+                f"{tmp}/{new}",
+                f"{tmp}/{current}",
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    fewer = compare("fewer", "full")
+    assert fewer.returncode == 0 and "no longer installed: backup-key" in fewer.stdout
+    assert "api-key" not in fewer.stdout, fewer.stdout
+    none = compare("none", "full")
+    assert none.returncode == 4, none
+    assert "SINNIX_SECRET_DECLARATIONS" in none.stderr, none.stderr
+    assert "api-key" in none.stdout and "backup-key" in none.stdout, none.stdout
+    assert compare("full", "full").stdout == ""
+    assert compare("full", "none").returncode == 0
+print(
+    "activation guard: refuses slice, session and login stops and a system without secrets"
+)

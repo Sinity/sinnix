@@ -159,6 +159,7 @@ let
       ''--setenv=NIX_CONFIG="''${NIX_CONFIG:-}"''
       "--setenv=SINNIX_REBUILD_ACTIVE=1"
       ''--setenv=SINNIX_SECRET_DECLARATIONS="$SINNIX_SECRET_DECLARATIONS"''
+      ''--setenv=SINNIX_PRIVATE_FACTS="$SINNIX_PRIVATE_FACTS"''
       "--slice=nix-build.slice"
       "-p CPUSchedulingPolicy=other"
       "-p KillMode=control-group"
@@ -184,6 +185,7 @@ let
       echo "sinnix switch: target revision differs from $SINNIX_ACTIVATION_SOURCE_REV; refusing" >&2
       exit 65
     fi
+    ${pkgs.python3}/bin/python3 ${./activation-guard.py} --secrets "$new"
     if [ "$action" != boot ]; then
       ${pkgs.python3}/bin/python3 ${./activation-guard.py} "$new" "/run/current-system" "$link_dir/ways-in"
     fi

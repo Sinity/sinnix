@@ -11,6 +11,7 @@ start and when (starts_report). A planned reboot window passes
 SINNIX_SWITCH_ALLOW_DISRUPTION=1 (or uses `boot`, which activates nothing).
 
 usage: activation-guard.py NEW_TOPLEVEL [CURRENT_TOPLEVEL [WAYS_IN_RECORD]]
+       activation-guard.py --secrets NEW_TOPLEVEL [CURRENT_TOPLEVEL]
        activation-guard.py --ways-in-active WAYS_IN_RECORD
 """
 
@@ -407,7 +408,38 @@ def ways_in_active(path: Path, active=None) -> int:
     return 0
 
 
+def installed_secrets(root: Path) -> set[str]:
+    """The secrets a generation's activation script decrypts (agenix)."""
+    return set(
+        re.findall(
+            r'^_truePath="/run/agenix\.d/\$_agenix_generation/([^"]+)"$',
+            (root / "activate").read_text(),
+            re.MULTILINE,
+        )
+    )
+
+
+def secrets_kept(new: Path, current: Path) -> int:
+    """Name each secret the new generation no longer installs; refuse if none is left."""
+    kept, before = installed_secrets(new), installed_secrets(current)
+    for name in sorted(before - kept):
+        print(f"sinnix activation guard: secret no longer installed: {name}")
+    if before and not kept:
+        print(
+            "sinnix activation guard: refusing; the new system installs none of the "
+            f"{len(before)} secrets of the running one. It was built without the "
+            "private secrets map (SINNIX_SECRET_DECLARATIONS).",
+            file=sys.stderr,
+        )
+        return 4
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--secrets"]:
+        return secrets_kept(
+            Path(argv[1]), Path(argv[2] if len(argv) > 2 else "/run/current-system")
+        )
     if argv[:1] == ["--ways-in-active"]:
         return ways_in_active(Path(argv[1]))
     new = Path(argv[0]).resolve()

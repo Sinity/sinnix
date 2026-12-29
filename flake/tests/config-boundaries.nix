@@ -87,6 +87,14 @@ in
             context7-api-key.file = syntheticCiphertext;
           };
         };
+      # What a host system must build before it can be activated.
+      requiredBuilds =
+        secretDeclarations:
+        ((import ../host-modules.nix { inherit inputs; }).requireSecretDeclarations {
+          inherit lib pkgs secretDeclarations;
+          config.sinnix.secrets.enable = true;
+        }).system.checks;
+      withoutMap = pkgs.testers.testBuildFailure (lib.head (requiredBuilds { }));
       # Everything a login shell or the user manager starts from: no secret
       # file may be read into it (modules/lib/secret-wrapper.nix is the route).
       loginEnvironmentSources =
@@ -417,6 +425,8 @@ in
         test ${if secrets.config ? age then "1" else "0"} = 1
         test ${if emptySecretDeclarations == { } then "1" else "0"} = 1
         test ${if loadedSecretDeclarations.fixture.file == syntheticCiphertext then "1" else "0"} = 1
+        test ${toString (lib.length (requiredBuilds loadedSecretDeclarations))} = 0
+        grep -q SINNIX_SECRET_DECLARATIONS ${withoutMap}/testBuildFailure.log
         touch "$out"
       '';
       checks.agent-shell-env-has-no-secret-values =
