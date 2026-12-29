@@ -30,6 +30,7 @@ elif not up.exists():
     sys.exit(1)
 elif "--verify" in args:
     {{verify}}
+    print(json.dumps(dict(value=dict(verification=dict(recovery=dict(complete=True),problems=[])))))
     sys.exit(0)
 print(json.dumps({{{{"outcome": "ok"}}}}))
 """
@@ -59,6 +60,7 @@ CASES = [
         {},
         "comparison ended with 1",
     ),
+    ({"verify": "sys.exit(0)"}, {}, "need Polylogue with dev verify"),
     ({"verify": "sys.exit(1)"}, {}, "the verification ended with 1"),
     ({}, {"opening": "sys.exit(4)"}, "way back: the daemon ended with 4"),
 ]

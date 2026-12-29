@@ -16,6 +16,7 @@
 {
   config,
   helpers,
+  inputs,
   lib,
   pkgs,
   ...
@@ -92,7 +93,14 @@ let
   polylogueUnit = target: description: command: timer: {
     inherit description timer;
     execStart = "${scriptPkgs.polylogue-restic-backup}/bin/polylogue-restic-backup ${command}";
-    environment = environmentOf target;
+    environment =
+      environmentOf target
+      // lib.optionalAttrs (command == "restore-check") {
+        POLYLOGUE = "${
+          config.system.build.polylogueCli
+            or inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue
+        }/bin/polylogue";
+      };
     serviceConfig = {
       LoadCredential = credential;
       RuntimeDirectory = "${target.name}-${command}";
