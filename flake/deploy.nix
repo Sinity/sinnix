@@ -7,13 +7,13 @@
 #     install (partitions via disko, transfers system closure over SSH).
 #
 #   colmena        — steady-state declarative deploys. Reads
-#     `colmena.hive` and pushes per-host nixosConfigurations to their
+#     `colmenaHive` and pushes per-host nixosConfigurations to their
 #     deployment targets. Tags map to the per-host names.
 #
 # Exposed convenience scripts (run via `nix run .#<name>`):
 #
 #   deploy-ethereal HOSTNAME-OR-IP   — wraps nixos-anywhere for the first boot
-#   apply-all                        — colmena apply --on @all
+#   apply-all                        — colmena apply
 #
 # Operator prereqs before either script becomes useful:
 #
@@ -26,10 +26,11 @@
 let
   # Colmena evaluates these host module lists itself; pass imports and
   # specialArgs, never an already-realized system.build.toplevel derivation.
+  inherit (import ./host-input.nix) environment;
   hostContext = import ./host-modules.nix { inherit inputs; };
 in
 {
-  flake.colmena = {
+  flake.colmenaHive = inputs.colmena.lib.makeHive {
     meta = {
       nixpkgs = import inputs.nixpkgs {
         system = "x86_64-linux";
@@ -51,8 +52,6 @@ in
 
     sinnix-ethereal = {
       deployment = {
-        # Override at deploy time via `colmena apply --on sinnix-ethereal --target-host ...`
-        # until the tailnet hostname stabilizes.
         targetHost = "sinnix-ethereal";
         targetUser = "root";
         tags = [
@@ -89,9 +88,11 @@ in
               echo "usage: deploy-ethereal <root@host-or-ip>" >&2
               exit 64
             fi
+            ${environment}
             target="$1"
             shift
             exec nixos-anywhere \
+              --option pure-eval false --option eval-cache false \
               --flake .#sinnix-ethereal \
               --target-host "$target" \
               "$@"
@@ -104,19 +105,8 @@ in
             inputs.colmena.packages.${system}.colmena
           ];
           text = ''
-            # Usage: apply-all [colmena-args...]
-            #
-            # Steady-state push of every host in the colmena.hive to its
-            # deployment target. Common invocations:
-            #   apply-all                       # apply --on @all
-            #   apply-all --on infra            # only infra-tagged hosts
-            #   apply-all --keep-result         # retain result symlinks
-            set -euo pipefail
-            if [[ $# -eq 0 ]]; then
-              exec colmena apply --on @all
-            else
-              exec colmena apply "$@"
-            fi
+            ${environment}
+            exec colmena apply --impure "$@"
           '';
         };
       };

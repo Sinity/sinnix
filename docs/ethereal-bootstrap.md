@@ -19,7 +19,10 @@ cloud profile, declarative storage, and Tailscale connectivity.
   tailnet without interactive login.
 
 Secret payloads are intentionally outside this checkout. The tracked modules
-define only their runtime contracts and expected paths.
+define only their runtime contracts and expected paths. Both deployment
+commands read the same local `SINNIX_SECRET_DECLARATIONS` and
+`SINNIX_PRIVATE_FACTS` inputs as `build-system`. They fail before contacting
+the target if either file is unreadable.
 
 ## Initial installation
 

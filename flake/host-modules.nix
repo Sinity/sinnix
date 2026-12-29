@@ -29,15 +29,71 @@ let
       secretDeclarations,
       ...
     }:
+    let
+      host = config.networking.hostName;
+      command =
+        if host == "sinnix-ethereal" then
+          "nix run .#apply-all -- --on sinnix-ethereal (deploy-ethereal for first installation only)"
+        else
+          "build-system, switch, boot or test-system";
+      # Follow the new generation's consumers. The public paths table also
+      # includes optional tools and is deliberately larger than the manifest.
+      credentials =
+        units:
+        lib.concatMap (
+          unit:
+          let
+            service = unit.serviceConfig or unit.Service or { };
+          in
+          lib.optionals (unit.enable or true) (
+            map (value: lib.last (lib.splitString ":" value)) (lib.toList (service.LoadCredential or [ ]))
+          )
+        ) (lib.attrValues units);
+      sinex = config.services.sinex or { };
+      required =
+        map (user: user.hashedPasswordFile or null) (lib.attrValues config.users.users)
+        ++ credentials config.systemd.services
+        ++ credentials config.systemd.user.services
+        ++ lib.concatMap (home: credentials home.systemd.user.services) (
+          lib.attrValues config.home-manager.users
+        )
+        ++ lib.optional config.services.tailscale.enable config.services.tailscale.authKeyFile
+        ++ lib.optional config.sinnix.backup.enable config.sinnix.secrets.paths.borg-passphrase
+        ++ lib.optionals (sinex.enable or false) [
+          sinex.nats.daemonPasswordFile
+          sinex.session.passwordFile
+          (sinex.sources."code.github".options.token_file or null)
+        ];
+      names =
+        map (lib.removePrefix "/run/agenix/") (
+          lib.filter (path: path != null && lib.hasPrefix "/run/agenix/" path) required
+        )
+        ++ lib.optional (
+          config.services.openssh.enable
+          && lib.elem "/run/sinnix/authorized_keys/%u" config.services.openssh.authorizedKeysFiles
+        ) "phone-authorized-key";
+      missing = lib.subtractLists (lib.attrNames secretDeclarations) (lib.unique names);
+    in
     {
-      system.checks = lib.optional (config.sinnix.secrets.enable && secretDeclarations == { }) (
-        pkgs.runCommand "secret-declarations-present" { } ''
-          echo "This system was evaluated without the private secrets map (SINNIX_SECRET_DECLARATIONS)" >&2
-          echo "and would leave out every step that installs a secret. Build it with the declared" >&2
-          echo "build-system, switch, boot or test-system command, or set the variable and pass --impure." >&2
-          exit 1
-        ''
-      );
+      system.checks =
+        lib.optional (config.sinnix.secrets.enable && (secretDeclarations == { } || missing != [ ]))
+          (
+            pkgs.runCommand "secret-declarations-present" { } ''
+              echo ${
+                lib.escapeShellArg (
+                  "${host}: check SINNIX_SECRET_DECLARATIONS. "
+                  + (
+                    if secretDeclarations == { } then
+                      "No private secrets map."
+                    else
+                      "Missing required secrets: ${lib.concatStringsSep ", " missing}."
+                  )
+                  + " Use ${command}."
+                )
+              } >&2
+              exit 1
+            ''
+          );
     };
 in
 {

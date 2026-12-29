@@ -91,18 +91,7 @@ let
     if [ -n "''${SINNIX_LYNCHPIN_OVERRIDE:-}" ]; then
       append_override_arg lynchpin "$SINNIX_LYNCHPIN_OVERRIDE"
     fi
-    # Live host builds use the established private agenix declaration map.
-    # Pure evaluations omit it, so public checks remain reproducible.
-    export SINNIX_SECRET_DECLARATIONS="''${SINNIX_SECRET_DECLARATIONS:-/realm/state/secrets/sinnix/runtime.nix}"
-    if [[ ! -r "$SINNIX_SECRET_DECLARATIONS" ]]; then
-      echo "sinnix: secret declaration manifest is not readable: $SINNIX_SECRET_DECLARATIONS" >&2
-      exit 66
-    fi
-    export SINNIX_PRIVATE_FACTS="''${SINNIX_PRIVATE_FACTS:-/realm/state/secrets/sinnix/facts.json}"
-    if [[ ! -r "$SINNIX_PRIVATE_FACTS" ]]; then
-      echo "sinnix: private facts are not readable: $SINNIX_PRIVATE_FACTS" >&2
-      exit 66
-    fi
+    ${(import ./host-input.nix).environment}
   '';
   # Both jobs use the shell's immutable source. Only reading the deployment
   # input needs impure evaluation. Nix keys its normal flake evaluation cache

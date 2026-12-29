@@ -89,12 +89,51 @@ in
         };
       # What a host system must build before it can be activated.
       requiredBuilds =
-        secretDeclarations:
+        secretDeclarations: consumers:
         ((import ../host-modules.nix { inherit inputs; }).requireSecretDeclarations {
           inherit lib pkgs secretDeclarations;
-          config.sinnix.secrets.enable = true;
+          config = lib.recursiveUpdate {
+            networking.hostName = "sinnix-prime";
+            sinnix.secrets.enable = true;
+            sinnix.backup.enable = false;
+            users.users = { };
+            systemd.services = { };
+            systemd.user.services = { };
+            home-manager.users = { };
+            services.tailscale.enable = false;
+            services.openssh.enable = false;
+          } consumers;
         }).system.checks;
-      withoutMap = pkgs.testers.testBuildFailure (lib.head (requiredBuilds { }));
+      failure =
+        declarations: consumers:
+        pkgs.testers.testBuildFailure (lib.head (requiredBuilds declarations consumers));
+      withoutMap = failure { } { networking.hostName = "sinnix-ethereal"; };
+      missingLogin = failure loadedSecretDeclarations {
+        users.users.root.hashedPasswordFile = "/run/agenix/root-password";
+      };
+      missingService = failure loadedSecretDeclarations {
+        systemd.services.backup.serviceConfig.LoadCredential = "key:/run/agenix/archive-key";
+        home-manager.users.fixture.systemd.user.services.sync.Service.LoadCredential = [
+          "token:/run/agenix/sync-token"
+        ];
+      };
+      deployStub =
+        name:
+        pkgs.writeShellScriptBin name ''
+          test "$SINNIX_SECRET_DECLARATIONS" = "$PWD/manifest" || exit 1
+          test "$SINNIX_PRIVATE_FACTS" = "$PWD/facts" || exit 1
+          echo "$*"
+        '';
+      deploy =
+        (
+          (import ../deploy.nix {
+            inputs = {
+              nixos-anywhere.packages.${system}.nixos-anywhere = deployStub "nixos-anywhere";
+              colmena.packages.${system}.colmena = deployStub "colmena";
+            };
+          }).perSystem
+            { inherit system pkgs; }
+        ).packages;
       # Everything a login shell or the user manager starts from: no secret
       # file may be read into it (modules/lib/secret-wrapper.nix is the route).
       loginEnvironmentSources =
@@ -425,8 +464,32 @@ in
         test ${if secrets.config ? age then "1" else "0"} = 1
         test ${if emptySecretDeclarations == { } then "1" else "0"} = 1
         test ${if loadedSecretDeclarations.fixture.file == syntheticCiphertext then "1" else "0"} = 1
-        test ${toString (lib.length (requiredBuilds loadedSecretDeclarations))} = 0
-        grep -q SINNIX_SECRET_DECLARATIONS ${withoutMap}/testBuildFailure.log
+        test ${
+          toString (
+            lib.length (
+              requiredBuilds loadedSecretDeclarations {
+                users.users.fixture.hashedPasswordFile = "/run/agenix/fixture";
+                systemd.services.retired = {
+                  enable = false;
+                  serviceConfig.LoadCredential = "key:/run/agenix/retired";
+                };
+              }
+            )
+          )
+        } = 0
+        grep -q 'SINNIX_SECRET_DECLARATIONS.*apply-all.*sinnix-ethereal' ${withoutMap}/testBuildFailure.log
+        grep -q 'root-password.*build-system' ${missingLogin}/testBuildFailure.log
+        grep -q archive-key ${missingService}/testBuildFailure.log
+        grep -q sync-token ${missingService}/testBuildFailure.log
+        export SINNIX_SECRET_DECLARATIONS="$PWD/manifest" SINNIX_PRIVATE_FACTS="$PWD/facts"
+        deploy=${deploy.deploy-ethereal}/bin/deploy-ethereal
+        apply=${deploy.apply-all}/bin/apply-all
+        "$apply" && exit 1 || test "$?" = 66
+        touch manifest
+        "$deploy" root@fixture && exit 1 || test "$?" = 66
+        touch facts
+        test "$("$apply" --on sinnix-ethereal)" = "apply --impure --on sinnix-ethereal"
+        test "$("$deploy" root@fixture)" = "--option pure-eval false --option eval-cache false --flake .#sinnix-ethereal --target-host root@fixture"
         touch "$out"
       '';
       checks.agent-shell-env-has-no-secret-values =

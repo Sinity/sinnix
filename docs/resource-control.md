@@ -432,7 +432,10 @@ even when it has no tasks. Remove its definition via `boot` and reboot,
 or after verifying it is inactive in the relevant manager.
 
 Real host builds require the private secrets map (`SINNIX_SECRET_DECLARATIONS`).
-Use `build-system` to supply the deployment inputs. Before changing the
+Use `build-system` on Prime or `nix run .#apply-all -- --on sinnix-ethereal` for
+Ethereal. A partial map fails the build if it omits a configured login,
+service credential or required service password. Removing the consumer
+alongside its secret is allowed. Before changing the
 profile, `switch`, `test-system` and `boot` list secrets the candidate drops
 and refuse a generation with no recognizable agenix installations, even
 when the running generation also lacks them.
