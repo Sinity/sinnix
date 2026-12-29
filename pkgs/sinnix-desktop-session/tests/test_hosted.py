@@ -44,6 +44,7 @@ def brief(**known):
         },
         **{"branch": "codex/parser", "head": None, "pull_request": None},
         **{"follow_ups": 0, "open": f"codex resume --cloud {THREAD}", "mark": "m1"},
+        "log": None,
         **known,
     }
 
@@ -115,6 +116,7 @@ def test_a_row_keeps_the_four_answers_apart():
         "age": "8m ago",
         "began": "started 3h ago",
         "facts": "client ended · turn blocked · no push seen",
+        "log": None,
         "link": None,
         "open": f"codex resume --cloud {THREAD}",
         "mark": "m1",
@@ -129,6 +131,22 @@ def test_a_row_keeps_the_four_answers_apart():
         "client connected · turn unknown · bbbbbbbbb pushed · PR 7 open · checks failing"
     )
     assert row["age"] == "time unknown"
+
+
+def test_a_row_says_whether_its_log_is_kept_and_why_not():
+    kept = {"state": "partial", "as_of": ago(hours=2, minutes=3)}
+    kept["text"] = "A copy can lack messages. The session went on since."
+    assert session.hosted_row(brief(log=kept))["log"] == {
+        "state": "partial",
+        # The shell shows only the first lines of a long paragraph.
+        "text": "A copy can lack messages.\nThe session went on since.\n"
+        "The last log is from 2h ago.",
+    }
+    lost = {"state": "missing", "as_of": None, "text": "It was not read yet."}
+    assert session.hosted_row(brief(log=lost))["log"] == {
+        "state": "missing",
+        "text": "It was not read yet.",
+    }
 
 
 @pytest.mark.parametrize(

@@ -496,6 +496,11 @@ def hosted_row(one):
     if head:
         facts.append("no checks" if one["checks"] == "none" else "checks " + one["checks"])
     began = {"adopted": "adopted", "follow_up": "message sent"}.get(one["kind"], "started")
+    if log := one["log"]:  # None before the first capture on this machine
+        said = log["text"].replace(". ", ".\n")  # the shell cuts long paragraphs
+        if log["as_of"]:
+            said += f"\nThe last log is from {age(elapsed_since(log['as_of']))}."
+        log = {"state": log["state"], "text": said}
     return {
         "id": "cloud:" + one["receipt"],
         "provider": one["provider"].capitalize(),
@@ -505,6 +510,7 @@ def hosted_row(one):
         "age": age(elapsed_since(one["as_of"]), "time unknown"),
         "began": f"{began} {age(elapsed_since(one['created_at']), 'at an unknown time')}",
         "facts": " · ".join(facts),
+        "log": log,
         "link": published(one),
         "open": one["open"],
         "mark": one["mark"],

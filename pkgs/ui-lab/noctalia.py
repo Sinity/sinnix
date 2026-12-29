@@ -86,6 +86,18 @@ jobs = [
         (40, "build", "succeeded", "12m ago"),
     ]
 ]
+# What is known of the logs of these sessions. The first task named no session.
+logs = {
+    2: ("captured", "Its whole stored history is kept.\nThe last log is from 14m ago."),
+    3: (
+        "partial",
+        "A copy by Claude's client can lack messages without saying so.\n"
+        "The session went on since.\nThe last log is from 2h ago.",
+    ),
+    4: ("missing", "It was not read yet."),
+    5: ("missing", "Its client still follows the first turn."),
+    6: ("captured", "Its whole stored history is kept.\nThe last log is from 40m ago."),
+}
 hosted = [
     {
         "id": f"cloud:cloud-{i:032x}",
@@ -96,6 +108,9 @@ hosted = [
         "age": f"{i * 7}m ago",
         "began": f"started {i}h ago",
         "facts": facts,
+        "log": dict(zip(("state", "text"), logs[i], strict=True))
+        if i in logs
+        else None,
         "link": link and {"label": link, "url": "https://example.invalid/" + link},
         "open": shown,
         "mark": str(i),

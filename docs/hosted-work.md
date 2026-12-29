@@ -237,9 +237,10 @@ agentctl cloud capture session_01AbC  # the same, and read this session from its
 agentctl cloud show session_01AbC     # says among other things whether its log is kept
 ```
 
-A session's log is `captured`, `partial` or `missing`, and `cloud show` and
-`cloud list` say why. An unavailable, compacted or unfinished log has a reason of
-its own and is never shown as captured. Showing this contacts nobody.
+A session's log is `captured`, `partial` or `missing`. `cloud show`, `cloud list`
+and the Cloud page of the desktop panel say why. An unavailable, compacted or
+unfinished log has a reason of its own and is never shown as captured. Showing
+this contacts nobody.
 
 | Source                                                                         | Provider | What it lacks                                                                                                                         |
 | ------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |

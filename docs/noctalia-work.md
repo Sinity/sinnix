@@ -70,6 +70,11 @@ connected, what the turn does, what was pushed, and what the checks say about
 exactly that commit. `unknown` means that nobody could tell. Claude never reports
 whether a session runs, so its rows say more only once it pushes.
 
+At its end the row says whether this machine keeps the session's log: `captured`,
+`partial` or `missing`. Point at it to read why, and from when the last log is. A
+click shows the whole record. The row says nothing of logs before the first
+capture on this machine, or when the submission named no session.
+
 | Button               | What it does                                                                                     |
 | -------------------- | ------------------------------------------------------------------------------------------------ |
 | **PR** or **Branch** | Opens the pushed work on GitHub                                                                  |

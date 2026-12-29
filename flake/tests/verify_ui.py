@@ -139,7 +139,7 @@ until noctalia msg panel-open sinity/sinnix-bar:overview >/dev/null 2>&1; do kil
                 (
                     "cloud",
                     (1913, 1384),
-                    ["need you", "codex/parser", "Look now", "Seen"],
+                    ["need you", "codex/parser", "Look now", "Seen", "log captured"],
                 ),
                 ("owners", (1638, 1384), ["24 owners", "Blocked", "Watch"]),
                 ("last", (2330, 1451), ["worker-23", "Watch"]),

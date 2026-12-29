@@ -522,7 +522,12 @@ local function hostedRow(row)
       ui.label({ text = row.text, color = "on_surface", fontSize = 16, maxWidth = 730, maxLines = 2 }),
       label(row.age, "on_surface", 15),
     }),
-    label(short(row.facts, 94), "on_surface_variant", 15),
+    line({
+      ui.label({ text = row.facts, color = "on_surface_variant", fontSize = 14, maxWidth = row.log and 705 or 840, maxLines = 2 }),
+      -- A label cannot explain itself, so this is a button.
+      row.log and action("log " .. row.log.state, row.log.text .. "\nClick for the record.",
+        {"kitty", "--hold", "agentctl", "cloud", "show", (row.id:gsub("^cloud:", ""))}, "ghost"),
+    }),
   })
 end
 
@@ -552,7 +557,8 @@ local function cloudPage(cloud)
   end
   local function listed(id) return if level then id == level else id ~= "settled" end
   for _, row in ipairs(cloud.rows) do
-    if matches(table.concat({row.title, row.provider, row.text, row.facts}, " ")) then
+    local log = row.log and "log " .. row.log.state or ""
+    if matches(table.concat({row.title, row.provider, row.text, row.facts, log}, " ")) then
       if listed(row.level) then table.insert(found, row) end
       if listed(row.level) and #found <= DRAWN then
         table.insert(rows, hostedRow(row))

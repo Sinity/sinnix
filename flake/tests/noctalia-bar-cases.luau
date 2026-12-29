@@ -112,6 +112,19 @@ button("Full list").props.onClick()
 list = table.concat(COMMANDS[#COMMANDS].command, " ")
 check(list == "kitty --hold agentctl cloud list --limit 0", list)
 
+-- What is known of the log stands on the row, and the filter finds it.
+show({ act = { "kept", "cut", "never read" } })
+check(not reads("log "), "before the first capture nothing is said of logs")
+for i, state in { "captured", "partial" } do
+  STATE["sinnix-bar.overview"].cloud.rows[i].log = { state = state, text = "Why it is so." }
+end
+type("log partial")
+check(cards() == 1 and reads("cut") and not reads("kept"), "the filter finds the state of a log")
+check(button("log partial").props.tooltip:find("Why it is so.", 1, true), "it says why")
+button("log partial").props.onClick()
+list = table.concat(COMMANDS[#COMMANDS].command, " ")
+check(list == "kitty --hold agentctl cloud show act2", list)
+
 -- Empty for three different reasons.
 show({ settled = { "old" } })
 check(reads("Nothing is open"), "only settled ones are known")
