@@ -48,6 +48,16 @@ mkServiceModule {
       '';
     };
 
+    voyageApiKeyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = config.sinnix.secrets.paths.voyage-api-key or null;
+      defaultText = lib.literalMD "the declared `voyage-api-key` secret, if there is one";
+      description = ''
+        The embedding provider's key for the daemon. With ``null`` it starts
+        without one and buys no embeddings; texts wait for their vectors.
+      '';
+    };
+
     mcpSocket = lib.mkOption {
       type = lib.types.str;
       default = "/run/user/${toString config.users.users.${userName}.uid}/polylogue-mcp.sock";
@@ -60,7 +70,6 @@ mkServiceModule {
     { cfg, ... }:
     let
       inherit (config.sinnix.backup) polylogueStateRoot;
-      voyageKey = config.sinnix.secrets.paths.voyage-api-key or null;
       browser = config.sinnix.features.desktop.browser;
       storageCheck = import ../lib/polylogue/storage-check.nix { inherit pkgs; };
       home = "${cfg.dataHome}/polylogue";
@@ -86,7 +95,7 @@ mkServiceModule {
           services.polylogue = {
             enable = true;
             archives.live.path = "${cfg.dataHome}/polylogue";
-            voyageApiKeyFile = voyageKey;
+            inherit (cfg) voyageApiKeyFile;
             # Keep the host's existing CPU and I/O shares.
             cpuWeight = 100;
             ioWeight = 100;

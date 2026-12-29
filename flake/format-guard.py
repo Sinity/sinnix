@@ -12,6 +12,11 @@ SINEX_HOLD = Path("/var/lib/sinex-current/maintenance-hold")
 CURRENT = Path("/run/current-system/sw")
 ROLLBACK = Path("/nix/var/nix/profiles/system/sw")
 MAX_AGE = 24 * 60 * 60
+# Polylogue began its numbers again on 28 December 2026 without naming a store.
+# Every release since then also counts the index's files, and none before did.
+RESTARTED = "polylogue, numbered again in December 2026"
+# The last numbers before that, the only ones the new series follows.
+BEFORE_RESTART = {"authored": 11, "inputs": 7, "queries": 2, "vectors": 2}
 DATABASE = (
     "postgresql:///sinex?host=/run/postgresql"
     "&options=-c%20default_transaction_read_only%3Don"
@@ -30,6 +35,8 @@ def vector(root, name):
     except FileNotFoundError:
         return None
     groups = ("durable", "rebuild")
+    if name == "polylogue" and isinstance(data, dict) and "index" in data:
+        groups += ("index",)
     if (
         not isinstance(data, dict)
         or set(data) - {"store"} != set(groups)
@@ -43,6 +50,8 @@ def vector(root, name):
         or ("store" in data and (type(data["store"]) is not str or not data["store"]))
     ):
         raise ValueError(f"invalid product format versions at {path}")
+    if "index" in data:
+        data.setdefault("store", RESTARTED)
     return data
 
 
@@ -54,7 +63,7 @@ def classify(old, new):
         return "NEW STORE"
     if old["durable"] != new["durable"]:
         return "MIGRATION"
-    if old["rebuild"] != new["rebuild"]:
+    if any(old.get(group) != new.get(group) for group in ("rebuild", "index")):
         return "REBUILD"
     return "SAFE"
 
@@ -68,6 +77,24 @@ def fallen(old, new):
         for key, value in new["durable"].items()
         if value < old["durable"].get(key, 0)
     )
+
+
+def require_order(old, new):
+    """Polylogue's restart is one step in one direction."""
+    if old is None or new is None:
+        return
+    stores = (old.get("store"), new.get("store"))
+    if stores == (RESTARTED, None):
+        raise ValueError(
+            "polylogue would return to a release from before its formats were"
+            " numbered again, which cannot open the running release's archive."
+            " Go back by activating the previous system itself (docs/labd.md)"
+        )
+    if stores == (None, RESTARTED) and old["durable"] != BEFORE_RESTART:
+        raise ValueError(
+            "polylogue's new numbering follows only the last formats before it,"
+            f" {BEFORE_RESTART}, not {old['durable']}"
+        )
 
 
 def matches(receipt, deployed, rollback, candidate, now):
@@ -171,6 +198,7 @@ def check(name, root, *, activate):
                 upgrade = True
     if candidate != deployed and new is None:
         raise ValueError(f"{name} candidate lacks share/{name}/formats.json")
+    require_order(vector(deployed, name), new)
     # The live data has the running release's formats. Only the generation that
     # wrote the older ones may be asked for again.
     if candidate != rollback and (keys := fallen(vector(deployed, name), new)):

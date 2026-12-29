@@ -188,6 +188,55 @@ with tempfile.TemporaryDirectory() as directory:
         receipts["polylogue"] = receipts.pop("polylogue-store")
         expect_refusal(first, "rehearsal of its own")
 
+    # Polylogue's numbers began again without a name; its count of index files
+    # tells the two apart. A lower number alone still means going back.
+    def restarted(name, version, files):
+        root = stored(name, version)
+        path = root / "share/polylogue/formats.json"
+        path.write_text(
+            json.dumps(json.loads(path.read_text()) | {"index": {"base": files}})
+        )
+        return root
+
+    def refused(candidate, reason):
+        for activate in (False, True):
+            try:
+                guard.check("polylogue", candidate, activate=activate)
+            except ValueError as error:
+                assert reason in str(error), error
+            else:
+                raise AssertionError(f"allowed without {reason}")
+
+    guard.BEFORE_RESTART = {"inputs": 11}
+    again, files = restarted("again", 2, 1), restarted("files", 2, 2)
+    lower = restarted("lower", 1, 1)
+    guard.CURRENT = guard.ROLLBACK = old
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        guard.check("polylogue", again, activate=False)
+        with patch.object(guard, "read_receipt", lambda _: None):
+            expect_refusal(again, "rehearsal of its own")
+        assert output.getvalue().count("NEW STORE") == 4
+        guard.CURRENT = guard.ROLLBACK = again
+        with patch.object(guard, "rehearsed", lambda *_: False):
+            expect_refusal(files, "lab rehearsal")
+        expect_refusal(lower, "go back in format: inputs")
+        # No receipt opens the way back, also not to the profile's own package.
+        with (
+            patch.object(guard, "rehearsed", lambda *_: True),
+            patch.object(guard, "require_store_rehearsal", lambda *_: None),
+        ):
+            refused(old, "activating the previous system itself")
+            guard.ROLLBACK = old
+            refused(old, "activating the previous system itself")
+            # The new numbers follow the last old ones and no others.
+            guard.CURRENT = guard.ROLLBACK = older
+            refused(again, "follows only the last formats before it")
+            guard.CURRENT = guard.ROLLBACK = old
+            guard.check("polylogue", again, activate=True)
+    assert "deployed REBUILD" in output.getvalue()
+    expect_refusal(restarted("uncounted", 2, "1"), "invalid product format versions")
+
     for index, wrong in enumerate(("", 1, None, ["fixture-1"])):
         root = stored(f"wrong-{index}", 1)
         path = root / "share/polylogue/formats.json"
