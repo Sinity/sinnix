@@ -25,7 +25,11 @@ noctalia = {
 }
 ui = setmetatable({}, {
   __index = function(_, kind)
-    return function(props, children) return { kind = kind, props = props or {}, children = children or {} } end
+    return function(props, children)
+      -- The shell ignores this height, and the list grows off the panel.
+      check(kind ~= "scroll" or not props.height, "only a column can limit a scroll list")
+      return { kind = kind, props = props or {}, children = children or {} }
+    end
   end,
 })
 panel = { render = function(tree) SHOWN = tree end, close = function() end }

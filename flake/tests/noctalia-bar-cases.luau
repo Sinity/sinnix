@@ -136,3 +136,20 @@ button("Seen").props.onClick()
 COMMANDS[#COMMANDS].done({ exitCode = 0 })
 check(reads("None left") and not reads("Nothing is open"), "another level still has one")
 print("cloud page ok")
+
+-- Every other page draws, with lists that can scroll.
+STATE["sinnix-bar.overview"].work = {
+  owners = { { id = "owner:a", title = "release", subtitle = "atlas", tasks = { "first", "second" } } },
+}
+onOpen("Work")
+button("2 tasks").props.onClick()
+check(reads("first") and reads("second"), "an owner's tasks are listed")
+for _, name in { "Overview", "Jobs", "Runs", "Quota", "Health", "System" } do
+  onOpen(name)
+  local lists = 0
+  walk(SHOWN, function(one)
+    if one.kind == "scroll" then lists += 1 end
+  end)
+  check(lists == (name == "Jobs" and 0 or 1), name .. " has " .. lists .. " lists")
+end
+print("other pages ok")

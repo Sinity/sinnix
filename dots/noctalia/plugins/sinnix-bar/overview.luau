@@ -16,6 +16,12 @@ local function card(children)
   return ui.column({ gap = 7, padding = 12, radius = 14, fill = "surface_container" }, children)
 end
 
+-- The shell ignores the height of a scroll list, which then grows off the panel
+-- with its rows and cannot scroll. The column around it gives it one.
+local function scroll(key, height, gap, rows)
+  return ui.column({ height = height }, { ui.scroll({ key = key, flexGrow = 1, gap = gap }, rows) })
+end
+
 local function action(text, tooltip, command, variant)
   return ui.button({
     text = text, tooltip = tooltip, variant = variant or "outline", controlSize = "sm",
@@ -186,7 +192,7 @@ local function details(name)
       label((data.stale and "Stale · " or "") .. (data.time or "Reading…"), data.stale and "error" or "on_surface_variant", 14),
       action("Full status", source.cmd, "kitty --hold " .. source.cmd, "primary"),
     }),
-    ui.scroll({ key = source.key, height = 285, gap = 9 }, rows),
+    scroll(source.key, 285, 9, rows),
   })
 end
 
@@ -447,7 +453,7 @@ local function runPage()
   if #rows == 0 then table.insert(rows, label(runs.rows and "No transient runs" or "Runs unavailable · Refresh to retry")) end
   return ui.column({gap = 12}, {
     label("Transient user services   ·   " .. (runs.running or "?") .. " running   ·   Exited runs have stopped", "primary", 17),
-    ui.scroll({key = "runs", height = 340, gap = 10}, rows),
+    scroll("runs", 390, 10, rows),
   })
 end
 
@@ -590,8 +596,7 @@ local function cloudPage(cloud)
       end, looking and "outline" or "primary"),
     }),
     note,
-    -- The column gives the height: a list alone grows with its rows.
-    ui.column({ height = #hidden > 0 and 266 or 306 }, { ui.scroll({ key = "cloud", flexGrow = 1, gap = 8 }, rows) }),
+    scroll("cloud", #hidden > 0 and 266 or 306, 8, rows),
   }
   if #hidden > 0 then
     local list = {"kitty", "--hold", "agentctl", "cloud", "list", "--limit", "0"}
@@ -687,7 +692,7 @@ local function home(work, usage)
         line({label(count, "on_surface", 19), alerts > 0 and action(alerts .. " to review", "Only owners needing attention", function()
           selectPage("Work", true)
         end, "primary") or tab("Work", "Owners")}),
-        ui.column({height = 232}, {ui.scroll({key = "preview", flexGrow = 1, gap = 10}, people)}),
+        scroll("preview", 232, 10, people),
         hostedLine(data.cloud or {}),
       }),
       ui.column({width = 430, gap = 10}, {
@@ -716,7 +721,7 @@ render = function()
       end
     end
     if not found then table.insert(rows, label("Owner no longer listed")) end
-    panel.render(frame(ui.scroll({key = selected, height = 390, gap = 14}, rows)))
+    panel.render(frame(scroll(selected, 424, 14, rows)))
     return
   end
   if page == "Links" then
@@ -737,7 +742,7 @@ render = function()
   if page == "Ask" then panel.render(finder()) return end
   if sources[page] then panel.render(details(page)) return end
   if page == "Health" then
-    panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
+    panel.render(frame(scroll(page, 424, 12, {
       resources(),
       label("Total RAM   " .. ((data.metrics or {}).MemTotal or "?") .. "     Root free   " .. ((data.metrics or {}).root or "?"), "on_surface", 16),
       card({statusRow("System", data.host)}),
@@ -747,7 +752,7 @@ render = function()
     return
   end
   if page ~= "Quota" then panel.render(frame(home(work, usage))) return end
-  panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
+  panel.render(frame(scroll(page, 424, 12, {
     card({
       line({
         label("Subscription remaining", "on_surface", 18),

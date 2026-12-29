@@ -187,6 +187,16 @@ if not fixture.exists():
                             "invocation": "b" * 32,
                             "running": False,
                         },
+                        # More than the panel shows at once.
+                        *(
+                            {
+                                "title": f"sample-{name}",
+                                "subtitle": "active/exited · success · status 0",
+                                "invocation": "c" * 32,
+                                "running": False,
+                            }
+                            for name in ("index", "report", "cleanup", "oldest")
+                        ),
                     ],
                 },
                 "work": {
