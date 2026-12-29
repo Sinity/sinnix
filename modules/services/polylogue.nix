@@ -2,7 +2,6 @@
 {
   mkServiceModule,
   lib,
-  inputs,
   config,
   helpers,
   pkgs,
@@ -90,8 +89,6 @@ mkServiceModule {
           chromeDir = "${config.home.homeDirectory}/${browser.chromeUserDataDir}";
         in
         {
-          imports = [ inputs.polylogue-rewrite.homeModules.polylogue ];
-
           services.polylogue = {
             enable = true;
             archives.live.path = "${cfg.dataHome}/polylogue";

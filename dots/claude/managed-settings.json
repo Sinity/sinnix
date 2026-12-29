@@ -47,65 +47,6 @@
     "defaultMode": "bypassPermissions"
   },
   "hooks": {
-    "Elicitation": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook Elicitation",
-            "timeout": 2,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "SubagentStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook SubagentStart",
-            "timeout": 2,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "PermissionDenied": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook PermissionDenied",
-            "timeout": 2,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "PermissionRequest": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook PermissionRequest",
-            "timeout": 2
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook SubagentStop",
-            "timeout": 2,
-            "async": true
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
@@ -126,27 +67,9 @@
             "timeout": 3
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook PreToolUse",
-            "timeout": 5
-          }
-        ]
       }
     ],
     "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook PostToolUse",
-            "timeout": 5
-          }
-        ]
-      },
       {
         "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep|Bash",
         "hooks": [
@@ -160,16 +83,6 @@
     ],
     "Notification": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook Notification",
-            "timeout": 2,
-            "async": true
-          }
-        ]
-      },
-      {
         "matcher": "permission_prompt|elicitation_dialog",
         "hooks": [
           {
@@ -181,16 +94,6 @@
       }
     ],
     "StopFailure": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook StopFailure",
-            "timeout": 2,
-            "async": true
-          }
-        ]
-      },
       {
         "matcher": "rate_limit",
         "hooks": [
@@ -204,15 +107,6 @@
       }
     ],
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook Stop",
-            "timeout": 5
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -259,15 +153,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "polylogue internal hook UserPromptSubmit",
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "@dotsRoot@/claude/hooks/attention-notify.py",
             "timeout": 3
           }
@@ -279,29 +164,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "polylogue internal hook SessionEnd",
-            "timeout": 2,
-            "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "@dotsRoot@/claude/hooks/sessionend-scratch.py",
             "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "polylogue internal hook PreCompact",
-            "timeout": 5
           }
         ]
       }
