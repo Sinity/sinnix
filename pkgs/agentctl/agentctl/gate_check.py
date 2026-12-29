@@ -73,6 +73,7 @@ KEEP = (
     "NEXTEST_RETRIES",
     "AGENTCTL_CHECKOUT_HEAD",
     "CARGO_TARGET_DIR",
+    "CARGO_INCREMENTAL",
     "SCCACHE_CLIENT",
     "SCCACHE_DIR",
     "SCCACHE_SERVER_UDS",
@@ -127,6 +128,11 @@ def xtask(root, environment, status, *command):
     return result.returncode
 
 
+# Only this xtask exit certifies that the build, report and all non-test
+# validations completed. An arbitrary failure may leave a valid JUnit file.
+TESTS_FAILED = 100
+
+
 def test_results(reports):
     """The (suite, test) pairs that passed and those that failed in the JUnit
     reports under `reports`, by their last attempt. A test that passed on
@@ -147,7 +153,7 @@ def run_failed(root, environment, reports, commit, name):
     """Runs only the tests that failed in `reports`, in the snapshot at
     `commit`; which passed and which failed. A run that did not complete, or
     that left the snapshot changed, shows neither."""
-    results = reports.with_name(reports.name + "-" + name)
+    results = Path(environment["DEVKIT_JUNIT_DIR"] + "-" + name)
     results.mkdir(parents=True, exist_ok=True, mode=0o700)
     environment = dict(
         environment,
@@ -155,7 +161,6 @@ def run_failed(root, environment, reports, commit, name):
         DEVKIT_TEST_RERUN=str(reports),
         AGENTCTL_CHECKOUT_HEAD=commit,
     )
-    environment.pop("DEVKIT_TEST_BASE", None)
     code = xtask(
         root,
         environment,
@@ -163,12 +168,15 @@ def run_failed(root, environment, reports, commit, name):
         "test",
     )
     if (
-        code is None
+        code not in (0, TESTS_FAILED)
         or git(root, "rev-parse", "HEAD") != commit
         or git(root, "status", "--porcelain=v1", "--untracked-files=all")
     ):
         return set(), set()
-    return test_results(results)
+    passed, failed = test_results(results)
+    if bool(failed) != (code == TESTS_FAILED):
+        return set(), set()
+    return passed, failed
 
 
 def names(tests):
@@ -283,6 +291,7 @@ def check(repository, commit, tree, lock, base, junit):
         DEVKIT_JUNIT_DIR=str(reports),
         AGENTCTL_CHECKOUT_HEAD=commit,
         CARGO_TARGET_DIR=str(scratch / "target"),
+        CARGO_INCREMENTAL="0",
         NEXTEST_RETRIES="1",
         GIT_TERMINAL_PROMPT="0",
         GH_PROMPT_DISABLED="1",
@@ -312,18 +321,25 @@ def check(repository, commit, tree, lock, base, junit):
         file=sys.stderr,
     )
     passed_alone, preexisting = set(), set()
-    failed = test_results(reports)[1] if code and base else set()
+    failed = test_results(reports)[1] if code == TESTS_FAILED and base else set()
     if failed:
-        # Only the test step reports tests, and every product's check runs it
-        # last, so lint and the build passed. The snapshot and its target
-        # directory are still here: the first run builds next to nothing, and
-        # at the merge base only what differs from the commit is rebuilt.
-        passed, _ = run_failed(root, environment, reports, commit, "alone")
+        # Keep the comparison so Cargo unifies the same dependency features.
+        # Only the test filter changes on the candidate.
+        passed, still_failed = run_failed(root, environment, reports, commit, "alone")
         passed_alone = failed & passed
         remaining = failed - passed_alone
-        if remaining:
+        # A mixed result needs the isolated report as its filter. Never ask
+        # the base to build a new package whose tests already passed.
+        if remaining and (not passed_alone or still_failed == remaining):
             git(root, "checkout", "--detach", "--quiet", base)
-            _, also = run_failed(root, environment, reports, base, "base")
+            environment.pop("DEVKIT_TEST_BASE")
+            _, also = run_failed(
+                root,
+                environment,
+                reports.with_name(job + "-alone") if passed_alone else reports,
+                base,
+                "base",
+            )
             preexisting = remaining & also
         if remaining == preexisting:
             code = 0

@@ -94,7 +94,7 @@ def test_host_signature_and_reuse(config, proposal, monkeypatch):
     assert signed["verified"] and signed["commit"] == proposal.commit
     assert gate.check(config, proposal) == signed and len(calls) == 1
     receipt = (
-        config.state_dir / "gates" / "sinex" / proposal.commit / "receipt-v3-full.json"
+        config.state_dir / "gates" / "sinex" / proposal.commit / "receipt-v4-full.json"
     )
     receipt.write_text(json.dumps(dict(signed, signature="invalid")))
     with pytest.raises(gate.job_queries.JobError, match="verification"):
@@ -240,11 +240,21 @@ def test_a_refused_check_is_not_a_result(config, proposal, monkeypatch):
         # Out of time only under the load of the whole selection: the merge
         # base is not needed.
         ("pass", "unused", 0, ["pkg slow"], []),
+        # A missing declared reader failed validation after the report.
+        ("invalid-reader", "unused", 1, [], []),
         ("fail", "fail", 0, [], ["pkg slow"]),
         ("fail", "pass", 100, [], []),
+        # A dependency feature selected by another package triggers the failure.
+        ("unified", "pass", 100, [], []),
+        # The base has no package named "added".
+        ("mixed", "fail", 0, ["added fresh"], ["pkg slow"]),
         # A rerun that dies clears nothing.
         ("die", "pass", 100, [], []),
         ("die", "die", 100, [], []),
+        # A report alone cannot certify that an isolated run finished.
+        ("partial-pass", "pass", 100, [], []),
+        ("fail", "partial-fail", 100, [], []),
+        ("fail", "inconsistent", 100, [], []),
     ],
 )
 def test_merge_check_runs_failed_tests_alone_then_at_the_merge_base(
@@ -267,27 +277,41 @@ def test_merge_check_runs_failed_tests_alone_then_at_the_merge_base(
     fake_shell(
         tmp_path,
         monkeypatch,
-        """report() {
+        """test "${CARGO_INCREMENTAL:-}" = 0 || exit 37
+report() {
+  extra=""
+  if test "$TEST_ALONE" = mixed && test "$AGENTCTL_CHECKOUT_HEAD" != "$TEST_BASE"; then
+    extra="<testsuite name='added'><testcase name='fresh'>${2:-}</testcase></testsuite>"
+  fi
   cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
-<testsuites><testsuite name="pkg"><testcase name="slow">$1</testcase>
+<testsuites>$extra<testsuite name="pkg"><testcase name="slow">$1</testcase>
 <testcase name="ok"/></testsuite></testsuites>
 XML
 }
 case "$*" in
 "run --locked -p xtask -- check")
   test "$DEVKIT_TEST_BASE" = "$TEST_BASE" && test "$NEXTEST_RETRIES" = 1 || exit 33
-  report "<failure/>"
+  report "<failure/>" "<failure/>"
+  if test "$TEST_ALONE" = invalid-reader; then exit 1; fi
   exit 100 ;;
 "run --locked -p xtask -- test")
-  test -z "${DEVKIT_TEST_BASE:-}" || exit 34
   grep -q "<failure/>" "$DEVKIT_TEST_RERUN/results.xml" || exit 34
   head=$(git rev-parse HEAD)
   test "$head" = "$AGENTCTL_CHECKOUT_HEAD" || exit 35
   outcome=$TEST_ALONE
-  if test "$head" = "$TEST_BASE"; then outcome=$TEST_AT_BASE; fi
+  if test "$head" = "$TEST_BASE"; then
+    test -z "${DEVKIT_TEST_BASE:-}" || exit 34
+    if grep -q "name='fresh'><failure/>" "$DEVKIT_TEST_RERUN/results.xml"; then exit 36; fi
+    outcome=$TEST_AT_BASE
+  elif test "$outcome" = unified && test "${DEVKIT_TEST_BASE:-}" != "$TEST_BASE"; then
+    outcome=pass
+  fi
   case "$outcome" in
-  pass) report ""; exit 0 ;;
-  fail) report "<failure/>"; exit 100 ;;
+  pass|invalid-reader) report ""; exit 0 ;;
+  fail|mixed|unified) report "<failure/>"; exit 100 ;;
+  partial-pass) report ""; exit 1 ;;
+  partial-fail) report "<failure/>"; exit 1 ;;
+  inconsistent) report "<failure/>"; exit 0 ;;
   die) exit 1 ;;
   esac ;;
 esac
@@ -297,6 +321,7 @@ exit 32
     monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
     monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
     monkeypatch.setenv("TEST_BASE", master)
+    monkeypatch.setenv("CARGO_INCREMENTAL", "1")
     monkeypatch.setenv("TEST_ALONE", alone)
     monkeypatch.setenv("TEST_AT_BASE", at_base)
     assert (
@@ -316,7 +341,9 @@ exit 32
     assert result["passed_alone"] == passed_alone
     assert result["preexisting"] == preexisting
     # The merge base runs only for what still fails.
-    assert (tmp_path / "reports/fixture-base").exists() == (alone != "pass")
+    assert (tmp_path / "reports/fixture-base").exists() == (
+        alone not in ("pass", "invalid-reader")
+    )
 
 
 @pytest.fixture
@@ -482,13 +509,13 @@ def test_a_result_for_another_base_is_refused(config, proposal, monkeypatch):
     proposal.base = first
     assert gate.check(config, proposal)["verified"]
     receipts = config.state_dir / "gates" / "sinex" / proposal.commit
-    old = (receipts / f"receipt-v3-{first}.json").read_text()
+    old = (receipts / f"receipt-v4-{first}.json").read_text()
     # The signed result of the old base, under the name of the new one.
     proposal.base = second
-    (receipts / f"receipt-v3-{second}.json").write_text(old)
+    (receipts / f"receipt-v4-{second}.json").write_text(old)
     with pytest.raises(gate.job_queries.JobError, match="failed verification"):
         gate.check(config, proposal)
     # Without it, the new base is checked for itself.
-    (receipts / f"receipt-v3-{second}.json").unlink()
+    (receipts / f"receipt-v4-{second}.json").unlink()
     assert gate.check(config, proposal)["base"] == second
     assert checked == [first, second]

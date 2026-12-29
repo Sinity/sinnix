@@ -254,7 +254,7 @@ def check(config, args):
         directory = config.state_dir / "gates" / project.project_id / args.commit
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         key = signing_key(config.state_dir / "signing")
-        receipt = directory / f"receipt-v3-{expected['base'] or 'full'}.json"
+        receipt = directory / f"receipt-v4-{expected['base'] or 'full'}.json"
         with (directory / "check.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if receipt.is_file() and not args.fresh:

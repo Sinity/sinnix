@@ -754,3 +754,39 @@ def test_public_command_reads_inline_and_hands_heavy_verbs_to_a_job(
     for words in ((), ("--help",), ("profile", "--help")):
         status, text = call(*words)
         assert status == 0 and text.startswith("usage: agentctl devloop")
+
+
+def test_devkit_finish_between_snapshot_and_process_exit(tmp_path, db, monkeypatch):
+    path = tmp_path / "runs.db"
+    with sqlite3.connect(path) as src:
+        src.executescript("""
+        pragma journal_mode=wal;
+        create table runs(id integer primary key, project,command,status,pid,boot_id,process_start,
+          started_ms,duration_ms,job_id,head);
+        create table stages(run,position,name,duration_ms);
+        insert into runs values(1,'demo','check','running',12345678,null,null,1200,null,null,'rev');
+        insert into runs values(2,'demo','check','running',12345679,null,null,1200,null,null,'rev');
+        """)
+        read = readers.Path.read_text
+
+        def finish_before_exit(file, *args, **kwargs):
+            if str(file) == "/proc/12345678/stat":
+                src.execute(
+                    "update runs set status='passed',duration_ms=450 where id=1"
+                )
+                src.execute("insert into stages values(1,1,'test',375)")
+                src.commit()
+                raise FileNotFoundError
+            if str(file) == "/proc/12345679/stat":
+                raise FileNotFoundError
+            return read(file, *args, **kwargs)
+
+        monkeypatch.setattr(readers.Path, "read_text", finish_before_exit)
+        readers.refresh(db, [path])
+        readers.refresh(db, [path])
+    src.close()
+    assert dict(db.execute("select id,status from runs")) == {
+        "devkit:1": "passed",
+        "devkit:2": "interrupted",
+    }
+    assert db.execute("select value from metrics").fetchone()[0] == 0.375

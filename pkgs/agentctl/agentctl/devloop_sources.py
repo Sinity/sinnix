@@ -65,11 +65,20 @@ def window(db, path, row):
         metric(db, ident, "sinex." + name, int(value), "us")
 
 
+def interrupted(row, boot):
+    if row["boot_id"] not in (None, boot):
+        return True
+    try:
+        stat = Path(f"/proc/{row['pid']}/stat").read_text()
+    except FileNotFoundError:
+        return True
+    return row["process_start"] not in (None, int(stat.rsplit(")", 1)[1].split()[19]))
+
+
 def devkit(db, path):
     with closing(readonly(path)) as src:
-        src.execute("begin")
         high = db.execute(
-            "select offset from sources where identity='devkit2' and path=?",
+            "select offset from sources where identity='devkit3' and path=?",
             (str(path),),
         ).fetchone()
         last = high[0] if high else 0
@@ -79,32 +88,30 @@ def devkit(db, path):
                 "select id from runs where source='devkit' and status='running'"
             )
         ]
+        # Check liveness before opening the snapshot that supplies final
+        # evidence. An exiting writer may have committed after the first read.
+        selected = "id>? or id in (select value from json_each(?))"
+        params = (last, json.dumps(pending))
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        gone = {
+            r["id"]
+            for r in src.execute(
+                f"select * from runs where ({selected}) and status='running'", params
+            )
+            if interrupted(r, boot)
+        }
+        src.execute("begin")
         tables = {
             r[0]
             for r in src.execute("select name from sqlite_master where type='table'")
         }
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         for r in src.execute(
-            "select * from runs where id>? or id in (select value from json_each(?)) order by id",
-            (last, json.dumps(pending)),
+            f"select * from runs where {selected} order by id", params
         ):
             last = max(last, r["id"])
             status = r["status"]
-            if status == "running":
-                try:
-                    ticks = int(
-                        Path(f"/proc/{r['pid']}/stat")
-                        .read_text()
-                        .rsplit(")", 1)[1]
-                        .split()[19]
-                    )
-                    if r["boot_id"] not in (None, boot) or r["process_start"] not in (
-                        None,
-                        ticks,
-                    ):
-                        status = "interrupted"
-                except FileNotFoundError:
-                    status = "interrupted"
+            if status == "running" and r["id"] in gone:
+                status = "interrupted"
             ident = put(
                 db,
                 f"devkit:{r['id']}",
@@ -141,7 +148,7 @@ def devkit(db, path):
                     position=s["position"],
                 )
         db.execute(
-            "replace into sources values(?,?,?,?)", (str(path), "devkit2", last, None)
+            "replace into sources values(?,?,?,?)", (str(path), "devkit3", last, None)
         )
 
 
