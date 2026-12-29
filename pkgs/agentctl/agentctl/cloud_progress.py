@@ -46,7 +46,7 @@ REASONS = {
     "own_turns": "Only turns that AgentCTL followed are kept.",
     "copied": "A copy by Claude's client can lack messages without saying so.",
     "compacted": "Every copy starts at a compaction, without what was summarized.",
-    "messages_missing": "Of the confirmed messages, {absent} are in no copy.",
+    "messages_missing": "Confirmed messages that are in no copy: {absent}.",
     "mid_turn": "The last copy ends within a turn.",
     "followed": "Its client still follows the first turn.",
     "not_read": "It was not read yet.",
@@ -162,6 +162,7 @@ def looked(provider: str, known: Mapping[str, Any]) -> Look | None:
             at, running = done, read["running"]
     if provider == "claude":  # only the copies themselves can say it
         running = newest.get("ended") is False
+        at = parse_stamp(newest.get("made")) or at
         at = max(filter(None, (at, parse_stamp(newest.get("seen")))))
     return Look(at, running, parse_stamp(newest.get("last")))
 

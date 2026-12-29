@@ -47,6 +47,8 @@ _: {
         "secret/*"
         # LazyVim rewrites its state file at runtime, without a final newline.
         "dots/nvim/lazyvim.json"
+        # Names and descriptions there hold digests of these exact bytes.
+        "docs/examples/hosted-delivery/*"
       ];
     };
   };

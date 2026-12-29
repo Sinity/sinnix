@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -23,12 +24,16 @@ host = test_cloud_capture.host
 
 OTHER = "session_01Other"
 METHOD = claude_copies.METHOD
-# Submissions of these tests are confirmed now, and the copies are made later.
-NOW = datetime.now(UTC)
+
+
+class Now:
+    """The start of the running test. The copies are made an hour after it."""
+
+    at = datetime.now(UTC)
 
 
 def stamp(minute: float) -> str:
-    moment = NOW + timedelta(minutes=minute)
+    moment = Now.at + timedelta(minutes=minute)
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -37,7 +42,7 @@ def record(kind: str, number: int, *, here: bool = False, **more: Any) -> dict:
     found = {
         "type": kind,
         "uuid": f"{'local' if here else 'hosted'}-{number}",
-        "timestamp": stamp(60 + number if here else number / 10),
+        "timestamp": 60 + number if here else number / 10,  # in minutes, see raw
         "version": "2.1.355" if here else "2.1.300",
         "sessionId": "00000000-0000-4000-8000-000000000001",
     }
@@ -93,8 +98,13 @@ TALK = [said(1, TASK), answer(2, "Done.")]
 
 
 def raw(*records: dict) -> bytes:
-    lines = (json.dumps(one, separators=(",", ":")) for one in records)
-    return "".join(f"{line}\n" for line in lines).encode()
+    """These records as a file, with times that count from the start of the test."""
+    lines = []
+    for one in records:
+        if isinstance(minute := one.get("timestamp"), int | float):
+            one = one | {"timestamp": stamp(minute)}
+        lines.append(json.dumps(one, separators=(",", ":")) + "\n")
+    return "".join(lines).encode()
 
 
 def read(*records: dict) -> claude_copies.Copy:
@@ -122,7 +132,8 @@ class Claude:
 
 
 @pytest.fixture
-def claude(host) -> Claude:
+def claude(host, monkeypatch) -> Claude:
+    monkeypatch.setattr(Now, "at", datetime.now(UTC))
     found = Claude(host.root)
     host.uses(claude_projects=found.root, claude_clones=[str(found.clones)])
     return found
@@ -156,9 +167,7 @@ def test_a_copy_is_told_by_one_hosted_record_with_the_address() -> None:
         *("2.1.355", False, False),
     )
     assert claude_copies.messages([copy]) == [cloud_submissions.plain(TASK)]
-    assert copy.made == NOW.replace(
-        microsecond=NOW.microsecond // 1000 * 1000
-    ) + timedelta(hours=1)
+    assert copy.made == datetime.fromisoformat(stamp(60))
     # Claude has two spellings for one session.
     assert read(bound("cse_01X")).sessions == ("session_01X",)
     assert read(bound(), bound(OTHER)).sessions == (SESSION, OTHER)
@@ -235,7 +244,7 @@ def test_a_summary_is_not_what_somebody_said() -> None:
 def submission(text: str, minute: float = 0) -> cloud_submissions.Submission:
     return cloud_submissions.Submission(
         *("claude", SESSION, None, "followup"),
-        *(NOW + timedelta(minutes=minute), text, None, b""),
+        *(Now.at + timedelta(minutes=minute), text, None, b""),
     )
 
 
@@ -271,22 +280,20 @@ def test_a_copy_is_delivered_once_as_it_is(client, host, claude, capsys) -> None
     kept = host.snapshots / "claude" / SESSION / name
     assert kept.read_bytes() == path.read_bytes()
     assert one["client"] == {"name": "claude-code", "version": "2.1.355"}
-    assert one["retrieved_at"] == (NOW + timedelta(hours=1)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    assert one["retrieved_at"] == f"{stamp(60)[:19]}Z"
     # A copy is never called complete. One message is not in it.
     parts = {"start": "unknown", "middle": "missing", "end": "unknown"}
     assert one["completeness"] == parts
     counted = (
-        "Of 3 messages that the provider confirmed before the copy, 1 are in it, "
-        "1 stand inside a longer message and 1 are absent"
+        "Messages that the provider confirmed before the copy: 3. In it: 1. "
+        "Inside a longer message: 1. Absent: 1"
     )
     assert counted in one["evidence"]
     log = log_of(done, SESSION)
     assert (log["state"], log["reasons"]) == (
         *("partial", ["copied", "messages_missing"]),
     )
-    assert "Of the confirmed messages, 1 are in no copy." in log["text"]
+    assert "Confirmed messages that are in no copy: 1." in log["text"]
     before = host.files()
     assert capture(capsys, "--all")[1]["new"] == {} and host.files() == before
     # The user goes on in the copy. That is no news of the hosted session.
@@ -313,6 +320,29 @@ def test_all_copies_of_a_session_are_kept(client, host, claude, capsys) -> None:
     assert capture(capsys)[1]["new"] == {} and host.files() == before
 
 
+def test_of_two_copies_of_one_second_the_later_one_counts(
+    client, host, claude, capsys
+) -> None:
+    def name(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    launched(client, capsys)
+    talk, soon = [*TALK, said(3, "More.")], RESUMED["timestamp"] + 0.001
+    first = second = claude.add(*talk, bound(), RESUMED, name="first")
+    while name(second) >= name(first):  # so that its name comes before
+        made = RESUMED | {"timestamp": soon}
+        second = claude.add(*talk, answer(4, "Yes."), bound(), made, name="second")
+    assert log_of(capture(capsys)[1], SESSION)["reasons"] == ["copied"]
+
+
+def test_a_message_right_after_a_copy_is_news(client, host, claude, capsys) -> None:
+    tie, made = bound() | {"timestamp": 0}, RESUMED | {"timestamp": 0}
+    claude.add(said(-2, "An early one."), answer(-1, "Done."), tie, made)
+    launched(client, capsys)  # confirmed in the same second, most of the time
+    log = log_of(capture(capsys)[1], SESSION)
+    assert log["reasons"] == ["copied", "went_on"]
+
+
 def test_a_compacted_copy_says_what_it_lacks(client, host, claude, capsys) -> None:
     launched(client, capsys)
     claude.add(*COMPACTED, said(12, "go on"), queued(13, "?", "odd"), bound(), RESUMED)
@@ -321,7 +351,7 @@ def test_a_compacted_copy_says_what_it_lacks(client, host, claude, capsys) -> No
     assert one["completeness"]["start"] == "missing"
     assert "what was summarized is missing (12000 tokens)" in one["evidence"]
     # The summary names the task, and it is missing all the same.
-    assert "1 are absent (1 of these from before its first record)" in one["evidence"]
+    assert "Absent: 1, of these from before its first record: 1." in one["evidence"]
     assert "Queued commands of unknown kinds are no messages: odd 1" in one["evidence"]
     assert "The hosted records end within a turn" in one["evidence"]
     assert log_of(done, SESSION)["reasons"] == [
@@ -364,7 +394,7 @@ def test_a_copy_of_a_session_without_a_receipt_is_kept_too(
     assert done["new"] == {METHOD: 1}
     (session,) = done["without_receipt"]
     assert (session["session_id"], session["receipt"]) == (OTHER, None)
-    assert "messages that the provider confirmed" not in about(host, OTHER)["evidence"]
+    assert "Messages that the provider confirmed" not in about(host, OTHER)["evidence"]
 
 
 def test_a_line_that_is_still_written_is_left_for_later(host, claude, capsys) -> None:
@@ -385,7 +415,7 @@ def test_a_damaged_line_is_a_hole(host, claude, capsys) -> None:
     capture(capsys)
     one = about(host)
     assert one["completeness"]["middle"] == "missing"
-    assert "1 lines cannot be read" in one["evidence"]
+    assert "Lines that cannot be read: 1." in one["evidence"]
 
 
 def test_only_what_is_new_in_the_history_is_read(

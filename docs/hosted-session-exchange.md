@@ -288,9 +288,20 @@ hint.
 | `claude-teleport`                                  | None                              | Claude's own file of a [local copy](#copies-of-a-claude-session)                                                 |
 
 Several logs of one session overlap, so join them by the provider's IDs and never by
-position. In Codex the thread, turn and item ID name an entry. In Claude the `uuid`
-of a record does, and copies of one session complement each other. An early log can
-hold what a later one lost.
+position. An early log can hold what a later one lost.
+
+- In a Codex history the thread, turn and item ID name an entry. The same entry can
+  stand in an earlier history in an earlier state, such as a command at work. The
+  later one counts. An `unsupported` entry has no ID, so take those of a turn from the
+  newest history that has the turn.
+- The files of one reading have the same time, so their names do not tell which comes
+  first. Look for the history of a tool file by its `base_digest`.
+- The events of a turn have numbers of their own, such as `item_0`, and no ID of the
+  turn. The confirmed message with the same `turn_id` leads to the turn of the history
+  that holds its text.
+- In Claude the `uuid` of a record names it in every copy, and copies of one session
+  complement each other. An answer can be spread over several records with the same
+  `message.id` and the same counters, which count once.
 
 ### Confirmed messages
 
@@ -324,6 +335,11 @@ and effort that were used. All others are local work or notes of the client.
   same message.
 - A `compact_boundary` replaces what came before it, and the summary after it is no
   message of anybody.
+- `cost-state` is about the local session, which used no model. Its zeros say nothing
+  about the hosted one. `sessionId`, `cwd` and `forkedFrom` are local as well: the
+  directory is a clone that is gone, not the project.
+- `session-owner` and `api-request-route` hold identifiers of the account. Do not show
+  them.
 - A copy never proves that it is complete, so no `completeness` here says so.
 
 ## The example
@@ -361,6 +377,21 @@ The second file has five more sessions. Each of them ends in its number:
 | 13      | Totals of 10000 and 26000 input, with a turn between them that reported nothing                          | 3 turns and a total of 26000. The 16000 between the totals belong to no turn           |
 | 14      | Two different lines with the same revision                                                               | 1 turn and a conflict about its outcome                                                |
 | 15      | A store and its restored copy. The turn `…06e` is in both, `…06f` only in the old, `…070` in the new one | 3 turns. 500 input for `…06e` count once, together with 700 and 900                    |
+
+### A whole delivery
+
+[examples/hosted-delivery](examples/hosted-delivery) holds both directories with a log
+of every kind, as two captures write them, the first while a turn was at work. A
+[test](../pkgs/agentctl/test_cloud_delivery.py) holds the code to these bytes and reads
+them by the rules above. Git keeps no private modes, so these files are open, unlike
+real ones.
+
+| Session                      | Logs                                                                                                                              | After the import                                                                                                                                                                                                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex `…000000000021`        | Three confirmed messages, the events of their turns with the second broken off, and two histories, the later with both tool files | 4 turns with 4 messages. One of them was started on the web and is only in the later history. One command is at work in the earlier history and done in the later. Only the first turn has counters, and they are the same in its line and in its events. Of two tool calls without a type, the MCP call is decoded |
+| Codex `…000000000022`        | A message that another tool collected, a Markdown export, and a history from before the categories, with its calls                | 1 turn with 1 message, which all three have. AgentCTL only adopted the session, so its line lists no turn                                                                                                                                                                                                           |
+| Claude `session_example0021` | Four confirmed messages and three copies, two of them from after a compaction                                                     | 4 messages: one inside a longer record, one as a queued command and again as a record, one only as a queued command, and one in no copy. The notice and the summary are none. Five answers with 35 input, 10420 cache write, 25990 cache read and 290 output tokens                                                 |
+| Claude `session_example0022` | None                                                                                                                              | A line, and no conversation                                                                                                                                                                                                                                                                                         |
 
 ## Privacy
 

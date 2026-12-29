@@ -344,7 +344,11 @@ class Capture:
             return
         if not self.dry:
             self.write(cloud_archive.deliver, self.paths.snapshots, [log])
-        there[log.name] = about
+        # A source gives its logs in any order, and the newest one has to be last.
+        found = [*there.items(), (log.name, about)]
+        self.there[session] = dict(
+            sorted(found, key=lambda one: one[1]["retrieved_at"])
+        )
         self.new.append(log)
 
     def set_aside(self, error: Unbound) -> None:
@@ -589,10 +593,15 @@ class Capture:
         if known is None or known["mark"] != mark:
             copies = [claude_copies.of(one) for one in logs]
             last = max(filter(None, (one.last for one in copies)), default=None)
+            # The names of two logs of one second do not say which one is newer.
+            pairs = zip(copies, logs, strict=True)
+            times = [copy.made or log.retrieved_at for copy, log in pairs]
+            newest = copies[times.index(max(times))]
             known = {
                 "mark": mark,
+                "made": newest.made and _stamp(newest.made),
                 "last": last and _stamp(last),
-                "ended": copies[-1].ended,
+                "ended": newest.ended,
                 "seen": (seen := max(again)) or None,
                 "absent": claude_copies.absent(
                     self.sent(session), copies, parse_stamp(seen or None)

@@ -1146,6 +1146,17 @@ def test_a_manifest_of_another_form_is_a_visible_problem(host, capsys, text) -> 
     assert [one["reason"] for one in done["problems"]] == ["manifest_unreadable"]
 
 
+def test_logs_count_by_their_time_in_whatever_order_they_come(host, config) -> None:
+    capture = cloud_capture.Capture(config, dry=True, seconds=None)
+    at = datetime(2026, 1, 5, 10, tzinfo=UTC)
+    for day in (3, 1, 2):
+        content = cloud_archive.Content.of_bytes(str(day).encode())
+        found = at + timedelta(days=day), ".jsonl", content, {"method": TYPED}
+        capture.deliver(cloud_archive.Log("codex", A, *found))
+    logs = capture.stored(("codex", A), TYPED)
+    assert [log.content.bytes() for log in logs] == [b"1", b"2", b"3"]
+
+
 def test_a_history_from_before_the_last_turn_is_read_anew(host, client, capsys) -> None:
     launched(client, capsys)
     collected = Collected(host)

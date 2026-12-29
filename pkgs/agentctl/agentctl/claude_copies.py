@@ -299,8 +299,8 @@ def _evidence(
 ) -> list[str]:
     said = [
         "A local copy that claude --teleport made",
-        f"{copy.hosted} records have remoteSourced and belong to the hosted session, "
-        f"{copy.local} are local",
+        f"Records of the hosted session, marked remoteSourced: {copy.hosted}",
+        f"Local records: {copy.local}",
     ]
     if len(copy.sessions) == 1 and copy.sessions[0]:
         said.append("One of the hosted records has the address of this session")
@@ -319,19 +319,19 @@ def _evidence(
         )
     if sent:
         text = (
-            f"Of {len(sent)} messages that the provider confirmed before the copy, "
-            f"{how.count('equal')} are in it, {how.count('contained')} stand inside "
-            f"a longer message and {how.count(None)} are absent"
+            f"Messages that the provider confirmed before the copy: {len(sent)}. "
+            f"In it: {how.count('equal')}. Inside a longer message: "
+            f"{how.count('contained')}. Absent: {how.count(None)}"
         )
         older = sum(
             found is None and copy.first is not None and one.queued < copy.first
             for one, found in zip(sent, how, strict=True)
         )
         if older:
-            text += f" ({older} of these from before its first record)"
+            text += f", of these from before its first record: {older}"
         said.append(text)
     if copy.damaged:
-        said.append(f"{copy.damaged} lines cannot be read")
+        said.append(f"Lines that cannot be read: {copy.damaged}")
     if copy.unknown_modes:
         kinds = ", ".join(f"{name} {n}" for name, n in copy.unknown_modes.items())
         said.append(f"Queued commands of unknown kinds are no messages: {kinds}")

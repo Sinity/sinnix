@@ -254,8 +254,8 @@ def test_a_reading_gives_the_history_and_its_tool_calls(program, tmp_path) -> No
     said = base.about["evidence"]
     assert "All pages of turns and entries were read" in said
     assert "do not type: mcp 1, unknown 1, web_search 1" in said.replace("does", "do")
-    assert "1 messages had structured questions" in said
-    assert "2 entries belong to turns that the provider did not list" in said
+    assert "structured questions, which are left out: 1." in said
+    assert "Entries of turns that the provider did not list: 2." in said
     assert "Private" not in json.dumps([one.about for one in (base, tools, calls)])
 
 
@@ -489,7 +489,7 @@ def test_a_refused_call_stays_in_the_undecoded_file(program) -> None:
     assert base64.b64decode(kept[0]["provider_tool_base64"]) == odd
     found = json.loads(calls.content.bytes())
     assert (found["items"], found["refused"]) == ([], 1)
-    assert "1 of another shape refused" in calls.about["evidence"]
+    assert "Calls: 0. Refused for another shape: 1." in calls.about["evidence"]
 
 
 # --- delivery ---

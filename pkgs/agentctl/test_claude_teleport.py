@@ -84,7 +84,9 @@ def draw(rows=None, line=True):
     sys.stdout.flush()
 
 def written(name="copy", tail=""):
-    made = time.strftime("%Y-%m-%dT%H:%M:%S.999Z", time.gmtime())
+    now = time.time()
+    made = time.strftime("%Y-%m-%dT%H:%M:%S.", time.gmtime(now))
+    made += f"{int(now % 1 * 1000):03}Z"
     found = (state / "records" / session).read_text().replace("MADE", made)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{name}.jsonl").write_text(found + tail)

@@ -362,11 +362,11 @@ def read(program: str, thread: str, timeout: float) -> list[Log]:
     ):
         raise Unread("unreadable_history")
     left_out = [
-        f"{report[name]} {text}"
+        f"{text}: {report[name]}"
         for name, text in (
-            ("questions", "messages had structured questions, which are left out"),
-            ("error_details", "turns had more details of an error, which are left out"),
-            ("unlisted", "entries belong to turns that the provider did not list"),
+            ("questions", "Messages with structured questions, which are left out"),
+            ("error_details", "Turns with details of an error, which are left out"),
+            ("unlisted", "Entries of turns that the provider did not list"),
         )
         if report.get(name)
     ]
@@ -441,8 +441,8 @@ def history_log(
     entries = history.entries
     said = [
         "All pages of turns and entries were read",
-        f"{history.turns} turns, {len(entries)} entries: "
-        + _counted(entry.kind for entry in entries),
+        f"Turns: {history.turns}. Entries: {len(entries)} "
+        f"({_counted(entry.kind for entry in entries)})",
         "Reasoning is marked and not exported",
     ]
     untyped = [entry.category for entry in entries if entry.kind == "unsupported"]
@@ -489,14 +489,14 @@ def opaque_log(
 def calls_log(
     base: Log, moment: datetime, content: Content, calls: int, refused: int | None
 ) -> Log:
-    rest = f", {refused} of another shape refused" if refused is not None else ""
+    rest = f" Refused for another shape: {refused}." if refused is not None else ""
     return _tool_log(
         base,
         moment,
         content,
         "codex-mcp-observed",
         "Read from the undecoded records of that history. The provider does not "
-        f"document the fields, so their meaning is inferred. {calls} calls{rest}.",
+        f"document the fields, so their meaning is inferred. Calls: {calls}.{rest}",
     )
 
 

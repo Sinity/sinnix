@@ -1,0 +1,1 @@
+{"schema": "hosted-snapshot/1", "provider": "claude", "session_id": "session_example0021", "retrieved_at": "2026-01-05T12:10:02Z", "digest": "sha256:c7746f86101ff71b2cca4b3363bc542693a5ebf5facb336415c75774341de3e3", "method": "agentctl-submissions", "evidence": "The provider confirmed that it queued this message. This is no evidence that the session has read it."}
