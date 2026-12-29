@@ -91,12 +91,6 @@ let
           "health"
           "reports"
         ]
-        ++ readActions "lynchpin_machine" [
-          "status"
-          "workloads"
-          "benchmarks"
-          "diagnostics"
-        ]
         ++ readActions "lynchpin_ops" [ "receipt" ];
       clients = [
         "codex"
