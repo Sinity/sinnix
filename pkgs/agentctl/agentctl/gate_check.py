@@ -73,6 +73,7 @@ KEEP = (
     "NEXTEST_RETRIES",
     "AGENTCTL_CHECKOUT_HEAD",
     "CARGO_TARGET_DIR",
+    "CARGO_INCREMENTAL",
     "SCCACHE_CLIENT",
     "SCCACHE_DIR",
     "SCCACHE_SERVER_UDS",
@@ -152,7 +153,7 @@ def run_failed(root, environment, reports, commit, name):
     """Runs only the tests that failed in `reports`, in the snapshot at
     `commit`; which passed and which failed. A run that did not complete, or
     that left the snapshot changed, shows neither."""
-    results = reports.with_name(reports.name + "-" + name)
+    results = Path(environment["DEVKIT_JUNIT_DIR"] + "-" + name)
     results.mkdir(parents=True, exist_ok=True, mode=0o700)
     environment = dict(
         environment,
@@ -160,7 +161,6 @@ def run_failed(root, environment, reports, commit, name):
         DEVKIT_TEST_RERUN=str(reports),
         AGENTCTL_CHECKOUT_HEAD=commit,
     )
-    environment.pop("DEVKIT_TEST_BASE", None)
     code = xtask(
         root,
         environment,
@@ -291,6 +291,7 @@ def check(repository, commit, tree, lock, base, junit):
         DEVKIT_JUNIT_DIR=str(reports),
         AGENTCTL_CHECKOUT_HEAD=commit,
         CARGO_TARGET_DIR=str(scratch / "target"),
+        CARGO_INCREMENTAL="0",
         NEXTEST_RETRIES="1",
         GIT_TERMINAL_PROMPT="0",
         GH_PROMPT_DISABLED="1",
@@ -322,13 +323,23 @@ def check(repository, commit, tree, lock, base, junit):
     passed_alone, preexisting = set(), set()
     failed = test_results(reports)[1] if code == TESTS_FAILED and base else set()
     if failed:
-        # Retry against the same snapshot before rebuilding at the base.
-        passed, _ = run_failed(root, environment, reports, commit, "alone")
+        # Keep the comparison so Cargo unifies the same dependency features.
+        # Only the test filter changes on the candidate.
+        passed, still_failed = run_failed(root, environment, reports, commit, "alone")
         passed_alone = failed & passed
         remaining = failed - passed_alone
-        if remaining:
+        # A mixed result needs the isolated report as its filter. Never ask
+        # the base to build a new package whose tests already passed.
+        if remaining and (not passed_alone or still_failed == remaining):
             git(root, "checkout", "--detach", "--quiet", base)
-            _, also = run_failed(root, environment, reports, base, "base")
+            environment.pop("DEVKIT_TEST_BASE")
+            _, also = run_failed(
+                root,
+                environment,
+                reports.with_name(job + "-alone") if passed_alone else reports,
+                base,
+                "base",
+            )
             preexisting = remaining & also
         if remaining == preexisting:
             code = 0

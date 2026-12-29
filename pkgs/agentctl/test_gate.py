@@ -244,6 +244,10 @@ def test_a_refused_check_is_not_a_result(config, proposal, monkeypatch):
         ("invalid-reader", "unused", 1, [], []),
         ("fail", "fail", 0, [], ["pkg slow"]),
         ("fail", "pass", 100, [], []),
+        # A dependency feature selected by another package triggers the failure.
+        ("unified", "pass", 100, [], []),
+        # The base has no package named "added".
+        ("mixed", "fail", 0, ["added fresh"], ["pkg slow"]),
         # A rerun that dies clears nothing.
         ("die", "pass", 100, [], []),
         ("die", "die", 100, [], []),
@@ -273,28 +277,38 @@ def test_merge_check_runs_failed_tests_alone_then_at_the_merge_base(
     fake_shell(
         tmp_path,
         monkeypatch,
-        """report() {
+        """test "${CARGO_INCREMENTAL:-}" = 0 || exit 37
+report() {
+  extra=""
+  if test "$TEST_ALONE" = mixed && test "$AGENTCTL_CHECKOUT_HEAD" != "$TEST_BASE"; then
+    extra="<testsuite name='added'><testcase name='fresh'>${2:-}</testcase></testsuite>"
+  fi
   cat > "$DEVKIT_JUNIT_DIR/results.xml" <<XML
-<testsuites><testsuite name="pkg"><testcase name="slow">$1</testcase>
+<testsuites>$extra<testsuite name="pkg"><testcase name="slow">$1</testcase>
 <testcase name="ok"/></testsuite></testsuites>
 XML
 }
 case "$*" in
 "run --locked -p xtask -- check")
   test "$DEVKIT_TEST_BASE" = "$TEST_BASE" && test "$NEXTEST_RETRIES" = 1 || exit 33
-  report "<failure/>"
+  report "<failure/>" "<failure/>"
   if test "$TEST_ALONE" = invalid-reader; then exit 1; fi
   exit 100 ;;
 "run --locked -p xtask -- test")
-  test -z "${DEVKIT_TEST_BASE:-}" || exit 34
   grep -q "<failure/>" "$DEVKIT_TEST_RERUN/results.xml" || exit 34
   head=$(git rev-parse HEAD)
   test "$head" = "$AGENTCTL_CHECKOUT_HEAD" || exit 35
   outcome=$TEST_ALONE
-  if test "$head" = "$TEST_BASE"; then outcome=$TEST_AT_BASE; fi
+  if test "$head" = "$TEST_BASE"; then
+    test -z "${DEVKIT_TEST_BASE:-}" || exit 34
+    if grep -q "name='fresh'><failure/>" "$DEVKIT_TEST_RERUN/results.xml"; then exit 36; fi
+    outcome=$TEST_AT_BASE
+  elif test "$outcome" = unified && test "${DEVKIT_TEST_BASE:-}" != "$TEST_BASE"; then
+    outcome=pass
+  fi
   case "$outcome" in
   pass|invalid-reader) report ""; exit 0 ;;
-  fail) report "<failure/>"; exit 100 ;;
+  fail|mixed|unified) report "<failure/>"; exit 100 ;;
   partial-pass) report ""; exit 1 ;;
   partial-fail) report "<failure/>"; exit 1 ;;
   inconsistent) report "<failure/>"; exit 0 ;;
@@ -307,6 +321,7 @@ exit 32
     monkeypatch.setenv("AGENTCTL_SCRATCH", str(tmp_path))
     monkeypatch.setenv("AGENTCTL_JOB_ID", "fixture")
     monkeypatch.setenv("TEST_BASE", master)
+    monkeypatch.setenv("CARGO_INCREMENTAL", "1")
     monkeypatch.setenv("TEST_ALONE", alone)
     monkeypatch.setenv("TEST_AT_BASE", at_base)
     assert (
