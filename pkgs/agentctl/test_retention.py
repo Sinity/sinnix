@@ -23,7 +23,7 @@ def finished(fake, config, root, *, age_days, outcome="success"):
     directory = Path(written["log_path"]).with_suffix(".attempts") / "1"
     directory.mkdir(parents=True)
     (directory / "attempt.json").write_text(
-        json.dumps({"attempt": 1, "started_at": "2026-09-01T00:00:00+00:00"})
+        json.dumps({"attempt": 1, "started_at": task.started_at})
     )
     (directory / "output.log").write_text("bulky output\n" * 100)
     (directory / "output.outcome").write_text(
@@ -100,7 +100,8 @@ def test_reused_number_reads_the_old_job_but_cannot_control_its_replacement(
     project = load_project_adapter(project_root)
     new = launch.start_operation(config, project, project.operation("check"))
     assert new["task_id"] == number and new["job_id"] != old
-    assert job_queries.get_job(number, config, old)["phase"] == "succeeded"
+    view = job_queries.get_job(number, config, old)
+    assert (view["phase"], view["attempt"]) == ("succeeded", 1)
     assert job_queries.logs(config, number, old) == "bulky output\n" * 100
     assert job_queries.logs(config, number, old, attempt=1) == "bulky output\n" * 100
     monkeypatch.setenv("FIXTURE_TOKEN", "bulky output")

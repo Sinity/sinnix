@@ -819,10 +819,14 @@ def get_job(
 
 def _archive_entry(config: Config, task_id: int, job_id: str | None) -> dict[str, Any]:
     entry = retention.archived(config, job_id) if job_id else None
+    if task_id >= 0 and (
+        entry is None or (entry.get("launch") or {}).get("queue_task_id") != task_id
+    ):
+        raise JobError(
+            f"task {task_id} does not match any retained or archived launch for job {job_id}"
+        ) from None
     if entry is None:
         raise JobError(f"no retained launch {job_id}") from None
-    if task_id >= 0 and (entry.get("launch") or {}).get("queue_task_id") != task_id:
-        raise JobError(f"task {task_id} does not match archived job {job_id}") from None
     return entry
 
 
@@ -1048,7 +1052,15 @@ def read_job_artifact(
     )
 
 
-def _archived_log(config, task_id, job_id, attempt, offset, limit, encoding):
+def _archived_log(
+    config: Config,
+    task_id: int,
+    job_id: str | None,
+    attempt: int | None,
+    offset: int,
+    limit: int,
+    encoding: Encoding,
+) -> ArtifactRead:
     entry = _archive_entry(config, task_id, job_id)
     if attempt is not None:
         selected = [a for a in entry["attempts"] if a["attempt"] == attempt]
