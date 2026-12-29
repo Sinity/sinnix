@@ -27,12 +27,24 @@ def completed(fake, config, root):
     return task, log, result
 
 
+def add_newer(queue, root):
+    """Cleanup always keeps the newest row, so give the queue another one."""
+    return queue.add(
+        group="default",
+        label="fixture:newer",
+        command=("true",),
+        stashed=True,
+        working_directory=root,
+    )
+
+
 def test_terminal_cleanup_releases_queue_only_preserving_raw_outputs(
     fake_pueue, config, project_root
 ):
     task, log, result = completed(fake_pueue, config, project_root)
     ended_at = "2026-09-03T08:10:00+00:00"
     fake_pueue._set(task.task_id, ended_at=ended_at)
+    add_newer(fake_pueue, project_root)
     input_path = job_queries.launch_input_path(task)
     before = json.loads(input_path.read_bytes())
     output_before = (log.read_bytes(), result.read_bytes())
@@ -104,10 +116,31 @@ def test_hourly_cleanup_keeps_recent_ids_and_tasks_without_a_known_finish(
     assert next_job["task_id"] > running.task_id
 
 
+def test_gateway_shell_rows_leave_after_an_hour_but_the_newest_id_stays(
+    fake_pueue, config, project_root
+):
+    ended = {
+        "old shell": ("fixture:shell", "2026-11-16T10:59:59+00:00"),
+        "recent shell": ("fixture:shell", "2026-11-16T11:00:00+00:00"),
+        "declared": ("fixture:verify", "2026-11-16T10:59:59+00:00"),
+        "newest": ("fixture:shell", "2026-11-10T00:00:00+00:00"),
+    }
+    ids = {}
+    for name, (label, stamp) in ended.items():
+        task, _, _ = completed(fake_pueue, config, project_root)
+        fake_pueue._set(task.task_id, label=label, ended_at=stamp)
+        ids[name] = task.task_id
+
+    removed = launch.clean_terminal(config, now=datetime(2026, 11, 16, 12, tzinfo=UTC))
+
+    assert [row["task_id"] for row in removed] == [ids["old shell"]]
+
+
 def test_mass_cleanup_batches_calls_and_skips_locked_or_unattributable_rows(
     fake_pueue, config, project_root, monkeypatch
 ):
     tasks = [completed(fake_pueue, config, project_root) for _ in range(7)]
+    newer = add_newer(fake_pueue, project_root)
     old = "2026-09-03T08:10:00+00:00"
     for task, _, _ in tasks:
         fake_pueue._set(task.task_id, ended_at=old)
@@ -169,6 +202,7 @@ def test_mass_cleanup_batches_calls_and_skips_locked_or_unattributable_rows(
         missing.task_id,
         wrong_id.task_id,
         replaced.task_id,
+        newer,
     }
 
 
@@ -244,6 +278,7 @@ def test_mass_cleanup_reports_only_removals_accepted_by_native_daemon(
 ):
     blocked = _native_completed(config, tmp_path, "blocked")
     stable = _native_completed(config, tmp_path, "stable")
+    newer = add_newer(pueue, tmp_path)
     remove = pueue.remove
     dependent = None
 
@@ -264,7 +299,7 @@ def test_mass_cleanup_reports_only_removals_accepted_by_native_daemon(
     result = launch.clean_terminal(config, now=now)
 
     assert [row["task_id"] for row in result] == [stable.task_id]
-    assert set(pueue.tasks()) == {blocked.task_id, dependent}
+    assert set(pueue.tasks()) == {blocked.task_id, newer, dependent}
     # A dependency visible at scan time keeps its prerequisite out of the batch.
     assert launch.clean_terminal(config, now=now) == []
 
@@ -281,6 +316,7 @@ def test_cleanup_retains_queue_terminal_of_an_allocated_attempt_without_outcome(
     artifacts.begin(read_launch(config, task), "fixture-input")
     fake_pueue.fail(task.task_id, exit_code=137)
     fake_pueue._set(task.task_id, ended_at=(begun + timedelta(minutes=1)).isoformat())
+    add_newer(fake_pueue, project_root)
     job_id = job_queries.job_id_of(task)
     assert job_queries.get_job(task.task_id, config, job_id)["attempt"] == 1
 

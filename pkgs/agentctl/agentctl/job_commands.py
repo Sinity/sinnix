@@ -598,7 +598,7 @@ def _add_clean(verbs, output: AddOutput) -> None:
     clean.add_argument(
         "--all-terminal",
         action="store_true",
-        help="remove tasks finished more than 24 hours ago",
+        help="remove tasks finished over 24 hours ago, shell commands after one",
     )
     clean.add_argument(
         "--archive-records",

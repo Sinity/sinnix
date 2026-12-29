@@ -1282,9 +1282,15 @@ def _clean_terminal_batch(
 def clean_terminal(
     config: Config, *, now: datetime | None = None
 ) -> list[dict[str, Any]]:
-    """Remove jobs finished more than 24 hours ago; keep recent task IDs."""
+    """Remove finished jobs past their time in the queue; keep the newest ID.
+
+    Pueue rewrites its whole state when a job is added, starts and ends, so
+    every kept row adds to the cost of each later job. Gateway shell commands
+    are most of the rows, and the gateway reads them by both IDs.
+    """
     moment = now or datetime.now(UTC)
     tasks = pueue.tasks()
+    newest = max(tasks, default=None)
     dependencies = {
         dependency
         for task in tasks.values()
@@ -1296,6 +1302,7 @@ def clean_terminal(
         if (
             not task.terminal
             or not task.ended_at
+            or task_id == newest  # Pueue counts on from its highest row
             or task_id in dependencies
             or job_queries.launch_input_path(task) is None
         ):
@@ -1306,7 +1313,8 @@ def clean_terminal(
             continue
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
-        if (moment - ended).total_seconds() > 24 * 60 * 60:
+        hours = 1 if task.label.endswith(":shell") else 24
+        if (moment - ended).total_seconds() > hours * 60 * 60:
             candidates.append(task)
     return [
         view

@@ -375,8 +375,8 @@ since when, the calling session and its commit) and returns them as
 A job has two IDs: pueue's numeric `task_id` and agentctl's string `job_id`.
 Every job verb selects the numeric ID. An optional `--job-id` must match the
 same row; a mismatch is refused. Agentctl does not search for another row.
-Hourly queue cleanup keeps tasks that finished within the last 24 hours,
-including the newest IDs. After a task has been removed, its saved input and
+Hourly queue cleanup keeps tasks that finished within the last 24 hours, for
+gateway shell commands within the last hour, and always the newest ID. After a task has been removed, its saved input and
 output remain readable with its original numeric ID and `--job-id`.
 
 `job start` writes a private launch input
@@ -1145,7 +1145,8 @@ between jobs with `git worktree lock --reason "owner and purpose" <path>`;
 release it with `git worktree unlock <path>` before requesting retirement.
 
 The hourly `job clean --all-terminal` removes queue tasks finished more
-than 24 hours ago, keeping recent IDs and saved output. The timer journals
+than 24 hours ago, gateway shell commands after one hour, keeping the newest
+ID and saved output. The timer journals
 only the count and errors. Direct callers receive the full JSON result
 on stdout. Cleanup scans once and removes
 eligible entries in bounded batches. It skips jobs whose input cannot be
@@ -1285,7 +1286,7 @@ Ordinary work defaults to `disposable`. It installs `agentctl`, `wt`, `pueue` an
 declares these units:
 
 - `agentctl-close-finished` (every two minutes: exits signed-off owners).
-- `agentctl-clean-queue` (hourly: removes tasks finished over 24 hours ago).
+- `agentctl-clean-queue` (hourly: removes finished tasks, see `job clean`).
 - `agentctl-pools`, which reapplies pool widths whenever pueued starts or the
   configuration changes.
 

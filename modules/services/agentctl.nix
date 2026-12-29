@@ -363,8 +363,8 @@ mkServiceModule {
         }
         {
           manager = "user";
-          # Keep the most recent 24 hours of task IDs while releasing older
-          # queue rows. Inputs and output stay in agentctl's state directory.
+          # Keep 24 hours of declared jobs and one hour of gateway shell
+          # commands in the queue. Inputs and output stay in agentctl's state directory.
           execStart = "${scriptPkgs.agentctl}/bin/agentctl job clean --all-terminal";
           serviceConfig = {
             TimeoutStartSec = "5min";
@@ -376,7 +376,7 @@ mkServiceModule {
           timer = {
             onCalendar = "hourly";
             persistent = true;
-            description = "Hourly cleanup of queue tasks finished over 24 hours ago";
+            description = "Hourly cleanup of finished queue tasks";
           };
         }
       )
