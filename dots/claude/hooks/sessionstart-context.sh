@@ -26,8 +26,7 @@
 # in parallel, so the block takes as long as the slowest part; Polylogue
 # bounds its own wait for the daemon below the harness hook timeout.
 #
-# Every part fails open: a missing tool, a stopped daemon or a timeout drops
-# that part and never the session start.
+# A missing tool drops its part. A status failure never stops session start.
 #
 # Usage: sessionstart-context.sh [claude-code|codex]   (the event on stdin)
 
@@ -56,10 +55,14 @@ if [ "$source" = startup ] || [ "$source" = clear ]; then
     } &
   fi
   if [ "${SINEX_SESSIONSTART_RECALL:-1}" != 0 ] && command -v sinexctl >/dev/null 2>&1; then
-    # The client's own default deadline is shorter than a status read takes.
-    # Ending half a second before the timeout lets it say what it waited for.
+    # Give the client half a second to explain a missed deadline.
     seconds=${SINEX_SESSIONSTART_RECALL_TIMEOUT_SECS:-4}
-    timeout "${seconds}s" sinexctl --json status --deadline "$((seconds * 1000 - 500))" >"$work/sinex" 2>/dev/null &
+    {
+      timeout "${seconds}s" sinexctl --json status --brief --deadline "$((seconds * 1000 - 500))" >"$work/sinex" 2>/dev/null
+      if [ "$?" = 124 ]; then
+        printf '{"daemon":{"timed_out":"no reply within %ss"}}\n' "$seconds" >"$work/sinex"
+      fi
+    } &
   fi
 fi
 
@@ -93,7 +96,12 @@ sinex=$(jq -r --argjson hours "${SINEX_SESSIONSTART_RECALL_HOURS:-2}" --argjson 
        else empty end)
     ]
   | join("\n")
-' "$work/sinex" 2>/dev/null || true)
+' "$work/sinex" 2>/dev/null) || sinex="Sinex status unavailable: invalid reply"
+if [ ! -e "$work/sinex" ]; then
+  sinex=""
+elif [ ! -s "$work/sinex" ]; then
+  sinex="Sinex status unavailable: no reply"
+fi
 
 # What the checkout's own descriptor offers. This is the lookup of `agentctl
 # project get PATH` (config.py, resolve_project_root) without its start-up

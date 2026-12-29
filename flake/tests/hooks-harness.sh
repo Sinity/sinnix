@@ -285,14 +285,15 @@ printf 'id = \n[operations.focused]\n[operations.compile]\n' >"$descriptor"
 test -z "$(project_part "$test_root/repo")"
 test -z "$(project_part "$test_root/absent")"
 
-# A hung Sinex status is cut off by its timeout and drops only its part.
+# A hung client cannot report its own deadline. The hook reports the outer one.
 cat >"$test_root/bin/sinexctl" <<EOF
 #!$test_root/bin/bash
 sleep 3
 EOF
 chmod +x "$test_root/bin/sinexctl"
-test -z "$(PATH="$test_root/bin" SINEX_SESSIONSTART_RECALL_TIMEOUT_SECS=1 \
-  run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}')"
+test "$(PATH="$test_root/bin" SINEX_SESSIONSTART_RECALL_TIMEOUT_SECS=1 \
+  run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}' |
+  jq -r '.hookSpecificOutput.additionalContext')" = 'Sinex status timed out: no reply within 1s'
 
 # One block, the brief first: a stub Polylogue brief and a stub Sinex source.
 cat >"$test_root/bin/polylogue" <<EOF
@@ -302,13 +303,14 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"SessionStart","additional
 EOF
 cat >"$test_root/bin/sinexctl" <<EOF
 #!$test_root/bin/bash
-printf '{"sources":[{"binding":"fixture","last_event":"%s"}]}\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[[ \$* == '--json status --brief --deadline 3500' ]] || exit 1
+printf '{"sources":[{"binding":"old","last_event":"2001-01-01T00:00:00Z"},{"binding":"fixture","last_event":"%s"}]}\n' "\$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 EOF
 chmod +x "$test_root/bin/polylogue" "$test_root/bin/sinexctl"
 block=$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"startup"}' |
   jq -r '.hookSpecificOutput.additionalContext')
 case $block in
-BRIEF$'\n\n'"Sinex sources"*fixture*) ;;
+BRIEF$'\n\n'"Sinex sources"*": fixture "*) [[ $block != *old* ]] ;;
 *)
   echo "session-start block has the wrong order or parts: $block" >&2
   exit 1
@@ -339,9 +341,16 @@ case $(sinex_part '{"verdict":{"state":"healthy"},"reasons":[]}') in
   ;;
 esac
 
-# After compaction only the brief comes back.
-test "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" '{"source":"compact"}' |
-  jq -r '.hookSpecificOutput.additionalContext')" = BRIEF
+[[ $(sinex_part '{"daemon":{"timed_out":"waiting for server"}}') == *"Sinex status timed out: waiting for server" ]]
+[[ $(sinex_part '') == *"Sinex status unavailable: no reply" ]]
+
+[[ $(sinex_part '{') == *"Sinex status unavailable: invalid reply" ]]
+
+# A machine read on resume or compaction would append the failure above.
+for event in resume compact; do
+  test "$(PATH="$test_root/bin" run_hook "$hooks_dir/sessionstart-context.sh" "{\"source\":\"$event\"}" |
+    jq -r '.hookSpecificOutput.additionalContext')" = BRIEF
+done
 
 # A systemd read cut off by the shared deadline keeps the recorded health
 # evidence already written and says the live unit status is unknown.
