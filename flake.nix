@@ -98,7 +98,7 @@
     };
 
     lynchpin = {
-      url = "github:Sinity/sinity-lynchpin/da4df7993d50a0a0d60cf1739d23a4c577a3c207";
+      url = "github:Sinity/sinity-lynchpin/91cdeb01a2bd5a44527a9576adcf984cbc56aebe";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 

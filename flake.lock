@@ -743,17 +743,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798399215,
-        "narHash": "sha256-DFlzJHkHAVaS+ZwBxMGhpcykPGOIjF/62noRSDVjoGw=",
+        "lastModified": 1798509029,
+        "narHash": "sha256-pI4vOgMMC1Y336mvHx7D/p/cBc4XxDjDqS0MFCHmCpI=",
         "owner": "Sinity",
         "repo": "sinity-lynchpin",
-        "rev": "da4df7993d50a0a0d60cf1739d23a4c577a3c207",
+        "rev": "91cdeb01a2bd5a44527a9576adcf984cbc56aebe",
         "type": "github"
       },
       "original": {
         "owner": "Sinity",
         "repo": "sinity-lynchpin",
-        "rev": "da4df7993d50a0a0d60cf1739d23a4c577a3c207",
+        "rev": "91cdeb01a2bd5a44527a9576adcf984cbc56aebe",
         "type": "github"
       }
     },
