@@ -127,6 +127,11 @@ def xtask(root, environment, status, *command):
     return result.returncode
 
 
+# Only this xtask exit certifies that the build, report and all non-test
+# validations completed. An arbitrary failure may leave a valid JUnit file.
+TESTS_FAILED = 100
+
+
 def test_results(reports):
     """The (suite, test) pairs that passed and those that failed in the JUnit
     reports under `reports`, by their last attempt. A test that passed on
@@ -163,12 +168,15 @@ def run_failed(root, environment, reports, commit, name):
         "test",
     )
     if (
-        code is None
+        code not in (0, TESTS_FAILED)
         or git(root, "rev-parse", "HEAD") != commit
         or git(root, "status", "--porcelain=v1", "--untracked-files=all")
     ):
         return set(), set()
-    return test_results(results)
+    passed, failed = test_results(results)
+    if bool(failed) != (code == TESTS_FAILED):
+        return set(), set()
+    return passed, failed
 
 
 def names(tests):
@@ -312,12 +320,9 @@ def check(repository, commit, tree, lock, base, junit):
         file=sys.stderr,
     )
     passed_alone, preexisting = set(), set()
-    failed = test_results(reports)[1] if code and base else set()
+    failed = test_results(reports)[1] if code == TESTS_FAILED and base else set()
     if failed:
-        # Only the test step reports tests, and every product's check runs it
-        # last, so lint and the build passed. The snapshot and its target
-        # directory are still here: the first run builds next to nothing, and
-        # at the merge base only what differs from the commit is rebuilt.
+        # Retry against the same snapshot before rebuilding at the base.
         passed, _ = run_failed(root, environment, reports, commit, "alone")
         passed_alone = failed & passed
         remaining = failed - passed_alone
