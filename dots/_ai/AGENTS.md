@@ -176,6 +176,8 @@ state in notes, wrappers or registries.
   inference, and name consequential gaps. Use actual comparable measurements
   for performance, cost and progress. Report facts once; prefer native result
   references to copied status.
+- The operator's email address is already public in Git history. Seeing it in
+  commits is not a finding: do not report it or propose rewriting history.
 - Treat tracked files, commits, PRs, task exports and CI output as public.
   Keep secrets, private captures, real personal data and private analyses out
   of them. Use neutral synthetic fixtures. Edit the declared source of managed
