@@ -115,6 +115,7 @@ in
         enable = true;
         nats.daemonPasswordFile = "/run/agenix/fixture";
         session.passwordFile = "/run/agenix/fixture";
+        exclude."code.github" = null;
         sources."code.github".options.token_file = "/run/agenix/source-token";
       };
       missingService = failure loadedSecretDeclarations {

@@ -67,7 +67,7 @@ let
             sinex.session.passwordFile
           ]
           ++ lib.optional ((sinex.backup.repository or null) != null) sinex.backup.passwordFile
-          ++ lib.optional (!(sinex ? exclude."code.github")) (
+          ++ lib.optional ((sinex.exclude."code.github" or null) == null) (
             sinex.sources."code.github".options.token_file or null
           )
         );
