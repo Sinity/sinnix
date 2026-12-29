@@ -296,8 +296,10 @@ def test_failure_excerpt_includes_the_end_of_a_large_log(config, monkeypatch):
         config, monkeypatch, content=b"prefix\n" * 20 + b"error: final\n"
     )
     monkeypatch.setattr(job_queries, "MAX_LOG_BYTES", 48)
+    view = job_queries.job_detail(config, selected, 1)
     assert (
-        job_queries.failure_excerpt(config, selected, attempt=1)[-1] == "error: final"
+        job_queries.failure_excerpt(config, selected, observed=view)[-1]
+        == "error: final"
     )
 
 
@@ -449,6 +451,10 @@ def test_receipt_settles_only_the_observed_attempt_during_an_outage(
         "error: Example.lean:2:3: type mismatch",
         "FAILED test_example.py::test_case",
         "AssertionError: expected 7",
+        "subprocess.CalledProcessError: exit status 1",
+        "json.decoder.JSONDecodeError: Expecting value",
+        "E   AssertionError: expected 7",
+        "error: could not compile crate (signal: 9, SIGKILL)",
     ],
 )
 def test_failure_lines_keep_the_first_cause_and_the_rerun_pointer(cause):
@@ -466,4 +472,6 @@ def test_failure_lines_keep_the_first_cause_and_the_rerun_pointer(cause):
     lines = job_queries.failure_lines("\n".join(log))
     assert len(lines) == 12 and lines[0] == cause and pointer in lines
     assert answered(lines) == (True, "why")
-    assert answered(["error: build failed", pointer]) == (False, "why")
+    assert answered(
+        ["error: build failed", "error: could not compile crate", pointer]
+    ) == (False, "why")

@@ -18,7 +18,8 @@ FAILURE_LINE = re.compile(
     r"|^\s*(?:FAILED|failed:|FAIL) +\S"
     r"|(?:^\s*|\.lean:\d+:\d+: )error(?:\[E\d+\]|\(lean\.[\w.]+\))?: "
     r"(?!test run failed|could not compile|aborting due to|build failed)"
-    r"|^\s*\w+(?:Error|Exception): |panicked at "
+    r"|^\s*error: could not compile .*\(signal: \d+"
+    r"|^\s*(?:E\s+)?[\w.]+(?:Error|Exception): |panicked at "
     r"|^\s*(refused|timed out after|could not (start|control) the command)"
 )
 

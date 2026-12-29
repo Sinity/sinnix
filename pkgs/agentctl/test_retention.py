@@ -6,6 +6,7 @@ import sqlite3
 import time
 from pathlib import Path
 
+import pytest
 from agentctl import job_queries, launch, resources, retention
 from agentctl.projects import load_project_adapter
 from conftest import read_launch
@@ -82,6 +83,43 @@ def test_old_records_move_to_history_and_stay_readable(
         old_task,
     )
     assert view["outcome"]["memory_peak_mib"] == 7
+
+
+@pytest.mark.parametrize("archived", [False, True])
+def test_reused_number_reads_the_old_job_but_cannot_control_its_replacement(
+    fake_pueue, config, project_root, archived, monkeypatch
+):
+    old, number = finished(fake_pueue, config, project_root, age_days=20)
+    if archived:
+        assert retention.prune(config, keep_per_operation=0)["archived"] == 1
+        with pytest.raises(
+            job_queries.JobError, match="only for attempt 1, requested 2"
+        ):
+            job_queries.get_job(number, config, old, attempt=2)
+    fake_pueue.reset_state()
+    project = load_project_adapter(project_root)
+    new = launch.start_operation(config, project, project.operation("check"))
+    assert new["task_id"] == number and new["job_id"] != old
+    assert job_queries.get_job(number, config, old)["phase"] == "succeeded"
+    assert job_queries.logs(config, number, old) == "bulky output\n" * 100
+    assert job_queries.logs(config, number, old, attempt=1) == "bulky output\n" * 100
+    monkeypatch.setenv("FIXTURE_TOKEN", "bulky output")
+    page = job_queries.read_job_artifact(
+        config, number, old, attempt=1, offset=1, limit=4
+    ).page
+    assert (page["job_id"], page["text"], page["next_offset"]) == (old, "REDA", 5)
+    for read in (
+        lambda: job_queries.get_job(number + 1, config, old),
+        lambda: job_queries.logs(config, number + 1, old),
+    ):
+        with pytest.raises(job_queries.JobError, match="does not match"):
+            read()
+    with pytest.raises(job_queries.JobError, match="does not match job"):
+        launch.cancel(config, number, job_id=old)
+    with pytest.raises(job_queries.JobError, match="does not match job"):
+        launch.clean(config, number, old)
+    assert job_queries.get_job(number, config)["job_id"] == new["job_id"]
+    assert not fake_pueue.killed and fake_pueue.removed == [number]
 
 
 def test_count_bound_keeps_newest_and_skips_queued(fake_pueue, config, project_root):

@@ -1126,6 +1126,15 @@ def test_log_refuses_another_identity_before_returning_bytes(
     assert "other output" not in json.dumps(response)
 
 
+def test_outage_without_a_retained_launch_is_unavailable(tmp_path, monkeypatch):
+    server, _, _ = make_server(tmp_path, monkeypatch)
+    monkeypatch.setattr(pueue, "task", Mock(side_effect=pueue.PueueError("offline")))
+    request = {"target": {"task_id": 41, "job_id": "missing"}, "attempt": 1}
+    for action in ("jobs.get", "jobs.logs"):
+        response = call(server, action, request)
+        assert response["error"]["code"] == "unavailable"
+
+
 @pytest.mark.parametrize(
     "error,code",
     [

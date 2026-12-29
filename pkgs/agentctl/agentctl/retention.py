@@ -516,22 +516,6 @@ def read_member(config: Config, entry: dict[str, Any], relative: str) -> bytes |
     return zstd.decompress(row[0]) if row else None
 
 
-def archived_log(
-    config: Config, job_id: str, attempt: int | None = None
-) -> bytes | None:
-    entry = archived(config, job_id)
-    if entry is None:
-        return None
-    numbers = [item["attempt"] for item in entry.get("attempts", ())]
-    if attempt is None:
-        if not numbers:
-            return None
-        attempt = numbers[-1]
-    return read_member(
-        config, entry, f"jobs/{job_id}.attempts/{int(attempt)}/output.log"
-    )
-
-
 def _job_id_of(task: Any) -> str | None:
     from .job_queries import job_id_of
 

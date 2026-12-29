@@ -1168,8 +1168,11 @@ sources are unchanged since reading; a record with an unreadable or
 oversized (over 1 GiB) file stays. The launch and outcome facts, without the
 environment, are appended to `<state_dir>/history/<YYYY-MM>.jsonl` with the
 archive path. `job get --job-id`, `job logs --job-id`, idempotent requests and
-resource estimates read archived jobs through that index; cached results of an
-archived job are no longer reused. Read any other member with
+resource estimates read archived jobs through that index. If a task number
+is reused, supply the original job ID and number to read its terminal evidence.
+The archive summary describes the last attempt. Earlier logs can be selected
+by attempt. Cancel, clean and retry refuse a mismatched live row. Cached
+results of an archived job are no longer reused. Read any other member with
 `python3 -c 'import sqlite3,sys; from compression import zstd;
 sys.stdout.buffer.write(zstd.decompress(sqlite3.connect(sys.argv[1]).execute("SELECT data FROM members WHERE path=?", (sys.argv[2],)).fetchone()[0]))' ARCHIVE jobs/<job>.attempts/1/output.result`.
 

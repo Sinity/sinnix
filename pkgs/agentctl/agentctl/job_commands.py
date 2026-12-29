@@ -173,6 +173,7 @@ def _log_step(job: Mapping[str, Any], page: Mapping[str, Any]) -> None:
     """
     if not (
         page["available"]
+        and page["path"]
         and job.get("terminal")
         and job.get("phase") == "failed"
         and page["attempt"]

@@ -627,6 +627,10 @@ def task_by_id(task_id: int, job_id: str | None = None) -> Task:
     return task
 
 
+class _ReusedTask(JobError):
+    """The queue row belongs to another job. Controls must stop here."""
+
+
 class _MissingLaunch(JobError):
     """Only missing launch inputs warrant consulting cold history."""
 
@@ -635,7 +639,7 @@ def read_task(config: Config, task_id: int, job_id: str | None = None) -> Task:
     task = pueue.task(task_id) if task_id >= 0 else None
     if task is not None:
         if job_id is not None and job_id_of(task) != job_id:
-            raise JobError(f"task {task_id} does not match job {job_id}")
+            raise _ReusedTask(f"task {task_id} does not match job {job_id}")
         return task
     return _retained_task(config, task_id, job_id)
 
@@ -760,17 +764,24 @@ def _observe(
     """A retained receipt can settle one invocation, never an unseen retry."""
     try:
         task = read_task(config, task_id, job_id)
-    except PueueError as error:
+    except (PueueError, _ReusedTask) as error:
+        # A reused number rules out a live retry on that row. An outage
+        # does not, so only an already selected attempt can settle it.
+        offline = isinstance(error, PueueError)
         pinned = attempt if attempt is not None else previous_attempt
-        if not job_id or not pinned or pinned < 1:
+        if not job_id or (offline and (not pinned or pinned < 1)):
             raise
-        # The launch records the task number. Require both identities even
-        # when the daemon cannot confirm them. Controls never use this path.
-        task = _retained_task(config, task_id, job_id)
+        try:
+            task = _retained_task(config, task_id, job_id)
+        except _MissingLaunch:
+            if offline:
+                raise error from None
+            raise
         job = job_detail(config, task, pinned, offset, limit)
         if not job["terminal"]:
             raise
-        job["queue_unavailable"] = str(error)
+        if offline:
+            job["queue_unavailable"] = str(error)
         return JobObservation(task, job)
     job = job_detail(
         config, task, attempt, offset, limit, previous_attempt=previous_attempt
@@ -797,15 +808,22 @@ def get_job(
     except _MissingLaunch:
         # Retention keeps a removed job's launch and outcome facts.
         _check_attempt_page(attempt_offset, attempt_limit)
-        entry = retention.archived(config, job_id) if job_id else None
-        if entry is None or (
-            task_id >= 0 and (entry.get("launch") or {}).get("queue_task_id") != task_id
-        ):
-            raise
-        archived = retention.archived_view(entry)
+        archived = retention.archived_view(_archive_entry(config, task_id, job_id))
         if attempt is not None and archived["attempt"] != attempt:
-            raise
+            raise JobError(
+                f"archived job {job_id} has a summary only for attempt "
+                f"{archived['attempt']}, requested {attempt}"
+            ) from None
         return archived
+
+
+def _archive_entry(config: Config, task_id: int, job_id: str | None) -> dict[str, Any]:
+    entry = retention.archived(config, job_id) if job_id else None
+    if entry is None:
+        raise JobError(f"no retained launch {job_id}") from None
+    if task_id >= 0 and (entry.get("launch") or {}).get("queue_task_id") != task_id:
+        raise JobError(f"task {task_id} does not match archived job {job_id}") from None
+    return entry
 
 
 def launch_selection(launch_input: Mapping[str, Any]) -> dict[str, Any]:
@@ -1013,21 +1031,49 @@ def read_job_artifact(
     can be a little below the limit. Follow next_offset
     with the returned attempt number to remain on one invocation during retries.
     """
-    observed = _observe(config, task_id, job_id, attempt, attempt_offset, attempt_limit)
-    task, view = observed.task, observed.job
+    try:
+        observed = _observe(
+            config, task_id, job_id, attempt, attempt_offset, attempt_limit
+        )
+    except _MissingLaunch:
+        if artifact != "log":
+            raise
+        _check_attempt_page(attempt_offset, attempt_limit)
+        return _archived_log(config, task_id, job_id, attempt, offset, limit, encoding)
     return ArtifactRead(
-        view, _read_artifact(config, task, view, artifact, offset, limit, encoding)[0]
+        observed.job,
+        _read_artifact(
+            config, observed.task, observed.job, artifact, offset, limit, encoding
+        )[0],
     )
+
+
+def _archived_log(config, task_id, job_id, attempt, offset, limit, encoding):
+    entry = _archive_entry(config, task_id, job_id)
+    if attempt is not None:
+        selected = [a for a in entry["attempts"] if a["attempt"] == attempt]
+        if not selected:
+            raise JobError(
+                f"archived job {job_id} has no log for attempt {attempt}"
+            ) from None
+        entry = {**entry, "attempts": selected}
+    view = retention.archived_view(entry)
+    page, _ = _read_artifact(
+        config, None, view, "log", offset, limit, encoding, archive=entry
+    )
+    return ArtifactRead(view, page)
 
 
 def _read_artifact(
     config: Config,
-    task: Task,
+    task: Task | None,
     view: Mapping[str, Any],
     artifact: str,
     offset: int,
     limit: int,
     encoding: Encoding = "text",
+    *,
+    archive: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bytes]:
     """One page, and the bytes it was made from."""
     if artifact not in {"log", "result", "outcome"}:
@@ -1044,14 +1090,32 @@ def _read_artifact(
         raise JobError(
             f"offset must be an integer and limit must be 1..{MAX_LOG_BYTES}"
         )
-    declared = view["artifacts"].get(artifact)
-    path = Path(declared) if declared else None
-    if path is not None and not owns_path(config, task, path):
-        path = None
     raw = b""
     size = 0
     available = False
-    if path is not None:
+    path = None
+    if task is None:
+        assert archive is not None and artifact == "log"
+        data = retention.read_member(
+            config,
+            archive,
+            f"jobs/{view['job_id']}.attempts/{view['attempt']}/output.log",
+        )
+        if data is not None:
+            available = True
+            size = len(data)
+            if offset < 0:
+                offset = max(0, size + offset)
+            raw = masked_window(
+                lambda start, length: data[start : start + length],
+                offset,
+                limit,
+                secret_values(dict(os.environ)),
+            )
+    elif (declared := view["artifacts"].get(artifact)) and owns_path(
+        config, task, Path(declared)
+    ):
+        path = Path(declared)
         try:
             descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         except OSError:
@@ -1091,7 +1155,7 @@ def _read_artifact(
             raw = raw[: len(raw) - held]
     next_offset = offset + len(raw)
     page = {
-        "job_id": job_id_of(task),
+        "job_id": view["job_id"],
         "attempt": view["attempt"],
         "artifact": artifact,
         "path": str(path) if path else None,
@@ -1179,8 +1243,20 @@ def _secret_values(config: Config, task: Task) -> tuple[bytes, ...]:
     return secret_values(environment)
 
 
-def task_logs(config: Config, task: Task, *, attempt: int | None = None) -> str:
-    view = job_detail(config, task, attempt)
+def logs(
+    config: Config,
+    task_id: int,
+    job_id: str | None = None,
+    *,
+    attempt: int | None = None,
+) -> str:
+    try:
+        observed = _observe(config, task_id, job_id, attempt)
+    except _MissingLaunch:
+        return _archived_log(
+            config, task_id, job_id, attempt, -MAX_LOG_BYTES, MAX_LOG_BYTES, "text"
+        ).page["text"]
+    task, view = observed.task, observed.job
     page, _ = _read_artifact(config, task, view, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES)
     text = page["text"]
     if attempt is None and not view["attempt_count"]:
@@ -1217,22 +1293,13 @@ FAILURE_TAIL_LINES = 8
 
 
 def failure_excerpt(
-    config: Config,
-    task: Task,
-    *,
-    attempt: int | None = None,
-    observed: Mapping[str, Any] | None = None,
+    config: Config, task: Task, *, observed: Mapping[str, Any]
 ) -> list[str]:
-    """What a person needs from a failed job's log without paging it: the
-    matching failure lines, then the log's last lines, each kept once."""
-    if observed is None:
-        text = task_logs(config, task, attempt=attempt)
-    else:
-        page, _ = _read_artifact(
-            config, task, observed, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES
-        )
-        text = page["text"]
-    return failure_lines(text)
+    """Read the tail from the same observation that settled the wait."""
+    page, _ = _read_artifact(
+        config, task, observed, "log", -MAX_LOG_BYTES, MAX_LOG_BYTES
+    )
+    return failure_lines(page["text"])
 
 
 def failure_lines(text: str) -> list[str]:
@@ -1256,35 +1323,6 @@ def failure_lines(text: str) -> list[str]:
             f"... {len(matched) - room + 1} failure line(s) omitted"
         ]
     return [*matched, *pointer, *tail]
-
-
-def logs(
-    config: Config,
-    task_id: int,
-    job_id: str | None = None,
-    *,
-    attempt: int | None = None,
-) -> str:
-    try:
-        if attempt:
-            return read_job_artifact(
-                config,
-                task_id,
-                job_id,
-                attempt=attempt,
-                offset=-MAX_LOG_BYTES,
-                limit=MAX_LOG_BYTES,
-            ).page["text"]
-        task = read_task(config, task_id, job_id)
-    except _MissingLaunch:
-        raw = retention.archived_log(config, job_id, attempt) if job_id else None
-        if raw is None:
-            raise
-        # Masked by the runner when written; mask the reader's secrets too.
-        return mask_secret_values(
-            raw[-MAX_LOG_BYTES:], secret_values(dict(os.environ))
-        ).decode("utf-8", "replace")
-    return task_logs(config, task, attempt=attempt)
 
 
 def unfinished_attempt(config: Config, task: Task) -> bool:
