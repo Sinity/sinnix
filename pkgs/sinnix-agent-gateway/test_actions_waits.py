@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 
+import anyio
 import pytest
 from sinnix_agent_gateway.actions.waits import WaitInput
 from test_actions_jobs import DONE, RUNNING, call, make_server
@@ -13,7 +16,7 @@ def test_wait_for_job_terminal_uses_the_queue_wait(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, _, fake = make_server(tmp_path, monkeypatch)
-    fake.responses["job.wait"] = DONE
+    fake.responses["job.wait"] = {**DONE, "outcome": {"exit_code": 0}}
     done = call(
         server,
         "wait.for",
@@ -25,8 +28,9 @@ def test_wait_for_job_terminal_uses_the_queue_wait(
     assert done["result"]["outcome"] == "ok", done
     data = done["data"]
     assert data["outcome"] == "satisfied" and data["ref"] == "sinnix://jobs/41"
+    assert data["job"]["attempt_outcome"] == {"exit_code": 0}
     assert data["job"]["state"]["phase"] == "succeeded" and data["continuation"] is None
-    assert fake.calls[-1].arguments == {"task_id": "41", "timeout_seconds": 3}
+    assert fake.calls[-1].arguments == {"task_id": 41, "timeout_seconds": 3}
 
     fake.responses["job.wait"] = {**RUNNING, "timed_out": True}
     late = call(
@@ -65,13 +69,120 @@ def test_wait_for_job_terminal_carries_the_job_id_to_the_queue(
     )["data"]
 
     assert fake.calls[-1].arguments == {
-        "task_id": "41",
+        "task_id": 41,
         "job_id": job_id,
         "timeout_seconds": 3,
     }
     assert satisfied["outcome"] == "satisfied"
     assert satisfied["ref"] == "sinnix://jobs/41"
     assert satisfied["job"]["job_id"] == job_id
+
+
+def test_wait_rejects_recycled_task_id(tmp_path, monkeypatch):
+    server, _, fake = make_server(tmp_path, monkeypatch)
+    fake.responses["job.wait"] = {**DONE, "job_id": "replacement"}
+    response = call(
+        server,
+        "wait.for",
+        {
+            "condition": {
+                "kind": "job_terminal",
+                "target": {"task_id": 41, "job_id": "original"},
+            },
+        },
+    )
+    assert response["error"]["code"] == "owner_failed"
+
+
+def test_wait_for_bead_and_capture_uses_owner_revisions(tmp_path, monkeypatch):
+    server, runtime, _ = make_server(tmp_path, monkeypatch)
+
+    def get(project, bead):
+        assert (project, bead) == ("fixture", "fixture-1")
+        return {"status": "closed", "revision": "r2"}
+
+    monkeypatch.setattr(runtime.beads, "get", get)
+    for wanted in (
+        {"kind": "bead_status", "status": "closed"},
+        {"kind": "bead_revision", "revision": "r2"},
+    ):
+        data = call(
+            server,
+            "wait.for",
+            {
+                "condition": {**wanted, "bead": {"id": "fixture-1"}},
+                "timeout_seconds": 1,
+            },
+        )["data"]
+        assert data["outcome"] == "satisfied" and data["source_revision"] == "r2"
+
+    monkeypatch.setattr(runtime.captures, "lane", lambda name: {"name": name})
+    monkeypatch.setattr(
+        runtime.captures,
+        "freshness",
+        lambda name: {"available": True, "mtime": time.time()},
+    )
+    fresh = call(
+        server,
+        "wait.for",
+        {
+            "condition": {
+                "kind": "capture_freshness",
+                "lane": "example",
+                "max_age_seconds": 10,
+            },
+            "timeout_seconds": 1,
+        },
+    )["data"]
+    assert fresh["outcome"] == "satisfied"
+    assert fresh["evidence"]["lane"] == {"name": "example"}
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_slow_owner_cannot_outlive_the_wait_deadline_or_cancellation(
+    tmp_path, monkeypatch, cancel
+):
+    from sinnix_agent_gateway.actions.waits import _wait_for
+
+    _, runtime, _ = make_server(tmp_path, monkeypatch)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def get(project, bead):
+        entered.set()
+        try:
+            assert release.wait(3)
+            return {"status": "closed"}
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(runtime.beads, "get", get)
+    request = WaitInput.model_validate(
+        {
+            "condition": {
+                "kind": "bead_status",
+                "bead": {"id": "fixture-1"},
+                "status": "closed",
+            },
+            "timeout_seconds": 1,
+        }
+    )
+
+    async def scenario():
+        try:
+            with anyio.move_on_after(0.2 if cancel else 2) as scope:
+                result = await _wait_for(runtime, request)
+                assert result.timed_out and result.continuation
+                assert result.source_revision == "unobserved"
+            assert (
+                scope.cancel_called == cancel
+                and entered.is_set()
+                and not finished.is_set()
+            )
+        finally:
+            release.set()
+            assert finished.wait(1)
+
+    anyio.run(scenario)
 
 
 def test_wait_for_file_exists_polls_until_the_deadline(
@@ -118,7 +229,7 @@ def test_wait_for_file_exists_polls_until_the_deadline(
     assert gone["outcome"] == "timeout"
 
 
-def test_wait_for_file_hash_and_receipt_use_the_runtime_resolver(
+def test_wait_for_file_hash_and_missing_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, _, _ = make_server(tmp_path, monkeypatch)

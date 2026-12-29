@@ -22,13 +22,17 @@ from ..locators import (
     FileLocator,
     JobLocator,
     ProjectLocator,
+    decode_file_ref,
     project_ref,
+    unit_from_segment,
     unit_ref,
 )
 from ..payloads import source_revision
+from ..registry import REGISTRY
 from ..results import ProtocolError
 from ..schemas import GatewayModel
-from .jobs import JobView, _job_view
+from .jobs import JobView, _job_view, _wait_job
+from .machine import _unit_show
 
 if TYPE_CHECKING:
     from ..runtime import Runtime
@@ -148,12 +152,12 @@ class WaitResult(GatewayModel):
     next_actions: list[str] = Field(default_factory=list)
 
 
-def _legacy_target(
-    runtime: Runtime, condition: Condition
-) -> tuple[str, dict[str, Any]]:
-    """``(ref, expected)`` for the conditions the runtime's wait resolver knows."""
-    if isinstance(condition, JobTerminal):
+def _target(runtime: Runtime, condition: Condition) -> tuple[str, dict[str, Any]]:
+    """Canonical reference and the expected state bound into a continuation."""
+    if isinstance(condition, FileExists):
         return condition.target.resolve()[1], {}
+    if isinstance(condition, TerminalOutput):
+        return f"sinnix://terminals/{condition.match}", {}
     if isinstance(condition, (BeadStatus, BeadRevision)):
         _, _, ref = condition.bead.resolve(runtime)
         if isinstance(condition, BeadStatus):
@@ -190,7 +194,11 @@ def _capture_text(capture: Any) -> str:
 
 
 def _probe(
-    runtime: Runtime, condition: FileExists | TerminalOutput
+    runtime: Runtime,
+    condition: Condition,
+    ref: str,
+    values: dict[str, str],
+    scratch: dict[str, Any],
 ) -> tuple[bool, dict[str, Any], str]:
     if isinstance(condition, FileExists):
         path, _ = condition.target.resolve()
@@ -200,46 +208,122 @@ def _probe(
             {"path": path, "exists": present},
             source_revision({"path": path, "exists": present}),
         )
-    text = _capture_text(
-        runtime.terminals.read(
-            "capture", {"match": condition.match, "extent": condition.extent}
+    if isinstance(condition, TerminalOutput):
+        text = _capture_text(
+            runtime.terminals.read(
+                "capture", {"match": condition.match, "extent": condition.extent}
+            )
         )
-    )
-    found = re.search(condition.pattern, text)
-    evidence = {
-        "matched": found is not None,
-        "excerpt": text[max(0, found.start() - 200) : found.end() + 200]
-        if found
-        else text[-800:],
-    }
-    return found is not None, evidence, source_revision(text)
+        found = re.search(condition.pattern, text)
+        evidence = {
+            "matched": found is not None,
+            "excerpt": text[max(0, found.start() - 200) : found.end() + 200]
+            if found
+            else text[-800:],
+        }
+        return found is not None, evidence, source_revision(text)
+    if isinstance(condition, (BeadStatus, BeadRevision)):
+        bead = runtime.beads.get(values["project_id"], values["bead_id"])
+        if isinstance(condition, BeadStatus):
+            current, wanted = bead.get("status"), condition.status
+        else:
+            current, wanted = bead.get("revision"), condition.revision
+        return (
+            current == wanted,
+            {"current": current, "bead": bead},
+            str(bead.get("revision") or source_revision(bead)),
+        )
+    if isinstance(condition, UnitState):
+        name = unit_from_segment(values["unit"])
+        shown = _unit_show(
+            runtime, name, condition.manager, ("LoadState", "ActiveState", "SubState")
+        )
+        load, state = shown.get("LoadState"), shown.get("ActiveState")
+        if not load or not state:
+            raise ProtocolError("unavailable", "systemctl show returned no unit state")
+        # A missing unit is an observation. A failed read is not.
+        unit = {
+            "unit": name,
+            "manager": condition.manager,
+            "load": load,
+            "present": load != "not-found",
+            "active_state": state,
+            "sub": shown.get("SubState"),
+        }
+        return (
+            state == condition.state,
+            {"state": state, "unit": unit},
+            source_revision(unit),
+        )
+    if isinstance(condition, FileHash):
+        # Only reuse an unchanged file's digest within this wait.
+        file, scratch["file"] = runtime.files.digest(
+            decode_file_ref(ref), scratch.get("file")
+        )
+        return file["sha256"] == condition.sha256, file, str(file["sha256"])
+    if isinstance(condition, CaptureFreshness):
+        lane = runtime.captures.lane(values["lane"])
+        progress = runtime.captures.freshness(values["lane"])
+        if not progress.get("available"):
+            evidence = {"lane": lane, **progress, "age_seconds": None}
+            return False, evidence, source_revision(evidence)
+        age = max(0.0, time.time() - progress["mtime"])
+        return (
+            age <= condition.max_age_seconds,
+            {"lane": lane, **progress, "age_seconds": age},
+            source_revision(
+                {
+                    "lane": lane.get("name"),
+                    "progress_path": progress.get("progress_path"),
+                    "mtime_ns": progress.get("mtime_ns"),
+                    "size": progress.get("size"),
+                }
+            ),
+        )
+    assert isinstance(condition, ReceiptAppearance)
+    try:
+        receipt = runtime.audit.receipt(values["receipt_id"])
+    except ValueError:
+        return False, {"available": False, "ref": ref}, "missing"
+    return True, {"available": True, "receipt": receipt}, str(receipt["entry_hash"])
 
 
-async def _poll(runtime: Runtime, inp: WaitInput, ref: str) -> WaitResult:
-    """A local bounded poll for conditions the runtime's resolver does not cover.
-
-    Each probe runs under the remaining budget, and a probe that completes
-    after the deadline is evidence of the timeout, never satisfaction.
-    """
+async def _poll(runtime: Runtime, inp: WaitInput) -> WaitResult:
+    """Bound each observation by the remaining budget and keep the last evidence."""
     condition = inp.condition
-    assert isinstance(condition, (FileExists, TerminalOutput))
+    ref, expected = _target(runtime, condition)
+    local = isinstance(condition, (FileExists, TerminalOutput))
+    values: dict[str, str] = {}
+    if not local:
+        if len(ref) > 2048:
+            raise ProtocolError("invalid_request", "wait ref is malformed")
+        _, values = REGISTRY.resolve(ref)
+    scratch: dict[str, Any] = {}
     deadline = time.monotonic() + inp.timeout_seconds
     polls = 0
     evidence: dict[str, Any] = {}
     revision = "unobserved"
 
-    def timeout(late: bool = False) -> WaitResult:
+    def timeout() -> WaitResult:
+        token = (
+            {"ref": ref, "revision": revision}
+            if local
+            else {
+                "target": condition.kind,
+                "reference": ref,
+                "expected": expected,
+                "source_revision": revision,
+            }
+        )
         return WaitResult(
             kind=condition.kind,
             ref=ref,
             outcome="timeout",
             timed_out=True,
             polls=polls,
-            evidence={**evidence, "observed_after_deadline": True}
-            if late
-            else evidence,
+            evidence=evidence,
             source_revision=revision,
-            continuation=source_revision({"ref": ref, "revision": revision}),
+            continuation=source_revision(token),
             next_actions=["wait.for"],
         )
 
@@ -247,13 +331,22 @@ async def _poll(runtime: Runtime, inp: WaitInput, ref: str) -> WaitResult:
         observed = None
         with anyio.move_on_after(max(0.0, deadline - time.monotonic())):
             observed = await anyio.to_thread.run_sync(
-                lambda: _probe(runtime, condition), abandon_on_cancel=True
+                _probe,
+                runtime,
+                condition,
+                ref,
+                values,
+                scratch,
+                abandon_on_cancel=True,
             )
         if observed is None:
             return timeout()
         satisfied, evidence, revision = observed
         if time.monotonic() > deadline:
-            return timeout(late=True)
+            evidence = {**evidence, "observed_after_deadline": True}
+            if not local:
+                evidence["observed_satisfied"] = satisfied
+            return timeout()
         if satisfied:
             return WaitResult(
                 kind=condition.kind,
@@ -273,60 +366,33 @@ async def _poll(runtime: Runtime, inp: WaitInput, ref: str) -> WaitResult:
 
 async def _wait_for(runtime: Runtime, inp: WaitInput) -> WaitResult:
     condition = inp.condition
-    if isinstance(condition, FileExists):
-        return await _poll(runtime, inp, condition.target.resolve()[1])
-    if isinstance(condition, TerminalOutput):
-        return await _poll(runtime, inp, f"sinnix://terminals/{condition.match}")
-    ref, expected = _legacy_target(runtime, condition)
-    job_id = (
-        condition.target.resolve()[2] if isinstance(condition, JobTerminal) else None
-    )
-    raw = await runtime.wait_async(
-        ref,
-        inp.timeout_seconds,
-        condition.kind,
-        expected,
-        inp.poll_seconds,
-        job_id=job_id,
-    )
-    if isinstance(condition, JobTerminal) and "outcome" not in raw:
-        view = _job_view(raw)
-        timed_out = bool(raw.get("timed_out"))
-        return WaitResult(
-            kind=condition.kind,
-            ref=view.ref,
-            outcome="timeout" if timed_out else "satisfied",
-            timed_out=timed_out,
-            evidence=view.state.model_dump(),
-            source_revision=source_revision(view.state.model_dump()),
-            continuation=source_revision(
-                {"ref": view.ref, "state": view.state.model_dump()}
-            )
-            if timed_out
-            else None,
-            job=view,
-            next_actions=["jobs.get", "jobs.logs"]
-            if not timed_out
-            else ["wait.for", "jobs.cancel"],
-        )
-    outcome = str(raw.get("outcome") or "satisfied")
-    if outcome not in {"satisfied", "timeout", "cancelled"}:
-        raise ProtocolError("owner_failed", f"wait owner reported outcome {outcome!r}")
-    evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
-    job = None
-    if isinstance(condition, JobTerminal) and "task_id" in raw:
-        job = _job_view(raw)
+    if not isinstance(condition, JobTerminal):
+        try:
+            return await _poll(runtime, inp)
+        except ProtocolError:
+            raise
+        except ValueError as exc:
+            raise ProtocolError("invalid_request", str(exc)) from exc
+
+    raw = await _wait_job(runtime, condition.target, inp.timeout_seconds)
+    view = _job_view(raw)
+    # "outcome" belongs to the job attempt, even for an unsuccessful job.
+    timed_out = bool(raw.get("timed_out"))
+    state = view.state.model_dump()
     return WaitResult(
         kind=condition.kind,
-        ref=str(raw.get("ref") or ref),
-        outcome=outcome,  # type: ignore[arg-type]
-        timed_out=outcome == "timeout",
-        polls=int(raw.get("polls") or 0),
-        evidence=evidence,
-        source_revision=raw.get("source_revision"),
-        continuation=raw.get("continuation"),
-        job=job,
-        next_actions=["wait.for"] if outcome != "satisfied" else [],
+        ref=view.ref,
+        outcome="timeout" if timed_out else "satisfied",
+        timed_out=timed_out,
+        evidence=state,
+        source_revision=source_revision(state),
+        continuation=source_revision({"ref": view.ref, "state": state})
+        if timed_out
+        else None,
+        job=view,
+        next_actions=["wait.for", "jobs.cancel"]
+        if timed_out
+        else ["jobs.get", "jobs.logs"],
     )
 
 

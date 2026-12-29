@@ -10,13 +10,13 @@ import anyio
 import pytest
 from mcp.types import CallToolResult
 from sinnix_agent_gateway.action import Action
-from sinnix_agent_gateway.actions import machine
+from sinnix_agent_gateway.actions import machine, waits
 from sinnix_agent_gateway.config import GatewayConfig
 from sinnix_agent_gateway.locators import UnitLocator
 from sinnix_agent_gateway.runtime import Runtime
 from sinnix_agent_gateway.tooling import build_tool
 
-BY_NAME = {action.name: action for action in machine.ACTIONS}
+BY_NAME = {action.name: action for action in (*machine.ACTIONS, *waits.ACTIONS)}
 
 
 @pytest.fixture(autouse=True)
@@ -185,8 +185,6 @@ def test_escaped_unit_name_survives_every_reference(
     tmp_path: Path, monkeypatch
 ) -> None:
     from sinnix_agent_gateway.actions.processes import _unit_ref
-    from sinnix_agent_gateway.actions.waits import UnitState, _legacy_target
-    from sinnix_agent_gateway.refs import SinnixRef
 
     native = r"home-example-go\x2dbuild.mount"
     monkeypatch.setitem(UNITS[2], "unit", native)
@@ -197,11 +195,21 @@ def test_escaped_unit_name_survives_every_reference(
     assert UnitLocator(name=native, scope="system").resolve() == (native, "system", ref)
     assert UnitLocator(ref=ref).resolve() == (native, "system", ref)
     assert _unit_ref(native, "/system.slice/example") == ref
-    waited = UnitState(manager="system", unit=native, state="active")
-    assert _legacy_target(runtime, waited)[0] == ref
-
-    manager, segment = SinnixRef.parse(ref).segments[-2:]
-    view = runtime._unit_view({"manager": manager, "unit": segment})
+    waited = call(
+        runtime,
+        "wait.for",
+        {
+            "condition": {
+                "kind": "unit_state",
+                "manager": "system",
+                "unit": native,
+                "state": "active",
+            },
+            "timeout_seconds": 1,
+        },
+    )["data"]
+    assert waited["ref"] == ref
+    view = waited["evidence"]["unit"]
     assert view["unit"] == native and view["present"]
     target = {"target": {"ref": ref}}
     assert call(runtime, "machine.units.get", target)["data"]["unit"] == native
@@ -314,10 +322,7 @@ def test_unit_wait_asks_the_named_manager_and_keeps_absence_distinct(
     tmp_path: Path,
 ) -> None:
     """A unit outside any inventory page is still found; a failed read is not absence."""
-    from sinnix_agent_gateway.actions import waits
-
     runtime = make_runtime(tmp_path)
-    by_name = {action.name: action for action in waits.ACTIONS}
 
     def wait(unit: str, state: str) -> dict:
         return call(
@@ -333,7 +338,6 @@ def test_unit_wait_asks_the_named_manager_and_keeps_absence_distinct(
                 "timeout_seconds": 1,
                 "poll_seconds": 0.05,
             },
-            by_name,
         )
 
     # pueued.service is not among the observer's units; systemctl knows it.

@@ -362,14 +362,14 @@ from pathlib import Path
 from sinnix_agent_gateway.actions import waits
 original = waits._probe
 root = Path(os.environ['GATEWAY_PROBE_FIXTURE'])
-def probe(runtime, condition):
+def probe(*args):
     (root / 'entered').write_text(str(os.getpid()))
     deadline = time.monotonic() + 15
     while not (root / 'release').exists():
         if time.monotonic() > deadline:
             raise RuntimeError('fixture release missing')
         time.sleep(0.01)
-    result = original(runtime, condition)
+    result = original(*args)
     (root / 'completed').write_text(str(os.getpid()))
     return result
 waits._probe = probe

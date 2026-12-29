@@ -731,19 +731,28 @@ class JobWait(GatewayModel):
     next_actions: list[str] = Field(default_factory=list)
 
 
-async def _wait(runtime: Runtime, inp: JobWaitInput) -> JobWait:
-    """Block on pueue in a worker thread; a cancelled MCP request abandons it."""
-    task_id, _, job_id = inp.target.resolve()
-    raw = await anyio.to_thread.run_sync(
+async def _wait_job(
+    runtime: Runtime,
+    target: JobLocator,
+    timeout_seconds: int,
+    attempt: int | None = None,
+) -> dict[str, Any]:
+    """Both wait actions abandon the same owner call on MCP cancellation."""
+    task_id, _, job_id = target.resolve()
+    return await anyio.to_thread.run_sync(
         lambda: _job(
             runtime.jobs.wait,
             task_id,
             job_id,
-            timeout_seconds=inp.timeout_seconds,
-            **({"attempt": inp.attempt} if inp.attempt is not None else {}),
+            timeout_seconds=timeout_seconds,
+            **({"attempt": attempt} if attempt is not None else {}),
         ),
         abandon_on_cancel=True,
     )
+
+
+async def _wait(runtime: Runtime, inp: JobWaitInput) -> JobWait:
+    raw = await _wait_job(runtime, inp.target, inp.timeout_seconds, inp.attempt)
     view = _job_view(raw)
     outcome = _progress(view)
     output = None

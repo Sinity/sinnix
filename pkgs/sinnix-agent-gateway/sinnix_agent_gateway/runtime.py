@@ -23,7 +23,6 @@ from .desktop import DesktopService
 from .events import EventCursorError, NormalizedEventService
 from .execution import LocalJobs
 from .files import HostFileService
-from .locators import decode_file_ref, unit_from_segment
 from .mcp_broker import McpBrokerService
 from .observe import ObserveService
 from .owner_execution import OwnerDiagnosticError
@@ -34,7 +33,6 @@ from .registry import REGISTRY, RegistryError
 from .results import ProtocolError, RequestContext, ResultError, ResultService
 from .route_preflight import GatewayRoutePreflight
 from .terminals import TerminalService
-from .waits import BoundedWaitService, WaitEvidence, WaitRequest, WaitTarget
 
 
 def _by_ref(field: str) -> Callable[[str, Mapping[str, str]], dict[str, Any]]:
@@ -133,7 +131,6 @@ class Runtime:
     route_preflight: GatewayRoutePreflight
     transport: str = "stdio"
     normalized_events: NormalizedEventService | None = None
-    waits: BoundedWaitService | None = None
     tool_manifest: Callable[[], Awaitable[dict[str, Any]]] | None = None
     publisher_status: Callable[[], dict[str, Any]] | None = None
 
@@ -168,7 +165,6 @@ class Runtime:
             transitions_path=config.runtime_transitions,
             jobs=lambda limit, cursor: runtime._recent_jobs(limit, cursor),
         )
-        runtime.waits = BoundedWaitService(runtime._resolve_wait)
         return runtime
 
     def owner_revision_observations(self) -> dict[str, str]:
@@ -427,252 +423,6 @@ class Runtime:
             "coverage": response.get("coverage"),
             "omitted": response.get("omitted"),
         }
-
-    def _unit_view(self, values: Mapping[str, str]) -> dict[str, Any]:
-        """The named manager's own answer for one unit.
-
-        A failed read raises `unavailable`; a unit the manager does not know
-        is an observation (`load` `not-found`), not an error.
-        """
-        from .actions.machine import _unit_show
-
-        manager = values["manager"]
-        if manager not in {"user", "system"}:
-            raise ProtocolError("invalid_request", f"unknown unit manager {manager}")
-        unit = unit_from_segment(values["unit"])
-        shown = _unit_show(
-            self, unit, manager, ("LoadState", "ActiveState", "SubState")
-        )
-        load = shown.get("LoadState")
-        active = shown.get("ActiveState")
-        if not load or not active:
-            raise ProtocolError("unavailable", "systemctl show returned no unit state")
-        return {
-            "unit": unit,
-            "manager": manager,
-            "load": load,
-            "present": load != "not-found",
-            "active_state": active,
-            "sub": shown.get("SubState"),
-        }
-
-    async def wait_async(
-        self,
-        reference: str,
-        timeout_seconds: int,
-        target: str = "job_terminal",
-        expected: Mapping[str, Any] | None = None,
-        poll_seconds: float = 0.25,
-        cancelled: Callable[[], bool] | None = None,
-        job_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Wait on a resource; an optional job name filters the task ID."""
-        if not isinstance(reference, str) or not 1 <= len(reference) <= 2_048:
-            raise ProtocolError("invalid_request", "wait ref is malformed")
-        try:
-            resource, values = REGISTRY.resolve(reference)
-            wait_target = WaitTarget(target)
-        except (RegistryError, ValueError) as exc:
-            raise ProtocolError(
-                "invalid_request", "wait target or reference is not recognized"
-            ) from exc
-        if wait_target is WaitTarget.JOB_TERMINAL:
-            if resource.kind != "job":
-                raise ProtocolError(
-                    "invalid_request", "job_terminal requires a canonical job reference"
-                )
-
-            def cancelled_wait() -> dict[str, Any]:
-                return {
-                    "schema": "sinnix.gateway-wait.v1",
-                    "outcome": "cancelled",
-                    "target": wait_target.value,
-                    "ref": reference,
-                    "polls": 0,
-                    "evidence": {},
-                    "source_revision": "cancelled",
-                    "continuation": source_revision({"ref": reference}),
-                }
-
-            if cancelled is not None and cancelled():
-                return cancelled_wait()
-            wait_arguments: dict[str, Any] = {
-                "task_id": values["task_id"],
-                "timeout_seconds": timeout_seconds,
-            }
-            if job_id is not None:
-                wait_arguments["job_id"] = job_id
-            if cancelled is None:
-                result = await anyio.to_thread.run_sync(
-                    functools.partial(self.jobs.wait, **wait_arguments),
-                    abandon_on_cancel=True,
-                )
-            else:
-                result_box: dict[str, Any] = {}
-                request_cancelled = False
-
-                async def wait_for_owner() -> None:
-                    result_box["result"] = await anyio.to_thread.run_sync(
-                        functools.partial(self.jobs.wait, **wait_arguments),
-                        abandon_on_cancel=True,
-                    )
-                    task_group.cancel_scope.cancel()
-
-                async def watch_request() -> None:
-                    nonlocal request_cancelled
-                    while not cancelled():
-                        await anyio.sleep(0.05)
-                    request_cancelled = True
-                    task_group.cancel_scope.cancel()
-
-                async with anyio.create_task_group() as task_group:
-                    task_group.start_soon(wait_for_owner)
-                    task_group.start_soon(watch_request)
-                if request_cancelled:
-                    return cancelled_wait()
-                result = result_box["result"]
-            if cancelled is not None and cancelled():
-                evidence = result.get("state", result)
-                return {
-                    "schema": "sinnix.gateway-wait.v1",
-                    "outcome": "cancelled",
-                    "target": wait_target.value,
-                    "ref": reference,
-                    "polls": 0,
-                    "evidence": (
-                        evidence
-                        if isinstance(evidence, Mapping)
-                        else {"value": evidence}
-                    ),
-                    "source_revision": source_revision(evidence),
-                    "continuation": source_revision(
-                        {"ref": reference, "evidence": evidence}
-                    ),
-                }
-            if str(result.get("task_id")) != str(values["task_id"]) or (
-                job_id is not None and result.get("job_id") != job_id
-            ):
-                raise ProtocolError(
-                    "owner_failed",
-                    "job owner wait response does not match the requested job",
-                )
-            return {
-                **result,
-                "ref": REGISTRY.reference("job", {"task_id": result["task_id"]}),
-                "target": wait_target.value,
-            }
-        if self.waits is None:
-            raise ProtocolError("unavailable", "wait owner is unavailable")
-        try:
-            request = WaitRequest(
-                target=wait_target,
-                reference=reference,
-                expected={} if expected is None else expected,
-                timeout_seconds=timeout_seconds,
-                poll_seconds=poll_seconds,
-            )
-            return await self.waits.wait_async(request, cancelled=cancelled)
-        except ProtocolError:
-            raise
-        except ValueError as exc:
-            raise ProtocolError("invalid_request", str(exc)) from exc
-
-    def _resolve_wait(self, request: WaitRequest) -> WaitEvidence:
-        resource, values = REGISTRY.resolve(request.reference)
-        expected = dict(request.expected)
-        if (
-            request.target is WaitTarget.BEAD_STATUS
-            or request.target is WaitTarget.BEAD_REVISION
-        ):
-            if resource.kind != "bead":
-                raise ValueError("Beads waits require a canonical bead reference")
-            bead = self.beads.get(values["project_id"], values["bead_id"])
-            current = (
-                bead.get("status")
-                if request.target is WaitTarget.BEAD_STATUS
-                else bead.get("revision")
-            )
-            wanted = (
-                expected.get("status")
-                if request.target is WaitTarget.BEAD_STATUS
-                else expected.get("revision")
-            )
-            return WaitEvidence(
-                current == wanted,
-                {"current": current, "bead": bead},
-                str(bead.get("revision") or source_revision(bead)),
-            )
-        if request.target is WaitTarget.UNIT_STATE:
-            if resource.kind != "machine_unit":
-                raise ValueError(
-                    "unit waits require a canonical machine unit reference"
-                )
-            current = self._unit_view(values)
-            state = current["active_state"]
-            wanted = expected.get("state", expected.get("active_state"))
-            return WaitEvidence(
-                state == wanted,
-                {"state": state, "unit": current},
-                source_revision(current),
-            )
-        if request.target is WaitTarget.FILE_HASH:
-            if resource.kind != "host_file":
-                raise ValueError("file waits require a canonical host file reference")
-            path = decode_file_ref(request.reference)
-            wanted = expected.get("sha256") or expected.get("hash")
-            # Within one wait an unchanged file is not reread. A matching
-            # digest always comes from a read: the first match ends the wait.
-            current, request.scratch["file"] = self.files.digest(
-                path, request.scratch.get("file")
-            )
-            return WaitEvidence(
-                current["sha256"] == wanted, current, str(current["sha256"])
-            )
-        if request.target is WaitTarget.CAPTURE_FRESHNESS:
-            if resource.kind != "capture_lane":
-                raise ValueError(
-                    "capture waits require a canonical capture lane reference"
-                )
-            lane = self.captures.lane(values["lane"])
-            progress = self.captures.freshness(values["lane"])
-            max_age = float(expected.get("max_age_seconds", 0))
-            if not progress.get("available"):
-                evidence = {"lane": lane, **progress, "age_seconds": None}
-                return WaitEvidence(
-                    False,
-                    evidence,
-                    source_revision(evidence),
-                )
-            mtime = progress["mtime"]
-            age = max(0.0, time.time() - mtime)
-            evidence = {"lane": lane, **progress, "age_seconds": age}
-            return WaitEvidence(
-                age <= max_age,
-                evidence,
-                source_revision(
-                    {
-                        "lane": lane.get("name"),
-                        "progress_path": progress.get("progress_path"),
-                        "mtime_ns": progress.get("mtime_ns"),
-                        "size": progress.get("size"),
-                    }
-                ),
-            )
-        if request.target is WaitTarget.RECEIPT_APPEARANCE:
-            if resource.kind != "receipt":
-                raise ValueError("receipt waits require a canonical receipt reference")
-            try:
-                receipt = self.audit.receipt(values["receipt_id"])
-            except ValueError:
-                return WaitEvidence(
-                    False, {"available": False, "ref": request.reference}, "missing"
-                )
-            return WaitEvidence(
-                True,
-                {"available": True, "receipt": receipt},
-                str(receipt["entry_hash"]),
-            )
-        raise ValueError(f"wait target {request.target.value} is not implemented")
 
     @staticmethod
     def _resource_refs(result: Any) -> list[str]:
