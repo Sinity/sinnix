@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import subprocess
@@ -219,13 +218,8 @@ def test_large_snapshot_row_survives_paging_and_artifact_transport(tmp_path) -> 
     )
     assert response["result"]["outcome"] == "ok"
     artifact = response["data"]["artifact"]
-    chunks = []
-    offset = 0
-    while offset is not None:
-        chunk = results.artifacts.read(artifact["artifact_id"], offset=offset)
-        chunks.append(base64.b64decode(chunk["base64"]))
-        offset = chunk["next_offset"]
-    assert json.loads(b"".join(chunks)) == page
+    content = results.artifacts.registered_content(artifact["artifact_id"])
+    assert json.loads(content.read_bytes()) == page
     continuation = results.continue_snapshot(
         page["next_cursor"], query_sha256=query_sha
     )

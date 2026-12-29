@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import sys
 import time
@@ -574,8 +573,10 @@ sys.exit(17)
 
     assert fixture_result["availability"] == "unavailable"
     assert fixture_result["failure_class"] == "upstream_unavailable"
-    artifact = broker.artifacts.read(fixture_result["diagnostic_artifact_id"])
-    assert base64.b64decode(artifact["base64"]) == b"fixture launch failed\n"
+    artifact = broker.artifacts.registered_content(
+        fixture_result["diagnostic_artifact_id"]
+    )
+    assert artifact.read_bytes() == b"fixture launch failed\n"
 
 
 def test_broker_enforces_live_read_only_tool_metadata(
@@ -813,15 +814,15 @@ def test_broker_attests_upstream_stderr_on_transport_failure(
 
     monkeypatch.setattr("sinnix_agent_gateway.mcp_broker.stdio_client", stdio)
 
-    with pytest.raises(McpBrokerError, match="diagnostic artifact"):
+    with pytest.raises(McpBrokerError, match="diagnostic artifact") as failure:
         anyio.run(lambda: broker.call("fixture", "lookup", {}, write=False))
 
-    artifacts = broker.artifacts.list()["artifacts"]
-    assert len(artifacts) == 1
-    assert artifacts[0]["kind"] == "mcp-stderr"
-    assert artifacts[0]["owner_id"] == "fixture"
-    artifact = broker.artifacts.read(artifacts[0]["artifact_id"])
-    assert base64.b64decode(artifact["base64"]) == b"upstream fixture failed\n"
+    artifact_id = str(failure.value).rsplit(" ", 1)[-1]
+    metadata = broker.artifacts._metadata(artifact_id)
+    assert metadata["kind"] == "mcp-stderr"
+    assert metadata["owner_id"] == "fixture"
+    artifact = broker.artifacts.verified_content(metadata)
+    assert artifact.read_bytes() == b"upstream fixture failed\n"
 
 
 def test_broker_artifactizes_large_upstream_response(
@@ -839,7 +840,7 @@ def test_broker_artifactizes_large_upstream_response(
     result = anyio.run(
         lambda: broker.call("fixture", "lookup", {"query": "fixture"}, write=False)
     )
-    artifact = broker.artifacts.read(result["artifact_id"])
+    artifact = result["artifact"]
 
     assert result["truncated"] is True
     assert result["artifact"]["receipt"]["target"] == {

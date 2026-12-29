@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import mimetypes
@@ -303,61 +302,3 @@ class ArtifactService:
             )
         _VERIFIED[key] = metadata["sha256"]
         return content
-
-    def list(
-        self,
-        limit: int | None = 100,
-        *,
-        kind: str | None = None,
-        owner_id: str | None = None,
-    ) -> dict[str, Any]:
-        rows = []
-        paths = sorted(
-            self.root.glob("*/metadata.json"),
-            key=lambda path: (path.stat().st_mtime_ns, path.parent.name),
-            reverse=True,
-        )
-        for path in paths:
-            if limit is not None and len(rows) >= max(1, limit):
-                break
-            try:
-                row = json.loads(path.read_text())
-            except json.JSONDecodeError:
-                if kind is None and owner_id is None:
-                    rows.append({"artifact_id": path.parent.name, "malformed": True})
-                continue
-            if kind is not None and row.get("kind") != kind:
-                continue
-            if owner_id is not None and row.get("owner_id") != owner_id:
-                continue
-            row.pop("source", None)
-            rows.append(row)
-        return {"artifacts": rows}
-
-    def read(
-        self, artifact_id: str, offset: int = 0, max_bytes: int = 64_000
-    ) -> dict[str, Any]:
-        if offset < 0:
-            raise ArtifactError("offset must be non-negative")
-        max_bytes = max(1, min(max_bytes, self.config.max_result_bytes))
-        metadata = self._metadata(artifact_id)
-        source = self.verified_content(metadata)
-        with source.open("rb") as handle:
-            handle.seek(offset)
-            data = handle.read(max_bytes + 1)
-        truncated = len(data) > max_bytes
-        data = data[:max_bytes]
-        result = {
-            key: value
-            for key, value in metadata.items()
-            if key != "source" and not key.startswith("_")
-        }
-        result.update(
-            {
-                "offset": offset,
-                "returned_bytes": len(data),
-                "next_offset": offset + len(data) if truncated else None,
-                "base64": base64.b64encode(data).decode(),
-            }
-        )
-        return result

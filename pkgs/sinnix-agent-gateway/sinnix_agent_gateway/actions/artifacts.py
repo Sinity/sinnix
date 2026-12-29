@@ -1,4 +1,4 @@
-"""Gateway artifacts: list, metadata, and typed reads (text inline, image block, resource block)."""
+"""Gateway artifacts: metadata, and typed reads (text inline, image block, resource block)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from ..action import Action, ActionResult, Example, RequestControls
 from ..artifacts import ArtifactError
 from ..content import IMAGE_TYPES, Artifact, attach, is_text
 from ..contracts import VerbFamily
-from ..locators import ARTIFACT_REF_PREFIX, ArtifactLocator
+from ..locators import ArtifactLocator
 from ..results import ProtocolError, ResultError
 from ..schemas import GatewayModel
 from ..text_paging import decode_utf8_page
@@ -21,7 +21,11 @@ if TYPE_CHECKING:
     from ..runtime import Runtime
 
 
-class ArtifactRow(GatewayModel):
+class GetInput(RequestControls):
+    target: ArtifactLocator
+
+
+class Metadata(GatewayModel):
     ref: str
     artifact_id: str
     kind: str | None = None
@@ -30,42 +34,6 @@ class ArtifactRow(GatewayModel):
     bytes: int | None = None
     content_type: str | None = None
     malformed: bool = False
-
-
-class ListInput(RequestControls):
-    kind: str | None = Field(
-        default=None,
-        max_length=128,
-        description="Exact artifact kind, e.g. mcp-stderr, machine-query.",
-    )
-    owner_id: str | None = Field(default=None, max_length=256)
-    limit: int = Field(default=100, ge=1)
-    cursor: str | None = Field(default=None, max_length=8192)
-
-
-def _row(raw: dict[str, Any]) -> ArtifactRow:
-    return ArtifactRow(
-        ref=f"{ARTIFACT_REF_PREFIX}{raw['artifact_id']}",
-        **{
-            k: raw.get(k)
-            for k in (
-                "artifact_id",
-                "kind",
-                "owner_id",
-                "principal",
-                "bytes",
-                "content_type",
-            )
-        },
-        malformed=bool(raw.get("malformed")),
-    )
-
-
-class GetInput(RequestControls):
-    target: ArtifactLocator
-
-
-class Metadata(ArtifactRow):
     source_name: str | None = None
     next_actions: list[str] = Field(default_factory=list)
 
@@ -92,7 +60,13 @@ def _metadata(
 def _get(runtime: Runtime, inp: GetInput) -> Metadata:
     raw, source, ref = _metadata(runtime, inp.target)
     return Metadata(
-        **_row(raw).model_dump(),
+        ref=ref,
+        artifact_id=raw["artifact_id"],
+        kind=raw.get("kind"),
+        owner_id=raw.get("owner_id"),
+        principal=raw.get("principal"),
+        bytes=raw.get("bytes"),
+        content_type=raw.get("content_type"),
         source_name=source.name,
         next_actions=["artifacts.read"],
     )

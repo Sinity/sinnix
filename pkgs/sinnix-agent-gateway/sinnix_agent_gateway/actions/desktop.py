@@ -1,6 +1,4 @@
-"""Desktop actions: one Hyprland snapshot, screenshots as image blocks, AT-SPI
-trees, and a discriminated operate union that always reports what is focused
-afterwards."""
+"""Hyprland snapshots, screenshots and desktop operations with focus evidence."""
 
 from __future__ import annotations
 

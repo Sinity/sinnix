@@ -158,7 +158,7 @@ def test_browser_owner_failure_is_attested_as_a_diagnostic(
 
     diagnostic_id = error.value.response["diagnostic_artifact_id"]
     assert isinstance(diagnostic_id, str)
-    diagnostic = browser.artifacts.read(diagnostic_id)
+    diagnostic = browser.artifacts._metadata(diagnostic_id)
     assert diagnostic["kind"] == "owner-diagnostic"
 
 
@@ -197,7 +197,7 @@ def test_browser_capture_registers_only_owned_target_as_artifact(
 
     browser.action("agent_window", {})
     result = browser.capture("agent-target", full_page=True)
-    artifact = browser.artifacts.read(result["artifact_id"])
+    artifact = browser.artifacts.registered_content(result["artifact_id"])
 
     assert result["page_id"] == "agent-target"
     assert result["receipt"]["source"] == "chrome-cdp"
@@ -206,7 +206,7 @@ def test_browser_capture_registers_only_owned_target_as_artifact(
         "page_id": "agent-target",
     }
     assert result["artifact"]["content_type"] == "image/png"
-    assert artifact["base64"] == "UE5HIGZpeHR1cmU="
+    assert artifact.read_bytes() == b"PNG fixture"
     assert commands(captured) == [
         ["agent-window"],
         [

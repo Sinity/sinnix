@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 import sys
 from pathlib import Path
@@ -80,8 +79,8 @@ def test_terminal_failure_writes_redacted_diagnostic_artifact(tmp_path: Path) ->
     response = caught.value.response
     assert response["failure_class"] == "command_failed"
     assert response["exit_status"] == 23
-    artifact = terminals.artifacts.read(str(response["diagnostic_artifact_id"]))
-    diagnostic = json.loads(base64.b64decode(artifact["base64"]))
+    artifact = terminals.artifacts._metadata(str(response["diagnostic_artifact_id"]))
+    diagnostic = json.loads(terminals.artifacts.verified_content(artifact).read_bytes())
     assert artifact["kind"] == "owner-diagnostic"
     assert diagnostic["route"] == "terminal-kitty"
     assert diagnostic["stderr_excerpt"] == "token=[REDACTED]"

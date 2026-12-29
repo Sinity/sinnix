@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import io
 import json
@@ -836,15 +835,9 @@ def test_diff_spools_complete_output_before_result_artifact(tmp_path: Path) -> N
     assert data["truncated"] is True
     artifact_id = data["artifact"]["artifact_id"]
     runtime = server._sinnix_revision_publisher.runtime
-    offset = 0
-    chunks = []
-    while True:
-        page = runtime.artifacts.read(artifact_id, offset=offset, max_bytes=1_024)
-        chunks.append(base64.b64decode(page["base64"]))
-        if page["next_offset"] is None:
-            break
-        offset = page["next_offset"]
-    retained = json.loads(b"".join(chunks))
+    retained = json.loads(
+        runtime.artifacts.registered_content(artifact_id).read_bytes()
+    )
     assert retained["truncated"] is False
     assert "changed " + "x" * 5_000 in retained["diff"]
 

@@ -384,6 +384,9 @@ For activity history, discover `sinex_read` with `mcp.tools` and call it through
 content marked sensitive. A source excluded from Sinex has no history on
 this route. Capture freshness waits and route checks inspect file metadata
 only. They make no claim about the contents or completeness of a lane.
+The operator can still read capture files directly through `files.read`.
+Those originals can include private selections and passwords. The file
+reader does not apply Sinex's clipboard policy.
 
 ## Audit and events
 

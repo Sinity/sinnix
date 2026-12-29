@@ -62,7 +62,7 @@ in
             machineRoot = mkOption {
               type = types.str;
               default = "${config.devicesRoot}/sinnix-prime";
-              description = "Host/device telemetry: machine-telemetry, syslog, netflow, router, monitor DDC, audio device/topology streams, the phone app's own lane.";
+              description = "Host/device telemetry: machine-telemetry, syslog, router, monitor DDC, audio device/topology streams, the phone app's own lane.";
             };
             machinePaths = mkOption {
               type = types.attrsOf types.str;

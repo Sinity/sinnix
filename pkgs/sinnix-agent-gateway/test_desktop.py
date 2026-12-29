@@ -87,7 +87,7 @@ def test_desktop_requires_wayland_environment_before_launch(tmp_path: Path) -> N
     response = caught.value.response
     assert response["failure_class"] == "environment_unavailable:XDG_RUNTIME_DIR"
     assert response["route"] == "desktop-hypr"
-    artifact = desktop.artifacts.read(str(response["diagnostic_artifact_id"]))
+    artifact = desktop.artifacts._metadata(str(response["diagnostic_artifact_id"]))
     assert artifact["kind"] == "owner-diagnostic"
 
 
@@ -108,21 +108,13 @@ def test_desktop_capture_registers_raw_and_corrected_artifacts(tmp_path: Path) -
     desktop, captured = desktop_service(tmp_path)
 
     result = desktop.capture_output()
-    artifacts = [
-        desktop.artifacts.read(artifact_id) for artifact_id in result["artifact_ids"]
-    ]
-    bounded = desktop.artifacts.read(result["artifact_ids"][0], max_bytes=3)
-
     assert result["capture"]["fix_hdr"] is True
     assert result["receipt"]["source"] == "desktop-output"
     assert result["receipt"]["target"] == {"kind": "current-output"}
-    assert [artifact["base64"] for artifact in artifacts] == [
-        "cmF3IGZpeHR1cmU=",
-        "Y29ycmVjdGVkIGZpeHR1cmU=",
-    ]
-    assert bounded["base64"] == "cmF3"
-    assert bounded["next_offset"] == 3
-    assert "source" not in bounded
+    assert [
+        desktop.artifacts.registered_content(i).read_bytes()
+        for i in result["artifact_ids"]
+    ] == [b"raw fixture", b"corrected fixture"]
     assert commands(captured)[0][0] == "capture-output"
     assert "--fix-hdr" in commands(captured)[0]
     assert "activate" not in commands(captured)[0]

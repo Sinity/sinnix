@@ -56,7 +56,8 @@ def test_gateway_resource_bounds_fall_back_to_a_stored_artifact(
     assert len(encoded.encode()) <= runtime.config.max_result_bytes
     assert envelope["truncated"] is True
     assert envelope["artifact"]["ref"].startswith("sinnix://artifacts/")
-    assert runtime.artifacts.list()["artifacts"][0]["kind"] == "gateway-fixture"
+    content = runtime.artifacts.registered_content(envelope["artifact"]["artifact_id"])
+    assert json.loads(content.read_bytes()) == {"payload": "x" * 4_000}
 
 
 def test_operator_project_writes_are_available(
@@ -364,9 +365,7 @@ def test_state_is_private_and_artifact_ids_are_opaque(tmp_path: Path) -> None:
     second = runtime.artifacts.register(source, kind="log", owner_id="job-a")
     assert first != second
     assert oct(cfg.state_dir.stat().st_mode & 0o777) == "0o700"
-    chunk = runtime.artifacts.read(first, offset=3, max_bytes=3)
-    assert chunk["base64"] == "ZGVm"
-    assert "source" not in chunk
+    assert runtime.artifacts.registered_content(first).read_bytes() == b"abcdef"
 
 
 def test_manifest_check_requires_the_current_package_manifest(tmp_path: Path) -> None:

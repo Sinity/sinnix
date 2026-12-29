@@ -77,7 +77,6 @@ def test_projects_context_preserves_native_components_and_bounds_large_pages(
 def test_oversized_context_metadata_spills_complete_original_without_refusal(
     tmp_path, monkeypatch
 ):
-    import base64
     import hashlib
     import json
     from functools import partial
@@ -106,16 +105,9 @@ def test_oversized_context_metadata_spills_complete_original_without_refusal(
     assert response["result"]["outcome"] == "ok", response
     assert len(json.dumps(response, ensure_ascii=False).encode()) <= 16384
     artifact = response["data"]["artifact"]
-    chunks = []
-    offset = 0
-    while offset is not None:
-        page = runtime.artifacts.read(
-            artifact["artifact_id"], offset=offset, max_bytes=4096
-        )
-        chunks.append(base64.b64decode(page["base64"]))
-        offset = page["next_offset"]
-    original = b"".join(chunks)
-    assert hashlib.sha256(original).hexdigest() == page["sha256"]
+    metadata = runtime.artifacts._metadata(artifact["artifact_id"])
+    original = runtime.artifacts.verified_content(metadata).read_bytes()
+    assert hashlib.sha256(original).hexdigest() == metadata["sha256"]
     assert len(original) == artifact["bytes"]
     restored = json.loads(original)
     assert restored["availability"] == "degraded"
