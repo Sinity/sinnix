@@ -21,6 +21,7 @@ git -C "$test_root/repo" commit --quiet -m fixture
 (
   cd "$test_root/repo"
   "$bd" init --non-interactive --prefix fixture --skip-hooks --skip-agents >/dev/null
+  export GIT_CONFIG_PARAMETERS="'user.email'='inherited@example.invalid'"
   created="$(GIT_AUTHOR_EMAIL=other@example.invalid "$bd" --json create "Dolt authority fixture")"
   issue_id="$(printf '%s' "$created" | jq -r 'if type == "array" then .[0].id else .id end')"
   test -n "$issue_id"

@@ -49,3 +49,13 @@ export AGENTCTL_JOB_ID=j1
 for action in create update comment dep close reopen; do
   test "$("$wrapper" -C/ "$action" x)" = "agentctl:j1|$action x"
 done
+
+# The owner's email is a different lookup from the audit actor. Inherited
+# command settings outrank the checkout and numbered environment entries.
+printf '#!%s\ngit config --get user.email\ngit config --get example.keep\n' "$(command -v bash)" >"$upstream"
+export GIT_CONFIG_GLOBAL="$upstream.config"
+trap 'rm -f "$upstream" "$GIT_CONFIG_GLOBAL"' EXIT
+git config --global user.email "o'neal@example.invalid"
+export GIT_CONFIG_PARAMETERS="'user.email'='fixture@example.invalid' 'example.keep'='yes'"
+test "$("$wrapper" create x)" = "o'neal@example.invalid
+yes"
