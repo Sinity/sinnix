@@ -47,13 +47,15 @@ def test_search_large_lines_and_requested_count(tmp_path: Path) -> None:
     rt = server._sinnix_revision_publisher.runtime
     long_line = "needle " + "x" * 1_100_000
     (project / "large.txt").write_text(long_line + "\n" + "needle\n" * 1100)
-    result = rt.projects.search("fixture", "needle", 1200)
-    assert not result["truncated"]
-    assert len(result["matches"]) == 1101
-    assert result["matches"][0]["text"] == long_line
-    assert projects.SearchInput(
-        target={"project": "fixture"}, query="needle", max_matches=1200
+    result = projects._search(
+        rt,
+        projects.SearchInput(
+            target={"project": "fixture"}, query="needle", max_matches=1200
+        ),
     )
+    assert not result.truncated
+    assert result.row_count == 1101
+    assert result.matches[0].text == long_line
 
 
 def test_tree_exact_limit_and_large_requested_read(tmp_path: Path) -> None:
@@ -1127,14 +1129,14 @@ def test_search_checkout_race_does_not_publish_partial_snapshot(
     rt = create_server(config)._sinnix_revision_publisher.runtime
     source = project / "search.txt"
     source.write_text("needle original\n")
-    search = rt.projects.search
+    search = rt.projects._stream_matches
 
     def edit_after_read(*args, **kwargs):
         result = search(*args, **kwargs)
         source.write_text("changed after read\n")
         return result
 
-    monkeypatch.setattr(rt.projects, "search", edit_after_read)
+    monkeypatch.setattr(rt.projects, "_stream_matches", edit_after_read)
     snapshots = config.state_dir / "results/snapshots"
     before = set(snapshots.iterdir())
     with pytest.raises(projects.ProtocolError) as refused:

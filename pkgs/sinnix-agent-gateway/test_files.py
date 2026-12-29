@@ -19,7 +19,7 @@ def test_operator_write_uses_compare_and_swap_and_receipts(tmp_path: Path) -> No
     target = tmp_path / "fixture.txt"
     target.write_text("before")
     operator = service(tmp_path)
-    before = operator.stat(str(target))["sha256"]
+    before = sha256_of(target)
 
     replaced = operator.write(
         "replace", str(target), content="after", expected_sha256=before
@@ -70,7 +70,7 @@ def test_operator_copies_and_moves_regular_files_without_replacing_destination(
     moved = tmp_path / "moved.txt"
     source.write_text("gateway fixture")
     operator = service(tmp_path)
-    source_hash = operator.stat(str(source))["sha256"]
+    source_hash = sha256_of(source)
 
     copied = operator.write(
         "copy", str(source), destination=str(copy), expected_sha256=source_hash
@@ -252,7 +252,7 @@ def test_concurrent_gateway_replace_with_same_precondition_conflicts(tmp_path):
     target = tmp_path / "fixture.txt"
     target.write_text("before")
     operator = service(tmp_path)
-    before = operator.stat(str(target))["sha256"]
+    before = sha256_of(target)
     outcome: list[object] = []
 
     def second_writer():

@@ -24,6 +24,7 @@ from ..mcp_broker import (
     McpBrokerTimeoutError,
     McpEnvironmentError,
 )
+from ..payloads import canonical_size
 from ..results import ProtocolError
 from ..schemas import GatewayModel
 
@@ -133,7 +134,7 @@ def _tool_row(server: dict[str, Any], tool: dict[str, Any]) -> dict[str, Any]:
 
 
 async def read_tool(runtime: Runtime, name: str, tool_name: str) -> dict[str, Any]:
-    """A canonical tool lookup needs one full probe, before catalog trimming."""
+    """A canonical tool lookup needs only the owning server."""
     row = runtime.config.mcp_broker_servers.get(name)
     if isinstance(row, dict) and row.get("brokered") is True:
         server = await runtime.mcp_broker._catalog_server(name, row)
@@ -155,10 +156,18 @@ async def _tools(runtime: Runtime, inp: ToolsInput) -> Tools:
     try:
         catalog = await runtime.mcp_broker.catalog(
             server_names={inp.server} if inp.server is not None else None,
-            bounded=False,
         )
     except McpBrokerError as exc:
         raise ProtocolError("unavailable", str(exc)) from exc
+    artifact = None
+    if canonical_size(catalog) > runtime.config.max_result_bytes:
+        artifact = runtime.artifacts.register_json(
+            catalog,
+            kind="mcp-catalog",
+            owner_id="mcp-broker",
+            source="mcp-catalog",
+            target={"owner": "mcp-broker"},
+        )
     rows: list[dict[str, Any]] = []
     unavailable: dict[str, str] = {}
     incomplete: dict[str, str] = {}
@@ -189,7 +198,7 @@ async def _tools(runtime: Runtime, inp: ToolsInput) -> Tools:
         truncated=len(rows) > inp.limit or bool(incomplete),
         servers_unavailable=unavailable,
         coverage_incomplete=incomplete,
-        catalog_artifact=catalog.get("catalog_artifact"),
+        catalog_artifact=artifact,
         next_actions=["mcp.call", "mcp.change", "mcp.servers"],
     )
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import binascii
 import os
 import shutil
 import stat as stat_module
@@ -15,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import Field
 from sinnix_lib.atomic import atomic_publish
 
-from .. import files as host_files
 from ..action import (
     Action,
     ActionResult,
@@ -24,7 +22,7 @@ from ..action import (
     RequestControls,
 )
 from ..content import Artifact, attach, is_text, sha256_of, sniff_media_type
-from ..contracts import PRINCIPAL, VerbFamily
+from ..contracts import VerbFamily
 from ..files import FileError, PartialMoveError
 from ..locators import FileLocator, encode_file_ref
 from ..owner_execution import (
@@ -81,22 +79,6 @@ def _authorized(runtime: Runtime, locator: FileLocator, *, existing: bool) -> Pa
     except FileError as exc:
         code = "not_found" if "not exist" in str(exc) else "policy_denied"
         raise ProtocolError(code, str(exc)) from exc
-
-
-def _secret_descendant_globs(runtime: Runtime, roots: list[Path]) -> list[str]:
-    """Return ripgrep exclusions for configured roots where possible."""
-    if PRINCIPAL == "operator":
-        return []
-    globs: list[str] = []
-    for root in roots:
-        for secret_root in host_files._SECRET_ROOTS:
-            try:
-                relative = secret_root.resolve(strict=False).relative_to(root)
-            except (ValueError, binascii.Error):
-                continue
-            if relative != Path("."):
-                globs.append(f"!{relative.as_posix()}/**")
-    return globs
 
 
 class FileEntry(GatewayModel):
@@ -663,8 +645,6 @@ def _search(runtime: Runtime, inp: SearchInput) -> SearchResult:
         path_pattern = None
     if inp.content_regex is not None:
         argv = ["rg", "--json", "--no-messages"]
-        for glob in _secret_descendant_globs(runtime, roots):
-            argv.extend(["--glob", glob])
         if inp.fixed_string:
             argv.append("--fixed-strings")
         if inp.case_insensitive:

@@ -10,6 +10,7 @@ import pytest
 from sinnix_agent_gateway import projects as projects_module
 from sinnix_agent_gateway.config import GatewayConfig, ProjectConfig
 from sinnix_agent_gateway.projects import ProjectError, ProjectService
+from sinnix_agent_gateway.results import ResultService
 
 
 def git(path: Path, *arguments: str) -> None:
@@ -209,7 +210,12 @@ def test_gateway_temporary_artifacts_are_excluded_from_project_apis(
     assert all(
         row["path"] != temporary.name for row in observer.tree("fixture")["entries"]
     )
-    assert observer.search("fixture", "private temporary")["matches"] == []
+    assert (
+        observer.search_page(
+            ResultService(observer.config), "fixture", "private temporary"
+        )["rows"]
+        == []
+    )
 
 
 @pytest.mark.parametrize("dirty", [False, True])

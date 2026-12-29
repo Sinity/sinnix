@@ -213,7 +213,12 @@ def test_remote_project_tools_hide_local_only_agent_state(tmp_path: Path) -> Non
     assert not tree_paths.intersection(
         str(path.relative_to(project)) for path in private_files
     )
-    assert runtime.projects.search("fixture", "gateway-private-marker")["matches"] == []
+    assert (
+        runtime.projects.search_page(
+            runtime.results, "fixture", "gateway-private-marker"
+        )["rows"]
+        == []
+    )
 
 
 def test_audit_chain_survives_concurrent_writers(tmp_path: Path) -> None:
@@ -287,26 +292,26 @@ def test_gateway_status_reports_broker_route_evidence(
         lambda: {"status": "ready", "routes": []},
     )
 
-    async def catalog() -> dict[str, object]:
+    # Even the server metadata exceeds a response budget. Status uses
+    # counts directly and must not lose whole routes to catalog pagination.
+    async def probe(name, row):
+        if name == "lynchpin":
+            return {
+                "name": name,
+                "brokered": True,
+                "availability": "available",
+                "tool_count": 8,
+                "read_only_tool_count": 3,
+                "description": "x" * cfg.max_result_bytes,
+            }
         return {
-            "servers": [
-                {
-                    "name": "lynchpin",
-                    "brokered": True,
-                    "availability": "available",
-                    "tool_count": 8,
-                    "read_only_tool_count": 3,
-                },
-                {
-                    "name": "polylogue",
-                    "brokered": True,
-                    "availability": "unavailable",
-                    "failure_class": "upstream_unavailable",
-                },
-            ]
+            "name": name,
+            "brokered": True,
+            "availability": "unavailable",
+            "failure_class": "upstream_unavailable",
         }
 
-    monkeypatch.setattr(runtime.mcp_broker, "catalog", catalog)
+    monkeypatch.setattr(runtime.mcp_broker, "_catalog_server", probe)
     status = anyio.run(
         runtime.gateway_status,
         "approved-fixture-hash",

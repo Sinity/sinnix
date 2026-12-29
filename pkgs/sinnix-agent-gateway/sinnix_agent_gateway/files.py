@@ -23,15 +23,6 @@ class FileError(ValueError):
     pass
 
 
-_SECRET_ROOTS = (
-    Path("/run/agenix"),
-    Path("/persist/home/sinity/.ssh"),
-    Path.home() / ".ssh",
-    Path.home() / ".gnupg",
-    Path.home() / ".config" / "age",
-)
-
-
 def move_source_refusal(source: Path, destination: Path) -> str | None:
     """Readiness hint, not an authorization grant or replacement for rename.
 
@@ -186,24 +177,6 @@ class HostFileService:
         if candidate.exists():
             raise FileError("destination already exists")
         return self._resolve(path, existing=False)
-
-    def stat(self, path: str) -> dict[str, Any]:
-        target = self._resolve(path, existing=True)
-        details = target.stat()
-        return {
-            "path": str(target),
-            "kind": (
-                "directory"
-                if target.is_dir()
-                else "file"
-                if target.is_file()
-                else "other"
-            ),
-            "bytes": details.st_size,
-            "mode": oct(details.st_mode & 0o777),
-            "mtime_ns": details.st_mtime_ns,
-            "sha256": _sha256(target) if target.is_file() else None,
-        }
 
     def digest(
         self, path: str, previous: FileObservation | None = None

@@ -533,25 +533,15 @@ for line in sys.stdin:
 
     async def discover_and_call() -> tuple[dict[str, Any], dict[str, Any]]:
         async with broker.lifespan():
-            bounded = await broker.catalog()
-            complete = await broker.catalog(server_names={"fixture"}, bounded=False)
+            complete = await broker.catalog(server_names={"fixture"})
             result = await broker.call(
                 "fixture", "fixture_0119", {"query": "tail"}, write=False
             )
-            return bounded, {"complete": complete, "call": result}
+            return complete, result
 
-    bounded, complete_and_call = anyio.run(discover_and_call)
-    bounded_fixture = next(
-        server for server in bounded["servers"] if server["name"] == "fixture"
-    )
-    complete_fixture = complete_and_call["complete"]["servers"][0]
-
-    assert bounded["truncated"] is True
-    assert "fixture_0119" not in {
-        tool["name"] for tool in bounded_fixture.get("tools", [])
-    }
-    assert "fixture_0119" in {tool["name"] for tool in complete_fixture["tools"]}
-    assert complete_and_call["call"]["response"]["content"][0]["text"] == "fixture_0119"
+    complete, result = anyio.run(discover_and_call)
+    assert "fixture_0119" in {tool["name"] for tool in complete["servers"][0]["tools"]}
+    assert result["response"]["content"][0]["text"] == "fixture_0119"
     assert counter.read_text() == "1"
 
 

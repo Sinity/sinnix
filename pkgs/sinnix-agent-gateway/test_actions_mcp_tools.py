@@ -221,7 +221,11 @@ def test_tools_filters_complete_server_catalog_before_page_limit(
     assert [row["name"] for row in result["data"]["tools"]] == ["tool_0119"]
     assert result["data"]["truncated"] is False
 
-    # This tool is beyond the bounded catalog's visible prefix.
+    artifact = result["data"]["catalog_artifact"]
+    full = json.loads(
+        rt.artifacts.registered_content(artifact["artifact_id"]).read_bytes()
+    )
+    assert len(full["servers"][0]["tools"]) == 120
     server = create_server(rt.config)
     ref = "sinnix://mcp/fixture/tools/tool_0119"
     payload = read_resource(server, ref)

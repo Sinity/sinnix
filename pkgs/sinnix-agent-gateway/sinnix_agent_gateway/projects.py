@@ -15,13 +15,14 @@ from contextlib import contextmanager
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, BinaryIO, Callable, Iterator, Mapping, TextIO
+from typing import Any, BinaryIO, Iterator, Mapping, TextIO
 
 from sinnix_lib.atomic import atomic_publish_at
 from sinnix_lib.lock import flock
 
 from .config import GatewayConfig, ProjectConfig
 from .owner_execution import ExecutionProfile, OwnerExecution, OwnerRoute
+from .results import ResultService, ResultSnapshotWriter
 from .rg_events import decode_line
 
 
@@ -1232,37 +1233,35 @@ class ProjectService:
                         )
             yield project
 
-    def search(
+    def _stream_matches(
         self,
-        project_id: str,
+        project: ProjectConfig,
         query: str,
-        max_matches: int = 200,
-        checkout_id: str | None = None,
-        *,
-        sink: Callable[[dict[str, Any]], None] | None = None,
-    ) -> dict[str, Any]:
-        project = self.code_checkout(
-            project_id, checkout_id, write=False, require_explicit=False
-        )
+        max_matches: int,
+        writer: ResultSnapshotWriter,
+    ) -> bool:
+        """Write admitted matches to the snapshot. One extra match proves truncation."""
         if not query or len(query) > 1000:
             raise ProjectError("query must contain 1-1000 characters")
         if max_matches < 1:
             raise ProjectError("max_matches must be positive")
-        matches: list[dict[str, Any]] = []
         count = 0
 
         def collect(row: Any) -> bool | None:
             nonlocal count
-            match = self._search_match(row)
-            if match is None:
+            found = decode_line(row)
+            if found is None or not found.is_match or _is_excluded(Path(found.path)):
                 return None
             count += 1
             if count > max_matches:
                 return False
-            if sink is None:
-                matches.append(match)
-            else:
-                sink(match)
+            writer.append(
+                {
+                    "path": found.path.removeprefix("./"),
+                    "line": found.line_number,
+                    "text": found.text,
+                }
+            )
             return True
 
         safe_env = {
@@ -1295,13 +1294,11 @@ class ProjectService:
         ):
             diagnostic = result.stderr.decode("utf-8", errors="replace").strip()
             raise ProjectError(diagnostic or "project operation failed")
-        return {
-            "matches": matches,
-            "truncated": count > max_matches,
-        }
+        return count > max_matches
 
     def search_page(
         self,
+        results: ResultService,
         project_id: str,
         query: str,
         max_matches: int = 200,
@@ -1310,8 +1307,6 @@ class ProjectService:
         page_size: int = 200,
         cursor: str | None = None,
     ) -> dict[str, Any]:
-        from .results import ResultService
-
         project = self.code_checkout(
             project_id, checkout_id, write=False, require_explicit=False
         )
@@ -1321,7 +1316,6 @@ class ProjectService:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
-        results = ResultService(self.config)
         if cursor is not None:
             return results.continue_snapshot(
                 cursor, query_sha256=key, page_size=page_size
@@ -1334,27 +1328,16 @@ class ProjectService:
             metadata={"checkout_revision": revision},
         )
 
-        def append(match: dict[str, Any]) -> None:
-            writer.append({**match, "path": match["path"].removeprefix("./")})
-
         try:
-            observed = self.search(
-                project_id, query, max_matches, checkout_id, sink=append
+            writer.metadata["truncated"] = self._stream_matches(
+                project, query, max_matches, writer
             )
             if revision != _content_revision(project.path):
                 raise ProjectPreconditionError("project changed while search was read")
-            writer.metadata["truncated"] = observed["truncated"]
             return results.finish_snapshot(writer)
         except BaseException:
             writer.abort()
             raise
-
-    @staticmethod
-    def _search_match(row: Any) -> dict[str, Any] | None:
-        found = decode_line(row)
-        if found is None or not found.is_match or _is_excluded(Path(found.path)):
-            return None
-        return {"path": found.path, "line": found.line_number, "text": found.text}
 
     def diff(
         self, project_id: str, ref: str | None = None, checkout_id: str | None = None

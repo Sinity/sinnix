@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import hashlib
 import json
 import math
@@ -298,9 +297,7 @@ class McpBrokerService:
             raise McpBrokerError(f"{name} must be a bounded non-empty string")
         return value
 
-    async def catalog(
-        self, *, server_names: set[str] | None = None, bounded: bool = True
-    ) -> dict[str, Any]:
+    async def catalog(self, *, server_names: set[str] | None = None) -> dict[str, Any]:
         """Return admitted upstream tool contracts from bounded handshakes."""
         rows = sorted(
             (name, row)
@@ -314,65 +311,7 @@ class McpBrokerService:
                 if isinstance(row, dict)
             )
         )
-        servers = list(probes)
-        full_response = {"servers": servers}
-        if (
-            len(
-                json.dumps(
-                    full_response, sort_keys=True, separators=(",", ":")
-                ).encode()
-            )
-            > self.config.max_result_bytes
-        ):
-            catalog_artifact = self._store_json_artifact(
-                full_response,
-                kind="mcp-catalog",
-                owner_id="mcp-broker",
-                source="mcp-catalog",
-            )
-        else:
-            catalog_artifact = None
-        if not bounded:
-            return {
-                "servers": servers,
-                "truncated": catalog_artifact is not None
-                or any(server.get("coverage_complete") is False for server in servers),
-                "catalog_artifact": catalog_artifact,
-            }
-        while True:
-            response = {"servers": servers}
-            if catalog_artifact is not None:
-                response["truncated"] = True
-                response["catalog_artifact"] = catalog_artifact
-            if (
-                len(
-                    json.dumps(response, sort_keys=True, separators=(",", ":")).encode()
-                )
-                <= self.config.max_result_bytes
-            ):
-                return response
-            candidates = [
-                server
-                for server in servers
-                if isinstance(server.get("tools"), list) and server["tools"]
-            ]
-            if not candidates:
-                if catalog_artifact is None:
-                    catalog_artifact = self._store_json_artifact(
-                        response,
-                        kind="mcp-catalog",
-                        owner_id="mcp-broker",
-                        source="mcp-catalog",
-                    )
-                return {
-                    "truncated": True,
-                    "catalog_artifact": catalog_artifact,
-                }
-            largest = max(
-                candidates, key=lambda server: len(json.dumps(server["tools"]))
-            )
-            largest["tools"].pop()
-            largest["tools_truncated"] = True
+        return {"servers": list(probes)}
 
     async def _catalog_server(self, name: str, row: dict[str, Any]) -> dict[str, Any]:
         # Share only concurrent discovery, never invocation results. A cancelled
@@ -393,9 +332,8 @@ class McpBrokerService:
                     done.exception()
 
             task.add_done_callback(finished)
-        # Catalog presentation can trim tools; never let that mutate a shared
-        # result.
-        return copy.deepcopy(await asyncio.shield(task))
+        # Readers filter their own projections. No reader trims the shared tools.
+        return await asyncio.shield(task)
 
     async def _discover_server(
         self,
@@ -427,9 +365,7 @@ class McpBrokerService:
             }
         try:
             environment = self._environment(configured)
-            probe = await self._probe(
-                configured, name, environment, DEFAULT_MCP_CALL_TIMEOUT_SECONDS
-            )
+            probe = await self._probe(configured, name, environment)
         except McpBrokerError as exc:
             probe = {
                 "availability": "unavailable",
@@ -451,7 +387,6 @@ class McpBrokerService:
         server: dict[str, Any],
         server_name: str,
         environment: dict[str, str],
-        remaining_seconds: float | None = None,
     ) -> dict[str, Any]:
         """Prove one upstream can initialize and disclose its live tools."""
         # Discovery stays bounded by the default even when a server declares a
@@ -462,8 +397,6 @@ class McpBrokerService:
         call_timeout = self._call_timeout(server)
         timeout = min(call_timeout, DEFAULT_MCP_CALL_TIMEOUT_SECONDS)
         discovery_truncated = timeout < call_timeout
-        if remaining_seconds is not None:
-            timeout = min(timeout, remaining_seconds)
         parameters = self._parameters(server, environment)
         stderr_directory = self.config.state_dir / "captures" / uuid.uuid4().hex
         stderr_directory.mkdir(mode=0o700, parents=True)
@@ -664,13 +597,11 @@ class McpBrokerService:
             "description": getattr(tool, "description", None),
             "effect": "read" if read_only else "change",
         }
-        encoded_schema = json.dumps(
-            schema, sort_keys=True, separators=(",", ":")
-        ).encode()
-        if len(encoded_schema) <= max(1, self.config.max_result_bytes // 2):
+        schema_bytes = canonical_size(schema)
+        if schema_bytes <= max(1, self.config.max_result_bytes // 2):
             contract["input_schema"] = schema
         else:
-            artifact = self._store_json_artifact(
+            artifact = self.artifacts.register_json(
                 schema,
                 kind="mcp-schema",
                 owner_id=server_name,
@@ -685,7 +616,7 @@ class McpBrokerService:
                         "x-sinnix-schema-truncated": True,
                     },
                     "input_schema_artifact": artifact,
-                    "input_schema_bytes": len(encoded_schema),
+                    "input_schema_bytes": schema_bytes,
                 }
             )
         return contract
@@ -802,34 +733,6 @@ class McpBrokerService:
             return validate_mcp_call_timeout(timeout)
         except ValueError as exc:
             raise McpBrokerError(str(exc)) from exc
-
-    def _store_large_response(
-        self, server_name: str, tool_name: str, payload: Any
-    ) -> dict[str, Any]:
-        return self.artifacts.register_json(
-            payload,
-            kind="mcp-response",
-            owner_id=server_name,
-            source="mcp-upstream",
-            target={"server": server_name, "tool": tool_name},
-        )
-
-    def _store_json_artifact(
-        self,
-        payload: Any,
-        *,
-        kind: str,
-        owner_id: str,
-        source: str,
-        target: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        return self.artifacts.register_json(
-            payload,
-            kind=kind,
-            owner_id=owner_id,
-            source=source,
-            target=target or {"owner": owner_id},
-        )
 
     def _store_upstream_stderr(
         self, directory: Path, server_name: str, tool_name: str
@@ -985,8 +888,12 @@ class McpBrokerService:
             "mode": "write" if write else "read",
         }
         if response_size > self.config.max_result_bytes:
-            result["artifact"] = self._store_large_response(
-                server_name, tool_name, response
+            result["artifact"] = self.artifacts.register_json(
+                response,
+                kind="mcp-response",
+                owner_id=server_name,
+                source="mcp-upstream",
+                target={"server": server_name, "tool": tool_name},
             )
             result["artifact_id"] = result["artifact"]["artifact_id"]
             result["truncated"] = True

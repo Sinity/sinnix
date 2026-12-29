@@ -456,6 +456,7 @@ def _search(runtime: Runtime, inp: SearchInput) -> SearchResult:
     try:
         page = owner(
             runtime.projects.search_page,
+            runtime.results,
             resolved.project_id,
             inp.query,
             inp.max_matches,
