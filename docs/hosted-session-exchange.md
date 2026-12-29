@@ -296,6 +296,11 @@ position. An early log can hold what a later one lost.
   stand in an earlier history in an earlier state, such as a command at work. The
   later one counts. An `unsupported` entry has no ID, so take those of a turn from the
   newest history that has the turn.
+- An `unsupported` entry is one that the client library does not type.
+  `unsupported_category` names its kind, such as `mcp`, `web_search` or `compaction`,
+  and is null or absent if that is unknown. A name that ends in `_unparsed` is a kind
+  that the library knows, with content that it could not read. So
+  `user_message_unparsed` stands for a message of the user that is missing here.
 - The files of one reading have the same time, so their names do not tell which comes
   first. Look for the history of a tool file by its `base_digest`.
 - The events of a turn have numbers of their own, such as `item_0`, and no ID of the
