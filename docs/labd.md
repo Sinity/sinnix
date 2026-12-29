@@ -52,11 +52,10 @@ answer within SECONDS. It works on the state until SECONDS are over, must then
 answer searches and stop, and do so again after a second start. It is refused if
 it cannot, or if a row of a durable file is gone. Each value of a durable file must also stay
 the same in the row with the same key, and a column that is dropped must have
-held none. The few values that change in normal operation are named in the
-script with the reason; a release that converts others on purpose needs an
-entry there. When a saved query, run or request first changes to query text,
-the rehearsal checks the original bytes under the same key in the new
-`*_before_text` table. Later releases must preserve both representations.
+held none. The helper allows only the changes expected in ordinary operation,
+such as advancing commit counters. A new representation elsewhere does not
+prove that a dropped column preserved the original records. A format change
+that needs a different comparison requires evidence from the product.
 
 After each stop, the helper reports elapsed time and disk reads per database.
 For matching strict tables it first asks SQLite to merge scans in storage

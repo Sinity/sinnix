@@ -116,28 +116,7 @@ for fault, refusal in CASES.items():
             assert result.returncode != 0, (fault, result)
             assert refusal in last, (fault, last)
 
-# Query conversion may move original bytes, never lose or exchange them.
 losses = runpy.run_path(sys.argv[1])["losses"]
-with tempfile.TemporaryDirectory() as directory:
-    before = Path(directory) / "queries.db"
-    after = Path(directory) / "converted.db"
-    with sqlite3.connect(before) as db:
-        db.execute("CREATE TABLE query(hash TEXT PRIMARY KEY, definition BLOB)")
-        db.execute("INSERT INTO query VALUES ('a', x'01'), ('b', x'02')")
-    with sqlite3.connect(after) as db:
-        db.execute("CREATE TABLE query(hash TEXT PRIMARY KEY, text TEXT)")
-        db.execute("INSERT INTO query VALUES ('a', 'first'), ('b', 'second')")
-        db.execute(
-            "CREATE TABLE query_before_text(hash TEXT PRIMARY KEY, definition BLOB)"
-        )
-        db.execute("INSERT INTO query_before_text VALUES ('a', x'01'), ('b', x'02')")
-    assert not losses(before, after)
-    with sqlite3.connect(after) as db:
-        db.execute("UPDATE query_before_text SET definition=x'02' WHERE hash='a'")
-    assert losses(before, after) == ["queries.db: 1 changed values of query.definition"]
-    with sqlite3.connect(after) as db:
-        db.execute("DELETE FROM query_before_text")
-    assert losses(before, after) == ["queries.db: 2 changed values of query.definition"]
 
 # Reindexing changes the background walk's position, never the paid bytes.
 with tempfile.TemporaryDirectory() as directory:

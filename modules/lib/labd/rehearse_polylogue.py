@@ -18,9 +18,8 @@ import time
 from pathlib import Path
 
 WORDS = ("error", "the", "test")
-# Values that may change, by table: which columns, and when (o is the row before,
-# n the row after). A release that converts others on purpose needs an entry
-# here that says why.
+# Values that can advance during ordinary operation (o is the row before,
+# n the row after). A conversion cannot excuse loss of a durable value.
 CHANGES = {
     # Counters of the daemon's own commits. The archive's identity, in the same
     # table, must stay.
@@ -34,15 +33,6 @@ CHANGES = {
         {"committed_length"},
         "n.committed_length > o.committed_length",
     ),
-}
-
-
-# Queries format 2 and authored format 11 keep the exact input of a
-# conversion under the same key. Only the transition may use this evidence.
-ORIGINALS = {
-    ("queries.db", "query"): ("hash", "definition"),
-    ("queries.db", "query_run"): ("id", "begin_record"),
-    ("authored.db", "request"): ("id", "request"),
 }
 
 
@@ -141,19 +131,6 @@ def losses(before, after):
                         AND ((n.value ->> 'index_instance') != (o.value ->> 'index_instance')
                              OR (n.value ->> 'text') >= (o.value ->> 'text')), 0)
                     ELSE 0 END"""
-            original = ORIGINALS.get((file, name))
-            saved = f"{name}_before_text"
-            if original and saved not in old and saved in current:
-                key, column = original
-                if key in keys and {key, column} <= set(current[saved][0]):
-                    may_change = {column}
-                    when = (
-                        f'o."{column}" IS NOT NULL AND EXISTS ('
-                        f'SELECT 1 FROM main."{saved}" b WHERE b."{key}" = o."{key}" '
-                        f'AND b."{column}" IS o."{column}")'
-                    )
-                    if column in kept:
-                        when += f' AND n."{column}" IS NOT NULL'
             # A column that is gone counts wherever it held a value.
             differs = ", ".join(
                 f'total(o."{c}" IS NOT {f'n."{c}"' if c in kept else "NULL"}'
