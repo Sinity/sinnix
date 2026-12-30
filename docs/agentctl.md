@@ -777,7 +777,12 @@ holds it until its command has ended. The value is the free memory in GiB to wai
 for. `scripts/memory-door` uses the same turn for a foreground command
 (`pkgs/agentctl/agentctl/turn.py`). `turnFor` limits it to jobs started with
 `--snapshot` (`exec`) or with `--turn` (`fuzz`), because a live command can be a
-server. `job start --turn` takes it for any operation. `switch` and `boot` never wait
+server. A selection can skip the turn only when it names a target and
+every argument is in the operation's `turnExcept` list. On Sinnix,
+`check_focused` can run the backup suites, the Polylogue restic fixture
+and treefmt beside a compiler, including with `--keep-going`. Other targets
+or flags restore the usual turn. The checks still yield to controlled
+measurements. `job start --turn` takes the turn for any operation. `switch` and `boot` never wait
 for it. Commands in a terminal are not covered.
 
 - `job get` shows `waiting for the compile turn` and who holds it. The wait is
@@ -945,6 +950,47 @@ of later runs with the same recorded tree and scope after a successful
 completion. That upper bound includes deliberate repeats. It cannot
 establish avoidable wall time. Missing keys and dirty devkit trees are
 excluded.
+
+### Stages that became slower
+
+The slow-job hint and `trend` compare with recent runs, so they follow a stage
+that slows down a little at a time. `drift` compares against 15 runs you
+choose once for a class. Record why those runs make a useful reference.
+
+```sh
+agentctl devloop drift --project polylogue
+agentctl devloop drift --all
+agentctl devloop drift --set 1a2b3c4d5e --reason 'after the build cache was fixed'
+```
+
+A class groups runs of one stage of one operation within one project.
+For compiler stages it also groups by the number of rebuilt units, for
+example 8 to 15. It skips builds of fewer than 8 units because waiting
+dominates their timing. It scales elapsed time to the reference's median
+unit count. Other stages distinguish full runs from selected work.
+For failed runs, only stages before the failure count. The wait for the
+compile turn is separate from stage times.
+
+Four slow runs among the last six trigger `slower`. A slow run exceeds
+the reference's 90th percentile and both limits for its median.
+
+| Median             | Relative limit         | Absolute limit         |
+| ------------------ | ---------------------- | ---------------------- |
+| Under 45 seconds   | Three times the median | Median plus 10 seconds |
+| 45 seconds or more | Twice the median       | Median plus 90 seconds |
+
+The report identifies the first run over the limit in the current alarm,
+the preceding revision and a matched pair to measure. The change that
+caused the slowdown can lie several runs earlier or later. When the job
+repeats the same work, compare CPU time with elapsed time. If only elapsed
+time rose, investigate host load first. CPU time is omitted when several
+attempts or nested commands share a job. A class needs six later runs
+before it can report `no change seen`. The first row describes the limits
+of the calibration.
+
+`drift` only reports. Each index keeps its own reference history, for
+example `history.drift.jsonl` beside `history.sqlite`. Choosing a new
+reference leaves earlier choices readable.
 
 ### Whether agents use the evidence
 

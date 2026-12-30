@@ -487,6 +487,34 @@ def test_who_takes_the_turn_is_decided_at_the_start(
             launch.start_operation(measuring, project, operation, timing="controlled")
 
 
+def test_only_declared_light_selections_share_with_compilers(
+    fake_pueue: FakePueue, config, project_root: Path
+) -> None:
+    project = load_project_adapter(project_root)
+    operation = project.operation("check")
+    turns = {
+        (project.project_id, "check"): OperationTurn(
+            7, "always", frozenset(("--keep-going", "fixture", "format"))
+        )
+    }
+
+    def started(*args, requested=False):
+        view = launch.start_operation(
+            replace(config, turns=turns),
+            project,
+            operation,
+            fresh=True,
+            extra_argv=args,
+            take_turn=requested,
+        )
+        return read_launch(config, fake_pueue.task(view["task_id"]))
+
+    assert "turn_gib" not in started("--keep-going", "fixture", "format")
+    assert started("fixture", requested=True)["turn_gib"] == 7
+    for args in [(), ("--keep-going",), ("fixture", "build"), ("fixture", "--other")]:
+        assert started(*args)["turn_gib"] == 7
+
+
 def test_a_turn_needs_a_pool_without_a_limit(tmp_path: Path) -> None:
     def load(width: int, **settings):
         path = tmp_path / "agentctl.json"

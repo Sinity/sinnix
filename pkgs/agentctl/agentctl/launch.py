@@ -970,6 +970,7 @@ def _start_operation(
             operation.name,
             snapshot=source_snapshot is not None,
             requested=take_turn,
+            arguments=tuple(extra_argv),
         ),
         turn_line="landing" if _checks_landing(operation.name, extra_argv) else None,
     )

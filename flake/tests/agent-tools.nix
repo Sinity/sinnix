@@ -307,11 +307,20 @@ in
           export AGENTCTL_CONFIG=${configFile}
           export PYTHONPATH=${../../pkgs/agentctl}:${../../pkgs/sinnix-lib}
           ${pkgs.python3}/bin/python - <<'PY'
-          from agentctl.config import load_config, operation_pool
+          from agentctl.config import load_config, operation_pool, turn_memory
 
           config = load_config()
           assert config.pools["measurement"] == config.pools["activation"] == 1
           assert ("sinnix", "build_system") in config.turns
+          def focused(*targets, requested=False):
+              return turn_memory(config, "sinnix", "check_focused", snapshot=True,
+                                 requested=requested, arguments=("--keep-going", *targets))
+          backup = tuple(".#checks.x86_64-linux." + name for name in
+                         ("backup-suite", "backup-unit-suite", "backup-restic-polylogue", "treefmt"))
+          assert focused(*backup) is None
+          assert focused(*backup, requested=True) and focused()
+          assert focused(*backup, ".#checks.x86_64-linux.agentctl-suite")
+          assert config.pool_measurement[operation_pool(config, "sinnix", "check_focused")] == "yields"
           assert operation_pool(config, "sinnix", "cloud") == "codex"
           assert ("sinnix", "cloud") not in config.turns
           for project in ("polylogue", "sinex", "polylogue_sinex_common"):

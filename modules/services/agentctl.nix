@@ -123,6 +123,15 @@ mkServiceModule {
                 limit, because a job keeps its slot while it waits.
               '';
             };
+            turnExcept = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = ''
+                Skip the compile turn for selections consisting entirely of
+                these literal arguments and containing at least one target.
+                An explicit --turn still takes it.
+              '';
+            };
             turnFor = lib.mkOption {
               type = lib.types.enum [
                 "always"
@@ -189,6 +198,18 @@ mkServiceModule {
             pool = "gate";
             turn = compileGiB;
           };
+          # These tests run Borg and restic fixtures and small VMs. The
+          # backup checks alone can hold a waiting compiler for minutes.
+          check_focused = {
+            turn = compileGiB;
+            turnExcept = [
+              "--keep-going"
+              ".#checks.x86_64-linux.backup-suite"
+              ".#checks.x86_64-linux.backup-unit-suite"
+              ".#checks.x86_64-linux.backup-restic-polylogue"
+              ".#checks.x86_64-linux.treefmt"
+            ];
+          };
           backup_drain.pool = "service";
           verify_agent_assignments.pool = "codex";
           codex.pool = "codex";
@@ -202,7 +223,6 @@ mkServiceModule {
             [
               "check"
               "check_all"
-              "check_focused"
               "check_heavy"
               "check_master"
             ]
