@@ -354,11 +354,17 @@ ACTIONS: tuple[Action, ...] = (
         handler=_change,
         examples=(
             Example(
-                title="Call a write tool",
+                title="Preview a session tag with Polylogue",
                 input={
-                    "target": {"ref": "sinnix://mcp/lynchpin/tools/refresh"},
-                    "arguments": {},
-                    "idempotency_key": "mcp-refresh-example",
+                    "target": {"ref": "sinnix://mcp/polylogue/tools/polylogue_write"},
+                    "arguments": {
+                        "arguments": {
+                            "selection": "session:claude-code:s1",
+                            "steps": [{"verb": "tag", "name": "review"}],
+                            "dry_run": True,
+                        }
+                    },
+                    "idempotency_key": "preview-session-tag",
                 },
             ),
         ),

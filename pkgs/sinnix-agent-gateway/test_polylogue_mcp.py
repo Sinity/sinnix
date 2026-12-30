@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from conftest import call
+from sinnix_agent_gateway.actions import mcp_tools
 from sinnix_agent_gateway.app import create_server
 from sinnix_agent_gateway.config import GatewayConfig
 
@@ -173,6 +174,12 @@ def exercise_packaged_polylogue(tmp_path: Path, executable: str) -> None:
             assert "Synthetic hydrus prompt" in message
             sessions, _ = request("rows", {"selection": "sessions"})
             (session,) = sessions["reply"]["references"]
+            # Exercise the published change example against the real tool.
+            # Only the later CLI tag may appear in the annotation query.
+            change = next(a for a in mcp_tools.ACTIONS if a.name == "mcp.change")
+            preview = call(server, change.name, change.examples[0].input)
+            assert preview["result"]["outcome"] == "ok", preview
+            assert not preview["data"]["response"]["isError"], preview
             tagged = subprocess.run(
                 [
                     executable,
