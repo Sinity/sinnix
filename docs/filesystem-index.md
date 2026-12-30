@@ -23,14 +23,16 @@ sinnix fs layout --refs            # literal /realm paths in source must exist
 
 Each `scan` or `refresh` builds a complete generation in a private directory,
 reopens and validates every relation in `inventory.duckdb`, then switches one
-`current` pointer. A failed attempt leaves the previous generation in place and
-keeps its own candidate for inspection; `status` lists such leftovers and says
-whether a writer is still active. After a successful pointer commit, the writer
-removes superseded generations and abandoned candidates under its publication
-lock. One complete generation remains. Authored judgments stay outside this
-cache and are preserved.
-`refresh --retained-inputs PATH` rebuilds from a retained scan and records that
-the scan was not fresh.
+`current` pointer. Queries and status checks can read the previous generation
+during a scan. The publisher waits for those readers at the switch, then
+rechecks the judgment ledger while imports are excluded. If an import changed
+the ledger during the build, the previous generation stays current and
+`status` reports stale classifications. A failed build retains its candidate.
+
+The publisher records the switch before retiring old generations and abandoned
+candidates. A cleanup failure leaves the new inventory current.
+`refresh --retained-inputs PATH` preserves prior scan evidence for explicit
+reconciliation. It records that the restored scan was not fresh.
 
 Use `status.scan.finished_at` and `scan_age_seconds` to date observations.
 Age is unknown for undated retained inputs. `published_at` dates the
@@ -56,8 +58,10 @@ Consumer census (2026-10-27): searches for `fs-index`, `files.jsonl`,
 `nodes.parquet` across Sinnix `scripts/`, `pkgs/`, `modules/` (including
 `pkgs/sinnix-agent-gateway/`) and `/realm/project/sinity-lynchpin/repo` found:
 
-- `sinnix_fs/inventory.py`: publisher, refresh, status validation, coverage
-  and read-only query. All now read the unified database.
+- `sinnix_fs/inventory.py` materializes observations, refreshes the database
+  and serves status and queries. The walkers in `observations.py` stream rows.
+  `generations.py` owns the pointer and reader lifetimes. `judgments.py` owns
+  imports and reports independently of the rebuildable database.
 - `pkgs/sinnix-fs/tests/test_integrity.py` and `test_materialization.py`:
   synthetic scanner inputs and database readers, updated with the publisher.
 - No gateway or Lynchpin fs-index table reader.

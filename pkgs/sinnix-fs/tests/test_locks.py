@@ -27,7 +27,7 @@ if len(sys.argv) > 4:
 if sys.argv[3] == 'publication':
     fs.publish_generation(root, roots=[])
 else:
-    fs.cmd_judgments(SimpleNamespace(action='import', index_dir=root, observations=root / 'incoming.jsonl'))
+    fs.judgments.cmd_judgments(SimpleNamespace(action='import', index_dir=root, observations=root / 'incoming.jsonl'))
 """
 
 
@@ -107,3 +107,72 @@ def test_regular_import_lock_still_serializes_writers(tmp_path):
             if child.poll() is None:
                 child.kill()
                 child.communicate(timeout=10)
+
+
+def test_reader_protects_files_until_the_query_finishes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from sinnix_fs import inventory as fs
+
+    fixture(tmp_path)
+    previous = tmp_path / "generations/previous"
+    previous.mkdir(parents=True)
+    (previous / "manifest.json").write_text(
+        json.dumps({"schema": "sinnix.fs-generation.v1", "generation": "previous"})
+    )
+    database = previous / "inventory.duckdb"
+    database.write_bytes(b"old")
+
+    def read(command, **kwargs):
+        assert str(database) in command
+        # Probe the exact exclusion needed for publication without relying on timing.
+        with pytest.raises(BlockingIOError):
+            with fs.store._directory_lock(tmp_path, fcntl.LOCK_EX | fcntl.LOCK_NB):
+                pytest.fail("reader lost its generation")
+        assert database.read_bytes() == b"old"
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(fs.subprocess, "run", read)
+    with (tmp_path / "publication.lock").open("a") as building:
+        fcntl.flock(building, fcntl.LOCK_EX)
+        assert (
+            fs.cmd_query(
+                SimpleNamespace(
+                    index_dir=tmp_path, database=database.name, sql="select 1"
+                )
+            )
+            == 0
+        )
+    with fs.store._directory_lock(tmp_path, fcntl.LOCK_EX | fcntl.LOCK_NB):
+        pass
+
+
+def test_import_during_coverage_prevents_stale_publication(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from sinnix_fs import inventory as fs
+
+    ledger = fixture(tmp_path)
+    root = tmp_path / "tree"
+    root.mkdir()
+    original = fs.generation_coverage
+
+    def import_before_switch(stage):
+        result = original(stage)
+        assert (
+            fs.judgments.cmd_judgments(
+                SimpleNamespace(
+                    action="import",
+                    index_dir=tmp_path,
+                    observations=tmp_path / "incoming.jsonl",
+                )
+            )
+            == 0
+        )
+        return result
+
+    monkeypatch.setattr(fs, "generation_coverage", import_before_switch)
+    with pytest.raises(ValueError, match="judgment ledger changed during build"):
+        fs.publish_generation(tmp_path, roots=[str(root)])
+    assert json.loads(ledger.read_text())["value"] == "synthetic"
+    assert (tmp_path / "current").readlink() == Path("generations/previous")

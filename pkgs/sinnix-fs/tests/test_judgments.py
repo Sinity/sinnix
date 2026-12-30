@@ -2,26 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys
-from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sinnix_fs import judgments as fs
 from sinnix_lib.judgments import judgment_target
 
 SCRIPT = Path(__import__("sinnix_fs.inventory", fromlist=["__file__"]).__file__)
-
-
-def load():
-    loader = SourceFileLoader("judgment_tests", str(SCRIPT))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
 
 
 def decision(
@@ -43,16 +34,14 @@ def decision(
     }
 
 
-def ledger(fs, tmp_path, rows):
+def ledger(tmp_path, rows):
     path = tmp_path / "judgments.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     return fs.read_judgments(path)
 
 
 def test_operator_precedence_and_path_specificity(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [
             decision(method="operator"),
@@ -66,9 +55,7 @@ def test_operator_precedence_and_path_specificity(tmp_path):
 
 
 def test_field_inheritance_keeps_distinct_owners_and_subjects(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [
             decision(field="maintenance_owner", value="owner"),
@@ -82,9 +69,7 @@ def test_field_inheritance_keeps_distinct_owners_and_subjects(tmp_path):
 
 
 def test_unknown_specific_rule_blocks_general_known_value(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [decision(), decision("/a/b", value="mixed", observation="unknown")],
     )
@@ -92,24 +77,20 @@ def test_unknown_specific_rule_blocks_general_known_value(tmp_path):
 
 
 def test_equal_rank_disagreement_is_reported_not_ordered_away(tmp_path):
-    fs = load()
-    ls = ledger(fs, tmp_path, [decision(), decision(value="beta")])
+    ls = ledger(tmp_path, [decision(), decision(value="beta")])
     got = fs.resolve_judgments(ls, "/a")["topic"]
     assert got["status"] == "ambiguous" and "value" not in got
     assert len(got["evidence"]) == 2
 
 
 def test_duplicate_equal_decisions_retain_both_evidence_rows(tmp_path):
-    fs = load()
-    ls = ledger(fs, tmp_path, [decision(), decision()])
+    ls = ledger(tmp_path, [decision(), decision()])
     got = fs.resolve_judgments(ls, "/a")["topic"]
     assert got["status"] == "known" and len(got["evidence"]) == 2
 
 
 def test_decision_times_use_offsets_not_string_order(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [
             decision(value="earlier", ts="2026-01-01T01:00:00+02:00"),
@@ -120,10 +101,7 @@ def test_decision_times_use_offsets_not_string_order(tmp_path):
 
 
 def test_root_and_trailing_slash_are_component_aware(tmp_path):
-    fs = load()
-    ls = ledger(
-        fs, tmp_path, [decision("/", field="role", value="root"), decision("/a/")]
-    )
+    ls = ledger(tmp_path, [decision("/", field="role", value="root"), decision("/a/")])
     assert fs.resolve_judgments(ls, "/a/child")["topic"]["value"] == "alpha"
     assert set(fs.resolve_judgments(ls, "/another")) == {"role"}
 
@@ -137,10 +115,9 @@ def test_ambiguous_path_spellings_are_rejected(path):
 
 
 def test_filename_shaped_digest_is_rejected_and_preserved_on_disk(tmp_path):
-    fs = load()
     bad = decision()
     bad["target"] = "sha256:archive.tar.gz"
-    ls = ledger(fs, tmp_path, [bad, decision()])
+    ls = ledger(tmp_path, [bad, decision()])
     before = (tmp_path / "judgments.jsonl").read_bytes()
     assert len(ls["issues"]) == 1 and ls["issues"][0]["line"] == 1
     assert fs.resolve_judgments(ls, "/a")["topic"]["value"] == "alpha"
@@ -148,10 +125,9 @@ def test_filename_shaped_digest_is_rejected_and_preserved_on_disk(tmp_path):
 
 
 def test_content_id_decision_not_guessed_from_path(tmp_path):
-    fs = load()
     r = decision(value="content")
     r["target"] = "sha256:" + "a" * 64
-    ls = ledger(fs, tmp_path, [r])
+    ls = ledger(tmp_path, [r])
     assert fs.resolve_judgments(ls, "/a") == {}
 
 
@@ -159,19 +135,17 @@ def test_malformed_json_never_returns_a_partial_ledger(tmp_path):
     p = tmp_path / "judgments.jsonl"
     p.write_text(json.dumps(decision()) + "\n{broken}\n")
     with pytest.raises(ValueError, match="line 2"):
-        load().read_judgments(p)
+        fs.read_judgments(p)
 
 
 def test_missing_timezone_is_explicit_invalid_definition(tmp_path):
-    fs = load()
-    ls = ledger(fs, tmp_path, [decision(ts="2026-01-01")])
+    ls = ledger(tmp_path, [decision(ts="2026-01-01")])
     assert len(ls["issues"]) == 1 and not ls["valid"]
 
 
 def test_oversize_input_refused(tmp_path, monkeypatch):
     from sinnix_lib import judgments
 
-    fs = load()
     monkeypatch.setattr(judgments, "JUDGMENT_LIMIT_BYTES", 10)
     p = tmp_path / "large"
     p.write_bytes(b"x" * 11)
@@ -182,14 +156,13 @@ def test_oversize_input_refused(tmp_path, monkeypatch):
 def test_explanation_does_not_stat_payload_or_query_database(
     tmp_path, monkeypatch, capsys
 ):
-    fs = load()
-    ledger(fs, tmp_path, [decision(), decision(field="owner", value="historical")])
+    ledger(tmp_path, [decision(), decision(field="owner", value="historical")])
 
     def forbidden(*a, **kw):
         raise AssertionError("unexpected target or database access")
 
     monkeypatch.setattr(fs.os, "lstat", forbidden)
-    monkeypatch.setattr(fs.subprocess, "run", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
     args = SimpleNamespace(
         index_dir=tmp_path, action="explain", path="/a/does-not-exist"
     )
@@ -201,8 +174,7 @@ def test_explanation_does_not_stat_payload_or_query_database(
 
 
 def test_audit_only_checks_locations_on_request(tmp_path, monkeypatch, capsys):
-    fs = load()
-    ledger(fs, tmp_path, [decision()])
+    ledger(tmp_path, [decision()])
     calls = []
 
     def absent(path):
@@ -220,9 +192,7 @@ def test_audit_only_checks_locations_on_request(tmp_path, monkeypatch, capsys):
 
 
 def test_report_escapes_markup_and_does_not_copy_other_fields(tmp_path, capsys):
-    fs = load()
     ledger(
-        fs,
         tmp_path,
         [
             decision(value="<tag>|x"),
@@ -256,10 +226,9 @@ def test_cli_failure_is_bounded_and_has_no_partial_output(tmp_path):
 def test_import_preserves_history_is_idempotent_and_refuses_invalid_batch(
     tmp_path, capsys
 ):
-    fs = load()
     invalid_history = decision()
     invalid_history["target"] = "sha256:old-filename"
-    ledger(fs, tmp_path, [invalid_history, decision(method="operator")])
+    ledger(tmp_path, [invalid_history, decision(method="operator")])
     original = (tmp_path / "judgments.jsonl").read_bytes()
     incoming = tmp_path / "incoming.jsonl"
     incoming.write_text(
@@ -291,13 +260,12 @@ def test_import_preserves_history_is_idempotent_and_refuses_invalid_batch(
 
 
 def test_canonical_roles_preserve_original_details_and_other_facets(tmp_path, capsys):
-    fs = load()
     rows = [
         decision(field="role", value="very specific legacy capture"),
         decision(field="preservation", value="do not delete"),
         decision(field="maintenance_owner", value="actual owner"),
     ]
-    old = ledger(fs, tmp_path, rows)
+    old = ledger(tmp_path, rows)
     before = (tmp_path / "judgments.jsonl").read_bytes()
     incoming = tmp_path / "normalization.jsonl"
     new = decision(
@@ -325,8 +293,7 @@ def test_canonical_roles_preserve_original_details_and_other_facets(tmp_path, ca
 
 
 def test_unknown_new_role_refuses_the_entire_import(tmp_path):
-    fs = load()
-    ledger(fs, tmp_path, [decision()])
+    ledger(tmp_path, [decision()])
     p = tmp_path / "judgments.jsonl"
     old = p.read_bytes()
     source = tmp_path / "incoming.jsonl"
@@ -344,8 +311,7 @@ def test_unknown_new_role_refuses_the_entire_import(tmp_path):
 
 
 def test_explicit_legacy_role_import_remains_audit_finding(tmp_path, capsys):
-    fs = load()
-    ledger(fs, tmp_path, [decision()])
+    ledger(tmp_path, [decision()])
     source = tmp_path / "old.jsonl"
     source.write_text(
         json.dumps(decision(field="role", value="old descriptive role")) + "\n"
@@ -375,8 +341,7 @@ def test_explicit_legacy_role_import_remains_audit_finding(tmp_path, capsys):
 
 
 def test_import_stale_review_hash_refused_without_changes(tmp_path):
-    fs = load()
-    ledger(fs, tmp_path, [decision()])
+    ledger(tmp_path, [decision()])
     p = tmp_path / "judgments.jsonl"
     old = p.read_bytes()
     source = tmp_path / "new.jsonl"
@@ -394,9 +359,7 @@ def test_import_stale_review_hash_refused_without_changes(tmp_path):
 
 
 def test_role_audit_reads_only_effective_winners_and_does_not_erase_history(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [
             decision(field="role", value="legacy spelling"),
@@ -409,9 +372,7 @@ def test_role_audit_reads_only_effective_winners_and_does_not_erase_history(tmp_
 
 
 def test_ambiguous_roles_are_not_folded_into_known_categories(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [
             decision(field="role", value="source"),
@@ -423,8 +384,7 @@ def test_ambiguous_roles_are_not_folded_into_known_categories(tmp_path):
 
 
 def test_unknown_role_masks_inheritance_without_forcing_a_category(tmp_path, capsys):
-    fs = load()
-    ledger(fs, tmp_path, [decision(field="role", value="source")])
+    ledger(tmp_path, [decision(field="role", value="source")])
     source = tmp_path / "new.jsonl"
     source.write_text(
         json.dumps(
@@ -446,15 +406,12 @@ def test_unknown_role_masks_inheritance_without_forcing_a_category(tmp_path, cap
 
 @pytest.mark.parametrize("value", [["source"], {"category": "capture"}, 42, None])
 def test_known_role_requires_a_string_code(tmp_path, value):
-    fs = load()
-    ls = ledger(fs, tmp_path, [decision(field="role", value=value)])
+    ls = ledger(tmp_path, [decision(field="role", value=value)])
     assert fs.validate_role_decisions(ls)
 
 
 def test_grouped_role_report_retains_detail_and_filters_paths(tmp_path, capsys):
-    fs = load()
     ledger(
-        fs,
         tmp_path,
         [
             decision("/a", field="role", value="source", detail="sensor capture"),
@@ -471,9 +428,7 @@ def test_grouped_role_report_retains_detail_and_filters_paths(tmp_path, capsys):
 
 
 def test_equal_category_with_distinct_detail_preserves_both_sources(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [
             decision(field="role", value="source", detail="source A"),
@@ -489,7 +444,6 @@ def test_equal_category_with_distinct_detail_preserves_both_sources(tmp_path):
 
 
 def test_vocabulary_needs_no_ledger_or_target_access(tmp_path, monkeypatch, capsys):
-    fs = load()
 
     def forbidden(*a, **k):
         raise AssertionError("unexpected ledger access")
@@ -503,9 +457,7 @@ def test_vocabulary_needs_no_ledger_or_target_access(tmp_path, monkeypatch, caps
 
 
 def test_operator_role_is_not_replaced_by_later_normalization(tmp_path, capsys):
-    fs = load()
     ledger(
-        fs,
         tmp_path,
         [decision(field="role", value="special operator role", method="operator")],
     )
@@ -527,9 +479,7 @@ def test_operator_role_is_not_replaced_by_later_normalization(tmp_path, capsys):
 
 
 def test_ambiguous_role_makes_definition_audit_nonzero(tmp_path, capsys):
-    fs = load()
     ledger(
-        fs,
         tmp_path,
         [
             decision(field="role", value="source"),
@@ -547,9 +497,7 @@ def test_ambiguous_role_makes_definition_audit_nonzero(tmp_path, capsys):
 
 
 def test_report_does_not_rescan_entire_ledger_per_target(tmp_path, monkeypatch, capsys):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [decision("/a")]
         + [decision(f"/a/child-{i}", field="role", value="source") for i in range(200)],
@@ -571,10 +519,8 @@ def test_report_does_not_rescan_entire_ledger_per_target(tmp_path, monkeypatch, 
 
 
 def test_report_retains_long_inherited_value_once(tmp_path, capsys):
-    fs = load()
     value = "retained-long-value " + "x" * 65536
     ledger(
-        fs,
         tmp_path,
         [decision("/a", value=value)]
         + [decision(f"/a/child-{i}", field="role", value="source") for i in range(200)],
@@ -587,9 +533,7 @@ def test_report_retains_long_inherited_value_once(tmp_path, capsys):
 
 
 def test_bulk_facets_agree_with_direct_resolution(tmp_path):
-    fs = load()
     ls = ledger(
-        fs,
         tmp_path,
         [
             decision("/", field="maintenance_owner", value="root owner"),
@@ -625,8 +569,7 @@ def test_bulk_facets_agree_with_direct_resolution(tmp_path):
 
 
 def test_current_only_report_cannot_hide_access_failure(tmp_path, monkeypatch, capsys):
-    fs = load()
-    ledger(fs, tmp_path, [decision("/a")])
+    ledger(tmp_path, [decision("/a")])
     original = Path.stat
 
     def denied(path, *args, **kwargs):
@@ -643,10 +586,8 @@ def test_current_only_report_cannot_hide_access_failure(tmp_path, monkeypatch, c
 
 
 def test_report_shares_structured_values_and_long_role_detail(tmp_path, capsys):
-    fs = load()
     text = "retained detail " + "x" * 65536
     ledger(
-        fs,
         tmp_path,
         [
             decision("/a", value={"nested": text}),

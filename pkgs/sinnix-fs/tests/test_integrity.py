@@ -10,21 +10,19 @@ import json
 import os
 import shutil
 import subprocess
-from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
+from sinnix_fs import inventory as fs
+from sinnix_fs import observations
 
-SCRIPT = Path(__import__("sinnix_fs.inventory", fromlist=["__file__"]).__file__)
+HOST_BOUNDARIES = observations.CONTENT_COLLECTION_BOUNDARIES
 
 
-def load(host_policy=False):
-    module = SourceFileLoader(
-        "filesystem_integrity_under_test", str(SCRIPT)
-    ).load_module()
-    if not host_policy:
-        module.CONTENT_COLLECTION_BOUNDARIES = {}
-    return module
+@pytest.fixture(autouse=True)
+def synthetic_roots(monkeypatch):
+    # Synthetic roots can themselves be inside managed scratch.
+    monkeypatch.setattr(observations, "CONTENT_COLLECTION_BOUNDARIES", {})
 
 
 def sql(db, query):
@@ -66,23 +64,21 @@ def materialize(fs, root, rows):
 
 
 def test_full_digest_is_hash_of_all_bytes_and_empty_files_are_kept(tmp_path):
-    fs = load()
     p = tmp_path / "note.md"
     p.write_bytes(b"hello")
-    result = fs.content_fingerprint(p, p.stat().st_size)
+    result = observations.content_fingerprint(p, p.stat().st_size)
     assert result["sha256"] == hashlib.sha256(b"hello").hexdigest()
     assert (
         result["sample_sha256"] is None and result["fingerprint_kind"] == "sha256-full"
     )
     assert result["fingerprint_bytes"] == 5
     p.write_bytes(b"")
-    assert fs.content_walk([str(tmp_path)], tmp_path / "out.jsonl", 0) == 1
+    assert observations.content_walk([str(tmp_path)], tmp_path / "out.jsonl", 0) == 1
     result = json.loads((tmp_path / "out.jsonl").read_text())
     assert result["bytes"] == 0 and result["sha256"] == hashlib.sha256(b"").hexdigest()
 
 
 def test_same_head_tail_size_different_middle_are_not_exact_duplicates(tmp_path):
-    fs = load()
     a = tmp_path / "a.md"
     b = tmp_path / "b.md"
     data = b"A" * (9 << 20)
@@ -92,13 +88,13 @@ def test_same_head_tail_size_different_middle_are_not_exact_duplicates(tmp_path)
         hashlib.sha256(a.read_bytes()).digest()
         != hashlib.sha256(b.read_bytes()).digest()
     )
-    fa = fs.content_fingerprint(a, a.stat().st_size)
-    fb = fs.content_fingerprint(b, b.stat().st_size)
+    fa = observations.content_fingerprint(a, a.stat().st_size)
+    fb = observations.content_fingerprint(b, b.stat().st_size)
     assert fa["sample_sha256"] == fb["sample_sha256"]
     assert fa["sha256"] is fb["sha256"] is None
     assert fa["fingerprint_bytes"] == 2 << 20
     rows = [
-        row(str(p), p.stat().st_size, schema=fs.CONTENT_SCHEMA, **f)
+        row(str(p), p.stat().st_size, schema=observations.CONTENT_SCHEMA, **f)
         for p, f in [(a, fa), (b, fb)]
     ]
     # row()'s compatibility default cannot replace explicit NULL digest.
@@ -113,7 +109,6 @@ def test_same_head_tail_size_different_middle_are_not_exact_duplicates(tmp_path)
 
 
 def test_v1_large_digest_is_demoted_but_small_full_digests_remain(tmp_path):
-    fs = load()
     db = materialize(
         fs, tmp_path, [row("/a", 9 << 20), row("/b", 9 << 20), row("/c"), row("/d")]
     )
@@ -133,7 +128,6 @@ def test_v1_large_digest_is_demoted_but_small_full_digests_remain(tmp_path):
 
 
 def test_unknown_schema_and_errored_records_do_not_become_content_identity(tmp_path):
-    fs = load()
     db = materialize(
         fs,
         tmp_path,
@@ -144,7 +138,6 @@ def test_unknown_schema_and_errored_records_do_not_become_content_identity(tmp_p
 
 
 def test_legacy_view_repair_changes_no_source_rows_and_is_repeatable(tmp_path):
-    fs = load()
     db = tmp_path / "inventory.duckdb"
     digest = "a" * 64
     sql(
@@ -165,7 +158,6 @@ def test_legacy_view_repair_changes_no_source_rows_and_is_repeatable(tmp_path):
 
 
 def test_broken_json_never_replaces_previous_materializations(tmp_path):
-    fs = load()
     source = tmp_path / "bad.jsonl"
     source.write_text("{not json}\n")
     db = tmp_path / "inventory.duckdb"
@@ -176,7 +168,6 @@ def test_broken_json_never_replaces_previous_materializations(tmp_path):
 
 
 def test_aliases_and_special_files_are_not_opened_as_payloads(tmp_path, monkeypatch):
-    fs = load()
     p = tmp_path / "note.md"
     p.write_text("data")
     alias = tmp_path / "alias.md"
@@ -191,8 +182,8 @@ def test_aliases_and_special_files_are_not_opened_as_payloads(tmp_path, monkeypa
 
     monkeypatch.setattr(fs.os, "open", guarded)
     for q in [alias, fifo]:
-        assert fs.content_fingerprint(q, q.lstat().st_size)["sha256"] is None
-    assert fs.content_walk([str(tmp_path)], tmp_path / "out.jsonl", 0) == 3
+        assert observations.content_fingerprint(q, q.lstat().st_size)["sha256"] is None
+    assert observations.content_walk([str(tmp_path)], tmp_path / "out.jsonl", 0) == 3
     rows = {
         r["name"]: r
         for r in map(json.loads, (tmp_path / "out.jsonl").read_text().splitlines())
@@ -201,36 +192,33 @@ def test_aliases_and_special_files_are_not_opened_as_payloads(tmp_path, monkeypa
 
 
 def test_changed_observed_version_has_no_fingerprint(tmp_path):
-    fs = load()
     p = tmp_path / "file"
     p.write_bytes(b"old")
     before = p.stat()
     p.write_bytes(b"new")
-    got = fs.content_fingerprint(p, 3, expected=before)
+    got = observations.content_fingerprint(p, 3, expected=before)
     assert got["sha256"] is None and got["error"] == "changed before fingerprint"
 
 
 def test_missing_and_symlink_roots_are_explicit_inventory_rows(tmp_path):
-    fs = load()
     missing = tmp_path / "missing"
     real = tmp_path / "real"
     real.mkdir()
     alias = tmp_path / "alias"
     alias.symlink_to(real)
     out = tmp_path / "nodes.jsonl"
-    assert fs.inventory_scan([str(missing), str(alias)], -1, out, 0) == 2
+    assert observations.inventory_scan([str(missing), str(alias)], -1, out, 0) == 2
     rows = list(map(json.loads, out.read_text().splitlines()))
     assert {r["path"] for r in rows} == {str(missing), str(alias)}
     assert all(r["error"] for r in rows)
 
 
 def test_breadth_first_directory_order_is_preserved(tmp_path):
-    fs = load()
     root = tmp_path / "root"
     (root / "a" / "deep").mkdir(parents=True)
     (root / "b").mkdir()
     out = tmp_path / "nodes.jsonl"
-    fs.inventory_scan([str(root)], -1, out, 0)
+    observations.inventory_scan([str(root)], -1, out, 0)
     depths = [r["depth"] for r in map(json.loads, out.read_text().splitlines())]
     assert depths == [0, 1, 1, 2]
 
@@ -242,7 +230,6 @@ def test_component_prefix_and_legacy_sha_judgments_are_not_overextended(
     home = tmp_path / "nonexistent-home"
     monkeypatch.setenv("HOME", str(home))
     assert not home.exists()
-    fs = load()
     db = tmp_path / "inventory.duckdb"
     ctn = tmp_path / "inventory.duckdb"
     sql(
@@ -287,7 +274,6 @@ def test_component_prefix_and_legacy_sha_judgments_are_not_overextended(
 
 
 def test_nested_prefix_ledger_completes_with_a_bounded_buffer(tmp_path, monkeypatch):
-    fs = load()
     db = tmp_path / "inventory.duckdb"
     ctn = tmp_path / "inventory.duckdb"
     sql(
@@ -335,10 +321,9 @@ def test_nested_prefix_ledger_completes_with_a_bounded_buffer(tmp_path, monkeypa
 
 
 def test_missing_content_root_is_an_unavailable_row_not_an_empty_result(tmp_path):
-    fs = load()
     out = tmp_path / "files.jsonl"
     root = tmp_path / "gone"
-    assert fs.content_walk([str(root)], out, 0) == 1
+    assert observations.content_walk([str(root)], out, 0) == 1
     result = json.loads(out.read_text())
     assert (
         result["path"] == str(root)
@@ -348,7 +333,6 @@ def test_missing_content_root_is_an_unavailable_row_not_an_empty_result(tmp_path
 
 
 def test_materialization_accepts_quoted_filesystem_paths(tmp_path):
-    fs = load()
     root = tmp_path / "quote's directory"
     root.mkdir()
     db = materialize(fs, root, [row("/note")])
@@ -356,7 +340,6 @@ def test_materialization_accepts_quoted_filesystem_paths(tmp_path):
 
 
 def test_mutation_during_hash_read_discards_the_result(tmp_path, monkeypatch):
-    fs = load()
     p = tmp_path / "mutable"
     p.write_bytes(b"old")
     real = hashlib.sha256
@@ -372,8 +355,8 @@ def test_mutation_during_hash_read_discards_the_result(tmp_path, monkeypatch):
         def hexdigest(self):
             return self.h.hexdigest()
 
-    monkeypatch.setattr(fs.hashlib, "sha256", MutatingHash)
-    result = fs.content_fingerprint(p, 3)
+    monkeypatch.setattr(observations.hashlib, "sha256", MutatingHash)
+    result = observations.content_fingerprint(p, 3)
     assert (
         result["sha256"] is None and result["error"] == "changed while fingerprinting"
     )
@@ -382,14 +365,13 @@ def test_mutation_during_hash_read_discards_the_result(tmp_path, monkeypatch):
 def test_native_collection_boundary_does_not_read_or_enumerate_its_payloads(
     tmp_path, monkeypatch
 ):
-    fs = load()
     root = tmp_path / "root"
     native = root / "native"
     native.mkdir(parents=True)
     (native / "must-not-read.md").write_text("private payload")
     (root / "ordinary.md").write_text("ordinary")
     monkeypatch.setattr(
-        fs, "CONTENT_COLLECTION_BOUNDARIES", {str(native): "native owner"}
+        observations, "CONTENT_COLLECTION_BOUNDARIES", {str(native): "native owner"}
     )
     real_scandir = os.scandir
 
@@ -401,7 +383,7 @@ def test_native_collection_boundary_does_not_read_or_enumerate_its_payloads(
 
     monkeypatch.setattr(fs.os, "scandir", guarded_scandir)
     out = tmp_path / "files.jsonl"
-    assert fs.content_walk([str(root)], out, 0) == 2
+    assert observations.content_walk([str(root)], out, 0) == 2
     rows = {r["path"]: r for r in map(json.loads, out.read_text().splitlines())}
     assert rows[str(native)]["kind"] == "collection_boundary"
     assert rows[str(native)]["exclusion_reason"] == "native owner"
@@ -418,11 +400,10 @@ def test_native_collection_boundary_does_not_read_or_enumerate_its_payloads(
 def test_explicitly_requested_excluded_root_is_still_visible_without_walk(
     tmp_path, monkeypatch
 ):
-    fs = load()
     root = tmp_path / "native"
     root.mkdir()
     monkeypatch.setattr(
-        fs, "CONTENT_COLLECTION_BOUNDARIES", {str(root): "native owner"}
+        observations, "CONTENT_COLLECTION_BOUNDARIES", {str(root): "native owner"}
     )
 
     def forbidden(*a, **k):
@@ -430,33 +411,32 @@ def test_explicitly_requested_excluded_root_is_still_visible_without_walk(
 
     monkeypatch.setattr(fs.os, "walk", forbidden)
     out = tmp_path / "out.jsonl"
-    assert fs.content_walk([str(root)], out, 0) == 1
+    assert observations.content_walk([str(root)], out, 0) == 1
     assert json.loads(out.read_text())["kind"] == "collection_boundary"
 
 
-def test_scan_exclusion_is_a_component_boundary_not_a_lexical_prefix():
-    fs = load(host_policy=True)
-    assert fs.content_excluded("/realm/state/polylogue")
-    assert fs.content_excluded("/realm/state/polylogue/inside")
-    assert fs.content_excluded("/realm/state/polylogue-report") is None
-    assert fs.content_excluded(
+def test_scan_exclusion_is_a_component_boundary_not_a_lexical_prefix(monkeypatch):
+    monkeypatch.setattr(observations, "CONTENT_COLLECTION_BOUNDARIES", HOST_BOUNDARIES)
+    assert observations.content_excluded("/realm/state/polylogue")
+    assert observations.content_excluded("/realm/state/polylogue/inside")
+    assert observations.content_excluded("/realm/state/polylogue-report") is None
+    assert observations.content_excluded(
         "/mnt/nvme-1tb/state/polylogue/data/polylogue/index/index.db"
     )
-    assert fs.content_excluded("/realm/tmp")
-    assert fs.content_excluded("/mnt/nvme-1tb/development/scratch/anything")
-    assert fs.content_excluded("/realm/tmp-other") is None
-    assert fs.content_excluded("/realm/library/image")
-    assert fs.content_excluded("/realm/library/image-extra") is None
+    assert observations.content_excluded("/realm/tmp")
+    assert observations.content_excluded("/mnt/nvme-1tb/development/scratch/anything")
+    assert observations.content_excluded("/realm/tmp-other") is None
+    assert observations.content_excluded("/realm/library/image")
+    assert observations.content_excluded("/realm/library/image-extra") is None
 
 
 def test_generated_directory_exclusion_keeps_a_boundary_record(tmp_path):
-    fs = load()
     root = tmp_path / "root"
     cache = root / "node_modules"
     cache.mkdir(parents=True)
     (cache / "package.json").write_text("{}")
     out = tmp_path / "out.jsonl"
-    fs.content_walk([str(root)], out, 0)
+    observations.content_walk([str(root)], out, 0)
     rows = list(map(json.loads, out.read_text().splitlines()))
     assert len(rows) == 1 and rows[0]["kind"] == "collection_boundary"
     assert rows[0]["exclusion_reason"] == "inside node_modules"
@@ -466,7 +446,6 @@ def test_generated_directory_exclusion_keeps_a_boundary_record(tmp_path):
 def test_root_spellings_obey_physical_collection_boundary(
     tmp_path, monkeypatch, address
 ):
-    fs = load()
     native = tmp_path / "native"
     native.mkdir()
     (native / "note.md").write_text("Synthetic native payload")
@@ -475,7 +454,9 @@ def test_root_spellings_obey_physical_collection_boundary(
     (ordinary / "note.md").write_text("Ordinary fixture")
     monkeypatch.chdir(native)
     monkeypatch.setattr(
-        fs, "CONTENT_COLLECTION_BOUNDARIES", {str(native): "synthetic native owner"}
+        observations,
+        "CONTENT_COLLECTION_BOUNDARIES",
+        {str(native): "synthetic native owner"},
     )
     original_walk = fs.os.walk
 
@@ -487,7 +468,7 @@ def test_root_spellings_obey_physical_collection_boundary(
 
     monkeypatch.setattr(fs.os, "walk", guarded_walk)
     output = tmp_path / "files.jsonl"
-    fs.content_walk([address], output, 0)
+    observations.content_walk([address], output, 0)
     rows = list(map(json.loads, output.read_text().splitlines()))
     if address == "../native/../ordinary":
         assert rows[0]["path"] == str(ordinary / "note.md")
@@ -499,12 +480,11 @@ def test_root_spellings_obey_physical_collection_boundary(
 
 
 def test_relative_inventory_paths_are_absolute_and_joinable(tmp_path, monkeypatch):
-    fs = load()
     root = tmp_path / "root"
     (root / "child").mkdir(parents=True)
     monkeypatch.chdir(root)
     output = tmp_path / "nodes.jsonl"
-    fs.inventory_scan(["."], -1, output, 0)
+    observations.inventory_scan(["."], -1, output, 0)
     rows = {
         row["path"]: row for row in map(json.loads, output.read_text().splitlines())
     }
@@ -526,7 +506,7 @@ def test_relative_inventory_paths_are_absolute_and_joinable(tmp_path, monkeypatc
         + "\n"
     )
     assert fs.publish_generation(index, roots=["."]) == 0
-    generation = fs.resolve_generation(index)
+    generation = fs.store.resolve_generation(index)[0]
     manifest = json.loads((generation / "manifest.json").read_text())
     assert manifest["scan"]["roots"] == [str(root)]
     assert sql(
@@ -541,14 +521,15 @@ def test_relative_inventory_paths_are_absolute_and_joinable(tmp_path, monkeypatc
 def test_native_boundary_through_parent_alias_is_still_not_walked(
     tmp_path, monkeypatch
 ):
-    fs = load()
     native = tmp_path / "physical" / "native"
     native.mkdir(parents=True)
     (native / "note.md").write_text("Synthetic native payload")
     alias = tmp_path / "alias"
     alias.symlink_to(native.parent, target_is_directory=True)
     monkeypatch.setattr(
-        fs, "CONTENT_COLLECTION_BOUNDARIES", {str(native): "synthetic native owner"}
+        observations,
+        "CONTENT_COLLECTION_BOUNDARIES",
+        {str(native): "synthetic native owner"},
     )
 
     def forbidden(*a, **k):
@@ -556,12 +537,11 @@ def test_native_boundary_through_parent_alias_is_still_not_walked(
 
     monkeypatch.setattr(fs.os, "walk", forbidden)
     output = tmp_path / "files.jsonl"
-    fs.content_walk([str(alias / "native")], output, 0)
+    observations.content_walk([str(alias / "native")], output, 0)
     assert json.loads(output.read_text())["path"] == str(native)
 
 
 def test_directory_alias_keeps_an_explicit_boundary_observation(tmp_path):
-    fs = load()
     root = tmp_path / "root"
     root.mkdir()
     destination = tmp_path / "outside"
@@ -570,7 +550,7 @@ def test_directory_alias_keeps_an_explicit_boundary_observation(tmp_path):
     alias = root / "alias"
     alias.symlink_to(destination, target_is_directory=True)
     output = tmp_path / "files.jsonl"
-    fs.content_walk([str(root)], output, 0)
+    observations.content_walk([str(root)], output, 0)
     rows = list(map(json.loads, output.read_text().splitlines()))
     assert len(rows) == 1 and rows[0]["path"] == str(alias)
     assert rows[0]["kind"] == "collection_boundary"
@@ -579,15 +559,13 @@ def test_directory_alias_keeps_an_explicit_boundary_observation(tmp_path):
 
 
 def test_content_type_accepts_a_relative_option_shaped_filename(tmp_path, monkeypatch):
-    fs = load()
     monkeypatch.chdir(tmp_path)
     source = Path("-report.md")
     source.write_text("Ordinary text\n")
-    assert fs.content_magic_types([source]) == ["text/plain"]
+    assert observations.content_magic_types([source]) == ["text/plain"]
 
 
 def test_direct_root_alias_remains_an_error_without_enumeration(tmp_path, monkeypatch):
-    fs = load()
     target = tmp_path / "target"
     target.mkdir()
     alias = tmp_path / "alias"
@@ -599,11 +577,11 @@ def test_direct_root_alias_remains_an_error_without_enumeration(tmp_path, monkey
     monkeypatch.setattr(fs.os, "walk", forbidden)
     monkeypatch.setattr(fs.os, "scandir", forbidden)
     for scan, name in (
-        (fs.content_walk, "files.jsonl"),
-        (fs.inventory_scan, "nodes.jsonl"),
+        (observations.content_walk, "files.jsonl"),
+        (observations.inventory_scan, "nodes.jsonl"),
     ):
         output = tmp_path / name
-        if scan is fs.inventory_scan:
+        if scan is observations.inventory_scan:
             scan([str(alias)], -1, output, 0)
         else:
             scan([str(alias)], output, 0)
@@ -612,23 +590,21 @@ def test_direct_root_alias_remains_an_error_without_enumeration(tmp_path, monkey
 
 
 def test_repeated_physical_root_spellings_are_not_counted_twice(tmp_path, monkeypatch):
-    fs = load()
     root = tmp_path / "root"
     (root / "child").mkdir(parents=True)
     (root / "note.md").write_text("One observed file")
     monkeypatch.chdir(root)
     roots = [".", "../root"]
     inventory = tmp_path / "nodes.jsonl"
-    assert fs.inventory_scan(roots, -1, inventory, 0) == 2
+    assert observations.inventory_scan(roots, -1, inventory, 0) == 2
     rows = list(map(json.loads, inventory.read_text().splitlines()))
     assert len({row["path"] for row in rows}) == 2
     content = tmp_path / "files.jsonl"
-    assert fs.content_walk(roots, content, 0) == 1
+    assert observations.content_walk(roots, content, 0) == 1
     assert json.loads(content.read_text())["path"] == str(root / "note.md")
 
 
 def test_internal_duckdb_sessions_use_the_engine_resource_defaults(tmp_path):
-    fs = load()
     db = tmp_path / "defaults.duckdb"
     query = "SELECT current_setting('memory_limit'), current_setting('threads')"
     writer = fs.run_duckdb_file(db, "CREATE TABLE proof AS " + query, "budget")
@@ -651,7 +627,6 @@ def test_writers_spill_to_a_scratch_directory_removed_afterwards(
     tmp_path, monkeypatch, owner_kind
 ):
     """Managed writers stay within their owner's cleanup; manual runs fall back."""
-    fs = load()
     scratch_root = tmp_path / "scratch"
     scratch_root.mkdir()
     monkeypatch.setattr(fs, "DUCKDB_SCRATCH_ROOT", scratch_root)
@@ -696,7 +671,6 @@ def test_duckdb_diagnostics_distinguish_exhaustion_from_external_kill(
     tmp_path, monkeypatch
 ):
     """Fails if DuckDB running out of memory reads as an unexplained failure."""
-    fs = load()
     monkeypatch.setattr(fs, "DUCKDB_SCRATCH_ROOT", tmp_path / "absent")
     monkeypatch.setattr(
         fs, "DUCKDB_SETTINGS", "SET memory_limit='16MiB'; SET threads=1;"
@@ -730,7 +704,6 @@ def test_inventory_entry_errors_make_ancestor_totals_incomplete(
 ):
     from contextlib import contextmanager
 
-    fs = load()
     root = tmp_path / "source"
     child = root / "child"
     child.mkdir(parents=True)
@@ -767,7 +740,7 @@ def test_inventory_entry_errors_make_ancestor_totals_incomplete(
 
     monkeypatch.setattr(fs.os, "scandir", scan)
     source = tmp_path / "nodes.jsonl"
-    assert fs.inventory_scan([str(root)], -1, source, 0) == 2
+    assert observations.inventory_scan([str(root)], -1, source, 0) == 2
     monkeypatch.setattr(fs.os, "scandir", original)
     nodes = {r["path"]: r for r in map(json.loads, source.read_text().splitlines())}
     assert nodes[str(child)]["error"] is not None
@@ -784,7 +757,6 @@ def test_inventory_entry_errors_make_ancestor_totals_incomplete(
 
 
 def test_magic_batch_checks_names_and_recovers_partial_response(tmp_path, monkeypatch):
-    fs = load()
     paths = [tmp_path / name for name in ("a\nb.txt", "x\udcff.txt", "-note.md")]
     for path, data in zip(paths, [b"hello\n", b"", b"%PDF-1.6\n"], strict=True):
         path.write_bytes(data)
@@ -803,14 +775,13 @@ def test_magic_batch_checks_names_and_recovers_partial_response(tmp_path, monkey
         return result
 
     monkeypatch.setattr(subprocess, "run", recording)
-    assert fs.content_magic_types(paths) == expected
+    assert observations.content_magic_types(paths) == expected
     assert len(calls) == 1
-    assert fs.content_magic_types(paths) == expected
+    assert observations.content_magic_types(paths) == expected
     assert len(calls) == 4
 
 
 def test_walk_batches_across_directories_and_rechecks_version(tmp_path, monkeypatch):
-    fs = load()
     root = tmp_path / "input"
     root.mkdir()
     for i in range(5):
@@ -825,10 +796,10 @@ def test_walk_batches_across_directories_and_rechecks_version(tmp_path, monkeypa
             paths[0].write_text("replacement")
         return ["text/plain"] * len(paths)
 
-    monkeypatch.setattr(fs, "MAGIC_BATCH_SIZE", 3)
-    monkeypatch.setattr(fs, "content_magic_types", probe)
+    monkeypatch.setattr(observations, "MAGIC_BATCH_SIZE", 3)
+    monkeypatch.setattr(observations, "content_magic_types", probe)
     output = tmp_path / "files.jsonl"
-    assert fs.content_walk([str(root)], output, 0) == 5
+    assert observations.content_walk([str(root)], output, 0) == 5
     rows = list(map(json.loads, output.read_text().splitlines()))
     assert calls == [3, 2]
     assert rows[0]["error"] == "changed before fingerprint"

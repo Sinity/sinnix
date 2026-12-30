@@ -8,14 +8,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sinnix_fs import observations
 
 SCRIPT = Path(__import__("sinnix_fs.inventory", fromlist=["__file__"]).__file__)
 
 
+@pytest.fixture(autouse=True)
+def synthetic_roots(monkeypatch):
+    # Synthetic roots can themselves be inside managed scratch.
+    monkeypatch.setattr(observations, "CONTENT_COLLECTION_BOUNDARIES", {})
+
+
 def load_script():
     module = SourceFileLoader("sinnix_inventory", str(SCRIPT)).load_module()
-    # Synthetic fixtures must behave the same in Nix and AgentCTL scratch.
-    module.CONTENT_COLLECTION_BOUNDARIES = {}
     return module
 
 
@@ -135,7 +140,7 @@ def test_failed_generation_preserves_one_reader_generation(
         + "\n"
     )
     assert fs.publish_generation(index, roots=[str(root)]) == 0
-    original = fs.resolve_generation(index)
+    original = fs.store.resolve_generation(index)[0]
     assert fs.validate_generation(original)
     capsys.readouterr()
     with monkeypatch.context() as faults:
@@ -169,9 +174,12 @@ def test_failed_generation_preserves_one_reader_generation(
             )
         with pytest.raises((ValueError, OSError, MemoryError, KeyboardInterrupt)):
             fs.publish_generation(index)
-    assert fs.resolve_generation(index) == original
+    assert fs.store.resolve_generation(index)[0] == original
     assert fs.validate_generation(original)
-    assert json.loads((index / "last-attempt.json").read_text())["status"] == "failed"
+    receipt = json.loads((index / "last-attempt.json").read_text())
+    assert receipt["status"] == "failed"
+    assert Path(receipt["candidate"]).is_dir()
+    assert not list(index.glob(".current-*"))
     capsys.readouterr()
     assert fs.cmd_status(SimpleNamespace(index_dir=index)) == (
         1 if failure == "malformed" else 0
@@ -326,11 +334,13 @@ def test_generation_and_status_include_content_failures(
         source.chmod(0)
     if omission == "boundary":
         monkeypatch.setattr(
-            fs, "CONTENT_COLLECTION_BOUNDARIES", {str(root): "synthetic native owner"}
+            observations,
+            "CONTENT_COLLECTION_BOUNDARIES",
+            {str(root): "synthetic native owner"},
         )
     try:
         assert fs.publish_generation(index, roots=[str(root)]) == 0
-        generation = fs.resolve_generation(index)
+        generation = fs.store.resolve_generation(index)[0]
         observed = fs.duckdb_query(
             generation / "inventory.duckdb",
             "SELECT count(*) FROM files WHERE error IS NOT NULL",
@@ -472,7 +482,14 @@ def test_status_reports_unreadable_publication_lock(
                 }
             )
         )
-        monkeypatch.setattr(fs, "resolve_generation", lambda _index: generation)
+        monkeypatch.setattr(
+            fs.store,
+            "resolve_generation",
+            lambda _index: (
+                generation,
+                json.loads((generation / "manifest.json").read_text()),
+            ),
+        )
         monkeypatch.setattr(fs, "validate_generation", lambda _generation: {})
         monkeypatch.setattr(fs, "generation_coverage", lambda _generation: {})
         monkeypatch.setattr(fs, "read_judgments", lambda _path: {"sha256": "a" * 64})
@@ -511,7 +528,14 @@ def test_status_preserves_unknown_publication_observations(
         json.dumps({"scan": {}, "invalid_definitions": [], "ledger_sha256": "a" * 64})
     )
     before = manifest.read_bytes()
-    monkeypatch.setattr(fs, "resolve_generation", lambda _index: generation)
+    monkeypatch.setattr(
+        fs.store,
+        "resolve_generation",
+        lambda _index: (
+            generation,
+            json.loads((generation / "manifest.json").read_text()),
+        ),
+    )
     monkeypatch.setattr(fs, "validate_generation", lambda _generation: {})
     monkeypatch.setattr(fs, "generation_coverage", lambda _generation: {})
     monkeypatch.setattr(fs, "read_judgments", lambda _path: {"sha256": "a" * 64})
@@ -656,7 +680,14 @@ def test_status_rejects_invalid_receipt_shape_without_invalidating_generation(
             }
         )
     )
-    monkeypatch.setattr(fs, "resolve_generation", lambda _index: generation)
+    monkeypatch.setattr(
+        fs.store,
+        "resolve_generation",
+        lambda _index: (
+            generation,
+            json.loads((generation / "manifest.json").read_text()),
+        ),
+    )
     monkeypatch.setattr(fs, "validate_generation", lambda _generation: {})
     monkeypatch.setattr(fs, "generation_coverage", lambda _generation: {})
     monkeypatch.setattr(fs, "read_judgments", lambda _path: {"sha256": "a" * 64})
@@ -692,14 +723,14 @@ def test_generation_pointer_errors_are_not_reported_as_absent(
 
         monkeypatch.setattr(fs.Path, "lstat", lstat)
         with pytest.raises(type(error), match="synthetic pointer"):
-            fs.resolve_generation(tmp_path)
+            fs.store.resolve_generation(tmp_path)
     else:
         if failure == "file":
             pointer.write_text("retained wrong-type pointer")
         else:
             pointer.mkdir()
         with pytest.raises(ValueError, match="not a symbolic link"):
-            fs.resolve_generation(tmp_path)
+            fs.store.resolve_generation(tmp_path)
         assert pointer.exists()
 
 
@@ -765,7 +796,7 @@ def test_index_input_failures_keep_their_reason(
 def test_file_backed_scan_matches_tables_and_cleans_scratch(tmp_path, monkeypatch):
     """Require seekable scan inputs and identical logical tables."""
     fs = load_script()
-    monkeypatch.setattr(fs, "CONTENT_COLLECTION_BOUNDARIES", {})
+    monkeypatch.setattr(observations, "CONTENT_COLLECTION_BOUNDARIES", {})
     root = tmp_path / "tree"
     root.mkdir()
     # Distinct names and payloads exercise hashes, extension histograms, rollups
@@ -778,8 +809,8 @@ def test_file_backed_scan_matches_tables_and_cleans_scratch(tmp_path, monkeypatc
     expected.mkdir()
     nodes = expected / "nodes.jsonl"
     files = expected / "files.jsonl"
-    fs.inventory_scan([str(root)], -1, nodes, 0)
-    fs.content_walk([str(root)], files, 0)
+    observations.inventory_scan([str(root)], -1, nodes, 0)
+    observations.content_walk([str(root)], files, 0)
     expected_db = expected / "inventory.duckdb"
     fs.inventory_materialize(nodes, expected_db)
     fs.content_materialize(files, expected_db)
@@ -808,7 +839,7 @@ def test_file_backed_scan_matches_tables_and_cleans_scratch(tmp_path, monkeypatc
 
     monkeypatch.setattr(fs, "run_duckdb_file", inspect_inputs)
     assert fs.publish_generation(index, roots=[str(root)]) == 0
-    generation = fs.resolve_generation(index)
+    generation = fs.store.resolve_generation(index)[0]
     assert len(checked) == 2
     assert not list(scratch.iterdir())
     assert {path.name for path in generation.iterdir()} == {
@@ -833,7 +864,9 @@ def test_file_backed_scan_matches_tables_and_cleans_scratch(tmp_path, monkeypatc
     (abandoned / "partial").write_text("partial")
     assert fs.publish_generation(index) == 0
     assert not generation.exists() and not abandoned.exists()
-    assert list((index / "generations").iterdir()) == [fs.resolve_generation(index)]
+    assert list((index / "generations").iterdir()) == [
+        fs.store.resolve_generation(index)[0]
+    ]
 
 
 def test_failed_materialization_rolls_back_existing_table(tmp_path):
@@ -862,7 +895,7 @@ def test_refresh_imports_legacy_split_database_without_rescanning(
     import shutil
 
     fs = load_script()
-    monkeypatch.setattr(fs, "CONTENT_COLLECTION_BOUNDARIES", {})
+    monkeypatch.setattr(observations, "CONTENT_COLLECTION_BOUNDARIES", {})
     root = tmp_path / "tree"
     root.mkdir()
     (root / "note.txt").write_text("synthetic")
@@ -871,7 +904,7 @@ def test_refresh_imports_legacy_split_database_without_rescanning(
     ledger = index / "judgments.jsonl"
     ledger.write_text("")
     assert fs.publish_generation(index, roots=[str(root)]) == 0
-    previous = fs.resolve_generation(index)
+    previous = fs.store.resolve_generation(index)[0]
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     shutil.copyfile(previous / "inventory.duckdb", legacy / "inventory.duckdb")
@@ -888,11 +921,13 @@ CREATE TABLE files AS SELECT * FROM projection;
     )
     assert result.returncode == 0, result.stderr
     monkeypatch.setattr(
-        fs, "content_walk", lambda *args: pytest.fail("refresh must reuse scans")
+        observations,
+        "content_walk",
+        lambda *args: pytest.fail("refresh must reuse scans"),
     )
     assert fs.publish_generation(index, retained_inputs=legacy) == 0
     assert previous.is_dir() and legacy.is_dir()
-    generation = fs.resolve_generation(index)
+    generation = fs.store.resolve_generation(index)[0]
     assert fs.validate_generation(generation)
     result = fs.duckdb_query(generation / "inventory.duckdb", "SELECT name FROM files")
     assert result.returncode == 0 and result.stdout.strip() == "note.txt"
@@ -912,7 +947,7 @@ def test_failed_scan_preserves_current_without_leaking_scratch(tmp_path, monkeyp
     index.mkdir()
     (index / "judgments.jsonl").write_text("")
     assert fs.publish_generation(index, roots=[str(root)]) == 0
-    previous = fs.resolve_generation(index)
+    previous = fs.store.resolve_generation(index)[0]
     descriptors = set(Path("/proc/self/fd").iterdir())
     scratch = tmp_path / "scan-scratch"
     scratch.mkdir()
@@ -921,12 +956,12 @@ def test_failed_scan_preserves_current_without_leaking_scratch(tmp_path, monkeyp
     def fail(*_args):
         raise RuntimeError("synthetic scan producer failure")
 
-    monkeypatch.setattr(fs, "content_walk", fail)
+    monkeypatch.setattr(observations, "content_walk", fail)
     with pytest.raises(RuntimeError, match="synthetic scan producer failure"):
         fs.publish_generation(index, roots=[str(root)])
     assert set(Path("/proc/self/fd").iterdir()) == descriptors
     assert not list(scratch.iterdir())
-    assert fs.resolve_generation(index) == previous
+    assert fs.store.resolve_generation(index)[0] == previous
     assert fs.validate_generation(previous)
 
 
@@ -1073,18 +1108,18 @@ def test_killed_scan_leaves_one_generation_and_every_judgment(tmp_path, capsys):
     import signal
 
     fs, root, index, judgment = published_fixture(tmp_path)
-    original = fs.resolve_generation(index)
+    original = fs.store.resolve_generation(index)[0]
     incoming = tmp_path / "incoming.jsonl"
     incoming.write_text(json.dumps(judgment | {"field": "owner", "value": "a"}) + "\n")
     replay = SimpleNamespace(index_dir=index, action="import", observations=incoming)
-    assert fs.cmd_judgments(replay) == 0
+    assert fs.judgments.cmd_judgments(replay) == 0
     ledger = (index / "judgments.jsonl").read_bytes()
 
     reached, announce = os.pipe()
     child = os.fork()
     if child == 0:
         try:
-            owner_of, seen = fs.owner_of, []
+            owner_of, seen = observations.owner_of, []
 
             def pause_inside_second_directory(info):
                 seen.append(info)
@@ -1093,7 +1128,7 @@ def test_killed_scan_leaves_one_generation_and_every_judgment(tmp_path, capsys):
                     signal.pause()
                 return owner_of(info)
 
-            fs.owner_of = pause_inside_second_directory
+            observations.owner_of = pause_inside_second_directory
             fs.publish_generation(index, roots=[str(root)])
         finally:
             os._exit(1)
@@ -1103,11 +1138,11 @@ def test_killed_scan_leaves_one_generation_and_every_judgment(tmp_path, capsys):
     os.kill(child, signal.SIGKILL)
     assert os.WTERMSIG(os.waitpid(child, 0)[1]) == signal.SIGKILL
 
-    assert fs.resolve_generation(index) == original
+    assert fs.store.resolve_generation(index)[0] == original
     assert fs.validate_generation(original)
     capsys.readouterr()
     for _repeat in range(2):
-        assert fs.cmd_judgments(replay) == 0
+        assert fs.judgments.cmd_judgments(replay) == 0
         assert json.loads(capsys.readouterr().out)["added"] == 0
     assert (index / "judgments.jsonl").read_bytes() == ledger
     fs.cmd_status(SimpleNamespace(index_dir=index))
@@ -1117,7 +1152,7 @@ def test_killed_scan_leaves_one_generation_and_every_judgment(tmp_path, capsys):
     assert len(status["unpublished_candidates"]) == 1
 
     assert fs.publish_generation(index, roots=[str(root)]) == 0
-    current = fs.resolve_generation(index)
+    current = fs.store.resolve_generation(index)[0]
     assert current != original
     assert list((index / "generations").iterdir()) == [current]
     assert (index / "judgments.jsonl").read_bytes() == ledger
@@ -1148,7 +1183,7 @@ def test_source_changed_after_the_walk_is_published_as_observed(tmp_path, monkey
 
     monkeypatch.setattr(fs, "validate_generation", change_source_then_validate)
     assert fs.publish_generation(index, roots=[str(root)]) == 0
-    generation = fs.resolve_generation(index)
+    generation = fs.store.resolve_generation(index)[0]
     rows = fs.duckdb_query(
         generation / "inventory.duckdb",
         "SELECT (SELECT sum(direct_files) FROM nodes) || ',' || "
@@ -1159,3 +1194,24 @@ def test_source_changed_after_the_walk_is_published_as_observed(tmp_path, monkey
     scan = json.loads((generation / "manifest.json").read_text())["scan"]
     assert datetime.datetime.fromisoformat(scan["finished_at"]) <= changed[0]
     assert (index / "judgments.jsonl").read_bytes() == ledger
+
+
+def test_retirement_error_cannot_reverse_publication(tmp_path, monkeypatch):
+    import json
+
+    fs, _, index, _ = published_fixture(tmp_path)
+    previous, _ = fs.store.resolve_generation(index)
+
+    def fail_retirement(final):
+        assert final != previous
+        raise OSError("retirement refused")
+
+    monkeypatch.setattr(fs.store, "retire_predecessors", fail_retirement)
+    with pytest.raises(OSError, match="retirement refused"):
+        fs.publish_generation(index)
+    current, _ = fs.store.resolve_generation(index)
+    assert previous.is_dir() and current != previous
+    assert json.loads((index / "last-attempt.json").read_text()) == {
+        "status": "published",
+        "generation": current.name,
+    }
