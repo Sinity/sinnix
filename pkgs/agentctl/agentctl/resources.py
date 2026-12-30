@@ -70,9 +70,9 @@ class History:
 def histories(config, project, operations, *, exclude=None, advisory=False):
     """Successes, newest first: one backward spool read per selection,
     verifying immutable receipts."""
-    # An optional comparison must not make an already finished job wait
+    # Neither a verdict nor a chance to run before a measurement should wait
     # for cold storage. Stop between reads and never infer a baseline from
-    # an incomplete window. Catalog and scheduling queries keep full history.
+    # an incomplete window. Explicit history queries keep full samples.
     until = time.monotonic() + 0.25 if advisory else None
     samples = {name: ([], []) for name in operations}
     wanted = set(samples)

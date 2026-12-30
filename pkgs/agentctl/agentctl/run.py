@@ -1066,9 +1066,9 @@ def _admit(
     def expected_seconds() -> float:
         # Read only when the job has to wait: the short-job opportunity
         # needs an estimate, admission itself does not.
-        return resources.histories(config, launch["project_id"], [launch["operation"]])[
-            launch["operation"]
-        ].median_seconds
+        return resources.histories(
+            config, launch["project_id"], [launch["operation"]], advisory=True
+        )[launch["operation"]].median_seconds
 
     log_path = Path(launch["log_path"])
     log_path.parent.mkdir(parents=True, exist_ok=True)

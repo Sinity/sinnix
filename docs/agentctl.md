@@ -940,8 +940,9 @@ memory, or, from `wait`, `job get` for a job that has not started. Unusually
 slow is above p90, 1.5 times the median and the median plus a minute, over
 the newest 60 successes. After 250 ms the advisory lookup stops between
 records, including archived receipts, and omits incomplete comparisons. An in-flight
-disk read can take longer. Explicit history and scheduling queries still use
-their full samples. Fewer than five, or a p90 above four medians, is no
+disk read can take longer. The optional short-job estimate before a measurement uses the
+same budget. An incomplete estimate gets no priority. Explicit history
+queries still use their full samples. Fewer than five, or a p90 above four medians, is no
 baseline. A normal success prints nothing more, and JSON output has no hint.
 
 `history` imports the newest local jobs first. `profile`, `trend` and `eta` do
