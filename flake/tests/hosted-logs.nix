@@ -28,27 +28,6 @@
                 capture.enable = true;
               };
               sinnix.services.polylogue.cloud.enable = true;
-              # The pinned Polylogue does not declare these settings yet. Its
-              # module writes each setting into polylogue.toml by its own name.
-              # Remove this declaration with the pin that has them.
-              home-manager.users.${user} =
-                { lib, ... }:
-                let
-                  submodule = options: lib.types.submodule { inherit options; };
-                  option = type: lib.mkOption { inherit type; };
-                in
-                {
-                  options.services.polylogue.archives = option (
-                    lib.types.attrsOf (submodule {
-                      settings = option (submodule {
-                        cloud = option (submodule {
-                          sessions = option lib.types.str;
-                          snapshots = option lib.types.str;
-                        });
-                      });
-                    })
-                  );
-                };
             }
           ];
         }).config;
