@@ -203,7 +203,6 @@
       ++ lib.optional config.sinnix.services.sinex.executionCapture "session.integrations";
       selected = sessionSources ++ [
         "analysis.request"
-        "browser.chromium-history-api"
         "browser.chromium-visits"
         "browser.navigation"
         "code.git"
