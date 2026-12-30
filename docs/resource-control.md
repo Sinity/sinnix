@@ -514,6 +514,15 @@ handles desktop and phone notices.
 Polylogue's Home Manager module installs the native CLI, daemon, browser
 host and Zsh completion. The CLI, daemon, browser host and hooks share
 `$XDG_CONFIG_HOME/polylogue/polylogue.toml`. The archive runs standalone.
+
+The managed Claude Code and Codex settings take their recording hooks from
+the same package's Home Manager fragments. `modules/features/cli/polylogue.nix`
+declares the harness versions supported on the host. Check `claude --version`
+and `codex --version` before advancing them or after recovering an older npm
+installation. `agent-hook-parity` compares the generated settings with both
+fragments. The shell guard still runs first and `sessionstart-context.sh`
+invokes Polylogue once while assembling the opening context.
+
 The daemon publishes its MCP link as `%t/polylogue-mcp.sock`. Managed agent
 launchers use that link under the user's systemd runtime directory. For
 isolated tests, use an explicit `--config` and `--no-sources` or give the

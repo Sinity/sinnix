@@ -1,15 +1,5 @@
-# Claude/Codex hook parity compares the two real hook sources and accounts
-# for events supplied by Claude Code alone.
-# Both clients invoke the live rewrite's hook (`polylogue internal hook EVENT`,
-# with `--harness codex` for Codex), which writes the hook spool of the live
-# archive and brings the session-start brief.
-#
-# Provably fails when: a shared `polylogue internal hook <Event>` is dropped
-# from one client's settings, when a writer
-# bakes a sidecar path, when a hook invocation stops appending a spool line
-# naming its harness, event and session, when either client loses the
-# pre-compaction handoff or shared hook coverage, or when either client stops
-# running the destructive-command guard on its shell tool.
+# Compare both installed settings with the product fragments, including
+# version-gated events, and exercise each harness's recording path.
 { inputs, ... }:
 let
   inherit (inputs.nixpkgs) lib;
@@ -20,12 +10,6 @@ in
     let
       pkgs = inputs.nixpkgs.legacyPackages.${system};
       sentinelDataDir = "/tmp/sinnix-polylogue-parity-sentinel";
-      repoRoot = inputs.self;
-      codexHooks = import ../../modules/features/dev/agents/hooks.nix {
-        inherit pkgs;
-        dotsRoot = inputs.self + "/dots";
-      };
-      claudeHooks = ../../dots/claude/managed-settings.json;
       testLib = import ../test-lib.nix { inherit inputs lib; };
       inherit (testLib)
         evalTestSpec
@@ -37,6 +21,8 @@ in
         service = "polylogue";
         extraModules = [
           ({ config, lib, ... }: {
+            sinnix.features.dev.agentTools.enable = true;
+            sinnix.features.dev.mcp-servers.enable = true;
             sinnix.services.polylogue.dataHome = "${sentinelDataDir}/data";
             users.users.${config.sinnix.user.name}.home = lib.mkForce "${sentinelDataDir}/home";
             home-manager.users.${config.sinnix.user.name}.home.homeDirectory =
@@ -47,26 +33,23 @@ in
       };
       polylogueEvaluated = evalTestSpec system polylogueSpec;
       polylogueCli = polylogueEvaluated.config.system.build.polylogueCli;
-      polylogueDeployment =
-        (hmFor polylogueEvaluated.config).xdg.configFile."polylogue/polylogue.toml".source;
+      inherit (polylogueEvaluated.config.environment) etc;
+      home = hmFor polylogueEvaluated.config;
+      polylogueDeployment = home.xdg.configFile."polylogue/polylogue.toml".source;
     in
     {
       checks.agent-hook-parity =
         pkgs.runCommand "agent-hook-parity-check"
           {
-            inherit
-              claudeHooks
-              codexHooks
-              polylogueCli
-              polylogueDeployment
-              repoRoot
-              sentinelDataDir
-              ;
+            inherit polylogueCli polylogueDeployment sentinelDataDir;
+            claudeHooks = etc."claude-code/managed-settings.json".source;
+            codexHooks = etc."codex/hooks.json".source;
+            claudeFragment = home.services.polylogue.harnessFragments.claude-code;
+            codexFragment = home.services.polylogue.harnessFragments.codex;
             nativeBuildInputs = [
               pkgs.coreutils
               pkgs.gnugrep
               pkgs.jq
-              pkgs.ripgrep
               pkgs.util-linux
             ];
           }
@@ -81,86 +64,32 @@ in
               fi
             }
 
-            require_row() {
-              row="$1"
-              file="$2"
-              label="$3"
-              if ! grep -Fxq -- "$row" "$file"; then
-                echo "missing $label row: $row in $file" >&2
-                sed -n '1,120p' "$file" >&2
-                exit 1
-              fi
-            }
-
             test -x "$polylogueCli/bin/polylogue" || {
               echo "polylogue is not an executable in $polylogueCli" >&2
               exit 1
             }
 
-            # Compare the declared commands with the parsed writer rows so
-            # malformed commands cannot disappear from the coverage check.
-            lanes() {
-              jq -r '
-                .hooks
-                | to_entries
-                | map(select(
-                    .key as $event
-                    | any(.value[]?.hooks[]?.command; startswith("polylogue internal hook " + $event))
-                  ))
-                | map(.key)
-                | sort[]
-              ' "$1"
+            # Compare entire entries so a changed matcher, extra writer,
+            # missing timeout or altered invocation also fails. SessionStart
+            # invokes the recorder inside the shared context script below.
+            check_hooks() {
+              jq -e --slurpfile fragment "$2" --arg harness "$3" --arg gated "$4" '
+                ($fragment[0][] | select(.role == "hooks") | .content | fromjson | .hooks) as $expected
+                | (.hooks | map_values(map(select(any(.hooks[]?;
+                      (.command // "") | startswith("polylogue internal hook "))))
+                    | select(length > 0))) as $recorders
+                | ($recorders == ($expected | del(.SessionStart)))
+                  and ($recorders | has($gated))
+                  and all($recorders | to_entries[];
+                    (.value | length) == 1 and
+                    ([.value[].hooks[].command] == ["polylogue internal hook " + .key +
+                      (if $harness == "codex" then " --harness codex" else "" end)]))
+                  and ([.hooks.SessionStart[].hooks[].command
+                        | select(endswith("/sessionstart-context.sh " + $harness))] | length) == 1
+              ' "$1" >/dev/null
             }
-            lanes "$claudeHooks" > claude-lanes
-            lanes "$codexHooks" > codex-lanes
-            test -s claude-lanes || {
-              echo "Claude settings declare no polylogue internal hook lane at all" >&2
-              exit 1
-            }
-            # Every Polylogue hook declaration names its event and, for a
-            # harness other than Claude Code, `--harness NAME`, and nothing
-            # else: the anchored capture rejects any trailing flag.
-            writer_rows() {
-              jq -r '
-                .hooks
-                | to_entries[]
-                | .key as $event
-                | .value[]?.hooks[]?.command
-                | select(type == "string" and startswith("polylogue internal hook "))
-                | capture("^polylogue internal hook (?<event>[^ ]+)( --harness (?<harness>[^ ]+))?$")
-                | select(.event == $event)
-                | [$event, (.harness // "claude-code")]
-                | @tsv
-              ' "$1"
-            }
-            writer_rows "$claudeHooks" | sort > claude-writers
-            writer_rows "$codexHooks" | sort > codex-writers
-            test -s claude-writers || {
-              echo "Claude settings declare no polylogue internal hook row" >&2
-              exit 1
-            }
-            test -s codex-writers || {
-              echo "generated Codex hooks declare no polylogue internal hook row" >&2
-              exit 1
-            }
-            cut -f1 claude-writers > claude-writer-lanes
-            cut -f1 codex-writers > codex-writer-lanes
-            diff -u claude-lanes claude-writer-lanes
-            diff -u codex-lanes codex-writer-lanes
-            # Codex 0.172's HookEventName has no equivalents for these events.
-            printf '%s\n' Elicitation Notification PermissionDenied StopFailure > claude-only
-            comm -23 claude-writer-lanes codex-writer-lanes > unshared
-            diff -u claude-only unshared
-            comm -13 claude-writer-lanes codex-writer-lanes > codex-only
-            test ! -s codex-only
-            require_row $'PreToolUse\tclaude-code' claude-writers claude-pretool
-            require_row $'PostToolUse\tclaude-code' claude-writers claude-posttool
-            require_row $'Stop\tclaude-code' claude-writers claude-stop
-            require_row $'UserPromptSubmit\tclaude-code' claude-writers claude-prompt
-            require_row $'PreToolUse\tcodex' codex-writers codex-pretool
-            require_row $'PostToolUse\tcodex' codex-writers codex-posttool
-            require_row $'Stop\tcodex' codex-writers codex-stop
-            require_row $'UserPromptSubmit\tcodex' codex-writers codex-prompt
+            check_hooks "$claudeHooks" "$claudeFragment" claude-code ElicitationResult
+            check_hooks "$codexHooks" "$codexFragment" codex Interrupt
 
             # The user's deployment file names the live archive;
             # the command itself binds no directory, so the hook smoke below
@@ -170,20 +99,6 @@ in
               echo 'the polylogue command binds a live directory' >&2
               exit 1
             fi
-
-            # No repository hook command may bake a sidecar path. Keep this
-            # source census scoped to the actual hook declarations so this
-            # assertion cannot pass because a test copied a command literal.
-            sidecar_flag="--sidecar"-dir
-            if rg -n --fixed-strings -- "$sidecar_flag" \
-              "$repoRoot/dots/claude/managed-settings.json" \
-              "$repoRoot/modules/features/dev/agents/hooks.nix"; then
-              echo 'repository hook command bakes a Polylogue sidecar path' >&2
-              exit 1
-            fi
-
-            require_text 'polylogue internal hook Stop' "$claudeHooks" claude-command-name
-            require_text 'polylogue internal hook Stop --harness codex' "$codexHooks" codex-command-name
 
             # Hook smoke: run the rewrite's hook for both harnesses with no
             # daemon. It fails open (no context) and appends one spool line
@@ -234,30 +149,15 @@ in
             for pair in "$claudeHooks pretooluse-bash.py" "$codexHooks pretooluse-bash.py codex"; do
               set -- $pair
               jq -e --arg suffix "/''${*:2}" '
-                [.hooks.PreToolUse[]
-                  | select((.matcher // "") | test("^\\^?Bash\\$?$"))
-                  | .hooks[]?.command]
-                | any(endswith($suffix))
+                .hooks.PreToolUse[0]
+                | ((.matcher // "") | test("^\\^?Bash\\$?$"))
+                  and any(.hooks[]?.command; endswith($suffix))
               ' "$1" >/dev/null || {
                 echo "PreToolUse in $1 does not run the command guard on Bash" >&2
                 exit 1
               }
             done
 
-            # The shared session-start script (which also carries Polylogue's
-            # SessionStart lane) is configured independently for both
-            # clients, so this verifies the intended cross-client agreement.
-            # It names its harness, as a direct `polylogue internal hook` row would.
-            for pair in "$claudeHooks claude-code" "$codexHooks codex"; do
-              set -- $pair
-              jq -e --arg harness "$2" '
-                [.hooks.SessionStart[].hooks[]?.command]
-                | any(endswith("/sessionstart-context.sh " + $harness))
-              ' "$1" >/dev/null || {
-                echo "SessionStart in $1 does not run sessionstart-context.sh $2" >&2
-                exit 1
-              }
-            done
             touch "$out"
           '';
     };

@@ -186,11 +186,14 @@ lock), is one declared operation, and writes a receipt.
   `/var/lib/sinex-current/daemon/backups/latest-restore-check.json`.
 - `backup_restore_check_polylogue` (`polylogue-restic-restore-check.service`)
   restores the newest snapshot into `/realm/tmp/restic-restore-check/` and
-  compares it with the btrbk cut it was taken from: the same files with the
-  same BLAKE3 hashes; every database naming the archive identity in
-  `archive.json` and passing `quick_check`; each segment at least as long as
-  the committed length `inputs.db` records. It reports each database's commit
-  number. Wednesday 07:30. Receipt:
+  compares every file and BLAKE3 hash with the pinned btrbk cut. The
+  selected Polylogue runs `dev verify HOME --json` on the stopped copy.
+  A nonzero exit, missing answer, problems or incomplete recovery fail
+  the check. The first compatible Polylogue is the release containing
+  6adfe68e7b (the offline verifier and `recovery.complete`). Keep the
+  earlier restore unit until that release and its archive layout are in
+  place. Snapshot creation and repository readback work across the switch
+  without Polylogue. Wednesday 07:30. Receipt:
   `/realm/backup/restic/polylogue-restore-check.json`. The cut must still
   exist (btrbk keeps eight, two days); otherwise run the backup first.
 
@@ -828,7 +831,7 @@ the comparison. This checks a tree copy, not a Borg archive.
 
 | Check                    | Unit                              | When                                         | What it shows                                                                                                                                                        |
 | ------------------------ | --------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Polylogue restic restore | `polylogue-restic-restore-check`  | Wednesday 07:30                              | the newest snapshot restores to the same bytes as its cut; identity, `quick_check`, segment lengths                                                                  |
+| Polylogue restic restore | `polylogue-restic-restore-check`  | Wednesday 07:30                              | the newest snapshot restores to the same bytes as its cut; Polylogue verifies the stopped archive                                                                    |
 | Sinex restic restore     | `sinex-backup-restore-check`      | Thursday 07:30                               | the newest pair restores and every manifest file matches by length and BLAKE3                                                                                        |
 | restic receipt freshness | health sweep                      | every minute                                 | backup receipts younger than 30 hours, restore-check receipts younger than eight days                                                                                |
 | Sealed telemetry         | `machine-telemetry-seal`          | Sunday 04:30                                 | each sealed SQLite file passes a structural check once                                                                                                               |
