@@ -58,9 +58,8 @@ Borg can read and write real extended attributes and ACLs.
 
 ## restic: Sinex and Polylogue
 
-Sinex keeps its live store on the Kingston drive (`/mnt/nvme-1tb`) and
-Polylogue its archive on Realm's drive, for which the second repository below
-is the copy on another drive. The backups go to restic repositories on Realm's drive,
+Sinex and Polylogue keep their live stores on the Kingston drive
+(`/mnt/nvme-1tb`). The backups go to restic repositories on Realm's drive,
 under `/realm/backup/restic/`, a nested Btrfs subvolume that Realm's snapshots
 leave out. `modules/backup-restic.nix` declares the directory, the Polylogue
 job and its restore check; `modules/services/sinex/bridge.nix` points Sinex's
@@ -117,7 +116,7 @@ run and `latest-complete.json` the last completed pair. Sinex's
 `docs/operations.md` ("The deployed archive pair") is the full contract.
 
 **Polylogue.** The job backs up every btrbk cut of the archive subvolume
-(`/realm/.btrfs/polylogue-archive/`; btrbk cuts it at 00, 06, 12 and
+(`/mnt/nvme-1tb/.btrfs/polylogue-archive/`; btrbk cuts it at 00, 06, 12 and
 18 when it changed) newer than the newest cut already backed up, oldest first,
 so snapshot times follow cut order. It holds a shared lock on each cut so the
 count-based deletion passes it over, and backs it up from inside the cut, so
@@ -144,8 +143,8 @@ file counts, bytes added, duration, snapshot count, repository size and
 strings.
 
 **Second repository.** `sinnix.backup.restic.second` keeps Polylogue's archive
-in a repository on another drive too, for the time its live archive and the
-first repository share one. `polylogue-restic-second-backup` runs daily from
+in an independent repository on the archive HDD.
+`polylogue-restic-second-backup` runs daily from
 the same cuts and does not read the first repository, so a fault there cannot
 spread. It fails before writing when less than the declared space could stay
 free. Create the repository once with
@@ -196,7 +195,7 @@ lock), is one declared operation, and writes a receipt.
   manifest before publishing the receipt. 15th at 07:30. Receipt:
   `/var/lib/sinex-current/daemon/backups/latest-restore-check.json`.
 - `backup_restore_check_polylogue` (`polylogue-restic-restore-check.service`)
-  restores the newest recorded snapshot to private SSD scratch and
+  restores the newest recorded snapshot into `/var/cache/polylogue-restic-verify/` and
   compares every file and BLAKE3 hash with the pinned btrbk cut. The
   selected Polylogue runs `dev verify HOME --json` on the stopped copy.
   A nonzero exit, missing answer, problems or incomplete recovery fail
@@ -226,7 +225,7 @@ restic --repo=/realm/backup/restic/polylogue restore <id> --target=/realm/tmp/re
    in when it starts. Stop `btrbk-development.timer` and the restic timers too, so no cut or
    backup reads a half-restored archive.
 2. The archive must be a Btrfs subvolume at its path,
-   `/realm/state/polylogue/data/polylogue/archive`, owned by the
+   `/mnt/nvme-1tb/state/polylogue/data/polylogue/archive`, owned by the
    operator, mode 0700: btrbk cuts that subvolume, and a plain directory
    there would leave Polylogue without cuts or restic backups. Move the old
    one aside (`mv archive archive.before-restore`), then
@@ -296,8 +295,8 @@ Preserve post-cut writes separately. For Polylogue, stop the daemon and
 other writers, set the original state aside, restore a writable snapshot of
 `polylogue` and put writable snapshots of `archive` and `scratch` at their
 empty stubs under `data/polylogue` before restarting. Take each part from
-the volume it belongs to: parts of a home on /realm lie under
-`/realm/state/.labd` with the same cut name. If the part `polylogue` has
+the volume it belongs to. Both stores now use `/mnt/nvme-1tb/state/.labd`.
+If the part `polylogue` has
 expired, create the home and its empty stubs anew; the daemon then fills an
 empty index from the archive, which takes about two hours. For Sinex, substitute
 the cut’s `sinex` subvolume for the btrbk snapshot in step 3 below.
@@ -553,10 +552,10 @@ Genome cuts are not counted: the genome drain deletes each only after its own
 checked archive.
 
 On sinnix-prime the archive, index and staging scratch live under
-`/realm/state/polylogue/data/polylogue`. Btrbk
+`/mnt/nvme-1tb/state/polylogue/data/polylogue`. Btrbk
 snapshots the authoritative `archive/` subvolume, which holds the original
 records and purchased vectors. The index and scratch stay outside its
-snapshot stream. The daemon verifies that they lie on Realm's drive before
+snapshot stream. The daemon verifies that they lie on the Kingston drive before
 opening the archive. After restoring the disk, start the unit again.
 
 Snapshot inputs are bind-mounted at stable paths under

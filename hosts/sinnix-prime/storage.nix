@@ -143,7 +143,7 @@ in
   };
   sinnix.services.polylogue = {
     # The index lies in the home, so it needs no place of its own.
-    dataHome = "${realmRoot}/state/polylogue/data";
+    dataHome = "${kingstonMount}/state/polylogue/data";
     # The new release starts without the embedding provider, so it buys nothing.
     # Remove this line to give the key back; waiting texts are embedded then.
     voyageApiKeyFile = null;
@@ -153,8 +153,8 @@ in
     };
   };
   sinnix.backup.polylogueArchive = {
-    volume = realmRoot;
-    subvolume = lib.removePrefix "${realmRoot}/" polylogueArchive;
+    volume = kingstonMount;
+    subvolume = lib.removePrefix "${kingstonMount}/" polylogueArchive;
   };
   # /var/lib/sinex-current is the Kingston's `state/sinex` subvolume.
   # The predecessor Polylogue state is a retained subvolume under the Realm
@@ -176,9 +176,8 @@ in
       "archive/windows_install.img"
     ];
   };
-  # restic repositories on this drive back up Sinex, whose live store is on the
-  # Kingston drive, and Polylogue, whose archive is on this drive as well. The
-  # second repository keeps that archive on another one (modules/backup-restic.nix).
+  # Both live stores are on the Kingston. Realm holds their first restic
+  # repositories and the archive HDD holds a second Polylogue repository.
   sinnix.backup.restic = {
     enable = true;
     second = {
