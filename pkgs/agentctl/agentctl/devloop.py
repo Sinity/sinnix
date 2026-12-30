@@ -13,12 +13,14 @@ import sys
 import time
 import uuid
 from contextlib import closing, redirect_stdout
+from datetime import datetime
 from io import StringIO
 from pathlib import Path
 
 if __package__:
     from . import devloop_adoption as adoption
     from . import devloop_analysis as analysis
+    from . import devloop_drift as drift
     from .devloop_ci import ci_steps, fetch_ci
     from .devloop_sources import (
         current,
@@ -30,6 +32,7 @@ if __package__:
 else:
     import devloop_adoption as adoption
     import devloop_analysis as analysis
+    import devloop_drift as drift
     from devloop_ci import ci_steps, fetch_ci
     from devloop_sources import (
         current,
@@ -156,7 +159,7 @@ def catch_up(state, path, args):
     try:
         with closing(readonly(path)) as db:
             if (
-                args.verb not in ("history", "adoption")
+                args.verb not in ("history", "adoption", "drift")
                 and analysis.resolve(db, args)["seconds"] is not None
             ):
                 return
@@ -383,6 +386,27 @@ def main(argv=None, prog="devloop"):
         target.add_argument(
             "--job", help="exact AgentCTL job ID with one retained attempt"
         )
+    slower = verbs.add_parser(
+        "drift",
+        help="stages that became slower than a chosen reference, also gradually",
+        description="Compare each stage with 15 runs chosen once as its reference. "
+        "Slower means 4 of the last 6 runs above the limit. It only reports.",
+        epilog="Examples: drift --project polylogue; drift --all; "
+        "drift --set 1a2b3c4d5e --reason 'after the build cache was fixed'",
+    )
+    slower.add_argument("--project", choices=adoption.PROJECTS)
+    slower.add_argument(
+        "--all", action="store_true", help="also list classes with too few runs"
+    )
+    slower.add_argument(
+        "--set",
+        metavar="CLASS",
+        help="make the last 15 runs of this class its reference; earlier ones stay on file",
+    )
+    slower.add_argument("--reason", help="why these runs are a good reference")
+    slower.add_argument(
+        "--until", help="with --set: the last run to use, as ISO time (default now)"
+    )
     verbs.add_parser(
         "cost", help="repeat candidates after a successful matching scope and tree"
     ).add_argument("--project", required=True)
@@ -426,7 +450,7 @@ def main(argv=None, prog="devloop"):
             )
         return
     if (
-        args.verb in ("history", "profile", "trend", "eta", "adoption")
+        args.verb in ("history", "profile", "trend", "eta", "adoption", "drift")
         and not explicit_db
         and args.db.exists()
     ):
@@ -456,6 +480,20 @@ def main(argv=None, prog="devloop"):
             return
         if args.verb == "adoption":
             for row in adoption.report(db, args):
+                print(json.dumps(row, allow_nan=False))
+            return
+        if args.verb == "drift":
+            if not args.set and (args.reason or args.until):
+                p.error("--reason and --until require --set")
+            kept = args.db.with_suffix(".drift.jsonl")
+            if args.set:
+                until = args.until and datetime.fromisoformat(args.until).timestamp()
+                entry = drift.choose(
+                    db, kept, args.set, args.reason, until, args.project
+                )
+                print(json.dumps({k: v for k, v in entry.items() if k != "runs"}))
+                return
+            for row in drift.report(db, kept, args.project, args.all):
                 print(json.dumps(row, allow_nan=False))
             return
         if args.verb == "cost":
@@ -584,8 +622,8 @@ def agent_main(argv=None):
         # A bad history filter needs the supported syntax. Recommending
         # the latest five unrelated jobs sends the reader in circles.
         next_read = (
-            ("history", "--help")
-            if isinstance(error, ValueError) and words[1:2] == ["history"]
+            (words[1], "--help")
+            if isinstance(error, ValueError) and words[1:2] in (["history"], ["drift"])
             else ("history", "--limit", 5)
         )
         envelope = failure(error, analysis.command(*next_read))

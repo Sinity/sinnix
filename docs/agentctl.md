@@ -946,6 +946,47 @@ completion. That upper bound includes deliberate repeats. It cannot
 establish avoidable wall time. Missing keys and dirty devkit trees are
 excluded.
 
+### Stages that became slower
+
+The slow-job hint and `trend` compare with recent runs, so they follow a stage
+that slows down a little at a time. `drift` compares against 15 runs you
+choose once for a class. Record why those runs make a useful reference.
+
+```sh
+agentctl devloop drift --project polylogue
+agentctl devloop drift --all
+agentctl devloop drift --set 1a2b3c4d5e --reason 'after the build cache was fixed'
+```
+
+A class groups runs of one stage of one operation within one project.
+For compiler stages it also groups by the number of rebuilt units, for
+example 8 to 15. It skips builds of fewer than 8 units because waiting
+dominates their timing. It scales elapsed time to the reference's median
+unit count. Other stages distinguish full runs from selected work.
+For failed runs, only stages before the failure count. The wait for the
+compile turn is separate from stage times.
+
+Four slow runs among the last six trigger `slower`. A slow run exceeds
+the reference's 90th percentile and both limits for its median.
+
+| Median             | Relative limit         | Absolute limit         |
+| ------------------ | ---------------------- | ---------------------- |
+| Under 45 seconds   | Three times the median | Median plus 10 seconds |
+| 45 seconds or more | Twice the median       | Median plus 90 seconds |
+
+The report identifies the first run over the limit in the current alarm,
+the preceding revision and a matched pair to measure. The change that
+caused the slowdown can lie several runs earlier or later. When the job
+repeats the same work, compare CPU time with elapsed time. If only elapsed
+time rose, investigate host load first. CPU time is omitted when several
+attempts or nested commands share a job. A class needs six later runs
+before it can report `no change seen`. The first row describes the limits
+of the calibration.
+
+`drift` only reports. Each index keeps its own reference history, for
+example `history.drift.jsonl` beside `history.sqlite`. Choosing a new
+reference leaves earlier choices readable.
+
 ### Whether agents use the evidence
 
 `adoption` reports what happened after each failed or unusually slow job: did
