@@ -497,10 +497,12 @@ only; the drains check archives themselves under the Borg lock.
 
 ### Snapshot units, one per filesystem
 
-Acquisition is split by backing filesystem: `btrbk-realm` (root and
-recovery collection), `btrbk-persist`,
-`btrbk-development` (every Kingston source: the Polylogue archive, Sinex
-state, Codex, Beads and the project homes) and `btrbk-genome` (the HDD).
+The AgentCTL operation `backup_snapshot` starts the same units as the
+nightly job, from `nightly.snapshot_units` in the installed backup
+configuration. The groups are `btrbk-realm` (root and recovery collection),
+`btrbk-persist`, `btrbk-development` (including the Polylogue archive,
+Sinex state, Codex, Beads and the project homes) and, when configured,
+`btrbk-genome` (the HDD).
 Each requires only its own volumes, runs `btrbk run <group>` under its own
 lock, keeps only its own sources by count, and has its own persistent timer
 at 00, 06, 12 and 18. The genome disk is optional at boot; when it is absent

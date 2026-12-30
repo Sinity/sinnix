@@ -267,7 +267,9 @@ arguments = "required"
 
 [operations.backup_snapshot]
 description = "Take native btrbk source snapshots for backup verification"
-exec = ["sudo", "-n", "systemctl", "start", "btrbk-realm.service", "btrbk-persist.service", "btrbk-development.service", "btrbk-genome.service"]
+exec = ["bash", "-euo", "pipefail", "-c", """
+jq -er '.nightly.snapshot_units[]' /etc/sinnix/backup.json | xargs -r sudo -n systemctl start --
+"""]
 
 [operations.backup_drain]
 description = "Archive and verify pending native source snapshots"
