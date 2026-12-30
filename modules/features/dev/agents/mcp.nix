@@ -90,11 +90,9 @@ mkFeatureModule {
           tomlFormat
           ;
       };
-      codexHooksFile =
-        (import ./hooks.nix {
-          inherit pkgs dotsRoot;
-          inherit (config.home-manager.users.${user}.services.polylogue) harnessFragments;
-        }).codex;
+      codexHooksFile = import ./hooks.nix {
+        inherit pkgs dotsRoot;
+      };
       inherit (mcpTools)
         mcpFirecrawlBin
         mcpLynchpinText
@@ -105,7 +103,6 @@ mkFeatureModule {
     in
     lib.mkMerge [
       {
-        sinnix.features.cli.polylogue.enable = true;
         # Codex reads this live system layer before its private overlay.
         environment.etc = {
           "sinnix/skills/claudia".source = claudiaSkill;

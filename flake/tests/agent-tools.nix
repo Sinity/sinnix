@@ -620,13 +620,7 @@ in
               ${inputs.self}/dots/claude/managed-settings.json > expected-claude-managed-settings.json
             managed_settings=$(realpath ${etc."claude-code/managed-settings.json".source})
             test "$(dirname "$managed_settings")" != "${builtins.storeDir}"
-            # Removing the product entries must leave all host policy
-            # unchanged, including the guard and notification matchers.
-            jq -e --slurpfile expected expected-claude-managed-settings.json '
-              .hooks |= map_values(map(select(all(.hooks[];
-                (.command | startswith("polylogue internal hook ") | not)))) | select(length > 0))
-              | . == $expected[0]
-            ' "$managed_settings" >/dev/null
+            cmp "$managed_settings" expected-claude-managed-settings.json
 
             ${lib.concatStringsSep "\n" (
               lib.mapAttrsToList (name: profile: ''
@@ -1332,12 +1326,14 @@ in
           }
           ''
             hooks="$TMPDIR/hooks"
+            settings="$TMPDIR/settings.json"
             mkdir -p "$hooks"
             cp ${../../dots/claude/hooks}/*.sh ${../../dots/claude/hooks}/*.py "$hooks/"
+            cp ${../../dots/claude/managed-settings.json} "$settings"
             chmod +x "$hooks"/*.sh "$hooks"/*.py
             patchShebangs "$hooks"
-            ${pkgs.bash}/bin/bash ${../../flake/tests/hooks-harness.sh} "$hooks" \
-              ${etc."claude-code/managed-settings.json".source} ${etc."codex/hooks.json".source}
+            ${pkgs.bash}/bin/bash ${../../flake/tests/hooks-harness.sh} "$hooks" "$settings" \
+              ${etc."codex/hooks.json".source}
             touch "$out"
           '';
       agentDefinitionsFixture =

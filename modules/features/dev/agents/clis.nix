@@ -53,12 +53,15 @@ mkFeatureModule {
       sinnixCfg = config.sinnix;
       inherit (sinnixCfg.paths) codexStateRoot;
 
-      claudeManagedSettings =
-        (import ./hooks.nix {
-          inherit pkgs;
-          inherit (sinnixCfg.paths) dotsRoot;
-          inherit (config.home-manager.users.${user}.services.polylogue) harnessFragments;
-        }).claude-code;
+      # Hook commands and their executables change in the same generation.
+      # Other dots links and the private writable client settings stay live.
+      # Claude watches the resolved parent of a settings symlink. Give it a
+      # dedicated directory so unrelated Nix builds never trigger store scans.
+      claudeManagedSettings = pkgs.writeTextDir "managed-settings.json" (
+        lib.replaceStrings [ "@dotsRoot@" ] [ sinnixCfg.paths.dotsRoot ] (
+          builtins.readFile ../../../../dots/claude/managed-settings.json
+        )
+      );
 
       # Claude Code persists UI state into settings.json, so it is a private
       # writable file seeded once from this copy, never a link.
@@ -310,8 +313,8 @@ mkFeatureModule {
     in
     lib.mkMerge [
       {
-        sinnix.features.cli.polylogue.enable = true;
-        environment.etc."claude-code/managed-settings.json".source = claudeManagedSettings;
+        environment.etc."claude-code/managed-settings.json".source =
+          "${claudeManagedSettings}/managed-settings.json";
         systemd.tmpfiles.rules = [
           "d ${codexStateRoot} 0700 ${user} users -"
           "d ${codexStateRoot}/logs 0700 ${user} users -"

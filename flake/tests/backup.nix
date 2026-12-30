@@ -816,14 +816,14 @@ assert lib.assertMsg (
       resticPolylogue = pkgs.testers.runNixOSTest {
         name = "sinnix-backup-restic-polylogue";
         nodes.machine = {
-          virtualisation.memorySize = 2048;
+          virtualisation.memorySize = 1024;
           virtualisation.emptyDiskImages = [ 512 ];
           environment.systemPackages = [
             sinnixScriptRegistry.packageSet.polylogue-restic-backup
             pkgs.btrfs-progs
             pkgs.jq
             pkgs.restic
-            inputs.polylogue-rewrite.packages.${system}.polylogue
+            pkgs.sqlite
           ];
           environment.etc."restic-fixture/password".text = "fixture-password";
         };
@@ -834,17 +834,26 @@ assert lib.assertMsg (
           machine.succeed(
               "mkfs.btrfs -q /dev/vdb && mkdir -p /mnt/k && mount /dev/vdb /mnt/k",
               "btrfs subvolume create /mnt/k/archive",
-              "mkdir -p /mnt/k/.btrfs/polylogue-archive /backup /scratch /run/credentials",
+              "mkdir -p /mnt/k/archive/segments /mnt/k/.btrfs/polylogue-archive /backup /scratch /run/credentials",
               "cp /etc/restic-fixture/password /run/credentials/restic-password",
-              "TZ=Europe/Paris XDG_RUNTIME_DIR=/run HOME=/root polylogue --archive /mnt/k daemon --until-idle --no-sources",
-              "head -c 3000000 /dev/urandom > /mnt/k/archive/one",
-              "head -c 5000000 /dev/urandom > /mnt/k/archive/two",
+              "echo '{\"archive_id\": \"fixture-archive\"}' > /mnt/k/archive/archive.json",
+              "head -c 3000000 /dev/urandom > /mnt/k/archive/segments/one.seg",
+              "head -c 5000000 /dev/urandom > /mnt/k/archive/segments/two.seg",
               "echo shared-memory-index > /mnt/k/archive/index.db-shm",
+          )
+          for db in ["inputs", "index"]:
+              machine.succeed(
+                  f"sqlite3 /mnt/k/archive/{db}.db \"PRAGMA journal_mode=WAL; "
+                  "CREATE TABLE meta(key TEXT PRIMARY KEY, value); "
+                  "INSERT INTO meta VALUES ('archive_id', 'fixture-archive'), ('commit_number', 1)\""
+              )
+          machine.succeed(
+              "sqlite3 /mnt/k/archive/inputs.db \"CREATE TABLE segment_file(name TEXT, committed_length INTEGER); "
+              "INSERT INTO segment_file VALUES ('segments/one.seg', 3000000), ('segments/two.seg', 5000000)\""
           )
 
           env = (
               "env CREDENTIALS_DIRECTORY=/run/credentials RUNTIME_DIRECTORY=/run/job TZ=UTC "
-              "POLYLOGUE=/run/current-system/sw/bin/polylogue HOME=/root XDG_RUNTIME_DIR=/run "
               "RESTIC_REPOSITORY=/backup/polylogue ARCHIVE_ROOT=/mnt/k/archive "
               "SNAPSHOT_DIRECTORY=/mnt/k/.btrfs/polylogue-archive RECEIPT_DIRECTORY=/backup "
               "RESTORE_SCRATCH=/scratch MAX_CUT_AGE_SECONDS=46800 MINIMUM_FREE_BYTES=0 "
@@ -859,28 +868,31 @@ assert lib.assertMsg (
           cut("20260101T000000+0000")
           first = json.loads(job("snapshot"))
           assert first["cut"] == "polylogue-archive.20260101T000000+0000" and first["parent"] is None, first
-          assert first["files_new"] >= 7 and first["snapshots"] == 1, first
+          assert first["files_new"] == 5 and first["snapshots"] == 1, first
 
           job("snapshot")
           assert json.loads(machine.succeed("cat /backup/polylogue-backup.json"))["snapshot"] == first["snapshot"]
 
-          machine.succeed("head -c 1000000 /dev/urandom >> /mnt/k/archive/two")
+          machine.succeed(
+              "head -c 1000000 /dev/urandom >> /mnt/k/archive/segments/two.seg",
+              "sqlite3 /mnt/k/archive/inputs.db \"UPDATE meta SET value = 2 WHERE key = 'commit_number'; "
+              "UPDATE segment_file SET committed_length = 6000000 WHERE name = 'segments/two.seg'\"",
+          )
           cut("20260101T060000+0000")
           second = json.loads(job("snapshot"))
           assert second["parent"] == first["snapshot"] and second["snapshots"] == 2, second
-          assert second["files_unmodified"] == first["files_new"] - 1 and second["files_changed"] == 1, second
+          # archive.json, index.db and one.seg are read from the parent.
+          assert second["files_unmodified"] == 3 and second["files_changed"] == 2, second
 
-          old = env.replace("POLYLOGUE=/run/current-system/sw/bin/polylogue", "POLYLOGUE=/no-such-release")
-          assert "requires Polylogue" in machine.fail(old + "polylogue-restic-backup restore-check 2>&1")
           check = json.loads(job("restore-check"))
           assert check["result"] == "ok" and check["snapshot"] == second["snapshot"], check
-          assert len(check["commit_numbers"]) == 4, check
-          assert check["files"] == first["files_new"], check
+          assert check["commit_numbers"] == {"index": 1, "inputs": 2} and check["segments"] == 2, check
+          assert check["files"] == 5, check
           machine.succeed("test -z \"$(ls -A /scratch)\"")
 
           # The archive changed after a newest cut older than the limit: the
           # cuts stopped, and the job fails rather than finding nothing to do.
-          machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/one && sync")
+          machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/segments/one.seg && sync")
           machine.succeed("rm -rf /run/job && mkdir -m 0700 /run/job")
           machine.fail(env.replace("MAX_CUT_AGE_SECONDS=46800", "MAX_CUT_AGE_SECONDS=0") + "polylogue-restic-backup snapshot")
 
@@ -892,7 +904,7 @@ assert lib.assertMsg (
 
           # Two cuts taken since the last backup are both backed up, oldest first.
           cut("20260101T120000+0000")
-          machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/two")
+          machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/segments/two.seg")
           cut("20260101T180000+0000")
           job("snapshot")
           snapshots = json.loads(machine.succeed(
@@ -936,8 +948,9 @@ assert lib.assertMsg (
           machine.succeed("btrfs subvolume delete /mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260102T060000+0000")
           machine.fail(env + "polylogue-restic-backup restore-check")
 
-          # Equal file hashes cannot certify a cut that already lost a file.
-          machine.succeed("rm /mnt/k/archive/authored.db")
+          # A failing segment query fails the check rather than counting
+          # however many rows it printed.
+          machine.succeed("sqlite3 /mnt/k/archive/inputs.db 'DROP TABLE segment_file'")
           cut("20260102T120000+0000")
           job("snapshot")
           machine.fail(env + "polylogue-restic-backup restore-check")

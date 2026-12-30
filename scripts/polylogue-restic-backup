@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: Back up Polylogue's archive from its newest btrbk cut into restic, or restore and verify the newest snapshot
-# runtimeInputs: coreutils findutils gnugrep gnused jq restic b3sum btrfs-progs util-linux diffutils
+# runtimeInputs: coreutils findutils gnugrep gnused jq restic b3sum sqlite btrfs-progs util-linux diffutils
 #
 # polylogue-restic-backup snapshot        back up each cut newer than the last one
 #                                         backed up, oldest first
@@ -24,7 +24,6 @@
 #   MINIMUM_FREE_BYTES  what must stay free beside the repository (snapshot only)
 #   RECEIPT_DIRECTORY   where each command publishes its JSON receipt
 #   RESTORE_SCRATCH     where restore-check restores (restore-check only)
-#   POLYLOGUE           product binary with dev verify (restore-check only)
 #   TZ                  UTC, so snapshot times compare as strings
 # The password comes from the unit's `restic-password` credential.
 set -euo pipefail
@@ -161,21 +160,16 @@ snapshot)
   ;;
 
 restore-check)
-  export HOME="$RUNTIME_DIRECTORY" XDG_RUNTIME_DIR="$RUNTIME_DIRECTORY"
-  if [[ -z "${POLYLOGUE:-}" ]] || ! "$POLYLOGUE" dev verify --help >/dev/null 2>&1; then
-    echo "restore-check requires Polylogue with dev verify (6adfe68e7b or its integrated release). Snapshot backups can continue." >&2
-    exit 1
-  fi
-  work=$(mktemp -d "$RESTORE_SCRATCH/polylogue.XXXXXXXX")
-  trap 'rm -rf -- "$work"' EXIT
-  check="$work/archive"
-  restic snapshots --json >"$work/snapshots.json"
-  id=$(verified_snapshot "$work/snapshots.json")
+  check="$RESTORE_SCRATCH/$(date -u +%Y%m%dT%H%M%SZ)"
+  trap 'rm -rf -- "$check" "$check.work"' EXIT
+  mkdir -p -- "$check.work"
+  restic snapshots --json >"$check.work/snapshots.json"
+  id=$(verified_snapshot "$check.work/snapshots.json")
   [[ -n "$id" ]] || {
     echo "no verified snapshot of the archive; run the backup first" >&2
     exit 1
   }
-  name=$(jq -er --arg id "$id" ".[] | select(.id == \$id) | $cut_of" "$work/snapshots.json")
+  name=$(jq -er --arg id "$id" ".[] | select(.id == \$id) | $cut_of" "$check.work/snapshots.json")
   cut="$SNAPSHOT_DIRECTORY/$name"
   [[ -d "$cut" ]] || {
     echo "the cut $name behind snapshot $id is no longer kept; run the backup again, then this check" >&2
@@ -187,26 +181,46 @@ restore-check)
   # Every file of the cut, -shm aside, restores with the same bytes, and the
   # restore holds no other file.
   hashes() { (cd "$1" && find . -type f ! -name '*.db-shm' -print0 | sort -z | xargs -0 -r b3sum); }
-  hashes "$cut" >"$work/cut"
-  hashes "$check" >"$work/restored"
-  cmp -- "$work/cut" "$work/restored"
-  files=$(wc -l <"$work/cut")
+  hashes "$cut" >"$check.work/cut"
+  hashes "$check" >"$check.work/restored"
+  cmp -- "$check.work/cut" "$check.work/restored"
+  files=$(wc -l <"$check.work/cut")
   bytes=$(du -sb --apparent-size -- "$check" | cut -f1)
 
-  # Only the restored home is visible to the offline reader. Keep the
-  # detailed report private. The public receipt needs only counts and cut.
-  if ! "$POLYLOGUE" dev verify "$work" --json >"$work/verification.json" ||
-    ! jq -se 'length == 1 and (.[0] | .recovery.complete == true and .problems == []
-      and (.recovery.commit_numbers | type == "object") and (.recovery.segments | type == "object"))' "$work/verification.json" >/dev/null; then
-    echo "Polylogue could not verify the restored archive. Require dev verify with recovery.complete (6adfe68e7b or its integrated release)." >&2
-    jq -r '.problems[]? | .kind' "$work/verification.json" | sort | uniq -c >&2 || true
-    exit 1
-  fi
-  jq --arg checked "$(date -u +%FT%TZ)" --arg id "$id" --arg cut "$name" \
-    --argjson files "$files" --argjson bytes "$bytes" \
+  # The archive's own identity and commit numbers, read from the restored
+  # copy by SQLite (which applies each file's WAL).
+  archive_id=$(jq -er '.archive_id' "$check/archive.json")
+  commits='{}'
+  for database in "$check"/*.db; do
+    file=$(basename -- "$database" .db)
+    [[ "$(sqlite3 "$database" "SELECT value FROM meta WHERE key = 'archive_id'")" == "$archive_id" ]] || {
+      echo "$file.db names another archive than archive.json" >&2
+      exit 1
+    }
+    [[ "$(sqlite3 "$database" 'PRAGMA quick_check')" == "ok" ]] || {
+      echo "$file.db fails quick_check" >&2
+      exit 1
+    }
+    commit=$(sqlite3 "$database" "SELECT value FROM meta WHERE key = 'commit_number'")
+    commits=$(jq -c --arg file "$file" --argjson commit "$commit" '.[$file] = $commit' <<<"$commits")
+  done
+  # Every segment holds at least the bytes inputs.db says are committed.
+  sqlite3 "$check/inputs.db" 'SELECT name, committed_length FROM segment_file' >"$check.work/segments"
+  segments=0
+  while IFS='|' read -r segment committed; do
+    size=$(stat -c %s -- "$check/$segment")
+    ((size >= committed)) || {
+      echo "$segment holds $size bytes, fewer than its committed $committed" >&2
+      exit 1
+    }
+    segments=$((segments + 1))
+  done <"$check.work/segments"
+
+  jq -n --arg checked "$(date -u +%FT%TZ)" --arg id "$id" --arg cut "$name" \
+    --argjson files "$files" --argjson bytes "$bytes" --argjson segments "$segments" \
+    --argjson commits "$commits" \
     '{checked_at: $checked, snapshot: $id, cut: $cut, files: $files, bytes: $bytes,
-      segments: (.recovery.segments | length), commit_numbers: .recovery.commit_numbers,
-      identity: "matches", result: "ok"}' "$work/verification.json" |
+      segments: $segments, commit_numbers: $commits, identity: "matches", result: "ok"}' |
     publish "$RECEIPT_DIRECTORY/polylogue-restore-check.json"
   cat "$RECEIPT_DIRECTORY/polylogue-restore-check.json"
   ;;
