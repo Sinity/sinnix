@@ -3,6 +3,7 @@
 # OS window, or does not restore the previously focused Hyprland window after
 # Kitty's existing OS window is activated.
 set -euo pipefail
+# shellcheck source=flake/tests/no-live-desktop.sh
 . "${NO_LIVE_DESKTOP:?run this test through its Nix check}"
 
 helper="$1"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# shellcheck source=flake/tests/no-live-desktop.sh
 . "${NO_LIVE_DESKTOP:?run this test through its Nix check}"
 
 chrome=$1

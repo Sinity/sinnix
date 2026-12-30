@@ -301,10 +301,6 @@ in
               lib.filter (unit: lib.elem "${proxyName}.service" (config.systemd.services.${unit}.partOf or [ ])) (
                 lib.attrNames config.systemd.services
               );
-            gpuInferenceUnits = lib.concatMap (backend: [
-              backend.service
-              backend.proxy
-            ]) (lib.attrValues gpuInferenceBackends);
             gpuInferenceBackends = {
               ollama = {
                 service = "ollama.service";
