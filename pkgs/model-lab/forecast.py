@@ -76,10 +76,12 @@ def main():
     if windows:
         y = np.stack([x[i : i + h] for i in origins[:-1]])
         naive = np.stack([np.resize(x[i - season : i], h) for i in origins[:-1]])
+        recent = np.asarray([np.median(x[max(0, i - h) : i]) for i in origins[:-1]])
         output["backtest"] = {
             "windows": windows,
             "season": season,
             "mae": float(np.abs(y - p[:-1, :, 1]).mean()),
+            "recent_median_mae": float(np.abs(y - recent[:, None]).mean()),
             "seasonal_naive_mae": float(np.abs(y - naive).mean()),
             "p10_p90_coverage": float(
                 ((y >= p[:-1, :, 0]) & (y <= p[:-1, :, 2])).mean()

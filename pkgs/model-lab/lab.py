@@ -30,6 +30,8 @@ GGUF = {
 
 LANGUAGE = {
     **GGUF,
+    "gemma4": "Gemma 4 E4B · pretrained · CPU BF16",
+    "gemma1": "Gemma 3 1B · pretrained · CPU",
     **{
         k: "Pythia 410M · " + k.replace("pythia-", "step ").replace("pythia", "final")
         for k in MODELS
@@ -193,8 +195,8 @@ class Engine:
         }
 
 
-class Pythia(Engine):
-    """The same sampler and inspector over full-precision checkpoint logits."""
+class Checkpoint(Engine):
+    """The same sampler and inspector over the original Transformers checkpoints."""
 
     def __init__(self, key, layers, context):
         import torch
@@ -203,13 +205,22 @@ class Pythia(Engine):
         torch.set_num_threads(4)
         self.torch = torch
         self.key = key
-        self.model = AutoModelForCausalLM.from_pretrained(
-            ROOT / key, local_files_only=True
-        ).eval()
+        if key == "gemma4":
+            from transformers import Gemma4ForConditionalGeneration
+
+            self.model = Gemma4ForConditionalGeneration.from_pretrained(
+                ROOT / key, local_files_only=True, dtype="auto"
+            ).eval()
+        else:
+            self.model = AutoModelForCausalLM.from_pretrained(
+                ROOT / key, local_files_only=True
+            ).eval()
         self.tokenizer = AutoTokenizer.from_pretrained(
             ROOT / key, local_files_only=True
         )
-        self.context = min(context, self.model.config.max_position_embeddings)
+        self.context = min(
+            context, self.model.config.get_text_config().max_position_embeddings
+        )
         self.lib = self
         # The GPT-NeoX byte-level BPE maps non-printable bytes above U+00FF.
         visible = [*range(33, 127), *range(161, 173), *range(174, 256)]
@@ -224,6 +235,10 @@ class Pythia(Engine):
         text = self.tokenizer.convert_ids_to_tokens(int(t))
         if text is None:
             return b""
+        if self.key.startswith("gemma"):
+            if len(text) == 6 and text.startswith("<0x") and text.endswith(">"):
+                return bytes.fromhex(text[3:5])
+            return text.replace("▁", " ").encode()
         return bytes(self.byte_map[c] for c in text)
 
     def eog(self, t):
@@ -245,7 +260,7 @@ class Pythia(Engine):
 
 
 def worker(args):
-    engine = (Engine if args.model in GGUF else Pythia)(
+    engine = (Engine if args.model in GGUF else Checkpoint)(
         args.model, args.layers, args.context
     )
     for line in sys.stdin:
@@ -402,7 +417,7 @@ def main():
     vision.add_argument("prompt")
     vision.add_argument("--image", type=Path)
     vision.add_argument("--audio", type=Path)
-    vision.add_argument("--length", type=int, default=128)
+    vision.add_argument("--length", type=int, default=512)
     read = sub.add_parser("read")
     read.add_argument("image")
     read.add_argument("--length", type=int, default=2048)
@@ -486,6 +501,7 @@ def main():
             "--",
             os.environ["LAB_MTMD"],
             "--offline",
+            "--jinja",
             "-m",
             directory / GGUF["gemma4it"],
             "--mmproj",
@@ -500,7 +516,16 @@ def main():
         for flag, source in (("--image", args.image), ("--audio", args.audio)):
             if source:
                 cmd.extend([flag, source.resolve(strict=True)])
-        os.execvp("sinnix", cmd)
+        result = subprocess.run(
+            cmd, capture_output=False, stdout=subprocess.PIPE, text=True, check=False
+        )
+        if result.returncode:
+            return result.returncode
+        answer = result.stdout.rsplit("<channel|>", 1)[-1]
+        if "<|channel>thought" in answer:
+            raise ValueError("Answer cut off before visible output. Increase --length.")
+        print(answer.strip())
+        return 0
     if args.action == "read":
         if not ready("docling") or not (ENV / "bin/python").exists():
             raise ValueError("Run sinnix ai lab setup and sinnix ai lab fetch docling")

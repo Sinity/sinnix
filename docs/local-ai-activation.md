@@ -258,8 +258,9 @@ sinnix ai loom
 Setup prepares a per-user CPU environment for Pythia, Chronos and Granite Docling.
 To fetch gated models, first obtain provider approval and sign in with `hf auth login`.
 The Gemma Scope selection covers one medium-sparsity residual SAE at layer 13.
-The Gemma 4 pretrained checkpoint and interpretability weights are research data
-for external tooling. The Gemma 4 IT GGUF has a native multimodal runner.
+The Gemma 4 pretrained checkpoint uses its original BF16 weights on the CPU
+for text completions. It is the largest CPU option, with 16 GB of weights.
+The Gemma 4 IT GGUF has a separate native multimodal runner.
 
 ### Loom
 
@@ -308,4 +309,5 @@ segment in read-only mode. It averages complete five-minute time bins and
 stops at the most recent empty bin. Forecast rows contain p10, median and p90.
 The optional backtest withholds successive non-overlapping horizons. Origins
 cannot share context. The baseline repeats the last `--season` observations,
-defaulting to the last value. Check interval coverage alongside absolute error.
+defaulting to the last value. A second baseline uses the median over the previous
+horizon. Check interval coverage alongside absolute error.

@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <llama.h>
 #include <ggml-backend.h>
 
@@ -7,6 +8,10 @@ static llama_context *ctx;
 static const llama_vocab *vocab;
 extern "C" {
 int load_weights(const char *file, int layers, int length) {
+    llama_log_set([](ggml_log_level level, const char *msg, void *) {
+        if (level == GGML_LOG_LEVEL_ERROR || level == GGML_LOG_LEVEL_WARN)
+            std::fputs(msg, stderr);
+    }, nullptr);
     ggml_backend_load_all_from_path(GGML_PATH);
     llama_backend_init();
     auto mp = llama_model_default_params();
