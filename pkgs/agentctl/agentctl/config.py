@@ -135,6 +135,7 @@ REQUESTED_TURN = 9.0
 class OperationTurn:
     memory_gib: float
     when: str
+    except_args: frozenset[str] = frozenset()
 
 
 def _operation_settings(
@@ -158,7 +159,7 @@ def _operation_settings(
                 raise ConfigError(f"{where} is not an operation name")
             if not isinstance(settings, Mapping):
                 raise ConfigError(f"{where} must be an object")
-            unknown = set(settings) - {"pool", "turn", "turnFor"}
+            unknown = set(settings) - {"pool", "turn", "turnFor", "turnExcept"}
             if unknown:
                 raise ConfigError(
                     f"{where} declares unknown field(s): " + ", ".join(sorted(unknown))
@@ -171,6 +172,11 @@ def _operation_settings(
             ):
                 raise ConfigError(f"{where}.pool must name a declared pool")
             rows[name] = pool
+            exempt = settings.get("turnExcept", [])
+            if not isinstance(exempt, list) or not all(
+                isinstance(arg, str) and arg.strip() for arg in exempt
+            ):
+                raise ConfigError(f"{where}.turnExcept must list literal arguments")
             if (need := settings.get("turn")) is not None:
                 when = settings.get("turnFor", "always")
                 if (
@@ -184,7 +190,9 @@ def _operation_settings(
                 # could then wait for a slot that only opens after it.
                 if pools.get(pool, 0) != 0:
                     raise ConfigError(f"{where}.turn needs a pool without a limit")
-                turns[project_id, name] = OperationTurn(float(need), when)
+                turns[project_id, name] = OperationTurn(
+                    float(need), when, frozenset(exempt)
+                )
         parsed[project_id] = rows
     return parsed, turns
 
@@ -194,7 +202,13 @@ def operation_pool(config: Config, project_id: str, name: str) -> str:
 
 
 def turn_memory(
-    config: Config, project_id: str, name: str, *, snapshot: bool, requested: bool
+    config: Config,
+    project_id: str,
+    name: str,
+    *,
+    snapshot: bool,
+    requested: bool,
+    arguments: tuple[str, ...] = (),
 ) -> float | None:
     """GiB the job wants free when it takes the compile turn (turn.py), or None."""
     declared = config.turns.get((project_id, name))
@@ -203,6 +217,14 @@ def turn_memory(
     if declared and (
         declared.when == "always" or (declared.when == "snapshot" and snapshot)
     ):
+        # Flags alone can build the default target. Only a wholly known
+        # selection with an explicit target can run beside a compiler.
+        if (
+            declared.except_args
+            and set(arguments) <= declared.except_args
+            and any(not arg.startswith("-") for arg in arguments)
+        ):
+            return None
         return declared.memory_gib
     return None
 

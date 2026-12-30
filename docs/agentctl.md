@@ -777,7 +777,12 @@ holds it until its command has ended. The value is the free memory in GiB to wai
 for. `scripts/memory-door` uses the same turn for a foreground command
 (`pkgs/agentctl/agentctl/turn.py`). `turnFor` limits it to jobs started with
 `--snapshot` (`exec`) or with `--turn` (`fuzz`), because a live command can be a
-server. `job start --turn` takes it for any operation. `switch` and `boot` never wait
+server. A selection can skip the turn only when it names a target and
+every argument is in the operation's `turnExcept` list. On Sinnix,
+`check_focused` can run the backup suites, the Polylogue restic fixture
+and treefmt beside a compiler, including with `--keep-going`. Other targets
+or flags restore the usual turn. The checks still yield to controlled
+measurements. `job start --turn` takes the turn for any operation. `switch` and `boot` never wait
 for it. Commands in a terminal are not covered.
 
 - `job get` shows `waiting for the compile turn` and who holds it. The wait is
