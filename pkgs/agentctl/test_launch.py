@@ -1821,7 +1821,9 @@ def test_every_queued_task_carries_the_config_the_launch_was_started_with(
             }
         )
     )
-    monkeypatch.setenv("AGENTCTL_CONFIG", str(location))
+    active = tmp_path / "active.json"
+    active.symlink_to(location)
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(active))
     config = load_config()
     assert config.config_path == location
     project = config.catalog().get("fixture")

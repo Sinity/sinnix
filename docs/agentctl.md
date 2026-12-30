@@ -385,7 +385,12 @@ resolved environment, working directory, timeout, result kind and artifact
 paths. It then runs `pueue add` with the command `agentctl-run <input>`.
 `pueue add` runs with a scrubbed environment because pueue stores the adding
 client's environment world-readably. The real environment rides in the launch
-input. The stored `PATH` is cut to the entries that provide `agentctl-run` or
+input. At submission AgentCTL resolves the host configuration symlink and
+saves its target in `AGENTCTL_CONFIG`. The queued runner reads that configuration
+once for admission, scratch placement and systemd slice selection. A system
+switch during the wait leaves the job and its retries on the submitting
+generation. A fresh submission uses the new generation.
+The stored `PATH` is cut to the entries that provide `agentctl-run` or
 `sh`, because pueue rewrites its whole state file, with every retained row,
 when a job is added, starts and ends. Status reads do not write it. Launch summaries and `job get` show the retained `descriptor_path`,
 `project_root` (the descriptor root), `working_directory` (the workspace), and

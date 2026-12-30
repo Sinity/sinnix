@@ -1448,6 +1448,24 @@ def test_the_unit_description_names_the_daemon_pool_and_task(
     assert [event["task_id"] for event in events(tmp_path)] == [task_id, task_id]
 
 
+def test_queued_runner_keeps_its_configuration_across_activation(
+    tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue, monkeypatch
+) -> None:
+    fake_pueue.groups["compile"] = 1
+    old = os.environ["AGENTCTL_CONFIG"]
+    launch = write_launch(
+        tmp_path,
+        pool="compile",
+        environment={"PATH": os.environ["PATH"], "AGENTCTL_CONFIG": old},
+    )
+    newer = tmp_path / "new.json"
+    newer.write_text('{"operations":{"fixture":{"check":{"futureSetting":true}}}}')
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(newer))
+
+    assert main([str(launch)]) == 0
+    assert "--slice=agent-ctl-compile.slice" in fake_systemd.run_argv()
+
+
 def test_a_pool_the_host_does_not_declare_runs_under_the_disposable_slice(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
