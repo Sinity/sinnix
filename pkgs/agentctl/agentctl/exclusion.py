@@ -44,8 +44,9 @@ work and short work cannot starve measurements.
 
 The locks are `flock`s on files in the user's runtime directory. The kernel
 releases them when the wrapper exits however it exits, so nothing has to clean
-them up. Waiting polls without blocking so that a cancellation reaches a
-waiting wrapper, which then reports a cancelled outcome.
+them up. A measurement waits in the kernel for the last shared holder to leave,
+using the same cancellable wait as the compile turn. A short gap between
+builds is enough even when the running jobs have no deadlines.
 """
 
 from __future__ import annotations
@@ -237,11 +238,26 @@ def held(
         started = time.monotonic()
         waited = False
         gated = False
-        draining = False
+        drain = None
         asked: float | None = None
         deferred: set[str] | None = None
         defer_until = 0.0
+
+        def update_gate():
+            nonlocal asked, drain, gated
+            now = time.monotonic()
+            # Holding the gate keeps new builds out while running ones drain.
+            if drain is None and (asked is None or now - asked >= recheck_seconds):
+                asked = now
+                drain = drain_seconds()
+            if drain is not None and not gated:
+                gated = _try(gate, fcntl.LOCK_EX)
+                if gated:
+                    # Short jobs ending before the drain may pass.
+                    drain_file.write_text(f"{time.time() + drain}")
+
         while True:
+            waiting_for_lock = False
             if measuring:
                 now = time.monotonic()
                 short = {
@@ -252,19 +268,9 @@ def held(
                 if deferred and deferred & short and now < defer_until:
                     acquired = False  # deferred short jobs are starting
                 else:
-                    # Holding the gate keeps new builds out while running ones drain.
-                    if not draining and (
-                        asked is None or now - asked >= recheck_seconds
-                    ):
-                        asked = now
-                        drain = drain_seconds()
-                        draining = drain is not None
-                    if draining and not gated:
-                        gated = _try(gate, fcntl.LOCK_EX)
-                        if gated:
-                            # Short jobs ending before the drain may pass.
-                            drain_file.write_text(f"{time.time() + drain}")
+                    update_gate()
                     acquired = _try(main, fcntl.LOCK_EX)
+                    waiting_for_lock = not acquired
                     if acquired and deferred is None and short:
                         # The host is free: the short jobs already waiting go
                         # first, past the gate this measurement now keeps.
@@ -306,7 +312,17 @@ def held(
             if cancelled():
                 yield False
                 return
-            time.sleep(poll_seconds)
+            if waiting_for_lock:
+                # The helper shares our open file. Recheck short tickets with
+                # the lock held, just as on an immediate acquisition.
+                with os.fdopen(main, "rb+", closefd=False) as handle:
+                    if not turn.wait_lock(
+                        handle, cancelled, update_gate, poll_seconds=poll_seconds
+                    ):
+                        yield False
+                        return
+            else:
+                time.sleep(poll_seconds)
         if waited:
             announce(
                 f"agentctl: started after waiting {time.monotonic() - started:.0f}s\n"

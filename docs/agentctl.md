@@ -822,7 +822,10 @@ for it. Commands in a terminal are not covered.
 Each pool declares how it meets a measurement (`measurement`). Every pool
 that uses CPU or the disk `yields`: its wrapper takes a shared lock in
 `$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measurement`
-(`exclusive`) wrapper holds it exclusively. Measurements drain new work only when every running unit has a near explicit deadline. A measurement that finds the host free first lets the
+(`exclusive`) wrapper holds it exclusively. The last shared holder to leave
+wakes a waiting measurement directly, even between consecutive builds.
+Measurements drain new work only when every running unit has a near explicit
+deadline. A measurement that finds the host free first lets the
 already waiting jobs whose median runtime is under three minutes start, then
 drains them; longer and unmeasured jobs keep waiting behind it.
 They wait without blocking new work behind long or unbounded commands. A waiting
