@@ -147,7 +147,7 @@ def test_fresh_records_are_never_selected(fake_pueue, config, project_root):
     assert entries(config, job_id)
 
 
-def test_estimates_survive_archival(config, fake_pueue):
+def test_estimates_survive_archival(config, fake_pueue, monkeypatch):
     path = sample(config, "fixture-check-aaaa", 30, 300)
     (path.parent / "attempt.json").write_text(
         json.dumps({"attempt": 1, "started_at": "2026-09-01T00:00:00+00:00"})
@@ -169,6 +169,13 @@ def test_estimates_survive_archival(config, fake_pueue):
         os.utime(item, (stamp, stamp))
     assert retention.prune(config)["archived"] == 1
     assert not path.exists()
+    # The advisory clock expires during the archive scan. An explicit
+    # query afterwards must still see the complete uncached history.
+    with monkeypatch.context() as patch:
+        clock = iter([0, 0.01, 1])
+        patch.setattr(resources.time, "monotonic", lambda: next(clock, 1))
+        partial = resources.histories(config, "fixture", ["check"], advisory=True)
+        assert partial["check"].incomplete and not partial["check"].durations
     after = resources.histories(config, "fixture", ["check"])["check"]
     assert after == before and after.peaks == (300,)
 

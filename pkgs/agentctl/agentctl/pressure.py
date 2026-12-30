@@ -122,7 +122,11 @@ class WaitReport:
             op = job.get("operation")
             self.history = (
                 resources.histories(
-                    self.config, job.get("project"), [op], exclude=job.get("job_id")
+                    self.config,
+                    job.get("project"),
+                    [op],
+                    exclude=job.get("job_id"),
+                    advisory=True,
                 )[op]
                 if op and self.config
                 else resources.History()

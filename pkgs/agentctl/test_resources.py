@@ -267,3 +267,20 @@ def test_snapshot_slot_takes_whichever_frees_first(tmp_path, monkeypatch):
         assert slot == 1
     for handle in held:
         handle.close()
+
+
+def test_slow_history_cannot_delay_a_verdict_or_report_a_partial_median(
+    config, monkeypatch
+):
+    sample(config, "older", 20, 200)
+    sample(config, "newer", 10, 100)
+    clock = iter([0, 0.01, 1])
+    monkeypatch.setattr(resources.time, "monotonic", lambda: next(clock))
+    report = pressure.WaitReport(config)
+    history = report.baseline({"project": "fixture", "operation": "check"})
+    assert not history.durations
+    assert "history lookup cut short" in history.comparison(90, 300)
+    assert resources.histories(config, "fixture", ["check"])["check"].durations == (
+        10,
+        20,
+    )

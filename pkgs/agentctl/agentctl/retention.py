@@ -27,6 +27,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import time
 from collections import defaultdict
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -536,7 +537,9 @@ def _drop_result_keys(config: Config, archived: set[str]) -> int:
     return removed
 
 
-def _lines(config: Config, needle: bytes) -> Iterator[dict[str, Any]]:
+def _lines(
+    config: Config, needle: bytes, *, until: float | None = None
+) -> Iterator[dict[str, Any]]:
     """History entries containing ``needle``, newest month first."""
     try:
         files = sorted(history_dir(config).glob("*.jsonl"), reverse=True)
@@ -549,6 +552,9 @@ def _lines(config: Config, needle: bytes) -> Iterator[dict[str, Any]]:
             continue
         with handle:
             for raw in handle:
+                if until is not None and time.monotonic() >= until:
+                    # Do not publish a partial project in the outcome cache.
+                    raise TimeoutError("archived history lookup cut short")
                 if needle in raw and (entry := _json(raw)) is not None:
                     yield entry
 
@@ -562,7 +568,7 @@ def archived(config: Config, job_id: str) -> dict[str, Any] | None:
 
 
 def archived_outcomes(
-    config: Config, project: str
+    config: Config, project: str, *, until: float | None = None
 ) -> dict[tuple[str, int], tuple[bytes, float | None]]:
     """A project's archived duration samples: per job and attempt the raw
     outcome record and the duration between allocation and outcome write."""
@@ -579,7 +585,7 @@ def archived_outcomes(
         return cached[1]
     needle = b'"project_id":' + json.dumps(project).encode()
     found: dict[tuple[str, int], tuple[bytes, float | None]] = {}
-    for entry in _lines(config, needle):
+    for entry in _lines(config, needle, until=until):
         for attempt in entry.get("attempts", ()):
             raw = attempt.get("outcome_raw")
             if not isinstance(raw, str):

@@ -389,7 +389,8 @@ input. At submission AgentCTL resolves the host configuration symlink and
 saves its target in `AGENTCTL_CONFIG`. The queued runner reads that configuration
 once for admission, scratch placement and systemd slice selection. A system
 switch during the wait leaves the job and its retries on the submitting
-generation. A fresh submission uses the new generation.
+generation. Nested submissions inherit that configuration. A fresh
+top-level submission uses the new generation.
 The stored `PATH` is cut to the entries that provide `agentctl-run` or
 `sh`, because pueue rewrites its whole state file, with every retained row,
 when a job is added, starts and ends. Status reads do not write it. Launch summaries and `job get` show the retained `descriptor_path`,
@@ -934,7 +935,10 @@ finished wait returned.
 the profile of an unusually slow success, the retry of a job stopped for
 memory, or, from `wait`, `job get` for a job that has not started. Unusually
 slow is above p90, 1.5 times the median and the median plus a minute, over
-the newest 60 successes. Fewer than five, or a p90 above four medians, is no
+the newest 60 successes. After 250 ms the advisory lookup stops between
+records, including archived receipts, and omits incomplete comparisons. An in-flight
+disk read can take longer. Explicit history and scheduling queries still use
+their full samples. Fewer than five, or a p90 above four medians, is no
 baseline. A normal success prints nothing more, and JSON output has no hint.
 
 `history` imports the newest local jobs first. `profile`, `trend` and `eta` do
