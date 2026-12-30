@@ -39,9 +39,9 @@ let
       onCalendar = "*-*-* 00,06,12,18:30:00";
       persistent = false;
     };
-    # Weekly, an hour after a backup, while its cut is still kept.
+    # Monthly, an hour after a backup, while its cut is still kept.
     checkTimer = {
-      onCalendar = "Wed *-*-* 07:30:00";
+      onCalendar = "*-*-08 07:30:00";
       persistent = true;
     };
     backupStale = 30 * 3600;
@@ -57,7 +57,7 @@ let
       persistent = true;
     };
     checkTimer = {
-      onCalendar = "Sat *-*-* 14:30:00";
+      onCalendar = "*-*-01 14:30:00";
       persistent = true;
     };
     backupStale = 54 * 3600;
@@ -163,8 +163,8 @@ let
   unitsOf = target: {
     sinnix.runtime.units = lib.listToAttrs [
       (surface target "backup" "polylogue-backup.json" target.backupStale)
-      # Weekly, so one late run is not stale.
-      (surface target "restore-check" "polylogue-restore-check.json" (8 * 86400))
+      # Allow a 31-day month and four days of grace.
+      (surface target "restore-check" "polylogue-restore-check.json" (35 * 86400))
     ];
     # Creating the repository is a deliberate act, so a missing mount or a
     # wrong path fails the backup instead of starting a new series.
@@ -333,7 +333,7 @@ in
           # btrbk cuts the archive at 00, 06, 12 and 18 and starts this
           # backup when the cut succeeds, including the persistent catch-up
           # cut at boot, so a catch-up never backs up only the previous cut.
-          # Each run backs up every cut newer than the last verified one;
+          # Each run backs up every cut newer than the last recorded one;
           # the :30 timer retries a run that failed.
           {
             systemd.services.btrbk-development.unitConfig.OnSuccess = [ "polylogue-restic-backup.service" ];

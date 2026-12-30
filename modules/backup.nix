@@ -397,6 +397,7 @@ let
     record: name: path: maxAgeSeconds:
     receipt name path maxAgeSeconds // { inherit record; };
   weekly = 8 * 86400;
+  monthly = 35 * 86400;
   # `memberRoot`: the directory the archive's member paths are relative to,
   # the snapshot root for a drained source and / for a direct archive.
   borgCopy =
@@ -475,7 +476,7 @@ let
       checks = lib.optional config.sinnix.backup.restic.enable (
         restoreCheck "restic" "restic polylogue restore check"
           "${config.sinnix.backup.restic.root}/polylogue-restore-check.json"
-          weekly
+          monthly
       );
     };
   }
@@ -490,7 +491,7 @@ let
       checks = [
         (restoreCheck "restic" "restic sinex restore check"
           "${config.services.sinex.backup.artifactDir}/latest-restore-check.json"
-          weekly
+          monthly
         )
       ];
     };
@@ -871,13 +872,13 @@ let
         repositories =
           let
             budgets = {
-              persist = 1800;
-              realm = 7200;
-              sinex-blobs = 1800;
-              # Small repositories: one bounded pass covers them.
-              polylogue-state = 600;
-              live-small = 600;
-              root-snapshots = 300;
+              # One hour total. Each repository resumes from its own cursor.
+              persist = 600;
+              realm = 1800;
+              sinex-blobs = 600;
+              polylogue-state = 240;
+              live-small = 240;
+              root-snapshots = 120;
             };
             first = [
               "persist"

@@ -14,7 +14,7 @@
 #
 # Sinex's own sinex-backup.service prepares its backup and archives it into
 # two restic repositories (main, keys) under sinnix.backup.restic.root, four
-# times a day, and its restore check runs weekly. modules/backup-restic.nix
+# times a day, and its restore check runs monthly. modules/backup-restic.nix
 # owns that directory.
 #
 # Sinex's module sets restartIfChanged on sinexd and sinex-nats, so an
@@ -248,7 +248,7 @@ in
     }
     # A receipt not rewritten within its budget means the job stopped
     # running. latest-complete.json is a link replaced when a pair completes;
-    # the sweep reads the link's own time. The restore check runs weekly, so
+    # the sweep reads the link's own time. The restore check runs monthly, so
     # one late run is not stale.
     // lib.genAttrs backupUnits (
       name:
@@ -261,7 +261,7 @@ in
             };
             sinex-backup-restore-check = {
               file = "latest-restore-check.json";
-              staleAfterSeconds = 8 * 86400;
+              staleAfterSeconds = 35 * 86400;
             };
           }
           .${name} or null;
@@ -341,7 +341,7 @@ in
         };
       }
       // lib.optionalAttrs (name == "sinex-backup-restore-check") {
-        startAt = "Thu *-*-* 07:30:00";
+        startAt = "*-*-15 07:30:00";
         after = [
           "restic-layout.service"
           "sinex-backup.service"
@@ -363,7 +363,7 @@ in
       }
     );
     # A run missed while the machine was off starts at the next boot. The
-    # restore check runs weekly between backups, after any backup queued with
+    # restore check runs monthly between backups, after any backup queued with
     # it: restic's check in the backup takes the repository's exclusive lock.
     systemd.timers =
       cutJobs

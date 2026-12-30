@@ -224,7 +224,9 @@ def test_integrity_check_records_completion_then_releases_the_lock(integrity):
     assert record["operation_kind"] == "integrity_check"
     assert record["run_id"] == "fixture-invocation"
     assert record["expected_jobs"] == config.jobs["integrity"]["expected_jobs"]
-    assert record["deadline_epoch"] == record["start_epoch"] + 3 * 3600
+    assert record["deadline_epoch"] - record["start_epoch"] == sum(
+        entry["seconds"] for entry in config.jobs["integrity"]["repositories"]
+    )
     assert record["state"] == "completed"
     checks = [
         command for command in host.commands() if command[:2] == ["borg", "check"]

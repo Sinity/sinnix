@@ -19,8 +19,6 @@ from .borg import BorgLock, borg_environment, run_borg
 from .config import BackupConfig
 from .jobs import STATE_GROUP, take_or_skip
 
-# Each weekly pass ends three hours after it starts, before the next archive window.
-INTEGRITY_SECONDS = 3 * 3600
 # The mode sinnix-borg-check also records for a pass over segments only.
 PARTIAL_CHECK = "repository_partial"
 DOLT_DATABASE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -80,7 +78,7 @@ def check_repositories(config: BackupConfig) -> int:
     try:
         run_id = os.environ.get("INVOCATION_ID") or f"borg-check-{int(time.time())}"
         start = int(time.time())
-        deadline = start + INTEGRITY_SECONDS
+        deadline = start + sum(entry["seconds"] for entry in settings["repositories"])
         log = Path(settings["log"])
         markers.make_directory(log.parent, 0o755)
 

@@ -240,11 +240,11 @@ description = "Run Sinex's backup now: prepare at a new hold, snapshot main and 
 exec = ["sudo", "-n", "systemctl", "start", "sinex-backup.service"]
 
 [operations.backup_restore_check_polylogue]
-description = "Restore Polylogue's newest restic snapshot to scratch and compare it with its btrbk cut: bytes, archive identity, commit numbers, segment lengths, quick_check"
+description = "Full production restore and offline verification (hundreds of GiB of I/O). Reuse the monthly receipt unless a specific recovery decision needs a new drill."
 exec = ["sudo", "-n", "systemctl", "start", "polylogue-restic-restore-check.service"]
 
 [operations.backup_restore_database_check_sinex]
-description = "Verify the Sinex archive pair and restore its database in isolation to check the commit position"
+description = "Full production Sinex restore in isolation (hundreds of GiB of I/O). Reuse the monthly receipt unless a specific recovery decision needs a new drill."
 exec = ["sudo", "-n", "systemctl", "start", "sinex-backup-restore-check.service"]
 
 [operations.backup_maintenance]

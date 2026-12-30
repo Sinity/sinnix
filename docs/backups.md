@@ -77,7 +77,7 @@ requires it: systemd-tmpfiles refuses root- or `sinex`-owned paths below
 
 All three use one password, the agenix secret `restic-password`; Polylogue's
 job and Sinex's units receive it as a systemd credential. Sinex's backup and
-both weekly restore checks have persistent timers, so a run missed while the
+the monthly restore checks have persistent timers, so a run missed while the
 machine was off starts at boot. The Polylogue backup starts when
 `btrbk-development.service` succeeds, which includes that unit's persistent
 catch-up cut at boot, so the catch-up backs up the new cut rather than only
@@ -86,14 +86,14 @@ the previous one; its :30 timer retries a run that failed. The backups run as or
 best-effort I/O); nothing lowers them, and on the NVMe drives, which have no
 I/O scheduler, an idle I/O class would not be enforced anyway
 (`docs/resource-control.md`, "CPU and I/O"). Their interference is bounded by
-running every six hours, not by scheduling class. A Sinex run takes four to five minutes and reads about 33 GB; a
-Polylogue run takes two to three minutes and reads the whole archive (about
-100 GB) back from the repository to check its packs.
+running every six hours, not by scheduling class. Sinex reads back the prepared pair before releasing its hold.
+Polylogue checks snapshot structure on every backup and exercises full
+recovery separately, once a month per repository.
 
 **Freshness.** The health sweep alerts, like a failed unit, when a receipt
 is not rewritten in time: `polylogue-backup.json` and Sinex's
 `latest-complete.json` after 30 hours, the two restore-check receipts after
-eight days. A job that stops running is noticed as well as one that fails.
+35 days. A job that stops running is noticed as well as one that fails.
 The sweep reads only each file's time: Sinex's artifact directory carries an
 execute-only ACL entry for the operator, and `latest-complete.json` is a link
 into a private run directory, so the sweep takes the link's own time.
@@ -131,15 +131,16 @@ are not read again. `-shm` files are left out. The index and staging scratch
 are siblings of `archive/`, outside the cut, and are rebuilt from it. restic
 chunks every file by content (about 1 MiB chunks, zstd compression), so a
 grown segment adds its new bytes and a changed database the chunks around its
-changed pages. The job checks all new snapshot IDs together, reading each
-pack they use once, including packs only an intermediate cut needs. It keeps
-all the cuts locked until the check finishes. If the run fails, the previous
-receipt stands and the next run replaces the unverified snapshots for the
-pending cuts. Only after a successful check does it publish the newest
-snapshot’s receipt, `/realm/backup/restic/polylogue-backup.json`: the
-snapshot, the cut, the parent, restic's counts of new, changed and unchanged
-files, the bytes added, the duration, the number of snapshots and the
-repository size. The units run with `TZ=UTC`, so snapshot times compare as
+changed pages. The job checks each new snapshot ID against its cut and runs
+`restic check` once for the batch while the cuts stay locked. This checks
+indexes, trees and pack presence without rereading file contents. A missing
+pack can fail this check. Corruption inside an intact pack can go unnoticed
+until that data is read. A restore tests the newest recorded snapshot only.
+If the run fails, the previous receipt stands and the next run replaces
+unfinished snapshots. The newest successful snapshot's receipt at
+`/realm/backup/restic/polylogue-backup.json` includes the cut, parent,
+file counts, bytes added, duration, snapshot count, repository size and
+`verification: "structure"`. The units run with `TZ=UTC`, so snapshot times compare as
 strings.
 
 **Second repository.** `sinnix.backup.restic.second` keeps Polylogue's archive
@@ -163,7 +164,10 @@ added about 1.2 GB a day and Sinex about 1 GB per daily run. Removing old
 recovery points is a deliberate act: `restic forget <id>` followed by
 `restic prune`; a retention policy is the operator's decision.
 
-**First run** after an activation that adds these units:
+**First run on a new repository.** For routine deployments use the existing
+receipts and the small restore fixture in `backup-restic-polylogue`. A full
+production restore can read hundreds of GiB. Repeat one outside the schedule
+when requested or when a recovery decision depends on new evidence.
 
 ```sh
 sudo systemctl start sinex-backup-init.service polylogue-restic-init.service
@@ -177,7 +181,7 @@ The two init units create the repositories once and do nothing when they
 exist; nothing else creates a repository, so a missing mount or a wrong path
 fails the backup instead of starting an empty series elsewhere.
 
-**Restore checks.** Each runs weekly on its own timer, ordered after a backup
+**Restore checks.** Each runs monthly on its own timer, ordered after a backup
 queued with it (the backup's `restic check` takes the repository's exclusive
 lock), is one declared operation, and writes a receipt.
 
@@ -189,18 +193,16 @@ lock), is one declared operation, and writes a receipt.
   manifests to be identical and name that hold, and checks every manifest
   file by length and BLAKE3. It then restores the database in a private
   PostgreSQL cluster and compares the restored commit position with the
-  manifest before publishing the receipt. Thursday 07:30. Receipt:
+  manifest before publishing the receipt. 15th at 07:30. Receipt:
   `/var/lib/sinex-current/daemon/backups/latest-restore-check.json`.
 - `backup_restore_check_polylogue` (`polylogue-restic-restore-check.service`)
-  restores the newest snapshot into `/realm/tmp/restic-restore-check/` and
+  restores the newest recorded snapshot to private SSD scratch and
   compares every file and BLAKE3 hash with the pinned btrbk cut. The
   selected Polylogue runs `dev verify HOME --json` on the stopped copy.
   A nonzero exit, missing answer, problems or incomplete recovery fail
-  the check. The first compatible Polylogue is the release containing
-  6adfe68e7b (the offline verifier and `recovery.complete`). Keep the
-  earlier restore unit until that release and its archive layout are in
-  place. Snapshot creation and repository readback work across the switch
-  without Polylogue. Wednesday 07:30. Receipt:
+  the check. The primary runs on the 8th at 07:30 and the second repository
+  on the 1st at 14:30. Each writes a receipt in its own directory. Primary
+  receipt at
   `/realm/backup/restic/polylogue-restore-check.json`. The cut must still
   exist (btrbk keeps eight, two days); otherwise run the backup first.
 
@@ -675,7 +677,8 @@ the new policy.
 For a Realm snapshot, a closed capture under the activity root can be left
 out only when the current Sinex backup and restore check identify the same
 hold and both archive snapshots. All required producers must be present.
-The restore check must be within its weekly budget and bind the SHA-256 of
+The restore evidence must be at most eight days old even with monthly drills
+and bind the SHA-256 of
 `capture-files.jsonl`. Each row names a Realm-relative path, byte length,
 BLAKE3 digest and explicit closure state. The backup reads the immutable
 snapshot without following links and compares the complete file before
@@ -840,9 +843,9 @@ the comparison. This checks a tree copy, not a Borg archive.
 
 | Check                    | Unit                              | When                                         | What it shows                                                                                                                                                        |
 | ------------------------ | --------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Polylogue restic restore | `polylogue-restic-restore-check`  | Wednesday 07:30                              | the newest snapshot restores to the same bytes as its cut; Polylogue verifies the stopped archive                                                                    |
-| Sinex restic restore     | `sinex-backup-restore-check`      | Thursday 07:30                               | the newest pair restores and every manifest file matches by length and BLAKE3                                                                                        |
-| restic receipt freshness | health sweep                      | every minute                                 | backup receipts younger than 30 hours, restore-check receipts younger than eight days                                                                                |
+| Polylogue restic restore | `polylogue-restic-restore-check`  | 8th at 07:30, second copy 1st at 14:30       | the newest snapshot restores to the same bytes as its cut; Polylogue verifies the stopped archive                                                                    |
+| Sinex restic restore     | `sinex-backup-restore-check`      | 15th at 07:30                                | the newest pair restores and every manifest file matches by length and BLAKE3                                                                                        |
+| restic receipt freshness | health sweep                      | every minute                                 | backup receipts younger than 30 hours, restore-check receipts younger than 35 days                                                                                   |
 | Sealed telemetry         | `machine-telemetry-seal`          | Sunday 04:30                                 | each sealed SQLite file passes a structural check once                                                                                                               |
 | Repository integrity     | `borgbackup-verify`               | paused with archives; Sunday 13:00 when on   | Borg's segment CRCs, advanced in time-limited partial passes                                                                                                         |
 | `/realm` coverage sample | `borgbackup-coverage-audit-realm` | paused with archives                         | all paths and metadata match, plus up to 128 files / 1 GiB of contents compared                                                                                      |
@@ -856,28 +859,17 @@ The coverage sample checks only the newest archive, so files that exist only
 in older archives are covered by the repository check, not by a content
 comparison.
 
-The weekly repository checker covers every declared repository, each with
-its own partial-check budget (`jobs.integrity.repositories` in
-`modules/backup.nix`; a repository without a budget fails evaluation): realm
-7,200 seconds, persist and Sinex blobs 1,800 each, `polylogue-state`
-and `live-small` 600 each and the finished `root-snapshots` 300, all within
-the 4h30m service deadline. A failing repository does not stop the others;
-the integrity record lists each repository's result and elapsed time, and
-any failure fails the run. Each pass is also appended to the check log, where
-`sinnix-backup integrity-status` finds every repository's last successful one.
-The health sweep asks it every minute and alerts after three weeks without a
-success; a skipped or failed run does not count. Checks resume Borg's
-saved segment cursor and verify segment CRCs. They do not cryptographically
-verify archive contents. The checker sets no I/O priority,
-weight or device bandwidth cap.
+Borg gets one hour of partial CRC checks per Sunday. Realm gets 30 minutes,
+persist and Sinex blobs 10 minutes each, Polylogue state and live-small four
+minutes each and root snapshots two minutes. The 90-minute service timeout
+allows overhead. The job sums the declared budgets for the progress record.
+Each repository resumes from its saved cursor, so a full sweep takes more
+weeks at this lower rate. The unit limits bandwidth on the repository drives.
 
-Keep the weekly window. The 20 December 2026 scheduled run finished at
-16:31, ahead of the 18:00 snapshot. Between the saved Realm cursor and
-the new one, 2,676 of the 8,706 surviving segments fell in the checked
-range, or 1.37 of 4.07 TB. At that rate a pass takes about 3.25 weeks by
-segment count and three weeks by bytes. Allow four Sunday runs. Segment
-numbers have gaps and compaction changes the population, so this estimates
-coverage without promising a deadline for any particular segment.
+A failing repository does not stop the others. Each result and elapsed time
+is recorded and any failure fails the run. The health sweep alerts after
+three weeks without a successful pass for a repository. A skipped or failed
+run does not count.
 
 These CRC checks restore no files. The separate Realm coverage audit
 compares the full path and metadata inventory and samples file contents.
@@ -886,7 +878,7 @@ Each snapshot still needs its own archive verification and receipt.
 Borg archive, maintenance and restore-check commands use a stable
 `BORG_HOST_ID` built from the hostname and machine ID. Borg recognizes and
 removes abandoned locks from that identity. The weekly check's systemd
-`TimeoutStartSec=4h30m` ends overrunning checks and records a unit failure.
+`TimeoutStartSec=90min` ends overrunning checks and records a unit failure.
 
 The Beads restore check shares the Borg lock with archive jobs, maintenance,
 independent coverage checks and manual commands. It keeps its three-hour lock

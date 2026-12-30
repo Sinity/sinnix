@@ -342,7 +342,7 @@ in
   (mkBackupJob "borgbackup-verify" {
     description = "Borg repository integrity checks with bounded partial passes";
     # Checks, partial checks and overhead end before the 18:00 archive window.
-    serviceConfig = timeouts "4h30m" // {
+    serviceConfig = timeouts "90min" // {
       # It reads whole repositories and would starve other programs. The
       # mounts are named because drive names can swap at a boot.
       IOReadBandwidthMax = repositoryBandwidth;

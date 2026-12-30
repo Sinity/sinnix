@@ -125,6 +125,9 @@ state in notes, wrappers or registries.
   checker or green run already established, or take measurements that would
   change nothing. End a check that holds up other work once its answer is
   clear. A settled hand proof goes to Lean, not to referees.
+- Use fixtures for restore tests and scheduled receipts for backup status.
+  Repeat a full production restore only on request or when a concrete
+  recovery decision depends on evidence the last drill cannot provide.
 - Optimize development feedback for expected value. Some missed failures
   are acceptable. Combine selections across workers on warm checkouts,
   reuse nearby passes as estimates, and skip redundant checks after minor

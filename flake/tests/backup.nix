@@ -429,19 +429,20 @@ assert lib.assertMsg (
               + spanSeconds verify.serviceConfig.TimeoutStartSec <= 18 * 3600
             && lib.hasInfix "18" timers.btrbk-realm.timerConfig.OnCalendar
             && runsCommand "borgbackup-verify" "check-repositories"
+            && lib.foldl' (sum: entry: sum + entry.seconds) 0 backup.jobs.integrity.repositories == 3600
             &&
               lib.take 3 backup.jobs.integrity.repositories == [
                 {
                   repository = "persist";
-                  seconds = 1800;
+                  seconds = 600;
                 }
                 {
                   repository = "realm";
-                  seconds = 7200;
+                  seconds = 1800;
                 }
                 {
                   repository = "sinex-blobs";
-                  seconds = 1800;
+                  seconds = 600;
                 }
               ]
             # Every declared repository, preserved or not, has a weekly pass.
@@ -722,7 +723,7 @@ assert lib.assertMsg (
           builtins.elem "recovery" policy.acquisitions.realm
           && policy.jobs.nested_boundaries.realm.covered ? "archive/rescued"
           && lib.hasInfix "subvolume archive/rescued" btrbk
-          && lib.hasInfix "group recovery realm" btrbk
+          && lib.hasInfix "group recovery snapshots-realm" btrbk
           && source.repository == "realm"
           &&
             source.coverage.borg_excludes == [
@@ -880,6 +881,7 @@ assert lib.assertMsg (
           machine.succeed("RESTIC_PASSWORD_FILE=/etc/restic-fixture/password restic --repo=/backup/polylogue init")
           cut("20260101T000000+0000")
           first = json.loads(job("snapshot"))
+          assert first["verification"] == "structure", first
           assert first["cut"] == "polylogue-archive.20260101T000000+0000" and first["parent"] is None, first
           assert first["files_new"] >= 7 and first["snapshots"] == 1, first
 
@@ -941,7 +943,7 @@ assert lib.assertMsg (
           assert last["cut"] == "polylogue-archive.20260101T180000+0000" and last["snapshots"] == 4, last
 
           def raw_snapshot(name):
-              # A snapshot written without the job's read-back: what an
+              # A snapshot written without the job's structural check: what an
               # interrupted run or restic's partial-snapshot exit 3 leaves.
               machine.succeed(
                   f"cd /mnt/k/.btrfs/polylogue-archive/polylogue-archive.{name} && "

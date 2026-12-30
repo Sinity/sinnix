@@ -5,15 +5,14 @@
 #
 # polylogue-restic-backup snapshot        back up each cut newer than the last one
 #                                         backed up, oldest first
-# polylogue-restic-backup restore-check   restore the newest verified snapshot to
+# polylogue-restic-backup restore-check   restore the newest recorded snapshot to
 #                                         scratch and compare it with its cut
 #
-# A snapshot counts as backed up only once the job has read it back and
+# A snapshot counts as backed up only once the job has checked its structure and
 # published its receipt. restic can leave a snapshot of the files it could
 # read (exit 3), and a run can stop between creating a snapshot and checking
 # it; such a snapshot carries its cut tag but no receipt. The receipt names
-# the newest verified snapshot, and cuts are backed up oldest first, so every
-# cut up to the receipt's is verified and every later snapshot is not.
+# the newest completed snapshot. Later snapshots have no such guarantee.
 #
 # modules/backup-restic.nix runs both as root units and sets:
 #   RESTIC_REPOSITORY   the local restic repository
@@ -63,7 +62,7 @@ pin_cut() {
 }
 
 # The snapshot the receipt names, if the repository still holds it.
-verified_snapshot() {
+recorded_snapshot() {
   local receipt="$RECEIPT_DIRECTORY/polylogue-backup.json" id
   [[ -e "$receipt" ]] || return 0
   id=$(jq -er .snapshot "$receipt")
@@ -95,10 +94,10 @@ snapshot)
     exit 1
   fi
   restic snapshots --json >"$RUNTIME_DIRECTORY/before.json"
-  # Every cut newer than the newest verified one, oldest first, each with
+  # Every cut newer than the newest recorded one, oldest first, each with
   # the preceding snapshot as parent. A cut older than the newest
-  # verified one stays out.
-  previous=$(verified_snapshot "$RUNTIME_DIRECTORY/before.json")
+  # recorded one stays out.
+  previous=$(recorded_snapshot "$RUNTIME_DIRECTORY/before.json")
   done_cut=$(jq -r --arg id "$previous" ".[] | select(.id == \$id) | $cut_of" "$RUNTIME_DIRECTORY/before.json")
   pending=()
   for cut in "${cuts[@]}"; do
@@ -109,7 +108,7 @@ snapshot)
     echo "$(basename -- "$newest") is already backed up" >&2
     exit 0
   fi
-  # Keep the cut locks until the whole batch has passed read-back.
+  # Keep the cut locks until the whole batch has passed the structural check.
   ids=()
   for cut in "${pending[@]}"; do
     name=$(basename -- "$cut")
@@ -123,7 +122,7 @@ snapshot)
         exit 1
       fi
     fi
-    # An unverified snapshot of this cut may lack files; drop it so the one
+    # An unrecorded snapshot of this cut may lack files; drop it so the one
     # taken now is the cut's only snapshot. Its data stays until a prune.
     mapfile -t stale < <(jq -r --arg cut "$name" ".[] | select(($cut_of) == \$cut) | .id" "$RUNTIME_DIRECTORY/before.json")
     ((${#stale[@]} == 0)) || restic forget "${stale[@]}" >&2
@@ -144,15 +143,15 @@ snapshot)
     previous=$id
   done
 
-  # Verify every cut, including data overwritten before the newest one.
-  # A single check reads each pack shared by these snapshots only once.
+  # Match every cut to its snapshot. Check indexes, trees and pack presence
+  # together. Only the restore drill needs to read back the file contents.
   restic snapshots --json >"$RUNTIME_DIRECTORY/list.json"
   for i in "${!ids[@]}"; do
     name=$(basename -- "${pending[i]}")
     jq -e --arg cut "$name" --arg id "${ids[i]}" \
       "[.[] | select(($cut_of) == \$cut)] | length == 1 and .[0].id == \$id" "$RUNTIME_DIRECTORY/list.json" >/dev/null
   done
-  restic check --read-data "${ids[@]}" >&2
+  restic check "${ids[@]}" >&2
   # The receipt still describes the newest snapshot and its direct parent.
   repository_bytes=$(du -sb -- "$RESTIC_REPOSITORY" | cut -f1)
   jq --arg cut "$name" --arg parent "$parent_id" --argjson repository_bytes "$repository_bytes" \
@@ -162,7 +161,7 @@ snapshot)
       seconds: .total_duration, files: .total_files_processed, bytes: .total_bytes_processed,
       files_new: .files_new, files_changed: .files_changed, files_unmodified: .files_unmodified,
       data_added: .data_added, data_added_packed: .data_added_packed,
-      snapshots: ($list[0] | length), repository_bytes: $repository_bytes}' \
+      snapshots: ($list[0] | length), repository_bytes: $repository_bytes, verification: "structure"}' \
     "$RUNTIME_DIRECTORY/summary.json" |
     publish "$RECEIPT_DIRECTORY/polylogue-backup.json"
   cat "$RECEIPT_DIRECTORY/polylogue-backup.json"
@@ -178,9 +177,9 @@ restore-check)
   trap 'rm -rf -- "$work"' EXIT
   check="$work/archive"
   restic snapshots --json >"$work/snapshots.json"
-  id=$(verified_snapshot "$work/snapshots.json")
+  id=$(recorded_snapshot "$work/snapshots.json")
   [[ -n "$id" ]] || {
-    echo "no verified snapshot of the archive; run the backup first" >&2
+    echo "no recorded snapshot of the archive; run the backup first" >&2
     exit 1
   }
   name=$(jq -er --arg id "$id" ".[] | select(.id == \$id) | $cut_of" "$work/snapshots.json")
