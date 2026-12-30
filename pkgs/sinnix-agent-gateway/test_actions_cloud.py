@@ -114,17 +114,17 @@ def test_unreadable_receipts_are_named_and_never_read_as_absent(server):
     path = server.receipts / f"cloud-{9:032x}.json"
     path.write_text("{")
     assert str(path) in ok(server, "cloud.list", {})["unreadable"][0]
-    context = ok(server, "context.compose", overview())
+    context = ok(server, "projects.context", overview())
     (part,) = [one for one in context["components"] if one["name"] == "hosted"]
     assert (part["status"], part["coverage"]["complete"]) == ("degraded", False)
 
 
 def overview():
-    return {"intent": "project.overview", "project": {"project": "fixture"}}
+    return {"intent": "project.overview", "target": {"project": "fixture"}}
 
 
 def test_a_project_overview_shows_hosted_work_beside_jobs_and_owners(server):
-    context = ok(server, "context.compose", overview())
+    context = ok(server, "projects.context", overview())
     (part,) = [one for one in context["components"] if one["name"] == "hosted"]
     assert part["status"] == "available"
     assert [row["session_id"] for row in part["data"]["sessions"]] == [SESSION, THREAD]
@@ -137,7 +137,7 @@ def test_a_project_overview_shows_hosted_work_beside_jobs_and_owners(server):
         "mark": cloud_state.mark(row),
     }
     path.write_text(json.dumps(record))
-    context = ok(server, "context.compose", overview())
+    context = ok(server, "projects.context", overview())
     (part,) = [one for one in context["components"] if one["name"] == "hosted"]
     assert [row["session_id"] for row in part["data"]["sessions"]] == [SESSION]
     assert part["data"]["counts"]["settled"] == 1

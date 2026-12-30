@@ -399,7 +399,11 @@ def test_only_an_interrupted_launch_asks_the_owner(
     confirmed = recover(server, "operations.run")
     assert confirmed["state"] == "confirmed" and confirmed["response"] == reply
     assert confirmed["launch_evidence"] is None and confirmed["job"] is None
-    assert confirmed["next_actions"] == ["audit.receipt"]
+    assert (
+        confirmed["receipt_ref"]
+        == f"sinnix://receipts/{reply['receipt']['receipt_id']}"
+    )
+    assert confirmed["next_actions"] == []
     # An unclaimed key stays unknown and reveals nothing about the owner.
     unknown = recover(server, "shell.run")
     assert unknown["state"] == "unknown" and unknown["launch_evidence"] is None
