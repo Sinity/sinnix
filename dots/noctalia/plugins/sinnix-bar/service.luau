@@ -42,10 +42,11 @@ end
 noctalia.setUpdateInterval(5000)
 pollScratchpads()
 
-local reading = false
+local reading, again = false, false
 local ticks = 0
 local function refresh()
-  if reading then return end
+  -- A request during a read wants newer values than that read may have.
+  if reading then again = true return end
   reading = true
   ticks = 0
   local function finish(result)
@@ -56,6 +57,10 @@ local function refresh()
       value.stale = true
     end
     noctalia.state.set("sinnix-bar.overview", value)
+    if again then
+      again = false
+      refresh()
+    end
   end
   if not noctalia.runAsync("sinnix-overview", finish, 6000) then
     finish({exitCode = 1})
@@ -92,6 +97,32 @@ local function billing()
   if not noctalia.runAsync("sinnix-allowance --billing", finish, 90000) then finish({exitCode = 1}) end
 end
 noctalia.state.watch("sinnix-bar.check-grants", billing)
+
+-- One look at the hosted sessions. It asks Codex and GitHub, so only its button
+-- starts it. It can outlast the minute that runAsync allows. The empty line
+-- comes after the command has ended, in whatever way.
+local looking = false
+noctalia.state.set("sinnix-bar.looking", false)
+noctalia.state.watch("sinnix-bar.look", function()
+  if looking then return end
+  looking = true
+  noctalia.state.set("sinnix-bar.looking", true)
+  local answer
+  local function finish(line)
+    if line ~= "" then
+      answer = noctalia.json.decode(line)
+      return
+    end
+    looking = false
+    if type(answer) ~= "table" or not answer.text then
+      answer = { text = "The look failed. agentctl cloud refresh shows why.", alert = true }
+    end
+    noctalia.state.set("sinnix-bar.looked", { text = answer.text, alert = answer.alert, time = os.date("%H:%M") })
+    noctalia.state.set("sinnix-bar.looking", false)
+    refresh()
+  end
+  if not noctalia.runStream("sinnix-desktop-session cloud --look; echo", finish) then finish("") end
+end)
 
 function update()
   if os.time() - lastCheck >= 900 then billing() end

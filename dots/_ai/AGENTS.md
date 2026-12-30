@@ -75,7 +75,8 @@ state in notes, wrappers or registries.
   Name standalone reports directly (for example, `storage.md`). Group
   companion files together. Keep temporary bulk in managed scratch.
 - For a campaign, agree on the outcomes, limits and acceptance with the
-  operator. For requested launches, inspect `agentctl ls`, then use
+  operator. Check `agentctl ls` and `agentctl cloud list` for current owners.
+  For local launches, use
   `agentctl start PROJECT NAME --brief 'outcome and limits'` from anywhere
   (see `orchestrate`). The strategy session can leave. Owners claim coherent
   work in Beads, coordinate overlapping changes directly and carry delivery

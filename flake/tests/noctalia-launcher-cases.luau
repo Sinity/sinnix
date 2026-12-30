@@ -103,6 +103,7 @@ elseif provider == "work" then
 elseif provider == "actions" then
   check(#actionRows("") == #ACTIONS, "empty query lists every action")
   check(#actionRows("agent browser") == 1, "word search")
+  check(actionRows("hosted claude")[1].id == "cloud", "hosted sessions have a page")
   for _, action in ACTIONS do
     check(not action.command:find("reboot") and not action.command:find("poweroff"), "actions stay reversible")
   end

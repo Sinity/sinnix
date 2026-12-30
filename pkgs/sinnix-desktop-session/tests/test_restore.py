@@ -483,6 +483,7 @@ def test_work_rechecks_terminal_owner_and_pins_attempt(tmp_path, monkeypatch):
 
     monkeypatch.setattr(session, "call", run)
     monkeypatch.setattr(session, "conversations", lambda: [])
+    monkeypatch.setattr(session, "hosted_destinations", lambda: [])
     row, missing = session.work_rows(tmp_path)
     assert row["title"] == "make"
     assert missing["title"] == "AgentCTL unavailable"

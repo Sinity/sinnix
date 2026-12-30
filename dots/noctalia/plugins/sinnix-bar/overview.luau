@@ -16,6 +16,12 @@ local function card(children)
   return ui.column({ gap = 7, padding = 12, radius = 14, fill = "surface_container" }, children)
 end
 
+-- The shell ignores the height of a scroll list, which then grows off the panel
+-- with its rows and cannot scroll. The column around it gives it one.
+local function scroll(key, height, gap, rows)
+  return ui.column({ height = height }, { ui.scroll({ key = key, flexGrow = 1, gap = gap }, rows) })
+end
+
 local function action(text, tooltip, command, variant)
   return ui.button({
     text = text, tooltip = tooltip, variant = variant or "outline", controlSize = "sm",
@@ -64,9 +70,11 @@ local function readGrants()
   noctalia.state.set("sinnix-bar.check-grants", not noctalia.state.get("sinnix-bar.check-grants"))
 end
 
-noctalia.state.watch("sinnix-bar.checking", function()
-  if open then render() end
-end)
+for _, key in ipairs({"sinnix-bar.checking", "sinnix-bar.looking"}) do
+  noctalia.state.watch(key, function()
+    if open then render() end
+  end)
+end
 
 local function attempt(provider)
   local result = (api.attempts or {})[provider]
@@ -101,10 +109,14 @@ local sources = {
 local page = nil
 local offset = 1
 local filter = ""
+-- The shell fills a field only when it creates it, so an emptied one is new.
+local field = 0
 local review = false
 local selected
+local level -- of the hosted sessions, or nil for all that are open
 local function selectPage(name, alertsOnly)
-  offset, filter, review = 1, "", alertsOnly == true
+  offset, filter, review, level = 1, "", alertsOnly == true, nil
+  field += 1
   page = name
   if name == "Quota" then readApi() end
   render()
@@ -180,7 +192,7 @@ local function details(name)
       label((data.stale and "Stale · " or "") .. (data.time or "Reading…"), data.stale and "error" or "on_surface_variant", 14),
       action("Full status", source.cmd, "kitty --hold " .. source.cmd, "primary"),
     }),
-    ui.scroll({ key = source.key, height = 285, gap = 9 }, rows),
+    scroll(source.key, 285, 9, rows),
   })
 end
 
@@ -214,7 +226,7 @@ local function frame(content)
       launcher("Work  /w", "w", "Super + W   ·   Find work and terminals"),
       ui.row({ gap = 6 }, {
         tab(nil, "Overview"), tab("Work", "Owners"), tab("Jobs", "Jobs"), tab("Runs", "Runs"),
-        tab("Quota", "Quota"), tab("Health", "Health"), tab("Links", "Links"),
+        tab("Cloud", "Cloud"), tab("Quota", "Quota"), tab("Health", "Health"), tab("Links", "Links"),
       }),
       label(data.stale and "STALE" or data.time or "No reading", data.stale and "error" or "on_surface_variant", 15),
       action("Refresh", "Update local readings", refresh),
@@ -223,12 +235,24 @@ local function frame(content)
   })
 end
 
-local function dispatch(row)
-  if data.stale or not row.id or row.id == "" then return end
+local function openWork(id)
   panel.close()
-  if not noctalia.runAsync({"sinnix-desktop-session", "work", row.id}) then
+  if not noctalia.runAsync({"sinnix-desktop-session", "work", id}) then
     noctalia.notifyError("Could not open work")
   end
+end
+
+local function dispatch(row)
+  if data.stale or not row.id or row.id == "" then return end
+  openWork(row.id)
+end
+
+local function matches(text)
+  text = text:lower()
+  for word in filter:lower():gmatch("%S+") do
+    if not text:find(word, 1, true) then return false end
+  end
+  return true
 end
 
 local function link(row, owner)
@@ -303,16 +327,12 @@ local function workPage(work)
   end
   local total = #items
   if filter ~= "" or review then
-    local matches = {}
+    local found = {}
     for _, row in ipairs(items) do
-      local text = table.concat({row.title, row.subtitle or "", row.state or "", row.waiting or ""}, " "):lower()
-      local include = not review or row.alert
-      for word in filter:lower():gmatch("%S+") do
-        if not text:find(word, 1, true) then include = false break end
-      end
-      if include then table.insert(matches, row) end
+      local text = table.concat({row.title, row.subtitle or "", row.state or "", row.waiting or ""}, " ")
+      if (not review or row.alert) and matches(text) then table.insert(found, row) end
     end
-    items = matches
+    items = found
   end
   local size = owners and 3 or 4
   local pages = math.max(1, math.ceil(#items / size))
@@ -355,7 +375,7 @@ local function workPage(work)
     local ready = unique and unique.id and unique.id ~= "" and not data.stale
     table.insert(rows, line({
       ui.input({
-        key = review and "find-review" or "find-" .. page, width = 560, focus = true, value = filter,
+        key = (review and "find-review" or "find-" .. page) .. field, width = 560, focus = true, value = filter,
         placeholder = owners and "Filter by owner, task or state" or "Filter by job, owner or phase",
         onChange = function(value)
           filter, offset = value, 1
@@ -433,7 +453,192 @@ local function runPage()
   if #rows == 0 then table.insert(rows, label(runs.rows and "No transient runs" or "Runs unavailable · Refresh to retry")) end
   return ui.column({gap = 12}, {
     label("Transient user services   ·   " .. (runs.running or "?") .. " running   ·   Exited runs have stopped", "primary", 17),
-    ui.scroll({key = "runs", height = 340, gap = 10}, rows),
+    scroll("runs", 390, 10, rows),
+  })
+end
+
+-- Hosted sessions, from receipts on this machine. Drawing them asks nobody, and
+-- their numbers never join those of local owners and jobs.
+local LEVELS = {
+  { id = "act", one = "needs you", many = "need you", color = "error" },
+  { id = "review", one = "to review", many = "to review", color = "primary" },
+  { id = "unknown", one = "unknown", many = "unknown", color = "on_surface" },
+  { id = "working", one = "working", many = "working", color = "primary" },
+  { id = "settled", one = "settled", many = "settled", color = "on_surface_variant" },
+}
+
+-- How many matches are drawn. The filters look at every row before this.
+local DRAWN = 40
+
+local function counted(kind, n)
+  return n .. " " .. (n == 1 and kind.one or kind.many)
+end
+
+-- A snapshot that began before a session was marked still shows the old level.
+local marked = {}
+local function settle()
+  local cloud = data.cloud or {}
+  for _, row in ipairs(cloud.rows or {}) do
+    if row.level ~= "settled" and marked[row.id] == row.mark then
+      cloud.counts[row.level] -= 1
+      cloud.counts.settled += 1
+      row.level = "settled"
+    end
+  end
+end
+
+local function markSeen(row)
+  local function done(result)
+    if result.exitCode == 0 then
+      marked[row.id] = row.mark
+      settle()
+    else
+      noctalia.notifyError("Not marked as seen", short(result.stderr or "AgentCTL did not start", 200))
+    end
+    refresh()
+    if open then render() end
+  end
+  local receipt = row.id:gsub("^cloud:", "")
+  if not noctalia.runAsync({"agentctl", "cloud", "ack", receipt, "--mark", row.mark}, done) then done({exitCode = 1}) end
+end
+
+local function hostedRow(row)
+  local color
+  for _, kind in ipairs(LEVELS) do
+    if kind.id == row.level then color = kind.color end
+  end
+  local buttons = {
+    action(row.open and "Open" or "Record", row.open or "What AgentCTL recorded", function() openWork(row.id) end),
+  }
+  if row.link then
+    table.insert(buttons, 1, action(row.link.label, row.link.url, {"sinnix-chrome", "--app=" .. row.link.url}))
+  end
+  if row.level ~= "settled" and row.level ~= "working" then
+    table.insert(buttons, action("Seen", "Hide it until something new is recorded", function() markSeen(row) end))
+  end
+  return ui.column({ key = row.id, gap = 4, padding = 12, radius = 14, fill = "surface_container" }, {
+    line({
+      ui.row({ gap = 12, align = "center" }, {
+        label(short(row.title, 40), color, 17),
+        label(row.provider .. " · " .. row.began, "on_surface_variant", 15),
+      }),
+      ui.row({ gap = 6 }, buttons),
+    }),
+    line({
+      ui.label({ text = row.text, color = "on_surface", fontSize = 16, maxWidth = 730, maxLines = 2 }),
+      label(row.age, "on_surface", 15),
+    }),
+    line({
+      ui.label({ text = row.facts, color = "on_surface_variant", fontSize = 14, maxWidth = row.log and 705 or 840, maxLines = 2 }),
+      -- A label cannot explain itself, so this is a button.
+      row.log and action("log " .. row.log.state, row.log.text .. "\nClick for the record.",
+        {"kitty", "--hold", "agentctl", "cloud", "show", (row.id:gsub("^cloud:", ""))}, "ghost"),
+    }),
+  })
+end
+
+local function cloudPage(cloud)
+  if not cloud.rows then return label("Hosted sessions unavailable · Refresh to retry") end
+  local kinds = {}
+  for _, kind in ipairs(LEVELS) do
+    local n, chosen = cloud.counts[kind.id] or 0, level == kind.id
+    if n > 0 or chosen then
+      table.insert(kinds, action(counted(kind, n), chosen and "Show every open session" or "Show only these", function()
+        level = if chosen then nil else kind.id
+        render()
+      end, chosen and "primary" or "outline"))
+    end
+  end
+  if #kinds == 0 then table.insert(kinds, label("No hosted sessions recorded", "primary", 17)) end
+  local looking, looked = noctalia.state.get("sinnix-bar.looking"), noctalia.state.get("sinnix-bar.looked")
+  local note = label("As recorded on this machine. Look now asks Codex and GitHub once and sends no message.", "on_surface_variant", 15)
+  if looking then
+    note = label("Asking Codex and GitHub. This can take two minutes.", "primary", 15)
+  elseif looked then
+    note = label("Look at " .. looked.time .. "   ·   " .. looked.text, looked.alert and "error" or "on_surface_variant", 15)
+  end
+  local rows, found, behind = {}, {}, {}
+  if cloud.unreadable > 0 then
+    table.insert(rows, label(cloud.unreadable .. " receipts cannot be read. agentctl cloud list names them.", "error", 16))
+  end
+  local function listed(id) return if level then id == level else id ~= "settled" end
+  for _, row in ipairs(cloud.rows) do
+    local log = row.log and "log " .. row.log.state or ""
+    if matches(table.concat({row.title, row.provider, row.text, row.facts, log}, " ")) then
+      if listed(row.level) then table.insert(found, row) end
+      if listed(row.level) and #found <= DRAWN then
+        table.insert(rows, hostedRow(row))
+      else
+        behind[row.level] = (behind[row.level] or 0) + 1
+      end
+    end
+  end
+  -- A limit or a filter may hide a match, but never without its number.
+  local scope, known, unread, hidden = 0, 0, 0, {}
+  for _, kind in ipairs(LEVELS) do
+    local n, all, left = behind[kind.id] or 0, cloud.counts[kind.id] or 0, cloud.omitted[kind.id] or 0
+    known += all
+    if listed(kind.id) then scope += all end
+    if filter ~= "" then unread += left elseif listed(kind.id) then n += left else n = 0 end
+    if n > 0 then table.insert(hidden, counted(kind, n)) end
+  end
+  if unread > 0 then table.insert(hidden, unread .. " not searched") end
+  if #found == 0 and (filter ~= "" or scope == 0) then
+    table.insert(rows, label(filter ~= "" and (#hidden > 0 and "No match in this list" or "No matches")
+      or level and "None left" or known > 0 and "Nothing is open"
+      or "Start one with agentctl cloud codex or claude, or add one with cloud adopt."))
+  end
+  local parts = {
+    line({
+      ui.row({ gap = 6 }, kinds),
+      action(looking and "Looking…" or "Look now", "Open Codex threads and read GitHub, once.\nNo message, no checkout.", function()
+        noctalia.state.set("sinnix-bar.look", true)
+      end, looking and "outline" or "primary"),
+    }),
+    note,
+    scroll("cloud", #hidden > 0 and 266 or 306, 8, rows),
+  }
+  if #hidden > 0 then
+    local list = {"kitty", "--hold", "agentctl", "cloud", "list", "--limit", "0"}
+    if level and filter == "" then
+      table.insert(list, "--level")
+      table.insert(list, level)
+    end
+    table.insert(parts, line({
+      label("Not shown here   ·   " .. table.concat(hidden, "   ·   "), "on_surface", 15),
+      action("Full list", table.concat(list, " ", 3), list),
+    }))
+  end
+  local unique = #found == 1 and found[1]
+  table.insert(parts, line({
+    ui.input({
+      key = "find-cloud" .. field, width = 560, focus = true, value = filter,
+      placeholder = "Filter by project, provider, branch or state",
+      onChange = function(value)
+        filter = value
+        render()
+      end,
+      onSubmit = function()
+        if unique then openWork(unique.id) end
+      end,
+    }),
+    label(unique and "Enter to open" or (#found .. " of " .. scope), "primary", 15),
+    action("Clear", "Reset filters", function() selectPage(page) end),
+  }))
+  return ui.column({ gap = 8 }, parts)
+end
+
+local function hostedLine(cloud)
+  local parts = {}
+  for _, kind in ipairs(LEVELS) do
+    local n = kind.id ~= "settled" and (cloud.counts or {})[kind.id] or 0
+    if n > 0 and #parts < 2 then table.insert(parts, counted(kind, n)) end
+  end
+  local text = not cloud.rows and "Hosted unavailable" or #parts > 0 and "Hosted  " .. table.concat(parts, " · ") or "No hosted session open"
+  local urgent = cloud.counts and cloud.counts.act > 0
+  return line({
+    label(text, (not cloud.rows or urgent) and "error" or "on_surface", 16),
+    tab("Cloud", "Cloud"),
   })
 end
 
@@ -487,7 +692,8 @@ local function home(work, usage)
         line({label(count, "on_surface", 19), alerts > 0 and action(alerts .. " to review", "Only owners needing attention", function()
           selectPage("Work", true)
         end, "primary") or tab("Work", "Owners")}),
-        ui.scroll({key = "preview", height = 252, gap = 10}, people),
+        scroll("preview", 232, 10, people),
+        hostedLine(data.cloud or {}),
       }),
       ui.column({width = 430, gap = 10}, {
         card(jobs),
@@ -500,6 +706,7 @@ end
 render = function()
   local work, usage = data.work or {}, data.usage or {}
   if page == "Runs" then panel.render(frame(runPage())) return end
+  if page == "Cloud" then panel.render(frame(cloudPage(data.cloud or {}))) return end
   if page == "Work" or page == "Jobs" or page == "Results" then panel.render(frame(workPage(work))) return end
   if page == "Tasks" then
     local rows = {action("Back to owners", nil, function() page = "Work" render() end)}
@@ -514,7 +721,7 @@ render = function()
       end
     end
     if not found then table.insert(rows, label("Owner no longer listed")) end
-    panel.render(frame(ui.scroll({key = selected, height = 390, gap = 14}, rows)))
+    panel.render(frame(scroll(selected, 424, 14, rows)))
     return
   end
   if page == "Links" then
@@ -535,7 +742,7 @@ render = function()
   if page == "Ask" then panel.render(finder()) return end
   if sources[page] then panel.render(details(page)) return end
   if page == "Health" then
-    panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
+    panel.render(frame(scroll(page, 424, 12, {
       resources(),
       label("Total RAM   " .. ((data.metrics or {}).MemTotal or "?") .. "     Root free   " .. ((data.metrics or {}).root or "?"), "on_surface", 16),
       card({statusRow("System", data.host)}),
@@ -545,7 +752,7 @@ render = function()
     return
   end
   if page ~= "Quota" then panel.render(frame(home(work, usage))) return end
-  panel.render(frame(ui.scroll({key = page, height = 390, gap = 12}, {
+  panel.render(frame(scroll(page, 424, 12, {
     card({
       line({
         label("Subscription remaining", "on_surface", 18),
@@ -591,11 +798,12 @@ readApi = function()
 end
 
 function onOpen(context)
-  offset, filter, review = 1, "", false
-  page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Runs" or context == "Quota" or context == "Health" or sources[context] then context else nil
+  offset, filter, review, level = 1, "", false, nil
+  page = if context == "Ask" or context == "Work" or context == "Jobs" or context == "Runs" or context == "Cloud" or context == "Quota" or context == "Health" or sources[context] then context else nil
   question, answer, request = "", {}, nil
   open = true
   data = noctalia.state.get("sinnix-bar.overview") or {}
+  settle()
   render()
   refresh()
   if page == "Quota" then readApi() end
@@ -608,5 +816,6 @@ end
 
 noctalia.state.watch("sinnix-bar.overview", function(value)
   data = value or {}
+  settle()
   if open then render() end
 end)

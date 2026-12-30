@@ -136,16 +136,23 @@ until noctalia msg panel-open sinity/sinnix-bar:overview >/dev/null 2>&1; do kil
                     None,
                     ["Blocked", "measurement", "Watch", "NVMe", "elapsed"],
                 ),
-                ("owners", (1700, 1380), ["24 owners", "Blocked", "Watch"]),
+                (
+                    "cloud",
+                    (1913, 1384),
+                    ["need you", "codex/parser", "Look now", "Seen", "log captured"],
+                ),
+                ("owners", (1638, 1384), ["24 owners", "Blocked", "Watch"]),
                 ("last", (2330, 1451), ["worker-23", "Watch"]),
-                ("runs", (1855, 1380), ["active/running", "active/exited", "Journal"]),
-                ("jobs", (1770, 1380), ["measurement", "capacity", "Logs"]),
+                ("runs", (1822, 1384), ["active/running", "active/exited", "Journal"]),
+                ("oldest", (1900, 1800, "scroll 6000 0"), ["sample-oldest"]),
+                ("jobs", (1736, 1384), ["measurement", "capacity", "Logs"]),
                 ("results", (2490, 1450), ["failed", "succeeded", "Logs"]),
             ]:
                 if point:
+                    x, y, *act = point
                     exchange(
                         p,
-                        f"swaymsg seat seat0 cursor set {point[0]} {point[1]} >/dev/null; wlrctl pointer click left",
+                        f"swaymsg seat seat0 cursor set {x} {y} >/dev/null; sleep .2; wlrctl pointer {act[0] if act else 'click left'}",
                     )
                 for _ in range(6):
                     exchange(p, "grim -g '1209,1311 1422x789' /out/panel.png")

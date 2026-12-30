@@ -8,6 +8,7 @@
 }@args:
 let
   userName = config.sinnix.user.name;
+  inherit (config.users.users.${userName}) home uid;
   scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
   inherit (config.sinnix.paths) taskStateRoot cargoCacheRoot;
   taskAuthorityParents = lib.unique (
@@ -238,6 +239,65 @@ mkServiceModule {
     description = "Project operations with a non-default queue role or the compile turn.";
   };
 
+  # The logs of hosted coding sessions (docs/hosted-work.md, "Logs"). The two
+  # directories of the delivery are declared here only: `agentctl cloud capture`
+  # fills them, and modules/services/polylogue.nix points Polylogue at them.
+  extraOptions.cloud =
+    let
+      path = lib.types.strMatching "/.*";
+      delivery =
+        name: description:
+        lib.mkOption {
+          type = path;
+          default = "${home}/.local/state/polylogue/cloud/${name}";
+          inherit description;
+        };
+      source =
+        description:
+        lib.mkOption {
+          type = lib.types.nullOr path;
+          default = null;
+          inherit description;
+        };
+    in
+    {
+      sessions = delivery "sessions" "Where the hosted-session/1 lines go, one file per session and store.";
+      snapshots = delivery "snapshots" ''
+        Where the logs themselves go. Each stays as it was delivered: a later one
+        never replaces it, and nothing here removes any.
+      '';
+      sources = {
+        claudeClones = lib.mkOption {
+          type = lib.types.listOf path;
+          default = [
+            "/run/user/${toString uid}"
+            config.environment.variables.AGENTCTL_NVME_SCRATCH_ROOT
+          ];
+          defaultText = lib.literalMD "the user's runtime directory and the scratch directory of AgentCTL jobs";
+          description = ''
+            Directories with clones in which somebody copied a hosted Claude
+            session. Of Claude's local history, only the conversations of clones
+            below these are examined, because the whole history is very large.
+          '';
+        };
+        submissions = source "Folder of confirmed submissions (agentctl-confirmed-submission/1) that were collected before.";
+        codexExports = source "Folder of threads that Codex exported as Markdown, as UUID/NANOSECONDS.md with its .meta.json.";
+        codexManifest = source "Manifest that names one typed history (codex-typed-history/1) for each Codex thread.";
+        codexTools = source "Folder with the undecoded tool records (codex-cloud-opaque-tools/1) of the histories in the manifest.";
+      };
+      # A capture reads local files only, unless one of these is on.
+      readers = {
+        codex.enable = lib.mkEnableOption ''
+          reading the full history of Codex threads from the provider. This uses the
+          login of the Codex client and the client's own library, whose backend is
+          not a documented interface'';
+        claude.enable = lib.mkEnableOption ''
+          copying hosted Claude sessions with `claude --teleport`. This starts the
+          signed-in client in a throwaway clone'';
+      };
+      capture.enable = lib.mkEnableOption "capturing the logs of hosted sessions every half hour";
+    };
+
   # No runtime surface: the queue is pueued (declared by the CLI feature,
   # outside agent.slice) and jobs run in the agent-ctl slice hierarchy; the
   # units here drive it.
@@ -247,6 +307,8 @@ mkServiceModule {
       roots = map (project: project.path) (
         lib.attrValues (lib.filterAttrs (_: project: project.agentctl) config.sinnix.projects.entries)
       );
+      claudeConfig =
+        config.home-manager.users.${userName}.home.sessionVariables.CLAUDE_CONFIG_DIR or null;
       configFile = pkgs.writeText "agentctl.json" (
         builtins.toJSON {
           project_roots = lib.throwIf (
@@ -306,6 +368,19 @@ mkServiceModule {
             ];
           };
           operations = cfg.operations;
+          # AgentCTL ignores a null, so that source or reader is not used.
+          cloud = {
+            inherit (cfg.cloud) sessions snapshots;
+            claude_projects = lib.mapNullable (directory: "${directory}/projects") claudeConfig;
+            claude_clones = cfg.cloud.sources.claudeClones;
+            inherit (cfg.cloud.sources) submissions;
+            codex_exports = cfg.cloud.sources.codexExports;
+            codex_manifest = cfg.cloud.sources.codexManifest;
+            codex_tools = cfg.cloud.sources.codexTools;
+            codex_history =
+              if cfg.cloud.readers.codex.enable then lib.getExe scriptPkgs.codex-cloud-history else null;
+            teleport = cfg.cloud.readers.claude.enable;
+          };
         }
       );
       undeclaredPools = lib.unique (
@@ -484,6 +559,35 @@ mkServiceModule {
           };
         }
       )
+      (lib.mkIf cfg.cloud.capture.enable (
+        lib.sinnix.mkScheduledJob
+          {
+            unitName = "agentctl-cloud-capture";
+            description = "Capture the logs of hosted coding sessions";
+          }
+          {
+            manager = "user";
+            # The provider's clients are the user's own programs.
+            path = [
+              "/run/current-system/sw"
+              "/etc/profiles/per-user/${userName}"
+              "${home}/.local"
+            ];
+            execStart = "${scriptPkgs.agentctl}/bin/agentctl cloud capture --if-idle";
+            serviceConfig = {
+              # A run ends by itself after 20 minutes. To stop it is safe at any
+              # time: it ends the client it started and removes that clone.
+              TimeoutStartSec = "30min";
+              KillMode = "mixed";
+            };
+            # The delivery belongs to this user, whoever else has a manager.
+            unit.unitConfig.ConditionUser = userName;
+            timer = {
+              intervalSec = 1800;
+              description = "Half-hourly capture of the logs of hosted coding sessions";
+            };
+          }
+      ))
       {
         assertions = [
           {
@@ -530,11 +634,11 @@ mkServiceModule {
           # Realm rather than the wear-limited root disk, at the path that
           # agentctl and every recorded launch input name.
           "d ${stateDir} 0700 ${userName} users -"
-          "L ${config.users.users.${userName}.home}/.local/state/agentctl - - - - ${stateDir}"
+          "L ${home}/.local/state/agentctl - - - - ${stateDir}"
           # Keep evidence, judgments and receipts across ephemeral-root boots.
           # A plain L preserves any existing directory during migration.
           "d ${devloopDir} 0700 ${userName} users -"
-          "L ${config.users.users.${userName}.home}/.local/state/devloop - - - - ${devloopDir}"
+          "L ${home}/.local/state/devloop - - - - ${devloopDir}"
         ]
         ++ map (path: "d ${path} 0700 ${userName} users -") taskAuthorityParents;
         # Beads' Dolt chunk files use random I/O.  Mark the per-project

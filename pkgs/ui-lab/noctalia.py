@@ -86,6 +86,75 @@ jobs = [
         (40, "build", "succeeded", "12m ago"),
     ]
 ]
+# What is known of the logs of these sessions. The first task named no session.
+logs = {
+    2: ("captured", "Its whole stored history is kept.\nThe last log is from 14m ago."),
+    3: (
+        "partial",
+        "A copy by Claude's client can lack messages without saying so.\n"
+        "The session went on since.\nThe last log is from 2h ago.",
+    ),
+    4: ("missing", "It was not read yet."),
+    5: ("missing", "Its client still follows the first turn."),
+    6: ("captured", "Its whole stored history is kept.\nThe last log is from 40m ago."),
+}
+hosted = [
+    {
+        "id": f"cloud:cloud-{i:032x}",
+        "provider": provider,
+        "title": f"atlas · {name}",
+        "level": level,
+        "text": text,
+        "age": f"{i * 7}m ago",
+        "began": f"started {i}h ago",
+        "facts": facts,
+        "log": dict(zip(("state", "text"), logs[i], strict=True))
+        if i in logs
+        else None,
+        "link": link and {"label": link, "url": "https://example.invalid/" + link},
+        "open": shown,
+        "mark": str(i),
+    }
+    for i, (provider, name, level, text, facts, link, shown) in enumerate(
+        [
+            (
+                *("Claude", "no session known", "act"),
+                "The provider may have this task. Look for its session there first.",
+                *("client ended · turn unknown · no push seen", None, None),
+            ),
+            (
+                *("Codex", "codex/parser", "act"),
+                "The session waits for a person, for example for an approval.",
+                *("client ended · turn blocked · no push seen", None, "codex resume"),
+            ),
+            (
+                *("Claude", "claude/panel", "review", "New work is on GitHub."),
+                "client ended · turn unknown · bbbbbbbbb pushed · PR 121 open · checks passing",
+                *("PR 121", "https://example.invalid/session"),
+            ),
+            (
+                *("Claude", "session …example", "unknown"),
+                "Nothing new was pushed for a while. The session may still work, or wait for"
+                " an approval or an answer that only its own page asks for.",
+                *("client ended · turn unknown · nothing pushed", None, "claude"),
+            ),
+            (
+                *("Codex", "codex/index", "working", "The turn runs."),
+                *(
+                    "client connected · turn running · no push seen",
+                    None,
+                    "codex resume",
+                ),
+            ),
+            (
+                *("Codex", "codex/usage", "settled", "The pull request was merged."),
+                "client ended · turn completed · ccccccccc pushed · PR 120 merged",
+                *("PR 120", "codex resume"),
+            ),
+        ],
+        1,
+    )
+]
 fixture = Path("/work/overview.json")
 if not fixture.exists():
     fixture.write_text(
@@ -118,6 +187,16 @@ if not fixture.exists():
                             "invocation": "b" * 32,
                             "running": False,
                         },
+                        # More than the panel shows at once.
+                        *(
+                            {
+                                "title": f"sample-{name}",
+                                "subtitle": "active/exited · success · status 0",
+                                "invocation": "c" * 32,
+                                "running": False,
+                            }
+                            for name in ("index", "report", "cleanup", "oldest")
+                        ),
                     ],
                 },
                 "work": {
@@ -129,6 +208,15 @@ if not fixture.exists():
                     "queued": 2,
                     "failures": 1,
                     "omitted": 0,
+                },
+                "cloud": {
+                    "rows": hosted,
+                    "counts": {
+                        level: sum(row["level"] == level for row in hosted)
+                        for level in ("act", "review", "unknown", "working", "settled")
+                    },
+                    "omitted": {},
+                    "unreadable": 0,
                 },
                 "usage": {
                     k: {
@@ -164,7 +252,10 @@ for name, body in {
     "uwsm": "exit 1",
     "sinnix-chrome-control": "exit 1",
     "sinnix-chrome": "exit 1",
-    "sinnix-desktop-session": 'echo "$@" > /work/selected',
+    "agentctl": 'echo "$@" > /work/selected',
+    "sinnix-desktop-session": """[[ $* == "cloud --look" ]] || exec echo "$@" > /work/selected
+sleep 2
+echo '{"text": "3 looked at, 1 without an answer", "alert": true}'""",
 }.items():
     path = Path("/bin") / name
     path.write_text("#!/bin/bash\n" + body + "\n")

@@ -1,6 +1,6 @@
 id = "sinity/sinnix-bar"
 name = "Sinnix Bar"
-version = "0.4.0"
+version = "0.5.0"
 plugin_api = 9
 author = "Sinity"
 license = "MIT"
@@ -20,6 +20,10 @@ entry = "capture-strip.luau"
 [[widget]]
 id = "pulse"
 entry = "pulse.luau"
+
+[[widget]]
+id = "cloud"
+entry = "cloud.luau"
 
 [[panel]]
 id = "overview"

@@ -207,12 +207,17 @@
                 "beads-with-dolt"
                 "pueue"
                 "systemd"
+                "tmux"
                 "util-linux"
               ]
             ) sinnixScriptRegistry.packageSet.agentctl.runtimeDependencies
             # Build-output eviction and checkout cleanup retire compiler
             # targets through the selector, as the host's units do.
             ++ [ sinnixScriptRegistry.packageSet.sinnix-cargo-target ];
+          # The published exchange examples, which another repository reads too.
+          testEnvironment = ''
+            export SINNIX_HOSTED_EXAMPLES=${../../docs/examples}
+          '';
         };
       };
       suite =

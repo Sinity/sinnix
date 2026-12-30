@@ -11,11 +11,15 @@ import hashlib
 import json
 import shlex
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 from agentctl import job_queries
+from agentctl.config import ConfigError
+from agentctl.launch import EnqueueUncertain
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
+from agentctl.pueue import PueueError
 from pydantic import Field
 
 from ..action import (
@@ -1048,6 +1052,53 @@ async def _run_shell(runtime: Runtime, inp: ShellRunInput) -> ShellRunResult:
             else JobLocator(task_id=view.task_id, job_id=view.job_id)
         ),
     )
+
+
+# -------------------------------------------------------------- recovery
+
+
+# Actions whose effect is one AgentCTL launch under Runtime.launch_idempotency_key.
+KEYED_LAUNCHES = frozenset({"operations.run", "shell.run"})
+
+LaunchEvidence = Literal[
+    "matched", "missing", "unacknowledged", "conflicting", "unavailable"
+]
+
+
+def launch_evidence(
+    runtime: Runtime, action: str, idempotency_key: str, claimed_at: float
+) -> tuple[LaunchEvidence, JobView | None]:
+    """What AgentCTL retains for one interrupted call's launch; never submits.
+
+    The launch key derives from the principal, action and caller key, so the
+    owner answers for that one job. A launch submitted before this call
+    claimed its key belongs to an earlier request (the audit store can be
+    reset or restored while AgentCTL's records remain), so it is a conflict.
+    """
+    try:
+        job = runtime.jobs.reconcile_start(
+            runtime.launch_idempotency_key(action, idempotency_key)
+        )
+        if job is None:
+            return "missing", None
+        view = _job_view(job)
+        # AgentCTL records submission in whole seconds, rounded down.
+        launched_at = datetime.fromisoformat(job["launched_at"]).timestamp()
+    except EnqueueUncertain:
+        return "unacknowledged", None
+    except (PueueError, ConfigError, OSError):
+        return "unavailable", None
+    except (
+        job_queries.JobError,
+        ProtocolError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ):
+        return "conflicting", None
+    if view.job_id is None or launched_at <= claimed_at - 1:
+        return "conflicting", None
+    return "matched", view
 
 
 # --------------------------------------------------------------- actions

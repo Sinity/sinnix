@@ -77,6 +77,11 @@
                   luau-compile --binary "$entry" > /dev/null
                 done
               done
+              # Open the hosted page of the bar's panel on made-up snapshots.
+              cat ${./noctalia-bar-stubs.luau} \
+                ${../../dots/noctalia/plugins/sinnix-bar}/overview.luau \
+                ${./noctalia-bar-cases.luau} > overview-case.luau
+              luau overview-case.luau
               # Run each launcher provider against host stubs; the browser
               # provider's SQL runs on a fixture History database.
               for provider in browser projects actions work keys; do

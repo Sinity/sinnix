@@ -57,6 +57,13 @@ mkServiceModule {
       '';
     };
 
+    cloud.enable = lib.mkEnableOption ''
+      importing the logs of hosted coding sessions from the two directories of
+      sinnix.services.agentctl.cloud. This needs a Polylogue that knows the
+      settings cloud.sessions and cloud.snapshots; without them the evaluation
+      fails. `agentctl cloud capture` makes the directories, so it has to run
+      first'';
+
     mcpSocket = lib.mkOption {
       type = lib.types.str;
       default = "/run/user/${toString config.users.users.${userName}.uid}/polylogue-mcp.sock";
@@ -70,6 +77,7 @@ mkServiceModule {
     let
       inherit (config.sinnix.backup) polylogueStateRoot;
       browser = config.sinnix.features.desktop.browser;
+      inherit (config.sinnix.services.agentctl) cloud;
       storageCheck = import ../lib/polylogue/storage-check.nix { inherit pkgs; };
       home = "${cfg.dataHome}/polylogue";
     in
@@ -91,7 +99,12 @@ mkServiceModule {
         {
           services.polylogue = {
             enable = true;
-            archives.live.path = "${cfg.dataHome}/polylogue";
+            archives.live = {
+              path = "${cfg.dataHome}/polylogue";
+              settings = lib.mkIf cfg.cloud.enable {
+                cloud = { inherit (cloud) sessions snapshots; };
+              };
+            };
             inherit (cfg) voyageApiKeyFile;
             # Keep the host's existing CPU and I/O shares.
             cpuWeight = 100;

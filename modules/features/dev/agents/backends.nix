@@ -220,9 +220,11 @@ let
         ${lib.optionalString (workspaceAccess && profile == "default") ''
           # The standalone bridge rejects global --mcp-config. A hosted
           # launch must not inherit workstation-only paths either. Keep
-          # --remote-control (interactive) on the normal MCP path.
+          # --remote-control (interactive) on the normal MCP path. Whoever
+          # puts --strict-mcp-config first wants a client without tool
+          # servers, as `agentctl cloud capture` does for its copies.
           case "''${1:-}" in
-            remote-control|--cloud|--cloud=*)
+            remote-control|--cloud|--cloud=*|--strict-mcp-config)
               exec "''${writer[@]}" "$STATE/npm/bin/claude" "$@"
               ;;
           esac

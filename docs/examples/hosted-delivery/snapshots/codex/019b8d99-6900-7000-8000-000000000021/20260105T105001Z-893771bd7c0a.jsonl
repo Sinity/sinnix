@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"019b8d99-6900-7000-8000-000000000021"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"mcp_tool_call","server":"codex_apps","tool":"notes__search","arguments":{"query":"report format","limit":5},"result":{"content":[{"type":"text","text":"Two notes mention it: \"Report format\" and \"Exports\"."}],"structured_content":{"notes":[{"id":7,"title":"Report format"},{"id":9,"title":"Exports"}],"more":false}},"error":null,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"web_search","call_id":"ws_example01","query":"json lines format","action":{"type":"search","query":"json lines format"}}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Two notes do: \"Report format\" and \"Exports\"."}}
+{"type":"turn.completed","usage":{"input_tokens":0,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0}}

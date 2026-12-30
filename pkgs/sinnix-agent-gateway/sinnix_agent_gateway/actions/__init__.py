@@ -9,6 +9,7 @@ from . import (
     audit,
     beads,
     browser,
+    cloud,
     desktop,
     files,
     gateway,
@@ -28,6 +29,7 @@ ALL_ACTIONS: tuple[Action, ...] = validate_actions(
     (
         *gateway.ACTIONS,
         *agents.ACTIONS,
+        *cloud.ACTIONS,
         *files.ACTIONS,
         *projects.ACTIONS,
         *beads.ACTIONS,

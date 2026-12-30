@@ -116,6 +116,11 @@ async def project_context(runtime: Runtime, inp: ContextInput) -> ProjectContext
                 coverage["scope"] = (
                     "live engineering owners working in this project's checkouts"
                 )
+            elif name == "hosted":
+                coverage["scope"] = (
+                    "recorded hosted sessions of this project that are not settled; "
+                    "each has its own as_of"
+                )
             components[name] = {
                 "name": name,
                 "status": "available" if coverage["complete"] else "degraded",
@@ -157,6 +162,12 @@ async def project_context(runtime: Runtime, inp: ContextInput) -> ProjectContext
             "owners",
             "sinnix://agents",
             lambda: _project_owners(runtime, project),
+        )
+        group.start_soon(
+            observe,
+            "hosted",
+            "sinnix://cloud",
+            lambda: _hosted_sessions(runtime, project),
         )
     for name in ("sinex", "polylogue"):
         tool = f"{name}_read"
@@ -205,7 +216,10 @@ async def project_context(runtime: Runtime, inp: ContextInput) -> ProjectContext
         components[name] = component
     ordered = [
         components[name]
-        for name in ("git", "beads", "agentctl", "owners", "sinex", "polylogue")
+        for name in (
+            *("git", "beads", "agentctl", "owners", "hosted"),
+            *("sinex", "polylogue"),
+        )
     ]
     required = [c for c in ordered if c.get("required", True)]
     failures = [
@@ -238,6 +252,7 @@ async def project_context(runtime: Runtime, inp: ContextInput) -> ProjectContext
             "beads.query",
             "projects.diff",
             "projects.tree",
+            "cloud.get",
         ],
         "total_budget_bytes": runtime.config.max_result_bytes,
         "component_plan": [
@@ -271,6 +286,23 @@ def _project_owners(runtime: Runtime, project: str) -> dict[str, Any]:
             "owner_failed", f"Owner terminals unavailable ({type(exc).__name__})"
         ) from exc
     return {"owners": rows, "checkouts": roots}
+
+
+def _hosted_sessions(runtime: Runtime, project: str) -> dict[str, Any]:
+    """Hosted sessions of the project that somebody may still have to act on.
+
+    They run at a provider, so neither the job list nor the owners show them.
+    """
+    from .cloud import listing
+
+    found = listing(runtime, project, limit=100)
+    sessions = [row for row in found["sessions"] if row["level"] != "settled"]
+    return {
+        "sessions": sessions[:20],
+        "counts": found["counts"],
+        "unreadable": found["unreadable"],
+        "truncated": len(sessions) > 20 or bool(found["unreadable"]),
+    }
 
 
 def _native_json(value: Any, active: set[int] | None = None) -> bool:

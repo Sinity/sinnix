@@ -23,7 +23,11 @@ Check nested results. An empty answer, missing coverage, a timeout and a permiss
 
 Resolve an unknown checkout with `projects.list`. `projects.context` lists
 live owners working in the project's checkouts separately from queued jobs;
-read one with `agents.peek`. If your tool list lacks `agents.*` although
+read one with `agents.peek`. Its `hosted` part and `cloud.list` hold the Codex
+and Claude sessions that run at a provider, as they were at `as_of`. To look
+again or to answer one, use `operations.run` on `sinnix` with operation `cloud`
+and arguments `["refresh"]` or `["send", SESSION_ID, "--message", TEXT]`.
+If your tool list lacks `agents.*` although
 `projects.context` reports owners, the client cached an older manifest:
 refresh the connector rather than infer that no owner exists. For a missing job
 component use `jobs.list` scoped to the project, then inspect the relevant

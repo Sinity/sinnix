@@ -96,7 +96,8 @@ Editing, publication, verification, and activation rules live in
 
 ## Subsystem guides
 
-- [Agent operations](docs/agentctl.md) and [gateway](docs/agent-gateway.md)
+- [Agent operations](docs/agentctl.md), [hosted sessions](docs/hosted-work.md) and
+  [gateway](docs/agent-gateway.md)
 - [Left to Solve local verification](docs/lefttosolve.md)
 - [Local AI activation](docs/local-ai-activation.md)
 - [Interactive disk isolation](docs/interactive-io.md)
