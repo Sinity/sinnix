@@ -207,7 +207,7 @@ def test_only_successes_are_measured(config):
     assert resources.History().median_seconds == 0
 
 
-def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
+def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch, config):
     # check_focused 22468 held a verification slot for 734 s of admission
     # while others queued 1271 s for that slot, unreported in its verdict.
     from contextlib import contextmanager
@@ -220,7 +220,7 @@ def test_snapshot_job_is_admitted_before_it_takes_a_checkout(monkeypatch):
         @contextmanager
         def fake(launch, marker, waiting):
             order.append("admit")
-            yield run._Admission(0.0, exclusion.YIELDS, False, admitted, 0.0)
+            yield run._Admission(config, 0.0, exclusion.YIELDS, False, admitted, 0.0)
 
         return fake
 
@@ -267,3 +267,20 @@ def test_snapshot_slot_takes_whichever_frees_first(tmp_path, monkeypatch):
         assert slot == 1
     for handle in held:
         handle.close()
+
+
+def test_slow_history_cannot_delay_a_verdict_or_report_a_partial_median(
+    config, monkeypatch
+):
+    sample(config, "older", 20, 200)
+    sample(config, "newer", 10, 100)
+    clock = iter([0, 0.01, 1])
+    monkeypatch.setattr(resources.time, "monotonic", lambda: next(clock))
+    report = pressure.WaitReport(config)
+    history = report.baseline({"project": "fixture", "operation": "check"})
+    assert not history.durations
+    assert "history lookup cut short" in history.comparison(90, 300)
+    assert resources.histories(config, "fixture", ["check"])["check"].durations == (
+        10,
+        20,
+    )

@@ -1448,6 +1448,24 @@ def test_the_unit_description_names_the_daemon_pool_and_task(
     assert [event["task_id"] for event in events(tmp_path)] == [task_id, task_id]
 
 
+def test_queued_runner_keeps_its_configuration_across_activation(
+    tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue, monkeypatch
+) -> None:
+    fake_pueue.groups["compile"] = 1
+    old = os.environ["AGENTCTL_CONFIG"]
+    launch = write_launch(
+        tmp_path,
+        pool="compile",
+        environment={"PATH": os.environ["PATH"], "AGENTCTL_CONFIG": old},
+    )
+    newer = tmp_path / "new.json"
+    newer.write_text('{"operations":{"fixture":{"check":{"futureSetting":true}}}}')
+    monkeypatch.setenv("AGENTCTL_CONFIG", str(newer))
+
+    assert main([str(launch)]) == 0
+    assert "--slice=agent-ctl-compile.slice" in fake_systemd.run_argv()
+
+
 def test_a_pool_the_host_does_not_declare_runs_under_the_disposable_slice(
     tmp_path: Path, fake_systemd: FakeSystemd, fake_pueue: FakePueue
 ) -> None:
@@ -2959,3 +2977,27 @@ def test_bounded_probe_overlaps_exclusive_run(
         )
         < 2e-6
     )
+
+
+def test_short_job_estimate_uses_only_complete_advisory_samples(
+    tmp_path, fake_systemd, fake_pueue, monkeypatch
+):
+    from agentctl import exclusion, resources
+
+    fake_pueue.groups["bulk"] = 1
+    launch = write_launch(tmp_path, pool="bulk")
+    original = exclusion.held
+    estimates = []
+
+    def interrupted(config, project, operations, *, advisory=False):
+        assert advisory
+        return {key: resources.History(incomplete=True) for key in operations}
+
+    def observe(role, **kwargs):
+        estimates.append(kwargs["expected_seconds"]())
+        return original(role, **kwargs)
+
+    monkeypatch.setattr(resources, "histories", interrupted)
+    monkeypatch.setattr(exclusion, "held", observe)
+    assert main([str(launch)]) == 0
+    assert estimates == [0]

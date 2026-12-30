@@ -311,6 +311,9 @@ def load_config(path: Path | None = None) -> Config:
     resolved (and moved) when the file does not name one."""
     location = path or Path(os.environ.get("AGENTCTL_CONFIG") or DEFAULT_CONFIG_PATH)
     try:
+        # A host switch repoints /etc/static. Queue the same generation we
+        # actually parsed, including for a later Pueue restart.
+        location = location.resolve()
         raw = json.loads(location.read_text())
     except (OSError, json.JSONDecodeError) as error:
         raise ConfigError(f"could not read {location}: {error}") from error

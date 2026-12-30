@@ -15,6 +15,7 @@ import hashlib
 import json
 import math
 import statistics
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,7 @@ RECENT = 60
 class History:
     peaks: tuple[int, ...] = ()
     durations: tuple[float, ...] = ()
+    incomplete: bool = False
 
     @property
     def median_seconds(self) -> float:
@@ -56,6 +58,8 @@ class History:
             if samples:
                 usual = statistics.median(samples[:RECENT])
                 text += f" ({value / usual:.1f}× median {usual:g}{unit})"
+            elif self.incomplete:
+                text += " (history lookup cut short)"
             else:
                 text += " (no history)"
             return text
@@ -63,9 +67,13 @@ class History:
         return f"runtime {compare(seconds, self.durations, 's')}, peak {compare(peak, self.peaks, ' MiB')}"
 
 
-def histories(config, project, operations, *, exclude=None):
+def histories(config, project, operations, *, exclude=None, advisory=False):
     """Successes, newest first: one backward spool read per selection,
     verifying immutable receipts."""
+    # Neither a verdict nor a chance to run before a measurement should wait
+    # for cold storage. Stop between reads and never infer a baseline from
+    # an incomplete window. Explicit history queries keep full samples.
+    until = time.monotonic() + 0.25 if advisory else None
     samples = {name: ([], []) for name in operations}
     wanted = set(samples)
     if not wanted:
@@ -78,6 +86,8 @@ def histories(config, project, operations, *, exclude=None):
         return {key: History() for key in samples}
     with stream:
         for raw, _ in reverse_lines(stream):
+            if until is not None and time.monotonic() >= until:
+                return {key: History(incomplete=True) for key in samples}
             if needle not in raw and b'"project": ' not in raw:
                 continue
             try:
@@ -109,7 +119,12 @@ def histories(config, project, operations, *, exclude=None):
                 except FileNotFoundError:
                     # Retention moved the record into the compact history.
                     if archive is None:
-                        archive = retention.archived_outcomes(config, project)
+                        try:
+                            archive = retention.archived_outcomes(
+                                config, project, until=until
+                            )
+                        except TimeoutError:
+                            return {key: History(incomplete=True) for key in samples}
                     data, elapsed = archive[(job, int(event["attempt"]))]
                 if hashlib.sha256(data).hexdigest() != ref["sha256"]:
                     continue
@@ -133,7 +148,7 @@ def histories(config, project, operations, *, exclude=None):
                 peaks, durations = samples[operation]
                 peaks.append(max(1, peak))
                 durations.append(seconds)
-                if len(peaks) == 200:
+                if len(peaks) == (RECENT if advisory else 200):
                     wanted.remove(operation)
                     if not wanted:
                         break

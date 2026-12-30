@@ -364,3 +364,31 @@ def test_short_jobs_pass_a_measurement_still_waiting_for_the_drain(
     assert order.index("long finished") < order.index("too long for the drain started")
     assert order.index("long finished") < order.index("measure started")
     assert not (tmp_path / "measure-drain").exists()
+
+
+def test_last_build_wakes_measurement_before_the_next_poll(tmp_path: Path):
+    waiting = threading.Event()
+    entered = threading.Event()
+
+    def measure():
+        with exclusion.held(
+            "exclusive",
+            directory=tmp_path,
+            cancelled=lambda: False,
+            announce=lambda _: waiting.set(),
+            drain_seconds=lambda: None,
+            poll_seconds=10,
+        ) as admitted:
+            assert admitted
+            entered.set()
+
+    build, _ = hold("yields", tmp_path)
+    with build:
+        thread = threading.Thread(target=measure, daemon=True)
+        thread.start()
+        assert waiting.wait(2)
+        assert not entered.is_set()
+    # The next build could start well before the cancellation check.
+    assert entered.wait(2)
+    thread.join(2)
+    assert not thread.is_alive()

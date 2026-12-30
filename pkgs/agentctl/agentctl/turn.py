@@ -96,7 +96,13 @@ def _now(handle, mode: int) -> bool:
     return True
 
 
-def _lock(handle, cancelled: Callable[[], bool], tick: Callable[[], None]) -> bool:
+def wait_lock(
+    handle,
+    cancelled: Callable[[], bool],
+    tick: Callable[[], None],
+    *,
+    poll_seconds: float | None = None,
+) -> bool:
     """Take the lock, waiting in the kernel's line; False if cancelled first."""
     if _now(handle, fcntl.LOCK_EX):
         return True
@@ -113,7 +119,9 @@ def _lock(handle, cancelled: Callable[[], bool], tick: Callable[[], None]) -> bo
             if cancelled():
                 return False
             try:
-                status = helper.wait(timeout=POLL_SECONDS)
+                status = helper.wait(
+                    timeout=POLL_SECONDS if poll_seconds is None else poll_seconds
+                )
             except subprocess.TimeoutExpired:
                 continue
             if status:
@@ -276,7 +284,7 @@ def held(
 
         if alive(parent, root):
             turn = file(f"children-{parent}")
-            if not _lock(turn, cancelled, tick):
+            if not wait_lock(turn, cancelled, tick):
                 yield None
                 return
             inside = file("inside")
@@ -291,11 +299,11 @@ def held(
 
         place = file(f"line-{line}")
         door, running, inside = file("door"), file("running"), file("inside")
-        if not _lock(place, cancelled, tick):
+        if not wait_lock(place, cancelled, tick):
             yield None
             return
         for left in range(HANDOFFS, -1, -1):
-            if not _lock(door, cancelled, tick):
+            if not wait_lock(door, cancelled, tick):
                 yield None
                 return
             if not left or _due(line, root):
@@ -303,14 +311,14 @@ def held(
             # Another line is due. Let its head take the lock.
             fcntl.flock(door, fcntl.LOCK_UN)
             time.sleep(HANDOFF_SECONDS)
-        if not _lock(running, cancelled, tick):
+        if not wait_lock(running, cancelled, tick):
             yield None
             return
         (root / "last-class").write_text(line)
         fcntl.flock(place, fcntl.LOCK_UN)
         # Before the wait below: the previous holder's children look here.
         (root / "holder").unlink(missing_ok=True)
-        if not _lock(inside, cancelled, tick):
+        if not wait_lock(inside, cancelled, tick):
             yield None
             return
         fcntl.flock(inside, fcntl.LOCK_UN)

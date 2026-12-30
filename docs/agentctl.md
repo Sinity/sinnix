@@ -385,7 +385,13 @@ resolved environment, working directory, timeout, result kind and artifact
 paths. It then runs `pueue add` with the command `agentctl-run <input>`.
 `pueue add` runs with a scrubbed environment because pueue stores the adding
 client's environment world-readably. The real environment rides in the launch
-input. The stored `PATH` is cut to the entries that provide `agentctl-run` or
+input. At submission AgentCTL resolves the host configuration symlink and
+saves its target in `AGENTCTL_CONFIG`. The queued runner reads that configuration
+once for admission, scratch placement and systemd slice selection. A system
+switch during the wait leaves the job and its retries on the submitting
+generation. Nested submissions inherit that configuration. A fresh
+top-level submission uses the new generation.
+The stored `PATH` is cut to the entries that provide `agentctl-run` or
 `sh`, because pueue rewrites its whole state file, with every retained row,
 when a job is added, starts and ends. Status reads do not write it. Launch summaries and `job get` show the retained `descriptor_path`,
 `project_root` (the descriptor root), `working_directory` (the workspace), and
@@ -792,7 +798,10 @@ for it. Commands in a terminal are not covered.
 Each pool declares how it meets a measurement (`measurement`). Every pool
 that uses CPU or the disk `yields`: its wrapper takes a shared lock in
 `$XDG_RUNTIME_DIR/agentctl` while its command runs, and a `measurement`
-(`exclusive`) wrapper holds it exclusively. Measurements drain new work only when every running unit has a near explicit deadline. A measurement that finds the host free first lets the
+(`exclusive`) wrapper holds it exclusively. The last shared holder to leave
+wakes a waiting measurement directly, even between consecutive builds.
+Measurements drain new work only when every running unit has a near explicit
+deadline. A measurement that finds the host free first lets the
 already waiting jobs whose median runtime is under three minutes start, then
 drains them; longer and unmeasured jobs keep waiting behind it.
 They wait without blocking new work behind long or unbounded commands. A waiting
@@ -905,7 +914,11 @@ finished wait returned.
 the profile of an unusually slow success, the retry of a job stopped for
 memory, or, from `wait`, `job get` for a job that has not started. Unusually
 slow is above p90, 1.5 times the median and the median plus a minute, over
-the newest 60 successes. Fewer than five, or a p90 above four medians, is no
+the newest 60 successes. After 250 ms the advisory lookup stops between
+records, including archived receipts, and omits incomplete comparisons. An in-flight
+disk read can take longer. The optional short-job estimate before a measurement uses the
+same budget. An incomplete estimate gets no priority. Explicit history
+queries still use their full samples. Fewer than five, or a p90 above four medians, is no
 baseline. A normal success prints nothing more, and JSON output has no hint.
 
 `history` imports the newest local jobs first. `profile`, `trend` and `eta` do

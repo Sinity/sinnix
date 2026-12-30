@@ -53,7 +53,7 @@ from sinnix_lib.ledger import append_jsonl
 from sinnix_lib.secrets import mask_file, secret_values
 
 from . import artifacts, assignments, exclusion, pueue, resources, snapshots, turn
-from .config import load_config
+from .config import Config, load_config
 from .launch_input import (
     SWAP_PROPERTY,
     QueueInputError,
@@ -723,6 +723,7 @@ def _service_command(
     environment: Mapping[str, str],
     stdout: Path,
     log_path: Path,
+    declared_pools: Mapping[str, object] | None = None,
 ) -> list[str]:
     # Uncapped work can yield cold pages just like any other process.
     # A finite ceiling, or a request for no swap, must not grow via swap.
@@ -771,7 +772,7 @@ def _service_command(
         # interpret a dollar sign or split a value into more arguments.
         "--expand-environment=no",
         f"--unit={unit}",
-        f"--slice={pool_slice(pool)}",
+        f"--slice={pool_slice(pool, declared_pools)}",
         f"--description={description}",
         *(f"--setenv={key}={value}" for key, value in environment.items()),
         *(argument for value in properties for argument in ("-p", value)),
@@ -1014,6 +1015,7 @@ def run(launch: Mapping[str, Any], *, launch_input: str) -> int:
 
 @dataclass
 class _Admission:
+    config: Config
     start: float  # monotonic, when the wrapper began
     role: str
     nested: bool
@@ -1043,7 +1045,10 @@ def _admit(
     budgeted: the pool width bounds parallelism, the kernel the rest.
     """
     start = time.monotonic()
-    config = load_config()
+    # Pueue retains the submitting runner. Use its configuration for the
+    # whole attempt, even if activation occurs while waiting for a turn.
+    location = launch["environment"].get("AGENTCTL_CONFIG")
+    config = load_config(Path(location) if location else None)
     pool = unit_pool(os.environ.get("PUEUE_GROUP")) or unit_pool(launch.get("pool"))
     # How this pool meets a measurement; a job started inside one that holds
     # the shared lock borrows that share while it is live (exclusion).
@@ -1061,9 +1066,9 @@ def _admit(
     def expected_seconds() -> float:
         # Read only when the job has to wait: the short-job opportunity
         # needs an estimate, admission itself does not.
-        return resources.histories(config, launch["project_id"], [launch["operation"]])[
-            launch["operation"]
-        ].median_seconds
+        return resources.histories(
+            config, launch["project_id"], [launch["operation"]], advisory=True
+        )[launch["operation"]].median_seconds
 
     log_path = Path(launch["log_path"])
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1096,6 +1101,7 @@ def _admit(
         with share() as admitted:
             sharing = time.monotonic() - lock_start
             yield _Admission(
+                config,
                 start,
                 role,
                 nested,
@@ -1110,7 +1116,7 @@ def _admit(
     def admission(admitted: bool, **options: Any) -> _Admission:
         spent = time.monotonic() - lock_start - sharing
         return _Admission(
-            start, role, nested, admitted, sharing, spent, entry_wait, **options
+            config, start, role, nested, admitted, sharing, spent, entry_wait, **options
         )
 
     label = f"{launch['project_id']}:{launch['operation']}"
@@ -1373,8 +1379,7 @@ def _run(
     if isinstance(head, str) and head:
         environment["AGENTCTL_CHECKOUT_HEAD"] = head
     environment["AGENTCTL_SCRATCH"] = str(scratch_dir)
-    config = load_config()
-    private = (launch["project_id"], launch["operation"]) in config.test_tmpfs
+    private = (launch["project_id"], launch["operation"]) in admission.config.test_tmpfs
     environment["DEVKIT_SCRATCH"] = "/dev/shm" if private else str(scratch_dir)
     environment["TMPDIR"] = str(scratch_dir)
     assignment_dir = (
@@ -1446,6 +1451,7 @@ def _run(
                         launch,
                         unit=unit,
                         pool=pool,
+                        declared_pools=admission.config.pools,
                         description=unit_description(
                             daemon,
                             pool,
