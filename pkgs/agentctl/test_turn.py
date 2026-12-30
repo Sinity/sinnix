@@ -227,6 +227,7 @@ def test_the_wait_counts_from_submission_and_reaches_nested_commands(
         ("gate_check", "landing"),
         ("lean_lake", "research"),
         ("lefttosolve_lean", "research"),
+        ("lefttosolve_research", "research"),
         ("focused", "build"),
     ],
 )
@@ -307,6 +308,52 @@ def test_both_checks_of_a_landing_compile_one_after_the_other(
     ]
     assert [process.wait(timeout=30) for process in started] == [0, 0]
     assert (tmp_path / "done").read_text() == "landing landing "
+
+
+def test_research_jobs_share_one_turn_across_an_admission_change(
+    tmp_path: Path, wrapper
+) -> None:
+    """A queued job keeps its door. Older checkouts inherit the native turn."""
+    served = str(turn.directory() / "last-class")
+    busy = str(tmp_path / "busy")
+    done = str(tmp_path / "done")
+    work = (
+        "import os,sys,time\n"
+        f"assert open({served!r}).read() == 'research'\n"
+        f"fd=os.open({busy!r}, os.O_CREAT | os.O_EXCL)\n"
+        "time.sleep(.15)\n"
+        f"os.unlink({busy!r})\n"
+        f"open({done!r},'a').write(sys.argv[1]+' ')"
+    )
+    jobs = []
+    for name, prefix, options in (
+        ("queued", DOOR, {}),
+        ("older", DOOR, {"turn_gib": 12}),
+        ("native", [], {"turn_gib": 12}),
+    ):
+        jobs.append(
+            write_launch(
+                tmp_path,
+                name=f"{name}.json",
+                job_id=name,
+                pool="bulk",
+                operation="lean_lake",
+                scratch={"kind": "nvme", "path": str(tmp_path / "nvme" / name)},
+                log_path=str(tmp_path / f"{name}.log"),
+                argv=[*prefix, sys.executable, "-c", work, name],
+                **options,
+            )
+        )
+    program = "import sys; from agentctl import run; sys.exit(run.main([sys.argv[1]]))"
+    started = [
+        subprocess.Popen([sys.executable, "-c", program, str(job)]) for job in jobs
+    ]
+    assert [process.wait(timeout=30) for process in started] == [0, 0, 0]
+    assert sorted((tmp_path / "done").read_text().split()) == [
+        "native",
+        "older",
+        "queued",
+    ]
 
 
 def test_the_mark_of_an_ended_turn_means_nothing() -> None:

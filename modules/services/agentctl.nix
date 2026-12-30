@@ -210,6 +210,11 @@ mkServiceModule {
               ".#checks.x86_64-linux.treefmt"
             ];
           };
+          # Queue research before the measurement share and the command
+          # timer, using the same thresholds as the foreground launchers.
+          lean_lake.turn = 12;
+          lefttosolve_lean.turn = 12;
+          lefttosolve_research.turn = 9;
           backup_drain.pool = "service";
           verify_agent_assignments.pool = "codex";
           codex.pool = "codex";

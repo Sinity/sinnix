@@ -298,9 +298,10 @@ so a kernel OOM kills the whole job. A user-requested or pressure-driven
 ## Job memory
 
 AgentCTL keeps no memory budget. Operations that compile share one
-[turn](agentctl.md#compile-turn) with the Lean and research operations, which
-start through `scripts/memory-door`. The holder keeps it until its command
-finishes. Research (Lean and Left to Solve), merge
+[turn](agentctl.md#compile-turn) with Lean and research. AgentCTL waits for
+12 GiB free for `lean_lake` and `lefttosolve_lean`, and 9 GiB for
+`lefttosolve_research`. They wait before taking a measurement share or starting
+the command timer. The holder keeps the turn until its command finishes. Research (Lean and Left to Solve), merge
 checks and other builds take turns in that order, skipping empty lines.
 Only one waiter per line competes for the host lock. A standalone queue
 running a merge check sets `MEMORY_DOOR_CLASS=landing` on that invocation.
