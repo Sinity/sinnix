@@ -312,6 +312,10 @@ in
           config = load_config()
           assert config.pools["measurement"] == config.pools["activation"] == 1
           assert ("sinnix", "build_system") in config.turns
+          for name, gib in (("lean_lake", 12), ("lefttosolve_lean", 12), ("lefttosolve_research", 9)):
+              pool = operation_pool(config, "sinnix", name)
+              assert config.pools[pool] == 0 and config.pool_measurement[pool] == "yields"
+              assert turn_memory(config, "sinnix", name, snapshot=False, requested=False) == gib
           def focused(*targets, requested=False):
               return turn_memory(config, "sinnix", "check_focused", snapshot=True,
                                  requested=requested, arguments=("--keep-going", *targets))

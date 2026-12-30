@@ -90,7 +90,11 @@ def _private_measurement_lock(
     from agentctl import exclusion
 
     directory = tmp_path_factory.mktemp("measurement-lock")
-    (directory / "fixture.json").write_text("{}")
+    # A waiter estimates its runtime from the event spool. An empty
+    # configuration would read the workstation's entire job history.
+    (directory / "fixture.json").write_text(
+        json.dumps({"event_spool": str(directory / "events.jsonl")})
+    )
     monkeypatch.setenv("AGENTCTL_CONFIG", str(directory / "fixture.json"))
     monkeypatch.setenv(exclusion.DIRECTORY_VARIABLE, str(directory))
     # The compile turn as well: this suite can itself run inside one.

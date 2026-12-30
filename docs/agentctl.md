@@ -800,7 +800,10 @@ for it. Commands in a terminal are not covered.
   merge checks.
 - A job started from inside a held turn recognises it by `AGENTCTL_TURN` and does
   not queue. Jobs with the same parent still run one after the other. A job that takes no turn, such as a
-  landing queue, passes the mark on.
+  landing queue, passes the mark on. Lean and research jobs queued before
+  native admission still take the turn through their recorded `memory-door`
+  command. Checkouts that still invoke it under native admission inherit the
+  held turn and do not queue again.
 - A waiting job keeps its queue slot, so an operation with `turn` must be in a
   pool without a width limit. The configuration is refused otherwise.
 - A job never waits for the turn while it holds the measurement lock, or the
