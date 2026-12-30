@@ -56,6 +56,35 @@ def entries(config, job_id):
     ]
 
 
+def test_archived_request_keeps_its_launch_time_and_rejects_changed_arguments(
+    fake_pueue, config, project_root
+):
+    project = load_project_adapter(project_root)
+
+    def start(*args):
+        return launch.start_operation(
+            config,
+            project,
+            project.operation("verify"),
+            idempotency_key="retained",
+            extra_argv=args,
+        )
+
+    first = start()
+    task = fake_pueue.task(first["task_id"])
+    submitted = read_launch(config, task)["enqueued_at"]
+    assert start()["launched_at"] == submitted
+    fake_pueue.succeed(task.task_id)
+    launch.clean(config, task.task_id)
+    age(config, first["job_id"], time.time() - 20 * DAY)
+    assert retention.prune(config, keep_per_operation=0)["archived"] == 1
+    retained = start()
+    assert retained["archived"] and retained["launched_at"] == submitted
+    with pytest.raises(job_queries.JobError, match="different launch request"):
+        start("changed")
+    assert len(fake_pueue.added) == 1
+
+
 def test_old_records_move_to_history_and_stay_readable(
     fake_pueue, config, project_root
 ):

@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
-from agentctl import job_queries, launch, retention
+from agentctl import job_queries, launch
 from agentctl.config import Config, ConfigError, load_config, resolve_project
 from agentctl.limits import MAX_AGENT_TIMEOUT_SECONDS
 from agentctl.projects import ProjectConfigError
@@ -165,19 +165,7 @@ class LocalJobs:
         job = launch.lookup_operation_request(self.config, idempotency_key)
         if job is None:
             return None
-        return {**job_payload(job), "launched_at": self._launched_at(job["job_id"])}
-
-    def _launched_at(self, job_id: str) -> Any:
-        raw = job_queries.read_bounded(
-            self.config.inputs_dir / f"{job_id}.json",
-            job_queries.MAX_LAUNCH_INPUT_BYTES,
-        )
-        record = (
-            json.loads(raw)
-            if raw is not None
-            else (retention.archived(self.config, job_id) or {}).get("launch") or {}
-        )
-        return record.get("enqueued_at")
+        return {**job_payload(job), "launched_at": job["launched_at"]}
 
     def reconcile_shell_start(
         self, idempotency_key: str, request_digest: str

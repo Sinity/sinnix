@@ -608,24 +608,24 @@ def lookup_operation_request(
     job_id = _idempotent_job_id(idempotency_key)
     path = config.inputs_dir / f"{job_id}.json"
     document = _retained_launch(path)
+    entry = None
     if document is None:
-        # A request answered long ago stays answered after retention.
         entry = retention.archived(config, job_id)
-        launch_facts = (entry or {}).get("launch") or {}
-        if launch_facts.get("idempotency_key") != idempotency_key:
+        if entry is None:
             return None
-        if (
-            request_digest is not None
-            and launch_facts.get("request_digest") != request_digest
-        ):
-            raise job_queries.JobError(
-                f"idempotent launch identity mismatch for {job_id}"
-            )
-        return {**retention.archived_view(entry), "reused": True}
-    if document.get("idempotency_key") != idempotency_key or (
-        request_digest is not None and document.get("request_digest") != request_digest
-    ):
+        document = entry.get("launch") or {}
+    if document.get("idempotency_key") != idempotency_key:
         raise job_queries.JobError(f"idempotent launch identity mismatch for {job_id}")
+    if request_digest is not None and document.get("request_digest") != request_digest:
+        raise job_queries.JobError(
+            f"idempotent launch identity mismatch for {job_id}: "
+            "idempotency_key was already used for a different launch request"
+        )
+    # Queue times change across retries. The request keeps its original
+    # submission time through acknowledgement, cleanup and archival.
+    receipt = {"reused": True, "launched_at": document.get("enqueued_at")}
+    if entry is not None:
+        return {**retention.archived_view(entry), **receipt}
     task_id = document.get("queue_task_id")
     if "queue_task_id" not in document:
         task = next(
@@ -646,13 +646,13 @@ def lookup_operation_request(
         task = pueue.task(task_id) if isinstance(task_id, int) else None
     if task is not None and job_queries.job_id_of(task) != job_id:
         raise job_queries.JobError(f"task {task_id} does not match job {job_id}")
-    if task is not None:
-        return {**job_queries.get_job(task.task_id, config, job_id), "reused": True}
-    if document.get("queue_task_id") is not None or artifacts.attempts(document):
-        return {
-            **job_queries.get_job(document.get("queue_task_id", -1), config, job_id),
-            "reused": True,
-        }
+    if (
+        task is not None
+        or document.get("queue_task_id") is not None
+        or artifacts.attempts(document)
+    ):
+        number = task.task_id if task is not None else document.get("queue_task_id", -1)
+        return {**job_queries.get_job(number, config, job_id), **receipt}
     raise EnqueueUncertain(
         job_id, PueueError("retained launch has no acknowledged queue task")
     )
@@ -791,13 +791,7 @@ def start_operation(
     ).hexdigest()
     with (config.inputs_dir / f"{job_id}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        path = config.inputs_dir / f"{job_id}.json"
-        previous = _retained_launch(path)
-        if previous is not None and previous.get("request_digest") != fingerprint:
-            raise job_queries.JobError(
-                "idempotency_key was already used for a different launch request"
-            )
-        existing = lookup_operation_request(config, idempotency_key)
+        existing = lookup_operation_request(config, idempotency_key, fingerprint)
         if existing is not None:
             return existing
         return submit(fingerprint)
