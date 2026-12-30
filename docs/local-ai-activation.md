@@ -239,3 +239,73 @@ hub. The activation factory preserves these lifecycle rules:
   backend resident through a pooled connection.
 
 Caddy's administration endpoint is an owner-only Unix socket under `/run/caddy`; it does not expose an additional TCP control API. `ai-http-boundary` checks the generated request gate with no models. `ai-http-activation-vm` checks the actual systemd/Caddy lifecycle using lightweight fake backends, including zero starts for refused requests, idle release and exclusive-resource transitions.
+
+## Raw completion, scoring and forecasting
+
+The service roster stays in `flake/data/local-models.nix`. Optional downloads live in
+`pkgs/model-lab/models.json`. Both appear in `sinnix ai models`. The latter manifest
+pins repository revisions, filenames, byte counts and per-file hashes. It is also
+the input to the downloader. No inference command fetches weights.
+
+```bash
+sinnix ai lab list
+sinnix ai lab fetch base4 base9 chronos2 chronos3
+sinnix ai lab verify base4 base9 chronos2 chronos3
+sinnix ai lab setup
+sinnix ai loom
+```
+
+Setup prepares a per-user CPU environment for Pythia, Chronos and Granite Docling.
+To fetch gated models, first obtain provider approval and sign in with `hf auth login`.
+The Gemma Scope selection covers one medium-sparsity residual SAE at layer 13.
+The Gemma 4 pretrained checkpoint and interpretability weights are research data
+for external tooling. The Gemma 4 IT GGUF has a native multimodal runner.
+
+### Loom
+
+Open the printed loopback address. Enter a prefix and branch. Click a token to
+see its alternatives or start an edited branch. Score a typed suffix or choose
+another model and rescore the selected passage. The tree lives in browser local
+storage for that origin. Export JSON to preserve it independently. Import appends
+to the existing tree. Reload to discover newly fetched weights.
+
+```bash
+sinnix ai complete --model base4 --count 3 --seed 42 --length 32 'It was'
+sinnix ai score --model base9 'Stolicą Polski jest' ' Warszawa.'
+sinnix ai score --model pythia-10000 'The capital of France is' ' Paris'
+sinnix ai lab read page.png
+sinnix ai lab vision 'Describe this frame.' --image frame.png
+```
+
+Scores are teacher-forced. The prefix and suffix are tokenized separately.
+The prefix can use model-specific beginning tokens. The suffix must decode
+exactly to the supplied UTF-8 bytes and has no implicit end token. Include
+leading spaces. This fixes the prefix even when tokenizing the concatenation
+would change its last token. The result is a probability of that token path,
+not a sum over all tokenizations of a string. Each token has its natural log
+probability, raw bytes and five alternatives before temperature scaling.
+Bits are the negative sum of log probabilities divided by ln(2). Compare
+identical text across tokenizers using total bits. A sampled end token is
+excluded from the displayed continuation and its score.
+
+GGUFs use the newer llama.cpp build for fused Qwen tensors. One model is loaded
+at a time under the existing GPU batch lock. Changing models or 45 seconds of
+inactivity releases the worker. Use `--layers 0` for CPU only, or an explicit
+layer count for hybrid inference. The default context is 4096 tokens, capped at
+the checkpoint limit for Pythia. No chat template is added, even for the Lean
+provers. A proof candidate still requires Lean verification.
+
+### Chronos
+
+```bash
+sinnix ai forecast --model chronos3 --metric mem_avail_mb --horizon 6 --backtest 48
+printf '%s\n' '[2,3,4,5,6,7,8,9]' | sinnix ai forecast --horizon 2
+```
+
+Supply an evenly spaced series as a JSON array, oldest first, or select a
+machine telemetry metric with `--metric`. The latter reads the current SQLite
+segment in read-only mode. It averages complete five-minute time bins and
+stops at the most recent empty bin. Forecast rows contain p10, median and p90.
+The optional backtest withholds successive non-overlapping horizons. Origins
+cannot share context. The baseline repeats the last `--season` observations,
+defaulting to the last value. Check interval coverage alongside absolute error.

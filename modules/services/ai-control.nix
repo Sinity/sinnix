@@ -216,6 +216,7 @@ in
   # the enabled units, so a role on a disabled service has none.
   environment.etc."sinnix/ai-models.json".text = builtins.toJSON {
     inherit (helpers.data.localModels) artifacts profiles roles;
+    research = builtins.fromJSON (builtins.readFile ../../pkgs/model-lab/models.json);
     modelsRoot = config.sinnix.paths.modelsRoot;
     services = lib.mapAttrs (_: surface: {
       endpoint = "http://${surface.activation.publicEndpoint}";

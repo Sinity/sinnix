@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Loom · Sinnix</title>
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                color: #242d2a;
+                background: #faf9f5;
+                font:
+                    15px/1.5 system-ui,
+                    sans-serif;
+            }
+            header,
+            footer,
+            .row {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                flex-wrap: wrap;
+            }
+            header {
+                height: auto;
+                min-height: 74px;
+                padding: 14px 3vw;
+                border-bottom: 1px solid #d6dbd6;
+                background: #fff;
+            }
+            h1 {
+                font: normal 32px Georgia;
+                margin: 0 12px 0 0;
+                letter-spacing: -1px;
+            }
+            h1:before {
+                content: "⑂";
+                color: #10725b;
+                margin-right: 10px;
+            }
+            h2,
+            label,
+            small {
+                font: 600 11px/1.5 system-ui;
+                letter-spacing: 0.1em;
+                text-transform: uppercase;
+                color: #63736c;
+            }
+            h2 {
+                margin: 0 0 14px;
+            }
+            button,
+            input,
+            textarea,
+            select {
+                font: inherit;
+                color: inherit;
+                background: white;
+                border: 1px solid #cdd6d1;
+                border-radius: 7px;
+                padding: 8px 12px;
+            }
+            button,
+            select {
+                cursor: pointer;
+            }
+            button:hover {
+                border-color: #128367;
+                background: #edf6f1;
+            }
+            button:disabled {
+                opacity: 0.5;
+                cursor: progress;
+            }
+            .primary {
+                background: #11634f;
+                color: white;
+                border-color: #11634f;
+            }
+            .primary:hover {
+                background: #104b40;
+            }
+            .spacer {
+                flex: 1;
+            }
+            main {
+                display: grid;
+                grid-template-columns:
+                    clamp(220px, 23vw, 370px) minmax(0, 1fr)
+                    clamp(240px, 23vw, 390px);
+                min-height: calc(100vh - 74px);
+            }
+            aside {
+                padding: 26px 20px;
+                background: #f1f3ee;
+                border-right: 1px solid #d6dbd6;
+                overflow: auto;
+                max-height: calc(100vh - 74px);
+            }
+            aside:last-child {
+                border-left: 1px solid #d6dbd6;
+                background: #fff;
+            }
+            article {
+                padding: 30px clamp(18px, 3vw, 64px);
+                max-width: 1000px;
+                width: 100%;
+                margin: 0 auto;
+            }
+            textarea {
+                width: 100%;
+                resize: vertical;
+                font: 20px/1.55 Georgia;
+                min-height: 170px;
+                padding: 17px;
+            }
+            textarea:focus,
+            input:focus {
+                outline: 2px solid #609e8b;
+            }
+            #suffix {
+                min-height: 76px;
+                font-size: 17px;
+            }
+            input {
+                width: 82px;
+                display: block;
+                margin-top: 4px;
+                letter-spacing: normal;
+                font-size: 14px;
+            }
+            section {
+                margin: 20px 0;
+            }
+            footer {
+                margin: 16px 0;
+            }
+            #status {
+                color: #925027;
+                min-height: 24px;
+            }
+            .tree {
+                margin: 4px 0 4px 9px;
+                border-left: 1px solid #aebfb4;
+                padding-left: 9px;
+            }
+            .node {
+                display: block;
+                width: 100%;
+                min-width: 120px;
+                border: 1px solid transparent;
+                text-align: left;
+                background: none;
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+            .selected {
+                background: #daeae1;
+                border-color: #94b4a2;
+            }
+            .node small {
+                display: block;
+            }
+            #output {
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                line-height: 2;
+                font: 20px/1.9 Georgia;
+            }
+            .tok {
+                white-space: pre-wrap;
+                padding: 3px 0;
+                border: 0;
+                border-radius: 3px;
+                display: inline;
+            }
+            .tok:hover,
+            .focus {
+                outline: 2px solid #146550;
+            }
+            .alt {
+                display: flex;
+                justify-content: space-between;
+                width: 100%;
+                margin: 7px 0;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                text-align: left;
+            }
+            code {
+                font: 13px monospace;
+            }
+            #details {
+                overflow-wrap: anywhere;
+            }
+            #stats {
+                font: 13px monospace;
+                color: #456558;
+                margin-bottom: 12px;
+            }
+            @media (max-width: 940px) {
+                main {
+                    display: flex;
+                    flex-direction: column;
+                }
+                aside {
+                    max-height: 245px;
+                }
+                article {
+                    order: -1;
+                }
+                aside:last-child {
+                    max-height: none;
+                }
+                select {
+                    max-width: 85vw;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <h1>Loom</h1>
+            <select id="model" aria-label="Model"></select
+            ><span class="spacer"></span><button id="new">New root</button
+            ><button id="save">Export tree</button
+            ><button id="open">Import</button
+            ><input
+                hidden
+                type="file"
+                id="file"
+                accept=".json"
+                style="display: none"
+            />
+        </header>
+        <main>
+            <aside>
+                <h2>Branches</h2>
+                <div id="tree"></div>
+            </aside>
+            <article>
+                <h2>Prefix</h2>
+                <textarea
+                    id="prefix"
+                    placeholder="Begin a passage, or paste a document…"
+                ></textarea>
+                <section class="row">
+                    <label
+                        >Branches<input
+                            id="count"
+                            type="number"
+                            value="3"
+                            min="1"
+                            max="16" /></label
+                    ><label
+                        >Tokens<input
+                            id="length"
+                            type="number"
+                            value="48"
+                            min="1" /></label
+                    ><label
+                        >Temp<input
+                            id="temperature"
+                            type="number"
+                            value="0.85"
+                            step=".05"
+                            min="0" /></label
+                    ><label
+                        >Seed<input
+                            id="seed"
+                            type="number"
+                            min="0"
+                            value="1" /></label
+                    ><span class="spacer"></span
+                    ><button class="primary" id="grow">Branch ↗</button>
+                </section>
+                <details open>
+                    <summary>Score a continuation</summary>
+                    <section>
+                        <textarea
+                            id="suffix"
+                            placeholder="Include any leading spaces. The prefix stays fixed."
+                        ></textarea>
+                        <footer>
+                            <button id="score">Score exact text</button
+                            ><small>Natural log · untempered</small>
+                        </footer>
+                    </section>
+                </details>
+                <div id="status" role="status"></div>
+                <h2>Continuation</h2>
+                <div id="stats"></div>
+                <div id="output"></div>
+                <footer>
+                    <button id="rescore" hidden>
+                        Score with selected model</button
+                    ><button id="extend" hidden>Continue from here →</button>
+                </footer>
+            </article>
+            <aside>
+                <h2>Token inspector</h2>
+                <div id="details">
+                    Select a token to inspect its probability and branch from an
+                    alternative.
+                </div>
+                <section>
+                    <small>Surprisal</small>
+                    <p>
+                        Green is expected. Amber is surprising. Probabilities
+                        are measured before sampling.
+                    </p>
+                </section>
+                <small>Local session</small>
+                <p>
+                    Trees stay in this browser. Export a copy to move or archive
+                    one.
+                </p>
+            </aside>
+        </main>
+        <script>
+            const $ = (id) => document.getElementById(id),
+                el = (tag, text, cls) => {
+                    let e = document.createElement(tag);
+                    e.textContent = text;
+                    if (cls) e.className = cls;
+                    return e;
+                };
+            let nodes = JSON.parse(localStorage.getItem("loom-v1") || "[]"),
+                active = nodes.length - 1,
+                busy = false;
+            const report = (t) => ($("status").textContent = t);
+            function persist() {
+                try {
+                    localStorage.setItem("loom-v1", JSON.stringify(nodes));
+                } catch {
+                    report(
+                        "Browser storage full. Export your tree before closing.",
+                    );
+                }
+            }
+            function draw() {
+                $("tree").replaceChildren();
+                const groups = [];
+                nodes.forEach((n, i) => {
+                    let box = el("div", "", "tree"),
+                        b = el(
+                            "button",
+                            n.text || n.prefix,
+                            "node" + (i === active ? " selected" : ""),
+                        );
+                    b.prepend(
+                        el(
+                            "small",
+                            n.mode === "root"
+                                ? "Root"
+                                : n.model +
+                                      " · " +
+                                      n.mode +
+                                      " · " +
+                                      (n.bits || 0).toFixed(1) +
+                                      " bits",
+                        ),
+                    );
+                    b.title = n.text || n.prefix;
+                    b.onclick = () => select(i);
+                    box.append(b);
+                    (groups[n.parent] || $("tree")).append(box);
+                    groups.push(box);
+                });
+            }
+            function select(i) {
+                active = i;
+                draw();
+                let n = nodes[i];
+                $("prefix").value = n?.prefix || "";
+                $("suffix").value = n?.mode === "score" ? n.text : "";
+                $("output").replaceChildren();
+                $("stats").textContent = "";
+                $("rescore").hidden = $("extend").hidden = !n?.tokens;
+                $("details").textContent =
+                    "Select a token to inspect its probability and branch from an alternative.";
+                if (!n?.tokens) return;
+                $("stats").textContent =
+                    n.tokens.length +
+                    " tokens · " +
+                    n.logprob.toFixed(4) +
+                    " ln P · " +
+                    n.bits.toFixed(3) +
+                    " bits · " +
+                    n.model +
+                    (n.mode === "score" ? " · scored" : " · seed " + n.seed);
+                const peers = nodes.filter(
+                    (x) =>
+                        x.mode === "score" &&
+                        x.prefix === n.prefix &&
+                        x.text === n.text &&
+                        x.model !== n.model,
+                );
+                if (n.mode === "score" && peers.length) {
+                    const peer = peers.at(-1),
+                        delta = peer.bits - n.bits;
+                    $("stats").append(
+                        el(
+                            "p",
+                            Math.abs(delta).toFixed(3) +
+                                " bits " +
+                                (delta >= 0 ? "less" : "more") +
+                                " surprise than " +
+                                peer.model +
+                                " for this continuation",
+                        ),
+                    );
+                }
+                const decoder = new TextDecoder();
+                n.tokens.forEach((t, j) => {
+                    const str = decoder.decode(
+                        new Uint8Array(
+                            t.bytes.match(/../g)?.map((h) => parseInt(h, 16)) ||
+                                [],
+                        ),
+                        { stream: j < n.tokens.length - 1 },
+                    );
+                    let b = el("button", str || "·", "tok");
+                    b.style.background =
+                        "hsl(" +
+                        Math.max(31, 155 + 18 * t.logprob) +
+                        " 66% 87%)";
+                    b.title = t.id + " · " + t.logprob.toFixed(4);
+                    b.onclick = () => inspect(n, j, b);
+                    $("output").append(b);
+                });
+                if (n.tokens.length) inspect(n, 0, $("output").firstChild);
+            }
+            function inspect(n, j, b) {
+                document
+                    .querySelectorAll(".focus")
+                    .forEach((x) => x.classList.remove("focus"));
+                b.classList.add("focus");
+                let t = n.tokens[j],
+                    d = $("details");
+                d.replaceChildren(
+                    el("code", "Token " + t.id + " · " + t.bytes),
+                    el("p", JSON.stringify(t.text)),
+                    el(
+                        "p",
+                        (100 * Math.exp(t.logprob)).toPrecision(5) +
+                            "% · " +
+                            t.logprob.toFixed(5) +
+                            " ln P",
+                    ),
+                    el("small", "Top alternatives"),
+                );
+                const bytes = n.tokens
+                    .slice(0, j)
+                    .flatMap(
+                        (x) =>
+                            x.bytes.match(/../g)?.map((h) => parseInt(h, 16)) ||
+                            [],
+                    );
+                let left;
+                try {
+                    left = new TextDecoder("utf-8", { fatal: true }).decode(
+                        new Uint8Array(bytes),
+                    );
+                } catch {}
+                if (left !== undefined) {
+                    const cut = el("button", "Branch before token");
+                    cut.onclick = () => {
+                        $("prefix").value = n.prefix + left;
+                        $("prefix").focus();
+                        report("Prefix trimmed. Branch to sample a new path.");
+                    };
+                    d.append(cut);
+                }
+                for (let [id, str, lp] of t.top) {
+                    let a = el("button", JSON.stringify(str), "alt");
+                    a.append(
+                        el("code", (Math.exp(lp) * 100).toPrecision(3) + "%"),
+                    );
+                    a.title = id + " · " + lp.toFixed(6);
+                    a.disabled = left === undefined || str.includes("�");
+                    a.onclick = () => {
+                        $("prefix").value = n.prefix + left + str;
+                        $("prefix").focus();
+                        report(
+                            "Alternative inserted. Branch to sample from this edited prefix.",
+                        );
+                    };
+                    d.append(a);
+                }
+            }
+            async function run(score) {
+                if (busy) return;
+                const body = {
+                    model: $("model").value,
+                    prefix: $("prefix").value,
+                    count: score ? 1 : +$("count").value,
+                    length: +$("length").value,
+                    temperature: +$("temperature").value,
+                    seed: +$("seed").value,
+                };
+                if (score) body.suffix = $("suffix").value;
+                if (!body.model)
+                    return report(
+                        "No GGUFs ready. Reload after fetching weights.",
+                    );
+                let parent = active;
+                busy = true;
+                $("grow").disabled =
+                    $("score").disabled =
+                    $("open").disabled =
+                        true;
+                report("Evaluating " + body.model + " locally…");
+                try {
+                    const r = await fetch("/infer", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(body),
+                    });
+                    const data = await r.json();
+                    if (!r.ok) throw Error(data.error);
+                    if (
+                        parent < 0 ||
+                        (nodes[parent].mode === "root" &&
+                            nodes[parent].prefix !== body.prefix)
+                    ) {
+                        parent =
+                            nodes.push({
+                                mode: "root",
+                                prefix: body.prefix,
+                                parent: -1,
+                            }) - 1;
+                    }
+                    if (
+                        nodes[parent].mode !== "root" &&
+                        nodes[parent].prefix === body.prefix
+                    )
+                        parent = nodes[parent].parent;
+                    const first = nodes.length;
+                    for (let n of data) nodes.push({ ...n, parent });
+                    report("");
+                    persist();
+                    select(first);
+                } catch (e) {
+                    report(e.message);
+                } finally {
+                    busy = false;
+                    $("grow").disabled =
+                        $("score").disabled =
+                        $("open").disabled =
+                            false;
+                }
+            }
+            $("grow").onclick = () => run(false);
+            $("score").onclick = () => run(true);
+            $("rescore").onclick = () => {
+                const n = nodes[active];
+                $("prefix").value = n.prefix;
+                $("suffix").value = n.text;
+                run(true);
+            };
+            $("extend").onclick = () => {
+                let n = nodes[active];
+                $("prefix").value = n.prefix + n.text;
+                $("suffix").value = "";
+                $("prefix").focus();
+            };
+            $("new").onclick = () => select(-1);
+            $("save").onclick = () => {
+                let a = el("a", "");
+                a.href = URL.createObjectURL(
+                    new Blob([JSON.stringify(nodes)], {
+                        type: "application/json",
+                    }),
+                );
+                a.download = "loom.json";
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+            };
+            $("open").onclick = () => $("file").click();
+            $("file").onchange = async (e) => {
+                try {
+                    const ns = JSON.parse(await e.target.files[0].text()),
+                        offset = nodes.length;
+                    if (
+                        !Array.isArray(ns) ||
+                        !ns.length ||
+                        !ns.every(
+                            (n, i) =>
+                                Number.isInteger(n.parent) &&
+                                n.parent >= -1 &&
+                                n.parent < i &&
+                                typeof n.prefix === "string" &&
+                                ((n.mode === "root" && !n.tokens) ||
+                                    (typeof n.text === "string" &&
+                                        Number.isFinite(n.bits) &&
+                                        Number.isFinite(n.logprob) &&
+                                        Array.isArray(n.tokens) &&
+                                        n.tokens.every(
+                                            (t) =>
+                                                typeof t.bytes === "string" &&
+                                                Number.isFinite(t.logprob) &&
+                                                Array.isArray(t.top) &&
+                                                t.top.every(
+                                                    (a) =>
+                                                        Array.isArray(a) &&
+                                                        typeof a[1] ===
+                                                            "string" &&
+                                                        Number.isFinite(a[2]),
+                                                ),
+                                        ))),
+                        )
+                    )
+                        throw Error("Invalid tree");
+                    nodes = nodes.concat(
+                        ns.map((n) => ({
+                            ...n,
+                            parent: n.parent < 0 ? -1 : n.parent + offset,
+                        })),
+                    );
+                    select(nodes.length - 1);
+                    persist();
+                } catch (err) {
+                    report(err.message);
+                }
+            };
+            fetch("/models")
+                .then((r) => r.json())
+                .then((models) => {
+                    for (let [key, name] of Object.entries(models))
+                        $("model").add(new Option(name, key));
+                    select(active);
+                })
+                .catch((e) => report(e.message));
+        </script>
+    </body>
+</html>

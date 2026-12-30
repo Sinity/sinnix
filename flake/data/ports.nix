@@ -102,6 +102,7 @@
   # ── Other ────────────────────────────────────────────────────────────────
   chromeDevtools = 9222; # live Chrome remote-debugging port
   polylogue.web = 8765;
+  loom = 8766;
   browserNavigation = 8767; # nav-capture extension -> sinnix receiver
   phoneStream = 8940; # persistent phone->prime telemetry push (tailscale0 only)
 }

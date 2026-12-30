@@ -122,6 +122,15 @@ def models(catalog):
             "recovery": artifact.get("url") or f"ollama pull {artifact['tag']} (compare the digest)",
             "roles": roles,
         })
+    for key, spec in catalog.get("research",{}).items():
+        rows.append({
+            "artifact": key,
+            "bytes": sum(size for size, _ in spec["files"].values()),
+            "digest": spec["revision"],
+            "location": str(Path(catalog["modelsRoot"]) / "research" / key),
+            "recovery": f"sinnix ai lab fetch {key}",
+            "roles": ["research"],
+        })
     return rows
 
 

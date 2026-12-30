@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @sinnix-package
 # description: On-demand control plane for local AI services (list/status/start/stop/logs/pin)
-# runtimeInputs: bash coreutils systemd gnugrep gawk gnused jq python3 @sinnix-ai-models
+# runtimeInputs: bash coreutils systemd gnugrep gawk gnused jq python3 @sinnix-ai-models sinnix-model-lab
 set -euo pipefail
 
 export LC_ALL=C
@@ -57,7 +57,15 @@ commands:
                        Run a finite GPU job; services wait for it, exit 75 if busy
   rerank <query> [passage...]
                        Score passages, best first (--check tests known answers)
-  models               Every declared artifact, its size, users and recovery source
+  models               Service and research weights, sizes and recovery sources
+  lab list|fetch|verify [KEY...]  Manage the optional research weights
+  lab setup            Prepare the local CPU runtime for forecasting, documents and Pythia
+  lab read IMAGE       Convert a page to DocTags with Granite Docling
+  lab vision PROMPT --image FILE  Run Gemma 4 E4B with its projector
+  loom                 Serve branching completions on loopback and print the URL
+  complete PREFIX      Sample raw tokens with log probabilities and alternatives
+  score PREFIX SUFFIX  Score a literal continuation with the prefix held fixed
+  forecast --horizon N [--metric NAME]  Forecast telemetry or a JSON array from stdin
 
 Services are on-demand by design: start them when needed, stop them to
 reclaim VRAM. The service set and every fact about each one (unit, public
@@ -382,6 +390,8 @@ case "${1:-}" in
   unpin) shift; cmd_unpin "$@" ;;
   logs) shift; cmd_logs "$@" ;;
   gpu) cmd_gpu ;;
+  lab) shift; exec sinnix-model-lab "$@" ;;
+  loom|forecast|score|complete) exec sinnix-model-lab "$@" ;;
   resolve|verify|models|rerank|batch) exec sinnix-ai-models "$@" ;;
   -h|--help|help|"") usage ;;
   *) echo "unknown command: $1" >&2; usage; exit 1 ;;

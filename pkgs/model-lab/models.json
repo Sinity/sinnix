@@ -1,0 +1,328 @@
+{
+  "chronos2": {
+    "repo": "amazon/chronos-2",
+    "revision": "915ec4364a8c2ad819c5cbfaf17fb092943969b0",
+    "license": "apache-2.0",
+    "files": {
+      "config.json": [1067, "f3207394965100a2aa18820b87da3d2bbad3b1f0"],
+      "model.safetensors": [
+        477930472,
+        "ddcda3c7508bf2528087723e98a20707cc04b7f370ae275a9fd88078ddba4f42"
+      ]
+    }
+  },
+  "chronos3": {
+    "repo": "amazon/chronos-3-base",
+    "revision": "b65dbfd2bd25406babf520e5da5a13a5e94beca2",
+    "license": "apache-2.0",
+    "files": {
+      "config.json": [2223, "b3d8642384600f48c55a0f0dbea91941589623a7"],
+      "model.safetensors": [
+        946782092,
+        "ff8ec0605f8fa6114fa8b9a379a016babb547c7dada91c007ac9bea7643a8ccc"
+      ]
+    }
+  },
+  "base4": {
+    "repo": "ggufvault/Qwen3.5-4B-Base-GGUF",
+    "revision": "6bce6e37049953b559e4ce82d8f3f4bde87bfa70",
+    "license": "apache-2.0",
+    "files": {
+      "Qwen3.5-4B-Base-Q6_K.gguf": [
+        3716991424,
+        "e4eeb1f58189e5bafb003756b759788715b35326f4f986c52527092ef9f456a7"
+      ]
+    }
+  },
+  "base9": {
+    "repo": "Jessylg27/Qwen3.5-9B-Base-GGUF",
+    "revision": "6fdcfcf2d84b18c1e3df098ae053d66e50ebc1c9",
+    "license": "apache-2.0",
+    "files": {
+      "Qwen3.5-9B-Base-Q5_K_M.gguf": [
+        6467969568,
+        "22e8dd5a8b722f3263514223b83242479b2fe659b2ecf0939201e90035317eb4"
+      ]
+    }
+  },
+  "docling": {
+    "repo": "ibm-granite/granite-docling-258M",
+    "revision": "cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a",
+    "license": "apache-2.0",
+    "files": {
+      "added_tokens.json": [35, "2895b6710d6bb8d5e7cc5d1137d79eff8ad06df2"],
+      "chat_template.jinja": [588, "3b66e93d4b31ff6ba4fbea744407c43bad179212"],
+      "config.json": [1641, "6a652f5b56550a9291c6a6bb019ade3744a8c8bb"],
+      "generation_config.json": [
+        169,
+        "172b1f940804da1f6d8b8c2a807e0f3163122211"
+      ],
+      "merges.txt": [916646, "354558edcdbd64ca7abd407b8be3d5d09d39d781"],
+      "model.safetensors": [
+        515093104,
+        "1cdad234deb1cde18ee6a586f849057f19851daf1fedce2e40aff791dbe46f61"
+      ],
+      "preprocessor_config.json": [
+        486,
+        "893236748032d4bf033823d6a4a0d62b78b6bc0e"
+      ],
+      "processor_config.json": [68, "b3b1deadd0e6e18c2070fdb0c29074892ea58ffe"],
+      "special_tokens_map.json": [
+        812,
+        "e8e87b5f11beb05b0c8205811fc65d27d895ccc0"
+      ],
+      "tokenizer.json": [7153134, "d3eef61ed03b4b5f9a18bbd7c330a0ef7e5de02e"],
+      "tokenizer_config.json": [
+        17774,
+        "1b20bc7d876f053bf0bc1ef0fb25ef24e1ef6a61"
+      ],
+      "vocab.json": [1612698, "07fe068601babcefc22b1f9ce254ed0eede3d7fd"]
+    }
+  },
+  "pythia": {
+    "repo": "EleutherAI/pythia-410m",
+    "revision": "9879c9b5f8bea9051dcb0e68dff21493d67e9d4f",
+    "license": "apache-2.0",
+    "files": {
+      "config.json": [570, "0425fa136ba3f95d9428d832cfd7bfd82c78bf1f"],
+      "model.safetensors": [
+        911373632,
+        "3e09001631bb18ec8a6f4522f8e6ab26a53099e69228f9822adc91bfbe27511b"
+      ],
+      "special_tokens_map.json": [
+        99,
+        "0204ed10c186a4c7c68f55dff8f26087a45898d6"
+      ],
+      "tokenizer.json": [2113710, "f74dfbfab8f97770a87769c739fb080c21c8bacc"],
+      "tokenizer_config.json": [396, "f1860edb10f80bcaf7b023fce47c68a23b724c23"]
+    }
+  },
+  "scope": {
+    "repo": "google/gemma-scope-2-1b-pt",
+    "revision": "b738dc06961818c011fb2e44a316352ca0f4e873",
+    "license": "cc-by-4.0",
+    "files": {
+      "resid_post/layer_13_width_16k_l0_medium/config.json": [
+        247,
+        "b25dd9422862ba9fc54e6ba7b067b56476e30cb7"
+      ],
+      "resid_post/layer_13_width_16k_l0_medium/examples.safetensors": [
+        814738280,
+        "ba4d08e069fa8124d3dc108a93abb3182717569823da6e9943a82b2454b4b126"
+      ],
+      "resid_post/layer_13_width_16k_l0_medium/params.safetensors": [
+        151131000,
+        "2b57a8bfb01d73b5cb7d26b48d6d8f1ec5c2b1d8554488e5a81796a4b710829d"
+      ]
+    }
+  },
+  "gemma1": {
+    "repo": "google/gemma-3-1b-pt",
+    "revision": "fcf18a2a879aab110ca39f8bffbccd5d49d8eb29",
+    "license": "gemma",
+    "files": {
+      "added_tokens.json": [35, "e17bde03d42feda32d1abfca6d3b598b9a020df7"],
+      "config.json": [880, "f0fbc332f16409780861fb89deaa70afa1bed464"],
+      "generation_config.json": [
+        215,
+        "37a4c871d263a349f50e4a313db3e72164950702"
+      ],
+      "model.safetensors": [
+        1999811208,
+        "ee5250f6eb1aa7cfb729dfd4dc8d9964fd772324776c6d00bf2bc674c069cb27"
+      ],
+      "special_tokens_map.json": [
+        662,
+        "1a6193244714d3d78be48666cb02cdbfac62ad86"
+      ],
+      "tokenizer.json": [
+        33384570,
+        "7d4046bf0505a327dd5a0abbb427ecd4fc82f99c2ceaa170bc61ecde12809b0c"
+      ],
+      "tokenizer.model": [
+        4689074,
+        "1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c"
+      ],
+      "tokenizer_config.json": [
+        1155349,
+        "7898504d7b2398d883cfc627d237f8efa07068c5"
+      ]
+    }
+  },
+  "dino": {
+    "repo": "facebook/dinov3-vitb16-pretrain-lvd1689m",
+    "revision": "5931719e67bbdb9737e363e781fb0c67687896bc",
+    "license": "other",
+    "files": {
+      "config.json": [744, "9f0c03c12a21df9678269d96dac7b59819349792"],
+      "model.safetensors": [
+        342662192,
+        "9a21ac3df0c63839d62612dda6f454d816c25611cc7a52966ed5a5a94921dc8b"
+      ],
+      "preprocessor_config.json": [
+        585,
+        "0126173c1ab7b75bbd9102e37de8a56ffe0a012b"
+      ]
+    }
+  },
+  "coder": {
+    "repo": "bartowski/Qwen2.5-Coder-3B-GGUF",
+    "revision": "465c183318f1fcb5774394eee76f1b7f224494ec",
+    "license": "other",
+    "files": {
+      "Qwen2.5-Coder-3B-Q6_K.gguf": [
+        2538159200,
+        "37e2e03ee32f3429ea22c38472888e5631ca81350f546d7a918850c3a442329e"
+      ]
+    }
+  },
+  "olmo": {
+    "repo": "mradermacher/Olmo-3-1025-7B-GGUF",
+    "revision": "e80f4b7cfede7de0d5596c9535c75093ccada2e8",
+    "license": "apache-2.0",
+    "files": {
+      "Olmo-3-1025-7B.Q5_K_M.gguf": [
+        5208710208,
+        "a631f07c95ef5b77fc576c5ce516ea2545de77fc37cc8b4d7d623313f7340e3c"
+      ]
+    }
+  },
+  "pllum": {
+    "repo": "mradermacher/Llama-PLLuM-8B-base-2412-i1-GGUF",
+    "revision": "23730f66c726851cb49dde63074848a0e98a35c1",
+    "license": "llama3.1",
+    "files": {
+      "Llama-PLLuM-8B-base-2412.i1-Q5_K_M.gguf": [
+        5732988288,
+        "127ca346fab85e4a1c1b9775e98ee13eb3f727de1d6d4614942fb37df9a46f79"
+      ]
+    }
+  },
+  "goedel": {
+    "repo": "mradermacher/Goedel-Prover-V2-8B-GGUF",
+    "revision": "43fab68ec71738a75b0a84738e18b222d2d4e249",
+    "license": "apache-2.0",
+    "files": {
+      "Goedel-Prover-V2-8B.Q4_K_M.gguf": [
+        5027783936,
+        "919203ed088d6260fbbe124688ca04cb3e213cf63a9ed35346c69e4bec914c02"
+      ]
+    }
+  },
+  "prover": {
+    "repo": "unsloth/DeepSeek-Prover-V2-7B-GGUF",
+    "revision": "2d08f12ad68128d5000b83d794dd11d5230b9d2d",
+    "license": null,
+    "files": {
+      "DeepSeek-Prover-V2-7B-Q4_K_M.gguf": [
+        4223362304,
+        "1f6039c37ea4197436b3f4fa707afbb83a285c9173a60583e5df063ba432b2d9"
+      ]
+    }
+  },
+  "gemma4it": {
+    "repo": "google/gemma-4-E4B-it-qat-q4_0-gguf",
+    "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
+    "license": "apache-2.0",
+    "files": {
+      "gemma-4-E4B-it-mmproj.gguf": [
+        991552256,
+        "7498a37cb619e55f2fcf87eb931f56e99389ed6d432e4c5c66110694c0d65578"
+      ],
+      "gemma-4-E4B_q4_0-it.gguf": [
+        5154941280,
+        "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"
+      ]
+    }
+  },
+  "moe": {
+    "repo": "mradermacher/Qwen3-30B-A3B-Base-GGUF",
+    "revision": "c8063198732762d149f728f1e05021eeb3df95d1",
+    "license": "apache-2.0",
+    "files": {
+      "Qwen3-30B-A3B-Base.Q4_K_M.gguf": [
+        18556686336,
+        "9f993bc986dfe1fc93e7064fd4b6aba4dd45a57a0f881a9b3b28e254ca150228"
+      ]
+    }
+  },
+  "gemma4": {
+    "repo": "google/gemma-4-E4B",
+    "revision": "11b8250ef59eb3ebc5dae7b21144d7b84f2c06dd",
+    "license": "apache-2.0",
+    "files": {
+      "config.json": [5105, "080fd8d51bb6e846df168157c9d57b928a2a2687"],
+      "generation_config.json": [
+        181,
+        "a07eb97486e34532ffd3cf64e44cba33af40127c"
+      ],
+      "model.safetensors": [
+        15992595884,
+        "43fb96cec3045b72852c787540300dc5b258634b7a025f7c80355ac0788b9651"
+      ],
+      "processor_config.json": [
+        1689,
+        "5465974d23e1eca2c46c2809b26c997946ce0d90"
+      ],
+      "tokenizer.json": [
+        32156872,
+        "7b512484de7440c449024ae8686cb8dbab12f2cf59bb53aaa89760cd6d86320a"
+      ],
+      "tokenizer_config.json": [881, "54a4569882af13f7bf57fdf459f2db243ff29680"]
+    }
+  },
+  "pythia-1000": {
+    "repo": "EleutherAI/pythia-410m",
+    "revision": "1091939841611a37efe2bdfdf2bfd4f7778b0b0c",
+    "license": "apache-2.0",
+    "files": {
+      "config.json": [570, "0425fa136ba3f95d9428d832cfd7bfd82c78bf1f"],
+      "model.safetensors": [
+        1621370224,
+        "6637e3a83ee3bb3f778c462daf3aa27435e8b12e4cb6ace631ddcb31e9110304"
+      ],
+      "special_tokens_map.json": [
+        99,
+        "0204ed10c186a4c7c68f55dff8f26087a45898d6"
+      ],
+      "tokenizer.json": [2113710, "f74dfbfab8f97770a87769c739fb080c21c8bacc"],
+      "tokenizer_config.json": [396, "f1860edb10f80bcaf7b023fce47c68a23b724c23"]
+    }
+  },
+  "pythia-10000": {
+    "repo": "EleutherAI/pythia-410m",
+    "revision": "b012a9e9f9f1da2856656638b545c2a443227022",
+    "license": "apache-2.0",
+    "files": {
+      "config.json": [570, "0425fa136ba3f95d9428d832cfd7bfd82c78bf1f"],
+      "model.safetensors": [
+        1621370224,
+        "697128ba5268679b713f18255719000ca6ace1b6c1c7006a4024f2b6f2287cf7"
+      ],
+      "special_tokens_map.json": [
+        99,
+        "0204ed10c186a4c7c68f55dff8f26087a45898d6"
+      ],
+      "tokenizer.json": [2113710, "f74dfbfab8f97770a87769c739fb080c21c8bacc"],
+      "tokenizer_config.json": [396, "f1860edb10f80bcaf7b023fce47c68a23b724c23"]
+    }
+  },
+  "pythia-50000": {
+    "repo": "EleutherAI/pythia-410m",
+    "revision": "d1b369e44ffd66055c28972040d3f2bc320e5a4e",
+    "license": "apache-2.0",
+    "files": {
+      "config.json": [570, "0425fa136ba3f95d9428d832cfd7bfd82c78bf1f"],
+      "model.safetensors": [
+        1621370224,
+        "85a0ac341159a93073069271612de4b77c49179e701ee65d597902ca9925f587"
+      ],
+      "special_tokens_map.json": [
+        99,
+        "0204ed10c186a4c7c68f55dff8f26087a45898d6"
+      ],
+      "tokenizer.json": [2113710, "f74dfbfab8f97770a87769c739fb080c21c8bacc"],
+      "tokenizer_config.json": [396, "f1860edb10f80bcaf7b023fce47c68a23b724c23"]
+    }
+  }
+}

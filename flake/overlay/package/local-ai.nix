@@ -26,6 +26,18 @@ let
 in
 {
   llama-cpp-cuda = aiPkgs.llama-cpp;
+  # Fused Qwen 3.5 tensors require the newer CUDA runtime.
+  sinnix-model-lab = final.callPackage ../../../pkgs/model-lab {
+    loomPort = (import ../../data/ports.nix).loom;
+    llama-cpp-cuda =
+      (import inputs.nixpkgs {
+        inherit system;
+        config = {
+          allowUnfree = true;
+          cudaSupport = true;
+        };
+      }).llama-cpp;
+  };
   sunshine-cuda = aiPkgs.sunshine;
   inherit (aiPkgs) ollama-cuda;
 }
