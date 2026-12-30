@@ -96,7 +96,7 @@ snapshot)
   fi
   restic snapshots --json >"$RUNTIME_DIRECTORY/before.json"
   # Every cut newer than the newest verified one, oldest first, each with
-  # the previous verified snapshot as parent. A cut older than the newest
+  # the preceding snapshot as parent. A cut older than the newest
   # verified one stays out.
   previous=$(verified_snapshot "$RUNTIME_DIRECTORY/before.json")
   done_cut=$(jq -r --arg id "$previous" ".[] | select(.id == \$id) | $cut_of" "$RUNTIME_DIRECTORY/before.json")
@@ -109,6 +109,8 @@ snapshot)
     echo "$(basename -- "$newest") is already backed up" >&2
     exit 0
   fi
+  # Keep the cut locks until the whole batch has passed read-back.
+  ids=()
   for cut in "${pending[@]}"; do
     name=$(basename -- "$cut")
     pin_cut "$cut"
@@ -137,27 +139,33 @@ snapshot)
     (cd "$cut" && restic backup --json "${parent[@]}" --tag="cut:$name" --exclude='*.db-shm' .) |
       jq -c 'select(.message_type == "summary")' >"$RUNTIME_DIRECTORY/summary.json"
     id=$(jq -er '.snapshot_id | strings | select(length > 0)' "$RUNTIME_DIRECTORY/summary.json")
-    # Read back from the repository: one snapshot carries this cut, and it is
-    # the one just created; every pack it uses is read and checked.
-    restic snapshots --json >"$RUNTIME_DIRECTORY/list.json"
-    jq -e --arg cut "$name" --arg id "$id" \
-      "[.[] | select(($cut_of) == \$cut)] | length == 1 and .[0].id == \$id" "$RUNTIME_DIRECTORY/list.json" >/dev/null
-    restic check --read-data "$id" >&2
-    repository_bytes=$(du -sb -- "$RESTIC_REPOSITORY" | cut -f1)
-    jq --arg cut "$name" --arg parent "$previous" --argjson repository_bytes "$repository_bytes" \
-      --slurpfile list "$RUNTIME_DIRECTORY/list.json" \
-      '{snapshot: .snapshot_id, cut: $cut, parent: (if $parent == "" then null else $parent end),
-        start: .backup_start, end: .backup_end,
-        seconds: .total_duration, files: .total_files_processed, bytes: .total_bytes_processed,
-        files_new: .files_new, files_changed: .files_changed, files_unmodified: .files_unmodified,
-        data_added: .data_added, data_added_packed: .data_added_packed,
-        snapshots: ($list[0] | length), repository_bytes: $repository_bytes}' \
-      "$RUNTIME_DIRECTORY/summary.json" |
-      publish "$RECEIPT_DIRECTORY/polylogue-backup.json"
-    cat "$RECEIPT_DIRECTORY/polylogue-backup.json"
-    exec {pin}<&-
+    ids+=("$id")
+    parent_id=$previous
     previous=$id
   done
+
+  # Verify every cut, including data overwritten before the newest one.
+  # A single check reads each pack shared by these snapshots only once.
+  restic snapshots --json >"$RUNTIME_DIRECTORY/list.json"
+  for i in "${!ids[@]}"; do
+    name=$(basename -- "${pending[i]}")
+    jq -e --arg cut "$name" --arg id "${ids[i]}" \
+      "[.[] | select(($cut_of) == \$cut)] | length == 1 and .[0].id == \$id" "$RUNTIME_DIRECTORY/list.json" >/dev/null
+  done
+  restic check --read-data "${ids[@]}" >&2
+  # The receipt still describes the newest snapshot and its direct parent.
+  repository_bytes=$(du -sb -- "$RESTIC_REPOSITORY" | cut -f1)
+  jq --arg cut "$name" --arg parent "$parent_id" --argjson repository_bytes "$repository_bytes" \
+    --slurpfile list "$RUNTIME_DIRECTORY/list.json" \
+    '{snapshot: .snapshot_id, cut: $cut, parent: (if $parent == "" then null else $parent end),
+      start: .backup_start, end: .backup_end,
+      seconds: .total_duration, files: .total_files_processed, bytes: .total_bytes_processed,
+      files_new: .files_new, files_changed: .files_changed, files_unmodified: .files_unmodified,
+      data_added: .data_added, data_added_packed: .data_added_packed,
+      snapshots: ($list[0] | length), repository_bytes: $repository_bytes}' \
+    "$RUNTIME_DIRECTORY/summary.json" |
+    publish "$RECEIPT_DIRECTORY/polylogue-backup.json"
+  cat "$RECEIPT_DIRECTORY/polylogue-backup.json"
   ;;
 
 restore-check)

@@ -131,8 +131,12 @@ are not read again. `-shm` files are left out. The index and staging scratch
 are siblings of `archive/`, outside the cut, and are rebuilt from it. restic
 chunks every file by content (about 1 MiB chunks, zstd compression), so a
 grown segment adds its new bytes and a changed database the chunks around its
-changed pages. The job reads every pack of the new snapshot back before it
-writes its receipt, `/realm/backup/restic/polylogue-backup.json`: the
+changed pages. The job checks all new snapshot IDs together, reading each
+pack they use once, including packs only an intermediate cut needs. It keeps
+all the cuts locked until the check finishes. If the run fails, the previous
+receipt stands and the next run replaces the unverified snapshots for the
+pending cuts. Only after a successful check does it publish the newest
+snapshot’s receipt, `/realm/backup/restic/polylogue-backup.json`: the
 snapshot, the cut, the parent, restic's counts of new, changed and unchanged
 files, the bytes added, the duration, the number of snapshots and the
 repository size. The units run with `TZ=UTC`, so snapshot times compare as

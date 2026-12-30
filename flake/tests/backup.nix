@@ -894,13 +894,22 @@ assert lib.assertMsg (
           cut("20260101T120000+0000")
           machine.succeed("head -c 1000 /dev/urandom >> /mnt/k/archive/two")
           cut("20260101T180000+0000")
-          job("snapshot")
+          # Failure after creating the first snapshot leaves the old receipt
+          # intact. Retrying replaces the unverified snapshot before checking both.
+          newest = "/mnt/k/.btrfs/polylogue-archive/polylogue-archive.20260101T180000+0000"
+          machine.succeed(f"btrfs property set -ts {newest} ro false")
+          assert "not a read-only snapshot" in machine.fail(env + "polylogue-restic-backup snapshot 2>&1")
+          assert json.loads(machine.succeed("cat /backup/polylogue-backup.json")) == second
+          machine.succeed(f"btrfs property set -ts {newest} ro true")
+          batch = json.loads(job("snapshot"))
           snapshots = json.loads(machine.succeed(
               "RESTIC_PASSWORD_FILE=/etc/restic-fixture/password restic --repo=/backup/polylogue snapshots --json"
           ))
           cuts = [tag for s in sorted(snapshots, key=lambda s: s["time"]) for tag in s["tags"]]
           assert cuts == [f"cut:polylogue-archive.20260101T{h}0000+0000" for h in ["00", "06", "12", "18"]], cuts
           last = json.loads(machine.succeed("cat /backup/polylogue-backup.json"))
+          prior, = [s for s in snapshots if "cut:polylogue-archive.20260101T120000+0000" in s["tags"]]
+          assert last == batch and last["parent"] == prior["id"] and prior["parent"] == second["snapshot"]
           assert last["cut"] == "polylogue-archive.20260101T180000+0000" and last["snapshots"] == 4, last
 
           def raw_snapshot(name):
