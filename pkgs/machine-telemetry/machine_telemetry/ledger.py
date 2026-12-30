@@ -1,6 +1,6 @@
 """Who holds the machine's memory: disjoint owners that add up to the total.
 
-A program's memory is its anonymous pages in RAM plus those in swap. Swap is
+A program's memory is its anonymous and shared pages in RAM plus swap. Swap is
 zram, so a swapped page still costs RAM, at the compressed size. File cache
 is left out of the owners because the kernel drops it on demand.
 """
@@ -57,7 +57,7 @@ def owner(unit: str) -> str:
 
 def holders(root: Path = CGROUPS) -> dict[str, dict[str, float]]:
     """Memory in bytes and the last five minutes' full memory stall by owner."""
-    found = defaultdict(lambda: {"ram": 0, "swap": 0, "stalled": 0.0})
+    found = defaultdict(lambda: {"ram": 0, "shared": 0, "swap": 0, "stalled": 0.0})
     for child in root.iterdir():
         if IGNORED.fullmatch(child.name) or not child.is_dir():
             continue
@@ -65,15 +65,19 @@ def holders(root: Path = CGROUPS) -> dict[str, dict[str, float]]:
             for name, value in holders(child).items():
                 total = found[name]
                 total["ram"] += value["ram"]
+                total["shared"] += value["shared"]
                 total["swap"] += value["swap"]
                 total["stalled"] = max(total["stalled"], value["stalled"])
             continue
         # A unit can end while it is read.
-        anon = re.search(r"^anon (\d+)", read_text(child / "memory.stat") or "", re.M)
+        stat = read_text(child / "memory.stat") or ""
+        anon = re.search(r"^anon (\d+)", stat, re.M)
+        shared = re.search(r"^shmem (\d+)", stat, re.M)
         if anon is None:
             continue
         total = found[owner(child.name)]
         total["ram"] += int(anon[1])
+        total["shared"] += int(shared[1]) if shared else 0
         total["swap"] += int(read_text(child / "memory.swap.current") or 0)
         stalled = collector.parse_psi(str(child / "memory.pressure")).get("full_avg300")
         total["stalled"] = max(total["stalled"], stalled or 0.0)
@@ -99,6 +103,7 @@ def samples(observed_at: str, host: str, boot_id: str | None) -> list[dict]:
             "scope": SCOPE,
             "control_group": "",
             "memory_anon_bytes": value["ram"],
+            "memory_shmem_bytes": value["shared"],
             "memory_swap_current_bytes": value["swap"],
         }
         for name, value in holders().items()
@@ -106,13 +111,13 @@ def samples(observed_at: str, host: str, boot_id: str | None) -> list[dict]:
 
 
 def earlier(database: Path, since: str) -> tuple[str | None, dict[str, int]]:
-    """The first recorded ledger at or after `since`, by owner in bytes."""
+    """First ledger with comparable shared charges at or after `since`, by owner in bytes."""
     first: list[tuple[str, dict[str, int]]] = []
 
     def visit(db: sqlite3.Connection, _segment: str, _active: bool) -> None:
         row = db.execute(
             "SELECT min(observed_at) FROM cgroup_memory_sample"
-            " WHERE scope=? AND observed_at>=?",
+            " WHERE scope=? AND observed_at>=? AND memory_shmem_bytes IS NOT NULL",
             (SCOPE, since),
         ).fetchone()
         if row[0] is not None:
@@ -120,9 +125,9 @@ def earlier(database: Path, since: str) -> tuple[str | None, dict[str, int]]:
                 (
                     row[0],
                     {
-                        label: anon + swap
-                        for label, anon, swap in db.execute(
-                            "SELECT label, memory_anon_bytes,"
+                        label: anon + shared + swap
+                        for label, anon, shared, swap in db.execute(
+                            "SELECT label, memory_anon_bytes, memory_shmem_bytes,"
                             " memory_swap_current_bytes FROM cgroup_memory_sample"
                             " WHERE scope=? AND observed_at=?",
                             (SCOPE, row[0]),
@@ -172,54 +177,54 @@ def render(
 
     since, old = before
     swapped = mem["SwapTotal"] - mem["SwapFree"]
-    known = {
-        name: [value["ram"], value["swap"], value["stalled"], old.get(name, 0)]
-        for name, value in owners.items()
+    current = {
+        name: (v["ram"], v["shared"], v["swap"], v["stalled"])
+        for name, v in owners.items()
     }
-    # An owner that is gone still explains part of the change.
-    for name in old.keys() - known.keys():
-        known[name] = [0, 0, 0.0, old[name]]
-    rows, small = [], [0, 0, 0.0, 0]
-    for name, value in known.items():
-        if max(value[0] + value[1], value[3]) >= SMALL:
-            rows.append((name, value))
-        else:
-            small = [
-                small[0] + value[0],
-                small[1] + value[1],
-                max(small[2], value[2]),
-                small[3] + value[3],
-            ]
-    rows.sort(key=lambda row: -(row[1][0] + row[1][1]))
-    rows.append((f"Everything under {SMALL / GIB:.1f}", small))
-    seen = [sum(value[i] for value in known.values()) for i in (0, 1)]
+    for name in old:
+        current.setdefault(name, (0, 0, 0, 0.0))
 
-    def line(name: str, ram: float, swap: float, stalled: str, change: str) -> str:
-        cost = ram + swap * ratio
+    def totals(names):
         return (
-            f"  {name:32}"
-            + "".join(f"{v / GIB:9.1f}" for v in (ram + swap, ram, swap, cost))
-            + f"{change:>9}{stalled:>9}"
+            *(sum(current[name][i] for name in names) for i in range(3)),
+            max((current[name][3] for name in names), default=0.0),
+            sum(old.get(name, 0) for name in names),
         )
 
+    rows, small = [], []
+    for name, value in current.items():
+        if max(sum(value[:3]), old.get(name, 0)) >= SMALL:
+            rows.append((name, (*value, old.get(name, 0))))
+        else:
+            small.append(name)
+    rows.sort(key=lambda row: -sum(row[1][:3]))
+    rows.append((f"Everything under {SMALL / GIB:.1f}", totals(small)))
+    seen = totals(current)
+    host = mem["AnonPages"], mem["Shmem"], swapped
+    rows.append(
+        ("Not in any group", (*(host[i] - seen[i] for i in range(3)), None, None))
+    )
+    rows.append(("Total", (*host, None, None)))
     lines.append("Programs, GiB")
-    lines.append(
-        f"  {'':32}{'total':>9}{'in RAM':>9}{'swapped':>9}{'frees':>9}"
-        f"{'change':>9}{'stalled':>9}"
-    )
-    for name, (ram, swap, stalled, prior) in rows:
-        change = f"{(ram + swap - prior) / GIB:+.1f}" if since else "-"
-        lines.append(line(name, ram, swap, f"{stalled:.1f}%", change))
-    lines.append(
-        line("Not in any group", mem["AnonPages"] - seen[0], swapped - seen[1], "", "")
-    )
-    change = f"{(sum(seen) - sum(old.values())) / GIB:+.1f}" if since else "-"
-    lines.append(line("Total", mem["AnonPages"], swapped, "", change))
+    columns = ("total", "anon", "shared", "swapped", "est RAM", "change", "stalled")
+    lines.append(" " * 34 + "".join(f"{key:>9}" for key in columns))
+    for name, (ram, shared, swap, stalled, prior) in rows:
+        footprint = ram + shared + swap
+        values = (footprint, ram, shared, swap, ram + shared + swap * ratio)
+        change = "-"
+        if since and prior is not None:
+            change = f"{(footprint - prior) / GIB:+.1f}"
+        stall = f"{stalled:.1f}%" if stalled is not None else ""
+        lines.append(
+            f"  {name:32}"
+            + "".join(f"{v / GIB:9.1f}" for v in values)
+            + f"{change:>9}{stall:>9}"
+        )
     lines += [
         "",
-        "frees: RAM returned if it exited, with swapped memory at its compressed size.",
-        "stalled: time all its work waited for memory, last five minutes.",
-        f"change: since {since}." if since else "change: nothing recorded yet.",
+        "Shared pages are charged once. Est RAM uses the host zram ratio for all owners.",
+        "Stalled is time all work waited for memory over the last five minutes.",
+        f"Change since {since}." if since else "No comparable ledger yet.",
     ]
     return "\n".join(lines)
 

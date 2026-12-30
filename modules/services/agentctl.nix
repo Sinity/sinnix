@@ -215,6 +215,8 @@ mkServiceModule {
           # timer, using the same thresholds as the foreground launchers.
           lean_lake.turn = 12;
           lefttosolve_lean.turn = 12;
+          # The submission checker also starts the Lean compiler.
+          lefttosolve_check.turn = 12;
           lefttosolve_research.turn = 9;
           backup_drain.pool = "service";
           verify_agent_assignments.pool = "codex";

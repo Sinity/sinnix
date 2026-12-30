@@ -63,15 +63,15 @@ let
     backupStale = 54 * 3600;
   };
   repositoryOf = target: "${target.root}/polylogue";
-  # A restore needs room for the whole archive.
-  restoreScratch =
-    if second == null then "${realmRoot}/tmp/restic-restore-check" else "${second.root}/restore-check";
+  # Verification does small random SQLite reads. Keep disposable files
+  # on the system SSD, outside the repositories and the live archive.
+  restoreCache = "polylogue-restic-verify";
+  restoreScratch = "/var/cache/${restoreCache}";
   environmentOf = target: {
     RESTIC_REPOSITORY = repositoryOf target;
     ARCHIVE_ROOT = "${config.sinnix.runtime.inventory.polylogue.archiveRoot}/archive";
     SNAPSHOT_DIRECTORY = "${polylogueArchive.volume}/.btrfs/polylogue-archive";
     RECEIPT_DIRECTORY = target.root;
-    RESTORE_SCRATCH = restoreScratch;
     MINIMUM_FREE_BYTES = toString target.minimumFreeBytes;
     # Two missed six-hour cuts, with an hour's slack.
     MAX_CUT_AGE_SECONDS = toString (13 * 3600);
@@ -82,20 +82,27 @@ let
   # The repository password reaches each unit as a credential.
   credential = [ "restic-password:${config.sinnix.secrets.paths.restic-password}" ];
   volumesOf =
-    target:
+    target: command:
     lib.unique (
       [
         target.volume
         polylogueArchive.volume
       ]
-      ++ lib.optional (second != null) second.volume
+      ++ lib.optional (command == "restore-check") "/var/cache"
     );
   polylogueUnit = target: description: command: timer: {
     inherit description timer;
-    execStart = "${scriptPkgs.polylogue-restic-backup}/bin/polylogue-restic-backup ${command}";
+    # After= only orders already queued starts. Never run two full restores
+    # or the secondary copy alongside a restore. Keep primary cuts independent.
+    execStart =
+      lib.optionalString (
+        second != null && (command == "restore-check" || target.name != first.name)
+      ) "${pkgs.util-linux}/bin/flock --no-fork --exclusive /run/sinnix-polylogue-transfer.lock "
+      + "${scriptPkgs.polylogue-restic-backup}/bin/polylogue-restic-backup ${command}";
     environment =
       environmentOf target
       // lib.optionalAttrs (command == "restore-check") {
+        RESTORE_SCRATCH = restoreScratch;
         POLYLOGUE = "${
           config.system.build.polylogueCli
             or inputs.polylogue-rewrite.packages.${pkgs.stdenv.hostPlatform.system}.polylogue
@@ -107,12 +114,16 @@ let
       RuntimeDirectoryMode = "0700";
       UMask = "0077";
     }
+    // lib.optionalAttrs (command == "restore-check") {
+      CacheDirectory = restoreCache;
+      CacheDirectoryMode = "0700";
+    }
     # The restore check reads the whole archive back, and the second copy
     # starts by writing it. Unlimited, that starved other programs of the
     # drives. Mounts, because drive names can swap at a boot.
     // lib.optionalAttrs (command == "restore-check" || target.name != first.name) (
       lib.genAttrs [ "IOReadBandwidthMax" "IOWriteBandwidthMax" ] (
-        _: map (volume: "${volume} 150M") (volumesOf target)
+        _: map (volume: "${volume} 150M") (volumesOf target command)
       )
     );
     unit = {
@@ -182,7 +193,7 @@ let
                 # Not part of restic-layout: without this drive the first
                 # repository has to go on.
                 install -d -m 0711 ${target.root}
-                install -d -m 0700 ${repositoryOf target} ${restoreScratch}
+                install -d -m 0700 ${repositoryOf target}
               ''}
               RESTIC_PASSWORD_FILE="$CREDENTIALS_DIRECTORY/restic-password" \
                 restic --repo=${repositoryOf target} init
@@ -309,11 +320,13 @@ in
       (lib.mkIf (polylogueArchive != null) (
         lib.mkMerge [
           {
-            sinnix.backup.restic.repositoryDirectories = map (path: {
-              inherit path;
-              user = "root";
-              group = "root";
-            }) ([ (repositoryOf first) ] ++ lib.optional (second == null) restoreScratch);
+            sinnix.backup.restic.repositoryDirectories = [
+              {
+                path = repositoryOf first;
+                user = "root";
+                group = "root";
+              }
+            ];
           }
           (unitsOf first)
           (lib.mkIf (second != null) (unitsOf other))

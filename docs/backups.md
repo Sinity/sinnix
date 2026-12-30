@@ -148,9 +148,12 @@ first repository share one. `polylogue-restic-second-backup` runs daily from
 the same cuts and does not read the first repository, so a fault there cannot
 spread. It fails before writing when less than the declared space could stay
 free. Create the repository once with
-`systemctl start polylogue-restic-second-init`. While it is declared, both
-restore checks restore onto that drive, since each needs room for the whole
-archive.
+`systemctl start polylogue-restic-second-init`. Both restore checks use a private
+`/var/cache/polylogue-restic-verify` on the system SSD. The offline reader
+performs many small random reads. Each restore checks free space against the
+whole cut before extraction and cleans up its own working directory. One
+lock serializes the secondary copy and both restores across timer starts.
+A primary backup can proceed independently.
 
 **Retention.** Nothing runs `restic forget`, so every snapshot is kept;
 nothing deletes a recovery point by age. Unchanged chunks are stored once, so

@@ -16,6 +16,21 @@ programs hold the memory, in RAM and in swap, with the change over the last
 24 hours. Each program is counted once. The collector records the same owners
 every ten seconds; `machine_telemetry/ledger.py` names them.
 
+Shared and tmpfs pages are charged to the cgroup that owns them. Each owner's
+physical zram share uses the host compression ratio as an estimate. A change
+needs two ledgers that include shared charges. Historic anonymous-only ledgers
+cannot provide that baseline.
+
+Use `sinnix resources --timeline` for two hours of five-minute buckets or
+`sinnix resources --timeline 48` for hourly buckets over two days. The cutoff
+is six hours. Each line separates logical swap, physical zram and swap traffic.
+PSI percentages come from cumulative counters in the same boot. Intervals
+longer than three sample periods are excluded. Compare sample counts as well
+as gap counts because missing whole buckets have no row. Only the sampled peak
+gets a process lookup. The largest sampled command name by anonymous and shared
+PSS can suggest an owner, without establishing what caused a stall. The
+collector needs no extra wakeups or process scans.
+
 ## Pressure incidents
 
 `sinnix resources --incidents` lists the last week's incidents. Add an ID from

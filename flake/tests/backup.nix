@@ -577,10 +577,32 @@ assert lib.assertMsg (
               let
                 inherit (config.systemd) services;
                 second = services.polylogue-restic-second-backup;
+                serialized =
+                  service:
+                  lib.hasInfix "/bin/flock --no-fork --exclusive /run/sinnix-polylogue-transfer.lock " (
+                    toString service.serviceConfig.ExecStart
+                  );
                 onOther = lib.any (lib.hasPrefix "/mnt/other");
               in
               second.environment.RESTIC_REPOSITORY == "/mnt/other/restic/polylogue"
               && second.environment.MINIMUM_FREE_BYTES == "500"
+              && serialized second
+              && serialized services.polylogue-restic-restore-check
+              && serialized services.polylogue-restic-second-restore-check
+              && !(serialized services.polylogue-restic-backup)
+              &&
+                lib.all
+                  (
+                    service:
+                    service.environment.RESTORE_SCRATCH == "/var/cache/polylogue-restic-verify"
+                    && service.serviceConfig.CacheDirectoryMode == "0700"
+                    && builtins.elem "/var/cache 150M" service.serviceConfig.IOWriteBandwidthMax
+                  )
+                  [
+                    services.polylogue-restic-restore-check
+                    services.polylogue-restic-second-restore-check
+                  ]
+              && !onOther services.polylogue-restic-restore-check.unitConfig.RequiresMountsFor
               &&
                 second.environment.SNAPSHOT_DIRECTORY
                 == services.polylogue-restic-backup.environment.SNAPSHOT_DIRECTORY
@@ -872,6 +894,12 @@ assert lib.assertMsg (
 
           old = env.replace("POLYLOGUE=/run/current-system/sw/bin/polylogue", "POLYLOGUE=/no-such-release")
           assert "requires Polylogue" in machine.fail(old + "polylogue-restic-backup restore-check 2>&1")
+          # A nearly full scratch volume must fail before extracting.
+          machine.succeed("mkdir /small && mount -t tmpfs -o size=1M tmpfs /small")
+          # Leave space for the snapshot listing, but less than the cut.
+          tiny = env.replace("RESTORE_SCRATCH=/scratch", "RESTORE_SCRATCH=/small")
+          assert "available in restore scratch" in machine.fail(tiny + "polylogue-restic-backup restore-check 2>&1")
+          machine.succeed("umount /small")
           check = json.loads(job("restore-check"))
           assert check["result"] == "ok" and check["snapshot"] == second["snapshot"], check
           assert len(check["commit_numbers"]) == 4, check

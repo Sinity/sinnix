@@ -11,7 +11,7 @@ from statistics import median
 
 from sinnix_lib.values import read_text
 
-from . import collector, flight, fragmentation, ledger, segments
+from . import collector, flight, fragmentation, ledger, segments, timeline
 
 DATABASE = Path("/realm/state/machine-telemetry/telemetry.sqlite")
 MIB = 1024**2
@@ -257,7 +257,30 @@ def main():
         metavar="ID",
         help="list the last week's recorded pressure incidents, or show one",
     )
+    parser.add_argument(
+        "--timeline",
+        nargs="?",
+        const=2,
+        type=int,
+        metavar="HOURS",
+        help="show RAM peaks, swap traffic, CPU, memory and I/O stalls for the last HOURS (default 2)",
+    )
     args = parser.parse_args()
+    if args.timeline is not None:
+        if (
+            args.detail
+            or args.owner
+            or args.incidents is not None
+            or args.fragmentation
+        ):
+            parser.error("--timeline takes no other filter")
+        if args.timeline < 1:
+            parser.error("hours must be positive")
+        try:
+            print(timeline.report(DATABASE, time.time(), args.timeline))
+        except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+            parser.exit(1, f"Telemetry unavailable: {error}\n")
+        return
     if args.incidents is not None:
         if args.detail or args.owner or args.fragmentation:
             parser.error("--incidents takes no other filter")

@@ -190,6 +190,14 @@ restore-check)
     exit 1
   }
   pin_cut "$cut"
+  # This is disposable cache on the system drive. Budget the whole cut
+  # before starting, without counting on sparse files or compression.
+  size=$(du -sb -- "$cut" | cut -f1)
+  free=$(df --output=avail -B1 -- "$work" | tail -n1)
+  if ((free <= size)); then
+    echo "$name needs $size bytes and only $free are available in restore scratch" >&2
+    exit 1
+  fi
   restic restore "$id" --target="$check" --sparse >&2
 
   # Every file of the cut, -shm aside, restores with the same bytes, and the
