@@ -28,7 +28,7 @@ ordinary work. For a prebuilt command use the product's `lab` operation.
 For a release driver use the product's `exec` operation where available,
 for example
 
-    agentctl job start polylogue exec -- -u VOYAGE_API_KEY /run/current-system/sw/bin/labd rehearse polylogue PACKAGE SECONDS
+    agentctl job start polylogue exec -- -u VOYAGE_API_KEY /run/current-system/sw/bin/labd rehearse polylogue PACKAGE SECONDS [VERIFY_SECONDS]
 
 A sampling deadline alone does not require exclusive access. Use `job start --controlled`
 only for a timing comparison that requires a quiet host. Keep durable-data
@@ -39,7 +39,7 @@ use is accounted separately from the launcher.
 Direct commands inside the job are
 
     labd rehearse sinex PACKAGE /absolute/path/to/xtask
-    labd rehearse polylogue PACKAGE SECONDS
+    labd rehearse polylogue PACKAGE SECONDS [VERIFY_SECONDS]
     labd rehearse-store PACKAGE NEW_HOME COMPARISON SECONDS
 
 Sinex: run it from the product checkout. The helper passes the candidate
@@ -57,7 +57,9 @@ such as advancing commit counters. A new representation elsewhere does not
 prove that a dropped column preserved the original records. A format change
 that needs a different comparison requires evidence from the product.
 
-After each stop, the helper reports elapsed time and disk reads per database.
+Each stopped verification has its own deadline, VERIFY_SECONDS (default
+3,600). Increasing that allowance leaves the first work interval unchanged.
+The helper reports elapsed time for each successful comparison.
 For matching strict tables it first asks SQLite to merge scans in storage
 order, including every old key and value. Extra rows are allowed. A difference
 such as a moved row falls back to comparison by logical key. Both paths read

@@ -45,7 +45,7 @@ class Release:
                 "need Polylogue with dev verify (6adfe68e7b or its integrated release)"
             ) from None
 
-    def verify(self, stage, before=None):
+    def verify(self, stage, before=None, *, timeout=None):
         """Use the same product verdict on the running or stopped copy."""
         args = (
             ["status", "--verify", "--deadline", "none"]
@@ -58,7 +58,7 @@ class Release:
                 cwd=self.cwd,
                 capture_output=True,
                 text=True,
-                timeout=self.seconds,
+                timeout=self.seconds if timeout is None else timeout,
             )
         except sp.TimeoutExpired:
             raise Refused(f"{stage}: the verification does not end in time") from None
@@ -167,7 +167,7 @@ def share(source, target):
     sp.run(["cp", "--reflink=always", source, target], check=True)
 
 
-def rehearse(binary, home, seconds):
+def rehearse(binary, home, seconds, verify_seconds):
     with tempfile.TemporaryDirectory(dir=home.parent) as directory:
         work = Path(directory)
         release = Release(binary, home, work, seconds)
@@ -182,20 +182,25 @@ def rehearse(binary, home, seconds):
         try:
             for stage in ("first start", "second start"):
                 release.serve(stage, work=stage == "first start")
-                release.verify(stage, before)
+                began = time.monotonic()
+                release.verify(stage, before, timeout=verify_seconds)
+                print(
+                    f"{stage} verification took {time.monotonic() - began:.1f} s",
+                    flush=True,
+                )
         except Refused:
             if release.log.exists():
                 sys.stderr.write(release.log.read_text(errors="replace")[-4000:])
             raise
 
 
-def main(binary, seconds):
+def main(binary, seconds, verify_seconds=3600):
     began = time.monotonic()
     home = Path(os.environ["LAB_STATE"]) / "data/polylogue"
     try:
         with tempfile.TemporaryDirectory() as runtime:
             os.environ.setdefault("XDG_RUNTIME_DIR", runtime)
-            rehearse(Path(binary), home, int(seconds))
+            rehearse(Path(binary), home, int(seconds), int(verify_seconds))
     except Refused as refused:
         sys.exit(f"VERDICT FAIL rehearse-upgrade {refused}")
     print(f"VERDICT PASS rehearse-upgrade {time.monotonic() - began:.0f}s", flush=True)

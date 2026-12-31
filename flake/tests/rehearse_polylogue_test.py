@@ -30,6 +30,7 @@ elif sys.argv[3:5] == ["dev", "verify"]:
     assert (before / "synthetic.db-wal").read_bytes() == b"committed"
     assert not (before / "synthetic.db-shm").exists()
     (home / f"checked-{{{{n}}}}").touch()
+    if {{fault}} == "slow": time.sleep(2)
     if {{fault}} == "empty":
         print('{{{{}}}}')
         sys.exit(0)
@@ -42,6 +43,7 @@ else:
 """
 CASES = [
     (None, None),
+    ("slow", None),
     ("old", "need Polylogue with dev verify"),
     ("empty", "need Polylogue with dev verify"),
     ("refused", "verification ended with 5"),
@@ -66,7 +68,9 @@ for fault, refusal in CASES:
         copy.write_text(f'#!/bin/sh\nshift\nexec {shutil.which("cp")} "$@"\n')
         copy.chmod(0o755)
         result = sp.run(
-            [sys.executable, sys.argv[1], release, "2"],
+            [sys.executable, sys.argv[1], release, "1", "5"]
+            if fault == "slow"
+            else [sys.executable, sys.argv[1], release, "2"],
             env={
                 **os.environ,
                 "LAB_STATE": directory,

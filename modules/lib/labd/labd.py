@@ -487,9 +487,12 @@ def rehearse(client_pid, product, package, *options):
         )
         command = [options[0], "rehearse-upgrade", "--candidate", str(candidate)]
     else:
-        require(len(options) == 1 and int(options[0]) > 0, "supply the seconds to run")
+        require(
+            len(options) in (1, 2) and all(int(value) > 0 for value in options),
+            "supply positive work seconds and optionally verification seconds",
+        )
         script = Path(__file__).resolve().parent / "rehearse_polylogue.py"
-        command = [str(BIN / "python3"), str(script), str(candidate), options[0]]
+        command = [str(BIN / "python3"), str(script), str(candidate), *options]
     qualify(
         product,
         launch(client_pid, product, os.getcwd(), command),
