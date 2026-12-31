@@ -167,7 +167,7 @@ def share(source, target):
     sp.run(["cp", "--reflink=always", source, target], check=True)
 
 
-def rehearse(binary, home, seconds, verify_seconds):
+def rehearse(binary, home, seconds, verify_seconds, index_rebuild):
     with tempfile.TemporaryDirectory(dir=home.parent) as directory:
         work = Path(directory)
         release = Release(binary, home, work, seconds)
@@ -182,6 +182,11 @@ def rehearse(binary, home, seconds, verify_seconds):
         try:
             for stage in ("first start", "second start"):
                 release.serve(stage, work=stage == "first start")
+                # With no durable migration the final comparison covers both
+                # starts against the original cut, including its committed WAL.
+                if index_rebuild and stage == "first start":
+                    print("index rebuild: comparing after restart", flush=True)
+                    continue
                 began = time.monotonic()
                 release.verify(stage, before, timeout=verify_seconds)
                 print(
@@ -194,17 +199,21 @@ def rehearse(binary, home, seconds, verify_seconds):
             raise
 
 
-def main(binary, seconds, verify_seconds=3600):
+def main(binary, seconds, verify_seconds=3600, *, index_rebuild=False):
     began = time.monotonic()
     home = Path(os.environ["LAB_STATE"]) / "data/polylogue"
     try:
         with tempfile.TemporaryDirectory() as runtime:
             os.environ.setdefault("XDG_RUNTIME_DIR", runtime)
-            rehearse(Path(binary), home, int(seconds), int(verify_seconds))
+            rehearse(
+                Path(binary), home, int(seconds), int(verify_seconds), index_rebuild
+            )
     except Refused as refused:
         sys.exit(f"VERDICT FAIL rehearse-upgrade {refused}")
     print(f"VERDICT PASS rehearse-upgrade {time.monotonic() - began:.0f}s", flush=True)
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    args = sys.argv[1:]
+    rebuild = args[-1:] == ["--index-rebuild"]
+    main(*(args[:-1] if rebuild else args), index_rebuild=rebuild)

@@ -1,4 +1,4 @@
-"""A release must certify both stopped copies, even if its searches work."""
+"""Verify both stopped copies for migrations and the restarted copy for rebuilds."""
 
 import os
 import shutil
@@ -52,7 +52,12 @@ CASES = [
     ("crash", "second start: the daemon ended with 3"),
 ]
 
-for fault, refusal in CASES:
+for fault, refusal, rebuild in [
+    *((fault, refusal, False) for fault, refusal in CASES),
+    (None, None, True),
+    (2, "second start: incomplete archive", True),
+    ("crash", "second start: the daemon ended with 3", True),
+]:
     with tempfile.TemporaryDirectory() as directory:
         lab = Path(directory)
         home = lab / "data/polylogue"
@@ -67,10 +72,12 @@ for fault, refusal in CASES:
         copy = lab / "bin/cp"
         copy.write_text(f'#!/bin/sh\nshift\nexec {shutil.which("cp")} "$@"\n')
         copy.chmod(0o755)
+        command = [sys.executable, sys.argv[1], release]
+        command.extend(["1", "5"] if fault == "slow" else ["2"])
+        if rebuild:
+            command.append("--index-rebuild")
         result = sp.run(
-            [sys.executable, sys.argv[1], release, "1", "5"]
-            if fault == "slow"
-            else [sys.executable, sys.argv[1], release, "2"],
+            command,
             env={
                 **os.environ,
                 "LAB_STATE": directory,
@@ -81,6 +88,8 @@ for fault, refusal in CASES:
         )
         if refusal is None:
             assert result.returncode == 0, result
-            assert (home / "checked-1").exists() and (home / "checked-2").exists()
+            assert (home / "checked-1").exists() == (not rebuild)
+            assert (home / "checked-2").exists()
+            assert (home / "starts").read_text() == "2"
         else:
             assert result.returncode != 0 and refusal in result.stderr, (fault, result)

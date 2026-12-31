@@ -68,6 +68,15 @@ def classify(old, new):
     return "SAFE"
 
 
+def index_rebuild(deployed, rollback, candidate):
+    """Only a known rebuild from both installed releases can defer comparison."""
+    new = vector(candidate, "polylogue")
+    return all(
+        classify(vector(previous, "polylogue"), new) == "REBUILD"
+        for previous in (deployed, rollback)
+    )
+
+
 def fallen(old, new):
     """Durable formats whose number falls inside one store."""
     if classify(old, new) != "MIGRATION":

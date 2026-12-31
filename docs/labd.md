@@ -57,6 +57,12 @@ such as advancing commit counters. A new representation elsewhere does not
 prove that a dropped column preserved the original records. A format change
 that needs a different comparison requires evidence from the product.
 
+When the activation guard identifies an index rebuild from both the running
+and rollback releases, the helper compares the archive once after the second
+stop against the original cut. Both starts, search checks and clean stops
+remain mandatory. Durable migrations and uncertain transitions keep a full
+comparison after each stop. The caller cannot select a shorter rehearsal.
+
 Each stopped verification has its own deadline, VERIFY_SECONDS (default
 3,600). Increasing that allowance leaves the first work interval unchanged.
 The helper reports elapsed time for each successful comparison.

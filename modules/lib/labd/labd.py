@@ -5,6 +5,7 @@ import json
 import os
 import pwd
 import re
+import runpy
 import select
 import subprocess as sp
 import sys
@@ -492,7 +493,11 @@ def rehearse(client_pid, product, package, *options):
             "supply positive work seconds and optionally verification seconds",
         )
         script = Path(__file__).resolve().parent / "rehearse_polylogue.py"
+        guard = runpy.run_path(CONFIG["formatGuard"])
+        rebuild = guard["index_rebuild"](*(binary.parent.parent for binary in binaries))
         command = [str(BIN / "python3"), str(script), str(candidate), *options]
+        if rebuild:
+            command.append("--index-rebuild")
     qualify(
         product,
         launch(client_pid, product, os.getcwd(), command),
