@@ -1284,17 +1284,17 @@
         "rust-overlay": "rust-overlay_4"
       },
       "locked": {
-        "lastModified": 1798839555,
-        "narHash": "sha256-mg0xdFapOemS+hf6baiOw1vinhittAbz8kCekW9xYuE=",
+        "lastModified": 1798841748,
+        "narHash": "sha256-Jbb2rzOZrAh2MFANkWNrVpx60EZGapkcT1VBmHaDkJg=",
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "90889867578966fd0d833239296b63190d87f794",
+        "rev": "a1c14ea52f6b54bd12b744bfbd767f503694e82c",
         "type": "github"
       },
       "original": {
         "owner": "Sinity",
         "repo": "polylogue",
-        "rev": "90889867578966fd0d833239296b63190d87f794",
+        "rev": "a1c14ea52f6b54bd12b744bfbd767f503694e82c",
         "type": "github"
       }
     },
@@ -1545,17 +1545,17 @@
       },
       "locked": {
         "exportIgnore": true,
-        "lastModified": 1798838952,
-        "narHash": "sha256-yc8Pv1jFeNZcBhxEjwpB1gWfrqWa9sAxblKfxYDlzek=",
+        "lastModified": 1798840108,
+        "narHash": "sha256-AIQEh5ljx+3Gf5Fz2lv25M9GSDkeEM2rYktrFx+mv88=",
         "ref": "refs/heads/master",
-        "rev": "a895fe74c937b435cb9839f4476f0cc00af622ab",
+        "rev": "777675b2bc9b6b04f86dff9f5c54a331a75df546",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
       },
       "original": {
         "exportIgnore": true,
-        "rev": "a895fe74c937b435cb9839f4476f0cc00af622ab",
+        "rev": "777675b2bc9b6b04f86dff9f5c54a331a75df546",
         "shallow": true,
         "type": "git",
         "url": "https://github.com/Sinity/sinex"
