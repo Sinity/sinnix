@@ -90,7 +90,10 @@ def extent_change(previous, candidate):
             "polylogue long extent index needs a release that accepts both layouts "
             "before the writer or a rollback can be used"
         )
-    return installing and not installed
+    # A rollback to a reader leaves any installed index in place. The
+    # reader package alone cannot tell us whether a writer ran earlier.
+    # Prove a reader downgrade on the actual snapshot before activation.
+    return (installing and not installed) or (before is not None and before != after)
 
 
 def unchanged_archive(deployed, rollback, candidate):

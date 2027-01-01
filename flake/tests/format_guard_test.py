@@ -77,6 +77,13 @@ with tempfile.TemporaryDirectory() as directory:
     guard.CURRENT = writer
     guard.check("polylogue", reader, activate=True)
     expect_refusal(deployed, "accepts both layouts")
+    # Once both profiles point to the reader, the writer is invisible.
+    # The archive can still carry its index on the second rollback.
+    guard.CURRENT = guard.ROLLBACK = reader
+    expect_refusal(deployed, "lab rehearsal")
+    with patch.object(guard, "rehearsed", return_value=True):
+        guard.check("polylogue", deployed, activate=True)
+    guard.CURRENT = writer
     accepts.write_text("CREATE UNIQUE INDEX optional ON example(key)")
     expect_refusal(reader, "accepts both layouts")
     guard.CURRENT = guard.ROLLBACK = deployed

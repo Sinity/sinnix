@@ -54,6 +54,9 @@ index before a package that installs it. Both running and rollback readers
 must ship the same SQL as the installing package. The first installation
 requires the bounded rebuild rehearsal. Roll back to that reader if needed.
 A binary older than the reader cannot open a copy carrying the index.
+Returning to the reader leaves the index in place. A further downgrade
+that loses reader support needs a bounded rehearsal on a snapshot, even
+when neither current profile names the writer anymore.
 
 The candidate answers status and searches, stops cleanly, then does so again.
 SECONDS bounds startup and sets the first work interval. The index need
