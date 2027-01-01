@@ -306,6 +306,10 @@ in
                   path = "${config.root}/hawken/repo";
                   devtoolsEntrypoint = "nix develop";
                 };
+                vrp = {
+                  path = "${config.root}/vrp/repo";
+                  devtoolsEntrypoint = "nix develop";
+                };
                 turing_studio = {
                   path = "${config.root}/turing-studio/repo";
                   defaultRef = "main";
