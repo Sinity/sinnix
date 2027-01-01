@@ -302,6 +302,10 @@ in
                   path = "${cfg.paths.activeProjectRoot}/polylogue-sinex-common/repo";
                   remote = "https://github.com/Sinity/polylogue-sinex-common.git";
                 };
+                hawken = {
+                  path = "${config.root}/hawken/repo";
+                  devtoolsEntrypoint = "nix develop";
+                };
                 turing_studio = {
                   path = "${config.root}/turing-studio/repo";
                   defaultRef = "main";

@@ -95,26 +95,29 @@ let
     rea =
       (mkNodeCliPackage {
         pname = "rea";
-        version = "6.2.0";
+        version = "7.2.0";
         src = ./npm/rea;
         packagePath = "rea-agents";
         entrypoint = "scripts/rea.mjs";
-        npmDepsHash = "sha256-kfA9cOa54MH9CbLYJITTbs+ajjusCYPEs9yT6F9U38k=";
+        npmDepsHash = "sha256-n4PTPKfquoPDvKJZjPcvWNdybyR2J7eXCtKuidvvbc8=";
       }).overrideAttrs
         (old: {
+          # Keep the CLI build offline. The optional runtime adapter otherwise
+          # attempts a toolchain download during npm rebuild.
+          npmRebuildFlags = [ "--ignore-scripts" ];
           nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.autoPatchelfHook ];
           buildInputs = (old.buildInputs or [ ]) ++ [ (lib.getLib pkgs.stdenv.cc.cc) ];
           postFixup = ''
             wrapProgram "$out/bin/rea" \
               --set GHIDRA_INSTALL_DIR ${pkgs.ghidra}/lib/ghidra \
-              --set JAVA_HOME ${pkgs.openjdk21} \
+              --set JAVA_HOME ${pkgs.openjdk25} \
               --set REA_BINWALK_COMMAND ${pkgs.binwalk}/bin/binwalk \
               --set REA_UNBLOB_COMMAND ${pkgs.unblob}/bin/unblob \
               --set REA_FIRMWARE_PRLIMIT_COMMAND ${pkgs.util-linux}/bin/prlimit \
               --prefix PATH : ${
                 lib.makeBinPath [
                   pkgs.python3
-                  pkgs.openjdk21
+                  pkgs.openjdk25
                   pkgs.util-linux
                 ]
               }
