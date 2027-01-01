@@ -125,6 +125,8 @@ in
     };
 
     services.sinex = {
+      # Rollback also understands the original file and numbered successors.
+      segmentBytes = 4 * 1024 * 1024 * 1024;
       enable = true;
       stateDir = "${root}/daemon";
       # The PostgreSQL build and extensions Sinex's package is tested with.
