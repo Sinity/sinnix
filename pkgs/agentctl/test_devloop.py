@@ -135,6 +135,28 @@ def test_devkit_running_rows_are_revisited_and_filtered_tests_excluded(tmp_path,
     ]
 
 
+def test_gate_distinguishes_restoring_dependencies_from_publishing_them(tmp_path, db):
+    log = tmp_path / "log"
+    log.write_text(
+        "gate: dependencies restored 908 units\ngate: dependencies saved 910 units\n"
+    )
+    readers.gate(db, "warm", log)
+    log.write_text(
+        "gate: dependencies cold: nothing saved for this development shell\n"
+        "gate: dependencies saved 908 units\n"
+    )
+    readers.gate(db, "cold", log)
+    assert sorted(
+        tuple(r) for r in db.execute("select run,name,value from metrics")
+    ) == [
+        ("cold", "dependency units saved", 908),
+        ("cold", "seed cold", 1),
+        ("warm", "dependency units restored", 908),
+        ("warm", "dependency units saved", 910),
+        ("warm", "seed dependencies", 1),
+    ]
+
+
 def test_gate_bootstrap_and_relative_flight_clocks(tmp_path, db):
     log = tmp_path / "log"
     log.write_text(

@@ -160,7 +160,15 @@ def gate(db, ident, log):
     with log.open("rb") as lines:
         for raw in lines:
             msg = raw.decode(errors="replace").strip()
-            if m := re.match(r"gate: selected (\d+) registry units", msg):
+            if m := re.fullmatch(
+                r"gate: dependencies (restored|saved) (\d+) units", msg
+            ):
+                if m[1] == "restored":
+                    selection = "dependencies"
+                metric(db, ident, f"dependency units {m[1]}", int(m[2]), "units")
+            elif msg.startswith("gate: dependencies cold:"):
+                selection = "cold"
+            elif m := re.match(r"gate: selected (\d+) registry units", msg):
                 selection = "registry"
                 metric(db, ident, "registry units selected", int(m[1]), "units")
             elif m := re.match(r"gate: saved (\d+) dependency units", msg):
