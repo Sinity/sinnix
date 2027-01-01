@@ -188,7 +188,14 @@ def witnesses(home, previous=None):
     """Check the same committed rows and byte ranges after both stops."""
     archive = home / "archive"
     result = {}
-    identity = None
+    with (archive / "archive.json").open("rb") as stream:
+        manifest = stream.read(65537)
+    if len(manifest) > 65536:
+        raise Refused("oversized archive manifest")
+    header = json.loads(manifest)
+    identity = header["archive_id"]
+    if set(header["files"]) != SAMPLES.keys():
+        raise Refused("unexpected durable file inventory")
     for name, tables in SAMPLES.items():
         path = archive / f"{name}.db"
         old = previous[name] if previous else None
@@ -200,11 +207,8 @@ def witnesses(home, previous=None):
                     "SELECT key,value FROM meta WHERE key IN ('archive_id','commit_number')"
                 )
             )
-            if not meta.get("archive_id") or (
-                identity is not None and meta["archive_id"] != identity
-            ):
+            if not identity or meta["archive_id"] != identity:
                 raise Refused(f"{name}: mismatched archive")
-            identity = meta["archive_id"]
             head = int(meta["commit_number"])
             if old and (head < old.head or identity != old.identity):
                 raise Refused(f"{name}: changed identity or commit regression")
@@ -229,7 +233,7 @@ def witnesses(home, previous=None):
                         ).fetchone()
                         if row:
                             checks.append((f"SELECT * FROM {table} WHERE {where}", row))
-            digest = hashlib.sha256()
+            digest = hashlib.sha256(manifest)
             for query, params in checks:
                 row = db.execute(query, params).fetchone()
                 if row is None:

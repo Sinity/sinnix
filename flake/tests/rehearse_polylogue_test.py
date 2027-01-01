@@ -73,6 +73,9 @@ for fault, refusal, audit in [
         for suffix in ("", "-wal", "-shm"):
             (home / f"archive/synthetic.db{suffix}").write_bytes(b"committed")
         archive = home / "archive"
+        (archive / "archive.json").write_text(
+            '{"archive_id":"fixture","files":["inputs","authored","queries","vectors"]}'
+        )
         (archive / "segments").mkdir()
         (archive / "segments/a").write_bytes(b"committed")
         for dbname in ("inputs", "authored", "queries", "vectors"):
