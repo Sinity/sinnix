@@ -89,7 +89,7 @@
     # Run `update polylogue-rewrite` in the dev shell after changing the release.
     # From outside it, use `nix develop --no-write-lock-file --command update polylogue-rewrite`
     # so the package is fetched before the lock changes.
-    polylogue-rewrite.url = "github:Sinity/polylogue/b81d5aa5057854159038356793ebd40e62f32c36";
+    polylogue-rewrite.url = "github:Sinity/polylogue/3ee187e8d3ab43e9cd7cedff68bc6ed518b4c757";
 
     # Private repo — fetch via HTTPS through the local gh/git credential helper.
     yt-polisher = {
